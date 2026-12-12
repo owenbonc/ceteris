@@ -133,7 +133,6 @@ export class EngineClient {
       return;
     }
     const pending = this.#pending.get(response.data.id);
-    // A cancelled request's late answer has no one waiting.
     if (!pending) return;
     this.#pending.delete(response.data.id);
     pending.settle(response.data);
@@ -156,17 +155,17 @@ function parseJson(text: string): unknown {
   }
 }
 
-// The payload passed its zod schema in #send before any missing-* answer could arrive.
-type Named = { dataset?: string; a?: string; b?: string; key?: FrameKey; test?: Payload<'runTest'>['test'] };
-
-function datasetsOf(payload: object): string[] {
-  const { dataset, a, b, key } = payload as Named;
-  return [key?.dataset, dataset, a, b].filter((hash) => hash !== undefined);
+function datasetsOf(payload: Payload<RequestType>): string[] {
+  if ('key' in payload) return [payload.key.dataset];
+  if ('a' in payload) return [payload.a, payload.b];
+  if ('dataset' in payload) return [payload.dataset];
+  return [];
 }
 
-function keysOf(payload: object): FrameKey[] {
-  const { key, test } = payload as Named;
-  if (!key) return [];
-  if (test?.kind !== 'nested') return [key];
-  return [key, { dataset: key.dataset, pipeline: test.against.pipelineHash, recipes: test.against.recipeHash }];
+function keysOf(payload: Payload<RequestType>): FrameKey[] {
+  if (!('key' in payload)) return [];
+  const { key } = payload;
+  if (!('test' in payload) || payload.test.kind !== 'nested') return [key];
+  const { against } = payload.test;
+  return [key, { dataset: key.dataset, pipeline: against.pipelineHash, recipes: against.recipeHash }];
 }

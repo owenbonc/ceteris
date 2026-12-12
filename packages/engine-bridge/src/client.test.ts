@@ -132,7 +132,7 @@ describe('EngineClient', () => {
 
   it('gives up when the engine still lacks the dataset after one re-send', async () => {
     const restore: Restore = { ...restoreNothing, dataset: () => Promise.resolve({ type: 'loadSample', payload: { name: 'wage1' } }) };
-    const { engine, workers } = client((request) => (request.type === 'loadSample' ? ok(request, { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('d'), columns: [] }) : fail(request, 'missing-dataset')), restore);
+    const { engine, workers } = client((request) => (request.type === 'loadSample' ? ok(request, { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('d'), columns: [] }, bytes: 'AQ==' }) : fail(request, 'missing-dataset')), restore);
     await expect(engine.request('healthCheck', { key })).rejects.toMatchObject({ failure: { kind: 'missing-dataset' } });
     expect(workers[0]?.sent.map((r) => r.type)).toEqual(['healthCheck', 'loadSample', 'healthCheck']);
   });

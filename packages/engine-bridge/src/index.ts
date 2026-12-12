@@ -2,7 +2,7 @@
 import { Bridge, type BridgeOptions } from './bridge';
 import { EngineClient, type Restore } from './client';
 
-export { Bridge, type OpenRequest, type RunContext } from './bridge';
+export { Bridge, type OpenRequest } from './bridge';
 export { EngineError, type EngineFailure, type Restore } from './client';
 
 /** One engine worker for the app's life, booting now; the bridge masks everything it returns. */

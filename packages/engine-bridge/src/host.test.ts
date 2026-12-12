@@ -37,7 +37,7 @@ beforeAll(async () => {
   py = await loadPyodide({ indexURL });
   engine = await bootEngine(py);
   bootMs = performance.now() - started;
-  // Stand-ins for agent A's reading and cleaning, so these tests cover the path a request takes, not the statistics.
+  // Stand-ins for the reading and cleaning modules, so these tests cover the path a request takes, not the statistics.
   py.runPython(`
 import io as bytes_io
 import pandas as pd

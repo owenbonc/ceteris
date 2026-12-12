@@ -4,13 +4,16 @@ import type { EstimateResult, HelperResult, TestResult } from '@ceteris/contract
 
 const outputs = (recipe: TermRecipe): string[] => (recipe.kind === 'dummies' ? recipe.params.dummies.map((d) => d.name) : [recipe.name]);
 
-/** The focus and every term built from it, however indirectly: powers, logs, rescales, interactions, dummies. */
+/**
+ * The focus and every term built from it, however indirectly: powers, logs, rescales, interactions, dummies. A focus
+ * that names a set of dummies hides each dummy in it.
+ */
 export function builtFrom(focus: string, recipes: TermRecipe[]): Set<string> {
   const hidden = new Set([focus]);
   for (let grew = true; grew; ) {
     grew = false;
     for (const recipe of recipes) {
-      if (recipe.inputs.some((input) => hidden.has(input))) {
+      if (hidden.has(recipe.name) || recipe.inputs.some((input) => hidden.has(input))) {
         for (const name of outputs(recipe)) {
           if (!hidden.has(name)) {
             hidden.add(name);
@@ -86,8 +89,12 @@ export function testTerms(run: Run, test: TestRequest): string[] {
       return test.combination.map((c) => c.term);
     case 'restrictions':
       return test.restrictions.flatMap((r) => r.combination.map((c) => c.term));
-    case 'nested':
-      return run.spec.regressors.filter((term) => !test.against.spec.regressors.includes(term));
+    case 'nested': {
+      // The terms one run has and the other lacks, so the test is withheld whichever of the two it is asked on.
+      const { regressors } = run.spec;
+      const against = test.against.spec.regressors;
+      return [...regressors.filter((term) => !against.includes(term)), ...against.filter((term) => !regressors.includes(term))];
+    }
     default: {
       const exhaustive: never = test;
       return exhaustive;
