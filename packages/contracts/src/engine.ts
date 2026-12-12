@@ -155,25 +155,22 @@ const withCi = z.strictObject({
   hc3: z.strictObject({ se: z.number(), ci: interval }).optional(),
 });
 
-/** terms: the coefficients the helper uses, which decide whether rule 5 withholds it. */
 export const helperResult = z.discriminatedUnion('kind', [
   // effect: 100b percent (log-level), an elasticity (log-log) or b/100 per 1 percent (level-log); exact: 100(e^b - 1), log-level only.
   z.strictObject({
     kind: z.literal('logs'),
-    terms: z.array(name),
     form: z.enum(['log-level', 'log-log', 'level-log']),
     effect: withCi,
     exact: withCi.optional(),
   }),
   z.strictObject({
     kind: z.literal('quadratic'),
-    terms: z.array(name),
     at: z.number(),
     marginal: withCi,
     turningPoint: withCi,
     sharePast: z.number().min(0).max(1),
   }),
-  z.strictObject({ kind: z.literal('interaction'), terms: z.array(name), effects: z.array(withCi.extend({ at: z.number() })) }),
+  z.strictObject({ kind: z.literal('interaction'), effects: z.array(withCi.extend({ at: z.number() })) }),
 ]);
 export type HelperResult = z.infer<typeof helperResult>;
 
@@ -182,12 +179,14 @@ export const runResults = z.strictObject({ result: estimateResult, tests: z.arra
 export type RunResults = z.infer<typeof runResults>;
 
 const keyed = { key: frameKey, spec: modelSpec, smallSample: z.boolean() };
+// JSON carries a file's bytes as base64.
+const fileBytes = z.base64().transform(z.util.base64ToUint8Array);
 
-/** Every Phase 1 request: its payload and its result. */
 export const requests = {
   init: { payload: z.strictObject({}), result: initResult },
   loadDataset: { payload: z.strictObject({ name, format: fileFormat, bytes: z.instanceof(Uint8Array) }), result: datasetMeta },
-  loadSample: { payload: z.strictObject({ name: sampleName }), result: datasetMeta },
+  // bytes: the sample file as bundled, which the project keeps in data/ like any loaded file; its hash is meta.hash.
+  loadSample: { payload: z.strictObject({ name: sampleName }), result: z.strictObject({ meta: datasetMeta, bytes: fileBytes }) },
   // share: of a's rows found in b on their shared columns; null when those columns can't tell rows apart (5.4).
   compareRows: { payload: z.strictObject({ a: sha256, b: sha256 }), result: z.strictObject({ share: z.number().min(0).max(1).nullable() }) },
   applyPipeline: {

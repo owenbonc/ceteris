@@ -63,8 +63,8 @@ const wage1Project = {
       dataset: hash('a'),
       estimand: {
         text: 'What is the effect of education on wages?',
-        outcome: 'lwage',
-        focus: 'educ',
+        outcome: { term: 'r4' },
+        focus: { column: 'educ' },
         unit: 'person',
         reading: 'causal',
         expected: { sign: '+', why: 'Schooling raises productivity', at },
@@ -104,6 +104,14 @@ describe('the project model', () => {
   it('keeps results out of the runs the UI holds', () => {
     const withResult = { ...wage1Project, runs: [{ ...wage1Project.runs[0], result: { n: 526 } }] };
     expect(project.safeParse(withResult).success).toBe(false);
+  });
+
+  it('names an estimand’s variables by column or term recipe, never by a name a rename can change', () => {
+    const thread = wage1Project.threads[0];
+    const withFocus = (focus: unknown) => ({ ...wage1Project, threads: [{ ...thread, estimand: { ...thread?.estimand, focus } }] });
+    expect(project.safeParse(withFocus({ term: 'r2' })).success).toBe(true);
+    expect(project.safeParse(withFocus('educ')).success).toBe(false);
+    expect(project.safeParse(withFocus({ column: 'educ', term: 'r2' })).success).toBe(false);
   });
 
   it('groups projects by id, outside any project file', () => {
@@ -176,6 +184,13 @@ describe('engine messages', () => {
     expect(requests.loadDataset.payload.safeParse({ name: 'x', format: 'sav', bytes: new Uint8Array() }).success).toBe(false);
     expect(requests.compareRows.payload.safeParse({ a: 'not-a-hash', b: hash('a') }).success).toBe(false);
     expect(requests.rows.payload.safeParse({ key, offset: 0, limit: 5000 }).success).toBe(false);
+  });
+
+  it('hands back a sample file’s bytes exactly, from the base64 JSON carries', () => {
+    const bytes = new Uint8Array([0, 255, 128, 10, 44]);
+    const meta = { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('a'), columns: [] };
+    expect(requests.loadSample.result.parse({ meta, bytes: 'AP+ACiw=' })).toEqual({ meta, bytes });
+    expect(requests.loadSample.result.safeParse({ meta, bytes: 'not base64!' }).success).toBe(false);
   });
 
   // Example 8.1's educ row under HC1, from the Phase 0 spike (P0.4).

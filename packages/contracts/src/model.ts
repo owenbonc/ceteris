@@ -132,7 +132,6 @@ export const testRequest = z.discriminatedUnion('kind', [
 ]);
 export type TestRequest = z.infer<typeof testRequest>;
 
-/** Interpretation helpers (5.5). */
 export const helperRequest = z.discriminatedUnion('kind', [
   // Reads the term in the form its recipes give it: log-level, log-log or level-log.
   z.strictObject({ kind: z.literal('logs'), term: name }),
@@ -145,10 +144,14 @@ export type HelperRequest = z.infer<typeof helperRequest>;
 
 export const sign = z.enum(['+', '-', '0', '?']);
 
+/** column: its name in the loaded file, before any Rename; term: a built term's recipe id, which survives renaming the term. */
+export const variableRef = z.union([z.strictObject({ column: name }), z.strictObject({ term: name })]);
+export type VariableRef = z.infer<typeof variableRef>;
+
 export const estimand = z.strictObject({
   text: z.string(),
-  outcome: name.nullable(),
-  focus: name.nullable(),
+  outcome: variableRef.nullable(),
+  focus: variableRef.nullable(),
   unit: z.string().nullable(),
   reading: z.enum(['causal', 'association']).nullable(),
   expected: z.strictObject({ sign, why: z.string().optional(), at: isoTime }).nullable(),
