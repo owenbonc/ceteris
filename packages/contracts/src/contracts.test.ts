@@ -107,7 +107,7 @@ describe('the project model', () => {
   });
 
   it('groups projects by id, outside any project file', () => {
-    const group = { id: 'g1', name: 'Dissertation', collapsed: false, projects: ['p1'] };
+    const group = { id: 'g1', name: 'Dissertation', projects: ['p1'] };
     expect(projectGroup.parse(group)).toEqual(group);
     expect(projectGroup.safeParse({ ...group, projects: [''] }).success).toBe(false);
   });

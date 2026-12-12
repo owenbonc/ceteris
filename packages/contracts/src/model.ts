@@ -223,7 +223,7 @@ export const run = z.strictObject({
 export type Run = z.infer<typeof run>;
 
 /** Kept in the app's settings folder, never in a .ctrs file (§7); projects: project ids. */
-export const projectGroup = z.strictObject({ id: name, name, collapsed: z.boolean(), projects: z.array(name) });
+export const projectGroup = z.strictObject({ id: name, name, projects: z.array(name) });
 export type ProjectGroup = z.infer<typeof projectGroup>;
 
 export const project = z.strictObject({

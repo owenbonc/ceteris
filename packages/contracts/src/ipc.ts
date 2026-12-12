@@ -50,11 +50,12 @@ export const channels = {
   'groups:list': { input: none, output: z.array(projectGroup) },
   'groups:create': { input: z.strictObject({ name: id }), output: projectGroup },
   'groups:rename': { input: z.strictObject({ groupId: id, name: id }), output: done },
-  'groups:setCollapsed': { input: z.strictObject({ groupId: id, collapsed: z.boolean() }), output: done },
   // Its projects move back to the ungrouped list.
   'groups:delete': { input: z.strictObject({ groupId: id }), output: done },
   // groupId null: out of every group. A project is in at most one group.
   'groups:move': { input: projectId.extend({ groupId: id.nullable() }), output: done },
+  // Starts a new project's working copy, filed in a group from the start when groupId is set.
+  'project:create': { input: z.strictObject({ project, groupId: id.nullable() }), output: done },
   // path null: show the open dialog; null when cancelled.
   'project:open': { input: z.strictObject({ path: id.nullable() }), output: openedProject.nullable() },
   // Working copies a crash left behind, which the app offers to restore.
