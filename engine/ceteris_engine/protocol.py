@@ -388,7 +388,7 @@ _CELL = _Is(lambda value: isinstance(value, str) or _number(value), "a text or n
 _HASH = _Is(lambda value: isinstance(value, str) and _SHA256.fullmatch(value) is not None, "a SHA-256 hash")
 _NONZERO = _Is(lambda value: _number(value) and value != 0, "a non-zero number")
 _COMBINATION = _Each({"term": _NAME, "weight": _NUMBER})
-_DUMMY: dict[str, _Shape] = {"name": _NAME, "values": _Each(_CELL)}
+_DUMMY: dict[str, _Shape] = {"id": _NAME, "name": _NAME, "values": _Each(_CELL)}
 
 # The shapes of model.ts's cleanBlock, termRecipe, testRequest and helperRequest, by kind.
 _BLOCK: dict[str, _Shape] = {"id": _NAME, "enabled": _FLAG}

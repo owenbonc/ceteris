@@ -66,12 +66,13 @@ export const termRecipe = z.discriminatedUnion('kind', [
   }),
   z.strictObject({ ...recipe, kind: z.literal('interaction'), inputs: z.tuple([name, name]), params: z.strictObject({}) }),
   // Each dummy is 1 where the inputs equal its values (one per input, in order); base is the combination left out.
+  // A dummy's id stays the same when it is renamed.
   z.strictObject({
     ...recipe,
     kind: z.literal('dummies'),
     inputs: columns,
     params: z.strictObject({
-      dummies: z.array(z.strictObject({ name, values: z.array(cell).min(1) })).min(1),
+      dummies: z.array(z.strictObject({ id: name, name, values: z.array(cell).min(1) })).min(1),
       base: z.array(cell).min(1),
     }),
   }),
@@ -144,8 +145,11 @@ export type HelperRequest = z.infer<typeof helperRequest>;
 
 export const sign = z.enum(['+', '-', '0', '?']);
 
-/** column: its name in the loaded file, before any Rename; term: a built term's recipe id, which survives renaming the term. */
-export const variableRef = z.union([z.strictObject({ column: name }), z.strictObject({ term: name })]);
+/**
+ * column: its name in the loaded file, before any Rename; term: a built term's recipe id, which survives renaming the
+ * term; dummy: the id of one dummy, given exactly when the recipe makes dummies, because the ref names one coefficient.
+ */
+export const variableRef = z.union([z.strictObject({ column: name }), z.strictObject({ term: name, dummy: name.optional() })]);
 export type VariableRef = z.infer<typeof variableRef>;
 
 export const estimand = z.strictObject({

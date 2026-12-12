@@ -4,16 +4,13 @@ import type { EstimateResult, HelperResult, TestResult } from '@ceteris/contract
 
 const outputs = (recipe: TermRecipe): string[] => (recipe.kind === 'dummies' ? recipe.params.dummies.map((d) => d.name) : [recipe.name]);
 
-/**
- * The focus and every term built from it, however indirectly: powers, logs, rescales, interactions, dummies. A focus
- * that names a set of dummies hides each dummy in it.
- */
+/** The focus and every term built from it, however indirectly: powers, logs, rescales, interactions, dummies. */
 export function builtFrom(focus: string, recipes: TermRecipe[]): Set<string> {
   const hidden = new Set([focus]);
   for (let grew = true; grew; ) {
     grew = false;
     for (const recipe of recipes) {
-      if (hidden.has(recipe.name) || recipe.inputs.some((input) => hidden.has(input))) {
+      if (recipe.inputs.some((input) => hidden.has(input))) {
         for (const name of outputs(recipe)) {
           if (!hidden.has(name)) {
             hidden.add(name);

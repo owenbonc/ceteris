@@ -6,6 +6,22 @@ import { Bridge } from './bridge';
 const hash = (c: string) => c.repeat(64);
 const at = '2026-12-12T14:31:00.000Z';
 
+// Wooldridge Example 7.6's marital dummies, with married women's dummy under a name a later snapshot can change.
+const marital = (marrfem: string): TermRecipe => ({
+  id: '8',
+  name: 'marital',
+  kind: 'dummies',
+  inputs: ['female', 'married'],
+  params: {
+    dummies: [
+      { id: 'mm', name: 'marrmale', values: [0, 1] },
+      { id: 'mf', name: marrfem, values: [1, 1] },
+      { id: 'sf', name: 'singfem', values: [1, 0] },
+    ],
+    base: [0, 0],
+  },
+});
+
 // WAGE1-like terms built from the focus educ: a power, a log, a rescale of the power, an interaction, an interaction
 // with a built term, and dummies from a built term, listed before the terms they use so the order can't matter.
 // exper's square and the marital dummies are not built from educ.
@@ -16,20 +32,14 @@ const recipes: TermRecipe[] = [
     name: 'college',
     kind: 'dummies',
     inputs: ['educsq'],
-    params: { dummies: [{ name: 'college16', values: [256] }], base: [144] },
+    params: { dummies: [{ id: 'c16', name: 'college16', values: [256] }], base: [144] },
   },
   { id: '5', name: 'leduc_exper', kind: 'interaction', inputs: ['leduc', 'exper'], params: {} },
   { id: '1', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } },
   { id: '2', name: 'leduc', kind: 'log', inputs: ['educ'], params: { dropNonPositive: true } },
   { id: '4', name: 'educ_female', kind: 'interaction', inputs: ['educ', 'female'], params: {} },
   { id: '7', name: 'expersq', kind: 'power', inputs: ['exper'], params: { power: 2 } },
-  {
-    id: '8',
-    name: 'marital',
-    kind: 'dummies',
-    inputs: ['female', 'married'],
-    params: { dummies: [{ name: 'marrfem', values: [1, 1] }], base: [0, 0] },
-  },
+  marital('marrfem'),
 ];
 const builtFromEduc = ['educ', 'educsq', 'leduc', 'educsq100', 'educ_female', 'leduc_exper', 'college16'];
 const others = ['female', 'exper', 'expersq', 'marrfem'];
@@ -255,12 +265,6 @@ describe('the bridge before a run is revealed', () => {
     expect((await bridge.test(project, 'W', nested(full))).state).toBe('shown');
   });
 
-  it('hides each dummy of a focus that is a set of dummies', async () => {
-    const { bridge } = setup();
-    const view = await bridge.estimate(makeProject([makeRun('A')], { focus: { term: '6' } }), 'A');
-    expect(states(view)).toMatchObject({ college16: 'hidden', educ: 'shown', educsq: 'shown' });
-  });
-
   it('refuses to hand out a masked request unmasked', async () => {
     const { bridge, engine } = setup();
     // @ts-expect-error estimate is not an open request
@@ -305,6 +309,42 @@ describe('a rename', () => {
   });
 });
 
+describe('a focus that is one dummy of a set', () => {
+  const focus: VariableRef = { term: '8', dummy: 'mf' };
+  const interacted = (name: string): TermRecipe => ({ id: '9', name: 'marrfem_exper', kind: 'interaction', inputs: [name, 'exper'], params: {} });
+  const regressors = (name: string) => ['marrmale', name, 'singfem', 'marrfem_exper', 'educ', 'exper'];
+
+  it('hides that dummy and the terms built from it, shows the set’s other dummies, and withholds a joint test over the set', async () => {
+    const { bridge, engine } = setup();
+    const project = makeProject([makeRun('A', { spec: { regressors: regressors('marrfem') } })], {
+      focus,
+      recipes: { [hash('c')]: [...recipes, interacted('marrfem')] },
+    });
+    const view = await bridge.estimate(project, 'A');
+    expect(engine.focuses).toEqual(['marrfem']);
+    expect(states(view)).toMatchObject({ marrfem: 'hidden', marrfem_exper: 'hidden', marrmale: 'shown', singfem: 'shown', educ: 'shown' });
+    expect((await bridge.test(project, 'A', joint(['marrmale', 'marrfem', 'singfem']))).state).toBe('withheld');
+    expect((await bridge.test(project, 'A', joint(['marrmale', 'singfem']))).state).toBe('shown');
+  });
+
+  it('keeps hiding the same dummy after a later recipe snapshot renames it', async () => {
+    const { bridge, engine } = setup();
+    const renamed = [...recipes.map((r) => (r.id === '8' ? marital('married_female') : r)), interacted('married_female')];
+    const project = makeProject(
+      [
+        makeRun('A', { spec: { regressors: regressors('marrfem') } }),
+        makeRun('B', { recipeHash: hash('e'), spec: { regressors: regressors('married_female') } }),
+      ],
+      { focus, recipes: { [hash('c')]: [...recipes, interacted('marrfem')], [hash('e')]: renamed } },
+    );
+    await bridge.estimate(project, 'A');
+    const view = await bridge.estimate(project, 'B');
+    expect(engine.focuses).toEqual(['marrfem', 'married_female']);
+    expect(states(view)).toMatchObject({ married_female: 'hidden', marrfem_exper: 'hidden', marrmale: 'shown', singfem: 'shown', educ: 'shown' });
+    expect((await bridge.test(project, 'B', joint(['marrmale', 'married_female', 'singfem']))).state).toBe('withheld');
+  });
+});
+
 describe('a run the project cannot place', () => {
   const project = makeProject([makeRun('A')]);
   it.each([
@@ -312,6 +352,7 @@ describe('a run the project cannot place', () => {
     ['its term recipes are missing', { ...project, recipes: {} }],
     ['the estimand has no variable of interest', makeProject([makeRun('A')], { focus: null })],
     ['the variable of interest is a term its recipes lack', makeProject([makeRun('A')], { focus: { term: '99' } })],
+    ['the variable of interest is a whole set of dummies', makeProject([makeRun('A')], { focus: { term: '8' } })],
     ['it is not in the project', { ...project, runs: [] }],
   ])('is refused before the engine runs when %s', async (_, broken) => {
     const { bridge, engine } = setup();

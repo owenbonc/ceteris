@@ -5,6 +5,19 @@ import { variableName } from './variables';
 const rename = (id: string, from: string, to: string, enabled = true): CleanBlock => ({ id, enabled, kind: 'rename', params: { from, to } });
 const dropMissing: CleanBlock = { id: 'd', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } };
 const educsq: TermRecipe = { id: 'r1', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
+const marital = (marrfem: string): TermRecipe => ({
+  id: 'r2',
+  name: 'marital',
+  kind: 'dummies',
+  inputs: ['female', 'married'],
+  params: {
+    dummies: [
+      { id: 'mm', name: 'marrmale', values: [0, 1] },
+      { id: 'mf', name: marrfem, values: [1, 1] },
+    ],
+    base: [0, 0],
+  },
+});
 
 describe('variableName', () => {
   it('names a column as the file does when nothing renames it', () => {
@@ -27,7 +40,18 @@ describe('variableName', () => {
     expect(variableName({ term: 'r1' }, [], [{ ...educsq, name: 'educ_squared' }])).toBe('educ_squared');
   });
 
-  it('is null when the snapshot has no recipe for the term', () => {
+  it('names one dummy of a set by its id, under whatever name the dummy has now', () => {
+    expect(variableName({ term: 'r2', dummy: 'mf' }, [], [marital('marrfem')])).toBe('marrfem');
+    expect(variableName({ term: 'r2', dummy: 'mf' }, [], [marital('married_female')])).toBe('married_female');
+  });
+
+  it('is null when the snapshot has no recipe for the term, or no such dummy in the set', () => {
     expect(variableName({ term: 'r9' }, [], [educsq])).toBeNull();
+    expect(variableName({ term: 'r2', dummy: 'sf' }, [], [marital('marrfem')])).toBeNull();
+  });
+
+  it('is null for a set of dummies named without one, and for another term named with one', () => {
+    expect(variableName({ term: 'r2' }, [], [marital('marrfem')])).toBeNull();
+    expect(variableName({ term: 'r1', dummy: 'mf' }, [], [educsq])).toBeNull();
   });
 });

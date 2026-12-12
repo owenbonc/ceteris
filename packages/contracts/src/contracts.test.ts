@@ -14,9 +14,9 @@ const wage1Terms = [
     inputs: ['female', 'married'],
     params: {
       dummies: [
-        { name: 'marrmale', values: [0, 1] },
-        { name: 'marrfem', values: [1, 1] },
-        { name: 'singfem', values: [1, 0] },
+        { id: 'mm', name: 'marrmale', values: [0, 1] },
+        { id: 'mf', name: 'marrfem', values: [1, 1] },
+        { id: 'sf', name: 'singfem', values: [1, 0] },
       ],
       base: [0, 0],
     },
@@ -106,10 +106,11 @@ describe('the project model', () => {
     expect(project.safeParse(withResult).success).toBe(false);
   });
 
-  it('names an estimand’s variables by column or term recipe, never by a name a rename can change', () => {
+  it('names an estimand’s variables by column, term recipe or dummy, never by a name a rename can change', () => {
     const thread = wage1Project.threads[0];
     const withFocus = (focus: unknown) => ({ ...wage1Project, threads: [{ ...thread, estimand: { ...thread?.estimand, focus } }] });
     expect(project.safeParse(withFocus({ term: 'r2' })).success).toBe(true);
+    expect(project.safeParse(withFocus({ term: 'r1', dummy: 'mf' })).success).toBe(true);
     expect(project.safeParse(withFocus('educ')).success).toBe(false);
     expect(project.safeParse(withFocus({ column: 'educ', term: 'r2' })).success).toBe(false);
   });
@@ -138,6 +139,8 @@ describe('the project model', () => {
     expect(termRecipe.safeParse({ ...base, kind: 'rescale', inputs: ['wage'], params: { factor: 0 } }).success).toBe(false);
     expect(termRecipe.safeParse({ ...base, kind: 'log', inputs: ['wage'], params: { shift: 1 } }).success).toBe(false);
     expect(termRecipe.safeParse({ ...base, kind: 'interaction', inputs: ['educ'], params: {} }).success).toBe(false);
+    const withoutIds = { dummies: [{ name: 'marrfem', values: [1, 1] }], base: [0, 0] };
+    expect(termRecipe.safeParse({ ...base, kind: 'dummies', inputs: ['female', 'married'], params: withoutIds }).success).toBe(false);
   });
 
   it('names every test 5.5 to 5.8 runs, each with its options', () => {

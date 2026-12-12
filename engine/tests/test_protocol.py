@@ -125,6 +125,13 @@ def test_a_malformed_model_spec_is_refused_in_plain_english(data_modules):
 
 BAD_FILTER = {"id": "b1", "enabled": True, "kind": "filter", "params": {"column": "educ", "op": "=~", "value": 12}}
 NO_POWER = {"id": "r1", "name": "educsq", "kind": "power", "inputs": ["educ"], "params": {}}
+NO_DUMMY_ID = {
+    "id": "r2",
+    "name": "marital",
+    "kind": "dummies",
+    "inputs": ["female", "married"],
+    "params": {"dummies": [{"name": "marrfem", "values": [1, 1]}], "base": [0, 0]},
+}
 ASKED = {"spec": SPEC, "smallSample": False}
 
 
@@ -133,6 +140,7 @@ ASKED = {"spec": SPEC, "smallSample": False}
     [
         ("applyPipeline", {"clean": [BAD_FILTER], "terms": []}, "clean[0].params.op"),
         ("applyPipeline", {"clean": [], "terms": [NO_POWER]}, "terms[0].params.power"),
+        ("applyPipeline", {"clean": [], "terms": [NO_DUMMY_ID]}, "terms[0].params.dummies[0].id"),
         ("runTest", ASKED | {"test": {"kind": "joint", "terms": "educ"}}, "test.terms"),
         ("helper", ASKED | {"helper": {"kind": "quadratic", "term": "educ"}}, "helper.square"),
     ],
