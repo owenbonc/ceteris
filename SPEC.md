@@ -45,8 +45,8 @@ The name comes from *ceteris paribus* ("all else equal"). Every regression coeff
 
 The sidebar follows a chat app's: on the left, on every screen. The main area does not imitate a chat. It is a workbench built for the current step (data grid, equation builder, results table, cards), laid out for the job rather than as a conversation.
 
-- **Sidebar:** "New session" at the top, then the user's sessions (recent first). The open session expands in place to show its stages and steps (4.2) and its questions (5.4), unfolding as the user progresses: the stage the user is in is open, with its steps indented under it; stages already reached fold under a toggle, closed by default; stages and steps the user hasn't reached yet are not shown at all (4.2).
-- **Collapsed sidebar:** shrinks to a slim rail of circular buttons for the key actions: expand, new session, open project, and one circle per session, with a symbol for the stage it is in (Prepare, Specify or Conclude). Clicking a circle opens that session's stages beside the rail, unfolding the same way.
+- **Sidebar:** "New session" at the top, then the user's sessions (recent first). The open session expands in place to show its three sections (4.2): Prepare with its steps, Questions with one entry per question, and Report. The open question unfolds into its own steps. They unfold as the user progresses: the section and question the user is in are open, with their steps indented under them; those already reached fold under a toggle, closed by default; those the user hasn't reached yet are not shown at all (4.2).
+- **Collapsed sidebar:** shrinks to a slim rail of circular buttons for the key actions: expand, new session, open project, and one circle per session, with a symbol for where it is (Prepare, or Specify or Conclude for its open question). Clicking a circle opens that session's sections beside the rail, unfolding the same way.
 - **Panels hide too:** the assumption cards, history and robustness panels can each be collapsed, so the main area can be just the current step.
 - **Start screen (main area):** a composer adapted for this app's inputs:
   - one text box for the research question, one line high, which grows only when the text runs past a line or a dataset is attached (the file shows as a chip inside the box)
@@ -57,21 +57,23 @@ The user can type a question, attach a dataset, or both, then press Enter. There
 
 | Input | Track | Where it lands |
 | --- | --- | --- |
-| Dataset only | Data first | Data step. The Question step must be completed before Model. |
+| Dataset only | Data first | Data step. A question's page must be completed before its Model. |
 | Question only | Question first | The question is saved. Phase 1: the app asks for a dataset (upload or sample). Phase 3: the dataset agent proposes datasets. |
-| Both | Data first, question pre-filled | Data step, with the Question step already started. |
+| Both | Data first, question pre-filled | Data step, with the first question already started. |
 
 ### 4.2 Steps
 
-The steps sit under the open session in the sidebar, in three stages. A step appears only once the user reaches it, because a step not reached yet adds clutter and no information: Data from the start; each later step when the user presses the bottom-right Next that leads to it (Next on Data opens Clean, Next on Model opens Check, and so on); Question also when a typed question or the question-first track starts it; and the Conclude stage when the user locks a model, since Lock and see result opens Result. Next is offered only once its own step is done: Next to Model once the Question step is complete, Next to Check after the first estimate. Steps already reached stay in the sidebar and open freely, so going back is always possible; if a reached step's condition lapses (unlocking empties Conclude), opening it says what it needs.
+A session is one dataset and the questions asked of it: a different dataset is a new session. Its steps sit under the open session in the sidebar, in three sections.
 
-| Stage | Steps | What happens |
+| Section | Steps | What happens |
 | --- | --- | --- |
-| Prepare | Data, Clean, Describe | Load, fix and look at the data. |
-| Specify | Question, Model, Check | State the question, build the equation, check it is fit for purpose, then **lock** it, which shows the result. Lock and see result sits at the bottom right of Check, the step that ends Specify; Model ends with Next to Check. |
-| Conclude | Result, Robustness, Report | Read the locked model's result and test hypotheses on it, show what changes under other reasonable choices, export. |
+| Prepare | Data, Clean, Describe | Load, fix and look at the data, once for every question in the session. |
+| Questions | For each question: Question, then Specify (Model, Check) and Conclude (Result, Robustness) | Each question has its own page, where it is written (5.4), and its own steps: build the equation, check it is fit for purpose, then **lock** it, which shows the result; read it, test hypotheses on it, and show what changes under other reasonable choices. Every model tried for a question, with its tests and comparisons, stays inside that question. Lock and see result sits at the bottom right of Check; Model ends with Next to Check. |
+| Report | Report | One report for the whole session, covering every question (5.10). |
 
-Check loops back to Model: every fix made after a check is a new run in the history. The exact layout is settled by the wireframes (section 10).
+A step appears only once the user reaches it, because a step not reached yet adds clutter and no information: Data from the start; each later step when the user presses the bottom-right Next that leads to it (Next on Data opens Clean, Next on Describe opens the first question, Next on Model opens Check, and so on); a question also when a typed question or the question-first track starts it, or when the user presses New question under the session's questions; Result and Robustness when the user locks that question's model, since Lock and see result opens Result; and Report when the user first presses Next to Report. Next is offered only once its own step is done: Next to Model once the question's page is complete, Next to Check after the first estimate. Each question keeps its own reached steps. Steps already reached stay in the sidebar and open freely, so going back is always possible; if a reached step's condition lapses (unlocking empties that question's Conclude steps), opening it says what it needs.
+
+Check loops back to Model: every fix made after a check is a new run in the question's history. The exact layout is settled by the wireframes (section 10).
 
 ### 4.3 Looking at the result
 
@@ -80,6 +82,7 @@ There are no modes; every session works the same way.
 - Before the first estimate, the user picks the expected sign of the effect in one tap (positive, negative, none or unsure), with an optional line on why.
 - Diagnostics and every other term's estimates and tests show as soon as a model is estimated.
 - The result on the variable of interest (rule 5) appears only when the user locks the model with Lock and see result. Changing a locked model unlocks it and makes a new model whose result starts hidden, so no p value updates live while the model is being tweaked; the user can lock again whenever they choose. A model already seen stays visible in history and comparisons.
+- Locking a different model after the question's first look asks **Why switch to this model?**, with the hint "A reason about the economics, not the result, for example: tenure affects both education and pay, so it belongs." The answer is optional: the report shows it beside the label, or "no reason given".
 - Locking is a decision, not a gate: it is never blocked, and when assumption cards are still open the lock dialog says how many and lists them (5.6). The first model locked in a question is the pre-specified one, if it is the one reported.
 - Before the look, the model shows its minimum detectable effect (5.5): how large the effect would need to be for this model to detect it.
 - The report labels each question's reported model "Pre-specified" or "Chosen after looking at M of N models" (defined in 5.10), and lists every model, marked looked at or not.
@@ -88,7 +91,7 @@ Why: industry practice, as in the CMA's and the European Commission's guidance o
 
 ### 4.4 Workflows
 
-A workflow is a kind of analysis: the shared three-stage flow plus its own checks, cards, robustness options and follow-up suggestions. Phase 1 ships one workflow, **Regression (cross-section)**, built directly in its own engine module and UI folder. The shared interface that lets later workflows (section 11) plug into the same shell is extracted when the second workflow arrives, not before.
+A workflow is a kind of analysis: the shared flow (4.2) plus its own checks, cards, robustness options and follow-up suggestions. Phase 1 ships one workflow, **Regression (cross-section)**, built directly in its own engine module and UI folder. The shared interface that lets later workflows (section 11) plug into the same shell is extracted when the second workflow arrives, not before.
 
 ## 5. Behavior, Phase 1
 
@@ -122,7 +125,7 @@ At estimation, rows missing any variable in the model are left out. The results 
 
 ### 5.4 Question
 
-Required before Model. Fields:
+Each question opens on its own page, where it is written; the page must be complete before that question's Model. Fields:
 
 - the question in one line ("What is the effect of education on wages?")
 - the outcome (y)
@@ -131,13 +134,15 @@ Required before Model. Fields:
 - the reading the user wants: a **causal effect** (holding the right things fixed) or a **descriptive association**. The cards adjust their wording: a causal reading needs the exogeneity reasoning; an association needs less, and the report says so.
 - the **expected sign** of the effect (positive, negative, none, or unsure), picked in one tap before the first estimate, with an optional line on why. It can't be edited after the first estimate, and it appears beside the result on Result and in the report, so the user sees whether theory and data agreed.
 
-The outcome and the variable of interest are fixed at the question's first estimate, like the expected sign. Changing either starts a new question in the same session, with its own expected sign, history and lock, and the report lists every question.
+The outcome and the variable of interest are fixed at the question's first estimate, like the expected sign. Changing either starts a new question in the same session, with its own expected sign, history and lock, and the report lists every question. Every model tried for the same question (adding a control, an F test on whether a term belongs, another SE type) stays inside that question's history.
+
+**Planned or exploratory.** A question created before any question in the session has been looked at counts as planned, however many there are, so subgroups the user means to study are best written before the first lock. A question created after another question's first look is marked **Exploratory**, with "started after seeing the result of" that question, because the result may have prompted it: checking twelve subgroups at 5 percent finds at least one "significant" by chance about half the time. The question's page says so while it is written, so the label is no surprise, and nothing is blocked or hidden. A lead is tested on another dataset, which is a new session, where the question counts as planned. The marking is worked out from `log.jsonl` alone, like the model label (5.10), and sits beside it (for example "Exploratory · model pre-specified").
 
 In Phase 1 the user fills these in by hand. In Phase 2 the agent pre-fills them from the typed question for the user to confirm.
 
 ### 5.5 Model (build the equation)
 
-An equation builder: `outcome = variable of interest + ...`, always on one line, never wrapping to a second. The outcome and the variable of interest come from the Question step. Below the equation sits a tray of the dataset's variables, with search as a small pill that opens into a box when clicked.
+An equation builder: `outcome = variable of interest + ...`, always on one line, never wrapping to a second. The outcome and the variable of interest come from the question's page. Below the equation sits a tray of the dataset's variables, with search as a small pill that opens into a box when clicked.
 
 - **Adding terms.** Variables are dragged from the tray into the equation, reordered by dragging and removed by dragging out. From the keyboard, Enter on a tray variable adds it, Delete on a term removes it, Alt with the arrow keys moves it, "/" opens the tray's search, and Enter there adds the top match. Keyboard moves are announced to screen readers.
 - **New variables.** A small plus at the end of the tray **builds a new variable right there** (table below), with a suggested name (such as `exper_sq`) the user can change before it's made; it lands in the tray ready to drag. Built variables are stored as **recipes** (for example "square of exper"), not as new columns of numbers, so the app knows what each term means.
@@ -226,7 +231,7 @@ The locked model's full result, in one view:
 
 ### 5.8 Robustness (same question, other reasonable choices)
 
-Alternatives that keep the question and the estimand the same. They appear as rows of a robustness table under the main result and never replace it. The locked result is already showing and every row is reported, so rows show their results at once, and each counts as looked at. The alternatives:
+Alternatives that keep the question and the estimand the same. They appear as rows of a robustness table under the main result and never replace it. The table opens with a one-line summary, repeated in the report: how many rows keep the main result's sign and its significance at 5 percent (for example "Holds in 7 of 8 alternatives: same sign, significant at 5%"), so a reader sees at once whether the result held up or depended on one choice. The rows are the user's own choices, so the summary is no specification search (rule 4). The locked result is already showing and every row is reported, so rows show their results at once, and each counts as looked at. The alternatives:
 
 - the other SE types (HC0 to HC3, and cluster-robust when a grouping column is named), except those already shown
 - without influential points
@@ -244,7 +249,8 @@ Deferred to a later phase (section 11). In Phase 1, an alternative that changes 
 - Any run can be promoted in one click to a robustness row of the locked model, or become the starting point of the next change.
 - Up to four runs can be compared side by side in one regression table.
 - **Label**, worked out from `log.jsonl` alone: the reported model is "Pre-specified" exactly when it was the locked model at the moment of the question's first look. Otherwise it is "Chosen after looking at M of N models": M is the question's runs looked at before the reported model was last locked, and N the runs created before that lock, the reported model included. The label covers this project only; work done elsewhere on the same data can't be counted, and the report says so.
-- The report shows each question with its expected sign, the reported model with its label, any cards left open at lock, the result with its joint tests, the robustness table, any sample changes made after the first look, and every model estimated with the tests run on it, marked looked at or not.
+- The report opens with the session's questions counted as planned or exploratory (for example "5 questions: 2 planned, 3 exploratory", 5.4). Where several exploratory questions test the same outcome and variable of interest in different samples, it adds how many were significant at 5 percent beside how many chance alone would give (for example "1 of 12 significant; about 0.6 expected by chance").
+- The report shows each question with its expected sign and whether it was planned or exploratory, the reported model with its label and any reason given for switching (4.3), any cards left open at lock, the result with its joint tests, the robustness table, any sample changes made after the first look, and every model estimated with the tests run on it, marked looked at or not.
 - The report opens in the app and exports as HTML, which prints to PDF. Any regression table can be copied as a table that pastes into Word, Excel or Google Docs.
 - **Export:** a runnable Python script (pandas and statsmodels) that rebuilds each run's own pipeline and terms from their snapshots and re-estimates every run. The script pins the same library versions the app uses.
 
@@ -274,9 +280,9 @@ Formulas show their components rather than Greek shorthand: $\operatorname{Cov}(
 
 ### 5.13 Help (in Settings)
 
-Help is a section of Settings, reached from Settings and from the info links beside each rule (section 10); the sidebar doesn't carry it. It opens with About (what Ceteris is, an all-in-one econometrics tool that also teaches, with its version and licence), then How to use Ceteris (a short guide to the three stages, what each step does, and the keyboard shortcuts), then Why Ceteris works this way: one page that explains in plain English every rule that shapes a result, with a contents menu at its top that drops down when clicked and jumps to an entry, though the user can also simply scroll through it:
+Help is a section of Settings, reached from Settings and from the info links beside each rule (section 10); the sidebar doesn't carry it. It opens with About (what Ceteris is, an all-in-one econometrics tool that also teaches, with its version and licence), then How to use Ceteris (a short guide to the three sections, what each step does, and the keyboard shortcuts), then Why Ceteris works this way: one page that explains in plain English every rule that shapes a result, with a contents menu at its top that drops down when clicked and jumps to an entry, though the user can also simply scroll through it:
 
-- why the result is hidden until the model is locked, what counts as a look, and how the report's label is worked out (rule 5, 5.10)
+- why the result is hidden until the model is locked, what counts as a look, and how the report's label is worked out (rule 5, 5.10); that having a position is fine, since the lock asks only that the position doesn't decide which evidence counts; and how planned and exploratory questions differ (5.4)
 - the standard errors: HC1 as the headline, the HC3 column below 250 observations and why the conclusion follows it, cluster-robust SEs, and why no test picks the type (rule 10)
 - the minimum detectable effect (5.5)
 - how card statuses are decided, and why untestable assumptions stop at reasoned through (5.6, rule 7)
@@ -337,7 +343,7 @@ type Session = {
   pipelines: Record<string, CleanBlock[]>;  // frozen snapshots by hash, one per pipeline a run used
   recipes: Record<string, TermRecipe[]>;    // frozen snapshots by hash
   threads: Thread[];            // one per question
-  reached: string[];            // steps the user has reached, which the sidebar shows (4.2)
+  reached: string[];            // Prepare and Report steps the user has reached, which the sidebar shows (4.2)
   runs: Run[];                  // never deleted while the session exists
 };
 type Thread = {
@@ -345,7 +351,8 @@ type Thread = {
   question: Question;
   smallSample: boolean;         // set once any run in the question has under 250 observations, never cleared: HC3 column, conclusion follows it (rule 10)
   lockedRunId: string | null;
-  lockLog: { at: string; runId: string | null; openCards: string[] }[];  // runId null = unlocked
+  reached: string[];            // this question's steps the user has reached (4.2)
+  lockLog: { at: string; runId: string | null; openCards: string[]; reason?: string }[];  // runId null = unlocked; reason: the answer to Why switch (4.3)
   cards: CardState[];           // reasoning answers; testable statuses come from the current run's tests
   robustness: string[];         // run ids
 };
@@ -406,16 +413,16 @@ type AgentGuess = { candidate: string; betaSign: "+" | "-" | "?"; covSign: "+" |
 2. CSV, XLSX and `.dta` files up to 100,000 by 50 load within the times P0.3 sets, and `.dta` variable labels become column descriptions. Bigger files show the speed warning.
 3. Every Clean block can be turned off, moved and deleted, and the original data's hash never changes. On a fixture built with each problem, the data health check lists the missing values per column, the likely missing codes, the duplicate rows and the constant columns, each missing-value, missing-code and duplicate finding with its one-click block and each constant column with its note. A Clean change made after a question's first look appears in the report as a sample change.
 4. In Model, a new variable can be built from the tray's small plus without leaving the step, variables go into the equation by dragging or by keyboard, and a variable's details card opens on hover or click, including dummy × dummy interactions and dummies from combinations of columns. Every built term is stored as a recipe. A log of a non-positive value is refused with the two options in 5.5 and no shift. Dummies leave out and name a base group, and a column with more than 50 categories asks first.
-5. Model stays hidden until the Question step has an outcome, a variable of interest, a reading and an expected sign (one tap; the reason is optional). The expected sign, the outcome and the variable of interest can't change after the question's first estimate; changing the outcome or the variable of interest starts a new question. The expected sign appears beside the result on Result and in the report.
+5. Model stays hidden until the question's page has an outcome, a variable of interest, a reading and an expected sign (one tap; the reason is optional). The expected sign, the outcome and the variable of interest can't change after the question's first estimate; changing the outcome or the variable of interest starts a new question. The expected sign appears beside the result on Result and in the report.
 6. On WAGE1 (Wooldridge Examples 7.6 and 8.1: `lwage` on `marrmale`, `marrfem`, `singfem`, `educ`, `exper`, `expersq`, `tenure`, `tenursq`, the first three built as combination dummies from `female` and `married`), coefficients, classical SEs and robust SEs match the book at the precision it prints, with robust SEs under the HC variant the book uses (P0.4 finds it and the fixture records it), and every value matches native statsmodels to a relative tolerance of $10^{-8}$. Every question's headline SE is HC1. Once any model in a question has fewer than 250 observations, every model in it shows an HC3 column from then on, its reading follows HC3 and calls the result borderline when the two disagree at 5 percent, the app shows why, and no Check result changes this.
 7. The UI receives the numbers rule 5 hides only through `reveal(runId)`, which logs the look first and is called only by locking a run or promoting it to a robustness row. Until it is called for a run, no screen, tooltip, chart, accessibility label or report shows them; a changed model starts hidden again, and a model already looked at stays visible. Diagnostics, other terms' estimates and tests, the variable of interest's standard error and the minimum detectable effect are visible before the look. Tests cover the bridge's withholding and every results screen. The project file and `analysis.py` are not blinded (5.11).
 8. Lock is never blocked. With cards still open, the lock dialog lists them and offers Lock anyway, and the report lists them. Locking a model shows its result and logs the look; changing it unlocks it, and the new model starts hidden.
-9. The report's label follows 5.10, computed from `log.jsonl` alone, and a test covers lock A (its look), unlock, lock B (its look), unlock, relock A (pre-specified). The report lists every model, marked looked at or not, and says the label covers this project only.
+9. The report's label follows 5.10, computed from `log.jsonl` alone, and a test covers lock A (its look), unlock, lock B (its look), unlock, relock A (pre-specified). The report lists every model, marked looked at or not, and says the label covers this project only. A question created after another question's first look is marked Exploratory from `log.jsonl` alone, the report's question count and chance line follow 5.10, and locking a different model after the first look asks Why switch, with the report showing the answer or "no reason given".
 10. Every test in 5.6 matches native statsmodels on the same fixture to a relative $10^{-8}$ and shows its plain-English reading, and each testable card's status follows the 5 percent rule on the current run.
 11. The interpretation helpers give correct values, standard errors and confidence intervals on WAGE1 quadratic and log fixtures, checked by hand as well as against statsmodels. Robust and classical joint F tests, and the t and F tests of linear restrictions (a coefficient against a value, two coefficients equal, several restrictions together, with the one-sided p value in the expected direction), match native statsmodels to a relative $10^{-8}$, one robust F is checked by hand, and a nested comparison of two runs is computed on the bigger run's sample and says when the smaller run used more rows.
 12. No card for an assumption the data can't test (MLR.2, MLR.4 and the reasoning cards) ever shows "looks fine".
 13. The omitted-variable card shows the formula with its components, the sign table and the multiple-regressor caveat, including the possible sign flip. The measurement-error card shows the simple and with-controls cases. The proxy, selection and bad-control cards (mediators and controls caused by the outcome) are present and follow 5.6.
-14. Every robustness alternative in 5.8 appears as a row under the locked result and never replaces it.
+14. Every robustness alternative in 5.8 appears as a row under the locked result and never replaces it, and the table's summary line counts the rows that keep the main result's sign and significance.
 15. History keeps every run, named by what changed, and up to four can be compared side by side. Re-estimating an existing run (the same specification, pipeline and recipes) reopens it without a new look, and any run can be promoted to a robustness row. After a Clean block or recipe is edited, every earlier run still re-estimates from its own snapshots.
 16. The exported Python script runs natively and reproduces every run to a relative $10^{-8}$.
 17. A full session's network log shows no request containing dataset content. In Phase 1 the only request is the update check, and the content security policy blocks every other origin.
