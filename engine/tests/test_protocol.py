@@ -147,9 +147,9 @@ def test_a_malformed_block_recipe_test_or_helper_is_refused_before_any_module_se
     def unreachable(*_, **__):
         raise AssertionError("a module got a malformed request")
 
-    for module, name in [(clean, "apply_pipeline"), (terms, "build_terms"), (refine, "restriction_test")]:
+    targets = [(clean, "apply_pipeline"), (terms, "build_terms"), (refine, "restriction_test"), (refine, "helper")]
+    for module, name in targets:
         monkeypatch.setattr(module, name, unreachable)
-    monkeypatch.setattr(refine, "helper", unreachable)
     response = ask(type_, payload | ({"dataset": dataset} if type_ == "applyPipeline" else {"key": key}))
     assert response["error"]["kind"] == "bad-request"
     assert response["error"]["message"].startswith(f"The engine got a malformed request: {where} should be")

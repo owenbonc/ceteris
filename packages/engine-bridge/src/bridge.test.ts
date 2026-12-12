@@ -275,10 +275,11 @@ describe('a rename', () => {
     const before = makeRun('A');
     const after = makeRun('B', { pipelineHash: hash('d'), recipeHash: hash('f'), spec: { regressors: ['schooling', ...builtFromEduc.slice(1), ...others] } });
     const project = makeProject([before, after]);
-    const views = [await bridge.estimate(project, 'A'), await bridge.estimate(project, 'B')];
+    const beforeView = await bridge.estimate(project, 'A');
+    const afterView = await bridge.estimate(project, 'B');
     expect(engine.focuses).toEqual(['educ', 'schooling']);
-    expect(views.flatMap(leaks)).toEqual([]);
-    expect(states(views[1] ?? { coefs: [] })).toMatchObject({ schooling: 'hidden', educsq: 'hidden', college16: 'hidden', exper: 'shown' });
+    expect([beforeView, afterView].flatMap(leaks)).toEqual([]);
+    expect(states(afterView)).toMatchObject({ schooling: 'hidden', educsq: 'hidden', college16: 'hidden', exper: 'shown' });
   });
 
   it('keeps a built focus and the terms built from it masked when the term is renamed', async () => {
