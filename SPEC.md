@@ -274,7 +274,8 @@ A project is saved as one file, `.ctrs`, built the way careful empirical work is
 | --- | --- |
 | `data/` | Every dataset of the project exactly as loaded, never modified, each with its SHA-256 hash |
 | `recipe.json` | The Clean pipeline and term recipe snapshots by hash, estimands with expected signs, model specs, card answers |
-| `log.jsonl` | Append-only log of every run, look, lock, unlock and sample change, with timestamps. Entries are never edited. |
+| `log.jsonl` | Append-only log of every dataset added, estimand started, dataset picked for an estimand, run, look, lock, unlock, promotion to a robustness row and sample change, with timestamps. Entries are never edited. |
+| `results.json` | Every run's full results and test results, by run id, for anyone checking the file without Ceteris. The app refits instead of reading them. |
 | `analysis.py` | The exported script (5.10), regenerated on every save |
 | `versions.json` | App, Pyodide, pandas and statsmodels versions |
 | `README.txt` | What each file is and how to rerun `analysis.py` |
@@ -331,13 +332,16 @@ Every message is a request with an id and a typed payload, and gets exactly one 
 | --- | --- | --- |
 | `init` | none | library versions, load time |
 | `loadDataset` | bytes, format, name | `DatasetMeta`, with `.dta` variable labels as descriptions |
-| `loadSample` | sample name | `DatasetMeta` |
+| `loadSample` | sample name | `DatasetMeta` and the sample file's bytes, which the project keeps in `data/` like any loaded file |
 | `compareRows` | two dataset hashes | share of the first's rows found in the second on their shared columns, or null when those columns can't tell rows apart (5.4) |
 | `applyPipeline` | clean blocks, term recipes | `DatasetMeta`, pipeline and recipe hashes, warnings |
+| `healthCheck` | dataset, pipeline and recipe hashes | missing values, likely missing codes, duplicate rows and constant columns, each with its block (5.2) |
+| `rows` | the same hashes, offset, count | a page of the cleaned rows for the Data step's table |
 | `summarize` | columns | summary statistics, histogram bins, frequency tables, correlations |
-| `estimate` | `ModelSpec`, pipeline and recipe hashes | `EstimateResult` |
+| `estimate` | `ModelSpec`, pipeline and recipe hashes, the variable of interest, whether the estimand is small-sample (rule 10) | `EstimateResult`, with the minimum detectable effect for the variable of interest (5.5) |
 | `runTest` | the same keys, test name, options (joint tests and linear restrictions included) | `TestResult` |
 | `helper` | the same keys, helper kind, parameters | marginal effects, turning point, effects at values, each with SE and confidence interval |
+| `diagnose` | the same keys | fitted values, residuals, leverage, Cook's distance, Q-Q points and VIFs, for Check's plots (5.6) |
 | `agentSummary` | columns | names, descriptions, summary statistics only (Phase 3) |
 | `exportPython` | project | script text |
 
@@ -352,7 +356,7 @@ type Project = {
   pipelines: Record<string, CleanBlock[]>;  // frozen snapshots by hash, one per pipeline a run used
   recipes: Record<string, TermRecipe[]>;    // frozen snapshots by hash
   threads: Thread[];            // one per estimand
-  reached: string[];            // steps under Datasets the user has reached, per dataset, which the sidebar shows (4.2)
+  reached: Record<string, string[]>;  // by dataset hash: the steps under Datasets the user has reached, which the sidebar shows (4.2)
   runs: Run[];                  // never deleted while the project exists
 };
 type ProjectGroup = { id: string; name: string; projects: string[] };  // kept in the app's settings beside the recent projects list, never in a .ctrs file (§7); projects: project ids, each in at most one group (4.1)
@@ -368,16 +372,18 @@ type Thread = {
   cards: CardState[];           // reasoning answers; testable statuses come from the current run's tests
   robustness: string[];         // run ids
 };
-type Estimand = { text: string; outcome: string | null; focus: string | null; unit: string | null; reading: "causal" | "association"; expected: { sign: "+" | "-" | "0" | "?"; why?: string; at: string } | null };  // text: its question in one line; focus: the variable of interest, a column or a built term (5.4)
+type Estimand = { text: string; outcome: VariableRef | null; focus: VariableRef | null; unit: string | null; reading: "causal" | "association" | null; expected: { sign: "+" | "-" | "0" | "?"; why?: string; at: string } | null };  // text: its question in one line; reading: null until chosen; focus: the variable of interest, a column or a built term (5.4)
+type VariableRef = { column: string } | { term: string; dummy?: string };  // column: its name in the loaded file, before any Rename; term: a built term's recipe id, which survives renaming the term; dummy: for a dummies recipe, the id of the one dummy the estimand is about (5.4: one coefficient). A rename never changes which variable an estimand is about, so rule 5 keeps hiding it under its new name
 type DatasetMeta = { name: string; format: "csv" | "xlsx" | "dta" | "sample"; rows: number; hash: string; columns: ColumnMeta[]; source?: string };
 type ColumnMeta = { name: string; kind: "numeric" | "binary" | "categorical" | "text" | "date"; description?: string };
 type CleanBlock = { id: string; enabled: boolean; kind: "dropMissing" | "filter" | "markMissing" | "dropDuplicates" | "rename"; params: Record<string, unknown> };
 type TermRecipe = { id: string; name: string; kind: "log" | "power" | "interaction" | "dummies" | "rescale"; inputs: string[]; params: Record<string, unknown>; note?: string };
 type ModelSpec = { outcome: string; regressors: string[]; se: "classical" | "HC0" | "HC1" | "HC2" | "HC3" | "cluster"; clusterBy?: string; excludeRows?: number[] };  // row positions in the original file, so Clean changes can't shift them
-type Run = { id: string; threadId: string; createdAt: string; parentId?: string; spec: ModelSpec; pipelineHash: string; recipeHash: string; result: EstimateResult; tests: TestResult[]; lookedAt?: string; note?: string };  // lookedAt: first time its result was shown (its first lock, or its promotion to a robustness row)
-type EstimateResult = { n: number; df: number; rowsLost: Record<string, number>; coefs: Coef[]; r2: number; adjR2: number; f: { stat: number; p: number; robust: boolean }; seType: ModelSpec["se"]; clusterBy?: string };  // rowsLost: rows each variable's missing values cost
+type Run = { id: string; threadId: string; createdAt: string; parentId?: string; spec: ModelSpec; pipelineHash: string; recipeHash: string; tests: TestRequest[]; lookedAt?: string; note?: string };  // tests: the tests run on it; lookedAt: first time its result was shown (its first lock, or its promotion to a robustness row). Its results are never part of the UI's state (rule 5): the bridge holds them, results.json keeps them (5.11), and the engine refits them after a project reopens
+type EstimateResult = { n: number; df: number; rowsLost: Record<string, number>; coefs: Coef[]; r2: number; adjR2: number; f: { stat: number; p: number; robust: boolean; classical?: { statistic: number; p: number }; hc3?: { statistic: number; p: number } }; seType: ModelSpec["se"]; clusterBy?: string; mde: number };  // rowsLost: rows each variable's missing values cost; mde: the minimum detectable effect, 2.8 times the variable of interest's SE under the SE the conclusion follows (5.5)
 type Coef = { term: string; estimate: number; se: number; classicalSe: number; t: number; p: number; ci: [number, number]; hc3?: { se: number; t: number; p: number; ci: [number, number] } };  // hc3: the small-sample column (rule 10)
-type TestResult = { test: string; statistic: number; df?: number[]; p: number; reading: string; terms?: string[]; hypothesis?: string; oneSidedP?: number; against?: string; hc3?: { statistic: number; p: number } };  // terms: the test's terms; hypothesis: the null as written, e.g. "educ = exper"; oneSidedP: in the expected sign's direction; against: the nested run it compares with
+type TestResult = { test: string; statistic: number; df?: number[]; p: number; reading: string; terms?: string[]; hypothesis?: string; oneSidedP?: number; against?: string; classical?: { statistic: number; p: number }; hc3?: { statistic: number; p: number } };  // terms: the test's terms; hypothesis: the null as written, e.g. "educ = exper"; oneSidedP: in the expected sign's direction; against: the nested run it compares with
+type TestRequest = { kind: "reset" | "breuschPagan" | "white" | "jarqueBera" | "joint" | "linear" | "restrictions" | "nested" } & Record<string, unknown>;  // each kind's fields (its terms, combinations or the nested run) are defined in packages/contracts
 type CardState = { card: string; status: "not-checked" | "looks-fine" | "violated" | "cant-test" | "reasoned"; answers: Record<string, unknown>; note?: string; agent?: AgentGuess[] };
 type AgentGuess = { candidate: string; betaSign: "+" | "-" | "?"; covSign: "+" | "-" | "?"; reason: string; confidence: "low" | "medium" | "high"; overridden?: boolean };
 ```
