@@ -14,7 +14,7 @@ extraResources:
 mac:
   target: [dmg, zip]
   category: public.app-category.education
-  # Ad-hoc signature until release signing (agent I).
+  # Ad-hoc signature: builds carry no Apple certificate (SPEC §6).
   identity: '-'
   hardenedRuntime: false
 win:

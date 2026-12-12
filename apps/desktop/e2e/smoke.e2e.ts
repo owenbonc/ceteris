@@ -1,46 +1,80 @@
 import type { CeterisApi, Settings } from '@ceteris/contracts';
-import { _electron as electron, expect, test } from '@playwright/test';
+import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 const app = path.join(import.meta.dirname, '..');
-const bundle = `${pathToFileURL(path.join(app, 'out', 'web')).href}/`;
-// The page's window.ceteris, typed here since this file runs under Node.
-type Page = typeof globalThis & { ceteris: CeterisApi };
+// The page's globals this file uses, typed here since it runs under Node.
+type PageGlobal = typeof globalThis & {
+  ceteris: CeterisApi;
+  marker?: string;
+  location: { href: string };
+  open(url: string): unknown;
+  Notification: { requestPermission(): Promise<string> };
+};
+
+let dir: string;
+let ceteris: ElectronApplication;
+let page: Page;
+let launched: number;
+const errors: string[] = [];
+
+test.beforeAll(async () => {
+  dir = await mkdtemp(path.join(tmpdir(), 'ceteris-e2e-'));
+  launched = performance.now();
+  ceteris = await electron.launch({
+    args: [app],
+    env: { ...process.env, CETERIS_USER_DATA: path.join(dir, 'user-data'), CETERIS_REQUEST_LOG: path.join(dir, 'requests.log') },
+  });
+  page = await ceteris.firstWindow();
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+});
+
+test.afterAll(async () => {
+  await ceteris.close();
+  await rm(dir, { recursive: true, force: true });
+});
 
 test('the built app opens, its engine reports ready, and nothing is requested outside the app', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'ceteris-e2e-'));
-  const log = path.join(dir, 'requests.log');
-  const launched = performance.now();
-  const ceteris = await electron.launch({
-    args: [app],
-    env: { ...process.env, CETERIS_USER_DATA: path.join(dir, 'user-data'), CETERIS_REQUEST_LOG: log },
+  await expect(page.getByText('Engine ready: Python 3.14.2, pandas 3.0.2, statsmodels 0.14.6')).toBeVisible({ timeout: 60_000 });
+  console.log(`engine ready ${String(Math.round(performance.now() - launched))} ms after launch`);
+
+  expect(await page.evaluate(() => (globalThis as PageGlobal).ceteris.invoke('app:info'))).toMatchObject({ electron: '45.7.0' });
+  const settings = { explanations: 'loud', tipsDone: [] } as unknown as Settings;
+  const malformed = page.evaluate((input) => (globalThis as PageGlobal).ceteris.invoke('settings:set', input), settings);
+  await expect(malformed).rejects.toThrow('explanations');
+
+  const requests = (await readFile(path.join(dir, 'requests.log'), 'utf8')).split('\n').filter(Boolean);
+  expect(requests.some((url) => url.endsWith('/pyodide/pyodide.asm.wasm'))).toBe(true);
+  expect(requests.filter((url) => !url.startsWith('app://ceteris/'))).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('the window refuses navigation, new windows and permission requests', async () => {
+  // Same-app targets, which the request filter lets through, so only the window's own guards stop them.
+  await page.evaluate(() => {
+    const global = globalThis as PageGlobal;
+    global.marker = 'still here';
+    global.location.href = 'app://ceteris/index.html?elsewhere';
   });
-  try {
-    const page = await ceteris.firstWindow();
-    const errors: string[] = [];
-    page.on('console', (message) => {
-      if (message.type() === 'error') errors.push(message.text());
-    });
-    await expect(page.getByText('Engine ready: Python 3.14.2, pandas 3.0.2, statsmodels 0.14.6')).toBeVisible({
-      timeout: 60_000,
-    });
-    console.log(`engine ready ${String(Math.round(performance.now() - launched))} ms after launch`);
+  await page.waitForTimeout(1000);
+  expect(await page.evaluate(() => (globalThis as PageGlobal).marker)).toBe('still here');
+  expect(await page.evaluate(() => (globalThis as PageGlobal).open('app://ceteris/index.html') === null)).toBe(true);
+  expect(ceteris.windows()).toHaveLength(1);
+  expect(await page.evaluate(() => (globalThis as PageGlobal).Notification.requestPermission())).toBe('denied');
+});
 
-    // The preload's API reaches main, which parses every message.
-    expect(await page.evaluate(() => (globalThis as Page).ceteris.invoke('app:info'))).toMatchObject({ electron: '45.7.0' });
-    const settings = { explanations: 'loud', tipsDone: [] } as unknown as Settings;
-    const malformed = page.evaluate((input) => (globalThis as Page).ceteris.invoke('settings:set', input), settings);
-    await expect(malformed).rejects.toThrow('explanations');
-
-    const requests = (await readFile(log, 'utf8')).split('\n').filter(Boolean);
-    expect(requests.some((url) => url.endsWith('/pyodide/pyodide.asm.wasm'))).toBe(true);
-    expect(requests.filter((url) => !url.startsWith('app://ceteris/') && !url.startsWith(bundle))).toEqual([]);
-    expect(errors).toEqual([]);
-  } finally {
-    await ceteris.close();
-    await rm(dir, { recursive: true, force: true });
-  }
+test('every app:// answer carries the CSP, and a malformed path gets 400', async () => {
+  const answer = (url: string) =>
+    page.evaluate(async (target) => {
+      const response = await fetch(target);
+      return { status: response.status, csp: response.headers.get('content-security-policy') };
+    }, url);
+  const csp = expect.stringContaining("default-src 'none'");
+  expect(await answer('app://ceteris/index.html')).toEqual({ status: 200, csp });
+  expect(await answer('app://ceteris/missing.js')).toEqual({ status: 404, csp });
+  expect(await answer('app://ceteris/%E0%A4%A')).toEqual({ status: 400, csp });
 });

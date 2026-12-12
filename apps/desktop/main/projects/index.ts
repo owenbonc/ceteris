@@ -1,4 +1,4 @@
-// Agent C: project files (5.11) and the recent list with its groups, which live in the settings folder (§7).
+// Project files (5.11) and the recent list with its groups, which live in the settings folder (§7).
 import type { BrowserWindow } from 'electron';
 import type { Handlers } from '../ipc';
 

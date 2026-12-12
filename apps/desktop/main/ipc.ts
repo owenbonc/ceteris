@@ -1,4 +1,5 @@
-// The one IPC entry point: every message is parsed with its channel's schema before a handler sees it.
+// The one IPC entry point: every message is parsed with its channel's schema before a handler sees it, and every answer
+// before the renderer does, so no hidden number crosses back (rule 5).
 import { channels, type Channel, type ChannelInput, type ChannelOutput } from '@ceteris/contracts';
 import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { z } from 'zod';
@@ -8,10 +9,10 @@ export type Handlers = { [C in Channel]: Handler<C> };
 
 const channel = z.enum(Object.keys(channels) as [Channel, ...Channel[]]);
 // Typed per channel, so a channel's parsed input is known to fit its handler.
-const schemas: { [C in Channel]: { input: z.ZodType<ChannelInput<C>> } } = channels;
+const schemas: { [C in Channel]: { input: z.ZodType<ChannelInput<C>>; output: z.ZodType<ChannelOutput<C>> } } = channels;
 
-function call<C extends Channel>(handlers: Handlers, name: C, input: unknown) {
-  return handlers[name](schemas[name].input.parse(input));
+export async function call<C extends Channel>(handlers: Pick<Handlers, C>, name: C, input: unknown): Promise<ChannelOutput<C>> {
+  return schemas[name].output.parse(await handlers[name](schemas[name].input.parse(input)));
 }
 
 /** Answers the preload's invoke, only for the app's own page. */

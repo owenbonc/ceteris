@@ -1,4 +1,4 @@
-// Agent I: the update check, the only request that leaves the app in Phase 1 (SPEC §6).
+// The update check, the only request that leaves the app in Phase 1 (SPEC §6).
 import type { ChannelOutput } from '@ceteris/contracts';
 
 /** The newer release and where to get it, or null when this is the latest. */

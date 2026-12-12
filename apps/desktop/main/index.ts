@@ -1,8 +1,8 @@
 // Electron main: serves the app from app://ceteris/ under a strict CSP, refuses every other request, and answers IPC.
-import { app, BrowserWindow, net, protocol, session } from 'electron';
+import { app, BrowserWindow, protocol, session } from 'electron';
 import { appendFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { pickDataset } from './dataset';
 import { serve } from './ipc';
 import { projectHandlers } from './projects';
@@ -82,22 +82,26 @@ app.on('window-all-closed', () => {
 
 void app.whenReady().then(() => {
   protocol.handle('app', async (request) => {
+    const answer = (status: number, body: Uint8Array | string, type = 'text/plain') =>
+      new Response(body, { status, headers: { 'content-type': type, 'content-security-policy': CSP } });
     const url = new URL(request.url);
-    const file = path.join(ROOT, decodeURIComponent(url.pathname));
-    if (url.host !== 'ceteris' || !file.startsWith(ROOT + path.sep)) return new Response('Not found', { status: 404 });
-    const response = await net.fetch(pathToFileURL(file).href).catch(() => null);
-    if (!response?.ok) return new Response('Not found', { status: 404 });
-    return new Response(response.body, {
-      headers: { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream', 'content-security-policy': CSP },
-    });
+    let file: string;
+    try {
+      file = path.join(ROOT, decodeURIComponent(url.pathname));
+    } catch {
+      return answer(400, 'Bad request');
+    }
+    if (url.host !== 'ceteris' || !file.startsWith(ROOT + path.sep)) return answer(404, 'Not found');
+    const data = await readFile(file).catch(() => null);
+    if (!data) return answer(404, 'Not found');
+    return answer(200, data, MIME[path.extname(file)] ?? 'application/octet-stream');
   });
 
-  // The protocol handler's own file:// reads of the bundle pass through this filter too.
-  const bundle = `${pathToFileURL(ROOT).href}/`;
+  // Main's own requests (Node's fetch, for the update check) don't pass through this filter.
   const ses = session.defaultSession;
   ses.webRequest.onBeforeRequest((details, callback) => {
     if (CETERIS_REQUEST_LOG) appendFileSync(CETERIS_REQUEST_LOG, `${details.url.slice(0, 300)}\n`);
-    callback({ cancel: !details.url.startsWith(ORIGIN) && !details.url.startsWith(bundle) });
+    callback({ cancel: !details.url.startsWith(ORIGIN) });
   });
   ses.setPermissionRequestHandler((_contents, _permission, callback) => {
     callback(false);
