@@ -24,7 +24,7 @@ export default defineConfig([
         {
           patterns: [
             {
-              group: ['@ceteris/contracts/engine', '@ceteris/engine-bridge/*'],
+              group: ['@ceteris/contracts/engine', '@ceteris/engine-bridge/*', '**/contracts/src/engine*', '**/engine-bridge/src/**'],
               message: 'Full engine results stay behind the bridge (rule 5): import from @ceteris/engine-bridge.',
             },
           ],
