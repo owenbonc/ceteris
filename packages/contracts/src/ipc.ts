@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { runResults } from './engine';
 import { logEntry } from './log';
-import { fileFormat, isoTime, project, sha256 } from './model';
+import { fileFormat, isoTime, project, projectGroup, sha256 } from './model';
 
 const id = z.string().min(1);
 const none = z.undefined();
@@ -12,7 +12,8 @@ const projectId = z.strictObject({ projectId: id });
 export const pickedFile = z.strictObject({ name: id, format: fileFormat, bytes: z.instanceof(Uint8Array) });
 export type PickedFile = z.infer<typeof pickedFile>;
 
-export const recentProject = z.strictObject({ path: id, name: id, openedAt: isoTime });
+// id: the project's id, which project groups hold.
+export const recentProject = z.strictObject({ id, path: id, name: id, openedAt: isoTime });
 export type RecentProject = z.infer<typeof recentProject>;
 
 /** warnings: plain-English notes for the user, such as library versions that differ from the file's (5.11). */
@@ -45,6 +46,15 @@ export const channels = {
   'project:recent': { input: none, output: z.array(recentProject) },
   // Remove from list: the file stays on disk.
   'project:forget': { input: z.strictObject({ path: id }), output: done },
+  // Project groups live beside the recent projects list, never in a .ctrs file (§7).
+  'groups:list': { input: none, output: z.array(projectGroup) },
+  'groups:create': { input: z.strictObject({ name: id }), output: projectGroup },
+  'groups:rename': { input: z.strictObject({ groupId: id, name: id }), output: done },
+  'groups:setCollapsed': { input: z.strictObject({ groupId: id, collapsed: z.boolean() }), output: done },
+  // Its projects move back to the ungrouped list.
+  'groups:delete': { input: z.strictObject({ groupId: id }), output: done },
+  // groupId null: out of every group. A project is in at most one group.
+  'groups:move': { input: projectId.extend({ groupId: id.nullable() }), output: done },
   // path null: show the open dialog; null when cancelled.
   'project:open': { input: z.strictObject({ path: id.nullable() }), output: openedProject.nullable() },
   // Working copies a crash left behind, which the app offers to restore.

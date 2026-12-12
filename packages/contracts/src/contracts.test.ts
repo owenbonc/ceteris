@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { estimateResult, requests, responseEnvelope } from './engine';
-import { logEntry, modelSpec, project, termRecipe, testRequest } from './index';
+import { logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
 
 const hash = (c: string) => c.repeat(64);
 const at = '2026-12-12T14:31:00.000Z';
@@ -104,6 +104,12 @@ describe('the project model', () => {
   it('keeps results out of the runs the UI holds', () => {
     const withResult = { ...wage1Project, runs: [{ ...wage1Project.runs[0], result: { n: 526 } }] };
     expect(project.safeParse(withResult).success).toBe(false);
+  });
+
+  it('groups projects by id, outside any project file', () => {
+    const group = { id: 'g1', name: 'Dissertation', collapsed: false, projects: ['p1'] };
+    expect(projectGroup.parse(group)).toEqual(group);
+    expect(projectGroup.safeParse({ ...group, projects: [''] }).success).toBe(false);
   });
 
   it('ties cluster-robust SEs to a grouping column', () => {
