@@ -1,4 +1,4 @@
-"""Check (5.6): the diagnostic tests and the plots and tables behind the assumption cards. Owned by agent B."""
+"""Check (5.6): the diagnostic tests and the plots and tables behind the assumption cards."""
 
 import pandas as pd
 

@@ -1,4 +1,4 @@
-"""Clean (5.2): the block pipeline and the data health check. Owned by agent A."""
+"""Clean (5.2): the block pipeline and the data health check."""
 
 import pandas as pd
 

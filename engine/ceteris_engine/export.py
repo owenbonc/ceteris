@@ -1,4 +1,4 @@
-"""The runnable Python script every project exports (5.10). Owned by agent I."""
+"""The runnable Python script every project exports (5.10)."""
 
 from .contracts import Project
 

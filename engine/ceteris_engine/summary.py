@@ -1,4 +1,4 @@
-"""Summary (5.3). Owned by agent A."""
+"""Summary (5.3)."""
 
 import pandas as pd
 

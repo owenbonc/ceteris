@@ -1,4 +1,4 @@
-"""Built terms (5.5): log, power, interaction, dummies and rescale, from their recipes. Owned by agent A."""
+"""Built terms (5.5): log, power, interaction, dummies and rescale, from their recipes."""
 
 import pandas as pd
 

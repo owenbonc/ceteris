@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import json
 from io import BytesIO
@@ -7,7 +8,7 @@ import pytest
 
 from ceteris_engine import clean, io, protocol, terms
 from ceteris_engine.contracts import Table
-from ceteris_engine.regression import estimate
+from ceteris_engine.regression import estimate, refine
 
 CSV = b"wage,educ\n3.10,11\n3.24,12\n3.00,11\n"
 SPEC = {"outcome": "wage", "regressors": ["educ"], "se": "HC1"}
@@ -20,7 +21,7 @@ def ask(type_: str, payload: dict, id_: str = "r1", data: bytes | None = None) -
 
 @pytest.fixture
 def data_modules(monkeypatch):
-    """Stand-ins for agent A's reading, cleaning and term modules, so the protocol's caching is tested on its own."""
+    """Stand-ins for the reading, cleaning and term modules, so the protocol's caching is tested on its own."""
     monkeypatch.setattr(io, "read_file", lambda data, fmt: Table(pd.read_csv(BytesIO(data)), {}))
     monkeypatch.setattr(io, "column_meta", lambda table: [{"name": c, "kind": "numeric"} for c in table.frame])
     monkeypatch.setattr(clean, "apply_pipeline", lambda frame, blocks: (frame, []))
@@ -63,6 +64,15 @@ def test_a_malformed_envelope_gets_a_bad_request_answer(text):
 def test_a_dataset_is_keyed_by_the_sha256_of_its_bytes(data_modules):
     assert load() == hashlib.sha256(CSV).hexdigest()
     assert load() == hashlib.sha256(CSV).hexdigest()
+
+
+def test_a_sample_comes_back_with_its_file_bytes_whose_hash_keys_it(monkeypatch):
+    sample = b"wage,educ\n3.10,11\n\xff\x00\n"
+    monkeypatch.setattr(io, "read_sample", lambda name: (sample, Table(pd.DataFrame({"wage": [3.1]}), {})))
+    monkeypatch.setattr(io, "column_meta", lambda table: [])
+    result = ask("loadSample", {"name": "wage1"})["result"]
+    assert base64.b64decode(result["bytes"]) == sample
+    assert result["meta"]["hash"] == hashlib.sha256(sample).hexdigest()
 
 
 def test_a_dataset_without_its_bytes_is_refused():
@@ -111,6 +121,38 @@ def test_a_malformed_model_spec_is_refused_in_plain_english(data_modules):
     response = ask("estimate", {"key": key, "spec": SPEC | {"se": "cluster"}, "focus": "educ", "smallSample": False})
     assert response["error"]["kind"] == "bad-request"
     assert response["error"]["message"].startswith("The engine got a malformed request: clusterBy should be")
+
+
+BAD_FILTER = {"id": "b1", "enabled": True, "kind": "filter", "params": {"column": "educ", "op": "=~", "value": 12}}
+NO_POWER = {"id": "r1", "name": "educsq", "kind": "power", "inputs": ["educ"], "params": {}}
+ASKED = {"spec": SPEC, "smallSample": False}
+
+
+@pytest.mark.parametrize(
+    ("type_", "payload", "where"),
+    [
+        ("applyPipeline", {"clean": [BAD_FILTER], "terms": []}, "clean[0].params.op"),
+        ("applyPipeline", {"clean": [], "terms": [NO_POWER]}, "terms[0].params.power"),
+        ("runTest", ASKED | {"test": {"kind": "joint", "terms": "educ"}}, "test.terms"),
+        ("helper", ASKED | {"helper": {"kind": "quadratic", "term": "educ"}}, "helper.square"),
+    ],
+)
+def test_a_malformed_block_recipe_test_or_helper_is_refused_before_any_module_sees_it(
+    data_modules, monkeypatch, type_, payload, where
+):
+    dataset = load()
+    held = pipeline(dataset)
+    key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
+
+    def unreachable(*_, **__):
+        raise AssertionError("a module got a malformed request")
+
+    for module, name in [(clean, "apply_pipeline"), (terms, "build_terms"), (refine, "restriction_test")]:
+        monkeypatch.setattr(module, name, unreachable)
+    monkeypatch.setattr(refine, "helper", unreachable)
+    response = ask(type_, payload | ({"dataset": dataset} if type_ == "applyPipeline" else {"key": key}))
+    assert response["error"]["kind"] == "bad-request"
+    assert response["error"]["message"].startswith(f"The engine got a malformed request: {where} should be")
 
 
 def test_a_result_holding_nan_becomes_an_internal_error_not_invalid_json(data_modules, monkeypatch):

@@ -6,6 +6,7 @@ missing-pipeline, and the client re-sends it. Every request is idempotent. Cache
 modules this dispatches to never mutate the frames they are given.
 """
 
+import base64
 import hashlib
 import json
 import platform
@@ -32,11 +33,8 @@ from .regression import diagnose, estimate, refine  # noqa: E402
 FORMATS = ("csv", "xlsx", "dta")
 SAMPLES = ("wage1", "wage2", "gpa1", "hprice1", "ceosal1", "401ksubs")
 SE_TYPES = ("classical", "HC0", "HC1", "HC2", "HC3", "cluster")
-BLOCKS = ("dropMissing", "filter", "markMissing", "dropDuplicates", "rename")
-RECIPES = ("log", "power", "interaction", "dummies", "rescale")
 DIAGNOSTICS = ("reset", "breuschPagan", "white", "jarqueBera")
 RESTRICTIONS = ("joint", "linear", "restrictions")
-HELPERS = ("logs", "quadratic", "interaction")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 # shortcut: a fixed count of built frames, not a memory budget; measure memory with 100k-row datasets before raising it.
 _FRAMES_KEPT = 8
@@ -136,7 +134,9 @@ def _load_dataset(p: dict[str, Any]) -> dict[str, Any]:
 def _load_sample(p: dict[str, Any]) -> dict[str, Any]:
     name = _choice(p, "name", SAMPLES)
     data, table = io.read_sample(name)
-    return _keep(hashlib.sha256(data).hexdigest(), _Dataset(table, name.upper(), "sample"))
+    meta = _keep(hashlib.sha256(data).hexdigest(), _Dataset(table, name.upper(), "sample"))
+    # JSON carries the file's bytes as base64, for the project to keep in data/ like any loaded file.
+    return {"meta": meta, "bytes": base64.b64encode(data).decode("ascii")}
 
 
 def _keep(digest: str, dataset: _Dataset) -> dict[str, Any]:
@@ -160,10 +160,10 @@ def _compare_rows(p: dict[str, Any]) -> dict[str, Any]:
 
 
 def _apply_pipeline(p: dict[str, Any]) -> dict[str, Any]:
+    blocks = _kinds(p, "clean", _BLOCKS)
+    recipes = _kinds(p, "terms", _RECIPES)
     digest = _hash(p, "dataset")
     dataset = _dataset(digest)
-    blocks = _kinds(p, "clean", BLOCKS)
-    recipes = _kinds(p, "terms", RECIPES)
     cleaned, clean_warnings = clean.apply_pipeline(dataset.table.frame, blocks)
     built, term_warnings = terms.build_terms(cleaned, recipes)
     key = (digest, content_hash(blocks), content_hash(recipes))
@@ -210,9 +210,9 @@ def _estimate(p: dict[str, Any]) -> Any:
 
 
 def _run_test(p: dict[str, Any]) -> Any:
-    held, spec, small_sample = _frame(p), _spec(p, "spec"), _flag(p, "smallSample")
-    test = _object(p, "test")
-    kind = _choice(test, "kind", DIAGNOSTICS + RESTRICTIONS + ("nested",))
+    test = _item(p.get("test"), "test", _TESTS)
+    spec, small_sample, held = _spec(p, "spec"), _flag(p, "smallSample"), _frame(p)
+    kind = test["kind"]
     if kind in DIAGNOSTICS:
         return diagnose.diagnostic_test(held.frame, spec, kind)
     if kind in RESTRICTIONS:
@@ -232,12 +232,9 @@ def _run_test(p: dict[str, Any]) -> Any:
 
 
 def _helper(p: dict[str, Any]) -> Any:
-    held = _frame(p)
-    request = _object(p, "helper")
-    _choice(request, "kind", HELPERS)
-    return refine.helper(
-        held.frame, _spec(p, "spec"), request, recipes=held.recipes, small_sample=_flag(p, "smallSample")
-    )
+    request = _item(p.get("helper"), "helper", _HELPERS)
+    spec, small_sample, held = _spec(p, "spec"), _flag(p, "smallSample"), _frame(p)
+    return refine.helper(held.frame, spec, request, recipes=held.recipes, small_sample=small_sample)
 
 
 def _diagnose(p: dict[str, Any]) -> Any:
@@ -283,9 +280,6 @@ def _frame(p: dict[str, Any]) -> _Frame:
         )
     _frames.move_to_end(cache_key)
     return held
-
-
-# Input checks: the TypeScript side validates with zod, and these keep a malformed request from reaching the modules.
 
 
 def _bad(field: str, what: str) -> EngineError:
@@ -355,10 +349,108 @@ def _bytes(p: dict[str, Any], field: str) -> bytes:
     return bytes(value)
 
 
-def _kinds(p: dict[str, Any], field: str, kinds: tuple[str, ...]) -> list[dict[str, Any]]:
+class _Is(NamedTuple):
+    """A check on one value, and what the value should be, for the bad-request message."""
+
+    ok: Callable[[Any], bool]
+    what: str
+
+
+class _Each(NamedTuple):
+    """A list of at least one item, each of the shape."""
+
+    shape: _Shape
+
+
+# An object's shape maps each key to its check; a key ending in "?" may be left out.
+type _Shape = _Is | _Each | dict[str, _Shape]
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _one_of(*options: Any) -> _Is:
+    return _Is(lambda value: value in options, "one of " + ", ".join(map(str, options)))
+
+
+def _exactly(count: int) -> _Is:
+    def ok(value: Any) -> bool:
+        return isinstance(value, list) and len(value) == count and all(map(_NAME.ok, value))
+
+    return _Is(ok, f"{count} names")
+
+
+_NAME = _Is(lambda value: isinstance(value, str) and value != "", "a non-empty string")
+_FLAG = _Is(lambda value: isinstance(value, bool), "true or false")
+_NUMBER = _Is(_number, "a number")
+_CELL = _Is(lambda value: isinstance(value, str) or _number(value), "a text or number value")
+_HASH = _Is(lambda value: isinstance(value, str) and _SHA256.fullmatch(value) is not None, "a SHA-256 hash")
+_NONZERO = _Is(lambda value: _number(value) and value != 0, "a non-zero number")
+_COMBINATION = _Each({"term": _NAME, "weight": _NUMBER})
+_DUMMY: dict[str, _Shape] = {"name": _NAME, "values": _Each(_CELL)}
+
+# The shapes of model.ts's cleanBlock, termRecipe, testRequest and helperRequest, by kind.
+_BLOCK: dict[str, _Shape] = {"id": _NAME, "enabled": _FLAG}
+_BLOCKS: dict[str, dict[str, _Shape]] = {
+    "dropMissing": _BLOCK | {"params": {"columns": _Each(_NAME)}},
+    "filter": _BLOCK | {"params": {"column": _NAME, "op": _one_of("==", "!=", "<", "<=", ">", ">="), "value": _CELL}},
+    "markMissing": _BLOCK | {"params": {"columns": _Each(_NAME), "values": _Each(_CELL)}},
+    "dropDuplicates": _BLOCK | {"params": {}},
+    "rename": _BLOCK | {"params": {"from": _NAME, "to": _NAME}},
+}
+_RECIPE: dict[str, _Shape] = {"id": _NAME, "name": _NAME, "note?": _Is(lambda value: isinstance(value, str), "text")}
+_RECIPES: dict[str, dict[str, _Shape]] = {
+    "log": _RECIPE | {"inputs": _exactly(1), "params": {"dropNonPositive": _FLAG}},
+    "power": _RECIPE | {"inputs": _exactly(1), "params": {"power": _one_of(2, 3)}},
+    "interaction": _RECIPE | {"inputs": _exactly(2), "params": {}},
+    "dummies": _RECIPE | {"inputs": _Each(_NAME), "params": {"dummies": _Each(_DUMMY), "base": _Each(_CELL)}},
+    "rescale": _RECIPE | {"inputs": _exactly(1), "params": {"factor": _NONZERO}},
+}
+_TESTS: dict[str, dict[str, _Shape]] = {kind: {} for kind in DIAGNOSTICS} | {
+    "joint": {"terms": _Each(_NAME)},
+    "linear": {"combination": _COMBINATION, "value": _NUMBER, "direction?": _one_of("+", "-")},
+    "restrictions": {"restrictions": _Each({"combination": _COMBINATION, "value": _NUMBER})},
+    # The nested run's spec gets _spec's own checks where it is used.
+    "nested": {"against": {"runId": _NAME, "spec": {}, "pipelineHash": _HASH, "recipeHash": _HASH}},
+}
+_HELPERS: dict[str, dict[str, _Shape]] = {
+    "logs": {"term": _NAME},
+    "quadratic": {"term": _NAME, "square": _NAME, "at?": _NUMBER},
+    "interaction": {"term": _NAME, "by": _NAME, "interaction": _NAME, "at": _Each(_NUMBER)},
+}
+
+
+def _check(value: Any, shape: _Shape, where: str) -> None:
+    if isinstance(shape, _Is):
+        if not shape.ok(value):
+            raise _bad(where, shape.what)
+    elif isinstance(shape, _Each):
+        if not isinstance(value, list) or not value:
+            raise _bad(where, "a list of at least one item")
+        for i, item in enumerate(value):
+            _check(item, shape.shape, f"{where}[{i}]")
+    else:
+        if not isinstance(value, dict):
+            raise _bad(where, "an object")
+        for key, expected in shape.items():
+            name = key.removesuffix("?")
+            if name != key and name not in value:
+                continue
+            _check(value.get(name), expected, f"{where}.{name}")
+
+
+def _item(value: Any, where: str, shapes: dict[str, dict[str, _Shape]]) -> dict[str, Any]:
+    """One block, recipe, test or helper: its kind, then the keys and types that kind requires."""
+    _check(value, {"kind": _one_of(*shapes)}, where)
+    _check(value, shapes[value["kind"]], where)
+    return value
+
+
+def _kinds(p: dict[str, Any], field: str, shapes: dict[str, dict[str, _Shape]]) -> list[dict[str, Any]]:
     items = _list(p, field)
-    if not all(isinstance(item, dict) and item.get("kind") in kinds for item in items):
-        raise _bad(field, "a list of items, each of kind " + ", ".join(kinds))
+    for i, item in enumerate(items):
+        _item(item, f"{field}[{i}]", shapes)
     return items
 
 

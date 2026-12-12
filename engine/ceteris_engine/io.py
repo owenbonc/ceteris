@@ -1,4 +1,4 @@
-"""Reading datasets (5.1), comparing their rows (5.4) and paging the data grid. Owned by agent A."""
+"""Reading datasets (5.1), comparing their rows (5.4) and paging the data grid."""
 
 import pandas as pd
 

@@ -1,4 +1,4 @@
-"""Specification and hypothesis tests (5.5, 5.7) and the interpretation helpers. Owned by agent B."""
+"""Specification and hypothesis tests (5.5, 5.7) and the interpretation helpers."""
 
 import pandas as pd
 

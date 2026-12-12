@@ -1,4 +1,4 @@
-"""OLS with the model's SE type (5.5, rule 10). Owned by agent B."""
+"""OLS with the model's SE type (5.5, rule 10)."""
 
 import pandas as pd
 

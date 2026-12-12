@@ -13,7 +13,6 @@ type SampleName = Literal["wage1", "wage2", "gpa1", "hprice1", "ceosal1", "401ks
 type ColumnKind = Literal["numeric", "binary", "categorical", "text", "date"]
 type DiagnosticTest = Literal["reset", "breuschPagan", "white", "jarqueBera"]
 
-# Payload shapes, as model.ts names them.
 type CleanBlock = dict[str, Any]
 type TermRecipe = dict[str, Any]
 type ModelSpec = dict[str, Any]
@@ -22,7 +21,6 @@ type HelperRequest = dict[str, Any]
 type Project = dict[str, Any]
 type ColumnRef = dict[str, Any]  # {name, kind}
 
-# Result shapes, as engine.ts names them.
 type ColumnMeta = dict[str, Any]
 type HealthReport = dict[str, Any]
 type RowsResult = dict[str, Any]
