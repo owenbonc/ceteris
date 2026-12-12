@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2024", "dom", "dom.iterable"],
+    "jsx": "react-jsx",
+    "types": [],
+    "tsBuildInfoFile": "../../node_modules/.tmp/desktop-renderer.tsbuildinfo"
+  },
+  "include": ["renderer/src"]
+}

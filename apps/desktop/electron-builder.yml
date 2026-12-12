@@ -1,0 +1,24 @@
+# Installers for the host platform from the production build in out/. Main and preload are bundled, so the app ships
+# no node_modules; the renderer, Pyodide and its wheels go beside it as resources/web.
+appId: app.ceteris
+productName: Ceteris
+directories:
+  output: release
+files:
+  - package.json
+  - out/main/**
+  - out/preload/**
+extraResources:
+  - from: out/web
+    to: web
+mac:
+  target: [dmg, zip]
+  category: public.app-category.education
+  # Ad-hoc signature until release signing (agent I).
+  identity: '-'
+  hardenedRuntime: false
+win:
+  target: nsis
+linux:
+  target: AppImage
+  category: Education

@@ -1,0 +1,23 @@
+// The one IPC entry point: every message is parsed with its channel's schema before a handler sees it.
+import { channels, type Channel, type ChannelInput, type ChannelOutput } from '@ceteris/contracts';
+import { ipcMain, type IpcMainInvokeEvent } from 'electron';
+import { z } from 'zod';
+
+export type Handler<C extends Channel> = (input: ChannelInput<C>) => Promise<ChannelOutput<C>> | ChannelOutput<C>;
+export type Handlers = { [C in Channel]: Handler<C> };
+
+const channel = z.enum(Object.keys(channels) as [Channel, ...Channel[]]);
+// Typed per channel, so a channel's parsed input is known to fit its handler.
+const schemas: { [C in Channel]: { input: z.ZodType<ChannelInput<C>> } } = channels;
+
+function call<C extends Channel>(handlers: Handlers, name: C, input: unknown) {
+  return handlers[name](schemas[name].input.parse(input));
+}
+
+/** Answers the preload's invoke, only for the app's own page. */
+export function serve(handlers: Handlers): void {
+  ipcMain.handle('ceteris', (event: IpcMainInvokeEvent, name: unknown, input: unknown) => {
+    if (!event.senderFrame?.url.startsWith('app://ceteris/')) throw new Error('IPC from outside the app.');
+    return call(handlers, channel.parse(name), input);
+  });
+}
