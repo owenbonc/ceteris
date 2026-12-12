@@ -13,9 +13,9 @@ CSV = b"wage,educ\n3.10,11\n3.24,12\n3.00,11\n"
 SPEC = {"outcome": "wage", "regressors": ["educ"], "se": "HC1"}
 
 
-def ask(type_: str, payload: dict, id_: str = "r1") -> dict:
-    """Sends one request the way the worker does and reads the JSON response."""
-    return json.loads(protocol.respond({"id": id_, "type": type_, "payload": payload}))
+def ask(type_: str, payload: dict, id_: str = "r1", data: bytes | None = None) -> dict:
+    """Sends one request the way the worker does, a file's bytes beside the JSON, and reads the JSON response."""
+    return json.loads(protocol.respond(json.dumps({"id": id_, "type": type_, "payload": payload}), data))
 
 
 @pytest.fixture
@@ -28,7 +28,7 @@ def data_modules(monkeypatch):
 
 
 def load() -> str:
-    return ask("loadDataset", {"name": "wage.csv", "format": "csv", "bytes": CSV})["result"]["hash"]
+    return ask("loadDataset", {"name": "wage.csv", "format": "csv"}, data=memoryview(CSV))["result"]["hash"]
 
 
 def pipeline(dataset: str, clean_blocks: list | None = None) -> dict:
@@ -46,11 +46,16 @@ def test_init_reports_the_pinned_library_versions():
 
 
 @pytest.mark.parametrize(
-    "request_",
-    [{"type": "init", "payload": {}}, {"id": "r1", "type": "fit", "payload": {}}, {"id": "r1", "type": "init"}, "init"],
+    "text",
+    [
+        '{"type": "init", "payload": {}}',
+        '{"id": "r1", "type": "fit", "payload": {}}',
+        '{"id": "r1", "type": "init"}',
+        "{",
+    ],
 )
-def test_a_malformed_envelope_gets_a_bad_request_answer(request_):
-    response = json.loads(protocol.respond(request_))
+def test_a_malformed_envelope_gets_a_bad_request_answer(text):
+    response = json.loads(protocol.respond(text))
     assert response["ok"] is False
     assert response["error"]["kind"] == "bad-request"
 
@@ -58,6 +63,11 @@ def test_a_malformed_envelope_gets_a_bad_request_answer(request_):
 def test_a_dataset_is_keyed_by_the_sha256_of_its_bytes(data_modules):
     assert load() == hashlib.sha256(CSV).hexdigest()
     assert load() == hashlib.sha256(CSV).hexdigest()
+
+
+def test_a_dataset_without_its_bytes_is_refused():
+    response = ask("loadDataset", {"name": "wage.csv", "format": "csv"})
+    assert response["error"]["kind"] == "bad-request"
 
 
 def test_pipeline_and_recipe_hashes_are_canonical_and_repeatable(data_modules):

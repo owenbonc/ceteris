@@ -27,6 +27,6 @@ export type RunView = Pick<EstimateResult, 'n' | 'df' | 'rowsLost' | 'seType' | 
   fit: FitView;
 };
 
-export type TestView = ({ state: 'shown' } & TestResult) | ({ state: 'withheld' } & Pick<TestResult, 'test' | 'terms' | 'hypothesis'>);
+export type TestView = ({ state: 'shown' } & TestResult) | { state: 'withheld'; test: TestResult['test']; terms: string[] };
 
 export type HelperView = ({ state: 'shown' } & HelperResult) | { state: 'withheld'; kind: HelperResult['kind']; terms: string[] };

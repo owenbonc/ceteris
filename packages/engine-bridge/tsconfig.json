@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2024", "dom"],
+    "types": ["node", "vite/client"],
+    "allowJs": true,
+    "checkJs": true,
+    "tsBuildInfoFile": "../../node_modules/.tmp/engine-bridge.tsbuildinfo"
+  },
+  "include": ["src", "scripts", "vitest.config.ts"]
+}

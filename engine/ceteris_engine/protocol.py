@@ -64,8 +64,17 @@ def content_hash(value: Any) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def respond(request: Any) -> str:
-    """The worker's call: one request envelope in, its response envelope as JSON out."""
+def respond(text: str, data: Any = None) -> str:
+    """The worker's call: a request envelope as JSON in, its response envelope as JSON out.
+
+    data: a file's bytes for loadDataset, which travel beside the JSON as a buffer.
+    """
+    try:
+        request = json.loads(text)
+    except json.JSONDecodeError:
+        request = None
+    if data is not None and isinstance(request, dict) and isinstance(request.get("payload"), dict):
+        request["payload"]["bytes"] = bytes(data)
     response = handle(request)
     try:
         return _dumps(response)

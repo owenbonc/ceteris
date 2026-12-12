@@ -5,7 +5,7 @@ import tseslint from 'typescript-eslint';
 
 export default defineConfig([
   // .claude/ holds other sessions' worktrees when this runs from the main checkout.
-  globalIgnores(['**/dist/', '**/out/', '**/release/', '**/coverage/', '.claude/', 'docs/', 'engine/']),
+  globalIgnores(['**/dist/', '**/out/', '**/release/', '**/coverage/', '**/public/pyodide/', '.claude/', 'docs/', 'engine/']),
   js.configs.recommended,
   { files: ['**/*.{js,mjs,cjs}'], languageOptions: { globals: globals.node } },
   {
