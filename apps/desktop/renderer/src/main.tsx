@@ -1,7 +1,7 @@
-// Bootstrap page: the engine's state only. The shell and its design belong to agent D.
+// Bootstrap page: the engine's state only.
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { useEngineStatus } from './state';
+import { engine, useEngineStatus } from './state';
 
 function EngineLine() {
   const engine = useEngineStatus();
@@ -11,6 +11,7 @@ function EngineLine() {
   return <p role="status">{`Engine ready: Python ${python}, pandas ${pandas}, statsmodels ${statsmodels}`}</p>;
 }
 
+engine.start();
 const root = document.getElementById('root');
 if (!root) throw new Error('index.html has no #root element.');
 createRoot(root).render(

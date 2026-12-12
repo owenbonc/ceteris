@@ -1,5 +1,5 @@
-// The renderer's project store and the hooks every screen reads. Agent C fills the stubs; the engine status is real.
-// Reads return empty values until then, so the shell can render; actions reject with "not implemented".
+// The renderer's project store and the hooks every screen reads. The rule-5 bridge is private to this module: steps get
+// masked views from the run actions and open results from `engine`, and only lock and promote reveal.
 import type {
   CardState,
   CleanBlock,
@@ -23,7 +23,7 @@ import type {
   TestRequest,
   TestView,
 } from '@ceteris/contracts';
-import { createBridge } from '@ceteris/engine-bridge';
+import { createBridge, type Bridge } from '@ceteris/engine-bridge';
 import { useSyncExternalStore } from 'react';
 
 /** Where the main area is. start: the composer for a new project, filed in a group when groupId is set (4.1). */
@@ -82,29 +82,46 @@ export const useEngineStatus = () => useStore((s) => s.engine);
 
 const notYet = (name: string) => Promise.reject(new Error(`not implemented: ${name}`));
 
-/** The app's one engine, behind the rule-5 bridge: steps get masked views from the actions below, never raw results. */
-export const bridge = createBridge({
-  restore: {
-    dataset: () => notYet('restore.dataset'),
-    pipeline: () => notYet('restore.pipeline'),
+let bridge: Bridge | undefined;
+
+/** The app's one engine behind the rule-5 bridge, booted on first use. Only actions.lock and actions.promote reveal. */
+function theBridge(): Bridge {
+  if (bridge) return bridge;
+  bridge = createBridge({
+    restore: {
+      dataset: () => notYet('restore.dataset'),
+      pipeline: () => notYet('restore.pipeline'),
+    },
+    appendLook: () => notYet('appendLook'),
+    record: () => notYet('record'),
+  });
+  bridge.request('init', {}).then(
+    (result) => {
+      set({ engine: { state: 'ready', ...result } });
+    },
+    (error: unknown) => {
+      set({ engine: { state: 'failed', message: error instanceof Error ? error.message : String(error) } });
+    },
+  );
+  return bridge;
+}
+
+/** Requests rule 5 never hides: rows, summary, health check, diagnose and the rest. Runs go through the actions. */
+export const engine: Pick<Bridge, 'request' | 'cancel'> & { start(): void } = {
+  /** Boots the engine now, so it is ready before a step asks; any request boots it too. */
+  start() {
+    theBridge();
   },
-  appendLook: () => notYet('appendLook'),
-  record: () => notYet('record'),
-});
-bridge.request('init', {}).then(
-  (result) => {
-    set({ engine: { state: 'ready', ...result } });
+  request: (type, payload) => theBridge().request(type, payload),
+  cancel() {
+    bridge?.cancel();
   },
-  (error: unknown) => {
-    set({ engine: { state: 'failed', message: error instanceof Error ? error.message : String(error) } });
-  },
-);
+};
 
 export const actions = {
   navigate(route: Route): void {
     set({ route });
   },
-  // The shell: projects, groups and settings.
   start: (_input: StartInput): Promise<void> => notYet('start'),
   openProject: (_path: string | null): Promise<void> => notYet('openProject'),
   restoreProject: (_projectId: string): Promise<void> => notYet('restoreProject'),
@@ -117,7 +134,6 @@ export const actions = {
   deleteGroup: (_groupId: string): Promise<void> => notYet('deleteGroup'),
   moveToGroup: (_projectId: string, _groupId: string | null): Promise<void> => notYet('moveToGroup'),
   setSettings: (_settings: Settings): Promise<void> => notYet('setSettings'),
-  // Datasets and estimands.
   addDataset: (_source: DatasetSource): Promise<void> => notYet('addDataset'),
   changeClean: (_dataset: string, _clean: CleanBlock[]): Promise<void> => notYet('changeClean'),
   changeTerms: (_dataset: string, _terms: TermRecipe[]): Promise<void> => notYet('changeTerms'),
@@ -138,5 +154,6 @@ export const actions = {
   /** Lock and see result: logs the lock, then reveals the run through the bridge, which logs the look first. */
   lock: (_threadId: string, _runId: string, _reason?: string): Promise<RunView> => notYet('lock'),
   unlock: (_threadId: string): Promise<void> => notYet('unlock'),
+  /** Adds the run as a robustness row and reveals it through the bridge, which logs the look first. */
   promote: (_threadId: string, _runId: string): Promise<void> => notYet('promote'),
 };
