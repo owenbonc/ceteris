@@ -45,7 +45,7 @@ The name comes from *ceteris paribus* ("all else equal"). Every regression coeff
 
 The sidebar follows a chat app's: on the left, on every screen. The main area does not imitate a chat. It is a workbench built for the current step (data grid, equation builder, results table, cards), laid out for the job rather than as a conversation.
 
-- **Sidebar:** "New session" at the top, then the user's sessions (recent first). The open session expands in place to show its three sections (4.2): Prepare with its steps, Questions with one entry per question, and Report. The open question unfolds into its own steps. They unfold as the user progresses: the section and question the user is in are open, with their steps indented under them; those already reached fold under a toggle, closed by default; those the user hasn't reached yet are not shown at all (4.2).
+- **Sidebar:** "New session" at the top, then the user's sessions (recent first). The open session expands in place to show its two sections (4.2): Prepare, with one entry per dataset, and Questions, with one entry per question showing the dataset it uses. The open dataset or question unfolds into its own steps. They unfold as the user progresses: the section and the dataset or question the user is in are open, with their steps indented under them; those already reached fold under a toggle, closed by default; those the user hasn't reached yet are not shown at all (4.2).
 - **Collapsed sidebar:** shrinks to a slim rail of circular buttons for the key actions: expand, new session, open project, and one circle per session, with a symbol for where it is (Prepare, or Specify or Conclude for its open question). Clicking a circle opens that session's sections beside the rail, unfolding the same way.
 - **Panels hide too:** the assumption cards, history and robustness panels can each be collapsed, so the main area can be just the current step.
 - **Start screen (main area):** a composer adapted for this app's inputs:
@@ -63,15 +63,18 @@ The user can type a question, attach a dataset, or both, then press Enter. There
 
 ### 4.2 Steps
 
-A session is one dataset and the questions asked of it: a different dataset is a new session. Its steps sit under the open session in the sidebar, in three sections.
+A session is one investigation: the datasets it uses and the questions asked of them. Its steps sit under the open session in the sidebar, in two sections.
 
 | Section | Steps | What happens |
 | --- | --- | --- |
-| Prepare | Data, Clean, Describe | Load, fix and look at the data, once for every question in the session. |
-| Questions | For each question: Question, then Specify (Model, Check) and Conclude (Result, Robustness) | Each question has its own page, where it is written (5.4), and its own steps: build the equation, check it is fit for purpose, then **lock** it, which shows the result; read it, test hypotheses on it, and show what changes under other reasonable choices. Every model tried for a question, with its tests and comparisons, stays inside that question. Lock and see result sits at the bottom right of Check; Model ends with Next to Check. |
-| Report | Report | One report for the whole session, covering every question (5.10). |
+| Prepare | For each dataset: Data, Clean, Describe | Load, fix and look at a dataset, once for every question that uses it. Add dataset loads another; joining datasets comes in a later phase (section 11). |
+| Questions | For each question: Question, then Specify (Model, Check) and Conclude (Result, Robustness, Report) | Each question has its own page, where it is written and its dataset picked (5.4), and its own steps: build the equation, check it is fit for purpose, then **lock** it, which shows the result; read it, test hypotheses on it, show what changes under other reasonable choices, and report it. Every model tried for a question, with its tests and comparisons, stays inside that question. Lock and see result sits at the bottom right of Check; Model ends with Next to Check. |
 
-A step appears only once the user reaches it, because a step not reached yet adds clutter and no information: Data from the start; each later step when the user presses the bottom-right Next that leads to it (Next on Data opens Clean, Next on Describe opens the first question, Next on Model opens Check, and so on); a question also when a typed question or the question-first track starts it, or when the user presses New question under the session's questions; Result and Robustness when the user locks that question's model, since Lock and see result opens Result; and Report when the user first presses Next to Report. Next is offered only once its own step is done: Next to Model once the question's page is complete, Next to Check after the first estimate. Each question keeps its own reached steps. Steps already reached stay in the sidebar and open freely, so going back is always possible; if a reached step's condition lapses (unlocking empties that question's Conclude steps), opening it says what it needs.
+The whole session also exports as one combined report from the session's menu (5.10).
+
+A step appears only once the user reaches it, because a step not reached yet adds clutter and no information: a dataset's Data when it is loaded; each later step when the user presses the bottom-right Next that leads to it (Next on Data opens Clean, Next on Describe opens the first question on that dataset, Next on Model opens Check, and so on); a question also when a typed question or the question-first track starts it, or when the user presses New question or Ask on another dataset (5.4); Result and Robustness when the user locks that question's model, since Lock and see result opens Result; and Report when the user presses Next to Report on that question. Next is offered only once its own step is done: Next to Model once the question's page is complete, Next to Check after the first estimate. Each dataset and each question keeps its own reached steps. Steps already reached stay in the sidebar and open freely, so going back is always possible; if a reached step's condition lapses (unlocking empties that question's Conclude steps), opening it says what it needs.
+
+A question typed first waits for its data: its page is saved and the session asks for a dataset (Phase 1: an upload or a sample; Phase 3: the dataset agent proposes some), and its Model opens once that dataset is loaded.
 
 Check loops back to Model: every fix made after a check is a new run in the question's history. The exact layout is settled by the wireframes (section 10).
 
@@ -100,11 +103,12 @@ A workflow is a kind of analysis: the shared flow (4.2) plus its own checks, car
 - Load CSV, XLSX or `.dta` from the user's device, or a sample dataset.
 - Sample datasets come from the `wooldridge` Python package (MIT licensed) and are bundled with the app, so they work offline from first launch. A licenses screen carries the package's notice and the textbook citation. Phase 1 offers WAGE1, WAGE2, GPA1, HPRICE1, CEOSAL1 and 401KSUBS, so every reasoning card has a textbook example.
 - Target size: up to about 100,000 rows by 50 columns, loading within the times the Phase 0 spike sets (P0.3). Larger files load with a clear warning about speed.
+- A session can hold several datasets: Add dataset, under Prepare, loads another with its own Clean and Describe, and each question uses one of them (5.4). Loading the same file twice gives the same dataset (same hash). Joining datasets on a key comes in a later phase (section 11).
 - Each column gets an inferred type (numeric, binary, categorical, text, date), which the user can change, and an optional plain-English description, filled from a `.dta` file's variable labels when it has them. The descriptions feed the agents in Phase 2.
 
 ### 5.2 Clean (works on rows)
 
-Clean opens with a data health check, run on the device: missing values per column, values that look like missing codes (such as -99, 999 or 9999 appearing far more often than their neighbours), duplicate rows, and columns that never vary. Each finding offers its block in one click (missing values: Drop missing; likely missing codes: Mark as missing; duplicate rows: Drop duplicates), and the user decides. A column that never varies gets a note instead, since Clean works on rows and such a column can't enter a model (MLR.3). The check looks only at whether the data is valid, never at relationships with the outcome (rule 4). An ordered pipeline of blocks. Each block can be turned off, moved or deleted, and the original data is never changed. Changes made after a question's first look are logged and listed in the report as sample changes (rule 3).
+Clean opens with a data health check, run on the device: missing values per column, values that look like missing codes (such as -99, 999 or 9999 appearing far more often than their neighbours), duplicate rows, and columns that never vary. Each finding offers its block in one click (missing values: Drop missing; likely missing codes: Mark as missing; duplicate rows: Drop duplicates), and the user decides. A column that never varies gets a note instead, since Clean works on rows and such a column can't enter a model (MLR.3). The check looks only at whether the data is valid, never at relationships with the outcome (rule 4). An ordered pipeline of blocks, one pipeline per dataset. Each block can be turned off, moved or deleted, and the original data is never changed. Changes made after a question's first look are logged and listed in the report as sample changes (rule 3).
 
 | Block | What it does |
 | --- | --- |
@@ -128,15 +132,16 @@ At estimation, rows missing any variable in the model are left out. The results 
 Each question opens on its own page, where it is written; the page must be complete before that question's Model. Fields:
 
 - the question in one line ("What is the effect of education on wages?")
+- the dataset it uses, from the session's datasets (picked automatically when there is one)
 - the outcome (y)
 - the variable of interest (the coefficient the question is about)
 - the unit of observation (person, firm, country, country-year)
 - the reading the user wants: a **causal effect** (holding the right things fixed) or a **descriptive association**. The cards adjust their wording: a causal reading needs the exogeneity reasoning; an association needs less, and the report says so.
 - the **expected sign** of the effect (positive, negative, none, or unsure), picked in one tap before the first estimate, with an optional line on why. It can't be edited after the first estimate, and it appears beside the result on Result and in the report, so the user sees whether theory and data agreed.
 
-The outcome and the variable of interest are fixed at the question's first estimate, like the expected sign. Changing either starts a new question in the same session, with its own expected sign, history and lock, and the report lists every question. Every model tried for the same question (adding a control, an F test on whether a term belongs, another SE type) stays inside that question's history.
+The outcome and the variable of interest are fixed at the question's first estimate, like the expected sign. Changing either starts a new question in the same session, with its own expected sign, history and lock, and the report lists every question. Every model tried for the same question (adding a control, an F test on whether a term belongs, another SE type) stays inside that question's history. **Ask on another dataset** copies a question (its text, outcome, variable of interest, unit, reading and expected sign) onto another of the session's datasets as a new question, matching variables by name and asking where a name is missing.
 
-**Planned or exploratory.** A question created before any question in the session has been looked at counts as planned, however many there are, so subgroups the user means to study are best written before the first lock. A question created after another question's first look is marked **Exploratory**, with "started after seeing the result of" that question, because the result may have prompted it: checking twelve subgroups at 5 percent finds at least one "significant" by chance about half the time. The question's page says so while it is written, so the label is no surprise, and nothing is blocked or hidden. A lead is tested on another dataset, which is a new session, where the question counts as planned. The marking is worked out from `log.jsonl` alone, like the model label (5.10), and sits beside it (for example "Exploratory · model pre-specified").
+**Planned or exploratory.** A question created before any question on the same dataset has been looked at counts as planned, however many there are, so subgroups the user means to study are best written before the first lock. A question created after another question's first look is marked **Exploratory**, with "started after seeing the result of" that question, because the result may have prompted it: checking twelve subgroups at 5 percent finds at least one "significant" by chance about half the time. The question's page says so while it is written, so the label is no surprise, and nothing is blocked or hidden. A lead is tested with Ask on another dataset, where the question counts as planned. A dataset counts as another only if its hash differs; a subset of the same data saved as a new file can't be told apart, so every report lists the session's datasets with their rows and hashes for the reader to judge. The marking is worked out from `log.jsonl` alone, like the model label (5.10), and sits beside it (for example "Exploratory · model pre-specified").
 
 In Phase 1 the user fills these in by hand. In Phase 2 the agent pre-fills them from the typed question for the user to confirm.
 
@@ -249,8 +254,8 @@ Deferred to a later phase (section 11). In Phase 1, an alternative that changes 
 - Any run can be promoted in one click to a robustness row of the locked model, or become the starting point of the next change.
 - Up to four runs can be compared side by side in one regression table.
 - **Label**, worked out from `log.jsonl` alone: the reported model is "Pre-specified" exactly when it was the locked model at the moment of the question's first look. Otherwise it is "Chosen after looking at M of N models": M is the question's runs looked at before the reported model was last locked, and N the runs created before that lock, the reported model included. The label covers this project only; work done elsewhere on the same data can't be counted, and the report says so.
-- The report opens with the session's questions counted as planned or exploratory (for example "5 questions: 2 planned, 3 exploratory", 5.4). Where several exploratory questions test the same outcome and variable of interest in different samples, it adds how many were significant at 5 percent beside how many chance alone would give (for example "1 of 12 significant; about 0.6 expected by chance").
-- The report shows each question with its expected sign and whether it was planned or exploratory, the reported model with its label and any reason given for switching (4.3), any cards left open at lock, the result with its joint tests, the robustness table, any sample changes made after the first look, and every model estimated with the tests run on it, marked looked at or not.
+- **Reports are per question:** each question's Report step shows its report. Every report opens with the session's context: how many questions it asked, planned or exploratory (for example "5 questions: 2 planned, 3 exploratory", 5.4), the datasets used with their rows and hashes, and, where several exploratory questions test the same outcome and variable of interest in different samples, how many were significant at 5 percent beside how many chance alone would give (for example "1 of 12 significant; about 0.6 expected by chance"). The whole session exports as one combined report from the session's menu.
+- A question's report shows the question with its expected sign and whether it was planned or exploratory, the reported model with its label and any reason given for switching (4.3), any cards left open at lock, the result with its joint tests, the robustness table, any sample changes made after the first look, and every model estimated with the tests run on it, marked looked at or not.
 - The report opens in the app and exports as HTML, which prints to PDF. Any regression table can be copied as a table that pastes into Word, Excel or Google Docs.
 - **Export:** a runnable Python script (pandas and statsmodels) that rebuilds each run's own pipeline and terms from their snapshots and re-estimates every run. The script pins the same library versions the app uses.
 
@@ -262,7 +267,7 @@ A session is saved as one project file, `.ctrs`, built the way careful empirical
 
 | Inside | What it holds |
 | --- | --- |
-| `data/` | The original dataset exactly as loaded, never modified, with its SHA-256 hash |
+| `data/` | Every dataset of the session exactly as loaded, never modified, each with its SHA-256 hash |
 | `recipe.json` | The Clean pipeline and term recipe snapshots by hash, questions with expected signs, model specs, card answers |
 | `log.jsonl` | Append-only log of every run, look, lock, unlock and sample change, with timestamps. Entries are never edited. |
 | `analysis.py` | The exported script (5.10), regenerated on every save |
@@ -271,7 +276,7 @@ A session is saved as one project file, `.ctrs`, built the way careful empirical
 
 - **Sharing:** the file always contains the data, and the save dialog says so.
 - **Saving:** while a project is open, the app keeps a working copy in its own data folder and autosaves there. It writes the `.ctrs` file on save and on close, to a temporary file that then replaces the old one, so a crash never leaves a half-written project, and after a crash it offers to restore the working copy.
-- **Opening:** Ceteris checks the data hash. If the library versions differ from the file's, it warns that results may differ slightly.
+- **Opening:** Ceteris checks each dataset's hash. If the library versions differ from the file's, it warns that results may differ slightly.
 - **Honest limits:** the log is append-only but not tamper-evident: it records honest work and doesn't prove it. The project file and `analysis.py` hold every run's full results, so rule 5 governs the app's screens and report, not files opened outside the app. Rule 5 is a nudge and a record, not a barrier: it stops the app from showing the result before the lock, not someone working it out on purpose from numbers on screen (for example from Describe's correlations and standard deviations), and anyone set on p-hacking can use other software anyway.
 
 ### 5.12 Formula display rule
@@ -280,7 +285,7 @@ Formulas show their components rather than Greek shorthand: $\operatorname{Cov}(
 
 ### 5.13 Help (in Settings)
 
-Help is a section of Settings, reached from Settings and from the info links beside each rule (section 10); the sidebar doesn't carry it. It opens with About (what Ceteris is, an all-in-one econometrics tool that also teaches, with its version and licence), then How to use Ceteris (a short guide to the three sections, what each step does, and the keyboard shortcuts), then Why Ceteris works this way: one page that explains in plain English every rule that shapes a result, with a contents menu at its top that drops down when clicked and jumps to an entry, though the user can also simply scroll through it:
+Help is a section of Settings, reached from Settings and from the info links beside each rule (section 10); the sidebar doesn't carry it. It opens with About (what Ceteris is, an all-in-one econometrics tool that also teaches, with its version and licence), then How to use Ceteris (a short guide to the two sections, what each step does, and the keyboard shortcuts), then Why Ceteris works this way: one page that explains in plain English every rule that shapes a result, with a contents menu at its top that drops down when clicked and jumps to an entry, though the user can also simply scroll through it:
 
 - why the result is hidden until the model is locked, what counts as a look, and how the report's label is worked out (rule 5, 5.10); that having a position is fine, since the lock asks only that the position doesn't decide which evidence counts; and how planned and exploratory questions differ (5.4)
 - the standard errors: HC1 as the headline, the HC3 column below 250 observations and why the conclusion follows it, cluster-robust SEs, and why no test picks the type (rule 10)
@@ -315,7 +320,7 @@ Every entry has the same shape: the rule in one line, why it exists, what it mea
 
 ## 8. Engine contract
 
-Every message is a request with an id and a typed payload, and gets exactly one response with the same id: either a typed result or a typed error with a plain-English message. Payloads are validated with zod on the TypeScript side, and the Python entry points check their inputs. Requests are keyed by content, a model spec plus pipeline and recipe hashes, so the engine keeps no state that matters and refits after a project reopens; run ids are created by the UI. The engine always returns full statistics; the bridge withholds what rule 5 hides until `reveal` (section 6), and a test enforces it.
+Every message is a request with an id and a typed payload, and gets exactly one response with the same id: either a typed result or a typed error with a plain-English message. Payloads are validated with zod on the TypeScript side, and the Python entry points check their inputs. Requests are keyed by content, a dataset hash, a model spec and pipeline and recipe hashes, so the engine keeps no state that matters and refits after a project reopens; run ids are created by the UI. The engine always returns full statistics; the bridge withholds what rule 5 hides until `reveal` (section 6), and a test enforces it.
 
 | Request | Payload | Result |
 | --- | --- | --- |
@@ -337,17 +342,17 @@ type Session = {
   id: string; name: string; createdAt: string;
   track: "data-first" | "question-first";
   workflow: string;             // "regression-cross-section" in Phase 1
-  dataset: DatasetMeta | null;
-  clean: CleanBlock[];          // the current pipeline, shared by every question
-  terms: TermRecipe[];          // the current term recipes
+  datasets: Dataset[];          // one or more once data is loaded; each question uses one
   pipelines: Record<string, CleanBlock[]>;  // frozen snapshots by hash, one per pipeline a run used
   recipes: Record<string, TermRecipe[]>;    // frozen snapshots by hash
   threads: Thread[];            // one per question
-  reached: string[];            // Prepare and Report steps the user has reached, which the sidebar shows (4.2)
+  reached: string[];            // Prepare steps the user has reached, per dataset, which the sidebar shows (4.2)
   runs: Run[];                  // never deleted while the session exists
 };
+type Dataset = { meta: DatasetMeta; clean: CleanBlock[]; terms: TermRecipe[] };  // clean, terms: its current pipeline and recipes, shared by every question on it
 type Thread = {
   id: string;
+  dataset: string | null;       // the hash of the dataset it uses; null while a question-first session has no data
   question: Question;
   smallSample: boolean;         // set once any run in the question has under 250 observations, never cleared: HC3 column, conclusion follows it (rule 10)
   lockedRunId: string | null;
@@ -410,7 +415,7 @@ type AgentGuess = { candidate: string; betaSign: "+" | "-" | "?"; covSign: "+" |
 ### Phase 1: guided OLS, no agents
 
 1. From the start screen, a question only, a dataset only, or both each lands on the right track and step (section 4.1).
-2. CSV, XLSX and `.dta` files up to 100,000 by 50 load within the times P0.3 sets, and `.dta` variable labels become column descriptions. Bigger files show the speed warning.
+2. CSV, XLSX and `.dta` files up to 100,000 by 50 load within the times P0.3 sets, and `.dta` variable labels become column descriptions. A second dataset loads into the same session with its own Clean and Describe, and Ask on another dataset copies a question onto it. Bigger files show the speed warning.
 3. Every Clean block can be turned off, moved and deleted, and the original data's hash never changes. On a fixture built with each problem, the data health check lists the missing values per column, the likely missing codes, the duplicate rows and the constant columns, each missing-value, missing-code and duplicate finding with its one-click block and each constant column with its note. A Clean change made after a question's first look appears in the report as a sample change.
 4. In Model, a new variable can be built from the tray's small plus without leaving the step, variables go into the equation by dragging or by keyboard, and a variable's details card opens on hover or click, including dummy × dummy interactions and dummies from combinations of columns. Every built term is stored as a recipe. A log of a non-positive value is refused with the two options in 5.5 and no shift. Dummies leave out and name a base group, and a column with more than 50 categories asks first.
 5. Model stays hidden until the question's page has an outcome, a variable of interest, a reading and an expected sign (one tap; the reason is optional). The expected sign, the outcome and the variable of interest can't change after the question's first estimate; changing the outcome or the variable of interest starts a new question. The expected sign appears beside the result on Result and in the report.
@@ -427,7 +432,7 @@ type AgentGuess = { candidate: string; betaSign: "+" | "-" | "?"; covSign: "+" |
 16. The exported Python script runs natively and reproduces every run to a relative $10^{-8}$.
 17. A full session's network log shows no request containing dataset content. In Phase 1 the only request is the update check, and the content security policy blocks every other origin.
 18. CI builds installers for macOS (Apple Silicon and Intel) and Windows, ad-hoc signs the macOS app, and publishes them to GitHub Releases. Once the repo is public, a copy downloaded through a browser onto a second machine installs, opens with the network off, runs a full session on a bundled sample, saves a `.ctrs` file, and reopens it with every run intact. When a newer release exists, the app says so and links to it; until the repo is public, that is tested against a stub release feed.
-19. A saved `.ctrs` file unzips to the layout in 5.11. Its `data/` file matches the original byte for byte and hash, a re-saved project's log begins with the old log unchanged, and its `analysis.py` reproduces every run outside the app. Killing the app mid-save leaves the previous file intact, the working copy restores after a crash, and a library version change shows a warning on open.
+19. A saved `.ctrs` file unzips to the layout in 5.11. Its `data/` files match the originals byte for byte and hash, a re-saved project's log begins with the old log unchanged, and its `analysis.py` reproduces every run outside the app. Killing the app mid-save leaves the previous file intact, the working copy restores after a crash, and a library version change shows a warning on open.
 20. The sidebar and every panel can be collapsed, and the collapsed rail keeps the key actions and a circle per session showing its stage.
 21. Icon-only buttons all have a tooltip and an accessible name, and the diagrams listed in section 10 appear on their cards and steps. Help (5.13) has About, How to use Ceteris and an entry for every rule it lists, and every info link opens its entry. The Explanations switch starts on Concise, Detailed adds every teaching text, switching never changes a number, a warning or a rule, and each how-to hint retires once its action is first done.
 22. Three classmates who have never used Python each get from a CSV to a locked model and its result in under 15 minutes without help (a manual check, recorded in the PR).
@@ -457,7 +462,7 @@ type AgentGuess = { candidate: string; betaSign: "+" | "-" | "?"; covSign: "+" |
 The long-term aim is one tool for research economists, industrial economists, competition economists and data analysts in tech. Each later workflow plugs into the same flow (4.4). Order agreed with Owen on December 12, 2026: shared foundations, then industrial, then competition.
 
 1. **Deferred from Phase 1** (December 12 review): follow-up questions that change the estimand (the median via LAD with its own standard errors, group differences via interactions, a split sample or a robust Chow test on the full set of interactions, a different outcome form, a subpopulation; each needs a per-question sample in the data model), WLS and feasible GLS, the Fill missing and Flag unusual blocks, Standardize, saving a project without its data, rerunning locked models when library versions change, and a workflow interface that suggests the right workflow from the question or data once a second workflow exists.
-2. **Shared foundations:** panel data (fixed and random effects, Hausman test), regression tables exported as LaTeX and Word, coefficient plots, a specification curve in Robustness (every reasonable specification's estimate in one chart), and a multiple-testing correction (Holm, false discovery rate) when many outcomes are tested.
+2. **Shared foundations:** joining two datasets on a key (with checks for unmatched rows and duplicated keys), panel data (fixed and random effects, Hausman test), regression tables exported as LaTeX and Word, coefficient plots, a specification curve in Robustness (every reasonable specification's estimate in one chart), and a multiple-testing correction (Holm, false discovery rate) when many outcomes are tested.
 3. **Difference-in-differences and event studies**, with a pre-trends plot and placebo dates. Used by every audience: policy evaluation, product launches, and before-and-after damages.
 4. **Industrial organization:** IV and 2SLS first (first-stage F, overidentification test), because prices are set by firms and so are endogenous in demand equations. Then demand estimation (logit and nested logit first) and production functions.
 5. **Competition workflows:** cartel overcharge and damages (before-during-after dummy regressions, yardstick and difference-in-differences comparisons), pass-through regressions, market definition (hypothetical monopolist test and critical loss), and diversion ratios with upward pricing pressure. Diversion ratios and merger effects reuse the demand models from the industrial organization step.
