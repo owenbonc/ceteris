@@ -1,6 +1,6 @@
 # SPEC: Ceteris
 
-> Status: confirmed by Owen on December 12, 2026, and revised the same day after an independent review (the Handover's review sub-page) and after Owen's first wireframe review. Owen approved the wireframes the same day, after his second review. This file is the source of truth: later requests change it first, then the code.
+> Status: confirmed by Owen on December 12, 2026, and revised the same day after an independent review (the Handover's review sub-page) and after Owen's first wireframe review. Owen approved the wireframes the same day (section 10). This file is the source of truth: later requests change it first, then the code.
 
 ## 1. Purpose
 
@@ -19,6 +19,7 @@ The name comes from *ceteris paribus* ("all else equal"). Every regression coeff
 ## 2. Who it's for and how it ships
 
 - **Users:** anyone doing applied econometrics: economics students, research, industrial and competition economists, and data analysts in tech, including those who can reason about economics but don't code. Their tools arrive phase by phase (section 11).
+- **Aimed at industry** (Owen, December 12): the main audience is economists and analysts in industry (tech, consulting, competition and policy work), where decisions ride on an estimate, many users weren't trained as econometricians, and data must stay on the device. Academic researchers aren't the target.
 - **Students too:** the Detailed explanations teach each step, assuming one econometrics course, so the same app helps students learn. Owen uses it on his own coursework.
 - **How it ships:** a free desktop app for macOS and Windows, downloaded from the repo's GitHub Releases and run on the user's own laptop, the way Stata is. It's built like applyr (Electron). No accounts, and it works fully offline once installed.
 - **Web demo:** an optional later add-on (section 11). The same interface can be built as a web page with sample datasets only, for a link in applications.
@@ -380,7 +381,7 @@ type AgentGuess = { candidate: string; betaSign: "+" | "-" | "?"; covSign: "+" |
 
 ## 10. UI direction
 
-- **Process:** low-fidelity wireframes of every step, as a Claude artifact Owen can open, click through and comment on. Owen approves them before any UI code. Owen approved them on December 12, 2026 (artifact version `1797083683-b702`, kept in the repo as `docs/design/wireframes.html`). Then `impeccable` (`PRODUCT.md`, `DESIGN.md`, craft floor) and Emil Kowalski's skills guide the build, with `impeccable` audit and critique, `review-animations` and `break-ui` before merge.
+- **Process:** low-fidelity wireframes of every step, as a Claude artifact Owen can open, click through and comment on. Owen approves them before any UI code. Owen approved them on December 12, 2026 (artifact version `1797096422-b464`, kept in the repo as `docs/design/wireframes.html`). Then `impeccable` (`PRODUCT.md`, `DESIGN.md`, craft floor) and Emil Kowalski's skills guide the build, with `impeccable` audit and critique, `review-animations` and `break-ui` before merge.
 - **Show it when it's needed.** A control appears only at the step that needs it, and only once it can be used: anything that belongs to a later stage, such as Lock before an estimate, History before a second run or Compare before two, stays hidden until then, because it adds clutter and no information. How-to hints ("Drag a variable in", "Press + to build a new variable") show only where something is empty and only until the user has done that action once, in either setting; Show tips again in Settings brings them back, and screen readers keep the instructions in accessible names. Assumption cards live only on Check, which appears after the first estimate; Model doesn't repeat them. The result on the variable of interest appears when the user locks the model (rule 5); until then the minimum detectable effect and the standard error show beside the Lock and see result button, with no placeholder for the hidden numbers.
 - **Symbols over words on buttons.** Buttons use icons, with a tooltip and an accessible name. A text label appears only when it carries information the icon can't (for example "Lock and see result", or a count).
 - **Diagrams where they explain faster than text:**
@@ -482,6 +483,7 @@ The long-term aim is one tool for research economists, industrial economists, co
 9. **Replication package export** following the social science data editors' README template, and Stata do-file export.
 10. **Causal diagram builder:** the user draws their assumed causal diagram and the app derives which controls are needed and flags mediators and colliders.
 11. **Agent autopilot** (Owen, December 12): an agent that does what a careful econometrician would, from question to locked model, under the user's own rules. It proposes the model from the question and economic reasoning, with a reason for each choice, before any result. The bridge withholds the hidden result from it until the model is locked (rule 5), while it runs and acts on the diagnostics as the user would on Check. Every model it tries is kept and disclosed, and the report says the model was specified by the agent and approved by the user, with the usual label (5.10). It selects variables from the data only with methods whose inference accounts for the selection, such as post-double-selection lasso (Belloni, Chernozhukov and Hansen 2014) or double machine learning, which needs a carve-out in rule 4; it never searches specifications for significance or fit. The user approves each decision and can override it, since a named economist answers for the specification. It runs as a tool-using loop that calls the local engine, so data still never leaves the device (rule 1). It needs Phases 2 and 3 and the causal diagram builder.
+12. **Method-recommending agent** (Owen, December 12; out of scope for the foreseeable future): an agent that proposes newer or better-suited econometric techniques for the user's setting (for example a staggered-adoption DiD estimator in place of two-way fixed effects), justified by the design before any result and never by which answer a method gives (rules 4 and 5). It needs the method library and the autopilot's guardrails.
 12. **Other:** a web demo with sample datasets only; integrations, starting with exporting an analysis to Notion (the user's own Notion connection, as applyr does, or a small server, decided then); a local model through Ollama.
 
 ## 12. Open items

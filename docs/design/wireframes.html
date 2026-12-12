@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ceteris wireframes</title>
-<meta name="claude:search" content="Low-fidelity, click-through wireframes of every screen of Ceteris, an all-in-one econometrics desktop app. Click the app's sidebar or the screen index to move between the start screen, Prepare, Specify and Conclude steps, dialogs, Settings and its Help section, at two window sizes. Mostly white with plum text and a few soft pink, lavender and blue accents. Also called mockups, screen flows or a UI prototype.">
+<meta name="claude:search" content="Low-fidelity, click-through wireframes of every screen of Ceteris, an all-in-one econometrics desktop app. Click the app's sidebar or the screen index to move between the start screen, a project's datasets and estimands with their steps, dialogs, Settings and its Help section, at two window sizes. Mostly white with plum text and a few soft pink, lavender and blue accents. Also called mockups, screen flows or a UI prototype.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600&display=swap">
 <style>
@@ -66,7 +66,7 @@ table{border-collapse:separate;border-spacing:0;width:100%;font-variant-numeric:
 .side{width:272px;flex:none;border-right:1px solid var(--line);display:flex;flex-direction:column;padding:14px 12px;gap:2px}
 .rail{width:64px;flex:none;border-right:1px solid var(--line);display:none;flex-direction:column;align-items:center;padding:14px 0;gap:10px}
 .f-collapsed .side{display:none}.f-collapsed .rail{display:flex}
-/* only the sessions scroll; New session, the info page and Settings stay put */
+/* only the projects scroll; New project, the info page and Settings stay put */
 .sesslist{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:2px}
 .rail .sesslist{align-items:center;gap:10px;padding:4px 6px;scrollbar-width:thin}
 .brand{display:flex;align-items:center;gap:8px;font-weight:600;font-size:16px;padding:2px 6px 10px}
@@ -89,22 +89,44 @@ table{border-collapse:separate;border-spacing:0;width:100%;font-variant-numeric:
 .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .side h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2);padding:14px 8px 4px;font-weight:600}
 .sess{font-weight:500}
-/* the open session's stages: only what can be used yet; the stage you are in is open, earlier ones fold under a toggle */
+/* the open project: two sections, Datasets (one entry per dataset) and Estimands (one entry per estimand). The section and the dataset or
+   estimand you are in are open, with their steps indented; the rest fold under a toggle; a step not reached yet is not drawn */
 .tree{margin:2px 0 6px 14px;display:flex;flex-direction:column;gap:1px;flex:none}
 .stg{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;border-radius:10px;padding:6px 8px;text-align:left;font-size:13px;font-weight:600}
+.stg{transition:background .15s,scale .12s}
 .stg:hover{background:rgba(79,63,99,.07)}
+.stg:active{scale:.98}
 .stg .tw{margin-left:auto;color:var(--ink-2);transition:transform .2s cubic-bezier(.3,1,.4,1)}
 .stg[aria-expanded=true] .tw{transform:rotate(90deg)}
 .steps{margin:1px 0 4px 16px;padding-left:10px;border-left:1px solid var(--line);display:flex;flex-direction:column;gap:1px}
 .steps .nav{padding:5px 8px}
 .f-start .side .tree{display:none}
+.sessrow{display:flex;align-items:center;gap:2px;flex:none;padding-right:6px}
+.sessrow .nav{flex:1;min-width:0}
+.sect>.steps{margin-left:9px;padding-left:7px}
+.ent>.stg{font-weight:500}
+.ent>.steps{margin-left:15px;padding-left:8px}
+.stg.qe{align-items:flex-start}
+.qe .sy{width:15px;height:18px}
+.qe .qt{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.qe .ql{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.35;text-wrap:pretty}
+.qe .qm{display:flex;align-items:center;gap:6px;font-weight:400}
+.qe .tw{margin-top:2px}
+.chip.xs{font-size:12px;line-height:1.5;padding:0 6px;border-radius:6px}
+.xpl{color:var(--rz);display:inline-grid;place-items:center}
+.addds{display:flex;flex-direction:column;gap:8px;padding:4px 8px 8px}
+.pop.expop{position:absolute;right:24px;bottom:80px;width:440px;z-index:6;transform-origin:100% 100%}
+.exbar{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:10px 2px;min-width:0}
+.pop.smenu{left:150px;top:196px;right:auto;width:310px;z-index:6;transform-origin:0 0}/* grows from the three dots that open it */
+.smenu hr{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
 .fly{position:absolute;left:74px;top:150px;width:272px;z-index:6;padding:12px}
 .fly .tree{margin-left:0}
 .main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
 .top{height:56px;flex:none;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:0 24px}
 .f-start .top{display:none}
 .top h2{font-size:18px}
-.crumb{color:var(--ink-2);font-size:13px}
+.crumb{color:var(--ink-2);font-size:13px;max-width:56ch}
+.top h2{flex:none}
 .top .r{margin-left:auto;display:flex;align-items:center;gap:10px}
 /* the Explanations coin: two faces, flips on its vertical axis; a CSS transition, so a second press mid-flip just turns it back */
 .coin{width:32px;height:32px;flex:none;border-radius:50%;border:0;padding:0;background:none;perspective:160px;position:relative}
@@ -254,7 +276,8 @@ button.arow:hover{background:var(--wash)}
 .hrow{padding:10px 14px 10px 16px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:2px}
 /* Model after the first estimate. The results card keeps one size whatever the number of terms: its rows scroll inside it under the pinned head,
    and its footer stays put. Beside it, History (once there is a second run) and the specification tests (once one has been run) share its height.
-   Until then nothing sits beside it, and it stays the same size, in the middle. */
+   The specification tests sit beside it from the first estimate, since they can be used from then on; before any is run the card lists the
+   kinds of test as its starting points. */
 #sc-model{--sidew:clamp(264px,27cqw,320px);--resh:clamp(372px,100cqh - 262px,560px)}
 @container (min-width:1100px){#sc-model{--sidew:390px}}
 .sidecol{width:var(--sidew);flex:none;display:flex;flex-direction:column;gap:16px;min-height:0}
@@ -264,6 +287,8 @@ button.arow:hover{background:var(--wash)}
 #hist-list,#spec-list{flex:0 1 auto}
 #histcol{flex:0 1000 auto;min-height:181px}
 #testcol{flex:1 1 auto;min-height:181px}
+#testcol.t0{flex:0 1 auto}/* nothing run yet: the card is as tall as its starting points, at the top beside the results */
+#testcol.t0 .arow{padding:10px 12px 10px 16px;font-size:13px}
 .sidecol:has(#testcol[hidden]) #histcol{flex-grow:1}
 /* 4 significant figures are wider than fixed decimals: beside the side column, or in a narrow window, number tables tighten so nothing is cut sideways */
 @container (max-width:1099px){:is(#mt,#ct) :is(td,th):not(:first-child){padding-left:6px}:is(#mt,#ct) :is(td,th):not(:last-child){padding-right:6px}:is(#mt,#ct) td{font-size:12.5px}}
@@ -283,7 +308,7 @@ table.c7 :is(td,th):not(:first-child){padding-left:7px}table.c7 :is(td,th):not(:
 #hyp th{white-space:normal}
 #sc-result>.card.fill{min-height:300px}/* the full table always shows its header and five rows */
 #sc-report>.card,#sc-data>.card{min-height:240px}
-/* Describe: a grid that keeps every table whole. Narrower, the tables stack on the left and the plots on the right; narrower still, everything stacks and the page scrolls */
+/* Summary: a grid that keeps every table whole. Narrower, the tables stack on the left and the plots on the right; narrower still, everything stacks and the page scrolls */
 #sc-describe{display:grid;grid-template:"sum sum" minmax(0,1fr) "hist corr" minmax(0,1fr)/minmax(0,1fr) minmax(0,1fr)}
 .f-pair #sc-describe{grid-template:"pair sum" minmax(0,1fr) "hist corr" minmax(0,1fr)/38% minmax(0,1fr)}
 @container (max-width:1000px){#sc-describe :is(th,td):not(:first-child){padding-left:7px}#sc-describe :is(th,td):not(:last-child){padding-right:7px}
@@ -298,9 +323,18 @@ table.c7 :is(td,th):not(:first-child){padding-left:7px}table.c7 :is(td,th):not(:
 .fp .ci{top:9px;height:2px;border-radius:1px;background:var(--mark)}
 .fp .pt{top:6px;width:8px;height:8px;margin-left:-4px;border-radius:50%;background:var(--mark)}
 .fp .pt.main{background:var(--ink)}
-/* Question: the one object of its step, in the middle; what is asked on the left, how it is read on the right */
+/* Estimand: the one object of its page, in the middle; what is asked on the left, how it is read on the right */
 #sc-question{justify-content:center}
 .qgrid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:22px 40px;align-items:start;padding:28px 30px}
+/* a calm note, never a warning: how this estimand came about (exploratory, or copied onto another dataset) */
+.qnote{grid-column:1/-1;display:flex;gap:8px;align-items:flex-start;font-size:13px;max-width:96ch;text-wrap:balance}
+.qnote>.i{color:var(--rz);margin-top:2px}
+.inp.ro{border-color:var(--line);background:var(--wash)}
+button.inp{width:100%;text-align:left}
+.pop.voim{left:0;right:auto;width:100%;min-width:300px}
+.voim .vlist{max-height:176px;overflow:auto;display:flex;flex-direction:column}
+.voim .bterm{border-top:1px solid var(--line);border-radius:0 0 10px 10px;margin-top:4px;padding-top:11px;font-weight:500}
+#ovl>.i{color:var(--ink-2)}
 @container (max-width:760px){.qgrid{grid-template-columns:minmax(0,1fr)}}
 /* Report: the write-up on the left, every model estimated on the right */
 .rgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);align-content:start}
@@ -314,16 +348,18 @@ table.c7 :is(td,th):not(:first-child){padding-left:7px}table.c7 :is(td,th):not(:
 .start{height:100%;display:grid;place-items:center;position:relative}
 .f-start .body{padding:0;background:radial-gradient(620px 340px at 40% 42%,var(--pink),transparent 70%),radial-gradient(660px 360px at 60% 62%,var(--lav),transparent 72%),#fff}
 /* no card: the heading, composer and sample chips sit directly on the glow; the composer is the only box */
-.composer{width:720px;max-width:calc(100% - 48px);display:flex;flex-direction:column;gap:26px;align-items:center;padding-bottom:6vh}
+.composer{width:720px;max-width:calc(100% - 48px);display:flex;flex-direction:column;gap:26px;align-items:center}
 .composer h2{font-size:32px;font-weight:500;letter-spacing:-.01em;text-align:center}
-/* the composer: one line high. It grows only when the question runs past a line or a file is attached (a chip inside it) */
-.box{width:100%;background:#fff;border:1px solid var(--nc);border-radius:16px;padding:7px;display:flex;flex-direction:column;gap:4px;corner-shape:squircle}
+/* the composer: one line high. It grows only when the question runs past a line or a file is attached. The paperclip, the text and the start
+   arrow keep one line at the top; a file's chip sits under the text, inside the box, in the text's column. A pale lilac hairline and a soft
+   shadow let it sit lightly on the glow; the focus ring stays strong */
+.box{width:100%;background:#fff;border:1px solid #DDD7E6;border-radius:16px;padding:7px;display:flex;flex-direction:column;gap:4px;corner-shape:squircle;box-shadow:0 1px 2px rgba(79,63,99,.05),0 8px 24px -8px rgba(79,63,99,.14)}
 .box:focus-within{outline:2px solid var(--action);outline-offset:2px}
 .box .brow{align-items:flex-end;gap:6px}
 .box .ib{width:36px;height:36px}
 .box textarea{flex:1;min-width:0;height:36px;max-height:204px;border:0;outline:0;resize:none;background:none;font-size:17px;line-height:24px;padding:6px 4px;overflow:auto;display:block}
 .box textarea::placeholder{color:var(--ink-2);opacity:1}
-.box .files{display:flex;flex-wrap:wrap;gap:6px;padding:5px 5px 2px}
+.box .files{display:flex;flex-wrap:wrap;gap:6px;padding:0 5px 6px 46px}
 .box .files .chip{padding:4px 4px 4px 9px;gap:7px;max-width:100%}
 /* Model: until the first estimate, only the equation card, in the middle of the step. The first Estimate slides it to the top.
    The equation is centred and always one line: text shrinks 20px to 14px, then terms fold into groups by kind, then the last groups into "+N more",
@@ -353,7 +389,7 @@ table.c7 :is(td,th):not(:first-child){padding-left:7px}table.c7 :is(td,th):not(:
 .gp-r .lab{margin-right:4px}
 /* a drag in progress: the neighbours part around a slot, and the lifted chip hangs just over it */
 .slot{position:relative;display:inline-block;width:5.6em;height:1.9em;border:1.5px dashed var(--action);border-radius:.6em}
-.lift{position:absolute;left:8px;top:-9px;rotate:-3deg;z-index:2}
+.lift{position:absolute;left:8px;top:-9px;z-index:2}/* lifts flat: no tilt */
 .eq.over,.tray.over{outline:2px dashed var(--action);outline-offset:4px;border-radius:10px}
 /* the tray: every variable not in the equation, in sections by type that fold; the small plus at its end builds a new one */
 .tray{border-top:1px solid var(--line);padding:12px 18px 14px;display:flex;flex-direction:column;gap:10px}
@@ -393,6 +429,7 @@ table.c7 :is(td,th):not(:first-child){padding-left:7px}table.c7 :is(td,th):not(:
 .vstats dt{font-size:12px;font-weight:600;color:var(--ink-2)}
 .vstats dd{margin:0}
 input.inp{width:100%}
+textarea.inp{width:100%;display:block;resize:none;min-height:64px;line-height:1.45}
 input.nmi{width:168px;font-weight:500}
 .tabs-b{display:flex;gap:4px;flex-wrap:wrap}
 .tabs-b button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:4px 10px}
@@ -475,7 +512,7 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
   <div class="chrome-row">
     <span class="tag">Wireframe chrome</span>
     <h1>Ceteris wireframes</h1>
-    <span class="note">Revision 6. Low fidelity, for layout and flow. All numbers are illustrative. Everything inside the white frame is the app, drawn at 1512 by 945 (a 14-inch MacBook Pro in full screen). Every reported value shows 4 significant figures, and every card that reports numbers has an expand button for full precision. Dashed index buttons are states new or redrawn in this revision.</span>
+    <span class="note">Revision 9. Low fidelity, for layout and flow. A project is its datasets and the estimands studied on them: the sidebar shows it as two sections, Datasets and Estimands. All numbers are illustrative. Everything inside the white frame is the app, drawn at 1512 by 945 (a 14-inch MacBook Pro in full screen). Every reported value shows 4 significant figures, and every card that reports numbers has an expand button for full precision. Dashed index buttons are states new or redrawn in this revision.</span>
     <div class="where">
       <span class="seg" id="sizes" aria-label="Window size"><button data-size="1512x945" aria-pressed="true" title="Owen's 14-inch MacBook Pro in full screen: every state fits with no page scrolling">1512 × 945</button><button data-size="1280x800" aria-pressed="false" title="The smallest window: a step may scroll, with its decision bar pinned">1280 × 800</button></span>
       <button class="ib line" id="prev" title="Previous screen (left arrow)" aria-label="Previous screen"><svg class="i" style="transform:scaleX(-1)"><use href="#chev"/></svg></button>
@@ -494,41 +531,48 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
   <aside class="side" aria-label="Sidebar">
     <div class="brand"><span class="dot"></span>Ceteris
       <button class="ib" data-act="collapse" title="Collapse sidebar" aria-label="Collapse sidebar"><i data-i="panel"></i></button></div>
-    <button class="nav" data-go="start" data-step="start"><i data-i="plus"></i>New session</button>
+    <button class="nav" data-go="start" data-step="start"><i data-i="plus"></i>New project</button>
     <button class="nav"><i data-i="folder"></i>Open project</button>
-    <h2>Sessions</h2>
+    <h2>Projects</h2>
     <div class="sesslist" data-scroll>
-      <button class="nav sess" data-go="data" id="side-open"><i data-i="eqn" data-stage-icon></i><span class="nm">Returns to education</span><span class="end small">WAGE1</span></button>
+      <div class="sessrow"><button class="nav sess" data-go="data" id="side-open"><i data-i="eqn" data-stage-icon></i><span class="nm">Returns to education</span></button><button class="ib s" id="sessmenu" data-go="project-menu" aria-haspopup="menu" title="Project menu" aria-label="Project menu: export the project report, rename"><i data-i="dots" class="sm"></i></button></div>
       <div class="tree" data-tree></div>
       <button class="nav sess" title="House prices and lot size, in Conclude"><i data-i="flag"></i><span class="nm">House prices and lot size</span><span class="end small">HPRICE1</span></button>
       <button class="nav sess" title="CEO pay and firm sales, in Specify"><i data-i="eqn"></i><span class="nm">CEO pay and firm sales</span><span class="end small">CEOSAL1</span></button>
-      <button class="nav sess" title="401(k) participation, in Prepare"><i data-i="tbl"></i><span class="nm">401(k) participation</span><span class="end small">401KSUBS</span></button>
+      <button class="nav sess" title="401(k) participation, in Datasets"><i data-i="tbl"></i><span class="nm">401(k) participation</span><span class="end small">401KSUBS</span></button>
     </div>
     <button class="nav" data-go="settings" data-step="settings"><i data-i="sliders"></i>Settings</button>
   </aside>
 
-  <!-- ============ sidebar, collapsed rail (4.1): one circle per session, its symbol is the stage it is in ============ -->
+  <!-- ============ sidebar, collapsed rail (4.1): one circle per project, its symbol is the stage it is in ============ -->
   <aside class="rail" aria-label="Sidebar, collapsed">
     <button class="ib" data-act="collapse" title="Expand sidebar" aria-label="Expand sidebar"><i data-i="panel"></i></button>
-    <button class="ib" data-go="start" title="New session" aria-label="New session"><i data-i="plus"></i></button>
+    <button class="ib" data-go="start" title="New project" aria-label="New project"><i data-i="plus"></i></button>
     <button class="ib" title="Open project" aria-label="Open project"><i data-i="folder"></i></button>
     <hr>
     <div class="sesslist" data-scroll>
       <button class="circ" id="rail-open" data-go="sidebar-flyout" aria-haspopup="dialog"><i data-i="eqn" data-stage-icon></i></button>
-      <button class="circ" title="House prices and lot size · Conclude" aria-label="House prices and lot size, in Conclude. Show its stages"><i data-i="flag"></i></button>
-      <button class="circ" title="CEO pay and firm sales · Specify" aria-label="CEO pay and firm sales, in Specify. Show its stages"><i data-i="eqn"></i></button>
-      <button class="circ" title="401(k) participation · Prepare" aria-label="401(k) participation, in Prepare. Show its stages"><i data-i="tbl"></i></button>
+      <button class="circ" title="House prices and lot size · Conclude" aria-label="House prices and lot size, in Conclude. Show its datasets and estimands"><i data-i="flag"></i></button>
+      <button class="circ" title="CEO pay and firm sales · Specify" aria-label="CEO pay and firm sales, in Specify. Show its datasets and estimands"><i data-i="eqn"></i></button>
+      <button class="circ" title="401(k) participation · Datasets" aria-label="401(k) participation, in Datasets. Show its datasets and estimands"><i data-i="tbl"></i></button>
     </div>
     <button class="ib" data-go="settings" title="Settings" aria-label="Settings"><i data-i="sliders"></i></button>
   </aside>
-  <div class="fly pop" data-if="flyout" role="dialog" aria-label="Returns to education, stages">
-    <div class="row nw"><b class="nm" style="flex:1">Returns to education</b><span class="small muted">WAGE1</span></div>
+  <div class="fly pop" data-if="flyout" role="dialog" aria-label="Returns to education: datasets and estimands">
+    <div class="row nw"><b class="nm" style="flex:1">Returns to education</b><button class="ib s" aria-haspopup="menu" title="Project menu" aria-label="Project menu: export the project report, rename"><i data-i="dots" class="sm"></i></button></div>
     <div class="tree" data-tree></div>
+  </div>
+  <!-- the project's menu (4.2, 5.10): the whole project exports as one combined report from here -->
+  <div class="pop menu smenu" data-if="smenu" role="menu" aria-label="Project menu">
+    <button class="nav" role="menuitem" data-go="sidebar-expanded" data-autofocus><i data-i="down"></i><span>Export project report<br><span class="small muted">Every estimand in one report, with the datasets and every model</span></span></button>
+    <button class="nav" role="menuitem" data-go="sidebar-expanded"><i data-i="pen"></i>Rename</button>
+    <hr>
+    <button class="nav" role="menuitem" data-go="sidebar-expanded"><i data-i="x"></i><span>Remove from the list<br><span class="small muted">Keeps the project file</span></span></button>
   </div>
 
   <main class="main">
     <header class="top">
-      <span class="crumb" id="crumb">Prepare</span><h2 id="ttl">Data</h2>
+      <span class="crumb nm" id="crumb">Datasets</span><h2 id="ttl">Data</h2>
       <div class="r">
         <button class="coin" data-act="flip"><span class="faces"><span class="face"><i data-i="lines"></i></span><span class="face back"><i data-i="book"></i></span></span></button>
       </div>
@@ -541,13 +585,13 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
   <div class="start">
     <div class="composer" data-not="varC">
       <h2>What do you want to find out?</h2>
-      <div class="box" id="sbox" aria-label="Start a session. You can also drop a CSV, XLSX or Stata .dta file anywhere on this screen">
-        <div class="files" id="sfiles" hidden><span class="chip"><i data-i="file" class="sm"></i><span class="nm" title="cps_march_1976_extract.dta">cps_march_1976_extract.dta</span><span class="muted tn">526 rows × 24 columns</span><button class="ib s" id="sfx" title="Remove the file" aria-label="Remove cps_march_1976_extract.dta"><i data-i="x" class="sm"></i></button></span></div>
+      <div class="box" id="sbox" aria-label="Start a project. You can also drop a CSV, XLSX or Stata .dta file anywhere on this screen">
         <div class="row nw brow">
           <button class="ib" id="sclip" title="Attach a dataset: CSV, XLSX or Stata .dta. You can also drop a file anywhere on this screen" aria-label="Attach a dataset: CSV, XLSX or Stata .dta"><i data-i="clip"></i></button>
           <textarea id="sq" rows="1" data-scroll placeholder="Ask a research question, or attach a dataset" aria-label="Research question. Enter starts; Shift and Enter adds a line"></textarea>
           <button class="ib pri" id="sgo" style="border-radius:50%" title="Start (Enter)" aria-label="Start" hidden><i data-i="up"></i></button>
         </div>
+        <div class="files" id="sfiles" hidden><span class="chip"><i data-i="file" class="sm"></i><span class="nm" title="cps_march_1976_extract.dta">cps_march_1976_extract.dta</span><span class="muted tn">526 rows × 24 columns</span><button class="ib s" id="sfx" title="Remove the file" aria-label="Remove cps_march_1976_extract.dta"><i data-i="x" class="sm"></i></button></span></div>
       </div>
       <div class="row center"><span class="muted small">Samples</span>
         <button class="chip" data-go="loading">WAGE1</button><button class="chip">WAGE2</button><button class="chip">GPA1</button><button class="chip">HPRICE1</button><button class="chip">CEOSAL1</button><button class="chip">401KSUBS</button></div>
@@ -576,8 +620,9 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
 <!-- ============ DATA (5.1) ============ -->
 <section class="screen fit" id="sc-data">
   <div class="card fill" style="flex:1.35 1 0px">
-    <div class="hd">WAGE1<span class="sub nm">526 rows × 24 columns · Wooldridge sample, CPS 1976</span>
+    <div class="hd"><span id="dname">WAGE1</span><span class="sub" id="dsub" style="flex:none"></span><span class="small nm" id="ovl" role="status" style="font-weight:400;margin-left:10px"></span>
       <span class="end"><button class="ib" title="Search columns" aria-label="Search columns"><i data-i="search"></i></button></span></div>
+    <div class="sec" id="dsrc" style="padding-top:9px;padding-bottom:9px"></div>
     <div class="scroll" data-scroll><table id="vars"></table></div>
   </div>
   <div class="card fill"><div class="hd">Preview<span class="sub">as loaded</span></div>
@@ -612,24 +657,9 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
       <div class="scroll sx" data-scroll><table id="cort"></table></div></div>
 </section>
 
-<!-- ============ QUESTION (5.4) ============ -->
-<section class="screen" id="sc-question">
-  <div class="card qgrid">
-   <div class="stack" style="gap:20px">
-    <div class="field"><label>Question</label><div class="inp" style="font-size:18px;min-height:52px">What is the effect of education on wages?</div></div>
-    <div class="row nw" style="align-items:flex-start;gap:14px">
-      <div class="field" style="flex:1"><label>Outcome (y)</label><div class="inp"><span class="nm">lwage <span class="muted small">log(wage)</span></span><span class="end"><i data-i="chevd"></i></span></div></div>
-      <div class="field" style="flex:1"><label>Variable of interest</label><div class="inp"><span class="nm">educ <span class="muted small">years of education</span></span><span class="end"><i data-i="chevd"></i></span></div></div>
-    </div>
-    <div class="field"><label>Unit of observation</label><div class="inp">person<span class="end"><i data-i="chevd"></i></span></div></div>
-   </div>
-   <div class="stack" style="gap:20px">
-    <div class="field"><span class="lab">Reading</span><div data-tap="Reading|Causal effect*|Descriptive association"></div></div>
-    <div class="field"><span class="lab">Expected sign <button class="info" data-help="question" title="Why the sign is asked first" aria-label="Why the sign is asked first"><i data-i="info" class="sm"></i></button></span>
-      <div data-tap="Expected sign|plus:Positive*|minus:Negative|ban:None|help:Unsure"></div></div>
-    <div class="field"><label>Why <span style="font-weight:400">(optional)</span></label><div class="inp" style="min-height:84px;align-items:flex-start">Schooling raises productivity, so employers pay more for it.</div></div>
-   </div>
-  </div>
+<!-- ============ ESTIMAND (5.4): each estimand's own page, where its question is written and its dataset picked ============ -->
+<section class="screen" id="sc-question" style="position:relative">
+  <div class="card qgrid" id="qcard"></div>
 </section>
 
 <!-- ============ MODEL (5.5, rule 5) ============ -->
@@ -645,7 +675,7 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
       <span class="tsw" id="tsw"><span class="small muted tn" id="vcount" role="status"></span><label class="tsearch" id="tsearch" title="Search variables (/)"><i data-i="search" class="sm"></i><input id="vsearch" type="search" placeholder="Search variables" aria-label="Search variables. Enter adds the top match to the equation" aria-keyshortcuts="/" autocomplete="off"></label></span>
     </div>
     <div class="eqact" data-not="est"><span class="sp"></span><button class="btn pri" data-go="model-first-estimate"><i data-i="play"></i>Estimate</button></div>
-      <div class="pop" data-if="addterm" role="dialog" aria-label="New variable" style="position:absolute;left:50%;translate:-50% 0;top:98px;width:min(560px,100%);z-index:3">
+      <div class="pop" id="newvar" data-if="addterm" role="dialog" aria-label="New variable" style="position:absolute;left:50%;translate:-50% 0;top:98px;width:min(560px,100%);z-index:3">
         <div class="row"><b>New variable</b><button class="ib" style="margin-left:auto" data-go="model-terms" title="Close (Escape)" aria-label="Close"><i data-i="x"></i></button></div>
         <div class="tabs-b" role="tablist" aria-label="Build a new variable"><button role="tab" data-tab="log">Log</button><button role="tab" data-tab="power">Power</button><button role="tab" data-tab="inter">Interaction</button><button role="tab" data-tab="dum" aria-selected="true">Dummies</button><button role="tab" data-tab="resc">Rescale</button></div>
             <div data-panel="log" role="tabpanel" hidden class="stack" style="gap:10px">
@@ -662,7 +692,7 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
               <div class="row"><span data-tap="Power|Square*|Cube"></span>of <button class="chip">exper <i data-i="chevd" class="sm"></i></button></div>
             </div>
             <div data-panel="inter" role="tabpanel" hidden class="stack" style="gap:10px">
-              <div class="row"><button class="chip">female <i data-i="chevd" class="sm"></i></button>×<button class="chip">educ <i data-i="chevd" class="sm"></i></button><span class="small muted">dummy × continuous</span></div>
+              <div class="row"><button class="chip">educ <i data-i="chevd" class="sm"></i></button>×<button class="chip">female <i data-i="chevd" class="sm"></i></button><span class="small muted">continuous × dummy</span></div>
               <div class="warn rz"><i data-i="lock" class="sm"></i>Built from educ: its result waits for the lock<button class="info" data-help="lockrule" title="Why the result waits for the lock" aria-label="Why the result waits for the lock"><i data-i="info" class="sm"></i></button></div>
             </div>
             <div data-panel="dum" role="tabpanel" class="stack" style="gap:10px">
@@ -738,35 +768,18 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
         <button class="nav" role="menuitem" data-go="robustness"><i data-i="pin"></i><span>With and without a debatable control<br><span class="small muted">Mark one in the MLR.4 card. tenure is already a row</span></span></button>
         <button class="nav" role="menuitem" data-go="robustness"><i data-i="history"></i><span>A run from History<br><span class="small muted">Counts as a look at that run</span></span></button>
       </div></span><button class="ib" title="Copy table" aria-label="Copy table"><i data-i="copy"></i></button><i data-xb></i></span></div>
+      <div class="sec row" id="robsum"><p class="read" id="robs"></p><span class="small muted tn" id="robrange"></span></div>
       <div class="scroll sx" data-scroll id="rob" style="flex:0 1 auto"></div>
-      <div class="sec row" style="border-top:1px solid var(--line);border-bottom:0"><p class="read" data-robr></p><span class="small muted">Every row is reported and counts as seen.</span></div>
+      <div class="foot muted">Every row is your own choice, is reported, and counts as seen.</div>
   </div>
 </section>
 
-<!-- ============ REPORT (5.10) ============ -->
+<!-- ============ REPORT (5.10): one per estimand, its Report step; it opens with the project's context. The whole project exports from the project's menu ============ -->
 <section class="screen fit" id="sc-report">
-  <div class="card fill doc" data-x="Returns to education">
-    <div class="hd">Returns to education<span class="sub">WAGE1 · Ceteris 0.1.0</span><span class="end"><i data-xb></i></span></div>
+  <div class="card fill doc" data-x="Report">
+    <div class="hd"><span class="nm" id="reph"></span><span class="sub" style="flex:none">Report · Ceteris 0.1.0</span><span class="end"><i data-xb></i></span></div>
     <div class="scroll rgrid" data-scroll>
-    <div>
-    <div class="sec"><h3>Question 1</h3><p>What is the effect of education on wages?</p>
-      <p class="small muted" style="margin-top:4px">Outcome lwage · variable of interest educ · unit person · causal reading · expected sign positive ("Schooling raises productivity"), set 14:02, before the first estimate</p></div>
-    <div class="sec"><h3>Reported model</h3>
-      <div class="row">
-        <span class="chip" data-not="chosen"><i data-i="check" class="sm"></i>Pre-specified</span>
-        <span class="chip" data-if="chosen"><i data-i="eye" class="sm"></i>Chosen after looking at 2 of 3 models</span>
-        <button class="info" data-help="label" title="How the label is worked out" aria-label="How the label is worked out"><i data-i="info" class="sm"></i></button>
-        <span class="small" data-not="chosen">The first model locked in this question, at 14:31. No result had been seen.</span>
-        <span class="small" data-if="chosen">Runs 1 and 2 were locked and seen before this model was locked at 14:31. The 3 includes this model.</span></div>
-      <p class="small muted" style="margin-top:6px">The label covers this project only. Work done elsewhere on the same data can't be counted.</p></div>
-    <div class="sec"><h3>Result</h3><div id="pread"></div>
-      <p class="small muted" style="margin-top:6px">The hypothesis tests, the specification tests and the full table follow, as on Result and Model.</p></div>
-    <div class="sec"><h3>Robustness</h3><p data-robr></p>
-      <p class="small muted" style="margin-top:4px">The robustness table follows, as on the Robustness step.</p></div>
-    <div class="sec"><h3>Assumptions open at lock</h3><ul class="plain small" id="repopen" style="gap:6px"></ul></div>
-    <div class="sec"><h3>Sample changes after the first look</h3><p class="small">None.</p></div>
-    <div class="sec"><h3>Renamed columns</h3><p class="small">None.</p></div>
-    </div>
+    <div id="repl"></div>
     <div class="sec" style="padding-left:0;padding-right:0;padding-bottom:4px"><h3 style="padding:0 18px">Every model estimated</h3>
       <table class="wrap"><tr><th>Run</th><th class="l">What changed</th><th class="l">SE</th><th class="l">Tests run</th><th class="l">Seen</th><th class="l">Role</th></tr><tbody id="runs"></tbody></table></div>
     </div>
@@ -783,7 +796,7 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
     <div class="sec row nw"><div style="flex:1"><b>Explanations</b><p class="small muted">Concise: figures and short labels. Detailed: adds notes in the margin.</p></div>
       <b class="small" id="coinlab">Concise</b><button class="coin" data-act="flip"><span class="faces"><span class="face"><i data-i="lines"></i></span><span class="face back"><i data-i="book"></i></span></span></button></div>
     <div class="sec row nw"><div style="flex:1"><b>Show tips again</b><p class="small muted">How-to tips show until you have done the action once.</p></div><button class="sw" role="switch" aria-checked="false" aria-label="Show tips again"></button></div>
-    <div class="sec row nw"><div style="flex:1"><b>Recent sessions</b><p class="small muted">Removing one from the list keeps its project file.</p></div><button class="btn">Manage list</button></div>
+    <div class="sec row nw"><div style="flex:1"><b>Recent projects</b><p class="small muted">Removing one from the list keeps its project file.</p></div><button class="btn">Manage list</button></div>
     <div class="sec row nw"><div style="flex:1"><b>Updates</b><p class="small muted">Ceteris 0.1.0 · up to date</p></div><button class="btn">Check now</button></div>
     </div>
     <div class="pad doc" id="infob"></div>
@@ -803,10 +816,21 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
   <div class="scrim" id="lock-s"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="lk"><div class="dmain">
     <h3 id="lk">Lock with 2 assumptions open?</h3>
     <ul class="plain" id="lockopen" style="gap:10px"></ul>
-    <p class="small">First lock in this question: <b>Pre-specified</b> if it is the model you report <button class="info" data-help="label" title="How the report's label is worked out" aria-label="How the report's label is worked out"><i data-i="info" class="sm"></i></button></p>
+    <p class="small" data-not="whysw">First lock in this estimand: <b>Pre-specified</b> if it is the model you report <button class="info" data-help="label" title="How the report's label is worked out" aria-label="How the report's label is worked out"><i data-i="info" class="sm"></i></button></p>
+    <div class="field" data-if="whysw"><label for="whyi">Why switch to this model? <span style="font-weight:400">(optional)</span></label>
+      <p class="small muted" id="whyh">A reason about the economics, not the result, for example: tenure affects both education and pay, so it belongs.</p>
+      <textarea class="inp" id="whyi" rows="2" aria-describedby="whyh"></textarea></div>
+    <p class="small" data-if="whysw">You saw Run 3's result at 14:31. If you report this model, Run 4, its label reads <b>Chosen after looking at 1 of 4 models</b>, with your reason beside it, or "no reason given" <button class="info" data-help="label" title="How the report's label is worked out" aria-label="How the report's label is worked out"><i data-i="info" class="sm"></i></button></p>
     <div class="row dfoot" style="justify-content:flex-end"><button class="btn" data-go="check" data-autofocus>Back to the assumptions</button><button class="btn pri" data-go="result"><i data-i="lock"></i>Lock anyway</button></div>
   </div><aside class="notes" id="locknotes"></aside></div></div>
   <div class="pop vcard" id="vcard" role="dialog" hidden></div>
+  <!-- Export HTML (5.10, 10): the exported report keeps 4 significant figures and carries its own Full precision switch -->
+  <div class="pop expop" data-if="exp" role="dialog" aria-label="Export HTML">
+    <div class="row nw"><b>Export HTML</b><button class="ib" style="margin-left:auto" data-go="report-prespecified" title="Close (Escape)" aria-label="Close"><i data-i="x"></i></button></div>
+    <p class="small">Opens in any browser and prints to PDF. Values show 4 significant figures, as here. The file has its own switch, at its top:</p>
+    <div class="exbar" aria-label="The top of the exported file"><span class="nm" title="What is the effect of education on wages?">What is the effect of education on wages?</span><span class="sp"></span><span class="small" id="fplab" style="white-space:nowrap">Full precision</span><button class="sw" role="switch" aria-checked="false" aria-labelledby="fplab" data-act="sw"></button></div>
+    <div class="row" style="justify-content:flex-end"><button class="btn pri" data-go="report-prespecified" data-autofocus><i data-i="down"></i>Save the file</button></div>
+  </div>
   <!-- a numeric card, expanded (10): the same card grown in the centre, the step behind slightly blurred, values at full precision -->
   <div class="scrim x-s" id="x-s"><div class="xcard" role="dialog" aria-modal="true" aria-labelledby="x-t" id="xcard">
     <header class="x-h"><h3 id="x-t" class="nm"></h3><span class="small muted nm" id="x-sub"></span><span class="sp"></span><span class="chip">Full precision</span>
@@ -840,8 +864,9 @@ x:'M6 6l12 12M18 6L6 18',arrowr:'M5 12h14M13 6l6 6-6 6',pin:'M12 17v4M7 4h10l-1.
 branch:'M6 8v8M6 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM6 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM18 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM18 10c0 4-8 2-11 6',
 code:'M8 8l-4 4 4 4M16 8l4 4-4 4',rowsx:'M4 6h16M4 12h9M4 18h9M16 14l5 5M21 14l-5 5',sigma:'M17 6H7l6 6-6 6h10',
 lines:'M6 8h12M6 12h7M6 16h10',eqn:'M6 9h12M6 15h12',flag:'M6 21V4h11l-2.5 4 2.5 4H6',tbl:'M5 5h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM4 10h16M10 5v14',
-scatter:'M4 4v16h16M9 14h.01M12 10h.01M16 12h.01M17 7h.01',expand:'M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6',file:'M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5'};
-document.getElementById('icons').innerHTML=Object.entries(IC).map(([k,d])=>`<symbol id="${k}" viewBox="0 0 24 24"><path d="${d}"${k=='dashc'?' stroke-dasharray="3 3"':''}${k=='grip'||k=='scatter'?' stroke-width="2.6"':''}/></symbol>`).join('');
+scatter:'M4 4v16h16M9 14h.01M12 10h.01M16 12h.01M17 7h.01',expand:'M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6',file:'M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5',
+dots:'M6 12h.01M12 12h.01M18 12h.01',compass:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM15.5 8.5l-2 5-5 2 2-5z'};
+document.getElementById('icons').innerHTML=Object.entries(IC).map(([k,d])=>`<symbol id="${k}" viewBox="0 0 24 24"><path d="${d}"${k=='dashc'?' stroke-dasharray="3 3"':''}${k=='grip'||k=='scatter'||k=='dots'?' stroke-width="2.6"':''}/></symbol>`).join('');
 const icons=root=>root.querySelectorAll('i[data-i]').forEach(e=>{e.outerHTML=`<svg class="i ${e.className}" aria-hidden="true"><use href="#${e.dataset.i}"/></svg>`});
 const ic=(n,c='')=>`<svg class="i ${c}" aria-hidden="true"><use href="#${n}"/></svg>`;
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
@@ -856,26 +881,34 @@ const noteF=t=>`<div class="field"><label>Note for the report</label><div class=
 const mh=`<div class="mh">${ic('book','sm')}In detail</div>`, mnotes=n=>mh+n.map(([h,t])=>`<p class="mn"><b>${h}</b>${t}</p>`).join('');
 
 // ---------- every screen and state ----------
-// the states new or redrawn in this revision: their index buttons are dashed
-const NEW6='start start-grown start-pickdata clean clean-health clean-marked clean-rename describe model-first model-search model-naming model-addterm model-card-column model-card-rename model-first-estimate model-overflow model-longnames model-expanded check-mlr3 result result-expanded help-about help-why help-why-contents help-why-link'.split(' ');
+// the states redrawn in this revision: their index buttons are dashed
+const REDRAWN='start start-grown sidebar-expanded sidebar-flyout data-question describe describe-pair question question-exploratory question-ask question-other-dataset lock-dialog robustness report-prespecified report-exploratory help-howto help-why'.split(' ');
 const HINT='A familiar user sees this screen without the hint line: how-to hints show only where something is empty and only until the action has been done once.';
 const S=[
- ['Start','start','Start: empty*','4.1','start','Start','start','One start screen. The box is one line high. Type a question, attach a dataset (the paperclip, or drop a file anywhere), or both, then press Enter: the app picks the track from what was entered. A question alone goes to "Now pick a dataset"; a dataset alone goes to Data; both go to Data with Question started. The arrow appears once there is something to send. The box works in this page: type in it, or press the paperclip.'],
- ['Start','start-grown','Start: long question and a file*','4.1','start','Start','start sgrown','The box grows only when the question runs past one line or a file is attached; the file is a chip inside it. A very long question scrolls inside the box after eight lines.'],
- ['Start','start-pickdata','Question only: now pick a dataset*','4.1','start','Start','varC start','A question with no dataset: the question is saved, then the app asks for the dataset.'],
- ['Shell','sidebar-expanded','Sidebar expanded','4.1 · 4.2','data','Data','','The user has reached Model and gone back to Data: every step reached stays and opens freely, the stage they are in is open, and Check and Conclude are not in the sidebar yet.'],
- ['Shell','sidebar-collapsed','Sidebar collapsed','4.1','model','Model','est collapsed','The open session is the filled circle. Only the sessions scroll when there are many; Settings stays put.'],
- ['Shell','sidebar-flyout','Collapsed: session flyout','4.1 · 4.2','model','Model','est collapsed flyout','The flyout lists the same steps as the sidebar: those reached. This user has been to Check and come back to Model; nothing is locked, so there is no Conclude.'],
+ ['Start','start','Start: empty*','4.1','start','Start','start','One start screen. The box is one line high. Type a question, attach a dataset (the paperclip, or drop a file anywhere), or both, then press Enter: the app picks the track from what was entered. A question alone goes to "Now pick a dataset"; a dataset alone goes to Data; both go to Data with the first estimand started from the question. The arrow appears once there is something to send. The box sits lightly on the glow: a pale lilac hairline and a soft shadow; focused, it keeps its strong ring. It works in this page: type in it, or press the paperclip.'],
+ ['Start','start-grown','Start: long question and a file*','4.1','start','Start','start sgrown','The box grows only when the question runs past one line or a file is attached. The paperclip, the text and the start arrow keep their line at the top; the file is a chip under the text, inside the box. The whole group recentres as the box grows. A very long question scrolls inside the box after eight lines.'],
+ ['Start','start-pickdata','Question only: now pick a dataset*','4.1','start','Start','varC start','A question with no dataset: the question is saved as the first estimand, then the app asks for the dataset.'],
+ ['Shell','sidebar-expanded','Sidebar expanded*','4.1 · 4.2','result','Result','est shown locked','The open project shows two sections. Datasets holds one entry per dataset (WAGE1, WAGE2) and Add dataset; it is folded here because the user is in an estimand: click it. Estimands holds one entry per estimand, by its question in one line, with a status symbol (being written, in Specify, locked) and a chip naming its dataset. The open estimand unfolds into its own steps, from Estimand to Report; the others stay one entry each. The compass marks an exploratory estimand; a planned one has no marker. Every model tried for an estimand stays inside it. Three dots on the project row open its menu.'],
+ ['Shell','project-menu','Project menu*','4.2 · 5.10','result','Result','est shown locked smenu','There is no project-level Report step: each estimand has its own Report, and the whole project exports as one combined report from this menu.'],
+ ['Shell','add-dataset','Add dataset*','5.1','describe','Summary','pair p3 addds','Add dataset, at the end of Datasets, opens in place: a file or a sample. WAGE1 is already in the project, so it is not offered again. Pick WAGE2 to see it added.'],
+ ['Shell','sidebar-collapsed','Sidebar collapsed*','4.1','model','Model','est shown locked collapsed','The open project is the filled circle. Its symbol is Datasets while a dataset is open, or Specify or Conclude for the open estimand. Only the projects scroll when there are many; Settings stays put.'],
+ ['Shell','sidebar-flyout','Collapsed: project flyout*','4.1 · 4.2','model','Model','est shown locked collapsed flyout','The flyout shows the same two sections as the sidebar, unfolded the same way: here the first estimand, back on Model after its lock.'],
  ['Shell','loading','Engine loading','6','loading','Data','','Skeleton in the shape of the Data step while Pyodide starts. Click it to continue.'],
- ['Prepare','data','Data','5.1','data','Data','','A dataset alone: only Data is in the sidebar. Clean appears when Next is pressed.'],
- ['Prepare','data-question','Data: started with a question*','4.2','data','Data','','Question and dataset given together on the start screen: Question is already in the sidebar, Clean and Describe are not yet.'],
- ['Prepare','clean','Clean*','5.2','clean','Clean','','Clean opens with the data health check. WAGE1 passes, so it is one line. The pipeline sits under it, the selected block beside it, and the rows kept run across the bottom.'],
- ['Prepare','clean-health','Clean: health findings*','5.2','clean','Clean','survey','A separate story: a messy survey.csv, nothing handled yet. Each finding offers its block in one click; a constant column gets a note instead. The first finding is selected and its rows show beside the list. Press Mark as missing to see it handled.'],
- ['Prepare','clean-marked','Clean: a finding handled*','5.2','clean','Clean','survey marked','After Mark as missing is pressed: the finding is ticked, its block joins the pipeline and opens on the right. No row is dropped.'],
- ['Prepare','clean-rename','Clean: a column renamed*','5.2','clean','Clean','ren','Renaming a dataset column in its details card on Model adds this Rename block. It is the only block that touches a column, not rows: it changes a name, never a value, and the report lists each old and new name. The rest of these wireframes keep the name tenure.'],
- ['Prepare','describe','Describe: before a question','5.3','describe','Describe','','Dataset-first track: no question yet, so no pair leads, and Question is not in the sidebar.'],
- ['Prepare','describe-pair','Describe: after the question','5.3','describe','Describe','pair p3','Back on Describe after the Question step: the outcome against the variable of interest leads, and Question stays in the sidebar.'],
- ['Question','question','Question','5.4','question','Question',''],
+ ['Datasets','data','Data*','5.1 · 4.1','data','Data','','Reached from the start screen with a dataset alone. The new project is named after its first dataset, so its row reads WAGE1 (a question typed first would name it instead); it can be renamed at any time from the project\'s menu, and the later states show it renamed to Returns to education. Only Data is in the sidebar, under Datasets and WAGE1. Clean appears when Next is pressed.'],
+ ['Datasets','data-question','Data: first estimand already started*','4.2','data','Data','','A question and a dataset given together on the start screen: the question is already the first estimand, under Estimands (folded while the user is in Datasets), and the project is named after it. Clean and Summary are not there yet.'],
+ ['Datasets','data-added','Data: a second dataset added (WAGE2)*','5.1 · 5.4','data','Data','w2','WAGE2 was added with Add dataset. It gets its own Data, Clean and Summary under Datasets. The source line is optional and still empty here. The app has compared its rows with WAGE1 on the columns they share: none are shared, so an estimand brought here with Ask on another dataset counts as planned.'],
+ ['Datasets','clean','Clean*','5.2','clean','Clean','','Clean opens with the data health check. WAGE1 passes, so it is one line. The pipeline sits under it, the selected block beside it, and the rows kept run across the bottom.'],
+ ['Datasets','clean-health','Clean: health findings*','5.2','clean','Clean','survey','A separate story: a messy survey.csv, nothing handled yet. Each finding offers its block in one click; a constant column gets a note instead. The first finding is selected and its rows show beside the list. Press Mark as missing to see it handled.'],
+ ['Datasets','clean-marked','Clean: a finding handled*','5.2','clean','Clean','survey marked','After Mark as missing is pressed: the finding is ticked, its block joins the pipeline and opens on the right. No row is dropped.'],
+ ['Datasets','clean-rename','Clean: a column renamed*','5.2','clean','Clean','ren','Renaming a dataset column in its details card on Model adds this Rename block. It is the only block that touches a column, not rows: it changes a name, never a value, and the report lists each old and new name. The rest of these wireframes keep the name tenure.'],
+ ['Datasets','describe','Summary: before an estimand','5.3','describe','Summary','','Dataset-first track: no estimand yet, so no pair leads, and Estimands is not in the sidebar.'],
+ ['Datasets','describe-pair','Summary: after the estimand','5.3','describe','Summary','pair p3','Back on Summary after the Estimand page: the outcome against the variable of interest leads, and the estimand stays in the sidebar.'],
+ ['Estimand','question','Estimand: being written*','5.4','question','Estimand','','Each estimand has its own page, under Estimands in the sidebar, where its question is written in one line and its dataset picked. With one dataset in the project it is picked automatically. Next: Model is offered once the page is complete. In Detailed (the coin at the top right), the notes open with a one-line definition of an estimand.'],
+ ['Estimand','question-exploratory','Exploratory: started after a look*','5.4','question','Estimand','qx','New estimand, pressed after the first estimand\'s result was seen. The page says the estimand is exploratory, as a calm note, so the label in the report is no surprise. Nothing is blocked. Its sidebar entry carries the compass, with the same words in its tooltip; planned estimands show no marker. The variable of interest is a built term, the interaction educ × female, made here with Build a term (press the field), so the expected sign belongs to the right coefficient from the start.'],
+ ['Estimand','question-voi-menu','Variable of interest: menu*','5.4','question','Estimand','qx qvoi','The same estimand a moment earlier. The menu lists the dataset\'s columns and its built terms, and ends with Build a term. Press it.'],
+ ['Estimand','question-build','Build a term from the Estimand page*','5.4 · 5.5','question','Estimand','qx qvoi addterm inter qbuild','The same builder as Model\'s small plus, opened over the Estimand page. The recipe joins the dataset\'s terms, so Model has educ_female ready. Here its button reads Use as variable of interest.'],
+ ['Estimand','question-ask','Ask on another dataset*','5.4','question','Estimand','qask est shown locked','The first estimand\'s page later in the project, after WAGE2 was added. Its dataset, outcome, variable of interest and expected sign are fixed since its first estimate. Ask on another dataset sits beside the dataset: it copies the estimand onto WAGE2 as a new estimand. Press it.'],
+ ['Estimand','question-other-dataset','Asked on WAGE2: planned*','5.4','question','Estimand','q3','The copy, on WAGE2: question, outcome, variable of interest, unit, reading and expected sign carried over, variables matched by name. WAGE2 shares no rows with WAGE1, so the estimand counts as planned and its sidebar entry has no marker; the chip tells apart the two estimands that ask the same question.'],
  ['Model','model-first','First use: hints*','5.5 · 10','model','Model','hints','Until the first estimate the step is only the equation, in the middle, with the tray and Estimate. '+HINT],
  ['Model','model-terms','Before the first estimate*','5.5','model','Model','c2','The familiar state: no hints. No results, SE chip, History or decision bar yet. Drag a variable in (or focus it and press Enter; "/" goes to search). Press Estimate: the equation slides to the top and the rest fades in.'],
  ['Model','model-search','Search opened*','5.5','model','Model','c2 vsq','Search is the small pill at the end of the tray\'s first row; it has no row or column of its own. A click, Tab or "/" opens it into a box in place, Enter adds the top match, and it closes again once it is empty and focus has left.'],
@@ -886,7 +919,7 @@ const S=[
  ['Model','model-card-column','Details card: a column*','5.5','model','Model','c2 vcol','Hold the pointer on any variable, in the tray or the equation, for half a second, or click it. The card stays while the pointer is on it or once clicked into; Escape closes it. Works on every chip in this page. An unused built variable (tenursq here) also offers Delete.'],
  ['Model','model-card-rename','Details card: renaming a column*','5.5 · 5.2','model','Model','c2 vren','Any variable can be renamed in its details card: type over the name. Renaming a dataset column adds a Rename block to Clean (see Clean: a column renamed), which the report lists; renaming a built variable changes only its label, everywhere it appears. The card says which before the rename is made. Try it: open any chip and type in Name.'],
  ['Model','model-drag','Drag in progress','5.5','model','Model','drag c2','nonwhite is lifted from the tray; the neighbours part around its slot. Dragging works in this page: tray to equation, along the line, and out to the tray.'],
- ['Model','model-first-estimate','First estimate*','5.5 · 4.2','model','Model','est r1 c2','Reached by pressing Estimate on the state before: the equation slides to the top (300ms, easing out; instant with reduced motion) and the results, the SE chip and the decision bar fade in. One run: no History yet. Check is not in the sidebar until Next: Check is pressed.'],
+ ['Model','model-first-estimate','First estimate*','5.5 · 4.2 · 12','model','Model','est r1 c2','Reached by pressing Estimate on the state before: the equation slides to the top (300ms, easing out; instant with reduced motion) and the results, the SE chip and the decision bar fade in. The Specification tests card now sits beside the results from this first estimate, since it can be used from then on: no test has been run, so it lists the kinds of test, each opening the builder. The results card keeps its size. One run: no History yet. Check is not in the sidebar until Next: Check is pressed.'],
  ['Model','model-hidden','Before the lock','5.5 · rule 5','model','Model','est','Back from Check to fix the model, so Check is in the sidebar. No Lock here: it lives on Check. The row for educ is simply absent.'],
  ['Model','model-card-built','Details card: a built term being edited*','5.5','model','Model','est vbuilt','Clicked into, with the recipe being changed. Runs 2 and 3 use tenursq, so the change is saved as a new recipe and there is no Delete.'],
  ['Model','model-changed','Equation changed: Estimate returns','10','model','Model','est shown stale unl','Estimate shows only while the equation differs from the last estimate.'],
@@ -898,7 +931,7 @@ const S=[
  ['Model','model-expanded','Results expanded: full precision*','10','model','Model','est shown locked','Every card that reports numbers has this expand button in its corner. The card grows into the centre from where it sits, the step behind blurs slightly, and every value shows in full. Escape, Close or a click outside shrinks it back, and focus returns to the button. Try it on any card: the tests beside the results, a variable\'s details, an assumption\'s card, the minimum detectable effect on Check.'],
  ['Model','model-tweaked','Changed after a lock: hidden again','4.3','model','Model','est tweaked unl'],
  ['Model','model-sechange','Only the SE type changed','rule 10','model','Model','est sechange unl'],
- ['Model','model-small','Small sample, HC1 and HC3','rule 10','model','Model','est shown locked small','A separate story: this question\'s first estimate had 187 rows.'],
+ ['Model','model-small','Small sample, HC1 and HC3','rule 10','model','Model','est shown locked small','A separate story: this estimand\'s first estimate had 187 rows.'],
  ['Model','model-compare','History and compare','5.10','model','Model','est shown locked compare'],
  ['Model','model-detailed','Explanations: Detailed','10','model','Model','est shown locked detailed','Detailed adds one margin of notes at the right, the same place and style on every step. The workbench keeps its layout. In a narrower window (try 1280 by 800) History folds into its button and the specification tests move under the results.'],
  ['Check','check','The assumptions','5.6','check','Check','est','Click a row: its card opens in a side panel from the right and the step behind blurs slightly. Every check has run, Jarque-Bera included.'],
@@ -914,24 +947,27 @@ const S=[
  ['Check','check-influence','Influential points open*','5.6','check','Check','est pop infl'],
  ['Check','check-reasoned','MLR.2 marked as reasoned through','rule 7','check','Check','est rz2','The symbol changes only when the button is pressed.'],
  ['Check','check-detailed','Explanations: Detailed','10','check','Check','est pop ovb detailed','In the panel, Detailed\'s notes are a column inside it, the same style as the margin. The panel keeps its width in both settings, so here the card\'s two columns stack and it scrolls inside the panel.'],
- ['Check','lock-dialog','Lock dialog','5.6','check','Check','est lockdlg','Focus starts on "Back to the assumptions", so Enter can\'t lock by accident.'],
+ ['Check','lock-dialog','Lock dialog','5.6','check','Check','est lockdlg','Focus starts on "Back to the assumptions", so Enter can\'t lock by accident. The first lock in an estimand says the model is Pre-specified if it is the one reported.'],
+ ['Check','lock-dialog-switch','Lock dialog: Why switch*','4.3','check','Check','est lockdlg tweaked unl whysw','Run 3 was locked and seen; the model was then changed (+ nonwhite) and is being locked again. Locking a different model after the estimand\'s first look adds one optional field, Why switch to this model?, with its hint. The lock is still never blocked, and the report shows the answer beside the label, or "no reason given".'],
  ['Check','check-locked','After the lock','5.6','check','Check','est shown locked'],
  ['Conclude','result','Result*','5.7','result','Result','est shown locked','Only hypothesis tests that include educ are listed here; the specification tests (experience at all, its square) stay on Model. Each test is two-sided, with the one-sided p in the expected sign\'s direction beside it; the reading follows the two-sided test.'],
  ['Conclude','result-addtest','Result: test builder open*','5.7','result','Result','est shown locked addtest','One builder, four kinds, each a plain question with its hypothesis shown as a formula. On Result every test includes educ.'],
  ['Conclude','result-expanded','Result: hypothesis tests expanded*','10','result','Result','est shown locked','The hypothesis tests grown into the centre, at full precision. On the step every value shows 4 significant figures, and a p value below 0.0001 reads "< 0.0001".'],
  ['Conclude','result-small','Result: small sample, borderline*','rule 10','result','Result','est shown locked small','A separate story (187 rows). The borderline warning and the HC3 label live here with the reading, not on Model.'],
  ['Conclude','result-needslock','Result: needs a locked model','4.2','result','Result','est unl','Conclude stays in the sidebar after an unlock; opening it says what it needs.'],
- ['Conclude','robustness','Robustness','5.8','robustness','Robustness','est shown locked'],
+ ['Conclude','robustness','Robustness*','5.8','robustness','Robustness','est shown locked','Same estimand, other reasonable choices. The table opens with one line: how many alternatives keep the main result\'s sign and its significance at 5 percent. It is counted from the rows below, each marked in the Holds column, and the report repeats it.'],
  ['Conclude','robustness-addrow','Robustness: Add row menu','5.8','robustness','Robustness','est shown locked addrow','Every SE type and the influential points are already rows, so the menu doesn\'t offer them.'],
- ['Conclude','report-prespecified','Report: Pre-specified','5.10','report','Report','est shown locked'],
- ['Conclude','report-chosen','Report: Chosen after looking','5.10','report','Report','est shown locked chosen'],
+ ['Conclude','report-prespecified','Report: planned, pre-specified*','5.10','report','Report','est shown locked','Reports are per estimand: this is the first estimand\'s Report step, drawn late in the project, after WAGE2 and the two other estimands. Every report opens with the project\'s context: how many estimands it studied, planned or exploratory, and each dataset with its rows, source, hash and overlap. The estimand shows planned or exploratory beside its model label, and the robustness summary line is repeated. The whole project exports as one report from the project\'s menu.'],
+ ['Conclude','report-chosen','Report: chosen after looking*','5.10','report','Report','est shown locked chosen','A different history for the same estimand: Runs 1 and 2 were locked and seen first. The reason given for switching to the reported model shows beside the label; the earlier switch, to Run 2, was given none, and the table says "no reason given".'],
+ ['Conclude','report-exploratory','Report: an exploratory estimand*','5.10 · 5.4','report','Report','est shown locked q2','The second estimand\'s report: "Exploratory · model pre-specified", with when it was started and which result had been seen. One exploratory estimand, so there is no chance line (SPEC 5.10 adds it when several test the same outcome and variable in different samples).'],
+ ['Conclude','report-export','Report: Export HTML*','5.10 · 10','report','Report','est shown locked exp','The report keeps 4 significant figures like every other result, and its expand button (top right of the card) shows full precision. Export HTML opens here: the exported file carries its own Full precision switch, so a reader can ask for more detail too.'],
  ['Settings','settings','General*','10 · 5.13','settings','Settings','general','Help is a section of Settings, under General: About, How to use Ceteris, and Why Ceteris works this way.'],
  ['Settings','help-about','Help: About*','5.13 · 5.1','settings','Settings','about','About now carries the licences, the textbook citation and the third-party notices.'],
- ['Settings','help-howto','Help: How to use Ceteris*','5.13','settings','Settings','howto'],
- ['Settings','help-why','Help: Why Ceteris works this way*','5.13','settings','Settings','why','Every rule entry is on this one page; just scroll. Help is now three pages: About (with the licences), How to use Ceteris, and this one.'],
+ ['Settings','help-howto','Help: How to use Ceteris*','5.13','settings','Settings','howto','The guide now says what an estimand is, and describes the two sections, Datasets and Estimands.'],
+ ['Settings','help-why','Help: Why Ceteris works this way*','5.13','settings','Settings','why','Every rule entry is on this one page; just scroll. The first entry, on the lock, now says what an estimand is, that having a position is fine, how planned and exploratory estimands differ, and what Why switch asks.'],
  ['Settings','help-why-contents','Help: contents menu open*','5.13','settings','Settings','why toc','The contents menu sits in the page\'s header, so it stays in reach while the entries scroll. It drops down on a click and jumps to an entry; Escape or a click outside closes it.'],
  ['Settings','help-why-link','Help: opened from an info link*','5.13','settings','Settings','why','Each info link opens this page scrolled to its own entry, which is marked: here the SE type\'s link. The contents menu lands the same way. Entries are written once and shared by Help and the links.'],
-].map(([g,id,label,spec,step,title,flags,note])=>({g,id,label:label.replace('*',''),isNew:NEW6.includes(id),spec,step,title,note:note||'',flags:flags.split(' ').filter(Boolean)}));
+].map(([g,id,label,spec,step,title,flags,note])=>({g,id,label:label.replace('*',''),isNew:REDRAWN.includes(id),spec,step,title,note:note||'',flags:flags.split(' ').filter(Boolean)}));
 // the steps the user has reached on the path to each state (SPEC 4.2): the last one reached, or an explicit list when the path skipped a step.
 // The sidebar and the flyout draw exactly these; the self-check asserts it.
 const STEPL=['data','clean','describe','question','model','check','result','robustness','report'];
@@ -939,13 +975,13 @@ const REACH={'sidebar-expanded':'model','sidebar-collapsed':'check','sidebar-fly
  'model-first':'model','model-terms':'model','model-search':'model','model-naming':'model','model-card-rename':'model','clean-rename':'clean','model-addterm':'model','model-logrefused':'model','model-bigcat':'model','model-drag':'model','model-card-column':'model','model-first-estimate':'model',
  'model-hidden':'check','model-joint':'check','model-overflow':'check','model-longnames':'check','model-card-built':'check','model-manyvars':'check',
  'model-changed':'result','model-shown':'result','model-expanded':'result','result-expanded':'result','model-tweaked':'result','model-sechange':'result','model-small':'result','model-compare':'result','model-detailed':'result',
- 'lock-dialog':'check','check-locked':'result',result:'result','result-needslock':'result','result-addtest':'result','result-small':'result',robustness:'robustness','robustness-addrow':'robustness','report-prespecified':'report','report-chosen':'report',
+ 'lock-dialog':'check','lock-dialog-switch':'result','check-locked':'result',result:'result','result-needslock':'result','result-addtest':'result','result-small':'result',robustness:'robustness','robustness-addrow':'robustness','report-prespecified':'report','report-chosen':'report',
  settings:'check','help-about':'check','help-howto':'check','help-why':'check','help-why-contents':'check','help-why-link':'check'};
 const reachOf=s=>{const r=REACH[s.id]||(s.step=='check'?'check':null);return !r?[]:Array.isArray(r)?r:STEPL.slice(0,STEPL.indexOf(r)+1)};
-const STAGE={data:'Prepare',loading:'Prepare',clean:'Prepare',describe:'Prepare',question:'Specify',model:'Specify',check:'Specify',result:'Conclude',robustness:'Conclude',report:'Conclude'};
-const ORDER=['Prepare','Specify','Conclude'],STI={Prepare:'tbl',Specify:'eqn',Conclude:'flag'};
+const STAGE={data:'Datasets',loading:'Datasets',clean:'Datasets',describe:'Datasets',question:'Specify',model:'Specify',check:'Specify',result:'Conclude',robustness:'Conclude',report:'Conclude'};
+const ORDER=['Datasets','Specify','Conclude'],STI={Datasets:'tbl',Specify:'eqn',Conclude:'flag'};
 // a popover or dialog state, and the state Escape or a click outside returns to
-const PARENT={'help-why-contents':'help-why','model-expanded':'model-shown','result-expanded':'result','model-joint':'model-hidden','result-addtest':'result','lock-dialog':'check','sidebar-flyout':'sidebar-collapsed','robustness-addrow':'robustness','model-addterm':'model-terms','model-naming':'model-terms','model-logrefused':'model-terms','model-bigcat':'model-terms'};
+const PARENT={'help-why-contents':'help-why','model-expanded':'model-shown','result-expanded':'result','model-joint':'model-hidden','result-addtest':'result','lock-dialog':'check','lock-dialog-switch':'check','sidebar-flyout':'sidebar-collapsed','project-menu':'sidebar-expanded','report-export':'report-prespecified','question-voi-menu':'question-exploratory','question-build':'question-voi-menu','robustness-addrow':'robustness','model-addterm':'model-terms','model-naming':'model-terms','model-logrefused':'model-terms','model-bigcat':'model-terms'};
 S.filter(s=>s.flags.includes('pop')).forEach(s=>PARENT[s.id]='check');
 // the row that opens each card, so focus returns to it
 const ROWOF={'check-measurement':'check-ovb','check-proxy':'check-ovb','check-badcontrols':'check-ovb','check-detailed':'check-ovb'};
@@ -955,14 +991,40 @@ const ST={ok:['checkc','Looks fine'],bad:['alert','Violated'],na:['help',"Can't 
 const sy=k=>`<span class="sy ${k}" role="img" aria-label="${ST[k][1]}" title="${ST[k][1]}">${ic(ST[k][0])}</span>`;
 const legend=()=>Object.keys(ST).map(k=>`<span>${sy(k)}${ST[k][1]}</span>`).join('');
 
-// ---------- sidebar tree: a step shows only once the user has reached it; reached steps stay and open freely ----------
-function tree(F,step,R){
-  const lk=F.includes('locked'),est=F.includes('est'),has=k=>R.includes(k),need='result-needslock';
-  const GO={data:'data',clean:'clean',describe:has('question')?'describe-pair':'describe',question:'question',model:lk?'model-shown':est?'model-hidden':'model-terms',check:lk?'check-locked':'check',result:lk?'result':need,robustness:lk?'robustness':need,report:lk?'report-prespecified':need};
-  const at=STAGE[step]||STAGE[R[R.length-1]];
-  const fold=(open,icon,name,inner,tip)=>`<div><button class="stg" data-fold aria-expanded="${open}" title="${tip}">${ic(icon,'sm')}<span>${name}</span>${ic('chev','sm tw')}</button><div class="steps" ${open?'':'hidden'}>${inner}</div></div>`;
-  return ORDER.filter(s=>R.some(k=>STAGE[k]==s)).map(s=>fold(s==at,STI[s],s,R.filter(k=>STAGE[k]==s).map(k=>`<button class="nav" data-go="${GO[k]}" data-step="${k}">${k[0].toUpperCase()+k.slice(1)}</button>`).join(''),s==at?'You are here':'Show the steps of '+s)).join('')+
-    (has('question')?fold(false,'help','Questions',`<button class="nav" data-go="question"><span class="nm">Q1 Effect of education on wages</span></button><button class="nav muted">${ic('plus','sm')}New question</button>`,'Show this session\'s questions'):'');
+// ---------- the project's story at each state (SPEC 4.1, 4.2): its datasets with the Datasets steps reached on each, its estimands with the
+// steps reached on each, and which of them is open. The sidebar and the flyout draw exactly this, and the self-check asserts it.
+// Most states are the first estimand on WAGE1, worked out from REACH; the states of the larger project name their story here.
+// Internal ids keep the word question (step 'question', q1 to q3); everything shown says estimand.
+const PREP=['data','clean','describe'],QSTEP=['question','model','check','result','robustness','report'];
+const QT={q1:'What is the effect of education on wages?',q2:'Is the return to education higher for women?',q3:'What is the effect of education on wages?'};
+const D1=['WAGE1',PREP],D2=['WAGE2',PREP],Q1F={k:'q1',ds:'WAGE1',steps:QSTEP,lk:1},Q2F={k:'q2',ds:'WAGE1',steps:QSTEP,lk:1,expl:'q1'},Q3={k:'q3',ds:'WAGE2',steps:['question']};
+const SESS={D:[D1,D2],Q:[Q1F,Q2F,Q3]},ON1={...SESS,open:'q1'};
+const STORY={'sidebar-expanded':ON1,'project-menu':ON1,'sidebar-collapsed':ON1,'sidebar-flyout':ON1,'add-dataset':{D:[D1],Q:[Q1F,Q2F],open:'WAGE1'},
+ 'question-exploratory':{D:[D1],Q:[Q1F,{...Q2F,steps:['question'],lk:0}],open:'q2'},'data-added':{D:[D1,['WAGE2',['data']]],Q:[Q1F,Q2F],open:'WAGE2'},
+ 'question-ask':{D:[D1,D2],Q:[Q1F,Q2F],open:'q1'},'question-other-dataset':{...SESS,open:'q3'},'report-prespecified':ON1,'report-chosen':ON1,'report-exploratory':{...SESS,open:'q2'},'report-export':ON1,'question-voi-menu':{D:[D1],Q:[Q1F,{...Q2F,steps:['question'],lk:0}],open:'q2'},'question-build':{D:[D1],Q:[Q1F,{...Q2F,steps:['question'],lk:0}],open:'q2'}};
+const storyOf=s=>{if(STORY[s.id])return STORY[s.id];const R=reachOf(s),ds=s.flags.includes('survey')?'survey.csv':'WAGE1',qs=R.filter(k=>QSTEP.includes(k));
+  return {D:[[ds,R.filter(k=>PREP.includes(k))]],Q:qs.length?[{k:'q1',ds,steps:qs,lk:s.flags.includes('locked')?1:0}]:[],open:PREP.includes(s.step)||s.step=='loading'||!qs.length?ds:'q1'}};
+// an estimand's status symbol: being written, in Specify, or locked (in Conclude)
+// a new project is named after its first dataset or estimand, whichever comes first (4.1), and can be renamed: the dataset-first path reads WAGE1
+// until the user renames it; the rest of these wireframes show it renamed to Returns to education
+const projName=s=>s.flags.includes('survey')?'Hours and income':s.step=='start'?'Returns to education':s.id=='data-question'?QT.q1:storyOf(s).Q.length?'Returns to education':'WAGE1';
+const QST=q=>q.lk?['flag','Locked, in Conclude']:q.steps.includes('model')?['eqn','In Specify']:['dashc','Being written'];
+const xplOf=q=>q.expl?`Exploratory: started after seeing the result of “${QT[q.expl]}”`:'';
+
+// ---------- sidebar tree: two sections, Datasets and Estimands. A step shows only once the user has reached it; reached steps stay and open freely ----------
+function tree(F,step,st){
+  const est=F.includes('est'),need='result-needslock',multi=st.D.length>1,inQ=st.Q.some(q=>q.k==st.open),looked=st.Q.some(q=>q.steps.includes('result')),adding=F.includes('addds');
+  const fold=(open,head,inner,tip,cls,lab)=>`<div class="${cls}"><button class="stg${cls=='ent q'?' qe':''}" data-fold aria-expanded="${open}" title="${tip}"${lab?` aria-label="${lab}"`:''}>${head}${ic('chev','sm tw')}</button><div class="steps" ${open?'':'hidden'}>${inner}</div></div>`;
+  const nav=(k,go,on)=>`<button class="nav${on?' cur':''}"${go?` data-go="${go}"`:''} data-s="${k}"${on?' aria-current="step"':''}>${k=='describe'?'Summary':k=='question'?'Estimand':k[0].toUpperCase()+k.slice(1)}</button>`; // 5.3: the step people call Summary; 5.4: each estimand's first step is its own page
+  const dsE=([n,steps])=>{const open=st.open==n,G=n=='WAGE2'?{data:'data-added'}:{data:'data',clean:'clean',describe:st.Q.length?'describe-pair':'describe'};
+    return fold(open,`${ic('file','sm')}<span class="nm">${n}</span>`,steps.map(k=>nav(k,G[k],open&&k==step)).join(''),open?'You are here':'Show the steps of '+n,'ent d')};
+  const qE=q=>{const open=st.open==q.k,lk=q.lk,[si,sl]=QST(q),ex=xplOf(q);
+    const G=q.k=='q1'?{question:multi?'question-ask':'question',model:lk?'model-shown':est?'model-hidden':'model-terms',check:lk?'check-locked':'check',result:lk?'result':need,robustness:lk?'robustness':need,report:lk?'report-prespecified':need}:q.k=='q2'?{question:'question-exploratory',report:'report-exploratory'}:{question:'question-other-dataset'};
+    return fold(open,`<span class="sy" title="${sl}">${ic(si,'sm')}</span><span class="qt"><span class="ql">${QT[q.k]}</span><span class="qm"><span class="chip xs" title="Asked on ${q.ds}">${q.ds}</span>${ex?`<span class="xpl" role="img" aria-label="${ex}" title="${ex}">${ic('compass','sm')}</span>`:''}</span></span>`,
+      q.steps.map(k=>nav(k,G[k],open&&k==step)).join(''),QT[q.k],'ent q',`${QT[q.k]} On ${q.ds}. ${sl}.${ex?' '+ex+'.':''}${open?' You are here.':''}`)};
+  const pick=adding?`<div class="addds" role="group" aria-label="Add a dataset to this project"><button class="btn sm" data-go="data-added" title="CSV, XLSX or Stata .dta. You can also drop a file anywhere on the window">${ic('folder','sm')}Choose a file</button><div class="row" style="gap:5px"><span class="muted small">Samples</span><button class="chip" data-go="data-added">WAGE2</button><button class="chip">GPA1</button><button class="chip">HPRICE1</button><button class="chip">CEOSAL1</button><button class="chip">401KSUBS</button></div></div>`:'';
+  return fold(!inQ,`${ic('tbl','sm')}<span>Datasets</span>`,st.D.map(dsE).join('')+`<button class="nav muted" data-go="${adding?'describe-pair':'add-dataset'}" aria-expanded="${adding}">${ic('plus','sm')}Add dataset</button>`+pick,inQ?'Show this project\'s datasets':'You are here','sect')+
+    (st.Q.length?fold(inQ,`${ic('help','sm')}<span>Estimands</span>`,st.Q.map(qE).join('')+`<button class="nav muted"${looked?' data-go="question-exploratory"':''}>${ic('plus','sm')}New estimand</button>`,inQ?'You are here':'Show this project\'s estimands','sect'):'');
 }
 
 // ---------- numbers (illustrative). Every reported value goes through N(): 4 significant figures on screen, with the full value kept
@@ -991,7 +1053,7 @@ const R1=[['educ',fq(.0920,.0073,.0075,.0076)],['exper',fq(.0410,.0050,.0050,.00
 const R2=[['educ',fq(.0853,.0066,.0070,.0071)],['exper',fq(.0294,.0052,.0051,.0052)],['expersq',fq(-.00058,.00011,.00011,.00011)],['tenure',fq(.0370,.0069,.0070,.0071)],['tenursq',fq(-.00061,.00023,.00024,.00025)],['constant',fq(.198,.098,.102,.104)]];
 const NW=['nonwhite',fq(-.004,.058,.059,.060)],FK={},fake=(t,i)=>FK[t]||(FK[t]=[t,fq((i%2?-1:1)*(.021+.013*(t.length%5)),.03,.031+.002*(i%4),.032+.002*(i%4))]);
 const R2F=[.4609132847,.4123386192],FST=fq(51.84,14.21),TPSE=fq(1.4763,1.682,2.951),E0=R[0][1],DF=517;
-// Describe: correlations and summary statistics
+// Summary: correlations and summary statistics
 const CN=['lwage','educ','exper','tenure','wage'],CV=fq(.4311,.1114,.3255,.9370,-.2995,-.0562,.4059,.4993,.1129,.3469),corr=(a,b)=>{let i=CN.indexOf(a),j=CN.indexOf(b);if(i==j)return 1;if(i>j)[i,j]=[j,i];return CV[i*(9-i)/2+j-i-1]};
 // the coefficient table. Its column headings and the variable of interest's row sit in the table head, which stays pinned while the other rows scroll.
 // Before the lock the row for educ is simply not there.
@@ -1036,16 +1098,81 @@ function bar(F,step){
   const precision=`<div class="ctx" data-x="Minimum detectable effect"><span class="tn">Minimum detectable effect <b>${N(2.8*E0[2])}</b> · ${N(pct(2.8*E0[2]))}% of wage per year · SE of educ <b>${N(E0[2])}</b> (HC1) ${infoB('What the minimum detectable effect is, and why it shows before the lock','mde')}</span>${xbtn('s')}</div>`;
   switch(step){
     case 'data': return ctx('')+next('clean','Next: Clean');
-    case 'clean': return ctx('')+back('data','Back')+next('describe','Next: Describe');
-    case 'describe': return ctx('')+back('clean','Back')+next('question','Next: Question');
-    case 'question': return ctx(`<span class="small muted">${ic('lock','sm')} Outcome, variable of interest and sign are fixed at the first estimate ${infoB('Why they are fixed','question')}</span>`)+back('describe','Back')+next('model-first','Next: Model');
+    case 'clean': return ctx('')+back('data','Back')+next('describe','Next: Summary');
+    case 'describe': return ctx('')+back('clean','Back')+next('question','Next: Estimand');
+    case 'question': {const fx=t=>ctx(`<span class="small muted">${ic('lock','sm')} Outcome, variable of interest and sign ${t} ${infoB('Why they are fixed','question')}</span>`),soon=fx('are fixed at the first estimate');
+      // Next is offered once the page is complete; an estimand started from the sidebar has no step to go back to
+      return has('qask')?fx('were fixed at the first estimate, 14:05')+next('model-shown','Next: Model'):has('qvoi')?soon:has('qx')?soon+next('model-first','Next: Model'):has('q3')?soon+next('model-first','Next: Model'):soon+back('describe','Back')+next('model-first','Next: Model')}
     case 'model': return !has('est')?'':!has('stale')?(lk?locked:ctx(''))+next(lk?'check-locked':'check','Next: Check'):ctx('')+`<button class="btn pri" data-go="model-tweaked">${ic('play')}Estimate</button>`;
     case 'check': return lk?locked+back('model-shown','Fix in Model')+next('result','Next: Result'):precision+back('model-hidden','Fix in Model')+infoB('Why the result waits for the lock','lockrule')+`<button class="btn pri" data-go="lock-dialog" aria-haspopup="dialog">${ic('lock')}Lock and see result</button>`;
     case 'result': return has('unl')?ctx('')+next('check','Go to Check'):locked+back('model-shown','Back to Model')+next('robustness','Next: Robustness');
     case 'robustness': return locked+back('result','Back')+next('report-prespecified','Next: Report');
-    case 'report': return ctx('<span class="small muted">Exports include every model, seen or not</span>')+back('robustness','Back')+`<button class="btn">${ic('code')}Python script</button><button class="btn pri">${ic('down')}Export HTML</button>`;
+    case 'report': return ctx('<span class="small muted">Exports include every model, seen or not</span>')+back('robustness','Back')+`<button class="btn">${ic('code')}Python script</button><button class="btn pri" data-go="report-export" aria-haspopup="dialog" title="Export this estimand's report. The file has a Full precision switch">${ic('down')}Export HTML</button>`;
   }
   return '';
+}
+
+// Report (5.10): one per estimand. It opens with the project's context (how many estimands, planned or exploratory, and every dataset with its
+// rows, hash, source and overlap), then the estimand, the reported model with "planned or exploratory · label" and any reason given for
+// switching, the result, the robustness summary line, and what was open or changed. q2: the exploratory estimand's report
+const DSETS=[['WAGE1',526,'9f2c…41ab',''],['WAGE2',935,'3be0…c7d2','shares 0% of its rows with WAGE1']];
+const Q2R=[-.0056013274,.0131027418,.0134041962,.0137063351],Q2ROB=[['HC0',.0133018846],['HC2',.0135052297],['HC3',Q2R[3]],['classical',Q2R[1]]]; // written out, so the seeded jitter of the approved numbers is untouched
+function reportRender(F,open){
+  const ch=F.includes('chosen'),q2=F.includes('q2'),SY=storyOf(cur),nx=SY.Q.filter(q=>q.expl).length,pe=infoB('How planned and exploratory estimands differ');
+  const [b,,s1]=Q2R,tc=tcr(518),p2=pT(b/s1,518),same=Q2ROB.filter(([,se])=>pT(b/se,518)>=.05).length;
+  $('#reph').textContent=$('#reph').title=q2?QT.q2:QT.q1;
+  $('#repl').innerHTML=`<div class="sec" id="repsess"><h3>Project</h3><p><b>${SY.Q.length} estimands: ${SY.Q.length-nx} planned, ${nx} exploratory</b> ${pe}</p>
+      <ul class="plain small" style="gap:8px;margin-top:8px">${DSETS.filter(d=>SY.D.some(x=>x[0]==d[0])).map(d=>`<li><b>${d[0]}</b> · ${d[1]} rows${d[3]?' · '+d[3]:''}<br><span class="muted">${SRC[d[0]]} · <span data-raw class="tn">SHA-256 ${d[2]}</span></span></li>`).join('')}</ul></div>
+    <div class="sec"><h3>Estimand</h3><p>${q2?QT.q2:QT.q1}</p>
+      <p class="small muted" style="margin-top:4px">Asked on WAGE1 · outcome lwage · variable of interest ${q2?'educ_female (educ × female)':'educ'} · unit person · causal reading · expected sign ${q2?'unsure, set 15:06':'positive ("Schooling raises productivity"), set 14:02'}, before the first estimate</p>
+      ${q2?`<p class="small" style="margin-top:6px">Started at 15:02, after the result of “${QT.q1}” was seen at 14:31.</p>`:''}</div>
+    <div class="sec"><h3>Reported model</h3>
+      <div class="row"><span class="chip" id="replab">${ic(q2?'compass':ch?'eye':'check','sm')}${q2?'Exploratory':'Planned'} · model ${ch?'chosen after looking at 2 of 3 models':'pre-specified'}</span>${infoB('How the label is worked out','label')}
+        <span class="small">${ch?'Runs 1 and 2 were locked and seen before this model was locked at 14:31. The 3 includes this model.':`The first model locked in this estimand, at ${q2?'15:20':'14:31'}. None of its results had been seen.`}</span></div>
+      ${ch?`<p class="small" style="margin-top:6px" id="repwhy"><b>Why switch to this model:</b> “Marital status changes pay differently for men and women, so those groups belong.”</p>`:''}
+      <p class="small muted" style="margin-top:6px">The label covers this project only. Work done elsewhere on the same data can't be counted.</p></div>
+    <div class="sec"><h3>Result</h3>${q2?`<div class="rd"><p class="read big">${Nplus(pct(b))}% wage per year of education for women, relative to men · ${Peq(p2)}</p>
+        <p class="tn">educ_female ${N(b)} (${N(s1)}) · CI ${N(b-tc*s1)} to ${N(b+tc*s1)} · ${Peq(p2)} · HC1</p><div class="row small"><span class="muted">Expected unsure, found no clear difference</span></div></div>`:reading(false)}
+      <p class="small muted" style="margin-top:6px">The hypothesis tests, the specification tests and the full table follow, as on Result and Model.</p></div>
+    <div class="sec"><h3>Robustness</h3><p id="reprob">${q2?`<b>Holds in ${same} of ${Q2ROB.length} alternatives:</b> same sign, not significant at 5%`:ROBS+' <span class="muted small tn">· '+ROBR+'</span>'}</p>
+      <p class="small muted" style="margin-top:4px">The robustness table follows, as on the Robustness step.</p></div>
+    <div class="sec"><h3>Assumptions open at lock</h3><ul class="plain small" style="gap:6px">${open}</ul></div>
+    <div class="sec"><h3>Sample changes after the first look</h3><p class="small">None.</p></div>
+    <div class="sec"><h3>Renamed columns</h3><p class="small">None.</p></div>`;
+  const seen=t=>t?ic('eye','sm')+' '+t:'Not seen';
+  $('#runs').innerHTML=(q2?[['Run 1','educ, female, educ_female, exper, expersq, tenure, tenursq','HC1','RESET, Breusch-Pagan','15:20','<b>Reported</b>, locked 15:20'],...Q2ROB.map(([t],i)=>['Run '+(i+2),'SE: '+t,t,'','15:24','Robustness row'])]
+    :[['Run 1','educ, exper, expersq','HC1','RESET',ch?'14:20':'',ch?'Locked 14:20, then changed':''],['Run 2','+ tenure, tenursq','HC1','RESET, Breusch-Pagan',ch?'14:26':'14:44',(ch?'Locked 14:26 (no reason given for switching), then changed. ':'')+'Robustness row'],['Run 3','+ marrmale, marrfem, singfem','HC1','RESET, Breusch-Pagan, White, joint: exper, expersq','14:31','<b>Reported</b>, locked 14:31'],
+    ['Run 4','SE: HC3','HC3','','14:40','Robustness row'],['Run 5','SE: HC0','HC0','','14:40','Robustness row'],['Run 6','SE: HC2','HC2','','14:40','Robustness row'],['Run 7','SE: classical','classical','','14:40','Robustness row'],['Run 8','Without 3 influential points','HC1','','14:41','Robustness row'],['Run 9','Without tenure, tenursq','HC1','','14:42','Robustness row']])
+    .map(r=>`<tr><td style="white-space:nowrap">${r[0]}</td><td class="l">${r[1]}</td><td class="l">${r[2]}</td><td class="l">${r[3]||'None'}</td><td class="l tn" style="white-space:nowrap">${seen(r[4])}</td><td class="l">${r[5]}</td></tr>`).join('');
+}
+
+// Estimand (5.4): an estimand's own page; its text field is its question in one line. Drawn four ways: the first estimand being written; 'qask'
+// the same page later, fixed since its first estimate, in a project that now has a second dataset; 'qx' an estimand started after another
+// estimand's result was seen, while it is written; 'q3' an estimand copied onto another dataset with Ask on another dataset
+function questionRender(F){
+  const qb=F.includes('qbuild'),nv=$('#newvar');(qb?$('#sc-question'):$('#eqcard')).appendChild(nv);nv.style.top=qb?'calc(50% - 150px)':'98px'; // the same builder, opened from either place
+  nv.querySelector('[aria-label=Close]').dataset.go=qb?'question-voi-menu':'model-terms';$('#nmadd').dataset.go=qb?'question-exploratory':'model-terms';$('#nmadd').lastChild.textContent=qb?'Use as variable of interest':'Add to tray';
+  const voiMenu=F.includes('qvoi')&&!qb?`<div class="pop menu voim" role="menu" aria-label="Variable of interest"><div class="vlist" data-scroll="pick"><h3 class="navh">Columns</h3>${['educ:years of education','exper:years potential experience','tenure:years with current employer','female:=1 if female','married:=1 if married'].map(v=>{const [a,b]=v.split(':');return `<button class="nav" role="menuitem"><span class="nm">${a} <span class="muted small">${b}</span></span></button>`}).join('')}<button class="nav muted" role="menuitem">18 more columns</button><h3 class="navh">Built terms</h3>${['expersq:exper squared','tenursq:tenure squared','marrmale:married men','marrfem:married women','singfem:single women'].map(v=>{const [a,b]=v.split(':');return `<button class="nav" role="menuitem"><span class="nm">${a} <span class="muted small">${b}</span></span></button>`}).join('')}</div>
+    <button class="nav bterm" role="menuitem" data-go="question-build" aria-haspopup="dialog" data-autofocus>${ic('plus','sm')}<span>Build a term<br><span class="small muted">A log, power, interaction, dummies or a rescaled column</span></span></button></div>`:'';
+  const has=f=>F.includes(f),ask=has('qask'),qx=has('qx'),q3=has('q3'),pre=has('qvoi'),opt=' <span style="font-weight:400">(optional)</span>',why=infoB('How planned and exploratory estimands differ');
+  const inp=(v,sub,o={})=>`<div class="inp${ask&&o.fix?' ro':''}">${v?`<span class="nm">${v}${sub?` <span class="muted small">${sub}</span>`:''}</span>`:`<span class="muted">${o.ph||''}</span>`}${ask&&o.fix||o.plain?'':`<span class="end">${ic('chevd')}</span>`}</div>`; // fix: fixed since the first estimate
+  const f=(l,h,st)=>`<div class="field"${st?` style="${st}"`:''}><label>${l}</label>${h}</div>`,tapf=(l,extra,opts,ro)=>`<div class="field"><span class="lab">${l}${extra}</span>${ask&&ro?`<div class="inp ro">${ro}</div>`:tapH(l,opts)}</div>`;
+  const note=qx?`<p class="qnote">${ic('compass','sm')}<span><b>Exploratory.</b> This estimand was started after seeing the result of “${QT.q1}”. The report will say so, and nothing is blocked. ${why}</span></p>`
+    :q3?`<p class="qnote">${ic('copy','sm')}<span>Copied from “${QT.q1}” on WAGE1; <b>lwage</b> and <b>educ</b> matched by name. WAGE2 shares 0% of its rows with WAGE1, so this estimand counts as planned. ${why}</span></p>`:'';
+  $('#qcard').innerHTML=note+`<div class="stack" style="gap:20px">
+    ${f('Question',`<div class="inp" style="font-size:18px;min-height:52px">${qx?QT.q2:QT.q1}</div>`)}
+    <div class="row nw" style="align-items:flex-end;gap:14px">${f('Dataset',inp(q3?'WAGE2':'WAGE1',q3?'935 rows':ask?'526 rows':'526 rows · the only dataset in this project',{plain:!q3,fix:1}),'flex:1')}
+      ${ask?`<button class="btn" data-go="question-other-dataset" title="Copies this estimand onto WAGE2 as a new estimand. Variables are matched by name">${ic('copy')}Ask on another dataset</button>`:''}</div>
+    <div class="row nw" style="align-items:flex-start;gap:14px">${f('Outcome (y)',inp('lwage','log(wage)',{fix:1}),'flex:1')}<div class="field" style="flex:1;position:relative"><label>Variable of interest</label>${qx?`<button class="inp vbtn" data-go="${pre&&!qb?'question-exploratory':'question-voi-menu'}" aria-haspopup="menu" aria-expanded="${pre&&!qb}" title="Choose a column or a built term, or build a term">${pre?'<span class="muted">Choose a variable</span>':'<span class="nm">educ_female <span class="muted small">educ × female</span></span>'}<span class="end">${ic('chevd')}</span></button>`:inp('educ','years of education',{fix:1})}${voiMenu}</div></div>
+    ${f('Unit of observation',inp('person'))}
+   </div>
+   <div class="stack" style="gap:20px">
+    ${tapf('Reading','',['Causal effect'+(pre?'':'*'),'Descriptive association'])}
+    ${tapf('Expected sign',`${pre?'':` <span style="font-weight:400">of ${qx?'educ_female':'educ'}</span>`} `+infoB('Why the sign is asked first','question'),['plus:Positive'+(qx?'':'*'),'minus:Negative','ban:None','help:Unsure'+(qx&&!pre?'*':'')],ic('plus')+'Positive')}
+    ${f('Why'+opt,`<div class="inp${ask?' ro':''}" style="min-height:84px;align-items:flex-start">${qx?'':'Schooling raises productivity, so employers pay more for it.'}</div>`)}
+   </div>`;
+  // an empty radio group is still reached with Tab
+  $$('#qcard .tap').forEach(t=>{if(!t.querySelector('[aria-checked=true]'))t.firstElementChild.tabIndex=0});
 }
 
 // tests (5.5, 5.7): one builder, four kinds, each added from a plain question with its hypothesis as a formula.
@@ -1163,7 +1290,7 @@ const POPS={
   body:secG('','sel',170)+duo(sec('Rows',tbl(['<Step','Rows'],[['Original data','526'],['Lost to missing values','0'],['Dropped in Clean','0'],['Filter on wage, off','would drop 6']])),
    q('Was the sample cut on anything?',['Not cut*','On a regressor','On the outcome','help:Unsure'])+q('Could rows be missing for a reason?',['No*','Yes','help:Unsure'])+`<div class="field"><span class="lab">Do observations come in groups?</span><div class="row"><button class="chip">No grouping column ${ic('chevd','sm')}</button></div></div>`)+
    verdict('<b>No sign of selection on the outcome.</b>','WAGE1 is a random draw from the 1976 Current Population Survey. Working people only.'),
-  notes:[['What it assumes','Each row is drawn at random from the population you want to talk about. No test can show how the sample was drawn, so you reason it through.'],['Worked example','Keep only people with wage below 20 and the high earners among the well educated disappear, so the line through what is left is too flat. Keep only people with 12 or more years of education and the line through them is still the right line for them.'],['Groups','Workers in firms, students in schools, repeated years. Naming a grouping column adds cluster-robust SEs as a Robustness row.'],['Your answers','stay with the question when the model changes.']]},
+  notes:[['What it assumes','Each row is drawn at random from the population you want to talk about. No test can show how the sample was drawn, so you reason it through.'],['Worked example','Keep only people with wage below 20 and the high earners among the well educated disappear, so the line through what is left is too flat. Keep only people with 12 or more years of education and the line through them is still the right line for them.'],['Groups','Workers in firms, students in schools, repeated years. Naming a grouping column adds cluster-robust SEs as a Robustness row.'],['Your answers','stay with the estimand when the model changes.']]},
  ovb:{i:3,tab:0,fails:'the estimate on educ is biased, and more data doesn\'t fix it',act:mark('check'),
   body:`<div class="row" style="gap:6px"><span class="lab">Candidates</span><button class="chip on">ability</button><button class="chip">family background</button><button class="ib s line" title="Name another" aria-label="Name another candidate">${ic('plus','sm')}</button></div>`+
    `<div class="duo gr">${plot('ovb',170)}<div class="pks" style="gap:14px;align-self:center">${q('Ability\'s effect on lwage',['plus:Raises it*','minus:Lowers it','help:Unsure'])}${q('Ability and educ move',['plus:Together*','minus:Opposite','help:Unsure'])}</div></div>`+
@@ -1188,7 +1315,7 @@ const POPS={
  badc:{i:3,tab:3,fails:'the estimate on educ is biased, and more data doesn\'t fix it',act:mark('check'),
   body:secG('','bad',170)+tbl(['Control','<A channel?','<Caused by lwage?'],[['exper, expersq','No','No'],['tenure, tenursq','<b>Maybe</b>','<b>Maybe</b>'],['marrmale, marrfem, singfem','No','Unsure']],'wrap')+`<div class="row"><button class="btn">${ic('pin')}Mark tenure as debatable</button></div>`+
    verdict('<b>One control to think about:</b> tenure.','Tenure could be a channel. Reported with and without it.'),
-  notes:[['A channel','is a control caused by educ. Control for occupation and the path through it is switched off: what is left is the effect of education among people in the same occupation, a different question.'],['Caused by the outcome','A control that lwage itself causes biases the estimate.'],['Tenure','Education may lead to steadier jobs, and better-paid people may stay longer. Marking it debatable adds the estimate with and without it to Robustness.']]},
+  notes:[['A channel','is a control caused by educ. Control for occupation and the path through it is switched off: what is left is the effect of education among people in the same occupation, a different estimand.'],['Caused by the outcome','A control that lwage itself causes biases the estimate.'],['Tenure','Education may lead to steadier jobs, and better-paid people may stay longer. Marking it debatable adds the estimate with and without it to Robustness.']]},
  mlr5:{i:4,fails:'classical SEs and every test built on them are wrong. The estimates stay unbiased',act:fixM,
   body:`<p class="read"><b>Both tests reject equal spread.</b> Handled: the model uses robust (HC1) SEs.</p>`+
    duo(sec('Tests',tbl(['Test','Statistic','p'],[['Breusch-Pagan',`LM = ${N(BP)}`,P(pChi(BP,8))],['White (special form)',`F = ${N(WH)}`,P(pF(WH,2,523))]]))+`<p class="small">No test picks the SE type ${infoB('Why no test picks the SE type','se')}</p>`,
@@ -1218,19 +1345,19 @@ function popHtml(F,id){
 function notes(F,step){
   const has=f=>F.includes(f);
   return ({
-   data:[['Column types','Each column gets a type guessed from its values. Check them now: a 0/1 column read as numeric still works, but marking it binary lets Model offer it for dummies and interactions.'],['Descriptions','are optional. A .dta file\'s variable labels fill them in.']],
+   data:[...(has('w2')?[['Where it came from','One optional line: the source, the years and the sample. Every report shows it beside the row count, so a reader can judge the data.'],['Row overlap','When a dataset joins a project, its rows are compared with each other dataset on the columns they share. An estimand brought here with Ask on another dataset counts as planned when under 10 percent of the rows are shared, because the data is new; above that it counts as exploratory.']]:[]),['Column types','Each column gets a type guessed from its values. Check them now: a 0/1 column read as numeric still works, but marking it binary lets Model offer it for dummies and interactions.'],['Descriptions','are optional. A .dta file\'s variable labels fill them in.']],
    clean:[['The health check','runs on this device when Clean opens. It looks only at whether the data is valid: missing values, codes that stand for a missing value, exact duplicate rows and columns that never vary. It never looks at relationships with the outcome.'],['Clean works on rows','Blocks run top to bottom, and the original file is never changed, so you can switch any block off and get its rows back.'],['A filter on the outcome','Keeping only rows with wage below 20 selects the sample on y, which biases the estimate. It is off for now.'],['At estimation','rows missing any variable in the model are also left out, and the results say how many.']],
    describe:[...(has('pair')?[['The raw correlation','In the raw data, more education goes with a higher log wage. Nothing is held fixed, so this describes the data. It is not the model\'s result, which waits for the lock.']]:[]),['Summary statistics','Look for impossible values, columns with many missing rows and variables that barely vary.'],['Distributions','A long right tail, as in wage, is a common reason to use a log. Categorical columns get a frequency table instead.']],
-   question:[['Ask first','Say what you are asking before you build anything. The outcome, the variable of interest and the sign you expect are fixed at your first estimate, so the test you run later is a test of what you set out to ask.'],['The reading','A causal reading needs the exogeneity reasoning in Check. An association needs less, and the report says so.']],
+   question:[['An estimand',has('qvoi')?'is the quantity you set out to estimate: the coefficient on your variable of interest, for a given outcome, unit and reading.':`is the quantity you set out to estimate: here, ${has('qx')?'how much the effect of educ on log wage differs for women (educ_female)':'the effect of educ on log wage'}, per person, read as causal.`],...(has('qx')?[['A built term as the variable of interest','A question about a difference between groups is about an interaction. Building educ × female here puts the expected sign on that coefficient, and Model will have the term ready.'],['Planned or exploratory','An estimand written before any result on its dataset has been seen is planned. This one was started after you saw a result, which may have prompted it: checking twelve subgroups at 5 percent finds at least one "significant" by chance about half the time. The report says which estimands were exploratory, so a reader can weigh them.'],['Testing a lead','Add a dataset you have not looked at, then use Ask on another dataset on this page. There the estimand counts as planned.']]:has('q3')?[['Asked on new data','The estimand was copied: its question, outcome, variable of interest, unit, reading and expected sign. It has its own models, history and lock.']]:has('qask')?[['Ask on another dataset','copies this estimand onto another of the project\'s datasets as a new estimand, matching variables by name and asking where a name is missing.']]:[]),['Ask first','Say what you are asking before you build anything. The outcome, the variable of interest and the sign you expect are fixed at your first estimate, so the test you run later is a test of what you set out to ask.'],['The reading','A causal reading needs the exogeneity reasoning in Check. An association needs less, and the report says so.']],
    model:[['The equation in words',`Log wage explained by years of education${has('hints')?'':', holding experience'+(has('c2')?' and its square':', tenure, their squares, sex and marital status')+' fixed'}. Build it from your question, not from what turns out significant.`],
      ...(has('hints')?[]:[['Squares','A squared term lets the effect of experience change as experience grows. With expersq in the model, the coefficient on exper alone is the effect at zero years.']]),
      ...(has('shown')?[['The row for educ','is filled in now that the model is locked, with R-squared and F in the footer. Its reading in words, and the sign you expected against the one found, are on Result.']]:has('est')?[['Where is educ?','Its result appears when you lock the model on Check, so tweaking can\'t turn into a search for a p value.']]:[]),
-     ...(has('est')?[['Standard errors',has('small')?'This question\'s first estimate had 187 rows, under 250, so an HC3 column sits beside HC1 and the conclusion follows HC3, the more cautious one. Decided in advance, so there is nothing to pick after looking. It never switches off for this question, even if a later model has more rows.':'HC1 robust is the default, the same as Stata\'s , robust, so you can check numbers against published work.']]:[]),
+     ...(has('est')?[['Standard errors',has('small')?'This estimand\'s first estimate had 187 rows, under 250, so an HC3 column sits beside HC1 and the conclusion follows HC3, the more cautious one. Decided in advance, so there is nothing to pick after looking. It never switches off for this estimand, even if a later model has more rows.':'HC1 robust is the default, the same as Stata\'s , robust, so you can check numbers against published work.']]:[]),
      ...(has('joint')?[['Specification tests','ask whether several terms are all zero at once. Had this one not rejected, that alone would not be a reason to drop them: for a causal question a confounder belongs in the model whatever its significance.']]:[])],
    check:[['Reading the list','Each row is one assumption behind your estimate. A green check means the test found no evidence against it, never that it is confirmed. Some can\'t be tested with data; for those you reason it through.'],['Minimum detectable effect','This model could detect an effect of about '+S4(pct(2.8*E0[2]))+' percent of wage per year of education, or larger: <span data-raw>2.8</span> times the standard error. Neither number gives away the sign or the size of the estimate.'],['Locking','marks this model as your answer and shows its result. It is never blocked; the report lists what was still open.']],
-   result:has('unl')?null:[has('small')?['Reading the result','One more year of education goes with about '+S4(pct(R[0][2][0]))+' percent higher hourly wage, holding the other terms fixed. HC1 and HC3 disagree at the 5 percent level, so the reading calls it borderline and the conclusion follows HC3.']:['Reading the result','One more year of education goes with about '+S4(pct(E0[0]))+' percent higher hourly wage, holding the other terms fixed. You expected a positive effect and found one.'],(b=>['Exact and rough',`With a logged outcome, ${S4(b)} is roughly ${S4(100*b)} percent. The exact figure is 100 × (e^${S4(b)} − 1) = ${S4(pct(b))}.`])(R[0][has('small')?2:1][0]),['Hypothesis tests','Each asks one question about education\'s coefficient. You said you expected a positive effect before the first estimate, so the one-sided p value in that direction is shown too; the reading still follows the two-sided test.'],['Elsewhere','Tests that help decide what belongs in the model are on Model.']],
-   robustness:[['What these rows are','They keep your question the same and change one choice at a time. They sit under the main result and never replace it.'],['A different question','An alternative that changes what is being estimated belongs in a new question.'],['Cluster-robust SEs','appear once you name a grouping column in the MLR.2 card.']],
-   report:[['The label','Pre-specified means the model you report was the first one you locked, so no result had been seen when it was settled.'],['Every model','is listed, seen or not, so a reader can tell how the answer was reached.']],
+   result:has('unl')?null:[has('small')?['Reading the result','One more year of education goes with about '+S4(pct(R[0][2][0]))+' percent higher hourly wage, holding the other terms fixed. HC1 and HC3 disagree at the 5 percent level, so the reading calls it borderline and the conclusion follows HC3.']:['Reading the result','One more year of education goes with about '+S4(pct(E0[0]))+' percent higher hourly wage, holding the other terms fixed. You expected a positive effect and found one.'],(b=>['Exact and rough',`With a logged outcome, ${S4(b)} is roughly ${S4(100*b)} percent. The exact figure is 100 × (e^${S4(b)} − 1) = ${S4(pct(b))}.`])(R[0][has('small')?2:1][0]),['Hypothesis tests','Each tests a claim about the estimand, the coefficient on educ. You said you expected a positive effect before the first estimate, so the one-sided p value in that direction is shown too; the reading still follows the two-sided test.'],['Elsewhere','Tests that help decide what belongs in the model are on Model.']],
+   robustness:[['The first line','counts the alternatives that keep the main result\'s sign and stay significant at 5 percent, so you see at once whether the result held up or hung on one choice. The rows are your own choices, so this is no search for a specification.'],['What these rows are','They keep the estimand the same and change one choice at a time. They sit under the main result and never replace it.'],['A different estimand','An alternative that changes what is being estimated is a new estimand.'],['Cluster-robust SEs','appear once you name a grouping column in the MLR.2 card.']],
+   report:[['The project','Every report opens with how many estimands the project studied, which of them were exploratory, and its datasets, so a reader can see whether this result was one of many tries and what data it rests on.'],['The label','Pre-specified means the model you report was the first one you locked, so no result had been seen when it was settled.'],['Every model','is listed, seen or not, so a reader can tell how the answer was reached.']],
   })[step];
 }
 
@@ -1241,16 +1368,16 @@ const kb=k=>`<kbd class="kbd">${k}</kbd>`;
 const INFO=[['about','About Ceteris',`<div class="stack"><p class="read" style="max-width:62ch">Ceteris is an all-in-one tool for econometrics. It takes you from a dataset or a research question to a diagnosed, defensible estimate, in the order an applied econometrician works: prepare the data, specify a model that fits the question, check it, and only then test.</p>
    <p style="max-width:70ch">Its Detailed explanations also teach, so it works for learning econometrics as well as for doing it. This version covers regression on cross-section data.</p>
    <dl class="rule"><dt>Version</dt><dd class="tn">0.1.0</dd><dt>Licence</dt><dd>Open source under the MIT licence. Licences, the textbook citation and third-party notices are below.</dd><dt>Your data</dt><dd>Stays on this device. Nothing is uploaded, and the app works offline.</dd></dl></div>`],
- ['howto','How to use Ceteris',`<div class="stack" style="gap:18px"><p style="max-width:70ch">Three stages, each ending at a decision at the bottom right. A step joins the sidebar when you reach it, and stays there.</p>
-   <table class="wrap"><tr><th>Stage</th><th class="l">Step</th><th class="l">What you do</th></tr>${[['Prepare','Data','Load a file or a sample, and check each column\'s type.'],['','Clean','Read the health check, then add blocks that drop or mark rows. The original data never changes.'],['','Describe','Look at summary statistics, distributions and correlations.'],['Specify','Question','Name the outcome, the variable of interest and the sign you expect.'],['','Model','Drag variables into the equation and press Estimate. Test what belongs in the model.'],['','Check','Open each assumption, then Lock and see result.'],['Conclude','Result','Read the result and test hypotheses about it.'],['','Robustness','See what changes under other reasonable choices.'],['','Report','Export the report and the Python script.']].map(r=>`<tr><td><b>${r[0]}</b></td><td class="l">${r[1]}</td><td class="l">${r[2]}</td></tr>`).join('')}</table>
+ ['howto','How to use Ceteris',`<div class="stack" style="gap:18px"><p style="max-width:70ch">A project is one investigation: its datasets and the estimands it studies on them. An estimand is the quantity you set out to estimate: the coefficient on your variable of interest, for a given outcome, unit of observation and reading. Each starts from a question in one line, such as “What is the effect of education on wages?”. The sidebar shows the project in two sections, Datasets with one entry per dataset and Estimands with one entry per estimand. Each step ends at a decision at the bottom right; a step joins the sidebar when you reach it, and stays there.</p>
+   <table class="wrap"><tr><th>Section</th><th class="l">Step</th><th class="l">What you do</th></tr>${[['Datasets','Data','Load a file or a sample, say where it came from, and check each column\'s type. Add dataset loads another.'],['','Clean','Read the health check, then add blocks that drop or mark rows. The original data never changes.'],['','Summary','Look at summary statistics, distributions and correlations.'],['Estimands','Estimand','Write its question in one line, pick its dataset, and name the outcome, the variable of interest and the sign you expect. Ask on another dataset copies it onto other data.'],['','Model','Drag variables into the equation and press Estimate. Test what belongs in the model.'],['','Check','Open each assumption, then Lock and see result.'],['','Result','Read the result and test hypotheses about it.'],['','Robustness','See what changes under other reasonable choices.'],['','Report','Read this estimand\'s report, then export it and the Python script. The project\'s menu exports every estimand in one report.']].map(r=>`<tr><td><b>${r[0]}</b></td><td class="l">${r[1]}</td><td class="l">${r[2]}</td></tr>`).join('')}</table>
    <div><h3>Keyboard</h3><dl class="keys">${[['Enter','Add the focused variable to the equation; confirm a dialog'],['Delete','Remove the focused term'],['Alt','Move the focused term, with ← or →'],['/','Search the variables on Model'],['Space','Open a variable\'s details'],['↑ ↓','Previous or next assumption card'],['Esc','Close a panel, card or dialog'],['Tab','Move to the next control']].map(([k,t])=>`<dt>${k.split(' ').map(kb).join(' ')}</dt><dd>${t}</dd>`).join('')}</dl></div></div>`],
- ['lockrule','Why the result waits for the lock',rule('The result on your variable of interest appears when you lock the model with Lock and see result: its estimate, t, p and confidence interval; the same for every term built from it; any joint test that includes them; their interpretation helpers; and R-squared, adjusted R-squared and the overall F. Its standard error and the minimum detectable effect show before, since they give away neither sign nor size. Locking a model is that model\'s look, and it is logged.','Trying models is so cheap here that live results would invite searching for significance, even without meaning to. R-squared waits too, because comparing it across models that add or drop a term built from your variable of interest shows whether that term matters.','Change the model as often as you like; nothing is blocked. You can lock, see the result, then change the model: that unlocks it, the changed model starts hidden, and the run you saw stays in History. The report says "Pre-specified" if the model you report was the first one you locked, otherwise "Chosen after looking at M of N models".','Gelman and Loken, the garden of forking paths; CMA and European Commission guidance on econometric evidence.')],
- ['question','The question comes first',rule('The outcome, the variable of interest and the sign you expect are set on Question, before the first estimate. At the first estimate all three are fixed: the sign can\'t be edited, and changing the outcome or the variable of interest starts a new question in the same session, with its own expected sign, history and lock.','A sign picked after seeing the estimate is not a prediction, and switching the outcome or the variable of interest after a look is a search across results. Fixing them first makes the test you run later a test of what you set out to ask.','Pick the sign in one tap; None and Unsure are honest answers. It shows beside the result on Result and in the report, so you and a reader see whether theory and data agreed. The report lists every question.','Gelman and Loken, the garden of forking paths.')],
- ['se','Standard errors',rule('HC1 robust standard errors are the headline. Once any model in a question has under 250 rows, an HC3 column sits beside them for every model in that question and the conclusion follows HC3. Once on, it never switches off for that question. No test picks the type.','HC1 is what Stata and most published work report, so you can check numbers. HC3 behaves better in small samples. Choosing by a pretest distorts the final test.','If HC1 and HC3 disagree at the 5 percent level, the reading calls the result borderline. Changing only the SE type after a look keeps the estimate and R-squared you already saw; the new t, p, confidence interval and F wait for the next lock.','Long and Ervin (2000).')],
+ ['lockrule','Why the result waits for the lock',rule('The result on your variable of interest appears when you lock the model with Lock and see result: its estimate, t, p and confidence interval; the same for every term built from it; any joint test that includes them; their interpretation helpers; and R-squared, adjusted R-squared and the overall F. Its standard error and the minimum detectable effect show before, since they give away neither sign nor size. Locking a model is that model\'s look, and it is logged. An estimand is the quantity you set out to estimate: the coefficient on your variable of interest, for a given outcome, unit and reading. One started before any result on its dataset has been seen is planned; one started after another estimand\'s result was seen is marked Exploratory, and so is one asked on data that shares more than 10 percent of its rows with the data its lead came from.','Trying models is so cheap here that live results would invite searching for significance, even without meaning to. R-squared waits too, because comparing it across models that add or drop a term built from your variable of interest shows whether that term matters. An estimand prompted by a result is weaker evidence than one written beforehand: checking twelve subgroups at 5 percent finds at least one "significant" by chance about half the time.','Having a position is fine: the lock asks only that your position doesn\'t decide which evidence counts. Change the model as often as you like; nothing is blocked. You can lock, see the result, then change the model: that unlocks it, the changed model starts hidden, and the run you saw stays in History. The report says "Pre-specified" if the model you report was the first one you locked, otherwise "Chosen after looking at M of N models". Locking a different model after a look asks Why switch to this model?; the answer is optional, and the report shows it or "no reason given". Write the subgroups you mean to study before the first lock, so they count as planned; an exploratory estimand is never blocked, and the report says which is which. To test a lead as a planned estimand, add data you have not looked at and use Ask on another dataset.','Gelman and Loken, the garden of forking paths; CMA and European Commission guidance on econometric evidence.')],
+ ['question','The estimand comes first',rule('The outcome, the variable of interest and the sign you expect are set on the Estimand page, before the first estimate. At the first estimate all three are fixed: the sign can\'t be edited, and changing the outcome or the variable of interest starts a new estimand in the same project, with its own expected sign, history and lock.','A sign picked after seeing the estimate is not a prediction, and switching the outcome or the variable of interest after a look is a search across results. Fixing them first makes the test you run later a test of what you set out to ask.','Pick the sign in one tap; None and Unsure are honest answers. It shows beside the result on Result and in the report, so you and a reader see whether theory and data agreed. The report lists every estimand.','Gelman and Loken, the garden of forking paths.')],
+ ['se','Standard errors',rule('HC1 robust standard errors are the headline. Once any model in an estimand has under 250 rows, an HC3 column sits beside them for every model in that estimand and the conclusion follows HC3. Once on, it never switches off for that estimand. No test picks the type.','HC1 is what Stata and most published work report, so you can check numbers. HC3 behaves better in small samples. Choosing by a pretest distorts the final test.','If HC1 and HC3 disagree at the 5 percent level, the reading calls the result borderline. Changing only the SE type after a look keeps the estimate and R-squared you already saw; the new t, p, confidence interval and F wait for the next lock.','Long and Ervin (2000).')],
  ['mde','Minimum detectable effect',rule('Before the lock, beside Lock and see result, the app shows the smallest effect this model could reliably detect: 2.8 times the standard error.','It tells you whether this data can detect an effect worth knowing, without revealing the estimate\'s sign or size.','If the smallest detectable effect is larger than any effect you would find plausible, a "no effect" result will not mean much.','5 percent two-sided test with 80 percent power (1.96 + 0.84 = 2.8).')],
  ['status','Assumption statuses',`<div class="stack"><div class="legend">${legend()}</div>`+rule('A testable assumption looks fine when its tests don\'t reject at 5 percent, and is violated when they do. One the data can\'t test never shows looks fine; its best status is reasoned through.','A pass on something that was never tested would be a fake test.','Looks fine means no evidence against, not confirmed. Open assumptions never block the lock; the report lists them.','Wooldridge, Introductory Econometrics, assumptions MLR.1 to MLR.6.')+'</div>'],
  ['collinear','No perfect collinearity (MLR.3)',rule('A column that never varies, or a term that is an exact combination of other terms, can\'t enter a model. Clean notes a column that never varies; Model stops the estimate and names the terms that are collinear.','With no variation, or with an exact combination, the data can\'t tell the terms\' effects apart, so there is no single set of estimates.','Leave the column out, or drop one term of the combination; with dummies, the base group is left out for you. Terms that move closely together without being exact are a different matter: they cost precision, show as a VIF on Check, and are not a violation.','Wooldridge, Introductory Econometrics, assumption MLR.3.')],
- ['label','The report\'s label',rule('The report labels the model you report "Pre-specified" when it was the locked model at the moment of this question\'s first look. Otherwise it says "Chosen after looking at M of N models": M is the runs you had seen before the reported model was last locked, N the runs made before that lock, the reported model included.','A reader needs to know whether the model was settled before or after results were seen.','Lock the model you believe in first. You can still unlock and change it; the label then says so. It covers this project only: work done elsewhere on the same data can\'t be counted.','CMA and European Commission guidance on econometric evidence.')],
+ ['label','The report\'s label',rule('The report labels the model you report "Pre-specified" when it was the locked model at the moment of this estimand\'s first look. Otherwise it says "Chosen after looking at M of N models": M is the runs you had seen before the reported model was last locked, N the runs made before that lock, the reported model included.','A reader needs to know whether the model was settled before or after results were seen.','Lock the model you believe in first. You can still unlock and change it; the label then says so. It covers this project only: work done elsewhere on the same data can\'t be counted.','CMA and European Commission guidance on econometric evidence.')],
  ['sample','No rows dropped to improve fit',rule('Clean can drop or mark rows for reasons of validity. Unusual points are flagged, never deleted from the main model; the estimate without them is a Robustness row. A filter on the outcome shows a selection warning.','Dropping rows because of what they do to the result, or cutting the sample on the outcome, biases the estimate.','Clean changes made after your first look are listed in the report as sample changes.','Wooldridge, Introductory Econometrics, chapters 9 and 17.')],
  ['logs','No log of zero or a negative value',rule('A log is refused when the variable has zero or negative values. You choose: leave those rows out, or keep the variable in levels. There is no log of x plus a constant.','Results from log(x + c) depend on the constant and on the units of x.','Leaving rows out of the outcome is selection on y, so that choice carries a selection warning.','Chen and Roth (2024).')],
  ['kept','What is kept and logged',rule('Every model you estimate is kept, with when you first saw its result. The project file holds the original data untouched, every change as a recipe, a log of every run, look, lock and unlock, and a Python script that reruns it all.','A reader can only trust a result if they can see every specification tried, not just the one reported.','The report and the export list every model, seen or not. The log records honest work; it doesn\'t prove it. Files opened outside the app show every run\'s full results.','CMA and European Commission guidance on econometric evidence.')],
@@ -1302,7 +1429,7 @@ const termBtn=t=>`<button class="term" draggable="true" data-var="${t}" data-eq 
 function eqHtml(grouped,nMore){
   const has=f=>eqF.includes(f),long=has('long'),y=long?'log_hourly_wage_deflated_to_1976_dollars':'lwage',x=long?'years_of_completed_formal_education':'educ',op='<span class="op">+</span>';
   const gs=[...new Set(eqCtl.map(kindOf).filter(k=>k!='v'))],folded=nMore?gs.slice(-nMore):[],seen=new Set();
-  let h=`<span class="tk" role="listitem"><span class="term fix" data-full="${y}" title="${y}. Outcome, set at the Question step">${y}</span><span class="op">=</span></span><span class="tk" role="listitem"><span class="term voi fix" data-full="${x}" title="${x}. Variable of interest, set at the Question step">${x}</span></span>`;
+  let h=`<span class="tk" role="listitem"><span class="term fix" data-full="${y}" title="${y}. Outcome, set on the Estimand page">${y}</span><span class="op">=</span></span><span class="tk" role="listitem"><span class="term voi fix" data-full="${x}" title="${x}. Variable of interest, set on the Estimand page">${x}</span></span>`;
   for(const t of eqCtl){const k=kindOf(t);
     if(!grouped||k=='v'){h+=`<span class="tk ctl" role="listitem">${op}${termBtn(t)}</span>`;continue}
     if(seen.has(k)||(folded.includes(k)&&seen.has('+more')))continue;
@@ -1398,11 +1525,13 @@ $('#vcard').addEventListener('focusin',()=>vc.pin=true);
 // ---------- one render per state ----------
 // what differs, SE type, estimate, SE, n, terms in the model
 const ROB=[['Main result (locked)','HC1',E0[0],E0[2],526,9,1],['SE: HC0','HC0',E0[0],fx(.0073),526,9],['SE: HC2','HC2',E0[0],fx(.00744),526,9],['SE: HC3','HC3',E0[0],E0[3],526,9],['SE: classical','classical',E0[0],E0[1],526,9],['Without 3 influential points','HC1',...fq(.0802,.0071),523,9],['Without tenure, tenursq (debatable)','HC1',...fq(.0841,.0075),526,7],['Run 2: without the marital dummies','HC1',R2[0][1][0],R2[0][1][2],526,6]];
-const ROBR=(v=>`<b>Holds.</b> ${Nplus(Math.min(...v))}% to ${Nplus(Math.max(...v))}% wage per year of education across 7 other choices.`)(ROB.map(r=>pct(r[2])));
+// the table's one-line summary (5.8), counted from the rows themselves: an alternative holds when it keeps the main result's sign and its significance at 5%
+const robHolds=r=>Math.sign(r[2])==Math.sign(ROB[0][2])&&pT(r[2]/r[3],r[4]-r[5])<.05,ROBS=`<b>Holds in ${ROB.slice(1).filter(robHolds).length} of ${ROB.length-1} alternatives:</b> same sign, significant at 5%`;
+const ROBR=(v=>`${Nplus(Math.min(...v))}% to ${Nplus(Math.max(...v))}% wage per year of education`)(ROB.map(r=>pct(r[2])));
 function render(F,step){
   const has=f=>F.includes(f);
-  $$('[data-tree]').forEach(e=>e.innerHTML=tree(F,step,reachOf(cur)));
-  eqRender(F);cleanRender(has('survey'),has('marked'),has('hints'),has('ren'));
+  $$('[data-tree]').forEach(e=>e.innerHTML=tree(F,step,storyOf(cur)));
+  eqRender(F);cleanRender(has('survey'),has('marked'),has('hints'),has('ren'));dataRender(has('w2'));questionRender(F);
   $('#sq').value=has('sgrown')?LONGQ:'';$('#sfiles').hidden=!has('sgrown');startSync();
   const [mt,mf]=coefTable({id:'m',small:has('small'),shown:has('shown'),sechange:has('sechange'),tweaked:has('tweaked'),r1:has('r1'),more:has('more')});
   $('#mt').innerHTML=mt;$('#mfoot').innerHTML=mf;
@@ -1410,7 +1539,7 @@ function render(F,step){
   const top=resultTop(F);$('#rbar').innerHTML=top;$('#rbar').hidden=!top;
   const ab=bar(F,step);$('#abar').innerHTML=ab;$('#abar').hidden=!ab;
   $('#runname').textContent=has('more')?'Run 4: + numdep, region, occupation, interactions':has('r1')?'Run 1: educ, exper, expersq':has('tweaked')?'Run 4: + nonwhite':has('sechange')?'Run 4: SE type changed to HC3':'Run 3: + marrmale, marrfem, singfem';
-  const [rt,rf]=coefTable({id:'r',shown:true,small:step=='result'&&has('small')});$('#rt').innerHTML=rt;$('#rfoot').innerHTML=rf;$('#rread').innerHTML=reading(step=='result'&&has('small'),revNow);$('#pread').innerHTML=reading(false);
+  const [rt,rf]=coefTable({id:'r',shown:true,small:step=='result'&&has('small')});$('#rt').innerHTML=rt;$('#rfoot').innerHTML=rf;$('#rread').innerHTML=reading(step=='result'&&has('small'),revNow);
   $('#ct').innerHTML='<table><tr><th>Term</th>'+RUNS.map((r,i)=>`<th>${r[0]}${i==2?' '+ic('lock','sm'):''}<br><span style="font-weight:400">${r[1]}</span></th>`).join('')+'</tr>'+
     cmpHtml()+'</table>';
   // History: only once there is a second run; the robustness pin only while a model is locked
@@ -1418,8 +1547,8 @@ function render(F,step){
   $('#histcol').hidden=$('#histbtn').hidden=!H.length||!has('est');$('#histn').textContent=H.length+' runs';
   // specification tests stay on Model, before and after the lock; hypothesis tests about educ are on Result only
   const T=has('r1')||has('small')?[]:has('joint')?SPECT.slice(0,1):SPECT;
-  $('#testcol').hidden=!T.length;$('#sidecol').hidden=!T.length&&$('#histcol').hidden;
-  $('#spec-list').innerHTML=T.map(t=>`<li class="trow"><b>${t[0]}</b><span>${t[5]}</span><span class="h0" style="white-space:normal">H₀: ${t[1]}</span><span class="tn">HC1 ${t[2]} · ${t[3]} <span class="muted">· classical ${t[4]}</span></span></li>`).join('');
+  const t0=has('r1');$('#testcol').hidden=!T.length&&!t0;$('#testcol').classList.toggle('t0',t0);$('#sidecol').hidden=$('#testcol').hidden&&$('#histcol').hidden;
+  $('#spec-list').innerHTML=t0?`<li class="trow muted">No tests run yet. Ask one:</li>`+KINDS.map(([q,t])=>`<li><button class="arow" data-go="model-joint" aria-haspopup="dialog"><span class="tx"><span>${q}</span><span class="small muted">${t.replace(/^t\b/,'t test')}${t[0]=='W'?' test':''}</span></span>${ic('chev','sm')}</button></li>`).join(''):T.map(t=>`<li class="trow"><b>${t[0]}</b><span>${t[5]}</span><span class="h0" style="white-space:normal">H₀: ${t[1]}</span><span class="tn">HC1 ${t[2]} · ${t[3]} <span class="muted">· classical ${t[4]}</span></span></li>`).join('');
   $('#tb-model').innerHTML=testBuilder(false);$('#tb-result').innerHTML=testBuilder(true);
   const sm=step=='result'&&has('small');
   $('#hyp').innerHTML=sm?tbl(['<Question','<H₀','HC1','HC3','p (HC1)','p (HC3)','One-sided p (β > value, HC3)','Classical','<Reading'],HYPS.map(t=>[t[0],`<span class="h0">${t[1]}</span>`,...t.slice(2)]))
@@ -1428,19 +1557,14 @@ function render(F,step){
     <div class="row nw" style="gap:8px"><input type="checkbox" id="cmp${i}" aria-label="Compare ${r[0]}" ${has('compare')?'checked':''}><span class="small" style="flex:1;min-width:0;${i==curR?'font-weight:600':''}">${r[1]}</span>
     <button class="ib s" title="Start the next change from this run" aria-label="Start from ${r[0]}">${ic('branch','sm')}</button>${has('locked')&&i!=2?`<button class="ib s" title="Add as a robustness row. Counts as a look" aria-label="Add ${r[0]} as a robustness row">${ic('pin','sm')}</button>`:''}</div>
     <div class="small muted tn" style="padding-left:24px">${r[0]}${i==curR?' · current':''}${lk?' · '+ic('eye','sm')+' 14:31':''}${i==2&&has('locked')?' · '+ic('lock','sm'):lk?' · was locked':''}</div></li>`}).reverse().join('');
-  // report: every model, the robustness ones included, each with when it was seen
-  const ch=has('chosen'),seen=t=>t?ic('eye','sm')+' '+t:'Not seen';
-  $('#runs').innerHTML=[['Run 1','educ, exper, expersq','HC1','RESET',ch?'14:20':'',ch?'Locked 14:20, then changed':''],['Run 2','+ tenure, tenursq','HC1','RESET, Breusch-Pagan',ch?'14:26':'14:44',(ch?'Locked 14:26, then changed. ':'')+'Robustness row'],['Run 3','+ marrmale, marrfem, singfem','HC1','RESET, Breusch-Pagan, White, joint: exper, expersq','14:31','<b>Reported</b>, locked 14:31'],
-    ['Run 4','SE: HC3','HC3','','14:40','Robustness row'],['Run 5','SE: HC0','HC0','','14:40','Robustness row'],['Run 6','SE: HC2','HC2','','14:40','Robustness row'],['Run 7','SE: classical','classical','','14:40','Robustness row'],['Run 8','Without 3 influential points','HC1','','14:41','Robustness row'],['Run 9','Without tenure, tenursq','HC1','','14:42','Robustness row']]
-    .map(r=>`<tr><td style="white-space:nowrap">${r[0]}</td><td class="l">${r[1]}</td><td class="l">${r[2]}</td><td class="l">${r[3]||'None'}</td><td class="l tn" style="white-space:nowrap">${seen(r[4])}</td><td class="l">${r[5]}</td></tr>`).join('');
   // Check: roomy rows, grouped; a row opens its card
   const C=ASM(F),chev=ic('chev','sm');
   $('#tiles').innerHTML=GROUPS.map(([g,is])=>`<div class="grp">${g}</div>`+is.map(i=>{const c=C[i];return `<button class="arow crow" data-go="${c[4]}" aria-haspopup="dialog">${sy(c[2])}<b>${c[1]}</b><span class="small muted tn">${c[3]}</span>${chev}</button>`}).join('')).join('')+
    `<div class="grp">Influence</div><button class="arow crow" data-go="check-influence" aria-haspopup="dialog"><span class="sy">${ic('pin')}</span><b>Influential points</b><span class="small muted tn">3 flagged</span>${chev}</button>`;
   if(has('pop')) $('#asm').innerHTML=popHtml(F,cur.id);
   const open=[[2,'no reasoning yet'],[3,'no reasoning yet']].map(([i,w])=>`<li class="row nw">${sy(ASM([])[i][2])}<span>${ASM([])[i][1]} <span class="muted">· ${w}</span></span></li>`).join('');
-  $('#lockopen').innerHTML=open;$('#repopen').innerHTML=open;
-  $('#locknotes').innerHTML=mnotes([['What locking does','It marks this model as your answer and shows its result.'],['Never blocked','The report will list these as open at lock, and you can still work through them afterwards. Changing the model unlocks it.']]);
+  $('#lockopen').innerHTML=open;reportRender(F,open);
+  $('#locknotes').innerHTML=mnotes([['What locking does','It marks this model as your answer and shows its result.'],['Never blocked','The report will list these as open at lock, and you can still work through them afterwards. Changing the model unlocks it.'],...(has('whysw')?[['Why it asks','Having a view is fine. The reason shows a reader that the switch came from the economics and not from how the first result looked. It is optional: leave it empty and the report says "no reason given".']]:[])]);
   // Settings: General, then Help's three pages
   const pg=has('general')?'general':has('about')?'about':has('howto')?'howto':'why',inf=k=>INFO.find(e=>e[0]==k)[2],toc=has('toc');
   $('#setnav').innerHTML=`<button class="nav ${pg=='general'?'cur':''}" data-go="settings" ${pg=='general'?'aria-current="true"':''}>General</button><h3 class="navh">Help</h3>`+[['about','help-about','About'],['howto','help-howto','How to use Ceteris'],['why','help-why','Why Ceteris works this way']].map(([k,to,l])=>`<button class="nav ${pg==k?'cur':''}" data-go="${to}" ${pg==k?'aria-current="true"':''}><span class="nm">${l}</span></button>`).join('');
@@ -1451,16 +1575,28 @@ function render(F,step){
     `<p class="sec" style="max-width:none">Every rule that shapes a result, in plain English. Each entry has the same shape: the rule, why it exists, what it means for you, and its source.</p>`+WHY.map(e=>`<section class="sec wsec ${helpKey==e[0]?'cur':''}" data-why="${e[0]}" ${helpKey==e[0]?'aria-current="true"':''}><h3 tabindex="-1">${e[1]}</h3>${e[2]}</section>`).join('');
   const n=notes(F,step);$('#margin').innerHTML=n?mnotes(n):'';frame.classList.toggle('f-notes',!!n);
 }
-$('#rob').innerHTML=(()=>{const X=v=>((v-.05)/.06*100).toFixed(1);return '<table><tr><th>What differs</th><th>SE type</th><th>Estimate</th><th>SE</th><th>95% CI</th><th>n</th><th class="l" style="width:26%" data-raw>0.05 to 0.11</th></tr>'+ROB.map(r=>{const tc=tcr(r[4]-r[5]),lo=r[2]-tc*r[3],hi=r[2]+tc*r[3];
- return `<tr><td>${r[6]?ic('lock','sm')+' <b>'+r[0]+'</b>':r[0]}</td><td>${r[1]}</td><td>${N(r[2])}</td><td>${N(r[3])}</td><td>${N(lo)} to ${N(hi)}</td><td>${r[4]}</td><td class="l"><div class="fp" aria-hidden="true"><span class="ref" style="left:${X(E0[0])}%"></span><span class="ci" style="left:${X(lo)}%;width:${(X(hi)-X(lo)).toFixed(1)}%"></span><span class="pt ${r[6]?'main':''}" style="left:${X(r[2])}%"></span></div></td></tr>`}).join('')+'</table>'})();
-$$('[data-robr]').forEach(e=>e.innerHTML=ROBR);$('#cmpf').innerHTML=(f=>`${N(f)} · ${Peq(pF(f,2,520))}`)(fx(24.61));
+$('#rob').innerHTML=(()=>{const X=v=>((v-.05)/.06*100).toFixed(1);return '<table><tr><th>What differs</th><th>SE type</th><th>Estimate</th><th>SE</th><th>95% CI</th><th>n</th><th>Holds</th><th class="l" style="width:24%" data-raw>0.05 to 0.11</th></tr>'+ROB.map(r=>{const tc=tcr(r[4]-r[5]),lo=r[2]-tc*r[3],hi=r[2]+tc*r[3];
+ return `<tr><td>${r[6]?ic('lock','sm')+' <b>'+r[0]+'</b>':r[0]}</td><td>${r[1]}</td><td>${N(r[2])}</td><td>${N(r[3])}</td><td>${N(lo)} to ${N(hi)}</td><td>${r[4]}</td><td>${r[6]?'':robHolds(r)?`<span class="sy ok" role="img" aria-label="Holds: same sign, significant at 5%" title="Holds: same sign, significant at 5%">${ic('check')}</span>`:`<span class="sy na" role="img" aria-label="Does not hold" title="Does not hold: the sign or the significance at 5% changes">${ic('minus')}</span>`}</td><td class="l"><div class="fp" aria-hidden="true"><span class="ref" style="left:${X(E0[0])}%"></span><span class="ci" style="left:${X(lo)}%;width:${(X(hi)-X(lo)).toFixed(1)}%"></span><span class="pt ${r[6]?'main':''}" style="left:${X(r[2])}%"></span></div></td></tr>`}).join('')+'</table>'})();
+$('#robs').innerHTML=ROBS;$('#robrange').innerHTML=ROBR;$('#cmpf').innerHTML=(f=>`${N(f)} · ${Peq(pF(f,2,520))}`)(fx(24.61));
 
-// data grid, Clean, Describe
+// data grid, Clean, Summary
 const COLS=[['wage','numeric','average hourly earnings'],['educ','numeric','years of education'],['exper','numeric','years potential experience'],['tenure','numeric','years with current employer'],['female','binary','=1 if female'],['married','binary','=1 if married'],['south','binary',''],['lwage','numeric','log(wage)']];
 const ROWS=['3.10,11,2,0,1,0,0,1.131','3.24,12,22,2,1,1,0,1.176','3.00,11,2,0,0,0,0,1.099','6.00,8,44,28,0,1,0,1.792','5.30,12,7,2,0,1,0,1.668','8.75,16,9,8,0,1,0,2.169','11.25,18,15,7,0,0,0,2.420','5.00,12,5,3,1,0,0,1.609','3.60,12,26,4,1,0,0,1.281','18.18,17,22,21,0,1,0,2.900','6.25,16,8,2,1,0,0,1.833','8.13,13,3,0,1,0,0,2.096'];
-$('#vars').innerHTML='<tr><th>Variable</th><th class="l">Type</th><th class="l">Description</th><th>Missing</th></tr>'+COLS.map(c=>`<tr><td><b>${c[0]}</b></td><td class="l"><button class="chip" title="Change type">${c[1]} ${ic('chevd','sm')}</button></td><td class="l">${c[2]||`<button class="ib s line" style="border-style:dashed" title="Add a description" aria-label="Add a description for ${c[0]}">${ic('plus','sm')}</button>`}</td><td>0</td></tr>`).join('')+'<tr><td class="muted" colspan="4">16 more variables</td></tr>';
-$('#grid').innerHTML='<tr><th class="muted">Row</th>'+COLS.map(c=>`<th>${c[0]}</th>`).join('')+'</tr>'+ROWS.map((r,i)=>`<tr><td class="muted">${i+1}</td>${r.split(',').map(v=>`<td>${v}</td>`).join('')}</tr>`).join('')+'<tr><td class="muted" colspan="9">514 more rows, 16 more columns</td></tr>';
-// Describe: summary statistics (mean and SD are the details card's) and correlations
+// Data (5.1): w2 is the second dataset of the project, WAGE2, just added. Every dataset has an optional line saying where it came from, shown in
+// every report beside its row count; a dataset added to a project also shows the share of its rows found in each of the others (5.4)
+const COLS2=[['wage','numeric','monthly earnings'],['hours','numeric','average weekly hours'],['IQ','numeric','IQ score'],['KWW','numeric','knowledge of world of work score'],['educ','numeric','years of education'],['exper','numeric','years of work experience'],['tenure','numeric','years with current employer'],['age','numeric','age in years']];
+const ROWS2=['769,40,93,35,12,11,2,31','808,50,119,41,18,11,16,37','825,40,108,46,14,11,9,33','650,40,96,32,12,13,7,32','562,40,74,27,11,14,5,34','1400,40,116,43,16,14,2,35','600,40,91,24,10,13,0,30','1081,40,114,50,18,8,14,38','1154,45,111,37,15,13,1,36','1000,40,95,44,12,16,16,36','930,43,132,44,18,8,13,38','921,38,102,45,14,9,11,33'];
+const SRC={WAGE1:'Current Population Survey, May 1976 (Wooldridge sample)',WAGE2:'National Longitudinal Survey of Young Men, 1980 (Wooldridge sample)'};
+function dataRender(w2){
+  const C=w2?COLS2:COLS,RW=w2?ROWS2:ROWS,more=w2?[9,923]:[16,514];
+  $('#dname').textContent=w2?'WAGE2':'WAGE1';$('#dsub').textContent=w2?'935 rows × 17 columns':'526 rows × 24 columns';
+  $('#dsrc').innerHTML=`<label class="row nw"><span class="lab" style="flex:none">Where is this data from? <span style="font-weight:400">(optional)</span></span><input class="inp s" id="srci" value="${w2?'':SRC.WAGE1}" placeholder="Source, years and sample: for example, CPS March 1976, workers aged 18 to 64" autocomplete="off"></label>`;
+  $('#ovl').hidden=!w2;$('#ovl').title=w2?'Shares 0% of its rows with WAGE1, compared on the 7 columns they share':'';
+  $('#ovl').innerHTML=w2?`${ic('cols','sm')} <b>Shares 0% of its rows with WAGE1</b> <span class="muted">· compared on the 7 columns they share</span> ${infoB('How planned and exploratory estimands differ')}`:'';
+  $('#vars').innerHTML='<tr><th>Variable</th><th class="l">Type</th><th class="l">Description</th><th>Missing</th></tr>'+C.map(c=>`<tr><td><b>${c[0]}</b></td><td class="l"><button class="chip" title="Change type">${c[1]} ${ic('chevd','sm')}</button></td><td class="l">${c[2]||`<button class="ib s line" style="border-style:dashed" title="Add a description" aria-label="Add a description for ${c[0]}">${ic('plus','sm')}</button>`}</td><td>0</td></tr>`).join('')+`<tr><td class="muted" colspan="4">${more[0]} more variables</td></tr>`;
+  $('#grid').innerHTML='<tr><th class="muted">Row</th>'+C.map(c=>`<th>${c[0]}</th>`).join('')+'</tr>'+RW.map((r,i)=>`<tr><td class="muted">${i+1}</td>${r.split(',').map(v=>`<td>${v}</td>`).join('')}</tr>`).join('')+`<tr><td class="muted" colspan="9">${more[1]} more rows, ${more[0]} more columns</td></tr>`;
+}
+// Summary: summary statistics (mean and SD are the details card's) and correlations
 $('#sumt').innerHTML='<tr><th>Column</th><th>Count</th><th>Missing</th><th>Mean</th><th>SD</th><th>Min</th><th>25%</th><th>Median</th><th>75%</th><th>Max</th></tr>'+
  [['lwage',...[.53,3.33,4.65,6.88,24.98].map(Math.log)],['educ',0,12,12,14,18],['exper',1,5,13.5,26,51],['tenure',0,0,2,7,44],['wage',.53,3.33,4.65,6.88,24.98]].map(([c,...q])=>`<tr><td>${c}</td><td>526</td><td>0</td>${[V[c][3],V[c][4],...q].map(v=>`<td>${N(v)}</td>`).join('')}</tr>`).join('');
 $('#cort').innerHTML='<tr><th></th>'+CN.map(c=>`<th>${c}</th>`).join('')+'</tr>'+CN.map(a=>`<tr><td>${a}</td>${CN.map(b=>`<td>${N(corr(a,b))}</td>`).join('')}</tr>`).join('');
@@ -1525,15 +1661,15 @@ function go(id,fromIndex){
   $$('[data-if],[data-not]').forEach(e=>{const a=(e.dataset.if||'').split(' ').filter(Boolean),n=(e.dataset.not||'').split(' ').filter(Boolean);e.hidden=!a.every(f=>F.includes(f))||n.some(f=>F.includes(f))});
   $('#asm-s').classList.toggle('on',F.includes('pop'));$('#lock-s').classList.toggle('on',F.includes('lockdlg'));
   $$('[data-step]').forEach(e=>e.classList.toggle('cur',e.dataset.step==s.step));
-  const st=STAGE[s.step]||'', RR=reachOf(s), sessStage=st||STAGE[RR[RR.length-1]]||'Prepare', inSess=s.step!='start';
+  const st=STAGE[s.step]||'', SY=storyOf(s), oq=SY.Q.find(q=>q.k==SY.open), sessStage=!oq?'Datasets':st&&st!='Datasets'?st:STAGE[oq.steps[oq.steps.length-1]], inSess=s.step!='start';
   $$('[data-stage-icon]').forEach(e=>e.firstElementChild.setAttribute('href','#'+STI[sessStage]));
-  const ro=$('#rail-open');ro.classList.toggle('open',inSess);ro.title='Returns to education · '+sessStage;ro.setAttribute('aria-label',`Returns to education, in ${sessStage}${inSess?', open now':''}. Show its stages`);ro.setAttribute('aria-expanded',F.includes('flyout'));
-  const sv=F.includes('survey');$('#side-open .nm').textContent=sv?'Hours and income':'Returns to education';$('#side-open .end').textContent=sv?'survey.csv':'WAGE1';
-  $('#side-open').title=(sv?'Hours and income':'Returns to education')+', in '+sessStage;
-  $('#crumb').textContent=st;$('#crumb').hidden=!st;$('#ttl').textContent=s.title;
+  const ro=$('#rail-open');ro.classList.toggle('open',inSess);const pn=projName(s);ro.title=pn+' · '+sessStage;ro.setAttribute('aria-label',`${pn}, in ${sessStage}${inSess?', open now':''}. Show its datasets and estimands`);ro.setAttribute('aria-expanded',F.includes('flyout'));
+  $('#side-open .nm').textContent=$('.fly b').textContent=pn;$('.fly').setAttribute('aria-label',pn+': datasets and estimands');$('#sessmenu').setAttribute('aria-expanded',F.includes('smenu'));
+  $('#side-open').title=pn+', in '+sessStage;
+  const cr=!st?'':!oq?'Datasets · '+SY.open:s.step=='question'?'Estimands':QT[oq.k]+' · '+st;$('#crumb').textContent=$('#crumb').title=cr;$('#crumb').hidden=!st;$('#ttl').textContent=s.title;
   const d=sticky.detailed,lab=`Explanations: ${d?'Detailed':'Concise'}. Press to switch to ${d?'Concise':'Detailed'}`;
   $$('.coin').forEach(b=>{b.title=lab;b.setAttribute('aria-label',lab)});$('#coinlab').textContent=d?'Detailed':'Concise';
-  if(F.includes('addterm')) tab(F.includes('logref')?'log':F.includes('pw')?'power':'dum');
+  if(F.includes('addterm')) tab(F.includes('logref')?'log':F.includes('pw')?'power':F.includes('inter')?'inter':'dum');
   $('#w-spec').textContent='SPEC '+s.spec;$('#w-title').textContent=s.g+' · '+s.label;$('#w-note').textContent=s.note;
   $$('[data-idx]').forEach(b=>b.setAttribute('aria-current',b.dataset.idx==s.id));
   $('#body').scrollTop=0; if(location.hash.slice(1)!=s.id&&!document.documentElement.classList.contains('nt')) history.replaceState(null,'','#'+s.id);
@@ -1593,7 +1729,7 @@ $('#sq').addEventListener('keydown',e=>{if(e.key=='Enter'&&!e.shiftKey){e.preven
 $('#sgo').onclick=startGo;$('#sclip').onclick=()=>{$('#sfiles').hidden=false;startSync();$('#sq').focus()};$('#sfx').onclick=()=>{$('#sfiles').hidden=true;startSync();$('#sclip').focus()};
 const openDialog=()=>(xOn()&&$('#xcard'))||$('.scrim.on [role=dialog]')||$$('.pop[role=dialog],.pop[role=menu]').find(e=>e.offsetParent);
 // the build menu suggests a name from the recipe; the user can type over it before the variable is made (each dummy has its own name in the table)
-const SUGG={log:'log_tenure',power:'exper_sq',inter:'female_educ',resc:'wage_x100'};
+const SUGG={log:'log_tenure',power:'exper_sq',inter:'educ_female',resc:'wage_x100'};
 function tab(k){$$('[data-tab]').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab==k));$$('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!=k);$('#nmf').hidden=!SUGG[k];$('#nmi').value=SUGG[k]||'';$('#nme').textContent='';$('#nmadd').hidden=false;$('#nmi').removeAttribute('aria-invalid')}
 function setSize(w,h){W=w;H=h;frame.classList.toggle('f-sm',w<1400);frame.style.width=w+'px';frame.style.height=h+'px';$$('[data-size]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.size==w+'x'+h));fit()}
 document.addEventListener('click',e=>{
@@ -1655,8 +1791,12 @@ document.fonts?.ready.then(drawEq);
 // the caveats criterion 13 asks for present in both settings, and focus moving into the details card and back.
 // Numbers: every reported value on screen has 4 significant figures (counts and raw data excepted); every card that reports numbers has an expand
 // button that opens the centred card at full precision, takes focus, and gives it back on Escape; the results card is one size with few terms and with many. ----------
+// plain-English uses of "question" the app keeps (SPEC 5.4): the user's own question, a research question, a causal question
+const ALLOWQ=[/\bresearch question\b/gi,/\bcausal question\b/g,/\bquestion in one line\b/g,/\b(its|your) question\b/gi,/\bA question about a difference between groups\b/g,/\bfits the question\b/g];
 // what each info link must open, by its tooltip
-const HELPOF={'Why the sign is asked first':'question','Why they are fixed':'question',"Why a constant column can't enter a model":'collinear','Why this SE type':'se','Why no test picks the SE type':'se','Why the result waits for the lock':'lockrule','What the minimum detectable effect is, and why it shows before the lock':'mde','How statuses are decided':'status','How the label is worked out':'label',"How the report's label is worked out":'label','Why points are never dropped to improve fit':'sample','Why a filter on the outcome is risky':'sample','Why no log of zero, and no log of x plus 1':'logs','What is kept for each run':'kept'};
+console.assert(['position is fine','planned','Exploratory','An estimand is the quantity you set out to estimate'].every(t=>INFO.find(e=>e[0]=='lockrule')[2].includes(t)),'the lock entry does not cover positions, what an estimand is, and planned or exploratory estimands');
+console.assert(INFO.find(e=>e[0]=='howto')[2].includes('An estimand is the quantity you set out to estimate'),'the how-to guide does not say what an estimand is');
+const HELPOF={'Why the sign is asked first':'question','Why they are fixed':'question',"Why a constant column can't enter a model":'collinear','Why this SE type':'se','Why no test picks the SE type':'se','Why the result waits for the lock':'lockrule','What the minimum detectable effect is, and why it shows before the lock':'mde','How statuses are decided':'status','How the label is worked out':'label','How planned and exploratory estimands differ':'lockrule',"How the report's label is worked out":'label','Why points are never dropped to improve fit':'sample','Why a filter on the outcome is risky':'sample','Why no log of zero, and no log of x plus 1':'logs','What is kept for each run':'kept'};
 console.assert(S.every(s=>document.getElementById('sc-'+s.step)),'missing screen');
 console.assert(Object.entries(PARENT).every(([a,b])=>S.some(s=>s.id==a)&&S.some(s=>s.id==b)),'broken PARENT');
 window.selfCheck=()=>{
@@ -1669,13 +1809,26 @@ window.selfCheck=()=>{
       if(cur.id!=s.id||$('#sc-'+s.step).hidden||!$(`[data-idx="${s.id}"]`)) bad.push(tag+'the index does not reach it');
       for(const e of $$('[data-go]')) if(!S.some(x=>x.id==e.dataset.go)) bad.push(tag+'data-go '+e.dataset.go);
       for(const e of $$('[data-help]')) if(!INFO.some(x=>x[0]==e.dataset.help)) bad.push(tag+'info link without its own entry: '+e.dataset.help);
-      // the sidebar (and the flyout) list exactly the steps reached on the way to this state
-      if(s.step!='start'){const R=reachOf(s),T=$$((sticky.collapsed?'.fly':'.side')+' [data-tree] .nav[data-step]').map(e=>e.dataset.step),F=s.flags,inS=!!STAGE[s.step]&&s.step!='loading';
-        if(T.join()!=R.join()) bad.push(tag+'sidebar shows '+T+' but the path reached '+R);
-        if(inS&&!R.includes(s.step)) bad.push(tag+'the open step is not in the sidebar');
-        if(inS&&R.includes('check')&&!F.includes('est')) bad.push(tag+'Check in the sidebar before an estimate');
-        if(inS&&R.includes('result')&&!['locked','unl','shown'].some(f=>F.includes(f))) bad.push(tag+'Conclude in the sidebar before a lock');
-        if(R.some((k,i)=>STEPL.indexOf(k)<STEPL.indexOf(R[i-1]))) bad.push(tag+'reached steps out of order')}
+      // the sidebar and the flyout draw exactly this state's story: two sections, Datasets (one entry per dataset, then Add dataset) and Estimands
+      // (one entry per estimand with its dataset chip, then New estimand); the section and the entry the user is in are open and no other;
+      // each dataset and each estimand lists its own reached steps, an estimand's in the order Estimand, Specify (Model, Check), Conclude
+      // (Result, Robustness, Report); an exploratory estimand carries its symbol and tooltip, a planned one no marker
+      if(s.step!='start'){const SY=storyOf(s),F=s.flags,inQ=SY.Q.some(q=>q.k==SY.open),on=e=>e.getAttribute('aria-expanded')=='true'?'*':'',cs=k=>k+(k==s.step?'*':'');
+        const sig=box=>$$(box+' [data-tree]>.sect').map(x=>x.querySelector('.stg span').textContent+on(x.querySelector('.stg'))+'['+[...x.querySelectorAll(':scope>.steps>.ent,:scope>.steps>.nav')].map(e=>e.matches('.ent')?e.querySelector('.nm,.ql').textContent+(e.querySelector('.chip')?'@'+e.querySelector('.chip').textContent:'')+(e.querySelector('.xpl[title^="Exploratory: started after seeing the result of"]')?'!':'')+on(e.querySelector('.stg'))+':'+[...e.querySelectorAll('[data-s]')].map(b=>b.dataset.s+(b.matches('.cur')?'*':'')):e.textContent.trim()).join('|')+']').join(' ');
+        const want=`Datasets${inQ?'':'*'}[${SY.D.map(([n,st])=>n+(SY.open==n?'*':'')+':'+st.map(k=>SY.open==n?cs(k):k)).join('|')}|Add dataset]`+(SY.Q.length?` Estimands${inQ?'*':''}[${SY.Q.map(q=>QT[q.k]+'@'+q.ds+(q.expl?'!':'')+(SY.open==q.k?'*':'')+':'+q.steps.map(k=>SY.open==q.k?cs(k):k)).join('|')}|New estimand]`:'');
+        for(const box of ['.side','.fly']) if(sig(box)!=want) bad.push(tag+box+' shows '+sig(box)+' but the story is '+want);
+        const pre=(L,st)=>st.every((k,i)=>k==L[i]),oq=SY.Q.find(q=>q.k==SY.open),inS=!!STAGE[s.step]&&s.step!='loading',own=oq?oq.steps:(SY.D.find(d=>d[0]==SY.open)||[0,[]])[1];
+        if(!SY.D.length) bad.push(tag+'a project with no dataset in Datasets');
+        for(const [n,st] of SY.D) if(!pre(PREP,st)) bad.push(tag+n+': Datasets steps out of order: '+st);
+        SY.Q.forEach((q,i)=>{
+          if(!q.steps.length||!pre(QSTEP,q.steps)) bad.push(tag+'an estimand\'s steps are not Estimand, Model, Check, Result, Robustness, Report in order: '+q.steps);
+          if(!SY.D.some(d=>d[0]==q.ds)) bad.push(tag+'an estimand on a dataset that is not in Datasets: '+q.ds);
+          if(q.steps.includes('result')&&!q.lk&&!(q==oq&&['unl','shown'].some(f=>F.includes(f)))) bad.push(tag+'Conclude under an estimand that was never locked');
+          if(q.expl&&!SY.Q.slice(0,i).some(p=>p.k==q.expl&&p.steps.includes('result'))) bad.push(tag+'an exploratory estimand with no earlier look to point at')});
+        if(inS&&!own.includes(s.step)) bad.push(tag+'the open step is not under the open dataset or estimand');
+        if(inS&&oq&&oq.steps.includes('check')&&!F.includes('est')) bad.push(tag+'Check in the sidebar before an estimate');
+        const lab=sticky.collapsed?$('#rail-open').title:$('#side-open').title,stg=!oq?'Datasets':['result','robustness','report'].includes(s.step)?'Conclude':STAGE[s.step]=='Specify'?'Specify':null;
+        if(inS&&stg&&!lab.endsWith(stg)) bad.push(tag+'the project symbol says "'+lab+'", not '+stg)}
       // nothing scrolls except a card marked as scrolling inside; at 1280 by 800 the page itself may scroll down, with the decision bar pinned
       for(const e of $$('#frame *')){if(!vis(e))continue;const cs=getComputedStyle(e),dy=e.scrollHeight-e.clientHeight,dx=e.scrollWidth-e.clientWidth;
         if(/auto|scroll/.test(cs.overflowY+cs.overflowX)&&!e.hasAttribute('data-scroll')&&(dy>1||dx>1)&&!(e.id=='body'&&!strict&&dx<=1)) bad.push(tag+name(e)+' scrolls by '+dy+' down, '+dx+' across')}
@@ -1692,9 +1845,76 @@ window.selfCheck=()=>{
       for(const e of $$('#frame [data-help][title]')) if(vis(e)&&HELPOF[e.title]&&HELPOF[e.title]!=e.dataset.help) bad.push(tag+'"'+e.title+'" opens '+e.dataset.help+', not '+HELPOF[e.title]);
       if(s.step=='model'&&s.flags.includes('est')&&!$('#histcol').hidden){const a=($('#runname').textContent.match(/Run \d+/)||[])[0],b=(($$('#hist-list .hrow').map(e=>e.textContent).find(x=>x.includes('current'))||'').match(/Run \d+/)||[])[0];if(a!=b)bad.push(tag+'Results says '+a+' but History marks '+b+' as current')}
       if(s.step=='model'&&s.flags.includes('est')&&!$('#testcol').hidden&&!vis($('#testcol'))) bad.push(tag+'the specification tests are hidden');
+      // the specification tests sit beside the results from the first estimate, with a way to start one
+      if(s.id=='model-first-estimate'&&!(vis($('#testcol'))&&$$('#testcol [data-go="model-joint"]').some(vis))) bad.push(tag+'the specification tests card is not beside the first estimate');
+      // an estimand's page: its dataset is always named; it says it is exploratory exactly when the estimand was started after a look; Ask on another
+      // dataset shows only once the project has another dataset; Next: Model only once the page is complete
+      if(s.step=='question'){const SY=storyOf(s),oq=SY.Q.find(q=>q.k==SY.open),tx=$('#qcard').textContent,done=!$$('#qcard .inp .muted').some(e=>vis(e)&&/^Choose/.test(e.textContent))&&$$('#qcard .tap').every(t=>t.querySelector('[aria-checked=true]'));
+        if(!oq) bad.push(tag+'an Estimand page with no estimand open');
+        else{if(!$$('#qcard .field').some(f=>f.querySelector('label')?.textContent=='Dataset'&&f.textContent.includes(oq.ds))) bad.push(tag+'the Estimand page does not name its dataset');
+          if(!!oq.expl!=/Exploratory\. This estimand was started after seeing the result of/.test(tx)) bad.push(tag+'the page and the story disagree on whether the estimand is exploratory');
+          if(oq.expl&&$('#qcard .warn,#qcard .sy.bad')) bad.push(tag+'the exploratory note is drawn as a warning');
+          if($$('#qcard button').some(b=>vis(b)&&/Ask on another dataset/.test(b.textContent))!=(SY.D.length>1&&oq.steps.includes('model'))) bad.push(tag+'Ask on another dataset shows without another dataset, or is missing');
+          if($$('#abar .pri').some(vis)!=done) bad.push(tag+'Next: Model and the page being complete disagree')}}
+      // a dataset added to a project shows its optional source line and its row overlap with the others
+      if(s.step=='data'){const SY=storyOf(s);if(!$('#srci')||!/Where is this data from\?/.test($('#dsrc').textContent)) bad.push(tag+'no source line on Data');
+        if(vis($('#ovl'))!=(SY.D.length>1)||(SY.D.length>1&&!/Shares \d+% of its rows with WAGE1/.test($('#ovl').textContent))) bad.push(tag+'the row overlap line does not match the project\'s datasets')}
+      // Why switch: asked only when a different model is locked after the estimand's first look, with the settled wording, and never required
+      {const w=$('#whyi'),on=s.flags.includes('whysw');if(vis(w)!=on) bad.push(tag+'Why switch shows in the wrong lock dialog');
+        if(on&&($('label[for=whyi]').textContent!='Why switch to this model? (optional)'||$('#whyh').textContent!='A reason about the economics, not the result, for example: tenure affects both education and pay, so it belongs.'||w.required||!$$('#lock-s .pri').some(vis))) bad.push(tag+'Why switch is not as settled: wording, optional, lock never blocked')}
+      // Robustness: the summary line opens the table and agrees with the rows drawn under it (sign and 95% interval of each alternative against the main result)
+      if(s.step=='robustness'){const rows=$$('#rob tr').slice(1).map(r=>[...r.querySelectorAll('.n')].map(e=>+e.dataset.f)),main=rows[0],alt=rows.slice(1),h=alt.filter(r=>Math.sign(r[0])==Math.sign(main[0])&&r[2]*r[3]>0).length,m=$('#robs').textContent.match(/^Holds in (\d+) of (\d+) alternatives: same sign, significant at 5%$/);
+        if(!m||+m[1]!=h||+m[2]!=alt.length) bad.push(tag+'the robustness summary line says "'+$('#robs').textContent+'" but '+h+' of '+alt.length+' rows hold');
+        if($$('#rob .sy.ok').length!=h) bad.push(tag+'the Holds column and the rows disagree');
+        if(!($('#robsum').compareDocumentPosition($('#rob'))&Node.DOCUMENT_POSITION_FOLLOWING)) bad.push(tag+'the summary line does not open the table')}
+      // Report: one per estimand; it opens with the project's context, shows planned or exploratory beside the model label, and repeats the robustness line
+      if(s.step=='report'){const SY=storyOf(s),oq=SY.Q.find(q=>q.k==SY.open),nx=SY.Q.filter(q=>q.expl).length,first=$('#repl .sec'),tx=first.textContent;
+        if(first.querySelector('h3').textContent!='Project'||!tx.includes(`${SY.Q.length} estimands: ${SY.Q.length-nx} planned, ${nx} exploratory`)) bad.push(tag+'the report does not open with the project\'s estimands, planned or exploratory');
+        for(const [n] of SY.D) if(!new RegExp(n+' · \\d+ rows').test(tx)||!/SHA-256/.test(tx)) bad.push(tag+'the report does not list '+n+' with its rows and hash');
+        if(SY.D.length>1&&!/shares \d+% of its rows with/.test(tx)) bad.push(tag+'the report does not give the datasets\' overlap');
+        if($('#reph').textContent!=QT[oq.k]) bad.push(tag+'the report is not the open estimand\'s');
+        if(!$('#replab').textContent.startsWith((oq.expl?'Exploratory':'Planned')+' · model ')) bad.push(tag+'planned or exploratory is not beside the model label');
+        if(s.flags.includes('chosen')&&!($('#repwhy')&&/no reason given/.test($('#runs').textContent))) bad.push(tag+'a switched model shows neither its reason nor "no reason given"');
+        if(!/^Holds in \d+ of \d+ alternatives: same sign, (not )?significant at 5%/.test($('#reprob').textContent)||(oq.k=='q1'&&!$('#reprob').textContent.startsWith($('#robs').textContent))) bad.push(tag+'the report does not repeat the robustness summary line');
+        if($$('.side [data-tree] [data-s="report"]').length!=SY.Q.filter(q=>q.steps.includes('report')).length||$('.side [data-tree]>.sect>.steps>.nav[data-s]')) bad.push(tag+'Report is not a step of each estimand only')}
       if(s.flags.includes('pop')){const tx=$('#asm .pk-c').textContent;
         if(s.flags.includes('ovb')&&!/sign can flip/.test(tx)) bad.push(tag+'the omitted-variable caveat is missing');
         if(s.flags.includes('me')&&!(/With controls/.test(tx)&&/doesn't prove/.test(tx))) bad.push(tag+'the measurement-error caveats are missing')}
+      // round 6 wording: the app says Project, Datasets and Summary, never session, Prepare or Describe, in any text, tooltip, name or placeholder
+      {const old=/\b[Ss]essions?\b|\bPrepare\b|\bDescribe\b/,hit=[...$$('#frame *')].flatMap(e=>[...[...e.childNodes].filter(n=>n.nodeType==3).map(n=>n.data),e.title,e.getAttribute('aria-label')||'',e.getAttribute('placeholder')||'']).find(t=>old.test(t));
+        if(hit) bad.push(tag+'an old word is still shown: "'+hit.trim().slice(0,60)+'"')}
+      // the unit is the estimand: "question" shows only on the start screen (and the index's start states), as the label of the estimand's text
+      // field, as the column of plain questions the hypothesis tests ask, and in the plain-English phrases ALLOWQ names
+      {const ok=e=>e.closest('#sc-start')||(e.matches('#qcard .field>label')&&e.textContent=='Question')||e.matches('#hyp th,#x-b th')||(e.dataset.idx&&S.find(x=>x.id==e.dataset.idx).step=='start');
+        const hit=[...$$('#frame *'),...$$('#idx [data-idx]')].filter(e=>vis(e)&&!ok(e)).flatMap(e=>[...[...e.childNodes].filter(n=>n.nodeType==3).map(n=>n.data),e.getAttribute('title')||'',e.getAttribute('aria-label')||'',e.getAttribute('placeholder')||'']).find(t=>/\bquestions?\b/i.test(ALLOWQ.reduce((a,r)=>a.replace(r,''),t)));
+        if(hit) bad.push(tag+'"question" where the app means the estimand: "'+hit.trim().slice(0,70)+'"')}
+      // each estimand's first step is Estimand; in Detailed its page's notes open with the one-line definition, and Concise doesn't show it
+      if($$('[data-tree] [data-s=question]').some(b=>b.textContent!='Estimand')) bad.push(tag+'an estimand\'s first step is not called Estimand');
+      if(s.step=='question'){const m=$('#margin .mn'),def=/^An estimandis the quantity you set out to estimate: (the coefficient on your variable of interest, for a given outcome, unit and reading|here, .+, per person, read as causal)\.$/;
+        if(d?!(m&&vis(m)&&def.test(m.textContent)):$$('#frame *').some(e=>vis(e)&&[...e.childNodes].some(n=>n.nodeType==3&&/quantity you set out to estimate/.test(n.data)))) bad.push(tag+(d?'Detailed does not open the page with what an estimand is':'Concise shows the definition of an estimand'))}
+      // a new project is named after its first dataset or estimand; the open project's row, the rail and the flyout agree
+      if(s.step!='start'){const SY=storyOf(s),nm=$('#side-open .nm').textContent,want=s.flags.includes('survey')?nm:!SY.Q.length?SY.D[0][0]:s.id=='data-question'?QT.q1:nm;
+        if(nm!=want||$('.fly b').textContent!=nm||!$('#rail-open').title.startsWith(nm+' · ')) bad.push(tag+'the project is named "'+nm+'", not after its first dataset or estimand')}
+      // the start group is centred in its pane on both axes, however tall the box has grown
+      if(s.step=='start'){const c=$$('.composer').find(vis).getBoundingClientRect(),b=$('#body').getBoundingClientRect();
+        if(Math.abs(c.left+c.right-b.left-b.right)>2||Math.abs(c.top+c.bottom-b.top-b.bottom)>2) bad.push(tag+'the start group is not centred')}
+      // the start box: a pale lilac hairline with a soft offset shadow, and a strong focus ring; one line high when empty. In start-grown the
+      // paperclip, the text and the start arrow share the top line and the file's chip sits under the text, inside the box, after it in the tab order
+      if(s.step=='start'&&vis($('#sbox'))){const b=$('#sbox'),cs=getComputedStyle(b),r=b.getBoundingClientRect(),q=$('#sq'),f=$('#sfiles'),row=q.parentElement;
+        if(cs.borderTopColor!='rgb(221, 215, 230)'||!/\) -?\d+px [1-9]\d*px/.test(cs.boxShadow)) bad.push(tag+'the start box is not the pale lilac hairline with a soft shadow');
+        q.focus({preventScroll:true});const fc=getComputedStyle(b);if(fc.outlineStyle!='solid'||fc.outlineWidth!='2px'||fc.outlineColor!='rgb(47, 86, 176)') bad.push(tag+'the start box has lost its strong focus ring');q.blur();
+        if(!vis(f)&&r.height>52) bad.push(tag+'the empty start box is more than one line high');
+        if(s.id=='start-grown'){const fb=f.getBoundingClientRect();
+          if(!vis(f)||![$('#sclip'),q,$('#sgo')].every(e=>vis(e)&&e.parentElement==row)||fb.top<row.getBoundingClientRect().bottom-1||fb.top<r.top||fb.bottom>r.bottom||!(row.compareDocumentPosition(f)&Node.DOCUMENT_POSITION_FOLLOWING)) bad.push(tag+'the file chip is not under the text line, inside the box')}}
+      // the variable of interest can be a built term: its menu ends with Build a term, which opens the builder Model's small plus opens (one element)
+      if(s.id=='question-voi-menu'){const it=$$('#qcard .voim [role=menuitem]');if(!it.length||!vis(it[it.length-1])||!/^Build a term/.test(it[it.length-1].textContent)||it[it.length-1].dataset.go!='question-build') bad.push(tag+'the menu does not end with Build a term')}
+      if(s.flags.includes('addterm')){const nv=$('#newvar'),inQ=s.step=='question';if(!vis(nv)||nv.parentElement!=$(inQ?'#sc-question':'#eqcard')||$$('[id=newvar]').length!=1) bad.push(tag+'the builder is not the one shared builder, open on this step');
+        if(inQ&&!(nv.querySelector('[data-tab=inter]').getAttribute('aria-selected')=='true'&&/variable of interest/.test($('#nmadd').textContent)&&$('#nmi').value=='educ_female')) bad.push(tag+'the builder on the Estimand page does not build the interaction as the variable of interest')}
+      if(s.id=='question-exploratory'&&!(/educ_female\s+educ × female/.test($('#qcard .vbtn').textContent)&&/Expected sign of educ_female/.test($('#qcard').textContent))) bad.push(tag+'the built term is not the variable of interest the expected sign belongs to');
+      // a dragged term lifts flat
+      for(const e of $$('#frame .lift')){const cs=getComputedStyle(e);if(vis(e)&&((cs.rotate&&cs.rotate!='none')||(cs.transform!='none'&&!cs.transform.startsWith('matrix(1, 0, 0, 1')))) bad.push(tag+'the dragged term is tilted')}
+      // the report's export shows the exported file's Full precision switch
+      if(s.id=='report-export'&&!$$('.expop [role=switch]').some(e=>vis(e)&&$('#'+e.getAttribute('aria-labelledby')).textContent=='Full precision')) bad.push(tag+'no Full precision switch where the export lives');
       // no box crosses its card's border, and no card leaves the window
       for(const c of $$('#frame .card,#frame .dlg,#frame .peek,#frame .pop,#frame .composer,#frame .abar,#frame .top,#frame .side,#frame .margin')){if(!vis(c))continue;const r=c.getBoundingClientRect();
         if(out1(r,fr)&&!(!strict&&c.closest('#body')&&!c.matches('.pop'))) bad.push(tag+name(c)+' leaves the window');
