@@ -1,4 +1,4 @@
-// Agent C: pure domain logic over the Project model, no Electron or DOM. Each operation returns the next state and the
+// Pure domain logic over the Project model, no Electron or DOM. Each operation returns the next state and the
 // log.jsonl entries that record it; the 5.10 label and 5.4 marking are worked out from the log alone.
 import type {
   CleanBlock,
@@ -12,6 +12,8 @@ import type {
   Run,
   TermRecipe,
 } from '@ceteris/contracts';
+
+export { variableName } from './variables';
 
 /** An operation's result: the project's next state and the log entries to append for it. */
 export type Change = { project: Project; entries: LogEntry[] };
@@ -86,10 +88,14 @@ export function findRun(
   return notYet('findRun');
 }
 
-/** Adds the run with its pipeline and recipe snapshots; an existing identical run comes back unchanged, with no entry. */
+/**
+ * Adds the run with its pipeline and recipe snapshots; an existing identical run comes back unchanged, with no entry.
+ * n: the run's observation count, which its RunView shows before any look. Under 250, the thread's smallSample turns
+ * on and never clears (rule 10).
+ */
 export function recordRun(
   _project: Project,
-  _input: { run: Run; clean: CleanBlock[]; terms: TermRecipe[]; now: string },
+  _input: { run: Run; clean: CleanBlock[]; terms: TermRecipe[]; n: number; now: string },
 ): Change & { run: Run } {
   return notYet('recordRun');
 }
