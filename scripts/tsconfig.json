@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "allowJs": true,
+    "checkJs": true,
+    "types": ["node"],
+    "tsBuildInfoFile": "../node_modules/.tmp/scripts.tsbuildinfo"
+  },
+  "include": ["*.mjs"]
+}
