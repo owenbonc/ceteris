@@ -1,0 +1,24 @@
+# dependencies and build output
+node_modules/
+dist/
+out/
+release/
+coverage/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# secrets and local data
+.env
+.env.*
+*.ctrs
+*.dta
+*.xlsx
+*.csv
+!engine/tests/fixtures/**
+
+# tools
+.claude/worktrees/
+.claude/settings.local.json
+.DS_Store
