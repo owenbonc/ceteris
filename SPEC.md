@@ -456,8 +456,9 @@ type AgentGuess = { candidate: string; betaSign: "+" | "-" | "?"; covSign: "+" |
 3. The omitted-variable agent returns candidates, each with a guessed sign of $\beta_2$ and of $\operatorname{Cov}(x_1,x_2)$, a reason and a confidence level. The app works out the bias direction, labels everything as the agent's guess, and lets the user override it.
 4. After the agent flags a variable, the app walks the ladder: already in the data, a proxy in the data, (fetchable, Phase 3), otherwise report the likely bias direction with the results and point to design fixes.
 5. On the data-first track, the agent can suggest questions from variable names and descriptions. On any track, it pre-fills the Estimand fields from the typed question for the user to confirm.
-6. Users without a key get "Open in Claude", which copies a ready prompt (question, variables, summary statistics) to the clipboard.
-7. No agent action changes the model or shows a number rule 5 hides. Adding a suggested variable is always the user's click.
+6. For each likely missing code the health check lists, the agent says whether it more likely means "not recorded" or is a real category (for example "None" in an education column meaning no schooling), from the column's name and description and the value's share of rows, with its reason and within rule 1's summary. The user decides; only a Mark as missing block the user adds changes the data.
+7. Users without a key get "Open in Claude", which copies a ready prompt (question, variables, summary statistics) to the clipboard.
+8. No agent action changes the model or shows a number rule 5 hides. Adding a suggested variable is always the user's click.
 
 ### Phase 3: dataset agent
 
