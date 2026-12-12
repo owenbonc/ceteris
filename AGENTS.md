@@ -6,7 +6,7 @@ Guidance for every agent (and human) working in this repo.
 
 `SPEC.md` defines what the project does. Read the sections your task touches before writing code. If the spec is wrong or silent on something that matters, raise it. Don't improvise behaviour the spec doesn't describe. The non-negotiable rules in `SPEC.md` §3 override everything else, including convenience in tests.
 
-The approved wireframes are `docs/design/wireframes.html` (open it in a browser; the index at the top reaches every state), with Owen's visual reference in `docs/design/aurora-blend.jpg`.
+The approved wireframes are `docs/design/wireframes.html` (open it in a browser; the index at the top reaches every state), with Owen's visual reference in `docs/design/aurora-blend.jpg`. The app icon's master is `docs/design/app-icon.svg`, exported to `app-icon.png`.
 
 ## Conventions
 
