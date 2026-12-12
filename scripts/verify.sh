@@ -1,5 +1,4 @@
 #!/bin/sh
-# `scripts/verify.sh` runs every check; `scripts/verify.sh secrets` runs only the scans (the pre-push hook).
 set -u
 cd "$(git rev-parse --show-toplevel)"
 log="$(mktemp)"
@@ -17,19 +16,26 @@ step() {
   fi
 }
 
-# Paths whose history has a line matching the given grep options.
 history_paths() {
   grep -E -e '^diff --git ' "$@" "$history" | awk '/^diff --git /{sub(/.* b\//, ""); path = $0; next} {print path}' | sort -u
 }
 
-# Scans every change on every ref, because a key or a CV line deleted later still leaks once pushed.
-# Prints paths only, never the match itself.
+meta_commits() {
+  awk '/^@@commit /{c = $2; next} {print c "\t" $0}' "$meta" | grep -E "$@" | cut -f1 | sort -u
+}
+
+# Scans every pushed change and the branch being pushed, because a key or a CV line deleted later still leaks once pushed.
+# Prints paths and commits only, never the match itself.
 scan_secrets() {
+  # Other agents' local branches and the shared stash stay out: their fixtures must not block this push.
+  refs='HEAD --remotes --tags'
   history="$(mktemp)"
-  git log --all -p --no-color --no-ext-diff --format= >"$history"
-  keys='sk-[A-Za-z0-9_-]{40,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
-  hits="$(history_paths -e "$keys")"
-  envs="$(git log --all --name-only --format= | grep -E '(^|/)\.env(\..+)?$' | grep -vE '\.(example|sample|template)$' | sort -u)"
+  meta="$(mktemp)"
+  git log $refs -p --diff-merges=first-parent --no-color --no-ext-diff --format= >"$history"
+  git log $refs --format='@@commit %h%n%an <%ae>%n%cn <%ce>%n%B' >"$meta"
+  keys='(^|[^A-Za-z0-9_-])sk-[A-Za-z0-9_-]{40,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{80,}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
+  hits="$(history_paths -e "$keys")$(meta_commits -e "$keys")"
+  envs="$(git log $refs --name-only --format= | grep -E '(^|/)\.env(\..+)?$' | grep -vE '\.(example|sample|template)$' | sort -u)"
   # The owner's own identifiers (email, phone, address): one extended regex per line, kept outside every repo.
   personal="${PERSONAL_PATTERNS:-$HOME/.config/personal-patterns}"
   mine=''
@@ -37,15 +43,15 @@ scan_secrets() {
     patterns="$(mktemp)"
     grep -vE '^[[:space:]]*(#|$)' "$personal" >"$patterns" || true
     if [ -s "$patterns" ]; then
-      mine="$(history_paths -i -f "$patterns")"
+      mine="$(history_paths -i -f "$patterns")$(meta_commits -i -f "$patterns")"
     fi
     rm -f "$patterns"
   fi
-  rm -f "$history"
+  rm -f "$history" "$meta"
   [ -z "$hits$envs$mine" ] && return 0
-  [ -n "$hits" ] && printf 'key-shaped strings in history:\n%s\n' "$hits"
+  [ -n "$hits" ] && printf 'key-shaped strings in history (paths or commits):\n%s\n' "$hits"
   [ -n "$envs" ] && printf 'env files in history:\n%s\n' "$envs"
-  [ -n "$mine" ] && printf 'personal data in history:\n%s\n' "$mine"
+  [ -n "$mine" ] && printf 'personal data in history (paths or commits):\n%s\n' "$mine"
   return 1
 }
 

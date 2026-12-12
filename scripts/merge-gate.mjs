@@ -1,7 +1,5 @@
 #!/usr/bin/env node
-// Usage: node scripts/merge-gate.mjs <pr> <owner/repo>
 import { execFileSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
 
 /**
  * The fields `gh pr view --json state,isDraft,body,headRefOid,statusCheckRollup` returns.
@@ -34,7 +32,7 @@ export function problems(pr) {
   return found;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (import.meta.main) {
   const [number, repo] = process.argv.slice(2);
   if (!number || !repo) {
     process.stderr.write('usage: node scripts/merge-gate.mjs <pr> <owner/repo>\n');

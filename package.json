@@ -4,10 +4,10 @@
   "type": "module",
   "packageManager": "pnpm@9.15.9",
   "engines": {
-    "node": ">=24"
+    "node": ">=24.2"
   },
   "scripts": {
-    "prepare": "git config core.hooksPath .githooks",
+    "prepare": "test \"$(git config core.hooksPath)\" = .githooks || git config core.hooksPath .githooks",
     "typecheck": "tsc -b",
     "lint": "eslint .",
     "test": "vitest run",
