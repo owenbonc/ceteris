@@ -11,7 +11,7 @@ What sets it apart:
 - **The user stays in charge.** The app explains, tests and suggests. It never picks the model for the user or changes it without being asked.
 - **Specify first, look second.** The result on the effect of interest stays hidden until the user locks the model, and the report says whether the model was settled before the first look, so the test result means what it says.
 - **Assumptions come first.** Every assumption behind the estimate has a card that says whether it was checked, what the check found, and what breaks if it fails.
-- **Untestable assumptions get reasoning, not fake tests.** Exogeneity, measurement error, selection and bad controls come with guided reasoning, and in Phase 2 with agent help.
+- **Untestable assumptions get reasoning, not fake tests.** Exogeneity, measurement error, selection and bad controls come with guided reasoning, and in Phase 3 with agent help.
 - **It hands you the code.** Every project exports as a runnable Python script.
 
 The name comes from *ceteris paribus* ("all else equal"). Every regression coefficient claims it, and the app exists to make that claim hold.
@@ -28,7 +28,7 @@ The name comes from *ceteris paribus* ("all else equal"). Every regression coeff
 
 ## 3. Non-negotiable rules
 
-1. **Data never leaves the device.** No request sends dataset rows anywhere. In Phase 2, agent requests carry only variable names, the user's own descriptions and summary statistics, never a minimum, a maximum or a category with fewer than 10 rows.
+1. **Data never leaves the device.** No request sends dataset rows anywhere. In Phase 3, agent requests carry only variable names, the user's own descriptions and summary statistics, never a minimum, a maximum or a category with fewer than 10 rows.
 2. **The model never changes silently.** Every alternative appears as a robustness row next to the main result or as a separate estimand, and the main result stays as the user locked it.
 3. **No deletion to improve fit.** Clean can flag unusual observations. Influence is shown by comparing estimates with and without a point, never by deleting it from the main model. Clean changes made after an estimand's first look are listed in the report as sample changes.
 4. **No data mining.** No feature scans the data for relationships or searches specifications for significance. Suggestions come from the question and economic reasoning.
@@ -59,7 +59,7 @@ The user can type a question, attach a dataset, or both, then press Enter. There
 | Input | Track | Where it lands |
 | --- | --- | --- |
 | Dataset only | Data first | Data step. An estimand's page must be completed before its Model. |
-| Question only | Question first | The question is saved as the first estimand. Phase 1: the app asks for a dataset (upload or sample). Phase 3: the dataset agent proposes datasets. |
+| Question only | Question first | The question is saved as the first estimand. Phase 1: the app asks for a dataset (upload or sample). Phase 4: the dataset agent proposes datasets. |
 | Both | Data first, question pre-filled | Data step, with the first estimand already started from the question. |
 
 ### 4.2 Steps
@@ -75,7 +75,7 @@ The whole project also exports as one combined report from the project's menu (5
 
 A step appears only once the user reaches it, because a step not reached yet adds clutter and no information: a dataset's Data when it is loaded; each later step when the user presses the bottom-right Next that leads to it (Next on Data opens Clean, Next on Summary opens the first estimand on that dataset, Next on Model opens Check, and so on); an estimand also when a typed question or the question-first track starts it, or when the user presses New estimand or Ask on another dataset (5.4); Result and Robustness when the user locks that estimand's model, since Lock and see result opens Result; and Report when the user presses Next to Report on that estimand. Next is offered only once its own step is done: Next to Model once the estimand's page is complete, Next to Check after the first estimate. Each dataset and each estimand keeps its own reached steps. Steps already reached stay in the sidebar and open freely, so going back is always possible; if a reached step's condition lapses (unlocking empties that estimand's Conclude steps), opening it says what it needs.
 
-An estimand started from a question typed first waits for its data: its page is saved and the project asks for a dataset (Phase 1: an upload or a sample; Phase 3: the dataset agent proposes some), and its Model opens once that dataset is loaded.
+An estimand started from a question typed first waits for its data: its page is saved and the project asks for a dataset (Phase 1: an upload or a sample; Phase 4: the dataset agent proposes some), and its Model opens once that dataset is loaded.
 
 Check loops back to Model: every fix made after a check is a new run in the estimand's history. The exact layout is settled by the wireframes (section 10).
 
@@ -107,7 +107,7 @@ A workflow is a kind of analysis: the shared flow (4.2) plus its own checks, car
 - Target size: up to about 100,000 rows by 50 columns, loading within the times the Phase 0 spike sets (P0.3). Larger files load with a clear warning about speed.
 - A project can hold several datasets: Add dataset, under Datasets, loads another with its own Clean and Summary, and each estimand uses one of them (5.4). Loading the same file twice gives the same dataset (same hash). Joining datasets on a key comes in a later phase (section 11).
 - When a dataset is added, an optional line records where it came from (source, years and sample, for example "CPS March 1976, workers aged 18 to 64"), shown in every report beside its row count, and the app checks its rows against the project's other datasets (5.4).
-- Each column gets an inferred type (numeric, binary, categorical, text, date), which the user can change, and an optional plain-English description, filled from a `.dta` file's variable labels when it has them. The descriptions feed the agents in Phase 2.
+- Each column gets an inferred type (numeric, binary, categorical, text, date), which the user can change, and an optional plain-English description, filled from a `.dta` file's variable labels when it has them. The descriptions feed the agents in Phase 3.
 
 ### 5.2 Clean (works on rows)
 
@@ -146,14 +146,14 @@ The outcome and the variable of interest are fixed at the estimand's first estim
 
 **Planned or exploratory.** An estimand created before any estimand on the same dataset has been looked at counts as planned, however many there are, so subgroups the user means to study are best written before the first lock. An estimand created after another estimand's first look is marked **Exploratory**, with "started after seeing the result of" that estimand, because the result may have prompted it: checking twelve subgroups at 5 percent finds at least one "significant" by chance about half the time. The estimand's page says so while it is written, so the label is no surprise, and nothing is blocked or hidden. A lead is tested with Ask on another dataset, where the estimand counts as planned if the new data is really new. When a dataset is added, the app compares its rows with each of the project's other datasets on the columns they share, with numbers rounded to 6 significant figures so a re-saved copy still matches, and shows the share of its rows found in each (for example "shares 94% of its rows with WAGE1"). An estimand copied onto data that shares more than 10 percent of its rows with the dataset of the estimand it came from counts as exploratory and says why. When the shared columns can't tell rows apart (under 90 percent of rows unique on them in either dataset), the app says it couldn't compare instead of guessing, and the report notes it. Data altered more heavily (rescaled, or with noise added) and work done outside the project can't be detected, so every report lists the project's datasets with their rows, hashes, sources and overlaps for the reader to judge. The marking is worked out from `log.jsonl` alone, like the model label (5.10), and sits beside it (for example "Exploratory · model pre-specified").
 
-In Phase 1 the user fills these in by hand. In Phase 2 the agent pre-fills them from the typed question for the user to confirm.
+In Phase 1 the user fills these in by hand. In Phase 3 the agent pre-fills them from the typed question for the user to confirm.
 
 ### 5.5 Model (build the equation)
 
 An equation builder: `outcome = variable of interest + ...`, always on one line, never wrapping to a second. The outcome and the variable of interest come from the estimand's page. Below the equation sits a tray of the dataset's variables, with search as a small pill that opens into a box when clicked.
 
 - **Adding terms.** Variables are dragged from the tray into the equation, reordered by dragging and removed by dragging out. A dragged term lifts flat, without tilting. From the keyboard, Enter on a tray variable adds it, Delete on a term removes it, Alt with the arrow keys moves it, "/" opens the tray's search, and Enter there adds the top match. Keyboard moves are announced to screen readers.
-- **New variables.** A small plus at the end of the tray **builds a new variable right there** (table below), with a suggested name (such as `exper_sq`) the user can change before it's made; it lands in the tray ready to drag. Built variables are stored as **recipes** (for example "square of exper"), not as new columns of numbers, so the app knows what each term means.
+- **New variables.** A small plus at the end of the tray **builds a new variable right there** (table below), with a suggested name (such as `exper_sq`) the user can change before it's made; it lands in the tray ready to drag. The builder opens over the step as it stands: after the first estimate the results stay in place behind it, and closing it returns to them. Built variables are stored as **recipes** (for example "square of exper"), not as new columns of numbers, so the app knows what each term means.
 - **Long equations.** When the terms don't fit on one line, they fold into group chips by kind: controls (with their powers, logs and rescales), one chip per dummy set (for example "region (4)") and interactions. The variable of interest and every term built from it never fold. Clicking a group opens its terms in a panel under the line, where they can be reordered, dragged out or opened in their details card; open groups share one row there, each as its label followed by its terms with space between groups, wrapping only when the row is full. When the terms fit, no group shows. Where grouping still can't make the line fit, the remaining terms or groups fold into a "+N more" chip, which opens the same way. The tray sorts variables into sections by type (numeric, binary, categorical, built), each folding on a click, under its search pill.
 - **Details card.** Holding the pointer on a variable, in the tray or the equation, for about half a second opens a card beside it: its name, description, type, missing values, mean and standard deviation (or its categories), and for a built variable its recipe. The card stays open while the pointer is on it or once clicked into, and Escape closes it; clicking a variable opens it at once, which is also the keyboard and trackpad route. In the card the user can rename the variable and edit its description (renaming a dataset column adds a Rename block to Clean, 5.2; renaming a built variable changes only its label, everywhere it appears), change a built variable's recipe (saved as a new recipe, so earlier runs keep theirs, 5.10) and delete a built variable that no model uses. A column's type is changed on Data.
 - **First estimate.** Until the first estimate the step shows only the equation, in the middle of the step, with the tray, the small plus and Estimate. Pressing Estimate the first time slides the equation to the top of the step (about 300 ms, easing out) and fades in the results, the SE type chip and the decision bar below it, with the Specification tests card beside the results, since it can be used from then on. Later estimates don't animate, and with reduced motion the change is instant.
@@ -200,7 +200,7 @@ Beside the cards, an **influential points** check shows leverage and Cook's dist
 
 #### Reasoning cards
 
-**Omitted variables.** The user names a candidate (in Phase 2 the agent suggests some). The card shows the bias formula with its components written out:
+**Omitted variables.** The user names a candidate (in Phase 3 the agent suggests some). The card shows the bias formula with its components written out:
 
 $$
 \text{bias}(\tilde\beta_1) = \beta_2 \cdot \frac{\operatorname{Cov}(x_1, x_2)}{\operatorname{Var}(x_1)}
@@ -306,8 +306,8 @@ Every entry has the same shape: the rule in one line, why it exists, what it mea
 - **Engine:** a plain Python package, `ceteris_engine`, using pandas and statsmodels. In the app it runs in Pyodide (Python compiled to WebAssembly) inside a Web Worker, with Pyodide and every package shipped inside the app. Natively it runs under pytest for tests, pinned to the same library versions Pyodide ships, so results match. A Web Worker can't be interrupted mid-computation, so a long one is cancelled by restarting the worker, with a skeleton while it reloads. Pyodide rather than a bundled native Python because users need no Python install, the app works offline from first launch, and there are no native Python binaries to sign for macOS notarization.
 - **Workflow code:** the regression workflow (4.4) lives in its own Python module in the engine and its own folder in the UI, so the shell, sidebar, project file and history stay free of regression-specific code. There is no plugin registry until a second workflow needs one.
 - **Bridge:** one typed message interface between the UI and the engine (section 8). It also enforces rule 5: it withholds the hidden numbers from the rest of the UI and releases a run's only through `reveal(runId)`, which writes the look to the log first and is called only by locking a run or promoting it to a robustness row. If datasets ever outgrow Pyodide, a native Python process can replace only the bridge's far side.
-- **No server.** Everything runs on the user's laptop. Network calls (Anthropic in Phase 2, DBnomics and the World Bank in Phase 3, update checks) go from the main process.
-- **Agents (Phases 2 and 3):** the main process calls the Anthropic API with the user's own key. The model sits behind a provider interface so a local model (Ollama) can be added later. Exact model ids come from the `claude-api` skill at build time.
+- **No server.** Everything runs on the user's laptop. Network calls (Anthropic in Phase 3, DBnomics and the World Bank in Phase 4, update checks) go from the main process.
+- **Agents (Phases 3 and 4):** the main process calls the Anthropic API with the user's own key. The model sits behind a provider interface so a local model (Ollama) can be added later. Exact model ids come from the `claude-api` skill at build time.
 - **Packaging and updates:** electron-builder, built by CI for macOS (Apple Silicon and Intel) and Windows, published to GitHub Releases. Builds carry no Apple or Microsoft certificate (section 12), but CI ad-hoc signs the macOS app so Apple Silicon Macs let the user approve it instead of calling it damaged. Public downloads and the update check need the repo to be public. The app checks GitHub Releases for a newer version and, when one exists, says so and links to its release page: an unsigned macOS app can't install updates itself.
 
 ## 7. Data ownership and storage
@@ -317,9 +317,9 @@ Every entry has the same shape: the rule in one line, why it exists, what it mea
 | Project with its datasets as loaded | A `.ctrs` project file on the user's disk (5.11), opened from the sidebar, the File menu or a double-click | The user. Sharing the file shares its data, so the save dialog says so. |
 | Working copy of an open project, or of one never saved | The app's own data folder, until the project is saved and closed, or discarded | The user. |
 | Recent projects list, settings | The app's own settings folder | The user. "Remove from list" doesn't delete the file. |
-| Anthropic API key (Phase 2) | The operating system's keychain | The user. "Forget key" removes it. |
+| Anthropic API key (Phase 3) | The operating system's keychain | The user. "Forget key" removes it. |
 | Sample datasets | Bundled with the app | Not part of any project file unless the user saves one. |
-| Agent requests (Phase 2) | Sent to `api.anthropic.com` only | Contents limited by rule 1. |
+| Agent requests (Phase 3) | Sent to `api.anthropic.com` only | Contents limited by rule 1. |
 
 ## 8. Engine contract
 
@@ -336,7 +336,7 @@ Every message is a request with an id and a typed payload, and gets exactly one 
 | `estimate` | `ModelSpec`, pipeline and recipe hashes | `EstimateResult` |
 | `runTest` | the same keys, test name, options (joint tests and linear restrictions included) | `TestResult` |
 | `helper` | the same keys, helper kind, parameters | marginal effects, turning point, effects at values, each with SE and confidence interval |
-| `agentSummary` | columns | names, descriptions, summary statistics only (Phase 2) |
+| `agentSummary` | columns | names, descriptions, summary statistics only (Phase 3) |
 | `exportPython` | project | script text |
 
 ## 9. Data model
@@ -449,19 +449,28 @@ type AgentGuess = { candidate: string; betaSign: "+" | "-" | "?"; covSign: "+" |
 23. Owen approved the wireframes before UI code was written, and the `impeccable` audit reports no critical or high-severity issue.
 24. Cluster-robust SEs by a column the user picks match native statsmodels to a relative $10^{-8}$, and the MLR.2 card suggests them when the user says observations come in groups. Before the lock, the minimum detectable effect shows beside Lock and see result, 2.8 times its SE, with a reading.
 25. `scripts/verify.sh` prints READY. It runs typechecks, lint, the TypeScript and Python unit tests, the engine fixtures against native statsmodels, and the end-to-end suite on the packaged app.
+26. Before Phase 2 starts, 3 to 5 people from outside the project (for example a student writing a dissertation, a teaching assistant and an economist in industry) each take a question of their own through the packaged app while someone watches, and what they find is triaged into SPEC. The test asks above all whether hiding the result until the lock helps them or gets in the way.
 
-### Phase 2: agents on the user's own key
+### Phase 2: panel data, IV and Stata export (grilled and specified before it starts)
+
+Brought forward before the agents (Owen, December 12, 2026), so economists can use Ceteris for the methods they use every day and hand others code they already run.
+
+1. **Panel data:** declaring the unit and time columns, fixed and random effects, and the Hausman test, with their Check cards.
+2. **IV and 2SLS:** the first-stage F, the overidentification test, and reasoning cards for relevance and exclusion.
+3. **Stata do-file export** beside the Python script, reproducing every run. CI has no Stata, so Owen runs an exported do-file in Stata against the app's numbers before release.
+
+### Phase 3: agents on the user's own key
 
 1. The user can paste an Anthropic API key. It's stored only in the operating system's keychain, "forget key" removes it, it never appears in logs, project files or exports, and agent requests go only to `api.anthropic.com`.
 2. A test asserts that every agent request matches the summary schema: names, descriptions and summary statistics only: no rows, minimums, maximums or categories with fewer than 10 rows.
 3. The omitted-variable agent returns candidates, each with a guessed sign of $\beta_2$ and of $\operatorname{Cov}(x_1,x_2)$, a reason and a confidence level. The app works out the bias direction, labels everything as the agent's guess, and lets the user override it.
-4. After the agent flags a variable, the app walks the ladder: already in the data, a proxy in the data, (fetchable, Phase 3), otherwise report the likely bias direction with the results and point to design fixes.
+4. After the agent flags a variable, the app walks the ladder: already in the data, a proxy in the data, (fetchable, Phase 4), otherwise report the likely bias direction with the results and point to design fixes.
 5. On the data-first track, the agent can suggest questions from variable names and descriptions. On any track, it pre-fills the Estimand fields from the typed question for the user to confirm.
 6. For each likely missing code the health check lists, the agent says whether it more likely means "not recorded" or is a real category (for example "None" in an education column meaning no schooling), from the column's name and description and the value's share of rows, with its reason and within rule 1's summary. The user decides; only a Mark as missing block the user adds changes the data.
 7. Users without a key get "Open in Claude", which copies a ready prompt (question, variables, summary statistics) to the clipboard.
 8. No agent action changes the model or shows a number rule 5 hides. Adding a suggested variable is always the user's click.
 
-### Phase 3: dataset agent
+### Phase 4: dataset agent
 
 1. For a flagged variable, or a question-first project, the agent searches DBnomics and the World Bank and returns candidate series with their source links.
 2. A merge requires the user to confirm the join keys, then shows the match rate and the unmatched rows before applying.
@@ -473,16 +482,16 @@ type AgentGuess = { candidate: string; betaSign: "+" | "-" | "?"; covSign: "+" |
 The long-term aim is one tool for research economists, industrial economists, competition economists and data analysts in tech. Each later workflow plugs into the same flow (4.4). Order agreed with Owen on December 12, 2026: shared foundations, then industrial, then competition.
 
 1. **Deferred from Phase 1** (December 12 review): follow-ups that change the estimand (the median via LAD with its own standard errors, group differences via interactions, a split sample or a robust Chow test on the full set of interactions, a different outcome form, a subpopulation; each needs a per-estimand sample in the data model), WLS and feasible GLS, the Fill missing and Flag unusual blocks, Standardize, saving a project without its data, rerunning locked models when library versions change, a workflow interface that suggests the right workflow from the question or data once a second workflow exists, a Settings choice of how many significant figures results show (4 by default), and a holdout split: before a dataset's first look, a random share of its rows (say 30 percent) can be sealed, and leads found on the rest are tested once on the holdout, counting as planned (split-sample strategies, as in Anderson and Magruder, and Fafchamps and Labonne), at the cost of power on each part.
-2. **Shared foundations:** joining two datasets on a key (with checks for unmatched rows and duplicated keys), panel data (fixed and random effects, Hausman test), regression tables exported as LaTeX and Word, coefficient plots, a specification curve in Robustness (every reasonable specification's estimate in one chart), and a multiple-testing correction (Holm, false discovery rate) when many outcomes are tested.
+2. **Shared foundations:** joining two datasets on a key (with checks for unmatched rows and duplicated keys), regression tables exported as LaTeX and Word, coefficient plots, a specification curve in Robustness (every reasonable specification's estimate in one chart), and a multiple-testing correction (Holm, false discovery rate) when many outcomes are tested.
 3. **Difference-in-differences and event studies**, with a pre-trends plot and placebo dates. Used by every audience: policy evaluation, product launches, and before-and-after damages.
-4. **Industrial organization:** IV and 2SLS first (first-stage F, overidentification test), because prices are set by firms and so are endogenous in demand equations. Then demand estimation (logit and nested logit first) and production functions.
+4. **Industrial organization:** demand estimation (logit and nested logit first), using Phase 2's IV because prices are set by firms and so are endogenous in demand equations, then production functions.
 5. **Competition workflows:** cartel overcharge and damages (before-during-after dummy regressions, yardstick and difference-in-differences comparisons), pass-through regressions, market definition (hypothetical monopolist test and critical loss), and diversion ratios with upward pricing pressure. Diversion ratios and merger effects reuse the demand models from the industrial organization step.
 6. **A/B test workflow (tech):** power and minimum detectable effect before the test, a balance table, a sample ratio mismatch check, CUPED variance reduction, multiple metrics with corrections, and a warning against stopping early because a result looked good.
 7. **Regression discontinuity.**
 8. **Binary outcomes and time series:** linear probability model, logit and probit; serial correlation tests, Newey-West SEs, forecasting with a prediction purpose judged by out-of-sample fit.
-9. **Replication package export** following the social science data editors' README template, and Stata do-file export.
+9. **Replication package export** following the social science data editors' README template.
 10. **Causal diagram builder:** the user draws their assumed causal diagram and the app derives which controls are needed and flags mediators and colliders.
-11. **Agent autopilot** (Owen, December 12): an agent that does what a careful econometrician would, from question to locked model, under the user's own rules. It proposes the model from the question and economic reasoning, with a reason for each choice, before any result. The bridge withholds the hidden result from it until the model is locked (rule 5), while it runs and acts on the diagnostics as the user would on Check. Every model it tries is kept and disclosed, and the report says the model was specified by the agent and approved by the user, with the usual label (5.10). It selects variables from the data only with methods whose inference accounts for the selection, such as post-double-selection lasso (Belloni, Chernozhukov and Hansen 2014) or double machine learning, which needs a carve-out in rule 4; it never searches specifications for significance or fit. The user approves each decision and can override it, since a named economist answers for the specification. It runs as a tool-using loop that calls the local engine, so data still never leaves the device (rule 1). It needs Phases 2 and 3 and the causal diagram builder.
+11. **Agent autopilot** (Owen, December 12): an agent that does what a careful econometrician would, from question to locked model, under the user's own rules. It proposes the model from the question and economic reasoning, with a reason for each choice, before any result. The bridge withholds the hidden result from it until the model is locked (rule 5), while it runs and acts on the diagnostics as the user would on Check. Every model it tries is kept and disclosed, and the report says the model was specified by the agent and approved by the user, with the usual label (5.10). It selects variables from the data only with methods whose inference accounts for the selection, such as post-double-selection lasso (Belloni, Chernozhukov and Hansen 2014) or double machine learning, which needs a carve-out in rule 4; it never searches specifications for significance or fit. The user approves each decision and can override it, since a named economist answers for the specification. It runs as a tool-using loop that calls the local engine, so data still never leaves the device (rule 1). It needs Phases 3 and 4 and the causal diagram builder.
 12. **Method-recommending agent** (Owen, December 12; out of scope for the foreseeable future): an agent that proposes newer or better-suited econometric techniques for the user's setting (for example a staggered-adoption DiD estimator in place of two-way fixed effects), justified by the design before any result and never by which answer a method gives (rules 4 and 5). It needs the method library and the autopilot's guardrails.
 12. **Other:** a web demo with sample datasets only; integrations, starting with exporting an analysis to Notion (the user's own Notion connection, as applyr does, or a small server, decided then); a local model through Ollama.
 

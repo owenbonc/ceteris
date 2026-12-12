@@ -31,7 +31,7 @@ The approved wireframes are `docs/design/wireframes.html` (open it in a browser;
 | pstack (`poteto-mode` and principles) | Engineering principles: model the domain, boundary discipline, type-system discipline, idempotent operations, test behaviour, prove it works. |
 | `impeccable` | All UI process: `PRODUCT.md`, `DESIGN.md`, craft floor before edits, `audit` and `critique` after. |
 | Emil Kowalski's skills | All UI craft: `emil-design-eng`, `pick-ui-library`, `review-animations`, `animate`, `break-ui`. |
-| `claude-api` | All Anthropic API code (Phase 2 on): never guess SDK shapes or model ids. |
+| `claude-api` | All Anthropic API code (Phase 3 on): never guess SDK shapes or model ids. |
 | `thermo-nuclear-code-quality-review` | The review gate for every phase, with a spec-conformance pass against the acceptance criteria. |
 
 Install (Claude Code): the plugins come from the marketplaces `DietrichGebert/ponytail`, `cursor/plugins` (pstack), `pbakaus/impeccable` and `mattpocock/skills`. For Emil's skills, run `npx skills@latest add emilkowalski/skills`. The thermo-nuclear review is the `cursor-team-kit/skills/thermo-nuclear-code-quality-review` folder of `cursor/plugins`, copied to `~/.claude/skills/`.
