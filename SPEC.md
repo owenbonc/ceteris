@@ -67,12 +67,12 @@ A project is one investigation: the datasets it uses and the questions asked of 
 
 | Section | Steps | What happens |
 | --- | --- | --- |
-| Datasets | For each dataset: Data, Clean, Describe | Load, fix and look at a dataset, once for every question that uses it. Add dataset loads another; joining datasets comes in a later phase (section 11). |
+| Datasets | For each dataset: Data, Clean, Summary | Load, fix and look at a dataset, once for every question that uses it. Add dataset loads another; joining datasets comes in a later phase (section 11). |
 | Questions | For each question: Question, then Specify (Model, Check) and Conclude (Result, Robustness, Report) | Each question has its own page, where it is written and its dataset picked (5.4), and its own steps: build the equation, check it is fit for purpose, then **lock** it, which shows the result; read it, test hypotheses on it, show what changes under other reasonable choices, and report it. Every model tried for a question, with its tests and comparisons, stays inside that question. Lock and see result sits at the bottom right of Check; Model ends with Next to Check. |
 
 The whole project also exports as one combined report from the project's menu (5.10).
 
-A step appears only once the user reaches it, because a step not reached yet adds clutter and no information: a dataset's Data when it is loaded; each later step when the user presses the bottom-right Next that leads to it (Next on Data opens Clean, Next on Describe opens the first question on that dataset, Next on Model opens Check, and so on); a question also when a typed question or the question-first track starts it, or when the user presses New question or Ask on another dataset (5.4); Result and Robustness when the user locks that question's model, since Lock and see result opens Result; and Report when the user presses Next to Report on that question. Next is offered only once its own step is done: Next to Model once the question's page is complete, Next to Check after the first estimate. Each dataset and each question keeps its own reached steps. Steps already reached stay in the sidebar and open freely, so going back is always possible; if a reached step's condition lapses (unlocking empties that question's Conclude steps), opening it says what it needs.
+A step appears only once the user reaches it, because a step not reached yet adds clutter and no information: a dataset's Data when it is loaded; each later step when the user presses the bottom-right Next that leads to it (Next on Data opens Clean, Next on Summary opens the first question on that dataset, Next on Model opens Check, and so on); a question also when a typed question or the question-first track starts it, or when the user presses New question or Ask on another dataset (5.4); Result and Robustness when the user locks that question's model, since Lock and see result opens Result; and Report when the user presses Next to Report on that question. Next is offered only once its own step is done: Next to Model once the question's page is complete, Next to Check after the first estimate. Each dataset and each question keeps its own reached steps. Steps already reached stay in the sidebar and open freely, so going back is always possible; if a reached step's condition lapses (unlocking empties that question's Conclude steps), opening it says what it needs.
 
 A question typed first waits for its data: its page is saved and the project asks for a dataset (Phase 1: an upload or a sample; Phase 3: the dataset agent proposes some), and its Model opens once that dataset is loaded.
 
@@ -103,7 +103,7 @@ A workflow is a kind of analysis: the shared flow (4.2) plus its own checks, car
 - Load CSV, XLSX or `.dta` from the user's device, or a sample dataset.
 - Sample datasets come from the `wooldridge` Python package (MIT licensed) and are bundled with the app, so they work offline from first launch. A licenses screen carries the package's notice and the textbook citation. Phase 1 offers WAGE1, WAGE2, GPA1, HPRICE1, CEOSAL1 and 401KSUBS, so every reasoning card has a textbook example.
 - Target size: up to about 100,000 rows by 50 columns, loading within the times the Phase 0 spike sets (P0.3). Larger files load with a clear warning about speed.
-- A project can hold several datasets: Add dataset, under Datasets, loads another with its own Clean and Describe, and each question uses one of them (5.4). Loading the same file twice gives the same dataset (same hash). Joining datasets on a key comes in a later phase (section 11).
+- A project can hold several datasets: Add dataset, under Datasets, loads another with its own Clean and Summary, and each question uses one of them (5.4). Loading the same file twice gives the same dataset (same hash). Joining datasets on a key comes in a later phase (section 11).
 - When a dataset is added, an optional line records where it came from (source, years and sample, for example "CPS March 1976, workers aged 18 to 64"), shown in every report beside its row count, and the app checks its rows against the project's other datasets (5.4).
 - Each column gets an inferred type (numeric, binary, categorical, text, date), which the user can change, and an optional plain-English description, filled from a `.dta` file's variable labels when it has them. The descriptions feed the agents in Phase 2.
 
@@ -121,7 +121,7 @@ Clean opens with a data health check, run on the device: missing values per colu
 
 At estimation, rows missing any variable in the model are left out. The results show how many rows each variable's missing values cost, and the MLR.2 card asks whether those rows are missing for a reason related to the outcome.
 
-### 5.3 Describe
+### 5.3 Summary
 
 - Summary statistics per column (count, missing, mean, sd, min, quartiles, max).
 - A histogram per numeric column, frequency tables for categorical ones.
@@ -278,7 +278,7 @@ A project is saved as one file, `.ctrs`, built the way careful empirical work is
 - **Sharing:** the file always contains the data, and the save dialog says so.
 - **Saving:** while a project is open, the app keeps a working copy in its own data folder and autosaves there. A new project lives only as that working copy until the user first saves it and picks where its `.ctrs` file goes; closing a project that was never saved asks Save, Don't save or Cancel, and Don't save deletes the working copy. A saved project's `.ctrs` file is written on save and on close, to a temporary file that then replaces the old one, so a crash never leaves a half-written project, and after a crash the app offers to restore the working copy.
 - **Opening:** Ceteris checks each dataset's hash. If the library versions differ from the file's, it warns that results may differ slightly.
-- **Honest limits:** the log is append-only but not tamper-evident: it records honest work and doesn't prove it. The project file and `analysis.py` hold every run's full results, so rule 5 governs the app's screens and report, not files opened outside the app. Rule 5 is a nudge and a record, not a barrier: it stops the app from showing the result before the lock, not someone working it out on purpose from numbers on screen (for example from Describe's correlations and standard deviations), and anyone set on p-hacking can use other software anyway.
+- **Honest limits:** the log is append-only but not tamper-evident: it records honest work and doesn't prove it. The project file and `analysis.py` hold every run's full results, so rule 5 governs the app's screens and report, not files opened outside the app. Rule 5 is a nudge and a record, not a barrier: it stops the app from showing the result before the lock, not someone working it out on purpose from numbers on screen (for example from Summary's correlations and standard deviations), and anyone set on p-hacking can use other software anyway.
 
 ### 5.12 Formula display rule
 
@@ -330,7 +330,7 @@ Every message is a request with an id and a typed payload, and gets exactly one 
 | `loadSample` | sample name | `DatasetMeta` |
 | `compareRows` | two dataset hashes | share of the first's rows found in the second on their shared columns, or null when those columns can't tell rows apart (5.4) |
 | `applyPipeline` | clean blocks, term recipes | `DatasetMeta`, pipeline and recipe hashes, warnings |
-| `describe` | columns | summary statistics, histogram bins, frequency tables, correlations |
+| `summarize` | columns | summary statistics, histogram bins, frequency tables, correlations |
 | `estimate` | `ModelSpec`, pipeline and recipe hashes | `EstimateResult` |
 | `runTest` | the same keys, test name, options (joint tests and linear restrictions included) | `TestResult` |
 | `helper` | the same keys, helper kind, parameters | marginal effects, turning point, effects at values, each with SE and confidence interval |
@@ -417,7 +417,7 @@ type AgentGuess = { candidate: string; betaSign: "+" | "-" | "?"; covSign: "+" |
 ### Phase 1: guided OLS, no agents
 
 1. From the start screen, a question only, a dataset only, or both each lands on the right track and step (section 4.1).
-2. CSV, XLSX and `.dta` files up to 100,000 by 50 load within the times P0.3 sets, and `.dta` variable labels become column descriptions. A second dataset loads into the same project with its own Clean and Describe, and Ask on another dataset copies a question onto it. Adding a dataset reports its row overlap with the project's other datasets, and a question asked on data sharing more than 10 percent of its rows with its source question's dataset counts as exploratory. Bigger files show the speed warning.
+2. CSV, XLSX and `.dta` files up to 100,000 by 50 load within the times P0.3 sets, and `.dta` variable labels become column descriptions. A second dataset loads into the same project with its own Clean and Summary, and Ask on another dataset copies a question onto it. Adding a dataset reports its row overlap with the project's other datasets, and a question asked on data sharing more than 10 percent of its rows with its source question's dataset counts as exploratory. Bigger files show the speed warning.
 3. Every Clean block can be turned off, moved and deleted, and the original data's hash never changes. On a fixture built with each problem, the data health check lists the missing values per column, the likely missing codes, the duplicate rows and the constant columns, each missing-value, missing-code and duplicate finding with its one-click block and each constant column with its note. A Clean change made after a question's first look appears in the report as a sample change.
 4. In Model, a new variable can be built from the tray's small plus without leaving the step, variables go into the equation by dragging or by keyboard, and a variable's details card opens on hover or click, including dummy × dummy interactions and dummies from combinations of columns. Every built term is stored as a recipe. The question page's Build a term opens the same builder, so a built term can be a question's variable of interest (5.4). A log of a non-positive value is refused with the two options in 5.5 and no shift. Dummies leave out and name a base group, and a column with more than 50 categories asks first.
 5. Model stays hidden until the question's page has an outcome, a variable of interest, a reading and an expected sign (one tap; the reason is optional). The expected sign, the outcome and the variable of interest can't change after the question's first estimate; changing the outcome or the variable of interest starts a new question. The expected sign appears beside the result on Result and in the report.

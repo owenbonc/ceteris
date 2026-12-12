@@ -43,7 +43,7 @@ apps/desktop/             Electron: main process (files, keychain, network, upda
 apps/desktop/renderer/    React + TypeScript + Vite UI (thin adapter over the engine)
 packages/contracts/       zod schemas and types: engine messages and the Project model (SPEC §8, §9)
 packages/engine-bridge/   Web Worker, bundled Pyodide boot, typed request/response client
-engine/                   Python package ceteris_engine (io, clean, describe, terms, estimate, diagnose, refine, export)
+engine/                   Python package ceteris_engine (io, clean, summary, terms, estimate, diagnose, refine, export)
 engine/tests/             pytest, against published values and native statsmodels
 scripts/verify.sh         the definition of done
 ```
