@@ -1,0 +1,244 @@
+// Engine messages (SPEC §8). This module carries the full results rule 5 hides, so renderer code imports it only through the bridge.
+import { z } from 'zod';
+import {
+  cell,
+  cleanBlock,
+  columnKind,
+  datasetMeta,
+  fileFormat,
+  frameKey,
+  helperRequest,
+  modelSpec,
+  project,
+  sampleName,
+  seType,
+  sha256,
+  termRecipe,
+  testKind,
+  testRequest,
+} from './model';
+
+const name = z.string().min(1);
+const count = z.int().nonnegative();
+const interval = z.tuple([z.number(), z.number()]);
+const stat = z.number().nullable();
+
+export const initResult = z.strictObject({
+  versions: z.strictObject({
+    python: name,
+    pyodide: name.nullable(),
+    numpy: name,
+    scipy: name,
+    pandas: name,
+    statsmodels: name,
+    patsy: name,
+  }),
+  // Milliseconds the engine spent importing pandas and statsmodels.
+  loadMs: z.number().nonnegative(),
+});
+export type InitResult = z.infer<typeof initResult>;
+
+export const pipelineResult = z.strictObject({ meta: datasetMeta, pipelineHash: sha256, recipeHash: sha256, warnings: z.array(z.string()) });
+export type PipelineResult = z.infer<typeof pipelineResult>;
+
+/** Clean's data health check (5.2): validity only, never relationships with the outcome (rule 4). */
+export const healthReport = z.strictObject({
+  missing: z.array(z.strictObject({ column: name, count })),
+  codes: z.array(z.strictObject({ column: name, value: cell, count })),
+  duplicates: count,
+  constant: z.array(name),
+});
+export type HealthReport = z.infer<typeof healthReport>;
+
+/** A page of the data grid; positions are the rows' places in the original file. */
+export const rowsResult = z.strictObject({ total: count, positions: z.array(count), values: z.array(z.array(cell.nullable())) });
+export type RowsResult = z.infer<typeof rowsResult>;
+
+export const columnSummary = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('numeric'),
+    name,
+    count,
+    missing: count,
+    mean: stat,
+    sd: stat,
+    min: stat,
+    q1: stat,
+    median: stat,
+    q3: stat,
+    max: stat,
+    histogram: z.strictObject({ edges: z.array(z.number()), counts: z.array(count) }),
+  }),
+  z.strictObject({
+    kind: z.literal('categorical'),
+    name,
+    count,
+    missing: count,
+    frequencies: z.array(z.strictObject({ value: cell, count })),
+  }),
+  z.strictObject({ kind: z.literal('other'), name, count, missing: count }),
+]);
+export type ColumnSummary = z.infer<typeof columnSummary>;
+
+export const summaryResult = z.strictObject({
+  columns: z.array(columnSummary),
+  correlations: z.strictObject({ columns: z.array(name), matrix: z.array(z.array(stat)) }),
+  scatter: z.array(z.strictObject({ x: name, y: name, xs: z.array(z.number()), ys: z.array(z.number()) })),
+});
+export type SummaryResult = z.infer<typeof summaryResult>;
+
+/** Check's plots and tables (5.6); rows are positions in the original file. */
+export const diagnoseResult = z.strictObject({
+  rows: z.array(count),
+  fitted: z.array(z.number()),
+  residuals: z.array(z.number()),
+  leverage: z.array(z.number()),
+  cooks: z.array(z.number()),
+  qq: z.strictObject({ theoretical: z.array(z.number()), sample: z.array(z.number()) }),
+  vif: z.array(z.strictObject({ term: name, value: z.number() })),
+});
+export type DiagnoseResult = z.infer<typeof diagnoseResult>;
+
+// The results rule 5 hides. Statistics under the model's SE type; hc3 is the small-sample column (rule 10).
+const statP = z.strictObject({ statistic: z.number(), p: z.number() });
+
+export const coef = z.strictObject({
+  term: name,
+  estimate: z.number(),
+  se: z.number(),
+  classicalSe: z.number(),
+  t: z.number(),
+  p: z.number(),
+  ci: interval,
+  hc3: z.strictObject({ se: z.number(), t: z.number(), p: z.number(), ci: interval }).optional(),
+});
+export type Coef = z.infer<typeof coef>;
+
+export const estimateResult = z.strictObject({
+  n: count,
+  df: count,
+  // Rows each variable's missing values cost.
+  rowsLost: z.record(z.string(), count),
+  coefs: z.array(coef),
+  r2: z.number(),
+  adjR2: z.number(),
+  f: z.strictObject({ stat: z.number(), p: z.number(), robust: z.boolean(), classical: statP.optional(), hc3: statP.optional() }),
+  seType,
+  clusterBy: name.optional(),
+  // Minimum detectable effect: 2.8 times the focus's SE under the SE the conclusion follows (5.5).
+  mde: z.number(),
+});
+export type EstimateResult = z.infer<typeof estimateResult>;
+
+export const testResult = z.strictObject({
+  test: testKind,
+  statistic: z.number(),
+  df: z.array(z.number()).optional(),
+  p: z.number(),
+  reading: z.string(),
+  // The test's terms; absent for diagnostics of the whole model.
+  terms: z.array(name).optional(),
+  // The null as written, e.g. "educ = exper".
+  hypothesis: z.string().optional(),
+  oneSidedP: z.number().optional(),
+  // The nested run it compares with.
+  against: name.optional(),
+  classical: statP.optional(),
+  hc3: statP.optional(),
+});
+export type TestResult = z.infer<typeof testResult>;
+
+const withCi = z.strictObject({
+  estimate: z.number(),
+  se: z.number(),
+  ci: interval,
+  hc3: z.strictObject({ se: z.number(), ci: interval }).optional(),
+});
+
+/** terms: the coefficients the helper uses, which decide whether rule 5 withholds it. */
+export const helperResult = z.discriminatedUnion('kind', [
+  // effect: 100b percent (log-level), an elasticity (log-log) or b/100 per 1 percent (level-log); exact: 100(e^b - 1), log-level only.
+  z.strictObject({
+    kind: z.literal('logs'),
+    terms: z.array(name),
+    form: z.enum(['log-level', 'log-log', 'level-log']),
+    effect: withCi,
+    exact: withCi.optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('quadratic'),
+    terms: z.array(name),
+    at: z.number(),
+    marginal: withCi,
+    turningPoint: withCi,
+    sharePast: z.number().min(0).max(1),
+  }),
+  z.strictObject({ kind: z.literal('interaction'), terms: z.array(name), effects: z.array(withCi.extend({ at: z.number() })) }),
+]);
+export type HelperResult = z.infer<typeof helperResult>;
+
+/** What the project file keeps of a run beyond its spec (5.11: files are not blinded). */
+export const runResults = z.strictObject({ result: estimateResult, tests: z.array(testResult) });
+export type RunResults = z.infer<typeof runResults>;
+
+const keyed = { key: frameKey, spec: modelSpec, smallSample: z.boolean() };
+
+/** Every Phase 1 request: its payload and its result. */
+export const requests = {
+  init: { payload: z.strictObject({}), result: initResult },
+  loadDataset: { payload: z.strictObject({ name, format: fileFormat, bytes: z.instanceof(Uint8Array) }), result: datasetMeta },
+  loadSample: { payload: z.strictObject({ name: sampleName }), result: datasetMeta },
+  // share: of a's rows found in b on their shared columns; null when those columns can't tell rows apart (5.4).
+  compareRows: { payload: z.strictObject({ a: sha256, b: sha256 }), result: z.strictObject({ share: z.number().min(0).max(1).nullable() }) },
+  applyPipeline: {
+    payload: z.strictObject({ dataset: sha256, clean: z.array(cleanBlock), terms: z.array(termRecipe) }),
+    result: pipelineResult,
+  },
+  healthCheck: { payload: z.strictObject({ key: frameKey }), result: healthReport },
+  rows: {
+    payload: z.strictObject({ key: frameKey, offset: count, limit: z.int().min(1).max(1000) }),
+    result: rowsResult,
+  },
+  summarize: {
+    payload: z.strictObject({
+      key: frameKey,
+      columns: z.array(z.strictObject({ name, kind: columnKind })),
+      correlate: z.array(name),
+      scatter: z.array(z.tuple([name, name])),
+    }),
+    result: summaryResult,
+  },
+  estimate: { payload: z.strictObject({ ...keyed, focus: name }), result: estimateResult },
+  runTest: { payload: z.strictObject({ ...keyed, test: testRequest }), result: testResult },
+  helper: { payload: z.strictObject({ ...keyed, helper: helperRequest }), result: helperResult },
+  diagnose: { payload: z.strictObject({ key: frameKey, spec: modelSpec }), result: diagnoseResult },
+  exportPython: { payload: z.strictObject({ project }), result: z.strictObject({ script: z.string() }) },
+} satisfies Record<string, { payload: z.ZodType; result: z.ZodType }>;
+
+export type Requests = typeof requests;
+export type RequestType = keyof Requests;
+export type Payload<T extends RequestType> = z.infer<Requests[T]['payload']>;
+export type Result<T extends RequestType> = z.infer<Requests[T]['result']>;
+
+/** What the engine answers instead of a result: a kind the caller can branch on and a plain-English message. */
+export const engineError = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('bad-request'), message: name }),
+  // The engine no longer holds the dataset or pipeline a request names; the client re-sends it and retries once.
+  z.strictObject({ kind: z.literal('missing-dataset'), message: name }),
+  z.strictObject({ kind: z.literal('missing-pipeline'), message: name }),
+  z.strictObject({ kind: z.literal('unreadable-file'), message: name }),
+  // MLR.3: estimation stops and names the collinear terms.
+  z.strictObject({ kind: z.literal('collinear'), message: name, terms: z.array(name).min(2) }),
+  z.strictObject({ kind: z.literal('log-nonpositive'), message: name, column: name, rows: z.int().positive() }),
+  z.strictObject({ kind: z.literal('internal'), message: name }),
+]);
+export type EngineErrorBody = z.infer<typeof engineError>;
+
+export const requestEnvelope = z.strictObject({ id: name, type: z.enum(Object.keys(requests) as [RequestType, ...RequestType[]]), payload: z.unknown() });
+export type RequestEnvelope = z.infer<typeof requestEnvelope>;
+
+export const responseEnvelope = z.discriminatedUnion('ok', [
+  z.strictObject({ id: name, ok: z.literal(true), result: z.unknown() }),
+  z.strictObject({ id: name, ok: z.literal(false), error: engineError }),
+]);
+export type ResponseEnvelope = z.infer<typeof responseEnvelope>;
