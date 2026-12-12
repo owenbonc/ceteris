@@ -41,7 +41,7 @@ Install (Claude Code): the plugins come from the marketplaces `DietrichGebert/po
 ```text
 apps/desktop/             Electron: main process (files, keychain, network, updates), preload, packaging
 apps/desktop/renderer/    React + TypeScript + Vite UI (thin adapter over the engine)
-packages/contracts/       zod schemas and types: engine messages and the Session model (SPEC §8, §9)
+packages/contracts/       zod schemas and types: engine messages and the Project model (SPEC §8, §9)
 packages/engine-bridge/   Web Worker, bundled Pyodide boot, typed request/response client
 engine/                   Python package ceteris_engine (io, clean, describe, terms, estimate, diagnose, refine, export)
 engine/tests/             pytest, against published values and native statsmodels
