@@ -1,4 +1,4 @@
-import { dataset, type CleanBlock, type Dataset, type Estimand, type ModelSpec, type Project, type Run, type TermRecipe } from '@ceteris/contracts';
+import { dataset, type CleanBlock, type ColumnMeta, type ColumnRecipe, type Dataset, type Estimand, type ModelSpec, type Project, type Run, type TermRecipe } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
 import { at, hash, Story, wage1 } from './fixtures.test-util';
 import {
@@ -23,6 +23,7 @@ import {
   renameProject,
   runName,
   setCard,
+  setColumnRecipe,
   setColumnType,
   setSource,
   type ColumnType,
@@ -181,6 +182,63 @@ describe('a column’s type', () => {
     const again = retype(retype(numeric, 'lsales', { kind: 'log', of: 'sales' }), 'lsales', { kind: 'numeric' });
     expect(history(again)).toEqual([{ column: 'lsales', recipe: { kind: 'log', inputs: ['sales'], params: {} } }]);
     expect(history(retype(project, 'lsales', { kind: 'log', of: 'roe' }))).toEqual([{ column: 'lsales', recipe: { kind: 'log', inputs: ['sales'], params: {} } }]);
+  });
+});
+
+describe('what a column is built from', () => {
+  const columns: ColumnMeta[] = [
+    { name: 'exper', kind: 'numeric' as const },
+    { name: 'expersq', kind: 'numeric' as const, recipe: { kind: 'power' as const, inputs: ['exper'] as [string], params: { power: 2 as const } } },
+    { name: 'lexper', kind: 'log' as const, recipe: { kind: 'log' as const, inputs: ['exper'] as [string], params: {} } },
+    { name: 'bins', kind: 'numeric' as const, description: 'tenure in bands' },
+  ];
+  const named = (p: Project, column: string, recipe: ColumnRecipe | null) => setColumnRecipe(p, { dataset: hash('a'), column, recipe });
+  const story = () => {
+    const s = new Story().dataset({ ...wage1, meta: { ...wage1.meta, columns } }).estimand('t1', 2);
+    s.apply(record(s, run('A', ['educ'])));
+    return s.project;
+  };
+  const column = (p: Project, name: string) => p.datasets[0]?.meta.columns.find((c) => c.name === name);
+  const history = (p: Project) => p.datasets[0]?.recipeHistory;
+
+  it('sets, changes and clears it, touching no run, and keeps every recipe it had for good (rule 5, 5.1)', () => {
+    const project = story();
+    const other: ColumnRecipe = { kind: 'other', inputs: ['tenure'], params: {} };
+    const binned = named(project, 'bins', other);
+    expect(column(binned, 'bins')).toEqual({ name: 'bins', kind: 'numeric', recipe: other, description: 'tenure in bands' });
+    expect(binned.runs).toBe(project.runs);
+    expect(history(binned)).toEqual([]);
+    const cleared = named(binned, 'bins', null);
+    expect(column(cleared, 'bins')).toEqual({ name: 'bins', kind: 'numeric', description: 'tenure in bands' });
+    expect(history(cleared)).toEqual([{ column: 'bins', recipe: other }]);
+    const again = named(named(cleared, 'bins', other), 'bins', null);
+    expect(history(again)).toEqual([{ column: 'bins', recipe: other }]);
+    const cube: ColumnRecipe = { kind: 'power', inputs: ['exper'], params: { power: 3 } };
+    expect(history(named(project, 'expersq', cube))).toEqual([{ column: 'expersq', recipe: { kind: 'power', inputs: ['exper'], params: { power: 2 } } }]);
+    expect(dataset.parse(again.datasets[0])).toEqual(again.datasets[0]);
+  });
+
+  it('types the column Log with a log recipe, and takes a log column back to Numeric with another or none', () => {
+    const project = story();
+    const log: ColumnRecipe = { kind: 'log', inputs: ['tenure'], params: {} };
+    expect(column(named(project, 'bins', log), 'bins')).toMatchObject({ kind: 'log', recipe: log });
+    expect(column(named(project, 'lexper', null), 'lexper')).toEqual({ name: 'lexper', kind: 'numeric' });
+    const rescaled: ColumnRecipe = { kind: 'rescale', inputs: ['exper'], params: { factor: 2 } };
+    expect(column(named(project, 'lexper', rescaled), 'lexper')).toEqual({ name: 'lexper', kind: 'numeric', recipe: rescaled });
+  });
+
+  it('keeps a recipe through a change of type, except Log’s own', () => {
+    const project = story();
+    expect(column(setColumnType(project, { dataset: hash('a'), column: 'expersq', type: { kind: 'categorical' } }), 'expersq')).toMatchObject({ kind: 'categorical', recipe: { kind: 'power' } });
+    const logged = setColumnType(project, { dataset: hash('a'), column: 'expersq', type: { kind: 'log', of: 'exper' } });
+    expect(history(logged)).toEqual([{ column: 'expersq', recipe: { kind: 'power', inputs: ['exper'], params: { power: 2 } } }]);
+  });
+
+  it('refuses a column built from itself, a malformed recipe and a column the dataset lacks', () => {
+    const project = story();
+    expect(() => named(project, 'bins', { kind: 'other', inputs: ['bins'], params: {} })).toThrow('itself');
+    expect(() => named(project, 'bins', { kind: 'dummies', inputs: ['female', 'married'], params: { values: [1] } })).toThrow();
+    expect(() => named(project, 'salary', null)).toThrow('no column salary');
   });
 });
 

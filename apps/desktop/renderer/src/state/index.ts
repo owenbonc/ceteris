@@ -8,6 +8,7 @@ import {
   type CeterisApi,
   type ChannelOutput,
   type CleanBlock,
+  type ColumnRecipe,
   type DatasetMeta,
   type DatasetStep,
   type Estimand,
@@ -594,6 +595,10 @@ export const actions = {
   /** A column's type, set on Data (5.1): a log names the variable it is the log of. It changes no data and no run. */
   setColumnType: (dataset: string, column: string, type: domain.ColumnType): Promise<void> =>
     edit((project) => domain.setColumnType(project, { dataset, column, type })),
+
+  /** What a column is built from, named on Data (5.1); null clears it. It changes no data and no run. */
+  setColumnRecipe: (dataset: string, column: string, recipe: ColumnRecipe | null): Promise<void> =>
+    edit((project) => domain.setColumnRecipe(project, { dataset, column, recipe })),
 
   /** Where the dataset came from (5.1); blank removes it. */
   setSource: (dataset: string, source: string): Promise<void> => edit((project) => domain.setSource(project, { dataset, source })),

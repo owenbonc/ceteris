@@ -1,11 +1,13 @@
 // Pure domain logic over the Project model, no Electron or DOM. Each operation returns the next state and the
 // log.jsonl entries that record it; the 5.10 label and 5.4 marking are worked out from the log alone (./history).
 import {
+  columnRecipe,
   termRecipe,
   type CardState,
   type CleanBlock,
   type ColumnKind,
   type ColumnMeta,
+  type ColumnRecipe,
   type Dataset,
   type DatasetMeta,
   type DatasetStep,
@@ -387,6 +389,20 @@ export function setColumnType(project: Project, { dataset, column, type }: { dat
   return rebuild(project, dataset, column, (before): ColumnMeta => {
     if (type.kind === 'log') return { name: column, kind: 'log', recipe: { kind: 'log', inputs: [type.of.trim()], params: {} } };
     return before.kind === 'log' || !before.recipe ? { name: column, kind: type.kind } : { name: column, kind: type.kind, recipe: before.recipe };
+  });
+}
+
+/**
+ * What a column is built from, as the user names it on Data (5.1); null clears it. A log recipe types the column Log,
+ * and another recipe, or none, takes a log column back to Numeric. Changes no data and no run and logs nothing.
+ */
+export function setColumnRecipe(project: Project, { dataset, column, recipe }: { dataset: string; column: string; recipe: ColumnRecipe | null }): Project {
+  const named = recipe && columnRecipe.parse(recipe);
+  if (named?.inputs.includes(column)) throw new Error(`${column} can't be built from itself.`);
+  return rebuild(project, dataset, column, (before): ColumnMeta => {
+    if (named?.kind === 'log') return { name: column, kind: 'log', recipe: named };
+    const kind = before.kind === 'log' ? 'numeric' : before.kind;
+    return named ? { name: column, kind, recipe: named } : { name: column, kind };
   });
 }
 

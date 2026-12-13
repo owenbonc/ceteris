@@ -435,6 +435,20 @@ describe('a column’s type', () => {
     expect(await store.actions.runHelper(run.id, { kind: 'logs', term: 'exper' })).toMatchObject({ state: 'shown', form: 'log-level' });
     expect(engine.of('helper')).toMatchObject([{ helper: { kind: 'logs', term: 'exper' }, recipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} } } }]);
   });
+
+  it('names what a column is built from with no log entry and no run touched, and remembers it once cleared (5.1)', async () => {
+    await ready();
+    const { runs } = session().project;
+    const entries = session().log.length;
+    const square = { kind: 'power', inputs: ['wage'], params: { power: 2 } } as const;
+    await store.actions.setColumnRecipe(file, 'lwage', square);
+    await store.actions.setColumnRecipe(file, 'lwage', null);
+    expect(session().project.datasets[0]?.meta.columns[0]).toEqual({ name: 'lwage', kind: 'numeric' });
+    expect(session().project.datasets[0]?.recipeHistory).toEqual([{ column: 'lwage', recipe: square }]);
+    expect(session().project.runs).toBe(runs);
+    expect(session().log).toHaveLength(entries);
+    expect(main.copies.get(session().project.id)?.project).toEqual(session().project);
+  });
 });
 
 describe('runs', () => {

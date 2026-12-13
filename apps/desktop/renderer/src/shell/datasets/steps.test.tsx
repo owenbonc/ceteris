@@ -13,6 +13,7 @@ const store = vi.hoisted(() => ({
   requests: [] as { type: string; payload: Record<string, unknown> }[],
   actions: {
     setColumnType: vi.fn(() => Promise.resolve()),
+    setColumnRecipe: vi.fn(() => Promise.resolve()),
     changeClean: vi.fn((_dataset: string, _update: (clean: CleanBlock[]) => CleanBlock[]) => Promise.resolve()),
     reach: vi.fn(() => Promise.resolve()),
     navigate: vi.fn(),
@@ -130,7 +131,7 @@ beforeEach(() => {
   said.categories = 0;
   said.text = [];
   for (const action of Object.values(store.actions)) action.mockReset();
-  for (const action of [store.actions.setColumnType, store.actions.changeClean, store.actions.reach, store.actions.setSource, store.actions.describeColumn, store.actions.newEstimand, store.actions.retireTip, store.actions.setSettings]) {
+  for (const action of [store.actions.setColumnType, store.actions.setColumnRecipe, store.actions.changeClean, store.actions.reach, store.actions.setSource, store.actions.describeColumn, store.actions.newEstimand, store.actions.retireTip, store.actions.setSettings]) {
     action.mockImplementation(() => Promise.resolve());
   }
 });
@@ -158,6 +159,32 @@ describe('Data', () => {
     expect(wage.textContent).toContain('now hourly_wage');
     await user.click(wage);
     expect(store.actions.setColumnType).toHaveBeenCalledWith(hash, 'lwage', { kind: 'log', of: 'wage' });
+  });
+
+  test('Built from names the kind, then its columns by their loaded-file names, and saves only a complete choice', async () => {
+    const user = userEvent.setup();
+    open([rename]);
+    show(<Data dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: 'Name what educ is built from' }));
+    await user.click(screen.getByRole('combobox', { name: 'What educ is built from' }));
+    await user.click(await screen.findByRole('option', { name: /Product of/ }));
+    await user.click(screen.getByRole('combobox', { name: 'educ is built from, column 1' }));
+    await user.click(await screen.findByRole('option', { name: /^wage/ }));
+    expect(store.actions.setColumnRecipe).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('combobox', { name: 'educ is built from, column 2' }));
+    await user.click(await screen.findByRole('option', { name: /^lwage/ }));
+    expect(store.actions.setColumnRecipe).toHaveBeenCalledWith(hash, 'educ', { kind: 'interaction', inputs: ['wage', 'lwage'], params: {} });
+  });
+
+  test('a column with a recipe shows it, and the cross clears it', async () => {
+    const user = userEvent.setup();
+    open([]);
+    const meta = store.session?.project.datasets[0]?.meta;
+    if (meta) meta.columns[2] = { name: 'educ', kind: 'numeric', recipe: { kind: 'dummies', inputs: ['wage'], params: { values: [3] } } };
+    show(<Data dataset={hash} />);
+    expect(await screen.findByText('1 where wage = 3')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'educ isn’t built from other columns' }));
+    expect(store.actions.setColumnRecipe).toHaveBeenCalledWith(hash, 'educ', null);
   });
 });
 

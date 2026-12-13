@@ -100,6 +100,40 @@
   gap: var(--space-2);
   flex-wrap: wrap;
 }
+.ds-typecell,
+.ds-built {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.ds-built {
+  gap: var(--space-1);
+}
+/* Owen's adding convention: the plus waits at the row's end until the row is hovered or focused. */
+.ds-built-add {
+  opacity: 0;
+  scale: 0.9;
+  transition:
+    opacity var(--dur-out) ease-out,
+    scale var(--dur-out) ease-out;
+}
+.ds-vartable tr:hover .ds-built-add,
+.ds-vartable tr:focus-within .ds-built-add {
+  opacity: 1;
+  scale: 1;
+  transition:
+    opacity var(--dur-hover) var(--ease-out),
+    scale var(--dur-hover) var(--ease-out);
+}
+.ds-built-input {
+  gap: 0;
+  padding-right: 0;
+}
+.ds-factor {
+  width: 72px;
+  padding: 4px 8px;
+}
 .ds-logof {
   width: 200px;
   padding: 4px 8px;
