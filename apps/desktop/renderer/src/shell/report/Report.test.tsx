@@ -332,6 +332,32 @@ describe('Compare', () => {
     expect(page()).not.toContain('tenure and south matter together');
   });
 
+  test('a withheld difference is not left standing once the bigger run is looked at', async () => {
+    const threadId = await ready();
+    const r1 = await run(threadId, ['exper']);
+    const r2 = await run(threadId, ['educ', 'exper'], r1);
+    render(wrap(threadId, <views.Compare threadId={threadId} runIds={[r1, r2]} onClose={() => undefined} />));
+    await screen.findByRole('table');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: "Test Run 2's extra terms" }));
+    await screen.findByText(/so it shows once Run 2 is looked at/);
+    await act(() => store.actions.lock(threadId, r2, []));
+    await settle();
+    expect(screen.queryByText(/so it shows once Run 2 is looked at/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: "Test Run 2's extra terms" }));
+    expect(await screen.findByText('tenure and south matter together at the 5 percent level.')).toBeTruthy();
+  });
+
+  test('Copy table is offered only once the table is there to copy', async () => {
+    const threadId = await ready();
+    const r1 = await run(threadId, ['educ']);
+    const r2 = await run(threadId, ['educ', 'exper'], r1);
+    render(wrap(threadId, <views.Compare threadId={threadId} runIds={[r1, r2]} onClose={() => undefined} />));
+    expect(screen.queryByRole('button', { name: 'Copy table' })).toBeNull();
+    await screen.findByRole('table');
+    expect(screen.getByRole('button', { name: 'Copy table' })).toBeTruthy();
+  });
+
   test('runs that do not nest say why no F test applies', async () => {
     const threadId = await ready();
     const r1 = await run(threadId, ['educ', 'exper']);

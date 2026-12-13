@@ -69,21 +69,23 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
       }
       actions={
         <>
-          <IconButton
-            icon="copy"
-            label="Copy table"
-            onClick={(event) => {
-              attempt(copyFrom(event.currentTarget));
-            }}
-          />
           {ready && (
-            <IconButton
-              icon="expand"
-              label="Expand"
-              onClick={() => {
-                setExpanded(true);
-              }}
-            />
+            <>
+              <IconButton
+                icon="copy"
+                label="Copy table"
+                onClick={(event) => {
+                  attempt(copyFrom(event.currentTarget));
+                }}
+              />
+              <IconButton
+                icon="expand"
+                label="Expand"
+                onClick={() => {
+                  setExpanded(true);
+                }}
+              />
+            </>
           )}
           <IconButton icon="x" label="Close comparison" onClick={onClose} />
         </>
@@ -118,12 +120,13 @@ function Difference({ runs, views, number }: { runs: Run[]; views: Map<string, R
   if (!runA || !runB) return null;
   const options = runs.map((run) => ({ value: run.id, label: `Run ${String(number(run))}` }));
   const pair = difference(runA, runB);
-  const key = `${runA.id}:${runB.id}`;
 
   let body;
   if ('why' in pair) body = <span className="muted">{pair.why}</span>;
   else {
     const { bigger, smaller } = pair;
+    // A look at the bigger run (a promote or a lock) changes what the test may show, so it drops the result held before.
+    const key = `${runA.id}:${runB.id}:${bigger.lookedAt ?? ''}`;
     const nBig = views.get(bigger.id)?.n;
     const nSmall = views.get(smaller.id)?.n;
     const test = {
