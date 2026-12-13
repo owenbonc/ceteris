@@ -226,6 +226,7 @@ def estimate(frame: pd.DataFrame, spec: ModelSpec, *, focus: str, small_sample: 
         "f": {
             "stat": overall["statistic"],
             "p": overall["p"],
+            "df": [len(slopes), inference_df(f.model)],
             "robust": spec["se"] != "classical",
             "classical": wald(f.classical, slopes),
             **({"hc3": wald(f.hc3, slopes)} if f.hc3 is not None else {}),
