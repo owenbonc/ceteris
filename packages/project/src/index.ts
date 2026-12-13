@@ -131,15 +131,37 @@ export function addDataset(project: Project, { dataset, now }: { dataset: Datase
   return { project: next, entries };
 }
 
-/** pipelineHash: the engine's hash of the new pipeline; logs a sampleChange per block that changed (5.10). */
+/**
+ * pipelineHash: the engine's hash of the new pipeline; logs a sampleChange per block that changed (5.10). Recipes name
+ * their inputs as the pipeline names them, so each input naming a loaded column follows that column to its new name.
+ */
 export function changeClean(
   project: Project,
   { dataset, clean, pipelineHash, now }: { dataset: string; clean: CleanBlock[]; pipelineHash: string; now: string },
 ): Change {
-  const entries = blockChanges(datasetOf(project, dataset).clean, clean).map(
+  const before = datasetOf(project, dataset);
+  const terms = followColumns(before, clean);
+  const entries = blockChanges(before.clean, clean).map(
     ({ change, block }): LogEntry => ({ type: 'sampleChange', at: now, dataset, pipelineHash, change, block }),
   );
-  return { project: updateDataset(project, dataset, (d) => ({ ...d, clean })), entries };
+  return { project: updateDataset(project, dataset, (d) => ({ ...d, clean, terms })), entries };
+}
+
+/** The dataset's recipes with each input that names a loaded column renamed to that column's name under the new pipeline. */
+function followColumns(dataset: Dataset, clean: CleanBlock[]): TermRecipe[] {
+  const built = new Set(dataset.terms.flatMap(termNames));
+  const renamed = new Map(dataset.meta.columns.map((c) => [columnName(c.name, dataset.clean), columnName(c.name, clean)]));
+  for (const name of renamed.values()) if (built.has(name)) throw new Error(`Another variable is already called ${name}; each needs a name of its own.`);
+  const follow = (recipe: TermRecipe, input: string) => {
+    if (built.has(input)) return input;
+    const now = renamed.get(input);
+    if (now === undefined) throw new Error(`${recipe.name} is built from ${input}, which the data doesn’t have.`);
+    return now;
+  };
+  return dataset.terms.map((r) => {
+    const inputs = r.inputs.map((input) => follow(r, input));
+    return sameValue(inputs, r.inputs) ? r : termRecipe.parse({ ...r, inputs });
+  });
 }
 
 type BlockChange = { change: Extract<LogEntry, { type: 'sampleChange' }>['change']; block: CleanBlock };
@@ -290,8 +312,7 @@ export function renameColumn(
   const own = datasetOf(project, dataset);
   const from = columnName(column, own.clean);
   const block: CleanBlock = { id: blockId, enabled: true, kind: 'rename', params: { from, to } };
-  const change = changeClean(project, { dataset, clean: [...own.clean, block], pipelineHash, now });
-  return { ...change, project: updateDataset(change.project, dataset, (d) => ({ ...d, terms: renameInputs(d.terms, from, to) })) };
+  return changeClean(project, { dataset, clean: [...own.clean, block], pipelineHash, now });
 }
 
 /** The name with _2, _3 and so on added until no variable has it. */

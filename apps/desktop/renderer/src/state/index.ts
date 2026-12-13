@@ -258,14 +258,18 @@ async function read(source: DatasetSource): Promise<{ meta: DatasetMeta; bytes: 
   return { meta, bytes, name: `${source.sample}.csv` };
 }
 
-/** Shows the Data step's skeleton while load runs, until it has landed on the dataset or failed (5.1). */
+const loads: LoadingDataset[] = [];
+
+/** Shows the Data step's skeleton while any load runs, the latest one's, until each has landed or failed (5.1). */
 async function loadingWhile<T>(source: DatasetSource, load: () => Promise<T>): Promise<T> {
-  const { name, format, bytes } = 'file' in source ? { ...source.file, bytes: source.file.bytes.length } : { name: SAMPLES[source.sample].label, format: 'sample' as const, bytes: null };
-  set({ loading: { name, format, bytes } });
+  const shown: LoadingDataset = 'file' in source ? { ...source.file, bytes: source.file.bytes.length } : { name: SAMPLES[source.sample].label, format: 'sample', bytes: null };
+  loads.push(shown);
+  set({ loading: shown });
   try {
     return await load();
   } finally {
-    set({ loading: null });
+    loads.splice(loads.indexOf(shown), 1);
+    set({ loading: loads.at(-1) ?? null });
   }
 }
 
@@ -288,7 +292,11 @@ function landing(project: Project): Route {
   return { screen: 'start', groupId: null };
 }
 
+/** Counts each project opened or closed, so work begun in one never lands in the next. */
+let sessions = 0;
+
 function enter(opened: OpenedProject, route: Route = landing(opened.project)): void {
+  sessions++;
   theBridge().open(opened.project, opened.log);
   set({ session: opened, route, recoverable: state.recoverable.filter((r) => r.projectId !== opened.project.id) });
   void refreshLibrary();
@@ -301,6 +309,7 @@ async function close(): Promise<boolean> {
   const [analysis, running] = await Promise.all([script(session.project), versions()]);
   const closed = await queued(() => api().invoke('project:close', { projectId: current().project.id, analysis, versions: running }));
   if (closed === 'cancelled') return false;
+  sessions++;
   set({ session: null, route: { screen: 'start', groupId: null } });
   for (const listener of closedListeners) listener();
   void refreshLibrary();
@@ -434,17 +443,20 @@ export const actions = {
 
   /**
    * Loads another dataset, comparing its rows with each of the project's both ways (5.4); the same file twice is the same
-   * dataset. Answers its hash.
+   * dataset. Answers its hash, or null when another project opened while it loaded, which it then leaves alone.
    */
-  addDataset: (source: DatasetSource): Promise<string> =>
+  addDataset: (source: DatasetSource): Promise<string | null> =>
     loadingWhile(source, async () => {
+      const session = sessions;
       const { meta, bytes, name } = await read(source);
+      if (session !== sessions) return null;
       const { project } = current();
       if (!project.datasets.some((d) => d.meta.hash === meta.hash)) {
         const share = async (a: string, b: string) => (await engine.request('compareRows', { a, b })).share;
         const overlap = await Promise.all(
           project.datasets.map(async ({ meta: { hash } }) => ({ with: hash, share: await share(meta.hash, hash), reverse: await share(hash, meta.hash) })),
         );
+        if (session !== sessions) return null;
         await api().invoke('project:addData', { projectId: project.id, hash: meta.hash, name, bytes });
         await persist((latest) => domain.addDataset(latest, { dataset: { meta, clean: [], terms: [], overlap, logHistory: [] }, now: now() }));
       }
@@ -454,9 +466,12 @@ export const actions = {
 
   /** Logs each Clean block that changed as a sample change, and answers what the engine said of the pipeline (5.2). */
   async changeClean(dataset: string, clean: CleanBlock[]): Promise<PipelineResult> {
-    const { terms } = domain.datasetOf(current().project, dataset);
+    const at = now();
+    const change = (project: Project, pipelineHash: string) => domain.changeClean(project, { dataset, clean, pipelineHash, now: at });
+    // The recipes follow the columns the new pipeline renames, so the engine builds them as the project will hold them.
+    const { terms } = domain.datasetOf(change(current().project, '').project, dataset);
     const applied = await engine.request('applyPipeline', { dataset, clean, terms });
-    await persist((project) => domain.changeClean(project, { dataset, clean, pipelineHash: applied.pipelineHash, now: now() }));
+    await persist((project) => change(project, applied.pipelineHash));
     return applied;
   },
 

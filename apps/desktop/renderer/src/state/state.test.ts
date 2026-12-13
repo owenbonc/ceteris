@@ -295,6 +295,32 @@ describe('starting a project', () => {
     expect(session().project.datasets.map((d) => d.overlap)).toEqual([[], [{ with: sample, share: 0.94, reverse: 0.5 }]]);
   });
 
+  it('drops a dataset whose file was read after another project opened, leaving that project as it was', async () => {
+    await store.actions.start({ question, dataset: { sample: 'wage1' }, groupId: null });
+    const { promise: read, resolve } = Promise.withResolvers<undefined>();
+    engine.intercept((type) => type === 'loadDataset', () => read);
+    const adding = store.actions.addDataset(wage1);
+    await store.actions.start({ question: 'Another question', dataset: null, groupId: null });
+    const other = session();
+    resolve(undefined);
+    expect(await adding).toBeNull();
+    expect(session()).toEqual(other);
+    expect(main.sent('project:addData').map((s) => s.projectId)).not.toContain(other.project.id);
+    expect(store.useRoute()).toEqual({ screen: 'estimand', threadId: other.project.threads[0]?.id, step: 'estimand' });
+  });
+
+  it('shows the loading skeleton until every load in flight has landed', async () => {
+    await store.actions.start({ question, dataset: { sample: 'wage1' }, groupId: null });
+    const { promise: read, resolve } = Promise.withResolvers<undefined>();
+    engine.intercept((type, payload) => type === 'loadDataset' && payload.name === 'slow.csv', () => read);
+    const slow = store.actions.addDataset({ file: { name: 'slow.csv', format: 'csv', bytes } });
+    await store.actions.addDataset(wage1);
+    expect(store.useLoadingDataset()).toMatchObject({ name: 'slow.csv' });
+    resolve(undefined);
+    await slow;
+    expect(store.useLoadingDataset()).toBeNull();
+  });
+
   it('reads the new dataset before closing the open project, so one it can’t read leaves that project open', async () => {
     await store.actions.start({ question, dataset: wage1, groupId: null });
     const open = session();
@@ -313,6 +339,19 @@ describe('what the engine said', () => {
     const block: CleanBlock = { id: 'b1', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } };
     expect(await store.actions.changeClean(file, [block])).toMatchObject({ ...said, meta: { rows: 1 } });
     expect((await store.actions.estimate(threadId, spec(['educ']))).warnings).toEqual(said.warnings);
+  });
+});
+
+describe('Clean', () => {
+  it('builds the pipeline with the recipes following a column a Rename block no longer renames, and saves them (criterion 5)', async () => {
+    await ready();
+    const rename: CleanBlock = { id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } };
+    await store.actions.changeClean(file, [rename]);
+    const square: TermRecipe = { id: 'sq', name: 'schoolsq', kind: 'power', inputs: ['schooling'], params: { power: 2 } };
+    await store.actions.changeTerms(file, (terms) => [...terms, square]);
+    await store.actions.changeClean(file, [{ ...rename, enabled: false }]);
+    expect(engine.of('applyPipeline').at(-1)?.terms).toEqual([{ ...square, inputs: ['educ'] }]);
+    expect(session().project.datasets[0]?.terms).toEqual([{ ...square, inputs: ['educ'] }]);
   });
 });
 
