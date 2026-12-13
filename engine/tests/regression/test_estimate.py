@@ -106,10 +106,10 @@ def test_cluster_robust_ses_match_native_statsmodels(wooldridge_data):
     assert result["f"]["df"] == [len(regressors), panel["nr"].nunique() - 1]
 
 
-def test_under_250_rows_every_number_carries_the_hc3_column_and_the_mde_follows_it(wooldridge_data):
+def test_in_a_small_sample_estimand_every_number_carries_the_hc3_column_and_the_mde_follows_it(wooldridge_data):
     gpa = wooldridge_data("gpa1")
     regressors = ["hsGPA", "ACT", "skipped", "PC"]
-    result = estimate(gpa, {"outcome": "colGPA", "regressors": regressors, "se": "HC1"}, focus="PC", small_sample=False)
+    result = estimate(gpa, {"outcome": "colGPA", "regressors": regressors, "se": "HC1"}, focus="PC", small_sample=True)
     hc3 = native(gpa, "colGPA", regressors, "HC3")
     assert result["n"] == 141
     for name, coef in coefs(result).items():
@@ -120,6 +120,22 @@ def test_under_250_rows_every_number_carries_the_hc3_column_and_the_mde_follows_
     close(result["f"]["hc3"]["statistic"], hc3.fvalue)
     close(result["f"]["hc3"]["p"], hc3.f_pvalue)
     close(result["mde"], 2.8 * hc3.bse["PC"])
+
+
+def test_a_model_under_250_rows_in_an_estimand_that_isnt_small_sample_reads_under_its_own_se(wooldridge_data):
+    # A robustness row under 250 rows never switches the rule on (5.8), so it reads like the main row (rule 10).
+    gpa = wooldridge_data("gpa1")
+    regressors = ["ACT", "skipped", "PC"]
+    result = estimate(
+        gpa, {"outcome": "colGPA", "regressors": regressors, "se": "classical"}, focus="PC", small_sample=False
+    )
+    classical = native(gpa, "colGPA", regressors, "classical")
+    assert result["n"] == 141
+    assert "hc3" not in result["f"]
+    for name, coef in coefs(result).items():
+        assert "hc3" not in coef
+        assert coef["conclusion"] == {"significant": bool(classical.pvalues[term(name)] < 0.05), "borderline": False}
+    close(result["mde"], 2.8 * classical.bse["PC"])
 
 
 def test_a_small_sample_estimand_keeps_the_hc3_column_on_a_large_model(wage):
@@ -164,10 +180,12 @@ def test_each_coefficient_carries_its_conclusion_from_its_own_p_in_a_large_estim
         assert coef["conclusion"] == {"significant": bool(reference.pvalues[term(name)] < 0.05), "borderline": False}
 
 
-def test_in_a_small_sample_estimand_each_conclusion_follows_hc3_and_is_borderline_where_the_ses_disagree(wooldridge_data):
+def test_in_a_small_sample_estimand_each_conclusion_follows_hc3_and_is_borderline_where_ses_disagree(wooldridge_data):
     gpa = wooldridge_data("gpa1")
     regressors = ["ACT", "skipped", "PC"]
-    result = estimate(gpa, {"outcome": "colGPA", "regressors": regressors, "se": "classical"}, focus="PC", small_sample=True)
+    result = estimate(
+        gpa, {"outcome": "colGPA", "regressors": regressors, "se": "classical"}, focus="PC", small_sample=True
+    )
     classical, hc3 = (native(gpa, "colGPA", regressors, se) for se in ("classical", "HC3"))
     # PC: p .046 under classical SEs and .059 under HC3, so it is borderline and not significant.
     assert coefs(result)["PC"]["conclusion"] == {"significant": False, "borderline": True}
