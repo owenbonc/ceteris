@@ -461,6 +461,7 @@ describe('closing and quitting', () => {
       /couldn’t write returns\.ctrs: its folder is gone\. .*Save As/,
     );
     expect(projects.isOpen()).toBe(true);
+    expect(await readdir(path.join(userData, 'working'))).toEqual(['p1']);
     expect((await invoke('project:restore', { projectId: 'p1' })).project.name).toBe('Wages');
     expect(await invoke('project:recent')).toMatchObject([{ id: 'p1', path: file, name: 'Wages' }]);
 
