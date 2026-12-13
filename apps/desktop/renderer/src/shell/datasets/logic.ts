@@ -1,7 +1,7 @@
 // The Datasets steps' rules over the project, kept out of the components so they are tested on their own: which block
 // a health finding offers, what each block did, which change rule 3 lists, and which pair Summary leads with.
 import type { Cell, CleanBlock, ColumnKind, ColumnMeta, DatasetMeta, HealthReport, LogEntry, PipelineResult, Project } from '@ceteris/contracts';
-import { columnName, variableName } from '@ceteris/project';
+import { builtFrom, columnName, frameLogs, variableName } from '@ceteris/project';
 import { datasetLabel } from '../tree';
 
 const NUMBER_KINDS: ColumnKind[] = ['numeric', 'log', 'binary'];
@@ -107,13 +107,18 @@ export function afterLook(project: Project, log: LogEntry[], hash: string): bool
   return log.some((entry) => entry.type === 'look' && threads.has(entry.threadId));
 }
 
-/** Whether a Filter at index cuts the sample on an estimand's outcome, which needs the selection warning (5.2). */
-export function filtersOutcome(project: Project, hash: string, clean: CleanBlock[], index: number): boolean {
-  const block = clean[index];
-  if (block?.kind !== 'filter') return false;
-  return project.threads.some(
-    (t) => t.dataset === hash && t.estimand.outcome !== null && 'column' in t.estimand.outcome && columnName(t.estimand.outcome.column, clean.slice(0, index)) === block.params.column,
-  );
+/**
+ * Whether the filter, placed after the dataset's first index blocks, cuts the sample on an estimand's outcome or on a
+ * column the outcome is built from (a log of it, in Model or typed on Data), which needs the selection warning (5.2).
+ */
+export function filtersOutcome(project: Project, hash: string, block: CleanBlock, index: number): boolean {
+  const dataset = project.datasets.find((d) => d.meta.hash === hash);
+  if (block.kind !== 'filter' || !dataset) return false;
+  const { clean, terms } = dataset;
+  const column = dataset.meta.columns.find((c) => columnName(c.name, clean.slice(0, index)) === block.params.column);
+  if (!column) return false;
+  const reached = builtFrom(columnName(column.name, clean), terms, frameLogs(dataset, clean));
+  return project.threads.some((t) => t.dataset === hash && t.estimand.outcome !== null && reached.has(variableName(t.estimand.outcome, clean, terms) ?? ''));
 }
 
 /** The outcome and the variable of interest of the first estimand on the dataset that names both, as named in the frame (5.3). */
@@ -147,7 +152,6 @@ export const KIND_NAMES: Record<CleanBlock['kind'], string> = {
   dropDuplicates: 'Drop duplicates',
   rename: 'Rename',
 };
-export const blockTitle = (block: CleanBlock): string => KIND_NAMES[block.kind];
 
 const shown = (value: Cell) => (typeof value === 'string' ? `"${value}"` : String(value));
 
@@ -167,5 +171,5 @@ export function blockParams(block: CleanBlock): string {
   }
 }
 
-/** A filter's value as typed: a number when it reads as one, else the text itself. */
-export const parseCell = (text: string): Cell => (text.trim() !== '' && Number.isFinite(Number(text)) ? Number(text) : text);
+/** A value as typed: a number when the column holds numbers and it reads as one, else the text itself. */
+export const parseCell = (text: string, numbers: boolean): Cell => (numbers && text.trim() !== '' && Number.isFinite(Number(text)) ? Number(text) : text);

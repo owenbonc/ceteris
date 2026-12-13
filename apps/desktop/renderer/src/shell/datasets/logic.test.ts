@@ -1,4 +1,4 @@
-import type { CleanBlock, Dataset, LogEntry, Project, Thread } from '@ceteris/contracts';
+import type { CleanBlock, Dataset, LogEntry, Project, TermRecipe, Thread } from '@ceteris/contracts';
 import { createProject } from '@ceteris/project';
 import { describe, expect, it } from 'vitest';
 import { afterLook, filtersOutcome, findings, frameKinds, leadingPair, move, overlapLines, parseCell, rowsKept, typeOptions } from './logic';
@@ -94,19 +94,32 @@ describe('Clean', () => {
     expect(afterLook(p, [], hash('a'))).toBe(false);
   });
 
-  it('warns of selection on a filter on the outcome, by its name at the filter', () => {
-    const p = project([dataset(hash('a'), 'A', ['wage', 'educ'])], [thread('t1', hash('a'), 'wage', 'educ')]);
-    const filter = (column: string): CleanBlock => ({ id: 'f', enabled: true, kind: 'filter', params: { column, op: '<', value: 20 } });
-    expect(filtersOutcome(p, hash('a'), [filter('wage')], 0)).toBe(true);
-    expect(filtersOutcome(p, hash('a'), [filter('educ')], 0)).toBe(false);
-    expect(filtersOutcome(p, hash('a'), [rename('wage', 'pay'), filter('pay')], 1)).toBe(true);
+  const filter = (column: string): CleanBlock => ({ id: 'f', enabled: true, kind: 'filter', params: { column, op: '<', value: 20 } });
+
+  it('warns of selection on a filter on the outcome, by its name where the filter sits', () => {
+    const p = project([{ ...dataset(hash('a'), 'A', ['wage', 'educ']), clean: [rename('wage', 'pay')] }], [thread('t1', hash('a'), 'wage', 'educ')]);
+    expect(filtersOutcome(p, hash('a'), filter('wage'), 0)).toBe(true);
+    expect(filtersOutcome(p, hash('a'), filter('pay'), 1)).toBe(true);
+    expect(filtersOutcome(p, hash('a'), filter('educ'), 1)).toBe(false);
+    expect(filtersOutcome(p, hash('a'), filter('pay'), 0)).toBe(false);
   });
 
-  it('reads a filter value as a number when it is one', () => {
-    expect(parseCell('20')).toBe(20);
-    expect(parseCell('-99')).toBe(-99);
-    expect(parseCell('None')).toBe('None');
-    expect(parseCell('')).toBe('');
+  it('warns of selection on a filter on a column the outcome is built from: a log built in Model or a column typed log', () => {
+    const logWage: TermRecipe = { id: 'lw', name: 'log_wage', kind: 'log', inputs: ['pay'], params: { dropNonPositive: false } };
+    const data: Dataset = { ...dataset(hash('a'), 'A', ['wage', 'lwage', 'educ']), clean: [rename('wage', 'pay')], terms: [logWage] };
+    const built = project([data], [{ ...thread('t1', hash('a'), null, 'educ'), estimand: { ...thread('t1', hash('a'), null, 'educ').estimand, outcome: { term: 'lw' } } }]);
+    expect(filtersOutcome(built, hash('a'), filter('wage'), 0)).toBe(true);
+    expect(filtersOutcome(built, hash('a'), filter('educ'), 1)).toBe(false);
+    const typed = { ...data, terms: [], meta: { ...data.meta, columns: [{ name: 'wage', kind: 'numeric' as const }, { name: 'lwage', kind: 'log' as const, logOf: 'wage' }, { name: 'educ', kind: 'numeric' as const }] } };
+    expect(filtersOutcome(project([typed], [thread('t1', hash('a'), 'lwage', 'educ')]), hash('a'), filter('pay'), 1)).toBe(true);
+  });
+
+  it('reads a value as a number only for a column of numbers', () => {
+    expect(parseCell('20', true)).toBe(20);
+    expect(parseCell('-99', true)).toBe(-99);
+    expect(parseCell('01', false)).toBe('01');
+    expect(parseCell('None', true)).toBe('None');
+    expect(parseCell('', true)).toBe('');
   });
 });
 

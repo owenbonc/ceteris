@@ -1,5 +1,5 @@
 // A frame's rows as a grid that scrolls inside its card. Only the rows in view are drawn and only their pages are asked
-// of the engine, so 100,000 rows by 50 columns scrolls as smoothly as 500 (5.1).
+// of the engine (5.1).
 import type { Cell, FrameKey } from '@ceteris/contracts';
 import { useEffect, useRef, useState } from 'react';
 import { engine, plainMessage } from '../../state';

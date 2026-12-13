@@ -2,7 +2,7 @@
 // The Datasets steps over a stand-in store: the Log picker stores loaded-file names, a Clean change after a look asks
 // first (rule 3), and Summary leads with the estimand's pair before any look.
 import type { CleanBlock, Dataset, LogEntry, Project, Thread } from '@ceteris/contracts';
-import { createProject } from '@ceteris/project';
+import { columnName, createProject } from '@ceteris/project';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -46,13 +46,15 @@ const { Summary } = await import('./Summary');
 
 const hash = 'a'.repeat(64);
 const columns = ['wage', 'lwage', 'educ'];
+// What the stand-in engine answers beside its defaults: a health report, and how many categories each column has.
+const said = { health: null as unknown, categories: 0, text: [] as string[] };
 
 function answer(type: string, payload: Record<string, unknown>): unknown {
   const key = { dataset: hash, pipeline: 'b'.repeat(64), recipes: 'c'.repeat(64) };
   switch (type) {
     case 'applyPipeline':
       return {
-        meta: { name: 'wage1.csv', format: 'csv', rows: 3, hash, columns: columns.map((name) => ({ name, kind: 'numeric' })) },
+        meta: { name: 'wage1.csv', format: 'csv', rows: 3, hash, columns: columns.map((name) => ({ name: columnName(name, payload.clean as CleanBlock[]), kind: said.text.includes(name) ? 'text' : 'numeric' })) },
         pipelineHash: key.pipeline,
         recipeHash: key.recipes,
         effects: (payload.clean as CleanBlock[]).filter((b) => b.enabled).map((b) => ({ block: b.id, dropped: 1, changed: 0 })),
@@ -61,13 +63,17 @@ function answer(type: string, payload: Record<string, unknown>): unknown {
     case 'rows':
       return { total: 3, positions: [0, 1, 2], values: [[3.1, 1.131, 11], [3.24, 1.175, 12], [3, 1.099, 11]] };
     case 'healthCheck':
-      return { missing: [], codes: [], duplicates: 0, constant: [] };
+      return said.health ?? { missing: [], codes: [], duplicates: 0, constant: [] };
     case 'summarize': {
       const asked = payload.columns as { name: string }[];
       const correlate = payload.correlate as string[];
       const scatter = payload.scatter as [string, string][];
       return {
-        columns: asked.map(({ name }) => ({ kind: 'numeric', name, count: 3, missing: 0, mean: 1, sd: 1, min: 0, q1: 0, median: 1, q3: 2, max: 3, histogram: { edges: [0, 1, 2], counts: [1, 2] } })),
+        columns: asked.map(({ name }) =>
+          said.categories > 0
+            ? { kind: 'categorical', name, count: 3, missing: 0, frequencies: Array.from({ length: said.categories }, (_, i) => ({ value: `c${String(i)}`, count: 1 })) }
+            : { kind: 'numeric', name, count: 3, missing: 0, mean: 1, sd: 1, min: 0, q1: 0, median: 1, q3: 2, max: 3, histogram: { edges: [0, 1, 2], counts: [1, 2] } },
+        ),
         correlations: { columns: correlate, matrix: correlate.map((_, i) => correlate.map((_, j) => (i === j ? 1 : 0.4059))) },
         scatter: scatter.map(([x, y]) => ({ x, y, xs: [11, 12], ys: [1.1, 1.2] })),
       };
@@ -106,7 +112,13 @@ const thread = (outcome: string, focus: string): Thread => ({
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   store.requests = [];
-  for (const action of Object.values(store.actions)) action.mockClear();
+  said.health = null;
+  said.categories = 0;
+  said.text = [];
+  for (const action of Object.values(store.actions)) action.mockReset();
+  for (const action of [store.actions.setColumnType, store.actions.changeClean, store.actions.reach, store.actions.setSource, store.actions.describeColumn, store.actions.newEstimand, store.actions.retireTip, store.actions.setSettings]) {
+    action.mockImplementation(() => Promise.resolve());
+  }
 });
 afterEach(cleanup);
 
@@ -151,7 +163,100 @@ describe('Clean', () => {
   });
 });
 
+describe('Clean after a look', () => {
+  const look: LogEntry = { type: 'look', at: '2026-12-13T00:00:00.000Z', runId: 'r', threadId: 't1' };
+
+  test('a finding’s one-click block asks first, and Cancel commits nothing (rule 3)', async () => {
+    const user = userEvent.setup();
+    said.health = { missing: [{ column: 'educ', count: 1 }], codes: [], duplicates: 0, constant: [] };
+    open([], [thread('wage', 'educ')], [look]);
+    render(<Clean dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: 'Drop missing' }));
+    expect(screen.getByRole('alertdialog').textContent).toContain('sample change');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(store.actions.changeClean).not.toHaveBeenCalled();
+  });
+});
+
+describe('the block editor', () => {
+  const look: LogEntry = { type: 'look', at: '2026-12-13T00:00:00.000Z', runId: 'r', threadId: 't1' };
+  const pipelines = () => store.requests.filter((r) => r.type === 'applyPipeline').map((r) => r.payload.clean);
+
+  test('previews the draft in the block’s place before anything is applied or logged', async () => {
+    const user = userEvent.setup();
+    open([rename, filter], [thread('educ', 'lwage')], [look]);
+    render(<Clean dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: /^Filter/ }));
+    const value = await screen.findByRole('textbox', { name: 'Value' });
+    await user.clear(value);
+    await user.type(value, '15');
+    await waitFor(() => {
+      expect(pipelines()).toContainEqual([rename, { ...filter, params: { ...filter.params, value: 15 } }]);
+    });
+    expect(store.actions.changeClean).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  test('a new filter on the outcome shows the selection warning before it is added', async () => {
+    const user = userEvent.setup();
+    open([rename], [thread('wage', 'educ')]);
+    render(<Clean dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: 'Add a block' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^Filter/ }));
+    await user.click(await screen.findByRole('combobox', { name: 'Column' }));
+    await user.click(await screen.findByRole('option', { name: 'hourly_wage' }));
+    await user.type(screen.getByRole('textbox', { name: 'Value' }), '20');
+    expect(screen.getByText(/This filter is on an estimand’s outcome/)).toBeTruthy();
+  });
+
+  test('a filter value stays text on a column of text', async () => {
+    const user = userEvent.setup();
+    said.text = ['educ'];
+    open([]);
+    render(<Clean dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: 'Add a block' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^Filter/ }));
+    await user.click(await screen.findByRole('combobox', { name: 'Column' }));
+    await user.click(await screen.findByRole('option', { name: 'educ' }));
+    await user.type(screen.getByRole('textbox', { name: 'Value' }), '01');
+    await waitFor(() => {
+      expect(pipelines()).toContainEqual([{ id: expect.any(String) as unknown, enabled: true, kind: 'filter', params: { column: 'educ', op: '==', value: '01' } }]);
+    });
+  });
+});
+
+describe('a refused pipeline change', () => {
+  test('says why in the Pipeline card with no editor open, also after rule 3’s question, and the pipeline stays', async () => {
+    const user = userEvent.setup();
+    store.actions.changeClean.mockImplementation(() => Promise.reject(new Error('The data has no column called hourly_wage.')));
+    const look: LogEntry = { type: 'look', at: '2026-12-13T00:00:00.000Z', runId: 'r', threadId: 't1' };
+    open([rename, filter], [thread('educ', 'lwage')], [look]);
+    render(<Clean dataset={hash} />);
+    await user.click(await screen.findByRole('switch', { name: 'Rename on' }));
+    await user.click(screen.getByRole('button', { name: 'Apply change' }));
+    const pipeline = screen.getByText('Pipeline').closest('section') ?? document.body;
+    await waitFor(() => {
+      expect(pipeline.textContent).toContain('no column called hourly_wage');
+    });
+    expect(screen.getByRole('switch', { name: 'Rename on' }).getAttribute('aria-checked')).toBe('true');
+  });
+});
+
 describe('Summary', () => {
+  test.each([
+    [50, false],
+    [51, true],
+  ])('a column with %i categories asks first: %s', async (categories, asks) => {
+    said.categories = categories;
+    open([]);
+    render(<Summary dataset={hash} />);
+    await screen.findAllByText('c0').catch(() => null);
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: `Show all ${String(categories)}` }) !== null).toBe(asks);
+      expect(screen.queryAllByText('c49').length > 0).toBe(!asks);
+    });
+  });
+
   test('leads with the outcome against the variable of interest and their raw correlation, with no look', async () => {
     open([], [thread('lwage', 'educ')]);
     render(<Summary dataset={hash} />);

@@ -16,13 +16,16 @@ import { Icon } from '../../ui/icons';
 import { Menu, MenuItem } from '../../ui/menu';
 import { ConfirmDialog } from '../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../ui/place';
-import { KIND_NAMES, afterLook, blockParams, blockTitle, filtersOutcome, findings, move, parseCell, rowsKept, type BlockEffect, type Finding } from './logic';
+import { KIND_NAMES, afterLook, blockParams, filtersOutcome, isNumberKind, findings, move, parseCell, rowsKept, type BlockEffect, type Finding } from './logic';
 import { useAsLoaded, usePipeline, useRequest } from './requests';
 import { RowsGrid } from './RowsGrid';
 import { datasetLabel } from '../tree';
 import './datasets.css';
 
 const newId = () => crypto.randomUUID();
+
+/** A pipeline change: the block to open once it lands, or the block moved from the keyboard, to keep its focus. */
+type Pending = { clean: CleanBlock[]; select?: string; move?: string };
 const NO_TERMS: never[] = [];
 
 /** What the editor on the right holds: a block of the pipeline, or a new one not yet added. */
@@ -32,8 +35,10 @@ export function Clean({ dataset: hash }: { dataset: string }) {
   const session = useSession();
   const dataset = session?.project.datasets.find((d) => d.meta.hash === hash);
   const [editing, setEditing] = useDraft<Editing>(usePlaceKey(), 'editing', null);
-  const [pending, setPending] = useState<{ clean: CleanBlock[]; select?: string } | null>(null);
+  const [pending, setPending] = useState<Pending | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // A block moved from the keyboard, whose grip takes focus once the pipeline holds the move.
+  const [moved, setMoved] = useState<string | null>(null);
   const loaded = useAsLoaded(hash);
   const health = useRequest('healthCheck', loaded.data && { key: loaded.data.key });
   const current = usePipeline(hash, dataset?.clean ?? NO_TERMS, NO_TERMS);
@@ -41,19 +46,20 @@ export function Clean({ dataset: hash }: { dataset: string }) {
   const { clean } = dataset;
   const looked = afterLook(session.project, session.log, hash);
 
-  const commit = async (next: CleanBlock[], select?: string) => {
+  const commit = async ({ clean: next, select, move }: Pending) => {
     setError(null);
     try {
       await actions.changeClean(hash, next);
       if (select !== undefined) setEditing({ id: select });
+      if (move !== undefined) setMoved(move);
     } catch (failure) {
       setError(plainMessage(failure));
     }
   };
   /** Every change goes through here: after a look it asks first (rule 3). */
-  const change = (next: CleanBlock[], select?: string) => {
-    if (looked) setPending({ clean: next, ...(select !== undefined && { select }) });
-    else void commit(next, select);
+  const change = (next: Pending) => {
+    if (looked) setPending(next);
+    else void commit(next);
   };
 
   const selected = editing && 'id' in editing ? clean.findIndex((b) => b.id === editing.id) : -1;
@@ -66,7 +72,7 @@ export function Clean({ dataset: hash }: { dataset: string }) {
             The health check looks only at whether the data is valid, never at how a column relates to the outcome. Each block works on rows, in order from the
             top, and the original data is never changed: turn a block off to see the data without it.
           </Teach>
-          <Health dataset={dataset} findings={health.data && findings(health.data, clean, newId)} error={health.error ?? loaded.error} onAdd={(block) => { change([...clean, block], block.id); }} />
+          <Health dataset={dataset} findings={health.data && findings(health.data, clean, newId)} error={health.error ?? loaded.error} onAdd={(block) => { change({ clean: [...clean, block], select: block.id }); }} />
           <Card
             className="ds-card cl-pipeline"
             title={
@@ -79,10 +85,13 @@ export function Clean({ dataset: hash }: { dataset: string }) {
               dataset={dataset}
               effects={effects}
               selected={editing && 'id' in editing ? editing.id : null}
+              moved={moved}
               onSelect={(id) => { setEditing({ id }); }}
               onChange={change}
+              onFocused={() => { setMoved(null); }}
               onAdd={(kind) => { setEditing({ fresh: kind }); }}
             />
+            {error && <p className="pad small grid-error" role="alert">{error}</p>}
           </Card>
         </div>
         <Editor
@@ -91,10 +100,8 @@ export function Clean({ dataset: hash }: { dataset: string }) {
           index={selected >= 0 ? selected : editing && 'fresh' in editing ? clean.length : -1}
           editing={editing}
           effect={selected >= 0 ? (effects?.find((e) => e.block === clean[selected]?.id) ?? null) : null}
-          error={error}
           onSave={(block) => {
-            if (selected >= 0) change(clean.map((b) => (b.id === block.id ? block : b)), block.id);
-            else change([...clean, block], block.id);
+            change({ clean: selected >= 0 ? clean.map((b) => (b.id === block.id ? block : b)) : [...clean, block], select: block.id });
           }}
           onClose={() => { setEditing(null); }}
         />
@@ -115,7 +122,7 @@ export function Clean({ dataset: hash }: { dataset: string }) {
         }
         confirm="Apply change"
         onConfirm={() => {
-          if (pending) void commit(pending.clean, pending.select);
+          if (pending) void commit(pending);
         }}
       />
     </>
@@ -168,12 +175,12 @@ function Health({ dataset, findings: found, error, onAdd }: { dataset: Dataset; 
               <InfoLink entry="collinear" />
             ) : finding.handled ? (
               <span className="small muted cl-added">
-                <Icon name="check" small /> {finding.block && blockTitle(finding.block)} added
+                <Icon name="check" small /> {finding.block && KIND_NAMES[finding.block.kind]} added
               </span>
             ) : (
               finding.block && (
                 <Button icon="plus" className="cl-add" onClick={() => { if (finding.block) onAdd(finding.block); }}>
-                  {blockTitle(finding.block)}
+                  {KIND_NAMES[finding.block.kind]}
                 </Button>
               )
             )}
@@ -237,29 +244,31 @@ function Pipeline({
   dataset,
   effects,
   selected,
+  moved,
   onSelect,
   onChange,
+  onFocused,
   onAdd,
 }: {
   dataset: Dataset;
   effects: BlockEffect[] | null;
   selected: string | null;
+  moved: string | null;
   onSelect: (id: string) => void;
-  onChange: (clean: CleanBlock[]) => void;
+  onChange: (change: Pending) => void;
+  onFocused: () => void;
   onAdd: (kind: CleanBlock['kind']) => void;
 }) {
   const session = useSession();
   const [dragged, setDragged] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
-  const [moving, setMoving] = useState<string | null>(null);
   const list = useRef<HTMLOListElement>(null);
   const { clean, meta } = dataset;
-  // Focus follows a block moved from the keyboard to its new place once the pipeline has taken the move.
   useEffect(() => {
-    if (moving === null) return;
-    list.current?.querySelector<HTMLElement>(`[data-block="${moving}"] .cl-grip`)?.focus();
-    setMoving(null);
-  }, [clean]);
+    if (moved === null) return;
+    list.current?.querySelector<HTMLElement>(`[data-block="${moved}"] .cl-grip`)?.focus();
+    onFocused();
+  }, [moved]);
   const kept = effects && rowsKept(meta.rows, clean, effects);
   const used = kept ? (kept.findLast((k) => k !== null) ?? meta.rows) : null;
   const bar = (rows: number | null, off = false) => (
@@ -281,8 +290,8 @@ function Pipeline({
       </li>
       {clean.map((block, i) => {
         const effect = effects?.find((e) => e.block === block.id);
-        const name = blockTitle(block);
-        const outcome = session ? filtersOutcome(session.project, meta.hash, clean, i) : false;
+        const name = KIND_NAMES[block.kind];
+        const outcome = session ? filtersOutcome(session.project, meta.hash, block, i) : false;
         return (
           <li
             key={block.id}
@@ -300,7 +309,7 @@ function Pipeline({
             }}
             onDrop={(event) => {
               event.preventDefault();
-              if (dragged !== null && dragged !== i) onChange(move(clean, dragged, i));
+              if (dragged !== null && dragged !== i) onChange({ clean: move(clean, dragged, i) });
               setDragged(null);
               setOver(null);
             }}
@@ -318,8 +327,7 @@ function Pipeline({
                 const to = event.key === 'ArrowUp' ? i - 1 : event.key === 'ArrowDown' ? i + 1 : null;
                 if (to === null || to < 0 || to >= clean.length) return;
                 event.preventDefault();
-                setMoving(block.id);
-                onChange(move(clean, i, to));
+                onChange({ clean: move(clean, i, to), move: block.id });
               }}
             >
               <Icon name="grip" small />
@@ -330,7 +338,7 @@ function Pipeline({
               className="cl-switch"
               aria-checked={block.enabled}
               aria-label={`${name} on`}
-              onClick={() => { onChange(clean.map((b) => (b.id === block.id ? { ...b, enabled: !b.enabled } : b))); }}
+              onClick={() => { onChange({ clean: clean.map((b) => (b.id === block.id ? { ...b, enabled: !b.enabled } : b)) }); }}
             >
               <span />
             </button>
@@ -348,7 +356,7 @@ function Pipeline({
             {outcome && <InfoLink entry="sample" />}
             {bar(block.enabled ? (kept?.[i] ?? null) : null, !block.enabled)}
             <span className="cl-count tn">{block.enabled ? count(kept?.[i] ?? null) : ''}</span>
-            <IconButton icon="trash" size="sm" label={`Delete ${name}`} onClick={() => { onChange(clean.filter((b) => b.id !== block.id)); }} />
+            <IconButton icon="trash" size="sm" label={`Delete ${name}`} onClick={() => { onChange({ clean: clean.filter((b) => b.id !== block.id) }); }} />
           </li>
         );
       })}
@@ -406,14 +414,14 @@ function draftOf(block: CleanBlock): Draft {
   }
 }
 
-/** The block the draft makes, or null while a setting is missing. */
-function blockOf(draft: Draft): CleanBlock | null {
+/** The block the draft makes, or null while a setting is missing. numbers: whether a column holds numbers there. */
+function blockOf(draft: Draft, numbers: (column: string) => boolean): CleanBlock | null {
   const { id, enabled } = draft;
   switch (draft.kind) {
     case 'dropMissing':
       return draft.columns.length > 0 ? { id, enabled, kind: 'dropMissing', params: { columns: draft.columns } } : null;
     case 'filter':
-      return draft.column && draft.value.trim() ? { id, enabled, kind: 'filter', params: { column: draft.column, op: draft.op, value: parseCell(draft.value) } } : null;
+      return draft.column && draft.value.trim() ? { id, enabled, kind: 'filter', params: { column: draft.column, op: draft.op, value: parseCell(draft.value, numbers(draft.column)) } } : null;
     case 'markMissing':
       return draft.columns.length > 0 && draft.values.length > 0 ? { id, enabled, kind: 'markMissing', params: { columns: draft.columns, values: draft.values } } : null;
     case 'dropDuplicates':
@@ -438,7 +446,6 @@ function Editor({
   index,
   editing,
   effect,
-  error,
   onSave,
   onClose,
 }: {
@@ -446,7 +453,6 @@ function Editor({
   index: number;
   editing: Editing;
   effect: BlockEffect | null;
-  error: string | null;
   onSave: (block: CleanBlock) => void;
   onClose: () => void;
 }) {
@@ -454,10 +460,14 @@ function Editor({
   const { clean, meta } = dataset;
   const block = index >= 0 && index < clean.length ? clean[index] : undefined;
   const [draft, setDraft] = useState<Draft | null>(() => (block ? draftOf(block) : editing && 'fresh' in editing ? blank(editing.fresh) : null));
-  const upTo = draft ? clean.slice(0, block ? index + 1 : index) : clean;
-  const frame = usePipeline(meta.hash, upTo, NO_TERMS);
-  // A column's name where the block sits: after the Rename blocks above it.
-  const names = meta.columns.map((c) => columnName(c.name, clean.slice(0, index < 0 ? clean.length : index)));
+  const above = clean.slice(0, index < 0 ? clean.length : index);
+  // The columns as the blocks above leave them: their names after any Rename, and which hold numbers.
+  const before = usePipeline(meta.hash, above, NO_TERMS);
+  const numbers = new Set(before.data?.meta.columns.filter((c) => isNumberKind(c.kind)).map((c) => c.name));
+  const made = draft && blockOf(draft, (column) => numbers.has(column));
+  // The preview runs the draft in the block's place, so a change is seen before it is applied and logged.
+  const frame = usePipeline(meta.hash, !draft ? clean : made ? [...above, made] : block ? [...above, block] : above, NO_TERMS);
+  const names = meta.columns.map((c) => columnName(c.name, above));
   const options = names.map((name) => ({ value: name, label: name }));
 
   if (!draft) {
@@ -468,10 +478,9 @@ function Editor({
       </Card>
     );
   }
-  const made = blockOf(draft);
   const changed = made !== null && (block === undefined || JSON.stringify(made) !== JSON.stringify(block));
   const set = (change: Partial<Draft>) => { setDraft({ ...draft, ...change }); };
-  const placed = made && session ? filtersOutcome(session.project, meta.hash, [...clean.slice(0, index), made], index) : false;
+  const placed = made && session ? filtersOutcome(session.project, meta.hash, made, index) : false;
   return (
     <Card
       className="ds-card cl-editor"
@@ -489,7 +498,7 @@ function Editor({
         {(draft.kind === 'dropMissing' || draft.kind === 'markMissing') && (
           <Picks label="Columns" items={draft.columns} options={options.filter((o) => !draft.columns.includes(o.value))} onChange={(columns) => { set({ columns }); }} />
         )}
-        {draft.kind === 'markMissing' && <Codes values={draft.values} onChange={(values) => { set({ values }); }} />}
+        {draft.kind === 'markMissing' && <Codes values={draft.values} numbers={draft.columns.every((c) => numbers.has(c))} onChange={(values) => { set({ values }); }} />}
         {draft.kind === 'filter' && (
           <span className="cl-line">
             <span>Keep rows where</span>
@@ -513,7 +522,6 @@ function Editor({
             <Icon name="alert" small /> This filter is on an estimand’s outcome: cutting the sample on the outcome biases the estimate. <InfoLink entry="sample" />
           </p>
         )}
-        {error && <p className="small grid-error" role="alert">{error}</p>}
         {(block === undefined || changed) && (
           <span className="cl-save">
             <Button disabled={!made || !changed} onClick={() => { if (made) onSave(made); }}>
@@ -523,7 +531,7 @@ function Editor({
         )}
       </div>
       {frame.data ? (
-        <RowsGrid frame={frame.data.key} columns={frame.data.meta.columns.map((c) => c.name)} total={frame.data.meta.rows} label={block ? `Rows after ${KIND_NAMES[draft.kind]}` : 'Rows before the new block'} />
+        <RowsGrid frame={frame.data.key} columns={frame.data.meta.columns.map((c) => c.name)} total={frame.data.meta.rows} label={made ? (changed ? 'Rows after the change' : `Rows after ${KIND_NAMES[draft.kind]}`) : block ? `Rows after ${KIND_NAMES[draft.kind]}` : 'Rows before the new block'} />
       ) : (
         frame.error && <p className="pad grid-error">{frame.error}</p>
       )}
@@ -548,10 +556,10 @@ function Picks({ label, items, options, onChange }: { label: string; items: stri
 }
 
 /** The codes that stand for missing, as chips, and a field to type another (Enter adds it). */
-function Codes({ values, onChange }: { values: Cell[]; onChange: (values: Cell[]) => void }) {
+function Codes({ values, numbers, onChange }: { values: Cell[]; numbers: boolean; onChange: (values: Cell[]) => void }) {
   const [text, setText] = useState('');
   const add = () => {
-    const code = parseCell(text.trim());
+    const code = parseCell(text.trim(), numbers);
     if (text.trim() && !values.includes(code)) onChange([...values, code]);
     setText('');
   };
