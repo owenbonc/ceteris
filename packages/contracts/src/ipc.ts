@@ -37,12 +37,14 @@ export const recentProject = z.strictObject({ id, path: id.nullable(), name: id,
 export type RecentProject = z.infer<typeof recentProject>;
 
 /**
- * The sidebar's own choices, kept beside the recent list (§7): which section comes first and the order inside each
- * group and in Projects (4.1). Recent, the default, puts the most recently opened first.
+ * The sidebar's own choices, kept beside the recent list (§7): which section comes first, the order inside each group
+ * and in Projects, and which sections are folded to what the user is working in (4.1). Recent, the default, puts the
+ * most recently opened first.
  */
 export const sidebarLayout = z.strictObject({
   first: z.enum(['groups', 'projects']),
   sort: z.enum(['recent', 'name', 'created']),
+  folded: z.strictObject({ groups: z.boolean(), projects: z.boolean() }).default({ groups: false, projects: false }),
 });
 export type SidebarLayout = z.infer<typeof sidebarLayout>;
 export type SidebarSort = SidebarLayout['sort'];

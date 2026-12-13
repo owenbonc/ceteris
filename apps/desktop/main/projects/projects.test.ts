@@ -638,7 +638,7 @@ describe('the recent list', () => {
     return file;
   }
 
-  it('loads whole a list written before projects could have no file: entries with files, groups, archived marks, places', async () => {
+  it('loads whole a list written before projects could have no file or folds: entries with files, groups, archived marks, places, both sections unfolded', async () => {
     const entry = (id: string, name: string) => ({
       id,
       path: path.join(dir, `${name}.ctrs`),
@@ -661,9 +661,10 @@ describe('the recent list', () => {
     expect(await invoke('project:recent')).toEqual(before.recent);
     expect(await invoke('project:archived')).toEqual(['p2']);
     expect(await invoke('groups:list')).toEqual(before.groups);
-    expect(await invoke('sidebar:get')).toEqual(before.sidebar);
+    const unfolded = { ...before.sidebar, folded: { groups: false, projects: false } };
+    expect(await invoke('sidebar:get')).toEqual(unfolded);
     await invoke('project:archive', { projectId: 'p2', archived: false });
-    expect(JSON.parse(await readFile(settings, 'utf8'))).toEqual({ ...before, archived: [] });
+    expect(JSON.parse(await readFile(settings, 'utf8'))).toEqual({ ...before, archived: [], sidebar: unfolded });
     expect(await readdir(userData)).toEqual(['projects.json']);
   });
 
@@ -950,22 +951,22 @@ describe('archiving and the sidebar’s layout', () => {
     expect(await invoke('project:archived')).toEqual([]);
   });
 
-  it('keeps the section order and sort across a restart, and accepts only the choices the sidebar offers', async () => {
-    expect(await invoke('sidebar:get')).toEqual({ first: 'groups', sort: 'recent' });
-    await invoke('sidebar:set', { first: 'projects', sort: 'name' });
+  it('keeps the section order, sort and folds across a restart, and accepts only the choices the sidebar offers', async () => {
+    expect(await invoke('sidebar:get')).toEqual({ first: 'groups', sort: 'recent', folded: { groups: false, projects: false } });
+    await invoke('sidebar:set', { first: 'projects', sort: 'name', folded: { groups: true, projects: false } });
     main = handlers();
-    expect(await invoke('sidebar:get')).toEqual({ first: 'projects', sort: 'name' });
+    expect(await invoke('sidebar:get')).toEqual({ first: 'projects', sort: 'name', folded: { groups: true, projects: false } });
     await expect(invoke('sidebar:set', { first: 'projects', sort: 'size' } as never)).rejects.toThrow();
     await expect(invoke('sidebar:set', { first: 'middle', sort: 'name' } as never)).rejects.toThrow();
-    expect(await invoke('sidebar:get')).toEqual({ first: 'projects', sort: 'name' });
+    expect(await invoke('sidebar:get')).toEqual({ first: 'projects', sort: 'name', folded: { groups: true, projects: false } });
   });
 
   it('sets aside a list with a sort it doesn’t know, or without the archived marks and layout, as unreadable', async () => {
     const settings = path.join(userData, 'projects.json');
     const aside = async () => (await readdir(userData)).filter((name) => /^projects\.unreadable-.+\.json$/.test(name));
-    const unknownSort = JSON.stringify({ recent: [], archived: [], groups: [], places: {}, sidebar: { first: 'groups', sort: 'size' } });
+    const unknownSort = JSON.stringify({ recent: [], archived: [], groups: [], places: {}, sidebar: { first: 'groups', sort: 'size', folded: { groups: false, projects: false } } });
     await writeFile(settings, unknownSort);
-    expect(await invoke('sidebar:get')).toEqual({ first: 'groups', sort: 'recent' });
+    expect(await invoke('sidebar:get')).toEqual({ first: 'groups', sort: 'recent', folded: { groups: false, projects: false } });
     expect(await aside()).toHaveLength(1);
     await rm(path.join(userData, (await aside())[0] ?? ''));
     const older = JSON.stringify({ recent: [], groups: [{ id: 'g', name: 'Thesis', projects: [] }], places: {} });

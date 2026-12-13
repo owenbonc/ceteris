@@ -1,0 +1,202 @@
+// @vitest-environment jsdom
+// The sidebar's two sections fold alike, and a folded one shows only what the user is working in (4.1).
+import type { ProjectGroup, RecentProject } from '@ceteris/contracts';
+import { createProject } from '@ceteris/project';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { Session } from '../state';
+
+const open = vi.hoisted(() => ({ session: null as Session | null }));
+vi.mock('../state', async (original) => ({ ...(await original<typeof import('../state')>()), useSession: () => open.session }));
+
+const { actions } = await import('../state');
+const { TipProvider } = await import('../ui/buttons');
+const { Sidebar } = await import('./Sidebar');
+
+const project = (id: string, name: string, daysAgo: number): RecentProject => ({
+  id,
+  path: `/p/${id}.ctrs`,
+  name,
+  openedAt: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
+  createdAt: '2026-12-01T09:00:00.000Z',
+  stage: 'datasets',
+  datasets: [],
+  estimands: [],
+});
+const wages = project('w', 'Returns to education', 0);
+const crime = project('c', 'Crime and police', 1);
+const houses = project('h', 'House prices', 2);
+const rents = project('r', 'Rents', 3);
+const groups: ProjectGroup[] = [
+  { id: 'g', name: 'Dissertation', projects: ['h', 'r'] },
+  { id: 'k', name: 'Coursework', projects: [] },
+];
+const unfolded = { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } } as const;
+
+const invoke = vi.fn((channel: string, _input?: unknown) => Promise.resolve(answers[channel]));
+const answers: Record<string, unknown> = {
+  'settings:get': { explanations: 'concise', tipsDone: [] },
+  'sidebar:get': unfolded,
+  'project:recent': [wages, crime, houses, rents],
+  'project:archived': [],
+  'groups:list': groups,
+  'project:recoverable': [],
+};
+const menuListeners: ((command: unknown) => void)[] = [];
+
+const show = () =>
+  render(
+    <TipProvider>
+      <Sidebar />
+    </TipProvider>,
+  );
+/** Opens the project with this id, as the store would hold it. */
+const working = (recent: RecentProject | null) => {
+  open.session = recent && { project: createProject({ id: recent.id, name: recent.name, track: 'data-first', now: recent.createdAt }), path: recent.path, log: [], warnings: [] };
+};
+
+beforeEach(async () => {
+  Element.prototype.scrollIntoView = () => undefined;
+  vi.stubGlobal('ceteris', {
+    invoke,
+    on: (event: string, listener: (command: unknown) => void) => {
+      if (event !== 'app:menu') return () => undefined;
+      menuListeners.push(listener);
+      return () => menuListeners.splice(menuListeners.indexOf(listener), 1);
+    },
+  });
+  working(null);
+  show();
+  await act(() => Promise.resolve());
+});
+
+afterEach(async () => {
+  cleanup();
+  await act(() => actions.setSidebarLayout(unfolded));
+  invoke.mockClear();
+});
+
+const heading = (name: 'Groups' | 'Projects') => screen.getByRole('button', { name });
+const expanded = (name: 'Groups' | 'Projects') => heading(name).getAttribute('aria-expanded');
+/** The project and group rows under a section's heading, top to bottom. */
+const under = (section: 'groups' | 'projects') => [...document.querySelectorAll(`[data-section="${section}"] :is(.sess, .gh) .nm`)].map((row) => row.textContent);
+const saved = () => invoke.mock.calls.filter(([channel]) => channel === 'sidebar:set').at(-1)?.[1];
+
+test('the Projects heading folds and unfolds as the Groups heading does, by click and from the keyboard', async () => {
+  const user = userEvent.setup();
+  expect([expanded('Groups'), expanded('Projects')]).toEqual(['true', 'true']);
+  expect(heading('Projects').querySelector('.tw')).not.toBeNull();
+  expect(heading('Projects').innerHTML.replace('Projects', 'Groups')).toBe(heading('Groups').innerHTML);
+
+  await user.click(heading('Projects'));
+  expect(expanded('Projects')).toBe('false');
+  expect(under('projects')).toEqual([]);
+  expect(expanded('Groups')).toBe('true');
+
+  heading('Projects').focus();
+  await user.keyboard('{Enter}');
+  expect(expanded('Projects')).toBe('true');
+  expect(under('projects')).toEqual(['Returns to education', 'Crime and police']);
+  await user.keyboard(' ');
+  expect(expanded('Projects')).toBe('false');
+
+  heading('Groups').focus();
+  await user.keyboard('{Enter}');
+  expect(expanded('Groups')).toBe('false');
+  expect(under('groups')).toEqual([]);
+});
+
+test('each fold is saved with the layout and is still there when the sidebar mounts again', async () => {
+  const user = userEvent.setup();
+  await user.click(heading('Projects'));
+  await waitFor(() => { expect(saved()).toEqual({ ...unfolded, folded: { groups: false, projects: true } }); });
+  await user.click(heading('Groups'));
+  await waitFor(() => { expect(saved()).toEqual({ ...unfolded, folded: { groups: true, projects: true } }); });
+
+  cleanup();
+  show();
+  expect([expanded('Groups'), expanded('Projects')]).toEqual(['false', 'false']);
+});
+
+test('folded, Projects shows only the open project when it is in no group, with its own rows, and Groups shows nothing', async () => {
+  const user = userEvent.setup();
+  await user.click(heading('Projects'));
+  await user.click(heading('Groups'));
+  cleanup();
+  working(wages);
+  show();
+  expect(under('projects')).toEqual(['Returns to education']);
+  expect(under('groups')).toEqual([]);
+  expect(within(document.querySelector('[data-section="projects"]') ?? document.body).getByRole('button', { name: 'Datasets' })).toBeTruthy();
+});
+
+test('folded, Groups shows the open project’s group with that project alone, and opening another swaps the one shown', async () => {
+  const user = userEvent.setup();
+  await user.click(heading('Projects'));
+  await user.click(heading('Groups'));
+  cleanup();
+  working(rents);
+  const view = show();
+  expect(under('groups')).toEqual(['Dissertation', 'Rents']);
+  expect(under('projects')).toEqual([]);
+
+  working(crime);
+  view.rerender(
+    <TipProvider>
+      <Sidebar />
+    </TipProvider>,
+  );
+  expect(under('groups')).toEqual([]);
+  expect(under('projects')).toEqual(['Crime and police']);
+  expect([expanded('Groups'), expanded('Projects')]).toEqual(['false', 'false']);
+});
+
+test('a folded section’s plus and menus still work: the plus unfolds Groups to name a group, and a row keeps its menu', async () => {
+  const user = userEvent.setup();
+  await user.click(heading('Projects'));
+  await user.click(heading('Groups'));
+  cleanup();
+  working(rents);
+  show();
+
+  await user.click(screen.getByRole('button', { name: 'Rents: project menu' }));
+  expect(await screen.findByRole('menuitem', { name: 'Rename' })).toBeTruthy();
+  await user.keyboard('{Escape}');
+  await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
+
+  fireEvent.contextMenu(heading('Projects'));
+  expect(await screen.findByRole('menu', { name: 'Sidebar menu' })).toBeTruthy();
+  await user.keyboard('{Escape}');
+  await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
+
+  await user.click(screen.getByRole('button', { name: 'New group' }));
+  await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Name the new group' })); });
+  expect([expanded('Groups'), expanded('Projects')]).toEqual(['true', 'false']);
+  expect(under('groups')).toEqual(['Dissertation', 'Rents', 'House prices', 'Coursework']);
+});
+
+test('Collapse all and Expand all act on the groups and leave each section’s fold as it is', async () => {
+  const user = userEvent.setup();
+  const fromMenu = (command: string) => { act(() => { for (const listener of menuListeners) listener({ command }); }); };
+  await user.click(heading('Groups'));
+  fromMenu('expandAll');
+  expect([expanded('Groups'), expanded('Projects')]).toEqual(['false', 'true']);
+  fromMenu('collapseAll');
+  expect([expanded('Groups'), expanded('Projects')]).toEqual(['false', 'true']);
+
+  await user.click(heading('Groups'));
+  await user.click(heading('Projects'));
+  fromMenu('expandAll');
+  expect([expanded('Groups'), expanded('Projects')]).toEqual(['true', 'false']);
+  expect(under('groups')).toEqual(['Dissertation', 'House prices', 'Rents', 'Coursework']);
+});
+
+test('a folded heading still moves its section with Alt and an arrow', async () => {
+  const user = userEvent.setup();
+  await user.click(heading('Projects'));
+  heading('Projects').focus();
+  await user.keyboard('{Alt>}{ArrowUp}{/Alt}');
+  await waitFor(() => { expect(saved()).toEqual({ first: 'projects', sort: 'recent', folded: { groups: false, projects: true } }); });
+  expect(expanded('Projects')).toBe('false');
+});

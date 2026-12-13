@@ -95,7 +95,7 @@ let state: State = {
   recent: null,
   archived: [],
   groups: [],
-  sidebar: { first: 'groups', sort: 'recent' },
+  sidebar: { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } },
   recoverable: [],
   settings: null,
   engine: { state: 'starting' },

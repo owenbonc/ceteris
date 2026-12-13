@@ -170,7 +170,7 @@ function fakeMain() {
       case 'settings:get':
         return { explanations, tipsDone: [] };
       case 'sidebar:get':
-        return { first: 'groups', sort: 'recent' };
+        return { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } };
       case 'project:recent':
       case 'project:archived':
       case 'groups:list':

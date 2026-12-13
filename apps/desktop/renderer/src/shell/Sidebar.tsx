@@ -24,7 +24,7 @@ import appIcon from '../../../../../docs/design/app-icon.svg';
 import { attempt } from '../ui/failure';
 import { ExportMenu } from './report/exports';
 import { SEARCH_KEY, SearchPalette, isSearchKey, mac } from './SidebarSearch';
-import { STAGES, STEP_NAMES, datasetChip, library, projectTree, type EstimandEntry, type ProjectRow } from './tree';
+import { STAGES, STEP_NAMES, datasetChip, foldedTo, library, projectTree, type EstimandEntry, type ProjectRow } from './tree';
 
 /** Import project's words (4.1): it opens a saved file where it is, so it never says Open project or Open file. */
 export const IMPORT_TIP = 'Open a saved Ceteris file (.ctrs)';
@@ -420,7 +420,6 @@ function Expanded({
   const [active, setActive] = useState<{ kind: 'project'; id: string; name: string; groupId: string | null } | { kind: 'section'; section: Section } | null>(null);
   const [naming, setNaming] = useState<Naming | null>(null);
   const [deleting, setDeleting] = useState<ProjectGroup | null>(null);
-  const [groupsOpen, setGroupsOpen] = useState(true);
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
   const [folded, setFolded] = useState(false);
   const [groupMenu, setGroupMenu] = useState<string | null>(null);
@@ -428,6 +427,10 @@ function Expanded({
   const keysId = useId();
   const open = session && { id: session.project.id, name: session.project.name, path: session.path, createdAt: session.project.createdAt, ...projectSummary(session.project) };
   const list = library(recent ?? [], groups, open, { sort: layout.sort, archived, moved });
+  const shown = foldedTo(list, layout.folded);
+  const fold = (section: Section, folded: boolean) => {
+    if (layout.folded[section] !== folded) attempt(actions.setSidebarLayout({ folded: { ...layout.folded, [section]: folded } }));
+  };
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
   const [focusing, focusRow] = useState<string | null>(null);
   useEffect(() => {
@@ -445,7 +448,7 @@ function Expanded({
 
   useEffect(() => {
     if (!reveal) return;
-    setGroupsOpen(true);
+    fold('groups', false);
     setOpenGroups((ids) => new Set(ids).add(reveal.groupId));
     focusRow(reveal.groupId);
   }, [reveal]);
@@ -520,7 +523,7 @@ function Expanded({
   };
   /** moveProject: the project to file in the new group, from its menu's Move to group. */
   const newGroup = (moveProject?: string) => {
-    setGroupsOpen(true);
+    fold('groups', false);
     setNaming(moveProject === undefined ? { kind: 'group' } : { kind: 'group', moveProject });
   };
   const newProject = () => { actions.navigate({ screen: 'start', groupId: null }); };
@@ -532,7 +535,6 @@ function Expanded({
     setFolded(true);
   };
   const expandAll = () => {
-    setGroupsOpen(true);
     setOpenGroups(new Set(groups.map((g) => g.id)));
     setFolded(false);
   };
@@ -566,25 +568,28 @@ function Expanded({
     />
   );
   const dragged = active?.kind === 'section' ? active.section : null;
+  const heading = (section: Section) => (
+    <h2 className="hf">
+      <SectionHandle section={section} keysId={keysId} onMove={moveSection}>
+        <button type="button" className="sech" aria-expanded={!layout.folded[section]} onClick={() => { fold(section, !layout.folded[section]); }}>
+          {SECTION_NAMES[section]}
+          <Icon name="chev" small className="tw" />
+        </button>
+      </SectionHandle>
+    </h2>
+  );
 
   const sections: Record<Section, ReactNode> = {
     groups: (
       <SectionZone key="groups" section="groups" dragged={dragged}>
         <div className="sechrow hover-row">
-          <h2 className="hf">
-            <SectionHandle section="groups" keysId={keysId} onMove={moveSection}>
-              <button type="button" className="sech" aria-expanded={groupsOpen} onClick={() => { setGroupsOpen(!groupsOpen); }}>
-                Groups
-                <Icon name="chev" small className="tw" />
-              </button>
-            </SectionHandle>
-          </h2>
+          {heading('groups')}
           <IconButton icon="plus" size="sm" label="New group" className="gplus" onClick={() => { newGroup(); }} />
         </div>
-        {groupsOpen && (
+        {(naming?.kind === 'group' || shown.groups.length > 0) && (
           <div className="psec">
             {naming?.kind === 'group' && <NameField icon="folder" value="New group" label="Name the new group" hint="Enter creates it, Escape cancels" onDone={finishGroup} />}
-            {list.groups.map(({ group, projects }) => {
+            {shown.groups.map(({ group, projects, count }) => {
               const isOpen = openGroups.has(group.id);
               return (
                 <GroupBlock key={group.id} id={`group:${group.id}`} label={group.name} valid={active?.kind === 'project' && active.groupId !== group.id}>
@@ -608,7 +613,7 @@ function Expanded({
                         <Icon name="chev" small className="tw" />
                         {/* Holds the room the dots and plus show over, so a long name ends before them. */}
                         <span className="end cnt tn" aria-hidden="true">
-                          {!isOpen && projects.length}
+                          {!isOpen && count}
                         </span>
                       </button>
                       <Menu
@@ -645,16 +650,8 @@ function Expanded({
     projects: (
       <SectionZone key="projects" section="projects" dragged={dragged}>
         <GroupBlock id="projects" label="Projects" valid={active?.kind === 'project' && active.groupId !== null}>
-          <div className="sechrow">
-            <h2 className="hf">
-              <SectionHandle section="projects" keysId={keysId} onMove={moveSection}>
-                <button type="button" className="sech">
-                  Projects
-                </button>
-              </SectionHandle>
-            </h2>
-          </div>
-          {list.loose.map((p) => row(p, null))}
+          <div className="sechrow hover-row">{heading('projects')}</div>
+          {shown.loose.map((p) => row(p, null))}
         </GroupBlock>
       </SectionZone>
     ),
