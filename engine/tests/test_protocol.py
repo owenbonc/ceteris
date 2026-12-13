@@ -190,3 +190,18 @@ def test_an_unexpected_failure_keeps_the_id_and_explains_itself(data_modules, mo
             "message": "The engine hit an unexpected error (ZeroDivisionError: division by zero).",
         },
     }
+
+
+def test_check_follows_the_small_sample_flag_and_an_interaction_may_leave_its_values_out(data_modules, wage1):
+    frame = wage1[["lwage", "educ", "female"]].assign(femeduc=wage1.female * wage1.educ)
+    data = memoryview(frame.to_csv(index=False).encode())
+    dataset = ask("loadDataset", {"name": "wage1.csv", "format": "csv"}, data=data)["result"]["hash"]
+    held = pipeline(dataset)
+    key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
+    asked = {"key": key, "spec": {"outcome": "lwage", "regressors": ["educ", "female", "femeduc"], "se": "HC1"}}
+    for small in (False, True):
+        reset = ask("runTest", asked | {"smallSample": small, "test": {"kind": "reset"}})["result"]
+        assert ("hc3" in reset) is small
+    interaction = {"kind": "interaction", "term": "educ", "by": "female", "interaction": "femeduc"}
+    response = ask("helper", asked | {"smallSample": False, "helper": interaction})
+    assert [effect["at"] for effect in response["result"]["effects"]] == [pytest.approx(wage1.female.mean())]

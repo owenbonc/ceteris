@@ -151,7 +151,7 @@ export const testResult = z.strictObject({
   // The nested run it compares with.
   against: name.optional(),
   classical: statP.optional(),
-  hc3: statP.optional(),
+  hc3: statP.extend({ oneSidedP: z.number().optional() }).optional(),
 });
 export type TestResult = z.infer<typeof testResult>;
 

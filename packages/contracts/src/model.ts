@@ -138,8 +138,8 @@ export const helperRequest = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('logs'), term: name }),
   // at: the value of x for the marginal effect; the sample mean when absent.
   z.strictObject({ kind: z.literal('quadratic'), term: name, square: name, at: z.number().optional() }),
-  // The effect of term at chosen values of by.
-  z.strictObject({ kind: z.literal('interaction'), term: name, by: name, interaction: name, at: z.array(z.number()).min(1) }),
+  // The effect of term at chosen values of by; at by's sample mean when absent.
+  z.strictObject({ kind: z.literal('interaction'), term: name, by: name, interaction: name, at: z.array(z.number()).min(1).optional() }),
 ]);
 export type HelperRequest = z.infer<typeof helperRequest>;
 
