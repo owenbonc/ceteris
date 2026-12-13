@@ -354,6 +354,13 @@ def test_two_columns_each_built_from_the_other_leave_the_recipe_with_the_later_o
     }
 
 
+def test_a_file_with_no_number_columns_but_dummies_still_loads(wage1):
+    frame = pd.DataFrame(
+        {"female": wage1.female, "male": 1 - wage1.female, "town": np.where(wage1.smsa, "city", "rural")}
+    )
+    assert recipes(frame) == {"male": ("dummies", ["female"], {"values": [0]})}
+
+
 @pytest.mark.parametrize("name", protocol.SAMPLES)
 def test_each_sample_is_the_wooldridge_dataset_as_bundled_bytes(name):
     data, table = io.read_sample(name)

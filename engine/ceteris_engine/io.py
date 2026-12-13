@@ -224,7 +224,7 @@ def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> d
     rows = _screen(len(values))
     screen, places = values[rows], _decimal_places(values[rows])
     quick = screen[:: -(-len(rows) // _QUICK_ROWS)]
-    columns = np.array([inputs.index(name) for name in targets])
+    columns = np.array([inputs.index(name) for name in targets], dtype=int)
     width = min(len(inputs), _PRODUCT_INPUTS)
     forms = [(power - 2, (j,), f"power{power}") for j in range(len(inputs)) for power in (2, 3)]
     forms += [(2, (j,), "rescale") for j in range(len(inputs))]
