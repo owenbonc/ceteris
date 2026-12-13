@@ -6,7 +6,7 @@ Guidance for every agent (and human) working in this repo.
 
 `SPEC.md` defines what the project does. Read the sections your task touches before writing code. If the spec is wrong or silent on something that matters, raise it. Don't improvise behaviour the spec doesn't describe. The non-negotiable rules in `SPEC.md` §3 override everything else, including convenience in tests.
 
-The approved wireframes are `docs/design/wireframes.html` (open it in a browser; the index at the top reaches every state), with Owen's visual reference in `docs/design/aurora-blend.jpg`.
+The approved wireframes are `docs/design/wireframes.html` (open it in a browser; the index at the top reaches every state), with Owen's visual reference in `docs/design/aurora-blend.jpg`. The app icon's master is `docs/design/app-icon.svg`, exported to `app-icon.png`.
 
 ## Conventions
 
@@ -31,7 +31,7 @@ The approved wireframes are `docs/design/wireframes.html` (open it in a browser;
 | pstack (`poteto-mode` and principles) | Engineering principles: model the domain, boundary discipline, type-system discipline, idempotent operations, test behaviour, prove it works. |
 | `impeccable` | All UI process: `PRODUCT.md`, `DESIGN.md`, craft floor before edits, `audit` and `critique` after. |
 | Emil Kowalski's skills | All UI craft: `emil-design-eng`, `pick-ui-library`, `review-animations`, `animate`, `break-ui`. |
-| `claude-api` | All Anthropic API code (Phase 2 on): never guess SDK shapes or model ids. |
+| `claude-api` | All Anthropic API code (Phase 3 on): never guess SDK shapes or model ids. |
 | `thermo-nuclear-code-quality-review` | The review gate for every phase, with a spec-conformance pass against the acceptance criteria. |
 
 Install (Claude Code): the plugins come from the marketplaces `DietrichGebert/ponytail`, `cursor/plugins` (pstack), `pbakaus/impeccable` and `mattpocock/skills`. For Emil's skills, run `npx skills@latest add emilkowalski/skills`. The thermo-nuclear review is the `cursor-team-kit/skills/thermo-nuclear-code-quality-review` folder of `cursor/plugins`, copied to `~/.claude/skills/`.
@@ -41,9 +41,9 @@ Install (Claude Code): the plugins come from the marketplaces `DietrichGebert/po
 ```text
 apps/desktop/             Electron: main process (files, keychain, network, updates), preload, packaging
 apps/desktop/renderer/    React + TypeScript + Vite UI (thin adapter over the engine)
-packages/contracts/       zod schemas and types: engine messages and the Session model (SPEC §8, §9)
+packages/contracts/       zod schemas and types: engine messages and the Project model (SPEC §8, §9)
 packages/engine-bridge/   Web Worker, bundled Pyodide boot, typed request/response client
-engine/                   Python package ceteris_engine (io, clean, describe, terms, estimate, diagnose, refine, export)
+engine/                   Python package ceteris_engine (io, clean, summary, terms, estimate, diagnose, refine, export)
 engine/tests/             pytest, against published values and native statsmodels
 scripts/verify.sh         the definition of done
 ```
