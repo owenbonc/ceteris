@@ -41,6 +41,7 @@ def test_reset_matches_native_statsmodels_under_the_models_se_type_with_the_clas
     close(result["classical"]["statistic"], float(np.squeeze(plain.fvalue)))
     close(result["classical"]["p"], float(plain.pvalue))
     assert "hc3" not in result
+    assert result["conclusion"] == {"significant": bool(model.pvalue < 0.05), "borderline": False}
 
 
 def test_a_small_sample_reset_carries_hc3_and_its_reading_follows_it(wooldridge_data):
@@ -56,6 +57,7 @@ def test_a_small_sample_reset_carries_hc3_and_its_reading_follows_it(wooldridge_
     close(result["hc3"]["statistic"], float(np.squeeze(hc3.fvalue)))
     close(result["hc3"]["p"], float(hc3.pvalue))
     assert result["p"] < 0.05 <= result["hc3"]["p"]
+    assert result["conclusion"] == {"significant": False, "borderline": True}
     assert result["reading"].startswith("RESET doesn't reject at the 5 percent level")
     assert "Borderline: HC1 and HC3 disagree at the 5 percent level" in result["reading"]
 
@@ -133,6 +135,7 @@ def test_breusch_pagan_matches_native_statsmodels_and_wooldridge_example_84(wool
     close(result["statistic"], lm)
     close(result["p"], p)
     assert result["df"] == [3]
+    assert result["conclusion"] == {"significant": True, "borderline": False}
     printed(result["statistic"], "14.09")
     printed(result["p"], ".0028")
 
@@ -147,6 +150,7 @@ def test_whites_special_form_matches_its_auxiliary_regression_and_wooldridge_exa
     close(result["statistic"], lm)
     close(result["p"], stats.chi2.sf(lm, 2))
     assert result["df"] == [2]
+    assert result["conclusion"] == {"significant": False, "borderline": False}
     printed(result["statistic"], "3.45")
     printed(result["p"], ".178")
 
@@ -157,6 +161,7 @@ def test_jarque_bera_matches_native_statsmodels(wage):
     close(result["statistic"], statistic)
     close(result["p"], p)
     assert result["df"] == [2]
+    assert result["conclusion"] == {"significant": bool(p < 0.05), "borderline": False}
 
 
 @pytest.mark.parametrize("kind", ["breuschPagan", "white"])

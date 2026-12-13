@@ -154,6 +154,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         reading: 'The data reject educ = 0.1 at the 5 percent level.',
         terms: ['educ'],
         classical: { statistic: 3.5, p: 0.0005 },
+        conclusion: { significant: true, borderline: false },
       };
     }
     case 'helper':

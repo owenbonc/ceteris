@@ -196,6 +196,7 @@ describe('TestList', () => {
     df: [2, 520],
     p: 0.015,
     reading: `${test} reading.`,
+    conclusion: { significant: true, borderline: false },
     ...extra,
   });
   const nestedRequest: TestRequest = {

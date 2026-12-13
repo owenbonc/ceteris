@@ -16,7 +16,8 @@ function* allVerdicts(): Generator<Verdicts> {
         for (const jarqueBera of options) yield Object.fromEntries(Object.entries({ reset, breuschPagan, white, jarqueBera }).filter(([, v]) => v !== undefined));
 }
 
-const shown = (p: number, hc3?: number): TestView => ({ state: 'shown', test: 'reset', statistic: 1, p, reading: '', ...(hc3 !== undefined && { hc3: { statistic: 1, p: hc3 } }) });
+// p values that disagree with the conclusion: the verdict is the engine's, never worked out here from p.
+const shown = (significant: boolean, borderline = false): TestView => ({ state: 'shown', test: 'reset', statistic: 1, p: significant ? 0.9 : 0.001, reading: '', conclusion: { significant, borderline } });
 
 describe('criterion 12: an untestable card never shows looks fine', () => {
   test('whatever is stored for it, its reasoning cards or the tests', () => {
@@ -47,11 +48,11 @@ describe('criterion 12: an untestable card never shows looks fine', () => {
 });
 
 describe("criterion 10: a testable card's status follows its tests at 5 percent", () => {
-  test('a test rejects below 5 percent, following HC3 when the run carries it, and a withheld test gives no verdict', () => {
-    expect(rejects(shown(0.049))).toBe(true);
-    expect(rejects(shown(0.05))).toBe(false);
-    expect(rejects(shown(0.01, 0.2))).toBe(false);
-    expect(rejects(shown(0.2, 0.01))).toBe(true);
+  test("a test's verdict is the engine's conclusion, borderline or not, and a withheld test gives none", () => {
+    expect(rejects(shown(true))).toBe(true);
+    expect(rejects(shown(false))).toBe(false);
+    expect(rejects(shown(true, true))).toBe(true);
+    expect(rejects(shown(false, true))).toBe(false);
     expect(rejects({ state: 'withheld', test: 'joint', terms: ['educ'] })).toBeNull();
   });
 

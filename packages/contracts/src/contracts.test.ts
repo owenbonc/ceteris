@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { estimateResult, requests, responseEnvelope } from './engine';
+import { estimateResult, requests, responseEnvelope, testResult } from './engine';
 import { columnMeta, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
 
 const hash = (c: string) => c.repeat(64);
@@ -228,6 +228,12 @@ describe('engine messages', () => {
 
   it('rejects a coefficient without the conclusion the engine decides (rule 10)', () => {
     expect(estimateResult.safeParse({ ...result, coefs: [{ ...educ, conclusion: undefined }] }).success).toBe(false);
+  });
+
+  it('rejects a test without the conclusion the engine decides (rule 10)', () => {
+    const reset = { test: 'reset', statistic: 1.56, df: [2, 515], p: 0.21, reading: 'RESET doesn’t reject.', conclusion: { significant: false, borderline: false } };
+    expect(testResult.parse(reset)).toEqual(reset);
+    expect(testResult.safeParse({ ...reset, conclusion: undefined }).success).toBe(false);
   });
 
   it('carries a typed error with a plain-English message', () => {

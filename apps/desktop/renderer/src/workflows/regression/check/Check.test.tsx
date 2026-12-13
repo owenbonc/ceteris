@@ -23,8 +23,8 @@ const columns = [
 const SECRET = { educ: 0.4321, educT: 43.21, educP: 0.03217, ci: [0.3123, 0.5123], r2: 0.6543, adjR2: 0.6432, f: 65.43 };
 const secrets = ['0.4321', '43.21', '0.03217', '0.3123', '0.5123', '0.6543', '0.6432', '65.43'];
 
-/** Each diagnostic's p value; the HC3 column's when an estimand is small. */
-let p: Record<string, number> = {};
+/** Each diagnostic's p value and the engine's verdict on it; a test left out passes with p 0.5. */
+let p: Record<string, { p: number; rejects: boolean }> = {};
 let n = 526;
 let written: Project | undefined;
 // Diagnostics held until the test lets them answer, to lock before they do.
@@ -69,7 +69,8 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
     case 'runTest': {
       const test = payload.test as TestRequest;
       if (checking) await checking;
-      return { test: test.kind, statistic: 1.56, df: [2, 515], p: p[test.kind] ?? 0.5, reading: READINGS[test.kind] ?? `${test.kind} reading` };
+      const { p: value, rejects } = p[test.kind] ?? { p: 0.5, rejects: false };
+      return { test: test.kind, statistic: 1.56, df: [2, 515], p: value, reading: READINGS[test.kind] ?? `${test.kind} reading`, conclusion: { significant: rejects, borderline: false } };
     }
     case 'diagnose':
       return {
@@ -295,7 +296,7 @@ describe('Check', () => {
   });
 
   test("criterion 10: each testable card's status follows its test at 5 percent on the current run, and changes with the run", async () => {
-    p = { reset: 0.2111, breuschPagan: 0.01, white: 0.2, jarqueBera: 0.0001 };
+    p = { reset: { p: 0.2111, rejects: false }, breuschPagan: { p: 0.01, rejects: true }, white: { p: 0.2, rejects: false }, jarqueBera: { p: 0.0001, rejects: true } };
     const threadId = await ready();
     const first = show(threadId);
     await settled();
@@ -308,7 +309,7 @@ describe('Check', () => {
     expect(row('MLR.5 Homo').textContent).toContain('Handled by robust SEs');
     first.unmount();
 
-    p = { reset: 0.003, breuschPagan: 0.3, white: 0.4, jarqueBera: 0.6 };
+    p = { reset: { p: 0.003, rejects: true }, breuschPagan: { p: 0.3, rejects: false }, white: { p: 0.4, rejects: false }, jarqueBera: { p: 0.6, rejects: false } };
     await store.actions.estimate(threadId, model(['educ', 'exper']));
     show(threadId);
     await settled();
@@ -318,7 +319,7 @@ describe('Check', () => {
   });
 
   test('5.6: the MLR.5 card says robust SEs handle a rejection, and MLR.6 says what inference rests on whatever the test found', async () => {
-    p = { breuschPagan: 0.01 };
+    p = { breuschPagan: { p: 0.01, rejects: true } };
     const threadId = await ready();
     show(threadId);
     await settled();

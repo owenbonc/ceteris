@@ -1,5 +1,5 @@
 // Check's assumption cards (5.6) as plain data and rules: the catalogue, each card's status, the cards a lock leaves open
-// and what a lock would say (4.3). Statistics come from the engine; this module compares its p values with 0.05 (rule 10).
+// and what a lock would say (4.3). Statistics and every test's verdict come from the engine.
 import type { CardState, LogEntry, TestKind, TestView } from '@ceteris/contracts';
 import { modelLabel, type ModelLabel } from '@ceteris/project';
 import type { Status } from '../../../ui/status';
@@ -53,10 +53,9 @@ export type Diagnostic = 'reset' | 'breuschPagan' | 'white' | 'jarqueBera';
 /** Every diagnostic Check runs on the current run. */
 export const DIAGNOSTICS: Diagnostic[] = ['reset', 'breuschPagan', 'white', 'jarqueBera'];
 
-/** A test's verdict at 5 percent, following HC3 where the run carries it (rule 10); null when it is withheld. */
+/** A test's verdict at 5 percent, as the engine concludes it under rule 10; null when it is withheld. */
 export function rejects(view: TestView): boolean | null {
-  if (view.state === 'withheld') return null;
-  return (view.hc3?.p ?? view.p) < 0.05;
+  return view.state === 'withheld' ? null : view.conclusion.significant;
 }
 
 export type Verdicts = Partial<Record<TestKind, boolean>>;

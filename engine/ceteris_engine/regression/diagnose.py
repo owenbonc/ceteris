@@ -115,7 +115,12 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
         statistic, p, _, _ = het_breuschpagan(resid, regressors)
         result = {"statistic": float(statistic), "df": [regressors.shape[1] - 1], "p": float(p)}
     verdict = conclusion(result["p"], result.get("hc3"), spec["se"])
-    return {"test": kind, **result, "reading": _reading(kind, verdict, len(s.endog), spec["se"], hc3)}
+    return {
+        "test": kind,
+        **result,
+        "reading": _reading(kind, verdict, len(s.endog), spec["se"], hc3),
+        "conclusion": verdict.verdict(),
+    }
 
 
 def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:

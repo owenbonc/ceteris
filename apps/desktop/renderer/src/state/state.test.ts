@@ -46,7 +46,7 @@ function fakeEngine() {
       }
       case 'runTest': {
         const test = payload.test as TestRequest;
-        const result = { test: test.kind, statistic: 1000, p: 1000, reading: 'reading' };
+        const result = { test: test.kind, statistic: 1000, p: 1000, reading: 'reading', conclusion: { significant: true, borderline: false } };
         return payload.smallSample ? { ...result, hc3: { statistic: 1000, p: 1000 } } : result;
       }
       case 'helper':

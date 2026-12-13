@@ -37,6 +37,10 @@ class Conclusion(NamedTuple):
     rejects: bool
     borderline: str
 
+    def verdict(self) -> dict:
+        """The result's conclusion as the contract carries it: significant at 5 percent, and borderline (rule 10)."""
+        return {"significant": self.rejects, "borderline": bool(self.borderline)}
+
 
 def listed(names: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
@@ -213,8 +217,7 @@ def estimate(frame: pd.DataFrame, spec: ModelSpec, *, focus: str, small_sample: 
         coef["classicalSe"] = float(f.classical.bse[term])
         if f.hc3 is not None:
             coef["hc3"] = _column(f.hc3, term)
-        verdict = conclusion(coef["p"], coef.get("hc3"), spec["se"])
-        coef["conclusion"] = {"significant": verdict.rejects, "borderline": bool(verdict.borderline)}
+        coef["conclusion"] = conclusion(coef["p"], coef.get("hc3"), spec["se"]).verdict()
         coefs.append(coef)
     overall = wald(f.model, slopes)
     return {

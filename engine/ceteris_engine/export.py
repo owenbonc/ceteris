@@ -196,10 +196,15 @@ def column(results, term):
     }
 
 
-def conclusion(coef):
+def conclusion(result):
     """Significant at 5 percent, following HC3 where it is there; borderline where the model's p and HC3's disagree."""
-    significant = coef.get("hc3", coef)["p"] < 0.05
-    return {"significant": significant, "borderline": "hc3" in coef and (coef["p"] < 0.05) != significant}
+    significant = result.get("hc3", result)["p"] < 0.05
+    return {"significant": significant, "borderline": "hc3" in result and (result["p"] < 0.05) != significant}
+
+
+def concluded(test):
+    """A test's result with its conclusion, as for a coefficient."""
+    return {**test, "conclusion": conclusion(test)}
 
 
 def estimate(run, focus):
@@ -530,7 +535,7 @@ def _run(index: int, run: dict[str, Any], frame: str, focus: str, small_sample: 
     if spec.get("excludeRows"):
         arguments.append(f"exclude={_literal(spec['excludeRows'])}")
     arguments.append(f"small_sample={_literal(small_sample)}")
-    tests = [_test(test, spec) for test in run["tests"]]
+    tests = [f"concluded({_test(test, spec)})" for test in run["tests"]]
     held = f"results[{_literal(run['id'])}]"
     lines = [
         "\n" + _comment(title),

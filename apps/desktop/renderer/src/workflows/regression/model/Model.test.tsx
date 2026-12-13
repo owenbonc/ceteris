@@ -148,6 +148,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
         p: 0.00001,
         reading: 'tenure and tenursq matter together at the 5 percent level.',
         classical: { statistic: 19.32, p: 0.00001 },
+        conclusion: { significant: true, borderline: false },
       };
     }
     case 'helper':

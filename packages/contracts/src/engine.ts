@@ -117,6 +117,9 @@ export type DiagnoseResult = z.infer<typeof diagnoseResult>;
 
 // The results rule 5 hides. Statistics under the model's SE type; hc3 is the small-sample column (rule 10).
 const statP = z.strictObject({ statistic: z.number(), p: z.number() });
+// The engine's reading under rule 10: significant at 5 percent under the SE the conclusion follows, borderline when
+// the model's SEs and HC3 disagree. It gives the significance away, so rule 5 hides it with t and p.
+const conclusion = z.strictObject({ significant: z.boolean(), borderline: z.boolean() });
 
 export const coef = z.strictObject({
   term: name,
@@ -127,9 +130,7 @@ export const coef = z.strictObject({
   p: z.number(),
   ci: interval,
   hc3: z.strictObject({ se: z.number(), t: z.number(), p: z.number(), ci: interval }).optional(),
-  // The engine's reading under rule 10: significant at 5 percent under the SE the conclusion follows, borderline when
-  // the model's SEs and HC3 disagree. It gives the significance away, so rule 5 hides it with t and p.
-  conclusion: z.strictObject({ significant: z.boolean(), borderline: z.boolean() }),
+  conclusion,
 });
 export type Coef = z.infer<typeof coef>;
 
@@ -164,6 +165,8 @@ export const testResult = z.strictObject({
   against: name.optional(),
   classical: statP.optional(),
   hc3: statP.extend({ oneSidedP: z.number().optional() }).optional(),
+  // significant: the test rejects its null at 5 percent.
+  conclusion,
 });
 export type TestResult = z.infer<typeof testResult>;
 
