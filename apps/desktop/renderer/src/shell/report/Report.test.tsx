@@ -456,7 +456,7 @@ describe('Report', () => {
     for (const se of ['classical', 'HC0', 'HC2'] as const) await store.actions.promote(threadId, main, await run(threadId, ['educ', 'exper'], main, se));
     await report(threadId);
     const section = within(screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement);
-    expect(section.getByText('Holds in 2 of 3 alternatives:').parentElement?.textContent).toBe('Holds in 2 of 3 alternatives: same sign, significant at 5%');
+    expect(section.getByText(/^Holds in/).parentElement?.textContent).toBe('Holds in 2 of 3 alternatives: same sign, significant at 5%');
     const mark = (se: string) => section.getAllByRole('row').find((r) => r.querySelectorAll('td')[0]?.textContent === se)?.querySelector('td:last-child')?.textContent;
     expect([mark('classical'), mark('HC0'), mark('HC2')]).toEqual(['Holds', 'Holds', 'Doesn’t hold']);
   });
