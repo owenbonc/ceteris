@@ -695,7 +695,9 @@ function Codes({ values, numbers, onChange }: { values: Cell[]; numbers: boolean
         value={text}
         onChange={(event) => { setText(event.target.value); }}
         onKeyDown={(event) => {
-          if (event.key === 'Enter') add();
+          if (event.key !== 'Enter') return;
+          event.preventDefault();
+          add();
         }}
         onBlur={add}
       />

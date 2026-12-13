@@ -138,7 +138,10 @@ function SourceLine({ hash, source }: { hash: string; source: string }) {
         onChange={(event) => { setText(event.target.value); }}
         onBlur={save}
         onKeyDown={(event) => {
-          if (event.key === 'Enter') event.currentTarget.blur();
+          if (event.key !== 'Enter') return;
+          // The key is spent committing, so it can't also press whatever takes focus next.
+          event.preventDefault();
+          event.currentTarget.blur();
         }}
       />
     </div>
@@ -270,7 +273,10 @@ function TypePicker({ dataset, column, loadedKind }: { dataset: Dataset; column:
           value={typing}
           onChange={(event) => { setTyping(event.target.value); }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && typing.trim()) setLog(typing.trim());
+            if (event.key === 'Enter' && typing.trim()) {
+              event.preventDefault();
+              setLog(typing.trim());
+            }
             if (event.key === 'Escape') setTyping(null);
           }}
           onBlur={() => {
@@ -298,7 +304,10 @@ function Description({ hash, column }: { hash: string; column: ColumnMeta }) {
         if (text.trim() !== saved) attempt(actions.describeColumn(hash, column.name, text));
       }}
       onKeyDown={(event) => {
-        if (event.key === 'Enter') event.currentTarget.blur();
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          event.currentTarget.blur();
+        }
         if (event.key === 'Escape') {
           setText(saved);
           event.currentTarget.blur();

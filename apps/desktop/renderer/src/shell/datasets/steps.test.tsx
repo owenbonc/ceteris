@@ -3,7 +3,7 @@
 // first (rule 3), and Summary leads with the estimand's pair before any look.
 import type { CleanBlock, Dataset, LogEntry, Project, Thread } from '@ceteris/contracts';
 import { columnName, createProject } from '@ceteris/project';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -137,6 +137,14 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('Data', () => {
+  test('a field that saves on Enter spends the key, so the key presses nothing that takes focus next', async () => {
+    open([]);
+    show(<Data dataset={hash} />);
+    for (const field of [await screen.findByLabelText(/Where is this data from/), screen.getByRole('textbox', { name: 'Description of lwage' })]) {
+      expect(fireEvent.keyDown(field, { key: 'Enter' })).toBe(false);
+    }
+  });
+
   test('Log asks which variable, and stores its loaded-file name even after a Rename block', async () => {
     const user = userEvent.setup();
     open([rename]);
