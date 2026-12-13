@@ -64,7 +64,7 @@ test('a question with WAGE1 opens its Estimand page, picked to WAGE1, with Next 
   await expect(page.locator('.crumb')).toHaveText('Datasets · WAGE1', { timeout: 60_000 });
   await sidebar().getByRole('button', { name: 'Estimands' }).click();
   await sidebar().getByRole('button', { name: 'New estimand, being written' }).click();
-  await expect(page.locator('.crumb')).toHaveText('Estimands');
+  await expect(page.locator('.crumb')).toHaveText('Is the return to education higher for women?');
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
   await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue('Is the return to education higher for women?');
   await expect(page.getByText('the only dataset in this project')).toBeVisible();
@@ -138,7 +138,8 @@ test('Next to Model appears once the reading and the expected sign are set, and 
   await expect(next()).toBeVisible();
   await shot('complete');
   await next().click();
-  await expect(page.locator('.crumb')).toHaveText('Is the return to education higher for women? · Specify');
+  await expect(page.locator('.top-title')).toHaveText('Model');
+  await expect(page.locator('.crumb')).toHaveText('Is the return to education higher for women?');
   expect(errors).toEqual([]);
 });
 

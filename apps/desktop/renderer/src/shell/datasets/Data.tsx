@@ -339,9 +339,9 @@ export function DatasetLoading() {
   return (
     <div className="ds-loading" aria-busy="true">
       <header className="top">
+        <h1 className="top-title">Data</h1>
         {/* Not .crumb: the step itself takes that once the dataset lands. */}
         <span className="ds-crumb nm">Datasets · {loading.name}</span>
-        <h1 className="top-title">Data</h1>
       </header>
       <div className="step-body ds-fit">
         {big && <Notice>This file is large, so it may load slowly and each step may be slow.</Notice>}
