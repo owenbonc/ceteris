@@ -86,8 +86,8 @@ export const channels = {
   'settings:set': { input: settings, output: done },
   // Opens the file dialog for CSV, XLSX or .dta and reads the chosen file; null when cancelled.
   'dataset:pick': { input: none, output: pickedFile.nullable() },
-  // Which of File › Export's items apply: a project is open, an estimand is open.
-  'menu:exports': { input: z.strictObject({ project: z.boolean(), estimand: z.boolean() }), output: done },
+  // Which of File › Export's items apply: a project is open, it has an estimand, an estimand is open.
+  'menu:exports': { input: z.strictObject({ project: z.boolean(), estimands: z.boolean(), estimand: z.boolean() }), output: done },
   // A copied table in the two forms Word, Excel and Google Docs paste (5.10).
   'clipboard:table': { input: z.strictObject({ html: z.string(), text: z.string() }), output: done },
   // Saves a report (HTML) or the Python script where the user picks in main's dialog; the path, or null when cancelled.

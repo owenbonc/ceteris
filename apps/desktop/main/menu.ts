@@ -8,19 +8,19 @@ const SORTS = [
   { sort: 'created', label: 'Date created' },
 ] as const;
 
-// File › Export's items (5.10), enabled once a project is open; this estimand's report only while an estimand is open.
-const EXPORTS: { kind: ExportKind; label: string; needs: 'project' | 'estimand' }[] = [
+// File › Export's items (5.10), enabled once a project is open; the combined report once it has an estimand, and this
+// estimand's report only while an estimand is open.
+const EXPORTS: { kind: ExportKind; label: string; needs: keyof ChannelInput<'menu:exports'> }[] = [
   { kind: 'report', label: 'Report for This Estimand', needs: 'estimand' },
-  { kind: 'projectReport', label: 'Combined Project Report', needs: 'project' },
+  { kind: 'projectReport', label: 'Combined Project Report', needs: 'estimands' },
   { kind: 'python', label: 'Python Script', needs: 'project' },
   { kind: 'package', label: 'Replication Package…', needs: 'project' },
 ];
 const exportId = (kind: ExportKind) => `export:${kind}`;
 
 // What is open, kept so a menu rebuilt for the sidebar's layout enables the same Export items.
-let open: ChannelInput<'menu:exports'> = { project: false, estimand: false };
+let open: ChannelInput<'menu:exports'> = { project: false, estimands: false, estimand: false };
 
-/** Enables File › Export's items for what is open. */
 export function setExports(now: ChannelInput<'menu:exports'>): void {
   open = now;
   for (const { kind, needs } of EXPORTS) {

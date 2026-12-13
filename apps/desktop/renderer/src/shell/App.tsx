@@ -91,9 +91,10 @@ export function App() {
   latest.current = { session, route };
   useEffect(() => window.ceteris.on('app:menu', (command) => { onMenu(menuCommand.parse(command), latest.current.session, latest.current.route); }), []);
   const estimandOpen = session !== null && route.screen === 'estimand';
+  const estimands = (session?.project.threads.length ?? 0) > 0;
   useEffect(() => {
-    attempt(window.ceteris.invoke('menu:exports', { project: session !== null, estimand: estimandOpen }));
-  }, [session !== null, estimandOpen]);
+    attempt(window.ceteris.invoke('menu:exports', { project: session !== null, estimands, estimand: estimandOpen }));
+  }, [session !== null, estimands, estimandOpen]);
 
   const screen = useShownRoute(route, session?.project.id ?? null);
   const key = screen.screen === 'start' ? placeKey(false, 'start') : placeKey(session !== null, screenKey(screen));

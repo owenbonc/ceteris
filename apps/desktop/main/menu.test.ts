@@ -42,14 +42,28 @@ test('the ticked sort and the move follow the stored layout', () => {
 });
 
 test('a menu rebuilt for a new sidebar layout keeps File › Export enabled for what is open', () => {
-  setExports({ project: true, estimand: false });
-  const template = appMenu(() => null, { first: 'groups', sort: 'name' }) as unknown as Item[];
-  const file = template.find((m) => m.label === 'File')?.submenu ?? [];
-  const exports = (file.find((i) => i.label === 'Export')?.submenu ?? []) as Item[];
-  expect(exports.map((i) => [i.label, i.enabled])).toEqual([
+  setExports({ project: true, estimands: true, estimand: false });
+  expect(exportsEnabled()).toEqual([
     ['Report for This Estimand', false],
     ['Combined Project Report', true],
     ['Python Script', true],
     ['Replication Package…', true],
   ]);
 });
+
+test('the combined report stays disabled while the project has no estimand, as in the in-app menu', () => {
+  setExports({ project: true, estimands: false, estimand: false });
+  expect(exportsEnabled()).toEqual([
+    ['Report for This Estimand', false],
+    ['Combined Project Report', false],
+    ['Python Script', true],
+    ['Replication Package…', true],
+  ]);
+});
+
+function exportsEnabled() {
+  const template = appMenu(() => null, { first: 'groups', sort: 'name' }) as unknown as Item[];
+  const file = template.find((m) => m.label === 'File')?.submenu ?? [];
+  const exports = (file.find((i) => i.label === 'Export')?.submenu ?? []) as Item[];
+  return exports.map((i) => [i.label, i.enabled]);
+}
