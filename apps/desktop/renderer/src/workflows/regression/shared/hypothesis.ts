@@ -97,7 +97,7 @@ const DIAGNOSTICS: Record<Diagnostic, { question: string; stat: string; null: Li
 
 const isDiagnostic = (test: TestRequest): test is Extract<TestRequest, { kind: Diagnostic }> => test.kind in DIAGNOSTICS;
 
-/** The statistic a test reports: t for one restriction, F for several, the diagnostics' own. */
+/** The statistic a test reports: t for a linear test, F for joint, restrictions and nested, the diagnostics' own. */
 export const statOf = (test: TestRequest): string => (isDiagnostic(test) ? DIAGNOSTICS[test.kind].stat : test.kind === 'linear' ? 't' : 'F');
 
 /** The plain question a test answers, worded from its request; terms: a nested test's extra terms, from its result. */

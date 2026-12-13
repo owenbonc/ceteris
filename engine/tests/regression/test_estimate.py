@@ -102,6 +102,8 @@ def test_cluster_robust_ses_match_native_statsmodels(wooldridge_data):
         close(coef["ci"], reference.conf_int().loc[term(name)].tolist())
     close(result["f"]["stat"], reference.fvalue)
     close(result["f"]["p"], reference.f_pvalue)
+    # The overall F's second degree of freedom is the clusters less one (rule 10).
+    assert result["f"]["df"] == [len(regressors), panel["nr"].nunique() - 1]
 
 
 def test_under_250_rows_every_number_carries_the_hc3_column_and_the_mde_follows_it(wooldridge_data):
