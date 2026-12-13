@@ -65,7 +65,8 @@ describe('Robustness', () => {
       expect(rowText(/^Main result/)).toContain('0.4321');
     });
     // The earlier run is in History, not the table, and its numbers stay hidden.
-    expect(within(table()).getAllByRole('row')).toHaveLength(3);
+    expect(within(table()).queryByRole('row', { name: /^Without tenure/ })).toBeNull();
+    expect(screen.getByText(/^No alternatives yet/)).toBeTruthy();
     expect(page()).not.toContain('0.1234');
 
     await addRow('A run from History', 'Run 1');
