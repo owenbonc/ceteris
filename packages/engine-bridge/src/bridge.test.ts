@@ -82,7 +82,7 @@ function makeProject(runs: Run[], { focus = { column: 'educ' }, smallSample = tr
     reached: [],
     lockLog: [],
     cards: [],
-    robustness: [],
+    robustness: {},
   });
   return {
     id: 'p1',

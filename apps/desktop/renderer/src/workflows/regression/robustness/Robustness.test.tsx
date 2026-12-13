@@ -91,7 +91,7 @@ describe('Robustness', () => {
       expect(rowText(/^Without tenure/)).toContain('−0.1234');
     });
     expect(promote).toHaveBeenCalledWith(thread, earlier);
-    expect(state.written?.threads[0]?.robustness.at(-1)).toBe(earlier);
+    expect(state.written?.threads[0]?.robustness[state.written.threads[0].lockedRunId ?? '']?.at(-1)).toEqual({ runId: earlier });
     expect(promotions().filter((e) => e.runId === earlier)).toEqual([expect.not.objectContaining({ standard: true })]);
     expect(looks().filter((e) => e.runId === earlier)).toHaveLength(1);
   });
@@ -110,8 +110,8 @@ describe('Robustness', () => {
     expect(screen.getAllByText('Doesn’t hold')).toHaveLength(1);
 
     // Each row is promoted as standard and looked at exactly once, in that order; the main model only by its lock.
-    const rows = state.written?.threads[0]?.robustness ?? [];
-    expect(promotions().map((e) => [e.runId, e.standard])).toEqual(rows.map((id) => [id, true]));
+    const rows = (state.written?.threads[0]?.robustness[main] ?? []).map((row) => row.runId);
+    expect(promotions().map((e) => [e.runId, e.lockedRunId, e.standard])).toEqual(rows.map((id) => [id, main, true]));
     expect(state.log.slice(before).filter((e) => e.type === 'look').map((e) => e.runId)).toEqual(rows);
     expect(looks().filter((e) => e.runId === main)).toHaveLength(1);
     // The influential rows came from the engine, left out beside the main model, never from it.
@@ -173,6 +173,30 @@ describe('Robustness', () => {
     // Rule 10 puts the HC3 column beside every unclustered model: the main row's is HC3's own.
     expect([cell(/^Main result/, 'HC3 SE'), cell(/^Main result/, 'HC3 p')]).toEqual(['0.008100', '0.03321']);
     expect(page()).not.toContain('0.3013');
+  });
+
+  test('finding 3: rows hang off the locked model; locking B shows B’s own rows, relocking A brings A’s back with no new look', async () => {
+    const { threadId, main } = await locked();
+    const first = await filled(threadId, 5);
+    const rowsOfA = state.written?.threads[0]?.robustness[main]?.map((row) => row.runId) ?? [];
+    first.unmount();
+
+    const b = (await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'exper', 'tenure', 'female'] })).run.id;
+    await kit.store.actions.lock(threadId, b, []);
+    const second = await filled(threadId, 5);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3', 'Without 2 influential points']);
+    const rowsOfB = state.written?.threads[0]?.robustness[b]?.map((row) => row.runId) ?? [];
+    expect(rowsOfB.filter((id) => rowsOfA.includes(id))).toEqual([]);
+    expect(state.written?.runs.filter((r) => rowsOfB.includes(r.id)).every((r) => r.parentId === b)).toBe(true);
+    expect(promotions().filter((e) => rowsOfB.includes(e.runId)).every((e) => e.lockedRunId === b)).toBe(true);
+    expect(screen.getByText('Holds in 4 of 5 alternatives:')).toBeTruthy();
+    second.unmount();
+
+    const logged = state.log.length;
+    await kit.store.actions.lock(threadId, main, []);
+    await filled(threadId, 5);
+    expect(state.written?.threads[0]?.robustness[main]?.map((row) => row.runId)).toEqual(rowsOfA);
+    expect(state.log.slice(logged).map((e) => e.type)).toEqual(['lock']);
   });
 
   test('cluster-robust by the grouping column the MLR.2 card names, and without each control marked debatable', async () => {

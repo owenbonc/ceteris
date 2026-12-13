@@ -50,7 +50,7 @@ function fill(threadId: string, rows: Alternative[]): Promise<void> {
     (async () => {
       for (const { spec, standard } of rows) {
         try {
-          const run = await actions.estimateAlternative(threadId, spec);
+          const run = await actions.estimateAlternative(threadId, spec, standard || undefined);
           await actions.promote(threadId, run.id, standard || undefined);
         } catch (error) {
           actions.fail(error);
@@ -76,7 +76,9 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const [tries, setTries] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const runs = project.runs.filter((r) => r.threadId === thread.id);
-  const rowRuns = thread.robustness.flatMap((id) => runs.filter((r) => r.id === id));
+  // The locked model's own rows: those added under another locked model stay with it (5.8).
+  const rowIds = (thread.robustness[locked.id] ?? []).map((row) => row.runId);
+  const rowRuns = rowIds.flatMap((id) => runs.filter((r) => r.id === id));
 
   /** Reads views, never letting a masked one read before a reveal replace a revealed one. */
   const read = (ids: string[]) =>
@@ -97,7 +99,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   // A run's lookedAt is set once the bridge shows it, so a row promoted anywhere is read again revealed.
   const looked = [locked, ...rowRuns].map((r) => `${r.id}:${r.lookedAt ?? ''}`).join();
   useEffect(() => {
-    void read([locked.id, ...thread.robustness]);
+    void read([locked.id, ...rowIds]);
   }, [looked]);
 
   // The influential points of the locked model's own frame, named by the engine (5.6); read once, again only on Retry.
@@ -145,7 +147,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     if (todo.length > 0) void adding(fill(thread.id, todo));
   }, [locked.id, main.coef !== null, influence.state, grouping, JSON.stringify(debatable)]);
 
-  const earlier = runs.filter((r) => r.id !== locked.id && !thread.robustness.includes(r.id)).reverse();
+  const earlier = runs.filter((r) => r.id !== locked.id && !rowIds.includes(r.id)).reverse();
   const marked = debatable.filter((terms) => terms.some((term) => locked.spec.regressors.includes(term)));
   const kept = marked.filter((terms) => leftOut(model, terms) === null).map((terms) => terms.join(', '));
 

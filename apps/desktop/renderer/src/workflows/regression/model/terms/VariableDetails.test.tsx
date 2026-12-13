@@ -166,7 +166,7 @@ describe('the variable details card', () => {
       reached: ['estimand' as const],
       lockLog: [],
       cards: [],
-      robustness: [],
+      robustness: {},
     };
     store.seed({ ...project, datasets: [{ ...wage1, terms: [sq, ix] }], threads: [thread] });
     const user = userEvent.setup();

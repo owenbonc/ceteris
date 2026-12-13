@@ -419,6 +419,52 @@ describe('locking', () => {
   });
 });
 
+describe('robustness rows', () => {
+  const hc0 = (regressors: string[]): ModelSpec => ({ ...spec(regressors), se: 'HC0' });
+
+  it('keeps each row under the locked run it was added under, and its promotion names that run (5.8)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const ofA = await store.actions.estimateAlternative(threadId, hc0(['educ']), true);
+    await store.actions.promote(threadId, ofA.id, true);
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    await store.actions.lock(threadId, b, []);
+    const ofB = await store.actions.estimateAlternative(threadId, hc0(['educ', 'exper']), true);
+    await store.actions.promote(threadId, ofB.id, true);
+    expect(session().project.threads[0]?.robustness).toEqual({ [a]: [{ runId: ofA.id, standard: true }], [b]: [{ runId: ofB.id, standard: true }] });
+    expect(session().log.flatMap((e) => (e.type === 'robustness' ? [[e.runId, e.lockedRunId]] : []))).toEqual([
+      [ofA.id, a],
+      [ofB.id, b],
+    ]);
+  });
+
+  it('a model the user estimates that so far is only an app-made row becomes theirs: logged, under rule 10 as a new run, counted', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    engine.observations(200);
+    const row = await store.actions.estimateAlternative(threadId, hc0(['educ']), true);
+    await store.actions.promote(threadId, row.id, true);
+    expect(session().project.threads[0]?.smallSample).toBe(false);
+    await store.actions.unlock(threadId);
+
+    const { run, view } = await store.actions.estimate(threadId, hc0(['educ']));
+    expect(run.id).toBe(row.id);
+    expect(session().log.flatMap((e) => (e.type === 'run' && e.runId === row.id ? [e.standard] : []))).toEqual([true, undefined]);
+    expect(session().project.threads[0]?.smallSample).toBe(true);
+    expect(view.mde).toBe(0.03);
+    // Estimating it again reopens it, with nothing new in the log.
+    const logged = session().log.length;
+    await store.actions.estimate(threadId, hc0(['educ']));
+    expect(session().log).toHaveLength(logged);
+
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    await store.actions.lock(threadId, b, []);
+    expect(modelLabel(session().log, threadId)).toEqual({ kind: 'chosen-after', looked: 2, of: 3 });
+  });
+});
+
 describe('log first', () => {
   const isLock = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'lock');
 

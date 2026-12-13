@@ -76,7 +76,7 @@ const wage1Project = {
       reached: ['estimand', 'model', 'check', 'result'],
       lockLog: [{ at, runId: 'run1', openCards: ['mlr4'] }],
       cards: [{ card: 'mlr4', status: 'reasoned', answers: { omitted: 'ability' } }],
-      robustness: [],
+      robustness: {},
     },
   ],
   reached: { [hash('a')]: ['data', 'clean', 'summary'] },
@@ -227,8 +227,7 @@ describe('engine messages', () => {
   });
 
   it('rejects a coefficient without the conclusion the engine decides (rule 10)', () => {
-    const { conclusion: _, ...undecided } = educ;
-    expect(estimateResult.safeParse({ ...result, coefs: [undecided] }).success).toBe(false);
+    expect(estimateResult.safeParse({ ...result, coefs: [{ ...educ, conclusion: undefined }] }).success).toBe(false);
   });
 
   it('carries a typed error with a plain-English message', () => {

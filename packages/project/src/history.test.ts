@@ -45,17 +45,42 @@ describe('the model label (5.10)', () => {
     expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 1, of: 3 });
   });
 
-  it('leaves standard robustness rows out of both counts (5.10)', () => {
+  /** A locked, then the two standard rows the app makes for it. */
+  const standardRows = () => {
     const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', educ, 3).lock('t1', 'A', 4);
-    story.run('t1', 'S0', educ, 5, 526, 'HC0').promote('t1', 'S0', 5, true).run('t1', 'S3', educ, 6, 526, 'HC3').promote('t1', 'S3', 6, true);
-    story.unlock('t1', 7).run('t1', 'B', tenure, 8).lock('t1', 'B', 9);
-    expect(story.log.flatMap((e) => (e.type === 'robustness' ? [e.standard] : []))).toEqual([true, true]);
+    return story.standardRun('t1', 'S0', educ, 5, 'HC0').promote('t1', 'S0', 5, true).standardRun('t1', 'S3', educ, 6, 'HC3').promote('t1', 'S3', 6, true);
+  };
+
+  it('leaves out runs the app made for standard robustness rows, from both counts (5.10)', () => {
+    const story = standardRows().unlock('t1', 7).run('t1', 'B', tenure, 8).lock('t1', 'B', 9);
+    expect(story.log.flatMap((e) => (e.type === 'run' && e.standard ? [e.runId] : []))).toEqual(['S0', 'S3']);
     expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 1, of: 2 });
   });
 
+  it('counts a run the user made that a standard row reuses', () => {
+    const story = new Story().dataset().estimand('t1', 2).run('t1', 'H0', educ, 3, 526, 'HC0').run('t1', 'A', educ, 4).lock('t1', 'A', 5);
+    story.promote('t1', 'H0', 6, true).unlock('t1', 7).run('t1', 'B', tenure, 8).lock('t1', 'B', 9);
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 2, of: 3 });
+  });
+
+  it('counts a standard row the user then estimated on Model: it is theirs from then', () => {
+    const story = standardRows().unlock('t1', 7).claim('S0', 8).run('t1', 'B', tenure, 9).lock('t1', 'B', 10);
+    // A and S0 looked at; A, S0 and B made by the user: S3 stays out.
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 2, of: 3 });
+  });
+
+  it('counts a standard row the user promoted themselves, whichever promotion came first', () => {
+    const first = new Story().dataset().estimand('t1', 2).run('t1', 'A', educ, 3).lock('t1', 'A', 4);
+    first.standardRun('t1', 'S0', educ, 5, 'HC0').promote('t1', 'S0', 6).promote('t1', 'S0', 6, true);
+    const second = standardRows().promote('t1', 'S0', 7);
+    for (const story of [first, second]) {
+      story.unlock('t1', 8).run('t1', 'B', tenure, 9).lock('t1', 'B', 10);
+      expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 2, of: 3 });
+    }
+  });
+
   it('counts a standard row the user later locked', () => {
-    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', educ, 3).lock('t1', 'A', 4);
-    story.run('t1', 'S0', educ, 5, 526, 'HC0').promote('t1', 'S0', 5, true).run('t1', 'S3', educ, 6, 526, 'HC3').promote('t1', 'S3', 6, true);
+    const story = standardRows();
     story.unlock('t1', 7).lock('t1', 'S0', 8).unlock('t1', 9).run('t1', 'B', tenure, 10).lock('t1', 'B', 11);
     story.unlock('t1', 12).run('t1', 'C', female, 13).lock('t1', 'C', 14);
     // A, S0 and B looked at; A, S0, B and C created: S3 stays out.

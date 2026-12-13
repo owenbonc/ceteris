@@ -510,8 +510,9 @@ export const actions = {
 
   /**
    * Runs, through the bridge: an existing run with the same spec and hashes reopens, with no new run and no new look
-   * (5.10). Estimating never unlocks: Model unlocks a locked estimand when its model changes. warnings: the engine's
-   * notes on the built terms, such as rows a log left out (5.5).
+   * (5.10), except that one the app made for a standard robustness row becomes the user's, as a new run would (5.10).
+   * Estimating never unlocks: Model unlocks a locked estimand when its model changes. warnings: the engine's notes on
+   * the built terms, such as rows a log left out (5.5).
    */
   async estimate(threadId: string, spec: ModelSpec, parentId?: string): Promise<{ run: Run; view: RunView; warnings: string[] }> {
     const { dataset } = domain.threadOf(current().project, threadId);
@@ -520,13 +521,14 @@ export const actions = {
     const { pipelineHash, recipeHash, warnings } = await engine.request('applyPipeline', { dataset, clean, terms });
     const key = { threadId, spec, pipelineHash, recipeHash };
     const existing = domain.findRun(current().project, key);
-    if (existing) return { run: existing, view: await theBridge().estimate(current().project, existing.id), warnings };
+    if (existing && !domain.appMade(current().log, existing.id)) return { run: existing, view: await theBridge().estimate(current().project, existing.id), warnings };
 
     const fresh: Run = { id: newId(), createdAt: now(), ...key, ...(parentId !== undefined && { parentId }), tests: [] };
+    const run = existing ?? fresh;
     // Fitted before it is recorded, since its observation count decides the estimand's small-sample rule (rule 10).
-    const { n } = await theBridge().estimate(domain.addRun(current().project, { run: fresh, clean, terms, now: fresh.createdAt }).project, fresh.id);
-    const { run, project, wasSmall } = await persist((latest) => ({
-      ...domain.recordRun(latest, { run: fresh, clean, terms, n, now: fresh.createdAt }),
+    const { n } = await theBridge().estimate(existing ? current().project : domain.addRun(current().project, { run, clean, terms, now: run.createdAt }).project, run.id);
+    const { project, wasSmall } = await persist((latest) => ({
+      ...(existing ? domain.claimRun(latest, { runId: run.id, n, now: now() }) : domain.recordRun(latest, { run, clean, terms, n, now: run.createdAt })),
       wasSmall: domain.threadOf(latest, threadId).smallSample,
     }));
     // The rule just switched on: every run of the estimand is refit under it, its tests with it (rule 10, 5.11). Queued,
@@ -544,9 +546,9 @@ export const actions = {
   /**
    * A robustness alternative to the locked model (5.8): estimated on the locked run's own snapshots under the estimand's
    * small-sample rule as it stands. It never switches the rule on nor refits another run (rule 2, rule 10); an existing
-   * run with the same spec and snapshots reopens.
+   * run with the same spec and snapshots reopens. standard: the app makes it for a standard row, which the log records.
    */
-  async estimateAlternative(threadId: string, spec: ModelSpec): Promise<Run> {
+  async estimateAlternative(threadId: string, spec: ModelSpec, standard?: true): Promise<Run> {
     const { lockedRunId } = domain.threadOf(current().project, threadId);
     const locked = current().project.runs.find((r) => r.id === lockedRunId);
     if (!locked) throw new Error('A robustness row belongs to the locked model, so lock a model first (5.8).');
@@ -559,7 +561,7 @@ export const actions = {
     const fresh: Run = { id: newId(), createdAt: now(), ...key, parentId: locked.id, tests: [] };
     // Fitted before it is recorded, so a model the engine refuses leaves no run behind.
     await theBridge().estimate(domain.addRun(current().project, { run: fresh, clean, terms, now: fresh.createdAt }).project, fresh.id);
-    return (await persist((latest) => domain.addRun(latest, { run: fresh, clean, terms, now: fresh.createdAt }))).run;
+    return (await persist((latest) => domain.addRun(latest, { run: fresh, clean, terms, now: fresh.createdAt, standard }))).run;
   },
 
   runView: (runId: string): Promise<RunView> => theBridge().estimate(current().project, runId),

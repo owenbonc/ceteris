@@ -1,6 +1,6 @@
 // Builders for the domain tests: a WAGE1-like project whose operations go through the package's own functions.
 import type { Dataset, LogEntry, ModelSpec, Project, Run } from '@ceteris/contracts';
-import { addDataset, createProject, lock, newEstimand, promote, recordRun, unlock, type Change } from './index';
+import { addDataset, addRun, claimRun, createProject, lock, newEstimand, promote, recordRun, unlock, type Change } from './index';
 
 export const hash = (c: string) => c.repeat(64);
 export const at = (minute: number) => `2026-12-12T14:${String(minute).padStart(2, '0')}:00.000Z`;
@@ -41,6 +41,17 @@ export class Story {
     const spec: ModelSpec = { outcome: 'lwage', regressors, se };
     const run: Run = { id: runId, threadId, createdAt: at(minute), spec, pipelineHash: hash('b'), recipeHash: hash('c'), tests: [] };
     return this.apply(recordRun(this.project, { run, clean: [], terms: [], n, now: at(minute) }));
+  }
+  /** A run the app makes for a standard robustness row of the locked model, as the store's estimateAlternative does. */
+  standardRun(threadId: string, runId: string, regressors: string[], minute: number, se: Exclude<ModelSpec['se'], 'cluster'>): this {
+    const parentId = this.project.threads.find((t) => t.id === threadId)?.lockedRunId ?? undefined;
+    const spec: ModelSpec = { outcome: 'lwage', regressors, se };
+    const run: Run = { id: runId, threadId, createdAt: at(minute), spec, pipelineHash: hash('b'), recipeHash: hash('c'), tests: [], ...(parentId && { parentId }) };
+    return this.apply(addRun(this.project, { run, clean: [], terms: [], now: at(minute), standard: true }));
+  }
+  /** The user estimating on Model a run the app made. */
+  claim(runId: string, minute: number, n = 526): this {
+    return this.apply(claimRun(this.project, { runId, n, now: at(minute) }));
   }
   /** Lock and see result, as the store does it: the lock entry, then the bridge's look for a run not yet looked at. */
   lock(threadId: string, runId: string, minute: number): this {
