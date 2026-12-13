@@ -10,11 +10,14 @@ from collections.abc import Callable
 import numpy as np
 import pandas as pd
 
-from .io import _FEW_CATEGORIES, _decimal_places, _error, _matches, _power, _screen
+from .io import _FEW_CATEGORIES, _SINGLE, _decimal_places, _error, _matches, _power, _screen
 
 type _Rows = np.ndarray | slice
 type _Form = Callable[[np.ndarray, float], tuple[np.ndarray, np.ndarray]]
 _ALL = slice(None)
+_SCALES = [10.0**k for k in range(-3, 4)]
+# A whole-number column needs this many values where it is compared before matching a rounded form can't be chance.
+_ROUNDED_VALUES = 10
 
 
 def built_from(frame: pd.DataFrame, focus: list[str]) -> list[str]:
@@ -108,7 +111,7 @@ class _Columns:
         self.support: dict[str, np.ndarray] = {}
 
     def built(self, c: str, h: str) -> bool:
-        if c in self.index and h in self.index and (self._one_input(c, h) or self._product(c, h)):
+        if c in self.index and h in self.index and (self._one_input(c, h) or self._rounded(c, h) or self._product(c, h)):
             return True
         return c in self.binary and self._dummy(c, h)
 
@@ -128,6 +131,21 @@ class _Columns:
             return _affine(*self._column(y, rows), u, u_error)
 
         return on(self.probe) is not False and on(_ALL) is True
+
+    def _rounded(self, c: str, h: str) -> bool:
+        """c holds whole numbers, each h, or its log, square or cube, times a power of ten, rounded to a whole number."""
+        # Fewer values in either can't hold the values the match needs.
+        if self.places[self.index[c]] != 0 or min(self.counts[c], self.counts[h]) < _ROUNDED_VALUES:
+            return False
+
+        def on(rows: _Rows, form: _Form, scale: float) -> bool:
+            y = self.values[rows, self.index[c]]
+            u, u_error = form(self.values[rows, self.index[h]], self.places[self.index[h]])
+            both = np.isfinite(y) & np.isfinite(u)
+            close = np.abs(y - scale * u) <= 0.5 + scale * u_error + _SINGLE * np.abs(y)
+            return bool(close[both].all()) and (rows is not _ALL or np.unique(y[both]).size >= _ROUNDED_VALUES)
+
+        return any(on(self.probe, f, s) and on(_ALL, f, s) for f in _FORMS for s in _SCALES)
 
     def _product(self, c: str, h: str) -> bool:
         """c is h times another column, and isn't only equal to that column (as when h is 1 wherever it isn't 0)."""

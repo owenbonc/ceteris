@@ -125,6 +125,33 @@ def test_affine_forms_of_the_focus_and_of_its_log_square_or_cube_are_built_from_
     assert built_from(frame, ["educ"]) == ["months", "shifted", "short", "educsq_100", "educcu", "leduc10"]
 
 
+def test_the_focus_its_log_square_or_cube_at_a_power_of_ten_rounded_to_whole_numbers_are_built_from_it(wage1):
+    frame = wage1.assign(
+        esq10=(wage1.exper**2 / 10).round(),
+        ecu1000=(wage1.exper**3 / 1000).round(),
+        lw100=(100 * wage1.lwage).round(),
+        wage10=(10 * wage1.wage).round(),
+    )
+    assert built_from(frame, ["exper"]) == ["expersq", "esq10", "ecu1000"]
+    assert built_from(frame, ["wage"]) == ["lwage", "lw100", "wage10"]
+    near = frame.esq10.copy()
+    near[wage1.index[wage1.exper == 10][-1]] += 1
+    assert built_from(frame.assign(esq10=near), ["exper"]) == ["expersq", "ecu1000"]
+
+
+def test_whole_number_controls_ids_counts_and_a_controls_rounded_square_are_not_rounded_forms_of_the_focus(wage1):
+    frame = wage1.assign(
+        femeduc=wage1.female * wage1.educ,
+        id=np.arange(len(wage1)),
+        count=rng(24).poisson(12, len(wage1)),
+        tsq10=(wage1.tenure**2 / 10).round(),
+    )
+    assert built_from(frame, ["female"]) == ["femeduc"]
+    assert built_from(frame, ["femeduc"]) == []
+    assert built_from(frame, ["exper"]) == ["expersq"]
+    assert built_from(frame, ["wage"]) == ["lwage"]
+
+
 def test_a_cube_of_a_loaded_square_is_found_through_the_square():
     x = pd.Series(rng(3).uniform(-3, 3, ROWS).round(2))
     frame = pd.DataFrame({"sqcube": (x**2) ** 3, "x": x, "sq": x**2})
