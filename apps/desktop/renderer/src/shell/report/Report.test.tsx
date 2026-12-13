@@ -23,6 +23,15 @@ const shown = (k: number) => {
   return [s.estimate, s.t, s.p, s.r2].map((x) => x.toPrecision(4));
 };
 
+// Each SE type's own numbers for the variable of interest, and HC3's beside them in a small-sample estimand (rule 10).
+const SE_ROWS: Partial<Record<string, { se: number; p: number; ci: [number, number] }>> = {
+  classical: { se: 0.0071, p: 0.0211, ci: [0.0311, 0.0411] },
+  HC0: { se: 0.0072, p: 0.0222, ci: [0.0322, 0.0422] },
+  HC2: { se: 0.0073, p: 0.0233, ci: [0.0333, 0.0433] },
+};
+const HC3 = { se: 0.0099, t: 3.3, p: 0.0444, ci: [0.0511, 0.0611] as [number, number] };
+
+let small = false;
 let written: Project | undefined;
 let saved: { name: string; kind: string; content: string }[] = [];
 let tested: unknown[] = [];
@@ -47,13 +56,15 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       const spec = payload.spec as ModelSpec;
       const k = spec.regressors.length;
       const s = secretsOf(k);
-      const coefs = [...spec.regressors, 'const'].map((term) =>
-        term === 'educ'
-          ? { term, estimate: s.estimate, se: 0.0074, classicalSe: 0.0072, t: s.t, p: s.p, ci: s.ci }
-          : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037] },
-      );
+      const own = SE_ROWS[spec.se];
+      const coefs = [...spec.regressors, 'const'].map((term) => ({
+        ...(term === 'educ'
+          ? { term, estimate: s.estimate, se: own?.se ?? 0.0074, classicalSe: 0.0072, t: s.t, p: own?.p ?? s.p, ci: own?.ci ?? s.ci }
+          : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037] }),
+        ...(payload.smallSample === true && { hc3: HC3 }),
+      }));
       return {
-        n: 526 - k,
+        n: small ? 200 : 526 - k,
         df: 520,
         rowsLost: {},
         coefs,
@@ -119,6 +130,7 @@ let ui: { TipProvider: typeof import('../../ui/buttons').TipProvider; PlaceConte
 let views: { Report: typeof import('./Report').Report; History: typeof import('../history/History').History; Compare: typeof import('../history/Compare').Compare };
 
 beforeEach(async () => {
+  small = false;
   saved = [];
   tested = [];
   vi.stubGlobal('ceteris', fakeMain());
@@ -157,8 +169,8 @@ async function ready(): Promise<string> {
   return threadId;
 }
 
-const run = async (threadId: string, regressors: string[], parentId?: string) =>
-  (await store.actions.estimate(threadId, { outcome: 'lwage', regressors, se: 'HC1' }, parentId)).run.id;
+const run = async (threadId: string, regressors: string[], parentId?: string, se: 'classical' | 'HC0' | 'HC1' | 'HC2' = 'HC1') =>
+  (await store.actions.estimate(threadId, { outcome: 'lwage', regressors, se }, parentId)).run.id;
 
 const wrap = (threadId: string, node: React.ReactNode) => (
   <ui.TipProvider>
@@ -365,6 +377,24 @@ describe('Report', () => {
     // The full-precision copy carries every digit of the locked run's estimate, and still nothing of the other's.
     expect(file).toContain(String(secretsOf(3).estimate));
     expect(file).not.toContain(String(secretsOf(2).estimate));
+  });
+
+  test('in a small-sample estimand each SE robustness row prints its own SE, p and interval, not HC3’s (rule 10)', async () => {
+    small = true;
+    const threadId = await ready();
+    const main = await run(threadId, ['educ', 'exper']);
+    await store.actions.lock(threadId, main, []);
+    for (const se of ['classical', 'HC0', 'HC2'] as const) await store.actions.promote(threadId, await run(threadId, ['educ', 'exper'], main, se));
+    await report(threadId);
+    const section = within(screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement);
+    const row = (se: string) => section.getAllByRole('row').find((r) => r.querySelectorAll('td')[0]?.textContent === se)?.textContent ?? '';
+    for (const [se, own] of Object.entries(SE_ROWS)) {
+      if (!own) continue;
+      expect(row(se)).toContain(own.se.toPrecision(4));
+      expect(row(se)).toContain(own.p.toPrecision(4));
+      expect(row(se)).toContain(`${own.ci[0].toPrecision(4)} to ${own.ci[1].toPrecision(4)}`);
+      expect(row(se)).not.toContain(HC3.se.toPrecision(4));
+    }
   });
 
   test('the report opens with the project context and the estimand’s expected sign and reading', async () => {

@@ -156,8 +156,9 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
   const coefOf = (row: RunData) => row.view.coefs.find((c) => c.term === focusName(data.project, thread, row.run));
   const main = coefOf(locked);
   const f = formats(precision);
+  // The row's own SE type, whose name the SE column gives; HC3 decides only the conclusion (rule 10).
   const cells = (coef: CoefView | undefined) =>
-    coef?.state === 'shown' ? [f.value(coef.estimate), f.value(coef.hc3?.se ?? coef.se), `${f.p(coef.hc3?.p ?? coef.p)}${coef.hc3 ? ' (HC3)' : ''}`] : ['', '', ''];
+    coef?.state === 'shown' ? [f.value(coef.estimate), f.value(coef.se), f.p(coef.p), `${f.value(coef.ci[0])} to ${f.value(coef.ci[1])}`] : ['', '', '', ''];
   return (
     <section className="rep-sec" data-copy>
       <div className="rep-head">
@@ -183,6 +184,9 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
                   </Th>
                   <Th scope="col" num>
                     p
+                  </Th>
+                  <Th scope="col" num>
+                    95% CI
                   </Th>
                   <Th scope="col" num>
                     n
