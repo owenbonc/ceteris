@@ -195,9 +195,9 @@ describe('History', () => {
     expect(within(history).getByText('+ south')).toBeTruthy();
     const user = userEvent.setup();
     for (const n of [1, 2, 3, 4]) await user.click(screen.getByRole('checkbox', { name: `Compare Run ${String(n)}` }));
-    expect((screen.getByRole('checkbox', { name: 'Compare Run 5' }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Compare Run 5' }).disabled).toBe(true);
     await user.click(screen.getByRole('checkbox', { name: 'Compare Run 4' }));
-    expect((screen.getByRole('checkbox', { name: 'Compare Run 5' }) as HTMLInputElement).disabled).toBe(false);
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Compare Run 5' }).disabled).toBe(false);
   });
 
   test('a run becomes a robustness row in one click only once a model is locked, and that counts as its look', async () => {
@@ -259,7 +259,7 @@ describe('Compare', () => {
     for (const secret of shown(4)) expect(page()).toContain(secret);
     await userEvent.setup().click(screen.getByRole('button', { name: "Test Run 2's extra terms" }));
     await screen.findByText('tenure and south matter together at the 5 percent level.');
-    expect(tested).toEqual([{ kind: 'nested', against: expect.objectContaining({ runId: r1 }) }]);
+    expect(tested).toMatchObject([{ kind: 'nested', against: { runId: r1 } }]);
     expect(project().runs.find((r) => r.id === r2)?.tests).toHaveLength(1);
   });
 

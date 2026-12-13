@@ -49,6 +49,8 @@ export const channels = {
   'dataset:pick': { input: none, output: pickedFile.nullable() },
   // Saves a report (HTML) or the Python script where the user picks; the path, or null when cancelled. A report holds
   // hidden numbers only for runs already looked at (rule 5).
+  // A copied table in the two forms Word, Excel and Google Docs paste (5.10).
+  'clipboard:table': { input: z.strictObject({ html: z.string(), text: z.string() }), output: done },
   'file:save': { input: z.strictObject({ name: id, kind: z.enum(['html', 'python']), content: z.string() }), output: id.nullable() },
   'project:recent': { input: none, output: z.array(recentProject) },
   // Remove from list: the file stays on disk.

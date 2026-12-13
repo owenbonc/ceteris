@@ -43,8 +43,7 @@
   font-weight: 600;
 }
 .hist-note,
-.hist-meta,
-.hist-note-input {
+.hist-meta {
   padding-left: 24px;
 }
 .hist-note-input {

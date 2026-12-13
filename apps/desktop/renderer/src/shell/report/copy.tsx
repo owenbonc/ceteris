@@ -27,21 +27,9 @@ export function copyFrom(button: Element): Promise<void> {
   return table ? copyTable(table) : Promise.reject(new Error('There is no table here to copy.'));
 }
 
-/**
- * The copy command's own event carries both forms: the session grants no clipboard permission (main denies every
- * permission request), and a copy the user clicked needs none.
- */
+/** Through main: the session grants the page no clipboard permission (main denies every permission request). */
 export function copyTable(table: HTMLTableElement): Promise<void> {
-  const { html, text } = tableForms(table);
-  const fill = (event: ClipboardEvent) => {
-    event.clipboardData?.setData('text/html', html);
-    event.clipboardData?.setData('text/plain', text);
-    event.preventDefault();
-  };
-  document.addEventListener('copy', fill, { once: true });
-  const copied = document.execCommand('copy');
-  document.removeEventListener('copy', fill);
-  return copied ? Promise.resolve() : Promise.reject(new Error('The table couldn’t be copied.'));
+  return window.ceteris.invoke('clipboard:table', tableForms(table));
 }
 
 /** Copies the table of the card or report section it sits in. */
