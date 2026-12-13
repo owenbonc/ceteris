@@ -268,7 +268,8 @@ function SingleForm({
           <InfoLink entry="lockrule" />
         </p>
       )}
-      {!(logRefused && !draft.dropNonPositive) && (
+      {/* Drawn once the recipe can be made (Show it when it's needed). */}
+      {recipe && !(logRefused && !draft.dropNonPositive) && (
         <div className="build-submit">
           {naming && (
             <TextField
@@ -278,11 +279,11 @@ function SingleForm({
               spellCheck={false}
               autoComplete="off"
               description={typed === null && name ? 'Suggested from the recipe' : undefined}
-              error={recipe ? problem : null}
+              error={problem}
               onChange={(event) => { onName(event.target.value.trim()); }}
             />
           )}
-          <Button variant="primary" icon={submitIcon} disabled={busy || !recipe || problem !== null || refused === 'checking'} onClick={() => { if (recipe) onSubmit(recipe); }}>
+          <Button variant="primary" icon={submitIcon} disabled={busy || problem !== null || refused === 'checking'} onClick={() => { onSubmit(recipe); }}>
             {submitLabel}
           </Button>
         </div>
