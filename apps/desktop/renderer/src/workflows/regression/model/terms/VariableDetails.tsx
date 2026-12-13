@@ -49,7 +49,6 @@ export function useVariableDetails() {
   };
   const hover = (variable: VariableRef, anchor: Element) => {
     window.clearTimeout(timer.current);
-    // With a card already open, the next one follows at once.
     timer.current = window.setTimeout(() => { setShown({ variable, anchor }); }, shown ? 0 : OPEN_DELAY);
   };
   const leave = () => { window.clearTimeout(timer.current); };

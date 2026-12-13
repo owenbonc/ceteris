@@ -171,13 +171,10 @@ function outOfOrder(indices: number[]): Set<number> {
   return new Set([...indices.keys()].filter((i) => !stays.has(i)));
 }
 
-/** The recipe that makes the variable of this name in the dataset's frame, if a recipe makes it. */
 const recipeOf = (dataset: Dataset, name: string) => dataset.terms.find((r) => termNames(r).includes(name));
 
-/** A recipe's input as what it is, whatever it is called now: a loaded column, a recipe or one of its dummies. */
 const inputKey = (dataset: Dataset, name: string) => JSON.stringify(refOf(name, dataset.meta.columns, dataset.clean, dataset.terms) ?? { name });
 
-/** What a recipe makes, apart from the names it gives: its kind, its parameters and what its inputs are. */
 const meaning = (dataset: Dataset, recipe: TermRecipe) => ({
   kind: recipe.kind,
   inputs: recipe.inputs.map((input) => inputKey(dataset, input)),
@@ -350,14 +347,12 @@ export function newEstimand(
   };
 }
 
-/** What a recipe makes in a frame, by the names of its inputs there: its kind, parameters and a dummy set's groups. */
 const made = (recipe: TermRecipe) => ({
   kind: recipe.kind,
   inputs: recipe.inputs,
   params: recipe.kind === 'dummies' ? { base: recipe.params.base, groups: recipe.params.dummies.map((d) => d.values) } : recipe.params,
 });
 
-/** The recipe under a new id, each name it gives made free of those taken. */
 function freed(recipe: TermRecipe, id: string, taken: Set<string>): TermRecipe {
   const free = (name: string) => {
     const unique = freeName(name, taken);

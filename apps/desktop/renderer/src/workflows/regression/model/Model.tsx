@@ -102,10 +102,8 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const locked = runs.find((r) => r.id === thread.lockedRunId) ?? null;
   const start = locked ?? runs.at(-1) ?? null;
   const { outcome: outcomeRef, focus: focusRef } = thread.estimand;
-  // The line holds variables, not names, so a rename carries into it and a deleted variable leaves only its own chip.
   // A line from before the estimand's outcome or variable of interest changed starts again.
   const current = (line: VariableRef[]) => sameRef(line[0] ?? null, focusRef) && !line.some((ref) => sameRef(ref, outcomeRef));
-  // The starting run's terms, read through its own snapshots.
   const named = start?.spec.regressors.flatMap(
     (t) => refOf(t, dataset.meta.columns, project.pipelines[start.pipelineHash] ?? dataset.clean, project.recipes[start.recipeHash] ?? dataset.terms) ?? [],
   );
@@ -151,8 +149,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const focusTerms = builtFrom(focus, dataset.terms, frameLogs(dataset, dataset.clean));
   const logged = new Set([...logColumns(dataset.meta.columns, dataset.clean).map((l) => l.name), ...dataset.terms.filter((r) => r.kind === 'log').map((r) => r.name)]);
   const items = trayItems(dataset, outcome).filter((item) => !item.terms.every((t) => terms.includes(t)));
-  // Whether the line holds the variable: for a built one, any variable its recipe makes.
-  const inLine = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
+  const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
 
   const estimated = runs.length > 0 && run !== null;
   const stale = run === null || !matches(terms, se, run);
@@ -709,7 +706,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           dataset={dataset.meta.hash}
           variable={details.shown.variable}
           anchor={details.shown.anchor}
-          inEquation={inLine(details.shown.variable)}
+          inEquation={lineHasRecipeOf(details.shown.variable)}
           onClose={details.close}
         />
       )}

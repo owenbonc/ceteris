@@ -1,6 +1,3 @@
-// The term builder's and details card's domain (5.5): which variables a dataset offers, what each build kind takes,
-// the names it suggests and accepts, and what a recipe says in words. Whether a recipe is in use or fixed is @ceteris/project's.
-// Everything statistical (categories, counts, refused logs) comes from the engine; this only shapes recipes.
 import type { Cell, ColumnKind, Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
 import { columnName, freeName } from '@ceteris/project';
 

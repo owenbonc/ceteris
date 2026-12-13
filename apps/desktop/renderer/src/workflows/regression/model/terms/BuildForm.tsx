@@ -94,7 +94,6 @@ export function BuildForm({
   };
   const variables = variablesOf(dataset);
   const taken = takenNames(dataset, editing?.goes ? termNames(editing.recipe) : []);
-  // An unchanged draft would only copy the recipe it came from.
   const unchanged = editing !== undefined && sameValue(draft, draftOf(editing.recipe));
   const [typed, setTyped] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
