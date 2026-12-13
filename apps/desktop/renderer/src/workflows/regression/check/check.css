@@ -280,6 +280,13 @@
 .vif td:last-child {
   width: 45%;
 }
+.vif td:first-child {
+  min-width: 14ch;
+}
+/* Full-precision figures take the width there, so the bars narrow rather than crush the names. */
+.check-x .vif td:last-child {
+  width: 20%;
+}
 .bar {
   display: block;
   width: 100%;

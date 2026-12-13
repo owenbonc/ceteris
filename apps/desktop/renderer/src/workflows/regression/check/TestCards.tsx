@@ -174,7 +174,8 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
               <Th num>
                 <abbr title="The square root of the VIF: how many times wider the standard error is than with unrelated regressors">SE ×</abbr>
               </Th>
-              <Th>{`0 to ${f.value(scale)}`}</Th>
+              {/* The bars' axis, read at a glance, so at display precision even in the full view. */}
+              <Th>{`0 to ${formatValue(scale)}`}</Th>
             </tr>
           </thead>
           <tbody>
