@@ -5,7 +5,7 @@ import { dialog, type BrowserWindow, type MessageBoxOptions, type OpenDialogOpti
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { Handlers } from '../ipc';
-import { pack, readme, renamed, replicationReadme, unpack, versionWarnings, type Versions } from './ctrs';
+import { pack, readme, renamed, replicationReadme, unpack, versionWarnings } from './ctrs';
 import { serial, withExtension, writeAtomic } from './files';
 import { libraryFile } from './library';
 import { workingCopies } from './working';
@@ -33,26 +33,25 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
   };
 
   /** What a .ctrs file and the replication package share: the log, every dataset as loaded, analysis.py and the versions. */
-  async function shared(projectId: string, analysis: string, versions: EngineVersions): Promise<{ files: Record<string, Uint8Array | string>; running: Versions }> {
+  async function shared(projectId: string, analysis: string, versions: EngineVersions): Promise<Record<string, Uint8Array | string>> {
     const project = await working.project(projectId);
-    const running = { app: version, ...versions };
     const files: Record<string, Uint8Array | string> = {
       'log.jsonl': await working.raw(projectId, 'log.jsonl'),
       'analysis.py': analysis,
-      'versions.json': `${JSON.stringify(running, null, 2)}\n`,
+      'versions.json': `${JSON.stringify({ app: version, ...versions }, null, 2)}\n`,
     };
     for (const { meta } of project.datasets) {
       const { hash, name, bytes } = await working.readData(projectId, meta.hash);
       files[`data/${hash}/${name}`] = bytes;
     }
-    return { files, running };
+    return files;
   }
 
   async function writeCtrs(projectId: string, target: string, analysis: string, versions: EngineVersions): Promise<void> {
-    const { files, running } = await shared(projectId, analysis, versions);
+    const files = await shared(projectId, analysis, versions);
     files['recipe.json'] = await working.raw(projectId, 'recipe.json');
     files['results.json'] = await working.raw(projectId, 'results.json');
-    files['README.txt'] = readme(running);
+    files['README.txt'] = readme(analysis);
     await writeAtomic(target, await pack(files));
   }
 
@@ -227,9 +226,9 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
           'zip',
         );
         if (target === null) return null;
-        const { files, running } = await shared(projectId, analysis, versions);
+        const files = await shared(projectId, analysis, versions);
         files['report.html'] = report;
-        files['README.txt'] = replicationReadme(running);
+        files['README.txt'] = replicationReadme(version, analysis);
         await writeAtomic(target, await pack(files));
         return target;
       }),

@@ -54,6 +54,18 @@ const results: RunResults = {
   tests: [],
 };
 
+// The head of the engine's analysis.py, which both readmes take the Python version and the pip line from.
+const PINS = 'pip install numpy==2.4.6 scipy==1.18.0 pandas==3.0.2 statsmodels==0.14.6 patsy==1.0.2 python-calamine==0.6.2';
+const script = `# -*- coding: utf-8 -*-
+# Ceteris analysis script for the project Returns to education.
+#
+# Ceteris ran Python 3.14.2 with these libraries; other versions can change the last digits of a result:
+#     ${PINS}
+#     python analysis.py
+import pandas
+`;
+const fallback = "# Ceteris couldn't write this script: the engine stopped.\n";
+
 const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
 
 let dir: string;
@@ -102,7 +114,7 @@ describe('saving a project', () => {
     const { project, entries } = await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    expect(await invoke('project:save', { projectId: 'p1', as: false, analysis: 'import pandas\n', versions })).toEqual({ path: file, projectId: 'p1' });
+    expect(await invoke('project:save', { projectId: 'p1', as: false, analysis: script, versions })).toEqual({ path: file, projectId: 'p1' });
     const files = await unzipped(file);
     expect(Object.keys(files).sort()).toEqual(
       ['README.txt', 'analysis.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'recipe.json', 'results.json', 'versions.json'].sort(),
@@ -111,10 +123,20 @@ describe('saving a project', () => {
     expect(JSON.parse(text(files['recipe.json']))).toEqual(project);
     expect(lines(files['log.jsonl'])).toEqual(entries);
     expect(JSON.parse(text(files['results.json']))).toEqual({ A: results });
-    expect(text(files['analysis.py'])).toBe('import pandas\n');
+    expect(text(files['analysis.py'])).toBe(script);
     expect(JSON.parse(text(files['versions.json']))).toEqual({ app: '0.1.0', ...versions });
-    expect(text(files['README.txt'])).toContain('pip install pandas==3.0.2 statsmodels==0.14.6');
+    expect(text(files['README.txt'])).toContain(`install Python 3.14.2 and the libraries Ceteris ran with:\n\n    ${PINS}\n`);
     expect(await invoke('project:recent')).toMatchObject([{ id: 'p1', path: file, name: 'Returns to education' }]);
+  });
+
+  it('says in README.txt that the script couldn’t be written when analysis.py is the fallback note, and pins nothing', async () => {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: fallback, versions });
+    const readme = text((await unzipped(file))['README.txt']);
+    expect(readme).toContain('Ceteris couldn’t write analysis.py');
+    expect(readme).not.toContain('pip install');
   });
 
   it('reopens with every run intact, and a re-save’s log begins with the old log unchanged', async () => {
@@ -195,7 +217,7 @@ describe('the replication package', () => {
     const { entries } = await started();
     const file = path.join(dir, 'returns replication.zip');
     saveTo(file);
-    expect(await invoke('project:exportPackage', { projectId: 'p1', report, analysis: 'import pandas\n', versions })).toBe(file);
+    expect(await invoke('project:exportPackage', { projectId: 'p1', report, analysis: script, versions })).toBe(file);
     expect(dialog.showSaveDialog).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('contains its datasets') as unknown }));
     const files = await unzipped(file);
     expect(Object.keys(files).sort()).toEqual(['README.txt', 'analysis.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json'].sort());
@@ -203,11 +225,11 @@ describe('the replication package', () => {
     expect(files['log.jsonl']).toEqual(new Uint8Array(await readFile(path.join(userData, 'working', 'p1', 'log.jsonl'))));
     expect(lines(files['log.jsonl'])).toEqual(entries);
     expect(text(files['report.html'])).toBe(report);
-    expect(text(files['analysis.py'])).toBe('import pandas\n');
+    expect(text(files['analysis.py'])).toBe(script);
     expect(JSON.parse(text(files['versions.json']))).toEqual({ app: '0.1.0', ...versions });
     const readme = text(files['README.txt']);
     for (const name of ['report.html', 'analysis.py', 'data/', 'log.jsonl', 'versions.json']) expect(readme).toContain(name);
-    expect(readme).toContain('pip install pandas==3.0.2 statsmodels==0.14.6');
+    expect(readme).toContain(`install Python 3.14.2 and the libraries Ceteris ran with:\n\n    ${PINS}\n`);
     expect(await readdir(dir)).toEqual(['returns replication.zip', 'user-data']);
   });
 
@@ -244,6 +266,20 @@ describe('the replication package', () => {
     }
     // Wooldridge Example 3.2 (equation 3.19): log(wage) on educ, exper and tenure gives educ .092.
     expect(python(['-I', 'analysis.py'], { cwd: folder })).toMatch(/\beduc\b.*0\.09203/);
+    // The engine's own header, read by the readme: a change to its wording fails here.
+    const pins = python(['-c', 'import numpy, scipy, pandas, statsmodels, patsy as p; print(" ".join(f"{m.__name__}=={m.__version__}" for m in (numpy, scipy, pandas, statsmodels, p)))']);
+    const native = python(['-c', 'import platform; print(platform.python_version())']).trim();
+    expect(text((await unzipped(file))['README.txt'])).toContain(`install Python ${native} and the libraries Ceteris ran with:\n\n    pip install ${pins.trim()}\n`);
+  });
+
+  it('says in its README.txt that the script couldn’t be written when analysis.py is the fallback note', async () => {
+    await started();
+    const file = path.join(dir, 'returns replication.zip');
+    saveTo(file);
+    await invoke('project:exportPackage', { projectId: 'p1', report, analysis: fallback, versions });
+    const readme = text((await unzipped(file))['README.txt']);
+    expect(readme).toContain('Ceteris couldn’t write analysis.py');
+    expect(readme).not.toContain('pip install');
   });
 
   it('writes only where the dialog answers, and nothing when it is cancelled', async () => {
