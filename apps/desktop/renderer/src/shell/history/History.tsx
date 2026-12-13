@@ -3,7 +3,7 @@
 // robustness row of the locked model in one click, which counts as a look.
 import type { Run } from '@ceteris/contracts';
 import { runName } from '@ceteris/project';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { actions, useSession } from '../../state';
 import { Button, IconButton, cx } from '../../ui/buttons';
 import { Panel } from '../../ui/card';
@@ -19,6 +19,8 @@ export type HistoryProps = {
   threadId: string;
   /** The run the step shows. */
   current: string | null;
+  /** The last estimate found the current run's model already run and brought that run back (5.10). */
+  reopened: boolean;
   /** The runs side by side, or null while no comparison is open. */
   compared: string[] | null;
   onCompare: (runIds: string[] | null) => void;
@@ -26,25 +28,14 @@ export type HistoryProps = {
   onStart: (run: Run) => void;
 };
 
-export function History({ threadId, current, compared, onCompare, onStart }: HistoryProps) {
+export function History({ threadId, current, reopened, compared, onCompare, onStart }: HistoryProps) {
   const session = useSession();
   const key = usePlaceKey();
   const [picked, setPicked] = useDraft<string[]>(key, 'history:picked', compared ?? []);
   const [noting, setNoting] = useState<string | null>(null);
-  const [reopened, setReopened] = useState<string | null>(null);
   const project = session?.project;
   const thread = project?.threads.find((t) => t.id === threadId);
   const runs = project?.runs.filter((r) => r.threadId === threadId) ?? [];
-  // Re-estimating a model already run brings its run back: the same row, marked reopened, never a new one (5.10). A
-  // run that existed when the step last changed run is reopened; one made since is new.
-  const seen = useRef({ ids: new Set(runs.map((r) => r.id)), current, started: false });
-  useEffect(() => {
-    const before = seen.current;
-    if (current === before.current) return;
-    setReopened(current !== null && before.ids.has(current) && !before.started ? current : null);
-    seen.current = { ids: new Set(runs.map((r) => r.id)), current, started: false };
-  }, [current]);
-
   if (!project || !thread || runs.length < 2) return null;
   const number = (run: Run) => runs.indexOf(run) + 1;
   const locked = thread.lockedRunId;
@@ -76,7 +67,7 @@ export function History({ threadId, current, compared, onCompare, onStart }: His
       }
     >
       <p className="hist-said" aria-live="polite">
-        {reopened && `Reopened Run ${String(runs.findIndex((r) => r.id === reopened) + 1)}: the same model, so nothing was run again.`}
+        {reopened && `Reopened Run ${String(runs.findIndex((r) => r.id === current) + 1)}: the same model, so nothing was run again.`}
       </p>
       <ul className="hist-list">
         {[...runs].reverse().map((run) => {
@@ -113,7 +104,6 @@ export function History({ threadId, current, compared, onCompare, onStart }: His
                     size="sm"
                     label={`Start the next change from Run ${n}`}
                     onClick={() => {
-                      seen.current.started = true;
                       onStart(run);
                     }}
                   />
@@ -143,7 +133,7 @@ export function History({ threadId, current, compared, onCompare, onStart }: His
               <span className="hist-meta small muted tn">
                 Run {n}
                 {isCurrent && ' · current'}
-                {reopened === run.id && ' · reopened'}
+                {isCurrent && reopened && ' · reopened'}
                 {run.lookedAt ? (
                   <>
                     {' · '}
@@ -170,33 +160,24 @@ export function History({ threadId, current, compared, onCompare, onStart }: His
   );
 }
 
-/** A run's note: Enter keeps it, Escape leaves it as it was; an empty note removes it. */
+/** A run's note: leaving the field keeps it, Enter leaves it, Escape puts it back first; an empty note removes it. */
 function NoteField({ run, label, onDone }: { run: Run; label: string; onDone: () => void }) {
-  const [text, setText] = useState(run.note ?? '');
-  // Enter or Escape has settled it, so the blur as the field goes adds nothing.
-  const settled = useRef(false);
-  const finish = (keep: boolean) => {
-    if (settled.current) return;
-    settled.current = true;
-    if (keep && text.trim() !== (run.note ?? '')) attempt(actions.noteRun(run.id, text));
-    onDone();
-  };
+  const note = run.note ?? '';
   return (
     <input
       className="field-input hist-note-input"
       aria-label={label}
       placeholder="A note on this run"
       autoFocus
-      value={text}
-      onChange={(event) => {
-        setText(event.currentTarget.value);
-      }}
+      defaultValue={note}
       onKeyDown={(event) => {
-        if (event.key === 'Escape') finish(false);
-        if (event.key === 'Enter') finish(true);
+        if (event.key === 'Escape') event.currentTarget.value = note;
+        if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur();
       }}
-      onBlur={() => {
-        finish(true);
+      onBlur={(event) => {
+        const text = event.currentTarget.value;
+        if (text.trim() !== note) attempt(actions.noteRun(run.id, text));
+        onDone();
       }}
     />
   );

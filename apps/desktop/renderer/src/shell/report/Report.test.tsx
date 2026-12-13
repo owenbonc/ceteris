@@ -187,8 +187,8 @@ function page(): string {
 
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
-function History({ threadId, current = null }: { threadId: string; current?: string | null }) {
-  return wrap(threadId, <views.History threadId={threadId} current={current} compared={null} onCompare={() => undefined} onStart={() => undefined} />);
+function History({ threadId, current = null, reopened = false }: { threadId: string; current?: string | null; reopened?: boolean }) {
+  return wrap(threadId, <views.History threadId={threadId} current={current} reopened={reopened} compared={null} onCompare={() => undefined} onStart={() => undefined} />);
 }
 
 describe('History', () => {
@@ -235,11 +235,13 @@ describe('History', () => {
     const r1 = await run(threadId, ['educ']);
     const r2 = await run(threadId, ['educ', 'exper'], r1);
     const view = render(<History threadId={threadId} current={r2} />);
-    expect(await run(threadId, ['educ'], r2)).toBe(r1);
-    view.rerender(<History threadId={threadId} current={r1} />);
+    const again = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ'], se: 'HC1' }, r2);
+    expect(again.run.id).toBe(r1);
+    view.rerender(<History threadId={threadId} current={again.run.id} reopened={again.reopened} />);
     expect(screen.getByText(/Run 1 · current · reopened/)).toBeTruthy();
-    const r3 = await run(threadId, ['educ', 'tenure'], r1);
-    view.rerender(<History threadId={threadId} current={r3} />);
+    expect(screen.getByText('Reopened Run 1: the same model, so nothing was run again.')).toBeTruthy();
+    const r3 = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'tenure'], se: 'HC1' }, r1);
+    view.rerender(<History threadId={threadId} current={r3.run.id} reopened={r3.reopened} />);
     expect(screen.getByText(/Run 3 · current/).textContent).not.toContain('reopened');
     expect(screen.queryByText(/reopened/)).toBeNull();
   });
@@ -254,6 +256,18 @@ describe('History', () => {
     await user.type(screen.getByRole('textbox', { name: 'Note on Run 1' }), 'the textbook model{Enter}');
     await waitFor(() => {
       expect(project().runs[0]?.note).toBe('the textbook model');
+    });
+    expect(screen.queryByRole('textbox', { name: 'Note on Run 1' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Edit the note on Run 1' }));
+    await user.type(screen.getByRole('textbox', { name: 'Note on Run 1' }), ', dropped{Escape}');
+    expect(screen.queryByRole('textbox', { name: 'Note on Run 1' })).toBeNull();
+    await settle();
+    expect(project().runs[0]?.note).toBe('the textbook model');
+    await user.click(screen.getByRole('button', { name: 'Add a note to Run 2' }));
+    await user.type(screen.getByRole('textbox', { name: 'Note on Run 2' }), 'with experience');
+    await user.click(document.body);
+    await waitFor(() => {
+      expect(project().runs[1]?.note).toBe('with experience');
     });
   });
 });

@@ -506,16 +506,16 @@ export const actions = {
   /**
    * Runs, through the bridge: an existing run with the same spec and hashes reopens, with no new run and no new look
    * (5.10). Estimating never unlocks: Model unlocks a locked estimand when its model changes. warnings: the engine's
-   * notes on the built terms, such as rows a log left out (5.5).
+   * notes on the built terms, such as rows a log left out (5.5); reopened: an existing run came back.
    */
-  async estimate(threadId: string, spec: ModelSpec, parentId?: string): Promise<{ run: Run; view: RunView; warnings: string[] }> {
+  async estimate(threadId: string, spec: ModelSpec, parentId?: string): Promise<{ run: Run; view: RunView; warnings: string[]; reopened: boolean }> {
     const { dataset } = domain.threadOf(current().project, threadId);
     if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
     const { clean, terms } = domain.datasetOf(current().project, dataset);
     const { pipelineHash, recipeHash, warnings } = await engine.request('applyPipeline', { dataset, clean, terms });
     const key = { threadId, spec, pipelineHash, recipeHash };
     const existing = domain.findRun(current().project, key);
-    if (existing) return { run: existing, view: await theBridge().estimate(current().project, existing.id), warnings };
+    if (existing) return { run: existing, view: await theBridge().estimate(current().project, existing.id), warnings, reopened: true };
 
     const fresh: Run = { id: newId(), createdAt: now(), ...key, ...(parentId !== undefined && { parentId }), tests: [] };
     // Fitted before it is recorded, since its observation count decides the estimand's small-sample rule (rule 10).
@@ -533,7 +533,7 @@ export const actions = {
         if (errors.length > 0) throw errors[0];
       });
     }
-    return { run, view: await theBridge().estimate(current().project, run.id), warnings };
+    return { run, view: await theBridge().estimate(current().project, run.id), warnings, reopened: false };
   },
 
   runView: (runId: string): Promise<RunView> => theBridge().estimate(current().project, runId),

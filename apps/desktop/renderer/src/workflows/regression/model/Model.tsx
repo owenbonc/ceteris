@@ -125,6 +125,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   }
   const [classical, setClassical] = useDraft(key, 'classical', false);
   const [compared, setCompared] = useDraft<string[] | null>(key, 'compare', null);
+  const [reopened, setReopened] = useState<string | null>(null);
   const [view, setView] = useState<RunView | null>(null);
   const [tests, setTests] = useState<TestItem[]>([]);
   const [helpers, setHelpers] = useState<HelperItem[]>([]);
@@ -284,6 +285,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
       const spec: ModelSpec = { outcome, regressors, ...choice };
       const result = await actions.estimate(thread.id, spec, run?.id);
       setRunId(result.run.id);
+      setReopened(result.reopened ? result.run.id : null);
       setView(result.view);
       setWarnings(result.warnings);
       setFailure(null);
@@ -303,6 +305,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   /** History's "start from this run": its model comes back into the equation, shown, and the next estimate grows from it. */
   const startFrom = (from: Run) => {
     setRunId(from.id);
+    setReopened(null);
     setTerms(from.spec.regressors.map((t) => columnName(t, dataset.clean)));
     setSe(choiceOf(from.spec));
     setWarnings([]);
@@ -625,7 +628,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
                 results
               )}
               <div className="model-side">
-                <History threadId={thread.id} current={runId} compared={compared} onCompare={setCompared} onStart={startFrom} />
+                <History threadId={thread.id} current={runId} reopened={reopened !== null && reopened === runId} compared={compared} onCompare={setCompared} onStart={startFrom} />
                 {testsCard}
               </div>
             </div>
