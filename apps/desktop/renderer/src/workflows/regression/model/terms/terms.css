@@ -1,0 +1,253 @@
+/* The term builder and the variable details card (5.5). */
+
+/* ---------- the builder: a small window over the step as it stands, which stays in view behind it ---------- */
+.builder {
+  position: fixed;
+  z-index: 31;
+  top: 18vh;
+  left: 50%;
+  translate: -50% 0;
+  width: min(600px, calc(100vw - 64px));
+  max-height: 72vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) 18px 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-dialog);
+  box-shadow: var(--shadow-dialog);
+  outline: 0;
+  transition:
+    opacity var(--dur-dialog) var(--ease-out),
+    transform var(--dur-dialog) var(--ease-out);
+}
+.builder[data-starting-style],
+.builder[data-ending-style] {
+  opacity: 0;
+  transform: translateY(8px) scale(0.98);
+}
+.builder[data-ending-style] {
+  transition-duration: var(--dur-hover);
+}
+.builder-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.builder-title {
+  font-size: var(--text-lg);
+}
+.builder-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+.builder-tab[aria-selected='true'] {
+  border-color: var(--ink-2);
+  font-weight: 500;
+}
+.builder-panel {
+  outline: 0;
+}
+.build-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.build-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.build-factor {
+  width: 96px;
+}
+.build-note,
+.build-warn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.build-note > .icon {
+  color: var(--rz);
+}
+.build-warn > .icon {
+  color: var(--bad);
+  flex: none;
+}
+.build-submit {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.build-submit > .small {
+  margin-right: auto;
+  align-self: center;
+}
+.build-name {
+  flex: 1;
+  max-width: 260px;
+  margin-right: auto;
+}
+.build-table-wrap {
+  max-height: 280px;
+  overflow: auto;
+}
+.build-table caption {
+  text-align: left;
+  padding-bottom: var(--space-1);
+}
+.build-dummy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+.build-dummy-name {
+  width: 150px;
+  padding: 4px var(--space-2);
+}
+.build-dummy .field-error {
+  flex-basis: 100%;
+}
+.chip-on {
+  border-color: var(--ink-2);
+  padding-right: 2px;
+}
+
+/* the refused log: the reason, then the two ways on as rows */
+.log-refused {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.log-options {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+.log-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 10px var(--space-1);
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  border-radius: var(--r-control);
+  background: none;
+  text-align: left;
+  transition: background-color var(--dur-hover);
+}
+.log-option:hover {
+  background: var(--hover);
+}
+.log-option > span {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- the details card: beside its variable, growing from that side ---------- */
+.vcard-positioner {
+  z-index: 35;
+}
+.vcard {
+  width: 312px;
+  max-height: var(--available-height);
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow-pop);
+  outline: 0;
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity var(--dur-hover) var(--ease-out),
+    scale var(--dur-hover) var(--ease-out);
+}
+.vcard[data-starting-style],
+.vcard[data-ending-style] {
+  opacity: 0;
+  scale: 0.97;
+}
+.vcard[data-ending-style] {
+  transition-duration: var(--dur-out);
+}
+.vcard-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+.vcard-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.vcard-end {
+  margin-left: auto;
+  display: flex;
+}
+.vcard-name {
+  font-weight: 600;
+}
+.vcard-recipe {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.vcard-recipe > span {
+  flex: 1;
+}
+.vcard-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+.vcard-apart {
+  justify-content: flex-start;
+  align-items: center;
+  margin: 0;
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-3);
+}
+.vcard-cats {
+  overflow-wrap: anywhere;
+}
+.vcard .build-row .select {
+  max-width: 130px;
+}
+.vstats {
+  display: flex;
+  gap: var(--space-5);
+  margin: 0;
+}
+.vstats dt {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.vstats dd {
+  margin: 0;
+}
+.vstats-full {
+  padding: var(--space-4) 18px;
+  font-size: var(--text-lg);
+}
+
+/* A long list of variables scrolls inside a menu that fits below its picker, so it never flips back and forth. */
+body:has(.builder, .vcard) .select-menu {
+  max-height: min(320px, var(--available-height));
+}
+.build-table td {
+  vertical-align: middle;
+}
+.build-focus {
+  text-align: center;
+}
