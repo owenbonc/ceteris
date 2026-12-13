@@ -19,6 +19,15 @@ export type ProjectContext = { userData: string; window: () => BrowserWindow | n
 
 type EngineVersions = ChannelInput<'project:save'>['versions'];
 
+/** A failed write in the user's words, by the system's error code. */
+const WRITE_FAILURES: Record<string, string> = {
+  ENOENT: 'its folder is gone',
+  ENOSPC: 'the disk is full',
+  EACCES: 'Ceteris isn’t allowed to write there',
+  EPERM: 'Ceteris isn’t allowed to write there',
+  EROFS: 'Ceteris isn’t allowed to write there',
+};
+
 /** The project and group handlers, and whether a project is open, which quitting must close first (5.11). */
 export function projectFiles({ userData, window, version }: ProjectContext): { handlers: ProjectHandlers; isOpen: () => boolean } {
   const library = libraryFile(userData);
@@ -64,9 +73,8 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     try {
       await writeCtrs(projectId, target, analysis, versions);
     } catch (error) {
-      const code = error instanceof Error && 'code' in error ? error.code : null;
-      const why =
-        code === 'ENOENT' ? 'its folder is gone' : code === 'ENOSPC' ? 'the disk is full' : code === 'EACCES' || code === 'EPERM' || code === 'EROFS' ? 'Ceteris isn’t allowed to write there' : error instanceof Error ? error.message : String(error);
+      const code = error instanceof Error && 'code' in error ? String(error.code) : '';
+      const why = WRITE_FAILURES[code] ?? (error instanceof Error ? error.message : String(error));
       throw new Error(`Ceteris couldn’t write ${path.basename(target)}: ${why}. Your work is safe in Ceteris: use File › Save As to save it somewhere else.`, { cause: error });
     }
   }
@@ -125,8 +133,9 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
       return inCopy(projectId, async () => {
         if (projectId === current) throw new Error('That project is open: close it before deleting it.');
         if (!(await confirmDelete(entry.name))) return false;
-        await working.remove(projectId);
+        // The entry goes first: a copy left by a failed removal is offered back, never listed without its files.
         await library.discard(projectId);
+        await working.remove(projectId);
         return true;
       });
     },
