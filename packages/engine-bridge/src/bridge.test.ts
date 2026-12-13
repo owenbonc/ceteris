@@ -151,7 +151,7 @@ function fakeEngine(frame: ColumnMeta[]) {
         coefs: ['const', ...spec.regressors].map(coef),
         r2: secret(),
         adjR2: secret(),
-        f: { stat: secret(), p: secret(), robust: true, classical: { statistic: secret(), p: secret() }, hc3: { statistic: secret(), p: secret() } },
+        f: { stat: secret(), p: secret(), df: [2, 520], robust: true, classical: { statistic: secret(), p: secret() }, hc3: { statistic: secret(), p: secret() } },
         seType: spec.se,
         // Marks which small-sample setting the result was estimated under.
         mde: smallSample ? 0.0123 : 0.0456,

@@ -129,7 +129,7 @@ export const estimateResult = z.strictObject({
   coefs: z.array(coef),
   r2: z.number(),
   adjR2: z.number(),
-  f: z.strictObject({ stat: z.number(), p: z.number(), robust: z.boolean(), classical: statP.optional(), hc3: statP.optional() }),
+  f: z.strictObject({ stat: z.number(), p: z.number(), df: z.tuple([count, count]), robust: z.boolean(), classical: statP.optional(), hc3: statP.optional() }),
   seType,
   clusterBy: name.optional(),
   // Minimum detectable effect: 2.8 times the focus's SE under the SE the conclusion follows (5.5).

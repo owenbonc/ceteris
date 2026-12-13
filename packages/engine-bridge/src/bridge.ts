@@ -2,7 +2,6 @@
 // through reveal(runId), after the look is in the log.
 import type {
   CleanBlock,
-  ColumnMeta,
   FrameKey,
   HelperRequest,
   HelperView,
@@ -17,9 +16,9 @@ import type {
   Visibility,
 } from '@ceteris/contracts';
 import type { EstimateResult, HelperResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
-import { columnName, datasetOf, sameValue, variableName } from '@ceteris/project';
+import { builtFrom, datasetOf, frameLogs, logColumns, sameValue, variableName, type LogColumn } from '@ceteris/project';
 import type { EngineClient } from './client';
-import { builtFrom, helperTerms, helperView, runView, testTerms, testView, visibility, type LogColumn } from './mask';
+import { helperTerms, helperView, runView, testTerms, testView, visibility } from './mask';
 
 /** Requests whose results rule 5 can hide go through estimate, test and helper instead. */
 export type OpenRequest = Exclude<RequestType, 'estimate' | 'runTest' | 'helper'>;
@@ -45,12 +44,11 @@ type RunContext = {
   clean: CleanBlock[];
   recipes: TermRecipe[];
   smallSample: boolean;
+  /** The columns typed log now, which the helper reads as logs. */
   logs: LogColumn[];
-  logHistory: LogColumn[];
+  /** Those and the columns typed log before, which rule 5 hides through. */
+  frameLogs: LogColumn[];
 };
-
-const logColumns = (columns: ColumnMeta[], clean: CleanBlock[]): LogColumn[] =>
-  columns.flatMap((c) => (c.kind === 'log' ? [{ name: columnName(c.name, clean), of: columnName(c.logOf, clean) }] : []));
 
 function contextOf(project: Project, runId: string): RunContext {
   const run = project.runs.find((r) => r.id === runId);
@@ -64,7 +62,7 @@ function contextOf(project: Project, runId: string): RunContext {
   const focus = variableName(thread.estimand.focus, clean, recipes);
   if (!focus) throw new Error(`Run ${runId}'s term recipes lack its variable of interest.`);
   const key = { dataset: thread.dataset, pipeline: run.pipelineHash, recipes: run.recipeHash };
-  const { meta, logHistory } = datasetOf(project, thread.dataset);
+  const dataset = datasetOf(project, thread.dataset);
   return {
     run,
     key,
@@ -72,8 +70,8 @@ function contextOf(project: Project, runId: string): RunContext {
     clean,
     recipes,
     smallSample: thread.smallSample,
-    logs: logColumns(meta.columns, clean),
-    logHistory: logHistory.map((l) => ({ name: columnName(l.column, clean), of: columnName(l.of, clean) })),
+    logs: logColumns(dataset.meta.columns, clean),
+    frameLogs: frameLogs(dataset, clean),
   };
 }
 
@@ -229,7 +227,7 @@ export class Bridge {
   }
 
   #hidden(context: RunContext, held: Held): Set<string> {
-    return builtFrom(context.focus, context.recipes, [...context.logs, ...context.logHistory, ...held.logs]);
+    return builtFrom(context.focus, context.recipes, [...context.frameLogs, ...held.logs]);
   }
 
   #view(context: RunContext, held: Held): RunView {

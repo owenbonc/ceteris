@@ -65,6 +65,7 @@ def test_every_number_matches_native_statsmodels_under_each_se_type(wage, se):
     close(result["f"]["p"], reference.f_pvalue)
     close(result["f"]["classical"]["statistic"], classical.fvalue)
     close(result["f"]["classical"]["p"], classical.f_pvalue)
+    assert result["f"]["df"] == [reference.df_model, reference.df_resid]
     assert result["f"]["robust"] is (se != "classical")
     assert "hc3" not in result["f"]
     close(result["mde"], 2.8 * reference.bse["marrfem"])
@@ -101,6 +102,8 @@ def test_cluster_robust_ses_match_native_statsmodels(wooldridge_data):
         close(coef["ci"], reference.conf_int().loc[term(name)].tolist())
     close(result["f"]["stat"], reference.fvalue)
     close(result["f"]["p"], reference.f_pvalue)
+    # The overall F's second degree of freedom is the clusters less one (rule 10).
+    assert result["f"]["df"] == [len(regressors), panel["nr"].nunique() - 1]
 
 
 def test_under_250_rows_every_number_carries_the_hc3_column_and_the_mde_follows_it(wooldridge_data):
