@@ -129,13 +129,13 @@ describe('changeRecipe saves a changed recipe as a new one (5.5)', () => {
 });
 
 describe('renaming a column', () => {
-  it('is one change: the Rename block, logged as a sample change, and every recipe built on the column follows it', () => {
+  it('is one change: the Rename block, never a sample change, and every recipe built on the column follows it', () => {
     const s = story(true);
     s.apply(renameColumn(s.project, { dataset: hash('a'), column: 'educ', to: 'schooling', blockId: 'b1', pipelineHash: hash('e'), now: at(5) }));
     const own = s.project.datasets[0];
     expect(own?.clean).toEqual([{ id: 'b1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]);
     expect(own?.terms[0]?.inputs).toEqual(['schooling']);
-    expect(s.log.at(-1)).toMatchObject({ type: 'sampleChange', change: 'added', pipelineHash: hash('e') });
+    expect(s.log.filter((e) => e.type === 'sampleChange')).toEqual([]);
   });
 });
 

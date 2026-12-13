@@ -202,6 +202,54 @@ describe('Clean after a look', () => {
   });
 });
 
+describe('a Rename after a look', () => {
+  const look: LogEntry = { type: 'look', at: '2026-12-13T00:00:00.000Z', runId: 'r', threadId: 't1' };
+
+  test.each([
+    ['switched off', async (user: ReturnType<typeof userEvent.setup>) => { await user.click(await screen.findByRole('switch', { name: 'Rename on' })); }],
+    ['deleted', async (user: ReturnType<typeof userEvent.setup>) => { await user.click(await screen.findByRole('button', { name: 'Delete Rename' })); }],
+    [
+      'edited',
+      async (user: ReturnType<typeof userEvent.setup>) => {
+        await user.click(await screen.findByRole('button', { name: /^Rename/ }));
+        const to = await screen.findByRole('textbox', { name: 'New name' });
+        await user.clear(to);
+        await user.type(to, 'pay');
+        await user.click(screen.getByRole('button', { name: 'Apply change' }));
+      },
+    ],
+  ])('is applied at once when %s: a Rename changes no rows, so it is never a sample change', async (_, act) => {
+    const user = userEvent.setup();
+    open([rename], [thread('educ', 'lwage')], [look]);
+    show(<Clean dataset={hash} />);
+    await act(user);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(store.actions.changeClean).toHaveBeenCalledOnce();
+  });
+
+  test('added from the editor, is applied at once; a Filter added the same way still asks first', async () => {
+    const user = userEvent.setup();
+    open([], [thread('educ', 'lwage')], [look]);
+    show(<Clean dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: 'Add a block' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^Rename/ }));
+    await user.click(await screen.findByRole('combobox', { name: 'Column to rename' }));
+    await user.click(await screen.findByRole('option', { name: 'wage' }));
+    await user.type(screen.getByRole('textbox', { name: 'New name' }), 'pay');
+    await user.click(screen.getByRole('button', { name: 'Add block' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(changed()).toEqual([{ id: expect.any(String) as unknown, enabled: true, kind: 'rename', params: { from: 'wage', to: 'pay' } }]);
+    await user.click(screen.getByRole('button', { name: 'Add a block' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^Filter/ }));
+    await user.click(await screen.findByRole('combobox', { name: 'Column' }));
+    await user.click(await screen.findByRole('option', { name: 'educ' }));
+    await user.type(screen.getByRole('textbox', { name: 'Value' }), '12');
+    await user.click(screen.getByRole('button', { name: 'Add block' }));
+    expect(screen.getByRole('alertdialog').textContent).toContain('sample change');
+    expect(store.actions.changeClean).toHaveBeenCalledOnce();
+  });
+});
+
 describe('a health finding', () => {
   test('the first is selected when Clean opens with no block open, its rows beside the list from the engine by row number', async () => {
     const user = userEvent.setup();
@@ -321,13 +369,13 @@ describe('a refused pipeline change', () => {
     const look: LogEntry = { type: 'look', at: '2026-12-13T00:00:00.000Z', runId: 'r', threadId: 't1' };
     open([rename, filter], [thread('educ', 'lwage')], [look]);
     show(<Clean dataset={hash} />);
-    await user.click(await screen.findByRole('switch', { name: 'Rename on' }));
+    await user.click(await screen.findByRole('switch', { name: 'Filter on' }));
     await user.click(screen.getByRole('button', { name: 'Apply change' }));
     const pipeline = screen.getByText('Pipeline').closest('section') ?? document.body;
     await waitFor(() => {
       expect(pipeline.textContent).toContain('no column called hourly_wage');
     });
-    expect(screen.getByRole('switch', { name: 'Rename on' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('switch', { name: 'Filter on' }).getAttribute('aria-checked')).toBe('true');
   });
 });
 

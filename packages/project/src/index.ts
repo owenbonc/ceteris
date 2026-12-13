@@ -134,7 +134,8 @@ export function addDataset(project: Project, { dataset, now }: { dataset: Datase
 }
 
 /**
- * pipelineHash: the engine's hash of the new pipeline; logs a sampleChange per block that changed (5.10). Recipes name
+ * pipelineHash: the engine's hash of the new pipeline; logs a sampleChange per block that changed, unless only names
+ * changed (5.10). Recipes name
  * their inputs as the pipeline names them, so each input naming a loaded column follows that column to its new name.
  */
 export function changeClean(
@@ -143,10 +144,43 @@ export function changeClean(
 ): Change {
   const before = datasetOf(project, dataset);
   const terms = followColumns(before, clean);
-  const entries = blockChanges(before.clean, clean).map(
+  const entries = (namesOnly(before, clean) ? [] : blockChanges(before.clean, clean)).map(
     ({ change, block }): LogEntry => ({ type: 'sampleChange', at: now, dataset, pipelineHash, change, block }),
   );
   return { project: updateDataset(project, dataset, (d) => ({ ...d, clean, terms })), entries };
+}
+
+/**
+ * Whether the pipeline differs from the dataset's only in names: every block that works on rows does the same, in the
+ * same order, on the same loaded columns. A Rename changes no rows, so it is never a sample change (5.2).
+ */
+export function namesOnly(dataset: Dataset, clean: CleanBlock[]): boolean {
+  return sameValue(rowWork(dataset, dataset.clean), rowWork(dataset, clean));
+}
+
+/** The report's line of each Rename block that is on, old name to new, or null with none (5.2). */
+export function renameLine(clean: CleanBlock[]): string | null {
+  const renames = clean.flatMap((b) => (b.kind === 'rename' && b.enabled ? [`${b.params.from} → ${b.params.to}`] : []));
+  return renames.length > 0 ? `Renamed: ${renames.join(', ')}` : null;
+}
+
+/** The pipeline's blocks that work on rows, each column named as loaded. */
+function rowWork({ meta }: Dataset, clean: CleanBlock[]): CleanBlock[] {
+  return clean.flatMap((block, index): CleanBlock[] => {
+    const loaded = (name: string) => meta.columns.find((c) => columnName(c.name, clean.slice(0, index)) === name)?.name ?? name;
+    switch (block.kind) {
+      case 'rename':
+        return [];
+      case 'filter':
+        return [{ ...block, params: { ...block.params, column: loaded(block.params.column) } }];
+      case 'dropMissing':
+        return [{ ...block, params: { columns: block.params.columns.map(loaded) } }];
+      case 'markMissing':
+        return [{ ...block, params: { ...block.params, columns: block.params.columns.map(loaded) } }];
+      case 'dropDuplicates':
+        return [block];
+    }
+  });
 }
 
 /** The dataset's recipes with each input that names a loaded column renamed to that column's name under the new pipeline. */

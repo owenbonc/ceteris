@@ -2,7 +2,7 @@
 // the original data to the rows used. Every block turns off, moves (drag or keyboard) and deletes; the original data never
 // changes. A change after an estimand's first look says first that the report lists it as a sample change (rule 3).
 import type { Cell, CleanBlock, Dataset } from '@ceteris/contracts';
-import { columnName } from '@ceteris/project';
+import { columnName, namesOnly } from '@ceteris/project';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, plainMessage, useSession } from '../../state';
 import { Button, IconButton, cx } from '../../ui/buttons';
@@ -60,9 +60,9 @@ export function Clean({ dataset: hash }: { dataset: string }) {
       setError(plainMessage(failure));
     }
   };
-  /** Every change goes through here: after a look it asks first (rule 3). */
+  /** Every change goes through here: after a look one that touches rows asks first (rule 3); a Rename touches none. */
   const change = (next: Pending) => {
-    if (looked) setPending(next);
+    if (looked && !namesOnly(dataset, next.update(clean))) setPending(next);
     else void commit(next);
   };
 
