@@ -11,7 +11,9 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { builtFrom, frameLogs } from '@ceteris/project';
 import { python, unzipTo } from '../main/projects/rerun.test-util';
+import { formatFull, formatP, formatValue } from '../renderer/src/ui/format';
 import { launch, saveTo } from './support';
 
 let dir: string;
@@ -111,7 +113,6 @@ const saved = async () => {
 
 test('WAGE1 from the start screen to the Report, saved, reopened with every run, and rerun outside the app', async () => {
   test.setTimeout(600_000);
-  // Data, Clean with one block that drops rows, and Summary.
   await page.getByRole('button', { name: 'WAGE1', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Rows of WAGE1 as loaded' })).toBeVisible({ timeout: 60_000 });
   await button('Next: Clean').click();
@@ -127,7 +128,6 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   await button('Next: Summary').click();
   await expect(page.getByRole('img', { name: /^Histogram of/ })).toBeVisible({ timeout: 60_000 });
 
-  // The estimand: the wage question, lwage on educ, a reading and an expected sign.
   await button('Next: Estimand').click();
   await page.getByRole('textbox', { name: 'Question' }).fill('What is the return to a year of education?');
   await button('Outcome: choose a variable').click();
@@ -140,7 +140,6 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   await button('Next: Model').click();
   await expect(heading('Model')).toBeVisible({ timeout: 60_000 });
 
-  // Run 1 without the marital groups; run 2 is Example 7.6, its three combination dummies built in the term builder.
   for (const name of ['exper', 'expersq', 'tenure', 'tenursq']) await addByKeyboard(name);
   await estimate();
   await button('Build a new variable').click();
@@ -163,15 +162,20 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   await addByKeyboard(/, 3 dummies\. Enter adds it to the equation$/);
   await estimate();
   for (const name of ['marrmale', 'marrfem', 'singfem']) await expect(page.locator('.res-table').getByRole('row', { name: new RegExp(`^${name} `) })).toBeVisible();
-  // A joint test of two controls, which the rerun must reproduce too.
   await page.getByRole('button', { name: /Do several terms matter together/ }).click();
   const tester = page.getByRole('dialog', { name: 'New test' });
   await tester.getByRole('button', { name: 'tenure', exact: true }).click();
   await tester.getByRole('button', { name: 'tenursq', exact: true }).click();
   await tester.getByRole('button', { name: 'Run test' }).click();
   await expect(page.locator('.tl-item')).toContainText('Do tenure and tenursq matter together?', { timeout: 60_000 });
+  // Run 3 is run 2 under classical SEs; back to HC1 reopens run 2.
+  const seChip = page.getByRole('button', { name: /^Standard error type/ });
+  for (const [se, shown] of [['Classical', 'classical'], ['HC1', 'HC1']] as const) {
+    await seChip.click();
+    await page.getByRole('menuitemradio', { name: new RegExp(`^${se}`) }).click();
+    await expect(seChip).toHaveAccessibleName(`Standard error type: ${shown}. Change it`, { timeout: 60_000 });
+  }
   const history = page.getByRole('region', { name: 'History' });
-  // History's comparison, with the nested test of run 2's extra terms.
   await history.getByRole('checkbox', { name: 'Compare Run 1' }).check();
   await history.getByRole('checkbox', { name: 'Compare Run 2' }).check();
   await history.getByRole('button', { name: 'Compare' }).click();
@@ -180,7 +184,6 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   await expect(compare.locator('.tl-item')).toContainText('Test the difference', { timeout: 60_000 });
   await look('Model with History and its comparison');
 
-  // Check, then the lock through its dialog.
   await button(/Next: Check/).click();
   await expect(heading('Check')).toBeVisible();
   await expect(page.getByRole('button', { name: /MLR\.6 Normality/ }).getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
@@ -193,7 +196,6 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   await expect(heading('Result')).toBeVisible({ timeout: 60_000 });
   await expect(page.locator('.result-numbers')).toContainText('educ', { timeout: 60_000 });
   afterLock = `${await page.content()}\n${await page.locator('body').ariaSnapshot()}`;
-  // Is the return 10 percent a year? A test of educ, open only after the look.
   await page.getByRole('button', { name: /^Is a coefficient different from a value/ }).click();
   await tester.getByRole('combobox', { name: 'Coefficient' }).click();
   await page.getByRole('option', { name: 'educ', exact: true }).click();
@@ -201,7 +203,6 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   await tester.getByRole('button', { name: 'Run test' }).click();
   await expect(page.locator('.tl-item')).toContainText('one-sided p', { timeout: 60_000 });
 
-  // A robustness row from History, then the Report.
   await button(/Next: Robustness/).click();
   await expect(heading('Robustness')).toBeVisible();
   await expect(page.locator('.rob-summary')).toContainText(/^Holds in \d of 5 alternatives/, { timeout: 120_000 });
@@ -213,7 +214,6 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   await expect(heading('Report')).toBeVisible();
   await expect(page.getByText('Run 2: Pre-specified')).toBeVisible({ timeout: 60_000 });
 
-  // Saved through File › Save and the save dialog, the replication package through File › Export, then closed and reopened.
   file = path.join(dir, 'returns.ctrs');
   await saveTo(ceteris, file);
   await fileMenu('Save');
@@ -241,16 +241,36 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   await step('Result').click();
   await expect(page.locator('.result-numbers')).toContainText('educ', { timeout: 60_000 });
 
-  // Rule 5: before the lock educ's estimate, t, p and confidence interval were nowhere on Model, History, Check or the
-  // dialog, in text, attributes or accessible names; after it Result shows them.
-  const locked = project.threads[0]?.lockedRunId ?? '';
-  const educ = results[locked]?.result.coefs.find((c) => c.term === 'educ');
-  if (!educ) throw new Error('results.json has no educ for the locked run.');
-  const hidden = [educ.estimate, educ.t, educ.p, ...educ.ci].flatMap((value) => [value.toPrecision(4), String(value)]);
-  for (const { where, seen } of beforeLock) for (const value of hidden) expect(seen, `${value} on ${where}`).not.toContain(value);
-  expect(afterLock).toContain(educ.estimate.toPrecision(4));
+  // Rule 5: before the lock no run's hidden numbers were on Model, History, Check or the dialog, in text, attributes or
+  // accessible names, in either format the UI prints them; after it Result shows the locked run's.
+  const dataset = project.datasets[0];
+  const locked = project.runs.find((r) => r.id === project.threads[0]?.lockedRunId);
+  if (!dataset || !locked?.lookedAt) throw new Error('The saved project has no dataset or no locked run.');
+  const lockedAt = locked.lookedAt;
+  const unrevealed = project.runs.filter((r) => r.createdAt < lockedAt);
+  expect(unrevealed.map((r) => r.spec.se)).toEqual(['HC1', 'HC1', 'classical']);
+  expect(locked.spec.se).toBe('HC1');
+  const hiddenTerms = builtFrom('educ', dataset.terms, frameLogs(dataset, dataset.clean));
+  const value = (x: number) => [formatValue(Math.abs(x)), formatFull(Math.abs(x))];
+  const p = (x: number) => [formatP(x), formatFull(x)].filter((shown) => shown !== '< 0.0001');
+  const hidden = unrevealed.flatMap((run) => {
+    const result = results[run.id]?.result;
+    if (!result) throw new Error(`results.json has no result for ${run.id}.`);
+    const { f } = result;
+    const coefs = result.coefs.filter((c) => hiddenTerms.has(c.term));
+    expect(coefs.map((c) => c.term)).toContain('educ');
+    const numbers = [
+      ...coefs.flatMap((c) => [c.estimate, c.t, ...c.ci, ...(c.hc3 ? [c.hc3.t, ...c.hc3.ci] : [])].flatMap(value)),
+      ...coefs.flatMap((c) => [c.p, ...(c.hc3 ? [c.hc3.p] : [])].flatMap(p)),
+      ...[result.r2, result.adjR2, f.stat, ...[f.classical, f.hc3].flatMap((t) => (t ? [t.statistic] : []))].flatMap(value),
+      ...[f.p, ...[f.classical, f.hc3].flatMap((t) => (t ? [t.p] : []))].flatMap(p),
+    ];
+    return numbers.map((shown) => ({ shown, run: run.id }));
+  });
+  for (const { where, seen } of beforeLock) for (const { shown, run } of hidden) expect(seen, `${run}'s ${shown} on ${where}`).not.toContain(shown);
+  const educ = results[locked.id]?.result.coefs.find((c) => c.term === 'educ');
+  expect(afterLock).toContain(formatValue(educ?.estimate ?? Number.NaN));
 
-  // Outside the app: the saved file's analysis.py, run beside its data/, gives every value results.json holds.
   const unzipped = path.join(dir, 'unzipped');
   await unzipTo(file, unzipped);
   // -W error fails on the script's own library-version warning.
@@ -269,17 +289,14 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
 
 test('the network log of that whole project: every request stays in the app but the one update check, which carries nothing of it', async () => {
   const { project, results } = await saved();
-  // The renderer and its engine worker: only the app's own origin, Pyodide's WebAssembly among them.
   expect(requested.some((url) => url.endsWith('/pyodide/pyodide.asm.wasm'))).toBe(true);
   expect(requested.filter((url) => !url.startsWith('app://ceteris/'))).toEqual([]);
-  // The session saw the same; main's own fetch made exactly one request, the update check.
   const log = (await readFile(path.join(dir, 'requests.log'), 'utf8')).split('\n').filter(Boolean);
-  expect(log.filter((line) => !line.startsWith('main ') && !line.startsWith('app://ceteris/'))).toEqual([]);
+  expect(log.filter((line) => !/^(main |answered |app:\/\/ceteris\/)/.test(line))).toEqual([]);
   expect(log.filter((line) => line.startsWith('main ')).map((line) => (JSON.parse(line.slice(5)) as { url: string }).url)).toEqual([feed]);
   expect(arrived).toHaveLength(1);
   expect(arrived[0]?.body).toBe('');
 
-  // Nothing of the project in the check's URL, headers or body: names, columns, values, paths and identifiers.
   const dataset = project.datasets[0]?.meta;
   const thread = project.threads[0];
   const educ = Object.values(results)[0]?.result.coefs.find((c) => c.term === 'educ');
@@ -302,16 +319,13 @@ test('the network log of that whole project: every request stays in the app but 
   const sent = JSON.stringify(arrived).toLowerCase();
   for (const value of forbidden) expect(sent, value).not.toContain(value.toLowerCase());
 
-  // A request to another origin from the page is refused by the content security policy, and nothing more arrives.
-  const refused = await page.evaluate(async (target) => {
-    const violated = new Promise<string>((resolve) => {
-      // The page's globals, typed here since this file runs under Node.
-      const scope = globalThis as unknown as { addEventListener(type: string, listener: (event: { effectiveDirective: string }) => void, options: { once: boolean }): void };
-      scope.addEventListener('securitypolicyviolation', (event) => { resolve(event.effectiveDirective); }, { once: true });
-    });
-    const outcome = await fetch(target).then(() => 'answered', () => 'failed');
-    return { outcome, directive: await violated };
-  }, feed);
-  expect(refused).toEqual({ outcome: 'failed', directive: 'connect-src' });
+  // The page's fetch to another origin fails, and the session never saw it: the content security policy stopped it first.
+  const outcome = await page.evaluate((target) => fetch(target).then(() => 'answered', () => 'failed'), feed);
+  const sessionSaw = async () => (await readFile(path.join(dir, 'requests.log'), 'utf8')).split('\n').filter((line) => line.startsWith(feed));
+  expect({ outcome, sessionSaw: await sessionSaw() }).toEqual({ outcome: 'failed', sessionSaw: [] });
+  // Main's own session fetch to it is refused by the request filter alone.
+  const filtered = await ceteris.evaluate(({ session }, target) => session.defaultSession.fetch(target).then(() => 'answered', (error: unknown) => String(error)), feed);
+  expect(filtered).toContain('ERR_BLOCKED_BY_CLIENT');
+  expect(await sessionSaw()).toEqual([feed]);
   expect(arrived).toHaveLength(1);
 });
