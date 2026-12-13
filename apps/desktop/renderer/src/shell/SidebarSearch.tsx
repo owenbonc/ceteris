@@ -1,9 +1,10 @@
 // Search (4.1): a palette over the app, laid out like the Claude desktop app's, over the projects, groups, estimands and
-// datasets in the sidebar. It is not a page, so the Search row never shows as selected.
+// datasets in the sidebar, and the archived projects, which only its Archived tab lists. It is not a page, so the Search
+// row never shows as selected.
 import { Dialog } from '@base-ui/react/dialog';
 import { projectSummary } from '@ceteris/project';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import { actions, useGroups, useRecentProjects, useSession } from '../state';
+import { actions, useArchived, useGroups, useRecentProjects, useSession } from '../state';
 import { IconButton, cx } from '../ui/buttons';
 import { attempt } from '../ui/failure';
 import { Icon, type IconName } from '../ui/icons';
@@ -15,6 +16,7 @@ const TABS: { tab: SearchTab; label: string }[] = [
   { tab: 'group', label: 'Groups' },
   { tab: 'estimand', label: 'Estimands' },
   { tab: 'dataset', label: 'Data' },
+  { tab: 'archived', label: 'Archived' },
 ];
 
 /** ⌘K on a Mac, Ctrl+K elsewhere. */
@@ -36,6 +38,7 @@ function whenOpened(at: string, now: number): string {
 function icon(result: SearchResult): IconName {
   switch (result.kind) {
     case 'project':
+    case 'archived':
       return STAGES[result.project.stage].icon;
     case 'group':
       return 'folder';
@@ -48,11 +51,14 @@ function icon(result: SearchResult): IconName {
 
 function meta(result: SearchResult, now: number): string | null {
   if (result.kind === 'group') return null;
-  if (result.kind !== 'project') return result.project.name;
+  if (result.kind !== 'project' && result.kind !== 'archived') return result.project.name;
   return result.project.open ? 'Open now' : result.openedAt && whenOpened(result.openedAt, now);
 }
 
-/** Opens a result: an estimand or dataset opens its project there; a group opens in the sidebar through onGroup. */
+/**
+ * Opens a result: an estimand or dataset opens its project there; a group opens in the sidebar through onGroup; an
+ * archived project opens and so comes back to the sidebar (4.1).
+ */
 function choose(result: SearchResult, onGroup: (groupId: string) => void): void {
   if (result.kind === 'group') {
     onGroup(result.groupId);
@@ -73,6 +79,7 @@ function choose(result: SearchResult, onGroup: (groupId: string) => void): void 
 export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; onOpenChange: (open: boolean) => void; onGroup: (groupId: string) => void }) {
   const recent = useRecentProjects();
   const groups = useGroups();
+  const archived = useArchived();
   const session = useSession();
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<SearchTab>('all');
@@ -82,8 +89,8 @@ export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; 
   const returnFocus = useRef(true);
   const id = useId();
 
-  const openProject = session && { id: session.project.id, name: session.project.name, path: session.path, ...projectSummary(session.project) };
-  const results = open ? searchResults(recent ?? [], groups, openProject, tab, query) : [];
+  const openProject = session && { id: session.project.id, name: session.project.name, path: session.path, createdAt: session.project.createdAt, ...projectSummary(session.project) };
+  const results = open ? searchResults(recent ?? [], groups, openProject, archived, tab, query) : [];
   const current = results[Math.min(active, results.length - 1)];
   const now = Date.now();
 
@@ -102,6 +109,8 @@ export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; 
     onOpenChange(false);
     choose(result, onGroup);
   };
+  /** Restore brings an archived project back to the sidebar without opening it; the palette stays open. */
+  const restore = (projectId: string) => { attempt(actions.archiveProject(projectId, false)); };
   const moveTab = (by: number) => {
     const at = TABS.findIndex((t) => t.tab === tab);
     setTab(TABS[(at + by + TABS.length) % TABS.length]?.tab ?? 'all');
@@ -115,6 +124,9 @@ export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; 
     } else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && plain) {
       event.preventDefault();
       moveTab(event.key === 'ArrowRight' ? 1 : -1);
+    } else if (event.key === 'Enter' && event.shiftKey && current?.kind === 'archived') {
+      event.preventDefault();
+      restore(current.project.id);
     } else if (event.key === 'Enter' && !event.nativeEvent.isComposing && current) {
       event.preventDefault();
       pick(current);
@@ -191,6 +203,21 @@ export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; 
                 <Icon name={icon(result)} />
                 <span className="nm">{result.name}</span>
                 <span className="pal-meta">{meta(result, now)}</span>
+                {result.kind === 'archived' && (
+                  // Shift+Enter does the same from the keyboard, as the footer says.
+                  <IconButton
+                    icon="unarchive"
+                    size="sm"
+                    label={`Restore ${result.name}`}
+                    tabIndex={-1}
+                    aria-hidden="true"
+                    className="pal-restore"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      restore(result.project.id);
+                    }}
+                  />
+                )}
                 {result === current && (
                   <kbd className="kbd pal-enter" aria-hidden="true">
                     ↵
@@ -201,7 +228,7 @@ export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; 
           </ul>
           {results.length === 0 && (
             <p className="pal-empty muted" role="status">
-              {query.trim() ? `Nothing matches “${query.trim()}”.` : 'No projects, groups, estimands or data yet.'}
+              {query.trim() ? `Nothing matches “${query.trim()}”.` : tab === 'archived' ? 'No archived projects.' : 'No projects, groups, estimands or data yet.'}
             </p>
           )}
           <footer className="pal-foot" id={`${id}-keys`}>
@@ -212,6 +239,12 @@ export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; 
               Change type <kbd className="kbd">←</kbd>
               <kbd className="kbd">→</kbd>
             </span>
+            {tab === 'archived' && (
+              <span>
+                Restore <kbd className="kbd">⇧</kbd>
+                <kbd className="kbd">↵</kbd>
+              </span>
+            )}
             <span>
               Open <kbd className="kbd">↵</kbd>
             </span>

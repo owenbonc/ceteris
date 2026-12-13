@@ -38,8 +38,14 @@
   flex: none;
 }
 .side {
-  /* The space added after the block of top actions (New, Search) before the Groups and Projects sections. */
-  --after-actions: var(--space-1);
+  /* Three steps of space (4.1): rows sit 2px apart, the two sections --between-sections apart, and the top actions (New,
+     Search) --after-actions above the first section, each measured from a row's edge to the heading's words. */
+  --between-sections: var(--space-5);
+  --after-actions: var(--space-6);
+  /* The right-end column: the fold button, Search's key, a heading's plus, a row's dots and plus are all centred this
+     far from the sidebar's inner edge, in slots of one width. */
+  --slot-centre: 20px;
+  --slot: 28px;
   width: 272px;
   border-right: 1px solid var(--line);
   display: flex;
@@ -66,7 +72,8 @@
   gap: var(--space-2);
   font-weight: 600;
   font-size: var(--text-lg);
-  padding: 2px 6px 10px;
+  /* The 32px fold button ends 4px in, so its centre sits in the right-end column. */
+  padding: 2px calc(var(--slot-centre) - 16px) 10px 6px;
 }
 .brand-mark {
   flex: none;
@@ -81,10 +88,21 @@
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  /* The heading's own top padding makes up the rest of the gap to its words. */
+  gap: calc(var(--between-sections) - var(--space-1));
   /* Room for the drop outline and focus rings, which would be clipped at the scroll edge. */
   margin: 0 -4px;
-  padding: 0 var(--space-1) var(--space-1);
+  padding: var(--space-1);
+}
+.side-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: none;
+  border-radius: var(--r-control);
+}
+.side-sec > .pgrp {
+  flex: 1;
 }
 .nav {
   display: flex;
@@ -133,25 +151,8 @@
 .sessrow > .nav {
   flex: 1;
 }
-.new-row {
-  gap: 6px;
-}
-.new-row > .nav {
-  flex: 1;
+.nav.new-row {
   height: 36px;
-}
-/* New's second, special kind of New: a square as tall as New. On the start screen it wears a soft ring of the primary
-   slice, periwinkle into blue (Owen, December 13); the solid blue focus ring sits 2px outside it. */
-.new-more {
-  width: 36px;
-  height: 36px;
-  border: 2px solid transparent;
-}
-.new-more-cur,
-.new-more-cur:hover:not(:disabled) {
-  background:
-    linear-gradient(var(--surface), var(--surface)) padding-box,
-    var(--deep) border-box;
 }
 .sess {
   font-weight: 500;
@@ -177,18 +178,33 @@
 .hover-row:has(> .hv[data-popup-open]) > .nav .sess-ds {
   visibility: hidden;
 }
-/* Search sits under New. The sections start one and a half row pitches below its top, as in the Claude desktop app's
-   sidebar, so the actions read as their own block (Owen, December 13). */
+/* Search sits under New; the actions read as their own block, further from the sections than they are from each other
+   (Owen, December 13). The aside's 2px gap, the list's and the heading's top padding make up the rest. */
 .search-row {
-  margin-bottom: var(--after-actions);
+  position: relative;
+  margin-bottom: calc(var(--after-actions) - 2px - var(--space-1) * 2);
 }
+/* Its key shows only while the row is hovered or has keyboard focus (Owen, December 13), centred in the right-end column. */
 .search-key {
+  position: absolute;
+  right: var(--slot-centre);
+  translate: 50% 0;
   border-color: var(--line-strong);
   color: var(--ink-2);
   line-height: 18px;
   padding: 0 5px;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--dur-out) ease-out,
+    visibility 0s var(--dur-out);
 }
-.sec-head,
+.search-row:hover > .search-key,
+.search-row:focus-visible > .search-key {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity var(--dur-hover) var(--ease-out);
+}
 .navh {
   font-size: var(--text-xs);
   letter-spacing: 0.06em;
@@ -214,7 +230,7 @@ h2.hf {
   border: 0;
   background: none;
   border-radius: 8px;
-  padding: 14px var(--space-2) var(--space-1);
+  padding: var(--space-1) var(--space-2);
   font: inherit;
   letter-spacing: inherit;
   text-transform: inherit;
@@ -249,9 +265,10 @@ h2.hf {
     background-color var(--dur-press),
     box-shadow var(--dur-press);
 }
-/* The drop target: the whole group block, its row and its open projects, outlined in the chart mark's periwinkle with a
-   faint fill, thinner and softer than the focus ring so the two never look alike. */
-.pgrp.drop-target {
+/* The drop target: the whole group block, its row and its open projects, or the section a heading is dragged onto,
+   outlined in the chart mark's periwinkle with a faint fill, thinner and softer than the focus ring so the two never
+   look alike. */
+.drop-target {
   background: rgb(47 86 176 / 6%);
   box-shadow: inset 0 0 0 1.5px var(--mark);
 }
@@ -272,11 +289,12 @@ h2.hf {
   min-width: 46px;
   justify-content: flex-end;
 }
-/* The dots and plus show on hover or keyboard focus, and the dots stay while their menu is open. Nothing shifts. */
+/* The dots and plus show on hover or keyboard focus, and the dots stay while their menu is open. Nothing shifts. The
+   rightmost sits in the right-end column; a group's dots one slot to its left. */
 .gplus,
 .hv {
   position: absolute;
-  right: 8px;
+  right: calc(var(--slot-centre) - 12px);
   top: 50%;
   margin-top: -12px;
   z-index: 1;
@@ -287,12 +305,8 @@ h2.hf {
     opacity var(--dur-out) ease-out,
     scale var(--dur-out) ease-out;
 }
-.sechrow > .gplus {
-  top: 11px;
-  margin-top: 0;
-}
 .sessrow:has(> .gplus) > .hv {
-  right: 36px;
+  right: calc(var(--slot-centre) + var(--slot) - 12px);
 }
 .hover-row:hover > .gplus,
 .hover-row:hover > .hv,
@@ -927,6 +941,9 @@ h2.hf {
   color: var(--ink-2);
   font-size: var(--text-sm);
 }
+.pal-restore {
+  flex: none;
+}
 .pal-enter {
   flex: none;
   background: var(--surface);
@@ -949,4 +966,20 @@ h2.hf {
 }
 .pal-foot .kbd + .kbd {
   margin-left: 3px;
+}
+/* Said to screen readers only: a section moved from the keyboard or the sidebar's menu. */
+.sr-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* Swapped from the keyboard or the sidebar's menu, the two sections slide past each other. */
+:active-view-transition-type(swap) .side-sec[data-section='groups'] {
+  view-transition-name: sec-groups;
+}
+:active-view-transition-type(swap) .side-sec[data-section='projects'] {
+  view-transition-name: sec-projects;
 }

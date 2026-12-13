@@ -8,6 +8,8 @@ test('a project to restore is offered after the question box, which keeps the fi
     'settings:get': { explanations: 'concise', tipsDone: [] },
     'project:recent': [],
     'groups:list': [],
+    'project:archived': [],
+    'sidebar:get': { first: 'groups', sort: 'recent' },
     'project:recoverable': [{ projectId: 'p1', name: 'Returns to education', savedAt: '2026-12-13T14:31:00.000Z' }],
   };
   vi.stubGlobal('ceteris', { invoke: (channel: string) => Promise.resolve(answers[channel]), on: () => () => undefined });

@@ -165,7 +165,10 @@ function fakeMain() {
     switch (channel) {
       case 'settings:get':
         return { explanations, tipsDone: [] };
+      case 'sidebar:get':
+        return { first: 'groups', sort: 'recent' };
       case 'project:recent':
+      case 'project:archived':
       case 'groups:list':
       case 'project:recoverable':
         return [];

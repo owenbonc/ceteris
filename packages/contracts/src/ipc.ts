@@ -29,9 +29,20 @@ export const projectSummary = z.strictObject({
 });
 export type ProjectSummary = z.infer<typeof projectSummary>;
 
-// id: the project's id, which project groups hold.
-export const recentProject = z.strictObject({ id, path: id, name: id, openedAt: isoTime, ...projectSummary.shape });
+// id: the project's id, which project groups and archived marks hold; createdAt: for Sort by Date created.
+export const recentProject = z.strictObject({ id, path: id, name: id, openedAt: isoTime, createdAt: isoTime, ...projectSummary.shape });
 export type RecentProject = z.infer<typeof recentProject>;
+
+/**
+ * The sidebar's own choices, kept beside the recent list (§7): which section comes first and the order inside each
+ * group and in Projects (4.1). Recent, the default, puts the most recently opened first.
+ */
+export const sidebarLayout = z.strictObject({
+  first: z.enum(['groups', 'projects']),
+  sort: z.enum(['recent', 'name', 'created']),
+});
+export type SidebarLayout = z.infer<typeof sidebarLayout>;
+export type SidebarSort = SidebarLayout['sort'];
 
 /** A step inside a project, which reopening it returns to (section 10); kept beside the recent list, never in the file. */
 export const projectPlace = z.discriminatedUnion('screen', [
@@ -76,6 +87,12 @@ export const channels = {
   'project:recent': { input: none, output: z.array(recentProject) },
   // Remove from list: the file stays on disk.
   'project:forget': { input: z.strictObject({ path: id }), output: done },
+  // The ids of archived projects, which the sidebar leaves out and Search lists under Archived (4.1).
+  'project:archived': { input: none, output: z.array(id) },
+  // Archives a project in the recent list that isn't open, or brings it back; its file is never read or written.
+  'project:archive': { input: projectId.extend({ archived: z.boolean() }), output: done },
+  'sidebar:get': { input: none, output: sidebarLayout },
+  'sidebar:set': { input: sidebarLayout, output: done },
   // Project groups live beside the recent projects list, never in a .ctrs file (§7).
   'groups:list': { input: none, output: z.array(projectGroup) },
   'groups:create': { input: z.strictObject({ name: id }), output: projectGroup },

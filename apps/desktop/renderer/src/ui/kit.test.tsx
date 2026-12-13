@@ -183,6 +183,8 @@ describe('Hint', () => {
           'settings:get': { explanations: 'concise', tipsDone: ['press-plus'] },
           'project:recent': [],
           'groups:list': [],
+          'project:archived': [],
+          'sidebar:get': { first: 'groups', sort: 'recent' },
           'project:recoverable': [],
         };
         return Promise.resolve(answers[channel]);
