@@ -241,6 +241,119 @@ def test_a_thousand_columns_infer_their_log_within_bounded_memory():
     assert peak < 64 * 2**20
 
 
+def recipes(frame: pd.DataFrame) -> dict[str, tuple]:
+    meta = io.column_meta(Table(frame, {}))
+    return {
+        c["name"]: (c["recipe"]["kind"], c["recipe"]["inputs"], c["recipe"]["params"]) for c in meta if "recipe" in c
+    }
+
+
+def with_marital(wage1: pd.DataFrame) -> pd.DataFrame:
+    """Example 7.6's dummies, built from female and married as the textbook does."""
+    female, married = wage1.female, wage1.married
+    return wage1.assign(marrmale=(1 - female) * married, marrfem=female * married, singfem=female * (1 - married))
+
+
+def test_wage1s_loaded_log_squares_and_marital_dummies_carry_the_recipes_they_equal_row_by_row(wage1):
+    assert recipes(with_marital(wage1)) == {
+        "lwage": ("log", ["wage"], {}),
+        "expersq": ("power", ["exper"], {"power": 2}),
+        "tenursq": ("power", ["tenure"], {"power": 2}),
+        "marrmale": ("dummies", ["female", "married"], {"values": [0, 1]}),
+        "marrfem": ("dummies", ["female", "married"], {"values": [1, 1]}),
+        "singfem": ("dummies", ["female", "married"], {"values": [1, 0]}),
+    }
+
+
+def test_each_kind_is_found_from_the_data_alone_whatever_the_columns_are_called(wage1):
+    frame = pd.DataFrame(
+        {
+            "a": wage1.exper,
+            "b": wage1.educ,
+            "c": wage1.female,
+            "d": wage1.exper**3,
+            "e": wage1.educ * wage1.exper,
+            "f": wage1.educ * 12,
+            "g": 1 - wage1.female,
+            "h": (wage1.educ == 12).astype(int),
+        }
+    )
+    assert recipes(frame) == {
+        "d": ("power", ["a"], {"power": 3}),
+        "e": ("interaction", ["a", "b"], {}),
+        "f": ("rescale", ["b"], {"factor": 12.0}),
+        "g": ("dummies", ["c"], {"values": [0]}),
+        "h": ("dummies", ["b"], {"values": [12]}),
+    }
+
+
+def test_a_near_miss_of_each_kind_carries_no_recipe(wage1):
+    def one_row_off(column: pd.Series, by: float = 1) -> pd.Series:
+        off = column.astype(float).copy()
+        off[100] += by
+        return off
+
+    def flipped(dummy: pd.Series, row: int) -> pd.Series:
+        off = dummy.copy()
+        off[row] = 1 - off[row]
+        return off
+
+    single_woman = int(wage1.index[wage1.female.eq(1) & wage1.married.eq(0)][0])
+    near = pd.DataFrame(
+        {
+            "exper": wage1.exper,
+            "educ": wage1.educ,
+            "female": wage1.female,
+            "married": wage1.married,
+            "expersq": one_row_off(wage1.exper**2),
+            "expercu": one_row_off(wage1.exper**3),
+            "educexper": one_row_off(wage1.educ * wage1.exper),
+            "educ12": one_row_off(wage1.educ * 12, by=0.5),
+            "affine": wage1.educ * 12 + 1,
+            "male": flipped(1 - wage1.female, 100),
+            "marrfem": flipped(with_marital(wage1).marrfem, single_woman),
+        }
+    )
+    assert recipes(near) == {}
+
+
+def test_a_rounded_column_still_carries_its_recipe():
+    x = pd.Series(np.random.default_rng(5).uniform(1, 40, 2000)).round(3)
+    z = pd.Series(np.random.default_rng(6).uniform(-5, 5, 2000)).round(2)
+    frame = pd.DataFrame({"x": x, "z": z, "xsq": (x**2).round(2), "xz": (x * z).round(1), "xk": (x / 1000).round(6)})
+    assert recipes(frame) == {
+        "xsq": ("power", ["x"], {"power": 2}),
+        "xz": ("interaction", ["x", "z"], {}),
+        "xk": ("rescale", ["x"], {"factor": 0.001}),
+    }
+
+
+def test_rows_where_an_input_is_missing_dont_count(wage1):
+    exper = wage1.exper.astype(float).where(wage1.index % 7 != 0)
+    squared = (wage1.exper**2).where(wage1.index % 11 != 0)
+    squared[wage1.index % 7 == 0] = -1.0
+    assert recipes(pd.DataFrame({"exper": exper, "expersq": squared})) == {
+        "expersq": ("power", ["exper"], {"power": 2})
+    }
+
+
+def test_a_constant_column_or_one_equal_to_another_carries_no_recipe(wage1):
+    frame = pd.DataFrame(
+        {"female": wage1.female, "female_sq": wage1.female**2, "copy": wage1.educ, "educ": wage1.educ, "ones": 1.0}
+    )
+    assert recipes(frame) == {}
+
+
+def test_two_columns_each_built_from_the_other_leave_the_recipe_with_the_later_one(wage1):
+    frame = pd.DataFrame(
+        {"female": wage1.female, "male": 1 - wage1.female, "exper": wage1.exper, "months": wage1.exper * 12}
+    )
+    assert recipes(frame) == {
+        "male": ("dummies", ["female"], {"values": [0]}),
+        "months": ("rescale", ["exper"], {"factor": 12.0}),
+    }
+
+
 @pytest.mark.parametrize("name", protocol.SAMPLES)
 def test_each_sample_is_the_wooldridge_dataset_as_bundled_bytes(name):
     data, table = io.read_sample(name)

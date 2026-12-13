@@ -1,5 +1,6 @@
 """Reading datasets (5.1), comparing their rows (5.4) and paging the data grid."""
 
+import itertools
 import json
 import math
 from io import BytesIO
@@ -10,15 +11,20 @@ import numpy as np
 import pandas as pd
 
 from . import EngineError
-from .contracts import ColumnKind, ColumnMeta, FileFormat, RowsResult, SampleName, Table
+from .contracts import ColumnKind, ColumnMeta, ColumnRecipe, FileFormat, RowsResult, SampleName, Table
 
 SAMPLES = Path(__file__).parent / "samples"
 _LABELS = {"csv": "a CSV file", "xlsx": "an Excel workbook", "dta": "a Stata .dta file"}
 _FEW_CATEGORIES = 50
 _REPEATS_PER_CATEGORY = 20
-# shortcut: a log pair present together on none of the screened rows is never inferred, so the user picks Log (5.1);
-# screen more rows if real files miss one.
+# shortcut: a recipe whose columns are present together on none of the screened rows is never inferred, so the user
+# names it (5.1); screen more rows if real files miss one.
 _SCREEN_ROWS = 256
+# shortcut: products are sought among the first 60 number columns only (1,770 pairs, about 0.2 s in Pyodide), so a
+# wider file's later products are named by hand (5.1); raise it if wide files load well inside P0.3's limits.
+_PRODUCT_INPUTS = 60
+# A first pass on this many of the screened rows, which rules out most forms at a fraction of the cost.
+_QUICK_ROWS = 16
 # Four rounding steps of a single-precision float, which wooldridge's files and many .dta files store numbers as.
 _SINGLE = 2.0**-22
 
@@ -89,24 +95,56 @@ def read_sample(name: SampleName) -> tuple[bytes, Table]:
 
 
 def column_meta(table: Table) -> list[ColumnMeta]:
-    """Each column's inferred kind and its description, in the frame's column order. A numeric column equal to the
-    natural log of another numeric column row by row is a log of it (5.1)."""
+    """Each column's inferred kind, the recipe it equals row by row (5.1) and its description, in the frame's column
+    order. A column whose recipe is a log has the kind log."""
     kinds = {name: _kind(table.frame[name]) for name in table.frame.columns}
-    logs = _logs(table.frame[[name for name, kind in kinds.items() if kind == "numeric"]])
+    recipes = _recipes(table.frame, kinds)
     meta = []
     for name in table.frame.columns:
         column: ColumnMeta = {"name": name, "kind": kinds[name]}
-        if name in logs:
-            column |= {"kind": "log", "recipe": {"kind": "log", "inputs": [logs[name]], "params": {}}}
+        if name in recipes:
+            column |= {"kind": "log"} if recipes[name]["kind"] == "log" else {}
+            column["recipe"] = recipes[name]
         if name in table.descriptions:
             column["description"] = table.descriptions[name]
         meta.append(column)
     return meta
 
 
+def _recipes(frame: pd.DataFrame, kinds: dict[str, ColumnKind]) -> dict[str, ColumnRecipe]:
+    """The recipe each column equals row by row, comparing columns only and never with an outcome (rule 4): a numeric
+    column's log, power, rescale or product of others, a binary column's dummy for a category or a combination of two.
+    Rows where an input is missing don't count; a constant column, or one only equal to another, gets none."""
+    numeric = [name for name, kind in kinds.items() if kind == "numeric" and frame[name].nunique() > 1]
+    binary = [name for name, kind in kinds.items() if kind == "binary" and frame[name].nunique() > 1]
+    found: dict[str, ColumnRecipe] = {
+        y: {"kind": "log", "inputs": [x], "params": {}} for y, x in _logs(frame[numeric]).items()
+    }
+    found |= _arithmetic(frame, [name for name in numeric if name not in found], numeric + binary)
+    found |= _dummies(frame, kinds, binary)
+    # Columns that are each other's recipes (female and male, x and 12x) are one variable in two forms: the later
+    # column keeps its recipe. They can't share a model, so rule 5 loses nothing.
+    kept: dict[str, ColumnRecipe] = {}
+    for name in reversed(frame.columns):
+        if name in found and name not in _reached(found[name]["inputs"], kept):
+            kept[name] = found[name]
+    return kept
+
+
+def _reached(names: list[str], recipes: dict[str, ColumnRecipe]) -> set[str]:
+    """The columns these are built from through the recipes, at any depth, and themselves."""
+    reached, todo = set(), list(names)
+    while todo:
+        name = todo.pop()
+        if name not in reached:
+            reached.add(name)
+            todo += recipes[name]["inputs"] if name in recipes else []
+    return reached
+
+
 def _logs(numeric: pd.DataFrame) -> dict[str, str]:
     values = numeric.to_numpy(dtype=float, na_value=np.nan)
-    screen = values[np.unique(np.linspace(0, len(values) - 1, min(len(values), _SCREEN_ROWS)).astype(int))]
+    screen = values[_screen(len(values))]
     places = _decimal_places(screen)
     found: dict[str, str] = {}
     for x in range(values.shape[1]):
@@ -134,6 +172,174 @@ def _log_fits(
         )
     both = np.isfinite(y) & np.isfinite(log_x)
     return ((np.abs(y - log_x) <= tolerance) | ~both).all(axis=0), both.any(axis=0)
+
+
+def _dummies(frame: pd.DataFrame, kinds: dict[str, ColumnKind], targets: list[str]) -> dict[str, ColumnRecipe]:
+    """Each binary target that is 1 exactly where one column takes one category, or two categorical or binary columns
+    one combination, among the rows where they and it are present. One column may also be a numeric one with few
+    values, such as a code."""
+    sources = [
+        name
+        for name, kind in kinds.items()
+        if kind in ("categorical", "binary", "numeric") and 1 < frame[name].nunique() <= _FEW_CATEGORIES
+    ]
+    codes = {name: pd.factorize(frame[name]) for name in sources}
+    found: dict[str, ColumnRecipe] = {}
+    for target in targets:
+        y = frame[target].to_numpy(dtype=float, na_value=np.nan)
+        one = y == 1
+        # The category each source takes on every row where the target is 1, when it takes only one there.
+        held = {}
+        for name in sources:
+            on = codes[name][0][one]
+            on = on[on >= 0]
+            if name != target and on.size and (on == on[0]).all():
+                held[name] = on[0]
+        # A binary column's own 1 would make the target equal to it, which is no recipe (5.1).
+        singles = [(name,) for name in held if not (kinds[name] == "binary" and codes[name][1][held[name]] == 1)]
+        pairs = itertools.combinations([name for name in held if kinds[name] != "numeric"], 2)
+        for names in [*singles, *pairs]:
+            if _only_where(y, [(codes[name][0], held[name]) for name in names]):
+                values = [_plain(codes[name][1][held[name]]) for name in names]
+                found[target] = {"kind": "dummies", "inputs": list(names), "params": {"values": values}}
+                break
+    return found
+
+
+def _only_where(y: np.ndarray, categories: list[tuple[np.ndarray, int]]) -> bool:
+    """Whether y is 0 on every row where the inputs are present and outside the combination, and there is such a row."""
+    present = np.isfinite(y) & np.all([codes >= 0 for codes, _ in categories], axis=0)
+    inside = np.all([codes == code for codes, code in categories], axis=0)
+    return (present & inside).any() and not (present & inside & (y == 0)).any() and (present & ~inside).any()
+
+
+def _plain(value: Any) -> Any:
+    return value.item() if isinstance(value, np.generic) else value
+
+
+def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> dict[str, ColumnRecipe]:
+    """Each target equal row by row to a square, cube, constant multiple or product of inputs, preferred in that
+    order and then in file order: tried on a handful of rows, then on the screened rows, then on every row."""
+    values = frame[inputs].to_numpy(dtype=float, na_value=np.nan)
+    rows = _screen(len(values))
+    screen, places = values[rows], _decimal_places(values[rows])
+    quick = screen[:: -(-len(rows) // _QUICK_ROWS)]
+    columns = np.array([inputs.index(name) for name in targets])
+    width = min(len(inputs), _PRODUCT_INPUTS)
+    forms = [(power - 2, (j,), f"power{power}") for j in range(len(inputs)) for power in (2, 3)]
+    forms += [(2, (j,), "rescale") for j in range(len(inputs))]
+    forms += [(3, (a, b), "product") for a in range(width) for b in range(a + 1, width)]
+    candidates: list[list[tuple[int, tuple[int, ...], str]]] = [[] for _ in targets]
+    for rank, used, kind in forms:
+        fits = _fitting(quick, places, columns, kind, used)
+        if fits.size:
+            for t in fits[_fitting(screen, places, columns[fits], kind, used)]:
+                candidates[t].append((rank, used, kind))
+
+    full = np.full(len(inputs), np.nan)
+    found: dict[str, ColumnRecipe] = {}
+    for target, column, ranked in zip(targets, columns, candidates, strict=True):
+        for _, used, kind in sorted(ranked):
+            needed = [column, *used]
+            full[needed] = _decimal_places(values[:, needed])
+            present = np.isfinite(values[:, needed]).all(axis=1)
+            # Each input takes two values where all are present, so the data can tell the recipe apart.
+            if (
+                all(np.unique(values[present, i]).size > 1 for i in used)
+                and _fitting(values, full, [column], kind, used).size
+            ):
+                found[target] = _recipe(
+                    kind, [inputs[i] for i in used], values[:, column], values[:, used[0]], full[[column, used[0]]]
+                )
+                break
+    return found
+
+
+def _fitting(sample: np.ndarray, places: np.ndarray, columns, kind: str, used: tuple[int, ...]) -> np.ndarray:
+    """The positions among columns whose values equal the recipe of the inputs on every row of the sample where both
+    are present, within their rounding, and equal none of the inputs (a column equal to another is no recipe, 5.1)."""
+    y, y_places = sample[:, columns], places[columns]
+    xs, xs_places = [sample[:, i] for i in used], [places[i] for i in used]
+    if kind == "rescale":
+        f, spread, multiple = _rescale(y, y_places, xs[0], xs_places[0])
+        fits = _matches(y, y_places, f, spread) & multiple
+    elif kind == "product":
+        fits = _matches(y, y_places, *_product(xs[0], xs_places[0], xs[1], xs_places[1]))
+    else:
+        fits = _matches(y, y_places, *_power(xs[0], xs_places[0], int(kind.removeprefix("power"))))
+    for x, p in zip(xs, xs_places, strict=True):
+        fits &= ~_matches(y, y_places, x[:, None], _error(x, p)[:, None])
+    return np.flatnonzero(fits)
+
+
+def _recipe(kind: str, names: list[str], y: np.ndarray, x: np.ndarray, places: np.ndarray) -> ColumnRecipe:
+    if kind == "rescale":
+        c, dc, _ = _multiple(y[:, None], places[:1], x, places[1])
+        return {"kind": "rescale", "inputs": names, "params": {"factor": _simplest(c[0], dc[0])}}
+    if kind == "product":
+        return {"kind": "interaction", "inputs": names, "params": {}}
+    return {"kind": "power", "inputs": names, "params": {"power": int(kind.removeprefix("power"))}}
+
+
+def _screen(rows: int) -> np.ndarray:
+    return np.unique(np.linspace(0, rows - 1, min(rows, _SCREEN_ROWS)).astype(int))
+
+
+def _error(x: np.ndarray, places: float) -> np.ndarray:
+    """How far each stored value can be from the one computed: half its last decimal place, and float32 storage."""
+    return _half_unit(np.asarray(places), whole=0.0) + _SINGLE * np.abs(x)
+
+
+def _matches(y: np.ndarray, y_places: np.ndarray, f: np.ndarray, spread: np.ndarray) -> np.ndarray:
+    """Per column of y, whether it is f to within both roundings on every row where both are present, and on one."""
+    with np.errstate(invalid="ignore"):
+        close = np.abs(y - f) <= _half_unit(y_places, whole=0.0) + _SINGLE * (np.abs(y) + 1) + spread
+    both = np.isfinite(y) & np.isfinite(f)
+    return (close | ~both).all(axis=0) & both.any(axis=0)
+
+
+def _power(x: np.ndarray, places: float, power: int) -> tuple[np.ndarray, np.ndarray]:
+    size, error = np.abs(x), _error(x, places)
+    return (x**power)[:, None], ((size + error) ** power - size**power)[:, None]
+
+
+def _product(a: np.ndarray, a_places: float, b: np.ndarray, b_places: float) -> tuple[np.ndarray, np.ndarray]:
+    size_a, size_b = np.abs(a), np.abs(b)
+    spread = (size_a + _error(a, a_places)) * (size_b + _error(b, b_places)) - size_a * size_b
+    return (a * b)[:, None], spread[:, None]
+
+
+def _multiple(y: np.ndarray, y_places: np.ndarray, x: np.ndarray, places: float) -> tuple[np.ndarray, ...]:
+    """Per column of y, the multiple c of x read where |x| is largest, how far off rounding can make it, and whether
+    the two are present together on some row."""
+    both = np.isfinite(y) & (np.isfinite(x) & (x != 0))[:, None]
+    row = np.where(both, np.abs(x)[:, None], -1).argmax(axis=0)
+    xr, yr = x[row], y[row, np.arange(y.shape[1])]
+    error = _error(xr, places)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        c = yr / xr
+        dc = (_half_unit(y_places, whole=0.0) + _SINGLE * (np.abs(yr) + 1) + np.abs(c) * error) / (np.abs(xr) - error)
+    return c, dc, both.any(axis=0)
+
+
+def _rescale(y: np.ndarray, y_places: np.ndarray, x: np.ndarray, places: float) -> tuple[np.ndarray, ...]:
+    """Per column of y, c times x, the spread c's error allows, and whether c is a multiple other than 0 and 1."""
+    c, dc, together = _multiple(y, y_places, x, places)
+    dx = _error(x, places)[:, None]
+    with np.errstate(invalid="ignore"):
+        spread = np.abs(c) * dx + (np.abs(x)[:, None] + dx) * dc
+        return c * x[:, None], spread, together & (np.abs(c) > dc) & (np.abs(c - 1) > dc)
+
+
+def _simplest(value: float, within: float) -> float:
+    """value to the fewest significant figures that stay within its error, so 12 reads 12, not 11.9999998."""
+    if not np.isfinite(value) or not np.isfinite(within):
+        return float(value)
+    for figures in range(1, 17):
+        rounded = float(f"{value:.{figures}g}")
+        if abs(rounded - value) <= within:
+            return rounded
+    return float(value)
 
 
 def _decimal_places(values: np.ndarray) -> np.ndarray:
