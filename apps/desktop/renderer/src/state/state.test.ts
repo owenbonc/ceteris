@@ -41,7 +41,7 @@ function fakeEngine() {
       case 'estimate': {
         const spec = payload.spec as ModelSpec;
         const hc3 = payload.smallSample ? { hc3: { se: 0.03, t: 1000, p: 1000, ci: [1000, 1001] } } : {};
-        const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001], ...hc3 }));
+        const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001], conclusion: { significant: true, borderline: payload.smallSample === true }, ...hc3 }));
         return { n, df: n - coefs.length, rowsLost: {}, coefs, r2: 1000, adjR2: 1000, f: { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length], robust: true }, seType: spec.se, mde: payload.smallSample ? 0.03 : 0.02 };
       }
       case 'runTest': {
@@ -370,6 +370,8 @@ describe('runs', () => {
     expect(session().project.threads[0]?.smallSample).toBe(true);
     expect(engine.of('estimate').map((p) => p.smallSample)).toEqual([false, true]);
     expect(view.mde).toBe(0.03);
+    // The first estimate's view is the refit: it carries the HC3 column and the conclusion that follows it.
+    expect(view.coefs.find((c) => c.term === 'const')).toMatchObject({ state: 'shown', hc3: { se: 0.03 }, conclusion: { borderline: true } });
   });
 
   it('starts a new estimand when the variable of interest changes after the first estimate (5.4)', async () => {
@@ -423,6 +425,132 @@ describe('locking', () => {
     expect(session().log.at(-1)).toEqual({ type: 'look', at: lookTime, runId: run.id, threadId });
     expect(session().project.runs[0]?.lookedAt).toBe(lookTime);
     expect(modelLabel(session().log, threadId)).toEqual({ kind: 'pre-specified' });
+  });
+});
+
+describe('robustness rows', () => {
+  const hc0 = (regressors: string[]): ModelSpec => ({ ...spec(regressors), se: 'HC0' });
+  const alternative = async (threadId: string, lockedId: string, model: ModelSpec) => {
+    const run = await store.actions.estimateAlternative(threadId, lockedId, model, true);
+    if (!run) throw new Error(`no row for ${lockedId}`);
+    return run;
+  };
+  /** Holds the engine's fit of the HC0 row until release, as a slow engine would, and waits until it is asked. */
+  async function holdRow(start: () => Promise<unknown>) {
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept(
+      (type, payload) => {
+        const row = type === 'estimate' && (payload.spec as ModelSpec).se === 'HC0';
+        asked ||= row;
+        return row;
+      },
+      () => promise,
+    );
+    const pending = start();
+    await vi.waitFor(() => {
+      expect(asked).toBe(true);
+    });
+    return {
+      pending,
+      release: () => {
+        resolve(undefined);
+      },
+    };
+  }
+
+  it('a row of A still being estimated when B is locked is never B’s: no run kept, no look, no promotion, the label as it was', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const { pending, release } = await holdRow(() => store.actions.estimateAlternative(threadId, a, hc0(['educ']), true));
+    await store.actions.unlock(threadId);
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    await store.actions.lock(threadId, b, []);
+    const unseen = (await store.actions.estimate(threadId, spec(['educ', 'tenure']))).run.id;
+    const label = modelLabel(session().log, threadId);
+    const { log, project } = session();
+    release();
+    expect(await pending).toBeNull();
+    const runs = project.runs.map((r) => r.id);
+    // A promotion asked for A after the relock, of a run never looked at, changes nothing either: no row, no look.
+    await store.actions.promote(threadId, a, unseen, true);
+    expect(session().log).toEqual(log);
+    expect(session().project.runs.map((r) => r.id)).toEqual(runs);
+    expect(session().project.threads[0]?.robustness).toEqual({});
+    expect(modelLabel(session().log, threadId)).toEqual(label);
+  });
+
+  it('unlocking while a row is being estimated records no refusal and promotes nothing', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const { pending, release } = await holdRow(() => store.actions.estimateAlternative(threadId, a, hc0(['educ']), true));
+    await store.actions.unlock(threadId);
+    const { log } = session();
+    release();
+    await expect(pending).resolves.toBeNull();
+    await store.actions.promote(threadId, a, a, true);
+    expect(session().log).toEqual(log);
+    expect(session().project.threads[0]?.robustness).toEqual({});
+  });
+
+  it('keeps each row under the locked run it was added under, and its promotion names that run (5.8)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const ofA = await alternative(threadId, a, hc0(['educ']));
+    await store.actions.promote(threadId, a, ofA.id, true);
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    await store.actions.lock(threadId, b, []);
+    const ofB = await alternative(threadId, b, hc0(['educ', 'exper']));
+    await store.actions.promote(threadId, b, ofB.id, true);
+    expect(session().project.threads[0]?.robustness).toEqual({ [a]: [{ runId: ofA.id, standard: true }], [b]: [{ runId: ofB.id, standard: true }] });
+    expect(session().log.flatMap((e) => (e.type === 'robustness' ? [[e.runId, e.lockedRunId]] : []))).toEqual([
+      [ofA.id, a],
+      [ofB.id, b],
+    ]);
+  });
+
+  it('refuses an alternative when the locked run’s snapshots are missing, rather than estimating on an empty pipeline', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.lock(threadId, run.id, []);
+    await store.actions.saveProject(false);
+    const { path } = session();
+    await store.actions.closeProject();
+    const saved = main.files.get(path ?? '');
+    if (!saved) throw new Error('not saved');
+    saved.project.pipelines = {};
+    await store.actions.openProject(path);
+    const fits = engine.of('estimate').length;
+    await expect(store.actions.estimateAlternative(threadId, run.id, { ...spec(['educ']), se: 'HC0' }, true)).rejects.toThrow('snapshots');
+    expect(engine.of('estimate')).toHaveLength(fits);
+    expect(session().project.runs).toHaveLength(1);
+  });
+
+  it('a model the user estimates that so far is only an app-made row becomes theirs: logged, under rule 10 as a new run, counted', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    engine.observations(200);
+    const row = await alternative(threadId, a, hc0(['educ']));
+    await store.actions.promote(threadId, a, row.id, true);
+    expect(session().project.threads[0]?.smallSample).toBe(false);
+    await store.actions.unlock(threadId);
+
+    const { run, view } = await store.actions.estimate(threadId, hc0(['educ']));
+    expect(run.id).toBe(row.id);
+    expect(session().log.flatMap((e) => (e.type === 'run' && e.runId === row.id ? [e.standard] : []))).toEqual([true, undefined]);
+    expect(session().project.threads[0]?.smallSample).toBe(true);
+    expect(view.mde).toBe(0.03);
+    const logged = session().log.length;
+    await store.actions.estimate(threadId, hc0(['educ']));
+    expect(session().log).toHaveLength(logged);
+
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    await store.actions.lock(threadId, b, []);
+    expect(modelLabel(session().log, threadId)).toEqual({ kind: 'chosen-after', looked: 2, of: 3 });
   });
 });
 
@@ -576,6 +704,21 @@ describe('saving and reopening', () => {
     const fits = engine.of('estimate').length;
     expect(await store.actions.runView(run.id)).toMatchObject({ visibility: 'revealed' });
     expect(engine.of('estimate')).toHaveLength(fits + 1);
+  });
+
+  it('reads a run’s first look from the log when the project was saved between the look and its lookedAt', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await store.actions.lock(threadId, run.id, []);
+    await store.actions.saveProject(false);
+    const { path } = session();
+    await store.actions.closeProject();
+    const saved = main.files.get(path ?? '');
+    if (!saved) throw new Error('not saved');
+    saved.project.runs = saved.project.runs.map(({ lookedAt: _, ...r }) => r);
+    await store.actions.openProject(path);
+    expect(session().project.runs.find((r) => r.id === run.id)?.lookedAt).toBe(lookTime);
+    expect(session().log.filter((e) => e.type === 'look')).toHaveLength(1);
   });
 
   it('carries on under the new file’s id after Save As to another file, the first file left as it was', async () => {

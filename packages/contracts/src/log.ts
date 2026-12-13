@@ -20,12 +20,16 @@ export const logEntry = z.discriminatedUnion('type', [
     pipelineHash: sha256,
     recipeHash: sha256,
     parentId: id.optional(),
+    // standard: the app made the run for a standard robustness row (5.8). The user estimating it later logs it again
+    // without the flag, and from then it is theirs, which the 5.10 label counts.
+    standard: z.literal(true).optional(),
   }),
   // The first showing of a run's hidden result, appended by the bridge's reveal before it returns any hidden number.
   z.strictObject({ ...at, type: z.literal('look'), runId: id, threadId: id }),
   z.strictObject({ ...at, type: z.literal('lock'), threadId: id, runId: id, openCards: z.array(id), reason: z.string().optional() }),
   z.strictObject({ ...at, type: z.literal('unlock'), threadId: id, runId: id }),
-  z.strictObject({ ...at, type: z.literal('robustness'), threadId: id, runId: id }),
+  // lockedRunId: the locked run the row was added under; standard: the app filled the row in (5.8), not the user.
+  z.strictObject({ ...at, type: z.literal('robustness'), threadId: id, runId: id, lockedRunId: id, standard: z.literal(true).optional() }),
   z.strictObject({
     ...at,
     type: z.literal('sampleChange'),

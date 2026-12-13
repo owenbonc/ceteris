@@ -24,6 +24,7 @@ import { columnName, refOf, sameRef, termNames } from './variables';
 export { builtFrom, columnName, frameLogs, logColumns, refOf, sameRef, termNames, variableName, type LogColumn } from './variables';
 export { datasetLabel, projectStage, projectSummary } from './summary';
 export {
+  appMade,
   chanceLines,
   countLine,
   estimandMarking,
@@ -88,7 +89,7 @@ export const estimated = (project: Project, threadId: string) => project.runs.so
 const blankEstimand: Estimand = { text: '', outcome: null, focus: null, unit: null, reading: null, expected: null };
 
 function freshThread(id: string, dataset: string | null, estimand: Estimand): Thread {
-  return { id, dataset, estimand, smallSample: false, lockedRunId: null, reached: ['estimand'], lockLog: [], cards: [], robustness: [] };
+  return { id, dataset, estimand, smallSample: false, lockedRunId: null, reached: ['estimand'], lockLog: [], cards: [], robustness: {} };
 }
 
 export function createProject({ id, name, track, now }: { id: string; name: string; track: Project['track']; now: string }): Project {
@@ -461,10 +462,25 @@ export function findRun(project: Project, key: ModelKey): Run | undefined {
   return project.runs.find((r) => sameModel(r, key) && seLabel(r.spec) === seLabel(key.spec));
 }
 
-/** Adds the run with its pipeline and recipe snapshots; an existing identical run comes back unchanged, with no entry. */
+const runEntry = ({ id: runId, threadId, spec, pipelineHash, recipeHash, parentId }: Run, now: string, standard?: true): LogEntry => ({
+  type: 'run',
+  at: now,
+  runId,
+  threadId,
+  spec,
+  pipelineHash,
+  recipeHash,
+  ...(parentId !== undefined && { parentId }),
+  ...(standard && { standard }),
+});
+
+/**
+ * Adds the run with its pipeline and recipe snapshots; an existing identical run comes back unchanged, with no entry.
+ * standard: the app made it for a standard robustness row (5.8).
+ */
 export function addRun(
   project: Project,
-  { run, clean, terms, now }: { run: Run; clean: CleanBlock[]; terms: TermRecipe[]; now: string },
+  { run, clean, terms, now, standard }: { run: Run; clean: CleanBlock[]; terms: TermRecipe[]; now: string; standard?: true },
 ): Change & { run: Run } {
   const existing = findRun(project, run);
   if (existing) return { ...unchanged(project), run: existing };
@@ -474,10 +490,11 @@ export function addRun(
     pipelines: { ...project.pipelines, [run.pipelineHash]: project.pipelines[run.pipelineHash] ?? clean },
     recipes: { ...project.recipes, [run.recipeHash]: project.recipes[run.recipeHash] ?? terms },
   };
-  const { id: runId, threadId, spec, pipelineHash, recipeHash, parentId } = run;
-  const entry: LogEntry = { type: 'run', at: now, runId, threadId, spec, pipelineHash, recipeHash, ...(parentId !== undefined && { parentId }) };
-  return { project: next, entries: [entry], run };
+  return { project: next, entries: [runEntry(run, now, standard)], run };
 }
+
+const smallFrom = (project: Project, threadId: string, n: number) =>
+  n >= 250 ? project : updateThread(project, threadId, (t) => ({ ...t, smallSample: true }));
 
 /**
  * addRun, with n, the run's observation count, which its RunView shows before any look. Under 250, the thread's
@@ -488,8 +505,17 @@ export function recordRun(
   { n, ...added }: { run: Run; clean: CleanBlock[]; terms: TermRecipe[]; n: number; now: string },
 ): Change & { run: Run } {
   const change = addRun(project, added);
-  if (n >= 250) return change;
-  return { ...change, project: updateThread(change.project, change.run.threadId, (t) => ({ ...t, smallSample: true })) };
+  return { ...change, project: smallFrom(change.project, change.run.threadId, n) };
+}
+
+/**
+ * The user estimates a run the app made for a standard row: it becomes theirs, logged again without the standard flag,
+ * and its observation count n applies rule 10 as for a new run (5.10).
+ */
+export function claimRun(project: Project, { runId, n, now }: { runId: string; n: number; now: string }): Change {
+  const run = project.runs.find((r) => r.id === runId);
+  if (!run) throw new Error(`The project has no run ${runId}.`);
+  return { project: smallFrom(project, run.threadId, n), entries: [runEntry(run, now)] };
 }
 
 const recipeFor = (recipes: TermRecipe[] | undefined, name: string) => recipes?.find((r) => termNames(r).includes(name)) ?? null;
@@ -570,15 +596,24 @@ export function unlock(project: Project, { threadId, now }: { threadId: string; 
   };
 }
 
-/** A robustness row of the locked model (5.8). */
-export function promote(project: Project, { threadId, runId, now }: { threadId: string; runId: string; now: string }): Change {
-  const thread = threadOf(project, threadId);
+/**
+ * A robustness row of lockedRunId, kept under it (5.8); nothing once that model is no longer locked. standard: one of
+ * the rows the app fills in. The user promoting a row the app filled in makes it theirs.
+ */
+export function promote(
+  project: Project,
+  { threadId, runId, lockedRunId, now, standard }: { threadId: string; runId: string; lockedRunId: string; now: string; standard?: true },
+): Change {
+  const { robustness, lockedRunId: locked } = threadOf(project, threadId);
   runOf(project, threadId, runId);
-  if (thread.lockedRunId === null) throw new Error('A run becomes a robustness row of the locked model, so lock a model first (5.8).');
-  if (thread.lockedRunId === runId || thread.robustness.includes(runId)) return unchanged(project);
+  if (locked !== lockedRunId) return unchanged(project);
+  const rows = robustness[lockedRunId] ?? [];
+  const row = rows.find((r) => r.runId === runId);
+  if (lockedRunId === runId || (row && (standard || !row.standard))) return unchanged(project);
+  const next = row ? rows.map((r) => (r === row ? { runId } : r)) : [...rows, { runId, ...(standard && { standard }) }];
   return {
-    project: updateThread(project, threadId, (t) => ({ ...t, robustness: [...t.robustness, runId] })),
-    entries: [{ type: 'robustness', at: now, threadId, runId }],
+    project: updateThread(project, threadId, (t) => ({ ...t, robustness: { ...t.robustness, [lockedRunId]: next } })),
+    entries: [{ type: 'robustness', at: now, threadId, runId, lockedRunId, ...(standard && { standard }) }],
   };
 }
 

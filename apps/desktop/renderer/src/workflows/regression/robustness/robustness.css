@@ -1,0 +1,101 @@
+/* Robustness (5.8): one card, the summary line over the rows, the main result pinned first. */
+.rob-card {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.rob-summary {
+  flex: none;
+  padding: var(--space-3) 18px;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-lg);
+  text-wrap: balance;
+}
+.rob-scroll {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 18px;
+}
+.rob-table thead th {
+  white-space: nowrap;
+}
+.rob-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+.rob-table th[scope='row'] {
+  font-weight: 400;
+  font-size: var(--text-md);
+  color: var(--ink);
+  text-align: left;
+  padding: 10px 10px 10px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.rob-table td {
+  vertical-align: middle;
+  padding-block: 10px;
+}
+.rob-what {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 34ch;
+}
+.rob-what > .nm {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rob-main th[scope='row'] {
+  font-weight: 600;
+}
+.rob-main > * {
+  border-bottom: 1px solid var(--line) !important;
+}
+.rob-yes {
+  color: var(--ok);
+}
+.rob-no {
+  color: var(--bad);
+}
+.rob-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.rob-plot {
+  width: 132px;
+}
+.rob-interval {
+  display: block;
+  width: 120px;
+  height: 16px;
+  overflow: visible;
+}
+.rob-ref {
+  stroke: var(--nc);
+  stroke-dasharray: 2 2;
+}
+.rob-ci {
+  stroke: var(--mark);
+  stroke-width: 1.5;
+}
+.rob-dot {
+  fill: var(--rz);
+}
+.rob-empty {
+  padding: var(--space-4) 0;
+}
+.rob-foot {
+  flex: none;
+  padding: var(--space-2) 18px;
+  border-top: 1px solid var(--line);
+}

@@ -1,6 +1,6 @@
 // Builders for the domain tests: a WAGE1-like project whose operations go through the package's own functions.
 import type { Dataset, LogEntry, ModelSpec, Project, Run } from '@ceteris/contracts';
-import { addDataset, createProject, lock, newEstimand, recordRun, unlock, type Change } from './index';
+import { addDataset, addRun, claimRun, createProject, lock, newEstimand, promote, recordRun, unlock, type Change } from './index';
 
 export const hash = (c: string) => c.repeat(64);
 export const at = (minute: number) => `2026-12-12T14:${String(minute).padStart(2, '0')}:00.000Z`;
@@ -37,14 +37,31 @@ export class Story {
   estimand(threadId: string, minute: number, dataset: string | null = hash('a')): this {
     return this.apply(newEstimand(this.project, { threadId, text: 'What is the effect of education on wages?', dataset, now: at(minute) }));
   }
-  run(threadId: string, runId: string, regressors: string[], minute: number, n = 526): this {
-    const spec: ModelSpec = { outcome: 'lwage', regressors, se: 'HC1' };
+  run(threadId: string, runId: string, regressors: string[], minute: number, n = 526, se: Exclude<ModelSpec['se'], 'cluster'> = 'HC1'): this {
+    const spec: ModelSpec = { outcome: 'lwage', regressors, se };
     const run: Run = { id: runId, threadId, createdAt: at(minute), spec, pipelineHash: hash('b'), recipeHash: hash('c'), tests: [] };
     return this.apply(recordRun(this.project, { run, clean: [], terms: [], n, now: at(minute) }));
+  }
+  /** A run the app makes for a standard robustness row of the locked model, as the store's estimateAlternative does. */
+  standardRun(threadId: string, runId: string, regressors: string[], minute: number, se: Exclude<ModelSpec['se'], 'cluster'>): this {
+    const parentId = this.project.threads.find((t) => t.id === threadId)?.lockedRunId ?? undefined;
+    const spec: ModelSpec = { outcome: 'lwage', regressors, se };
+    const run: Run = { id: runId, threadId, createdAt: at(minute), spec, pipelineHash: hash('b'), recipeHash: hash('c'), tests: [], ...(parentId && { parentId }) };
+    return this.apply(addRun(this.project, { run, clean: [], terms: [], now: at(minute), standard: true }));
+  }
+  claim(runId: string, minute: number, n = 526): this {
+    return this.apply(claimRun(this.project, { runId, n, now: at(minute) }));
   }
   /** Lock and see result, as the store does it: the lock entry, then the bridge's look for a run not yet looked at. */
   lock(threadId: string, runId: string, minute: number): this {
     this.apply(lock(this.project, { threadId, runId, openCards: [], now: at(minute) }));
+    if (!this.log.some((e) => e.type === 'look' && e.runId === runId)) this.log.push({ type: 'look', at: at(minute), runId, threadId });
+    return this;
+  }
+  /** A robustness row, as the store adds it: the promotion entry, then the bridge's look for a run not yet looked at. */
+  promote(threadId: string, runId: string, minute: number, standard?: true): this {
+    const lockedRunId = this.project.threads.find((t) => t.id === threadId)?.lockedRunId ?? '';
+    this.apply(promote(this.project, { threadId, runId, lockedRunId, now: at(minute), standard }));
     if (!this.log.some((e) => e.type === 'look' && e.runId === runId)) this.log.push({ type: 'look', at: at(minute), runId, threadId });
     return this;
   }
