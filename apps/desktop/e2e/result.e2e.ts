@@ -1,7 +1,7 @@
 // Result and Robustness on WAGE1 (Wooldridge Example 7.6). Check, with its Lock button, is another builder's, so the
 // project is seeded with the domain's own functions (an earlier run, then Example 7.6 locked and its look logged) and
 // opened as a double-click on its file would; the app's engine refits both runs. Then read Result, add a hypothesis
-// test, add robustness rows through the real menu, and unlock.
+// test, see the standard robustness rows fill in, add a run from History through the real menu, and unlock.
 import type { CeterisApi, ChannelInput, ColumnMeta, DatasetMeta, LogEntry, ModelSpec, Project, TermRecipe } from '@ceteris/contracts';
 import { addDataset, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -169,7 +169,7 @@ test.afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-test('Example 7.6 locked: read Result, test a hypothesis about educ, add robustness rows, unlock', async () => {
+test('Example 7.6 locked: read Result, test a hypothesis about educ, the standard robustness rows and one from History, unlock', async () => {
   test.setTimeout(240_000);
   await step('Result').click();
   await expect(page.locator('.top-title')).toHaveText('Result');
@@ -199,29 +199,35 @@ test('Example 7.6 locked: read Result, test a hypothesis about educ, add robustn
   const rows = page.locator('.rob-table tbody tr');
   await expect(rows.first()).toContainText('0.07891', { timeout: 60_000 });
   const main = await rows.first().textContent();
-  await shoot('robustness-empty');
 
-  await page.getByRole('button', { name: 'Add row' }).click();
-  await page.getByRole('menuitem', { name: /^Another SE type/ }).click();
-  await expect(page.getByRole('menuitem', { name: /^HC1/ })).toHaveCount(0);
-  await shoot('add-row');
-  await page.getByRole('menuitem', { name: /^HC3/ }).click();
-  await expect(page.getByRole('row', { name: /^SE: HC3/ })).toContainText('0.07891', { timeout: 60_000 });
-
-  await page.getByRole('button', { name: 'Add row' }).click();
-  const points = page.getByRole('menuitem', { name: /^Without influential points/ });
-  await expect(points).toBeEnabled({ timeout: 60_000 });
-  await points.click();
+  // The standard rows fill in on opening: the SE types not shown (n = 526, so no HC3 column) and without the influential points.
+  const filled = ['SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3'];
+  for (const name of filled) await expect(page.getByRole('row', { name: new RegExp(`^${name}`) })).toContainText('0.07891', { timeout: 60_000 });
   await expect(page.getByRole('row', { name: /^Without \d+ influential points?/ })).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator('.rob-summary')).toContainText(/^Holds in \d of 5 alternatives: same sign, significant at 5%/, { timeout: 60_000 });
+  await shoot('robustness-standard');
 
+  await page.getByRole('button', { name: 'Add row' }).click();
+  await expect(page.getByRole('menuitem')).toHaveCount(2);
+  await expect(page.getByRole('menuitem', { name: /^With and without a debatable control/ })).toContainText('Mark one in the Bad controls card');
+  await shoot('add-row');
+  // Opened afresh after the screenshots' resizes.
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Add row' }).click();
   await page.getByRole('menuitem', { name: /^A run from History/ }).click();
   await page.getByRole('menuitem', { name: /^Run 1/ }).click();
   await expect(page.getByRole('row', { name: /^Without marrmale, marrfem, singfem/ })).toBeVisible({ timeout: 60_000 });
 
-  await expect(page.locator('.rob-summary')).toContainText(/^Holds in \d of 3 alternatives: same sign, significant at 5%/);
+  await expect(page.locator('.rob-summary')).toContainText(/^Holds in \d of 6 alternatives: same sign, significant at 5%/);
   expect(await rows.first().textContent()).toBe(main);
   await shoot('robustness');
+
+  // Reopening the step fills in nothing again, and the label still reads pre-specified: standard rows aren't counted.
+  await step('Result').click();
+  await expect(page.locator('.result-spec')).toContainText('Pre-specified');
+  await step('Robustness').click();
+  await expect(page.locator('.rob-summary')).toContainText('of 6 alternatives', { timeout: 60_000 });
+  await expect(rows).toHaveCount(7);
 
   // Unlocking empties the Conclude steps: each says what it needs and shows no number.
   await page.getByRole('button', { name: 'Unlock' }).click();
