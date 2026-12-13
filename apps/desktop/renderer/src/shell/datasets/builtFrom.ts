@@ -15,7 +15,6 @@ export const BUILT_KINDS: { value: BuiltKind; label: string; hint: string }[] = 
 /** What the user is naming, before it is a recipe: the columns chosen so far and a multiple's factor as typed. */
 export type BuiltDraft = { kind: BuiltKind; inputs: string[]; factor: string };
 
-/** How many columns a kind is built from; null: one or more. */
 export const inputCount = (kind: BuiltKind): number | null => (kind === 'product' ? 2 : kind === 'other' ? null : 1);
 
 /** The draft a recipe reads as, or null for one only inference makes (a log, or a dummy, which carries its categories). */
@@ -35,7 +34,6 @@ export function draftOf(recipe: ColumnRecipe): BuiltDraft | null {
   }
 }
 
-/** The recipe a complete draft names, or null while a column or the factor is missing. */
 export function recipeOf({ kind, inputs, factor }: BuiltDraft): ColumnRecipe | null {
   const [a, b] = inputs;
   if (a === undefined) return null;
@@ -54,7 +52,6 @@ export function recipeOf({ kind, inputs, factor }: BuiltDraft): ColumnRecipe | n
   }
 }
 
-/** A recipe in words, as the Data step shows it. */
 export function builtText(recipe: ColumnRecipe): string {
   switch (recipe.kind) {
     case 'log':

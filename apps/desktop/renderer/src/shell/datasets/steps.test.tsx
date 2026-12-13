@@ -186,6 +186,16 @@ describe('Data', () => {
     await user.click(screen.getByRole('button', { name: 'educ isn’t built from other columns' }));
     expect(store.actions.setColumnRecipe).toHaveBeenCalledWith(hash, 'educ', null);
   });
+
+  test('removing the last column of an other form clears the recipe it saved', async () => {
+    const user = userEvent.setup();
+    open([]);
+    const meta = store.session?.project.datasets[0]?.meta;
+    if (meta) meta.columns[2] = { name: 'educ', kind: 'numeric', recipe: { kind: 'other', inputs: ['wage'], params: {} } };
+    show(<Data dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: 'Not built from wage' }));
+    expect(store.actions.setColumnRecipe).toHaveBeenCalledWith(hash, 'educ', null);
+  });
 });
 
 describe('Clean', () => {

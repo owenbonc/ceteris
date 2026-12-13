@@ -314,6 +314,7 @@ function BuiltFrom({ dataset, column }: { dataset: Dataset; column: ColumnMeta }
     setDraft(next);
     const named = recipeOf(next);
     if (named && !sameValue(named, recipe)) attempt(actions.setColumnRecipe(hash, column.name, named));
+    else if (!next.inputs.length && recipe) attempt(actions.setColumnRecipe(hash, column.name, null));
   };
   const clear = () => {
     setNaming(false);

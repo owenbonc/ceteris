@@ -279,6 +279,8 @@ def test_each_kind_is_found_from_the_data_alone_whatever_the_columns_are_called(
         }
     )
     assert recipes(frame) == {
+        "b": ("rescale", ["f"], {"factor": 0.0833333}),
+        "c": ("dummies", ["g"], {"values": [0]}),
         "d": ("power", ["a"], {"power": 3}),
         "e": ("interaction", ["a", "b"], {}),
         "f": ("rescale", ["b"], {"factor": 12.0}),
@@ -322,6 +324,7 @@ def test_a_rounded_column_still_carries_its_recipe():
     z = pd.Series(np.random.default_rng(6).uniform(-5, 5, 2000)).round(2)
     frame = pd.DataFrame({"x": x, "z": z, "xsq": (x**2).round(2), "xz": (x * z).round(1), "xk": (x / 1000).round(6)})
     assert recipes(frame) == {
+        "x": ("rescale", ["xk"], {"factor": 1000.0}),
         "xsq": ("power", ["x"], {"power": 2}),
         "xz": ("interaction", ["x", "z"], {}),
         "xk": ("rescale", ["x"], {"factor": 0.001}),
@@ -350,12 +353,14 @@ def test_a_constant_column_or_one_equal_to_another_carries_no_recipe(wage1):
     assert recipes(frame) == {}
 
 
-def test_two_columns_each_built_from_the_other_leave_the_recipe_with_the_later_one(wage1):
+def test_two_columns_each_built_from_the_other_both_carry_their_recipe(wage1):
     frame = pd.DataFrame(
         {"female": wage1.female, "male": 1 - wage1.female, "exper": wage1.exper, "months": wage1.exper * 12}
     )
     assert recipes(frame) == {
+        "female": ("dummies", ["male"], {"values": [0]}),
         "male": ("dummies", ["female"], {"values": [0]}),
+        "exper": ("rescale", ["months"], {"factor": pytest.approx(1 / 12, rel=1e-6)}),
         "months": ("rescale", ["exper"], {"factor": 12.0}),
     }
 
@@ -364,7 +369,20 @@ def test_a_file_with_no_number_columns_but_dummies_still_loads(wage1):
     frame = pd.DataFrame(
         {"female": wage1.female, "male": 1 - wage1.female, "town": np.where(wage1.smsa, "city", "rural")}
     )
-    assert recipes(frame) == {"male": ("dummies", ["female"], {"values": [0]})}
+    assert recipes(frame) == {
+        "female": ("dummies", ["male"], {"values": [0]}),
+        "male": ("dummies", ["female"], {"values": [0]}),
+    }
+
+
+def test_a_product_with_a_dummy_rare_on_most_rows_is_an_interaction(wage1):
+    found = recipes(wage1.assign(educ_nonwhite=wage1.educ * wage1.nonwhite))
+    assert found["educ_nonwhite"] == ("interaction", ["educ", "nonwhite"], {})
+
+
+def test_a_square_filled_only_in_the_last_rows_is_a_square(wage1):
+    late = (wage1.exper**2).where(wage1.index >= len(wage1) * 0.95)
+    assert recipes(pd.DataFrame({"exper": wage1.exper, "late": late}))["late"] == ("power", ["exper"], {"power": 2})
 
 
 def test_a_clean_filter_that_keeps_no_row_or_a_file_of_headers_only_answers_zero_rows():

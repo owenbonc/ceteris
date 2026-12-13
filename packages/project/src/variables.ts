@@ -44,9 +44,18 @@ export function sameRef(a: VariableRef | null, b: VariableRef | null): boolean {
 export const termNames = (recipe: TermRecipe): string[] => (recipe.kind === 'dummies' ? recipe.params.dummies.map((d) => d.name) : [recipe.name]);
 
 /** A recipe with its inputs under their names after the pipeline's Rename blocks. */
-const recipeIn = (recipe: ColumnRecipe, clean: CleanBlock[]): ColumnRecipe =>
-  // The map keeps each kind's count of inputs, which TypeScript can't follow through it.
-  ({ ...recipe, inputs: recipe.inputs.map((input) => columnName(input, clean)) }) as ColumnRecipe;
+function recipeIn(recipe: ColumnRecipe, clean: CleanBlock[]): ColumnRecipe {
+  const named = (input: string) => columnName(input, clean);
+  switch (recipe.kind) {
+    case 'interaction':
+      return { ...recipe, inputs: [named(recipe.inputs[0]), named(recipe.inputs[1])] };
+    case 'dummies':
+    case 'other':
+      return { ...recipe, inputs: recipe.inputs.map(named) };
+    default:
+      return { ...recipe, inputs: [named(recipe.inputs[0])] };
+  }
+}
 
 /** The loaded columns' current recipes (5.1), by their names after the pipeline's Rename blocks, inputs renamed too. */
 export const columnRecipes = (columns: readonly ColumnMeta[], clean: CleanBlock[]): Record<string, ColumnRecipe> =>

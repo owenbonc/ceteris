@@ -17,11 +17,12 @@ SAMPLES = Path(__file__).parent / "samples"
 _LABELS = {"csv": "a CSV file", "xlsx": "an Excel workbook", "dta": "a Stata .dta file"}
 _FEW_CATEGORIES = 50
 _REPEATS_PER_CATEGORY = 20
-# shortcut: a recipe whose columns are present together on none of the screened rows is never inferred, so the user
-# names it (5.1); screen more rows if real files miss one.
+# shortcut: the Data step's labels miss a recipe whose columns are present together on none of the screened rows, so
+# the user names it (5.1); rule 5's own check (built_from) reads every row. Screen more rows if real files miss one.
 _SCREEN_ROWS = 256
-# shortcut: products are sought among the first 60 number columns only (1,770 pairs, about 0.2 s in Pyodide), so a
-# wider file's later products are named by hand (5.1); raise it if wide files load well inside P0.3's limits.
+# shortcut: the Data step's labels seek products among the first 60 number columns only (1,770 pairs, about 0.2 s in
+# Pyodide), so a wider file's later products are named by hand (5.1); rule 5's own check (built_from) reads every
+# column. Raise it if wide files load well inside P0.3's limits.
 _PRODUCT_INPUTS = 60
 # A first pass on this many of the screened rows, which rules out most forms at a fraction of the cost.
 _QUICK_ROWS = 16
@@ -121,25 +122,7 @@ def _recipes(frame: pd.DataFrame, kinds: dict[str, ColumnKind]) -> dict[str, Col
         y: {"kind": "log", "inputs": [x], "params": {}} for y, x in _logs(frame[numeric]).items()
     }
     found |= _arithmetic(frame, [name for name in numeric if name not in found], numeric + binary)
-    found |= _dummies(frame, kinds, binary)
-    # Columns that are each other's recipes (female and male, x and 12x) are one variable in two forms: the later
-    # column keeps its recipe. They can't share a model, so rule 5 loses nothing.
-    kept: dict[str, ColumnRecipe] = {}
-    for name in reversed(frame.columns):
-        if name in found and name not in _reached(found[name]["inputs"], kept):
-            kept[name] = found[name]
-    return kept
-
-
-def _reached(names: list[str], recipes: dict[str, ColumnRecipe]) -> set[str]:
-    """The columns these are built from through the recipes, at any depth, and themselves."""
-    reached, todo = set(), list(names)
-    while todo:
-        name = todo.pop()
-        if name not in reached:
-            reached.add(name)
-            todo += recipes[name]["inputs"] if name in recipes else []
-    return reached
+    return found | _dummies(frame, kinds, binary)
 
 
 def _logs(numeric: pd.DataFrame) -> dict[str, str]:
@@ -231,7 +214,7 @@ def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> d
     forms += [(3, (a, b), "product") for a in range(width) for b in range(a + 1, width)]
     candidates: list[list[tuple[int, tuple[int, ...], str]]] = [[] for _ in targets]
     for rank, used, kind in forms:
-        fits = _fitting(quick, places, columns, kind, used)
+        fits = _fitting(quick, places, columns, kind, used, evidence=False)
         if fits.size:
             for t in fits[_fitting(screen, places, columns[fits], kind, used)]:
                 candidates[t].append((rank, used, kind))
@@ -246,7 +229,7 @@ def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> d
             # Each input takes two values where all are present, so the data can tell the recipe apart.
             if (
                 all(np.unique(values[present, i]).size > 1 for i in used)
-                and _fitting(values, full, [column], kind, used).size
+                and _fitting(values, full, [column], kind, used, distinct=True).size
             ):
                 found[target] = _recipe(
                     kind, [inputs[i] for i in used], values[:, column], values[:, used[0]], full[[column, used[0]]]
@@ -255,19 +238,29 @@ def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> d
     return found
 
 
-def _fitting(sample: np.ndarray, places: np.ndarray, columns, kind: str, used: tuple[int, ...]) -> np.ndarray:
+def _fitting(
+    sample: np.ndarray,
+    places: np.ndarray,
+    columns,
+    kind: str,
+    used: tuple[int, ...],
+    *,
+    evidence: bool = True,
+    distinct: bool = False,
+) -> np.ndarray:
     """The positions among columns whose values equal the recipe of the inputs on every row of the sample where both
-    are present, within their rounding, and equal none of the inputs (a column equal to another is no recipe, 5.1)."""
+    are present, within their rounding: on one at least, given evidence; and, when distinct, equal to none of the
+    inputs, which only every row can show (a column equal to another is no recipe, 5.1)."""
     y, y_places = sample[:, columns], places[columns]
     xs, xs_places = [sample[:, i] for i in used], [places[i] for i in used]
     if kind == "rescale":
         f, spread, multiple = _rescale(y, y_places, xs[0], xs_places[0])
-        fits = _matches(y, y_places, f, spread) & multiple
+        fits = _matches(y, y_places, f, spread, evidence=evidence) & multiple
     elif kind == "product":
-        fits = _matches(y, y_places, *_product(xs[0], xs_places[0], xs[1], xs_places[1]))
+        fits = _matches(y, y_places, *_product(xs[0], xs_places[0], xs[1], xs_places[1]), evidence=evidence)
     else:
-        fits = _matches(y, y_places, *_power(xs[0], xs_places[0], int(kind.removeprefix("power"))))
-    for x, p in zip(xs, xs_places, strict=True):
+        fits = _matches(y, y_places, *_power(xs[0], xs_places[0], int(kind.removeprefix("power"))), evidence=evidence)
+    for x, p in zip(xs, xs_places, strict=True) if distinct else ():
         fits &= ~_matches(y, y_places, x[:, None], _error(x, p)[:, None])
     return np.flatnonzero(fits)
 
@@ -327,12 +320,13 @@ def _multiple(y: np.ndarray, y_places: np.ndarray, x: np.ndarray, places: float)
 
 
 def _rescale(y: np.ndarray, y_places: np.ndarray, x: np.ndarray, places: float) -> tuple[np.ndarray, ...]:
-    """Per column of y, c times x, the spread c's error allows, and whether c is a multiple other than 0 and 1."""
+    """Per column of y, c times x, the spread c's error allows, and, where the two are present together, whether c is
+    a multiple other than 0 and 1."""
     c, dc, together = _multiple(y, y_places, x, places)
     dx = _error(x, places)[:, None]
     with np.errstate(invalid="ignore"):
         spread = np.abs(c) * dx + (np.abs(x)[:, None] + dx) * dc
-        return c * x[:, None], spread, together & (np.abs(c) > dc) & (np.abs(c - 1) > dc)
+        return c * x[:, None], spread, ~together | ((np.abs(c) > dc) & (np.abs(c - 1) > dc))
 
 
 def _simplest(value: float, within: float) -> float:

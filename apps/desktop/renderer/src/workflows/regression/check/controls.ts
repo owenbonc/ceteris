@@ -4,7 +4,6 @@
 import type { CleanBlock, ColumnMeta, ColumnRecipe, TermRecipe, VariableRef } from '@ceteris/contracts';
 import { refOf, termNames } from '@ceteris/project';
 
-/** loaded: the loaded columns' recipes now, by frame name (columnRecipes). */
 type Frame = { columns: readonly ColumnMeta[]; clean: CleanBlock[]; recipes: TermRecipe[]; loaded: Record<string, ColumnRecipe> };
 
 /**
