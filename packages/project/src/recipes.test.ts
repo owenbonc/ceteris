@@ -42,6 +42,15 @@ describe('what a fixed estimand is built from is fixed too (5.4, criterion 5)', 
     expect(() => changeRecipe(after, { dataset: hash('a'), from: 'sq', recipe: cube })).toThrow(/fixed/);
   });
 
+  it('reaches every recipe however deep: log(educsq × female) fixes educsq', () => {
+    const logged: TermRecipe = { id: 'lg', name: 'log_educsq_female', kind: 'log', inputs: ['educsq_female'], params: { dropNonPositive: true } };
+    const s = story(false, [educsq, educsqFemale, exper, logged], { ...page, focus: { term: 'lg' } });
+    s.run('t1', 'A', ['log_educsq_female'], 3);
+    expect(recipeFixed(s.project, hash('a'), 'ix')).toMatch(/fixed/);
+    expect(recipeFixed(s.project, hash('a'), 'sq')).toMatch(/fixed/);
+    expect(recipeFixed(s.project, hash('a'), 'ex')).toBeNull();
+  });
+
   it('the outcome’s recipes are fixed the same way', () => {
     const logged: TermRecipe = { id: 'lw', name: 'log_wage', kind: 'log', inputs: ['wage'], params: { dropNonPositive: false } };
     const s = story(true, [educsq, educsqFemale, logged], { ...page, outcome: { term: 'lw' } });
