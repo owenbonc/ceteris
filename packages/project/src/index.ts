@@ -232,7 +232,8 @@ export function recipeFixed(project: Project, dataset: string, recipeId: string)
 
 /**
  * The dataset's built variables. A recipe keeps what it makes: a label, a note or a dummy's name may change, but a
- * changed recipe is a new recipe (changeRecipe), so earlier runs keep theirs (5.5); a recipe in use can't be deleted.
+ * changed recipe is a new recipe (changeRecipe), so earlier runs keep theirs (5.5); a recipe in use can't be deleted;
+ * no two variables share a name.
  */
 export function changeTerms(project: Project, { dataset, terms }: { dataset: string; terms: TermRecipe[] }): Project {
   const before = datasetOf(project, dataset);
@@ -245,6 +246,9 @@ export function changeTerms(project: Project, { dataset, terms }: { dataset: str
     const why = now ? null : usedIn(project, before, old, terms);
     if (why) throw new Error(`${old.name} can’t be deleted: ${why}`);
   }
+  const names = [...before.meta.columns.map((c) => columnName(c.name, before.clean)), ...terms.flatMap(termNames)];
+  const twice = names.find((name, i) => names.indexOf(name) !== i);
+  if (twice !== undefined) throw new Error(`Another variable is already called ${twice}; each needs a name of its own.`);
   return updateDataset(project, dataset, (d) => ({ ...d, terms }));
 }
 

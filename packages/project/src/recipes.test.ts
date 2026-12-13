@@ -79,6 +79,18 @@ describe('changeTerms keeps every recipe what it was', () => {
     expect(termsOf(changeTerms(project, { dataset: hash('a'), terms: noted }))[0]?.note).toBe('years squared');
   });
 
+  it('refuses a name another variable has, a column’s as it is named now or another recipe’s', () => {
+    const { project } = story(false);
+    const add = (recipe: TermRecipe) => changeTerms(project, { dataset: hash('a'), terms: [...termsOf(project), recipe] });
+    expect(() => add({ ...exper, id: 'e2', inputs: ['tenure'] })).toThrow('expersq');
+    expect(() => add({ ...exper, id: 'e2', name: 'wage', inputs: ['tenure'] })).toThrow('wage');
+    expect(() => add({ ...groups, params: { ...groups.params, dummies: [{ id: 'd1', name: 'educsq', values: [0, 1] }] } })).toThrow('educsq');
+    const s = story(false);
+    s.apply(renameColumn(s.project, { dataset: hash('a'), column: 'tenure', to: 'years', blockId: 'b1', pipelineHash: hash('e'), now: at(5) }));
+    expect(() => changeTerms(s.project, { dataset: hash('a'), terms: [...termsOf(s.project), { ...exper, id: 'e2', name: 'years' }] })).toThrow('years');
+    expect(termsOf(changeTerms(s.project, { dataset: hash('a'), terms: [...termsOf(s.project), { ...exper, id: 'e2', name: 'tenure' }] })).at(-1)?.name).toBe('tenure');
+  });
+
   it('refuses to delete a recipe in use, saying which estimand, recipe or run uses it', () => {
     const { project } = story(false);
     const without = (id: string) => termsOf(project).filter((r) => r.id !== id);
@@ -97,7 +109,9 @@ describe('changeTerms keeps every recipe what it was', () => {
     const { project } = story(false, [groups], { ...page, focus: { term: 'fm', dummy: 'd3' } });
     const fewer = { ...groups, params: { ...groups.params, dummies: groups.params.dummies.filter((d) => d.id !== 'd3') } } as TermRecipe;
     expect(() => changeTerms(project, { dataset: hash('a'), terms: [fewer] })).toThrow(/new recipe/);
-    const changed = changeRecipe(project, { dataset: hash('a'), from: 'fm', recipe: { ...fewer, id: 'fm2' } });
+    expect(() => changeRecipe(project, { dataset: hash('a'), from: 'fm', recipe: { ...fewer, id: 'fm2' } })).toThrow('marrmale');
+    const freed = { ...groups, params: { ...groups.params, dummies: [{ id: 'd1', name: 'marrmale_2', values: [0, 1] }, { id: 'd2', name: 'singfem_2', values: [1, 0] }] } } as TermRecipe;
+    const changed = changeRecipe(project, { dataset: hash('a'), from: 'fm', recipe: { ...freed, id: 'fm2' } });
     expect(termsOf(changed).map((r) => r.id)).toEqual(['fm', 'fm2']);
     expect(changed.threads[0]?.estimand.focus).toEqual({ term: 'fm', dummy: 'd3' });
   });
