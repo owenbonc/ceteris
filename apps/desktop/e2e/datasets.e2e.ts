@@ -147,7 +147,6 @@ test('Summary on WAGE1 shows statistics, a distribution and correlations, and a 
 const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
 const sidebar = () => page.getByRole('complementary', { name: 'Sidebar', exact: true });
 
-/** A File menu item, clicked as the user clicks it. */
 const fileMenu = (label: string) =>
   ceteris.evaluate(({ Menu }, item) => {
     const found = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu?.items.find((m) => m.label === item);
@@ -183,7 +182,6 @@ const toDataset = async (name: string, step: string) => {
 };
 
 test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean change asks rule 3’s question and is recorded', async () => {
-  // Written through the estimand's own page.
   await next('Next: Estimand');
   await page.getByRole('textbox', { name: 'Question' }).fill('What is the return to a year of education?');
   await page.getByRole('button', { name: 'Outcome: choose a variable' }).click();
@@ -202,7 +200,6 @@ test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean c
   await expect(page.locator('.su-corr thead')).toContainText('lwage');
   await shoot('summary-lead');
 
-  // Estimated once on Model.
   await next('Next: Estimand');
   await page.getByRole('button', { name: 'Next: Model' }).click();
   await page.getByRole('button', { name: 'Estimate', exact: true }).click();

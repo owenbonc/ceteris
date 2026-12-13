@@ -42,7 +42,6 @@ export function Clean({ dataset: hash }: { dataset: string }) {
   const [picked, setPicked] = useDraft<string | false | null>(place, 'finding', null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // A block moved from the keyboard, whose grip takes focus once the pipeline holds the move.
   const [moved, setMoved] = useState<string | null>(null);
   const loaded = useAsLoaded(hash);
   const current = usePipeline(hash, dataset?.clean ?? NO_TERMS, NO_TERMS);
