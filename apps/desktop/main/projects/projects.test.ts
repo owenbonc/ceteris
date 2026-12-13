@@ -64,7 +64,8 @@ const script = `# -*- coding: utf-8 -*-
 #     python analysis.py
 import pandas
 `;
-const fallback = "# Ceteris couldn't write this script: the engine stopped.\n";
+// The store's note when the engine can't write the script, its message's lines read like the header.
+const fallback = "# Ceteris couldn't write this script: the engine stopped.\n# Ceteris ran Python 3.14.2 with these libraries:\n#     pip install other\n";
 
 const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
 

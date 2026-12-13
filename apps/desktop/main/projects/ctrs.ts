@@ -91,7 +91,8 @@ export function versionWarnings(saved: Versions | null, running: Versions): stri
 
 /** How to rerun analysis.py, from its own header: the Python version and the pip line its version check pins. */
 function rerun(analysis: string): string {
-  const head = /^# Ceteris ran Python (\S+) with these libraries.*\n#\s+(pip install .+)$/m.exec(analysis);
+  // Only comments is the fallback note, whose message lines could read like the header.
+  const head = /^(?!#)./m.test(analysis) ? /^# Ceteris ran Python (\S+) with these libraries.*\n#\s+(pip install .+)$/m.exec(analysis) : null;
   if (!head) return 'Ceteris couldn’t write analysis.py for this project: the file holds only the reason, so the analysis can’t be rerun without Ceteris.\n';
   return `To rerun the analysis without Ceteris, unzip this file, install Python ${head[1]} and the libraries Ceteris ran with:
 
