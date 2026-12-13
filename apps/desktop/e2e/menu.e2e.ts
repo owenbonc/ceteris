@@ -1,4 +1,3 @@
-// A menu command picked in the app's first moments still arrives: the menu bar is live before the window has loaded.
 import { expect, test } from '@playwright/test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

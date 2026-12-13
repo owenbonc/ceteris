@@ -7,7 +7,6 @@ import path from 'node:path';
 type PageGlobal = typeof globalThis & { ceteris: CeterisApi };
 export type Launched = { ceteris: ElectronApplication; page: Page };
 
-// The packaged app as pnpm package (electron-builder --dir) leaves it for this machine.
 const packaged = path.join(
   import.meta.dirname,
   '../release',
@@ -22,7 +21,6 @@ const packaged = path.join(
 export const start = (userData: string, env: Record<string, string> = {}) =>
   electron.launch({ executablePath: packaged, args: ['--test-hooks'], env: { ...process.env, CETERIS_USER_DATA: userData, ...env } });
 
-/** start, then its window once the preload has exposed the bridge. */
 export async function launch(userData: string, env: Record<string, string> = {}): Promise<Launched> {
   const ceteris = await start(userData, env);
   const page = await ceteris.firstWindow();

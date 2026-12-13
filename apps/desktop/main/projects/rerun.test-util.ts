@@ -10,7 +10,6 @@ export const engine = path.resolve(import.meta.dirname, '../../../../engine');
 export const python = (args: string[], options: { cwd?: string; input?: string } = {}) =>
   execFileSync('uv', ['run', '--frozen', '--project', engine, 'python', ...args], { ...options, encoding: 'utf8' });
 
-/** Writes every entry of the zip file under folder. */
 export async function unzipTo(file: string, folder: string): Promise<void> {
   for (const [name, bytes] of Object.entries(unzipSync(await readFile(file)))) {
     await mkdir(path.dirname(path.join(folder, name)), { recursive: true });
