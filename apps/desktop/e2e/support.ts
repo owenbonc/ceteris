@@ -8,8 +8,12 @@ type PageGlobal = typeof globalThis & { ceteris: CeterisApi };
 export type Launched = { ceteris: ElectronApplication; page: Page };
 
 /** The built app (pnpm build first), its settings in userData; env adds harness hooks such as CETERIS_REQUEST_LOG. */
+export const start = (userData: string, env: Record<string, string> = {}) =>
+  electron.launch({ args: [path.join(import.meta.dirname, '..')], env: { ...process.env, CETERIS_USER_DATA: userData, ...env } });
+
+/** start, then its window once the preload has exposed the bridge. */
 export async function launch(userData: string, env: Record<string, string> = {}): Promise<Launched> {
-  const ceteris = await electron.launch({ args: [path.join(import.meta.dirname, '..')], env: { ...process.env, CETERIS_USER_DATA: userData, ...env } });
+  const ceteris = await start(userData, env);
   const page = await ceteris.firstWindow();
   await page.waitForFunction(() => 'ceteris' in globalThis);
   return { ceteris, page };
@@ -45,5 +49,5 @@ export async function openSample({ ceteris, page }: Launched, name: SampleName):
     // Electron types click loosely; the menu's handlers ignore their arguments.
     (sample.click as () => void)();
   }, label);
-  await expect(page.locator('.crumb')).toHaveText(`Datasets · ${label}`, { timeout: 60_000 });
+  await expect(page.getByRole('region', { name: `Rows of ${label} as loaded` })).toBeVisible({ timeout: 60_000 });
 }

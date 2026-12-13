@@ -5,7 +5,7 @@ import { appMenu, menuListening, setExports } from './menu';
 
 vi.mock('electron', () => ({ Menu: { buildFromTemplate: (template: unknown) => template, getApplicationMenu: () => null } }));
 
-type Item = MenuItemConstructorOptions & { submenu?: Item[] };
+type Item = Omit<MenuItemConstructorOptions, 'submenu'> & { submenu?: Item[] };
 
 /** The View menu as built for this layout, and what each of its items sends to the renderer. */
 function view(layout: Parameters<typeof appMenu>[1]) {
@@ -85,6 +85,6 @@ test('the combined report stays disabled while the project has no estimand, as i
 function exportsEnabled() {
   const template = appMenu(() => null, { first: 'groups', sort: 'name' }) as unknown as Item[];
   const file = template.find((m) => m.label === 'File')?.submenu ?? [];
-  const exports = (file.find((i) => i.label === 'Export')?.submenu ?? []) as Item[];
+  const exports = file.find((i) => i.label === 'Export')?.submenu ?? [];
   return exports.map((i) => [i.label, i.enabled]);
 }
