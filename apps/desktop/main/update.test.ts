@@ -20,11 +20,14 @@ async function feed(body: string, status = 200): Promise<string> {
     });
   });
   await new Promise<void>((resolve) => server?.listen(0, '127.0.0.1', resolve));
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}/repos/owenbonc/ceteris/releases/latest`;
+  return `http://127.0.0.1:${String((server.address() as AddressInfo).port)}/repos/owenbonc/ceteris/releases/latest`;
 }
 
 afterEach(async () => {
-  await new Promise((resolve) => (server ? server.close(resolve) : resolve(undefined)));
+  await new Promise((resolve) => {
+    if (server) server.close(resolve);
+    else resolve(undefined);
+  });
   server = undefined;
   seen = [];
 });
