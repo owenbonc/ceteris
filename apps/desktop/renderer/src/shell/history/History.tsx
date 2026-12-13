@@ -173,8 +173,11 @@ function NoteField({ run, label, onDone }: { run: Run; label: string; onDone: ()
       autoFocus
       defaultValue={note}
       onKeyDown={(event) => {
+        if (event.key !== 'Enter' && event.key !== 'Escape') return;
+        // The key is spent leaving the field, so it can't also press whatever takes focus next.
+        event.preventDefault();
         if (event.key === 'Escape') event.currentTarget.value = note;
-        if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur();
+        event.currentTarget.blur();
       }}
       onBlur={(event) => {
         const text = event.currentTarget.value;

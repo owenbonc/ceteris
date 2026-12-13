@@ -3,7 +3,7 @@
 // them and in the exported file (criterion 7), the label story of criterion 9, sample changes (criterion 3), and
 // comparing, promoting and naming runs (criterion 15).
 import { channels, type Channel, type ModelSpec, type Project } from '@ceteris/contracts';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
@@ -262,6 +262,15 @@ describe('History', () => {
     view.rerender(<History threadId={threadId} current={r3.run.id} reopened={r3.reopened} />);
     expect(screen.getByText(/Run 3 · current/).textContent).not.toContain('reopened');
     expect(screen.queryByText(/reopened/)).toBeNull();
+  });
+
+  test('the note field spends the Enter that saves it, so the key presses nothing that takes focus next', async () => {
+    const threadId = await ready();
+    const r1 = await run(threadId, ['educ']);
+    await run(threadId, ['educ', 'exper'], r1);
+    render(<History threadId={threadId} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Add a note to Run 1' }));
+    expect(fireEvent.keyDown(screen.getByRole('textbox', { name: 'Note on Run 1' }), { key: 'Enter' })).toBe(false);
   });
 
   test('a note is kept on the run', async () => {
