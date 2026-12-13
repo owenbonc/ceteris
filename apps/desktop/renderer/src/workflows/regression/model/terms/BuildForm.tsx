@@ -289,7 +289,7 @@ function SingleForm({
             <Icon name="check" small />
             Already exists as <b>{existing.name}</b>
           </p>
-          <Button variant="primary" icon={submitIcon} onClick={() => { onExisting?.(existing.ref); }}>
+          <Button variant="primary" icon={submitIcon} onClick={() => { onExisting(existing.ref); }}>
             {submitLabel}
           </Button>
         </div>
