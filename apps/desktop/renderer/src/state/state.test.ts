@@ -1,13 +1,20 @@
-import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type LogEntry, type ModelSpec, type OpenedProject, type Project } from '@ceteris/contracts';
+import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TestRequest } from '@ceteris/contracts';
 import type { Bridge, Restore } from '@ceteris/engine-bridge';
 import { modelLabel } from '@ceteris/project';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { unzipSync } from 'fflate';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { call } from '../../../main/ipc';
+import { projectFiles } from '../../../main/projects';
 
 type BridgeOptions = ConstructorParameters<typeof Bridge>[0];
 
-const file = 'a'.repeat(64);
-const sample = 'e'.repeat(64);
 const bytes = new TextEncoder().encode('wage,lwage,educ,exper\n3.10,1.131,11,2\n');
+const file = createHash('sha256').update(bytes).digest('hex');
+const sample = 'e'.repeat(64);
 const columns = ['lwage', 'educ', 'exper'].map((name) => ({ name, kind: 'numeric' as const }));
 const lookTime = '2026-12-12T15:00:00.000Z';
 
@@ -16,6 +23,7 @@ function fakeEngine() {
   const requests: { type: string; payload: Record<string, unknown> }[] = [];
   let n = 526;
   let pipeline = { effects: [] as unknown[], warnings: [] as string[] };
+  let intercepted: { when: (type: string, payload: Record<string, unknown>) => boolean; then: () => Promise<void> } | undefined;
   const request = (type: string, payload: Record<string, unknown>): unknown => {
     requests.push({ type, payload });
     switch (type) {
@@ -32,8 +40,14 @@ function fakeEngine() {
         return { meta: { name: 'wage1.csv', format: 'csv', rows: 1, hash: payload.dataset, columns }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), ...pipeline };
       case 'estimate': {
         const spec = payload.spec as ModelSpec;
-        const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001] }));
+        const hc3 = payload.smallSample ? { hc3: { se: 0.03, t: 1000, p: 1000, ci: [1000, 1001] } } : {};
+        const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001], ...hc3 }));
         return { n, df: n - coefs.length, rowsLost: {}, coefs, r2: 1000, adjR2: 1000, f: { stat: 1000, p: 1000, robust: true }, seType: spec.se, mde: payload.smallSample ? 0.03 : 0.02 };
+      }
+      case 'runTest': {
+        const test = payload.test as TestRequest;
+        const result = { test: test.kind, statistic: 1000, p: 1000, reading: 'reading' };
+        return payload.smallSample ? { ...result, hc3: { statistic: 1000, p: 1000 } } : result;
       }
       case 'helper':
         return { kind: 'logs', form: 'log-level', effect: { estimate: 1.5, se: 0.1, ci: [1.3, 1.7] } };
@@ -51,8 +65,15 @@ function fakeEngine() {
     says(said: typeof pipeline) {
       pipeline = said;
     },
+    /** Makes the matching requests wait for then(), and fail if it rejects. */
+    intercept(when: NonNullable<typeof intercepted>['when'], then: () => Promise<void>) {
+      intercepted = { when, then };
+    },
     engine: {
-      request: (type: string, payload: Record<string, unknown>) => Promise.resolve().then(() => request(type, payload)),
+      async request(type: string, payload: Record<string, unknown>) {
+        if (intercepted?.when(type, payload)) await intercepted.then();
+        return request(type, payload);
+      },
       cancel: () => undefined,
     } as unknown as BridgeOptions['engine'],
   };
@@ -183,6 +204,9 @@ vi.mock('react', () => ({
     return snapshot();
   },
 }));
+
+const dialog = vi.hoisted(() => ({ showSaveDialog: vi.fn() }));
+vi.mock('electron', () => ({ ipcMain: {}, dialog }));
 
 vi.mock('@ceteris/engine-bridge', async (original) => {
   const bridge = await original<typeof import('@ceteris/engine-bridge')>();
@@ -492,5 +516,71 @@ describe('saving and reopening', () => {
       clean: project.datasets[0]?.clean,
       terms: project.datasets[0]?.terms,
     });
+  });
+});
+
+type Recorded = Record<string, { result: { coefs: { hc3?: unknown }[] }; tests: unknown[] }>;
+const underRule = (recorded: Recorded[string] | undefined) => {
+  expect(recorded?.result.coefs.every((c) => c.hc3 !== undefined)).toBe(true);
+  expect(recorded?.tests).toEqual([{ request: { kind: 'reset' }, result: expect.objectContaining({ hc3: { statistic: 1000, p: 1000 } }) as unknown }]);
+};
+const isRefit = (type: string, payload: Record<string, unknown>) => type === 'estimate' && payload.smallSample === true;
+
+describe('results.json once the small-sample rule switches on', () => {
+  let userData: string;
+  const working = async () => JSON.parse(await readFile(path.join(userData, 'working', session().project.id, 'results.json'), 'utf8')) as Recorded;
+  beforeEach(async () => {
+    userData = await mkdtemp(path.join(tmpdir(), 'ceteris-store-'));
+    const { handlers } = projectFiles({ userData, window: () => null, version: '0.1.0' });
+    const invoke = (channel: Channel, input?: unknown) => (channel in handlers ? call(handlers as never, channel, input) : main.api.invoke(channel, input as never));
+    vi.stubGlobal('window', { ceteris: { ...main.api, invoke } });
+  });
+  afterEach(() => rm(userData, { recursive: true, force: true }));
+
+  it('refits the estimand’s earlier runs and runs their tests again under it, so no test predates the rule (5.11, rule 10)', async () => {
+    const threadId = await ready();
+    const { run: first } = await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.runTest(first.id, { kind: 'reset' });
+    engine.observations(200);
+    await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    underRule((await working())[first.id]);
+  });
+
+  it('refits the other runs when one refit fails, then reports the failure', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, spec(['educ']));
+    const { run: second } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await store.actions.runTest(second.id, { kind: 'reset' });
+    const onlyEduc = (payload: Record<string, unknown>) => (payload.spec as ModelSpec).regressors.join() === 'educ';
+    engine.intercept((type, payload) => isRefit(type, payload) && onlyEduc(payload), () => Promise.reject(new Error('The engine stopped.')));
+    engine.observations(200);
+    await expect(store.actions.estimate(threadId, spec(['exper']))).rejects.toThrow('The engine stopped.');
+    underRule((await working())[second.id]);
+  });
+
+  it('makes a close wait for the refits, so the saved file holds no test from before the rule', async () => {
+    const threadId = await ready();
+    const { run: first } = await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.runTest(first.id, { kind: 'reset' });
+    const saved = path.join(userData, 'returns.ctrs');
+    dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: saved });
+    await store.actions.saveProject(false);
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    let refitting = false;
+    engine.intercept(isRefit, () => {
+      refitting = true;
+      return promise;
+    });
+    engine.observations(200);
+    const estimating = store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await vi.waitFor(() => {
+      expect(refitting).toBe(true);
+    });
+    const closing = store.actions.closeProject();
+    await new Promise((settle) => setTimeout(settle, 20));
+    resolve(undefined);
+    await Promise.all([estimating, closing]);
+    const results = JSON.parse(new TextDecoder().decode(unzipSync(await readFile(saved))['results.json'])) as Recorded;
+    underRule(results[first.id]);
   });
 });
