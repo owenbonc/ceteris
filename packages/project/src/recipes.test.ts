@@ -36,7 +36,7 @@ describe('what a fixed estimand is built from is fixed too (5.4, criterion 5)', 
     expect(recipeFixed(before, hash('a'), 'sq')).toBeNull();
     const after = story(true).project;
     expect(recipeFixed(after, hash('a'), 'ix')).toMatch(/Is the return to schooling higher for women\?/);
-    expect(recipeFixed(after, hash('a'), 'sq')).toMatch(/fixed/);
+    expect(recipeFixed(after, hash('a'), 'sq')).toEqual(expect.stringMatching(/fixed/));
     expect(recipeFixed(after, hash('a'), 'ex')).toBeNull();
     const cube = { ...educsq, id: 'cu', name: 'educcu', params: { power: 3 as const } };
     expect(() => changeRecipe(after, { dataset: hash('a'), from: 'sq', recipe: cube })).toThrow(/fixed/);

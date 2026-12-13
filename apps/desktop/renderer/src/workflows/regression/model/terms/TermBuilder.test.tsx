@@ -199,13 +199,13 @@ describe('the term builder', () => {
     const dummies = panel('Dummies');
     await user.click(within(dummies).getByRole('button', { name: 'Choose a column' }));
     await user.click(await screen.findByRole('menuitem', { name: 'occupation' }));
-    if (!asks) {
-      expect(await within(dummies).findByRole('table')).toBeTruthy();
-      expect(within(dummies).queryByRole('alert')).toBeNull();
-      return;
-    }
-    expect((await within(dummies).findByRole('alert')).textContent).toBe('occupation has 51 categories. Make 50 dummies?');
-    expect(within(dummies).queryByRole('table')).toBeNull();
+    // Settled once the engine has answered: either the question or the table.
+    await waitFor(() => {
+      expect(within(dummies).queryByRole('alert') ?? within(dummies).queryByRole('table')).not.toBeNull();
+    });
+    expect(within(dummies).queryByRole('alert')?.textContent ?? null).toBe(asks ? 'occupation has 51 categories. Make 50 dummies?' : null);
+    expect(within(dummies).queryByRole('table') === null).toBe(asks);
+    if (!asks) return;
     await user.click(within(dummies).getByRole('button', { name: 'Leave it out' }));
     expect(onClose).toHaveBeenCalled();
     expect(terms()).toEqual([]);
