@@ -719,20 +719,20 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
   </div>
  <div class="cols st" data-if="est">
     <div class="card fill" data-not="compare" style="position:relative" id="res-card" data-x="Results"><div class="hd">Results <span class="sub nm" id="runname"></span>
-        <span class="end"><button class="btn sm" data-go="model-joint" aria-haspopup="dialog" title="Test what belongs in the model: terms other than educ and terms built from it"><i data-i="sigma" class="sm"></i>Test</button><button class="btn sm histbtn" id="histbtn" title="Show History"><i data-i="history" class="sm"></i><span id="histn"></span></button><button class="ib" title="Show classical SEs for comparison" aria-label="Show classical SEs"><i data-i="cols"></i></button><button class="ib" title="Copy table" aria-label="Copy table"><i data-i="copy"></i></button><i data-xb></i></span></div>
+        <span class="end"><button class="btn sm" data-tb aria-haspopup="dialog" title="Test what belongs in the model: terms other than educ and terms built from it"><i data-i="sigma" class="sm"></i>Test</button><button class="btn sm histbtn" id="histbtn" title="Show History"><i data-i="history" class="sm"></i><span id="histn"></span></button><button class="ib" title="Show classical SEs for comparison" aria-label="Show classical SEs"><i data-i="cols"></i></button><button class="ib" title="Copy table" aria-label="Copy table"><i data-i="copy"></i></button><i data-xb></i></span></div>
         <div class="sec small tn" id="sample" style="padding-top:9px;padding-bottom:9px"></div>
         <div class="sec" id="rbar"></div>
         <div class="scroll sx" data-scroll id="mt"></div>
         <div class="foot" id="mfoot"></div>
         <div data-if="joint" id="tb-model"></div></div>
-    <div class="card fill" data-if="compare" id="cmp-card" data-x="Compare runs"><div class="hd"><i data-i="cols"></i>Compare runs<span class="end"><button class="ib" title="Copy table" aria-label="Copy table"><i data-i="copy"></i></button><i data-xb></i><button class="ib" data-go="model-shown" title="Close comparison" aria-label="Close comparison"><i data-i="x"></i></button></span></div>
+    <div class="card fill" data-if="compare" id="cmp-card" data-x="Compare runs" style="position:relative"><div class="hd"><i data-i="cols"></i>Compare runs<span class="end"><button class="ib" title="Copy table" aria-label="Copy table"><i data-i="copy"></i></button><i data-xb></i><button class="ib" data-go="model-shown" title="Close comparison" aria-label="Close comparison"><i data-i="x"></i></button></span></div>
         <div class="scroll sx small" data-scroll id="ct"></div>
         <div class="sec small tn" style="border-top:1px solid var(--line);border-bottom:0"><b>Test the difference</b> <button class="chip">Run 2 <i data-i="chevd" class="sm"></i></button> against <button class="chip">Run 1 <i data-i="chevd" class="sm"></i></button> &nbsp; <span class="h0">H₀: β<sub>tenure</sub> = β<sub>tenursq</sub> = 0</span> · robust F(2, 520) = <span id="cmpf"></span> <span class="muted">· same 526 rows</span></div>
         <div class="foot muted">Estimate (SE). Runs 1 and 2 were never locked: SE only on educ, no R².</div></div>
     <div class="sidecol" id="sidecol">
      <aside class="card fill" id="histcol" aria-label="History"><div class="hd"><i data-i="history"></i>History<span class="end"><button class="btn sm" data-go="model-compare" id="cmpbtn"><i data-i="cols" class="sm"></i>Compare</button><button class="ib" data-collapse title="Hide panel" aria-label="Hide panel"><i data-i="chevd"></i></button></span></div>
       <ul class="plain list scroll" data-scroll id="hist-list"></ul></aside>
-     <aside class="card fill" id="testcol" aria-label="Specification tests" data-x="Specification tests"><div class="hd">Specification tests<span class="end"><button class="ib" data-go="model-joint" title="New test" aria-label="New test"><i data-i="plus"></i></button><i data-xb></i></span></div>
+     <aside class="card fill" id="testcol" aria-label="Specification tests" data-x="Specification tests"><div class="hd">Specification tests<span class="end"><button class="ib" data-tb aria-haspopup="dialog" title="New test" aria-label="New test"><i data-i="plus"></i></button><i data-xb></i></span></div>
       <ul class="plain list scroll" data-scroll id="spec-list"></ul></aside>
     </div>
  </div>
@@ -882,7 +882,7 @@ const mh=`<div class="mh">${ic('book','sm')}In detail</div>`, mnotes=n=>mh+n.map
 
 // ---------- every screen and state ----------
 // the states redrawn in this revision: their index buttons are dashed
-const REDRAWN='start start-grown sidebar-expanded sidebar-flyout data-question describe describe-pair question question-exploratory question-ask question-other-dataset lock-dialog robustness report-prespecified report-exploratory help-howto help-why'.split(' ');
+const REDRAWN=['model-addterm-est'];
 const HINT='A familiar user sees this screen without the hint line: how-to hints show only where something is empty and only until the action has been done once.';
 const S=[
  ['Start','start','Start: empty*','4.1','start','Start','start','One start screen. The box is one line high. Type a question, attach a dataset (the paperclip, or drop a file anywhere), or both, then press Enter: the app picks the track from what was entered. A question alone goes to "Now pick a dataset"; a dataset alone goes to Data; both go to Data with the first estimand started from the question. The arrow appears once there is something to send. The box sits lightly on the glow: a pale lilac hairline and a soft shadow; focused, it keeps its strong ring. It works in this page: type in it, or press the paperclip.'],
@@ -921,9 +921,10 @@ const S=[
  ['Model','model-drag','Drag in progress','5.5','model','Model','drag c2','nonwhite is lifted from the tray; the neighbours part around its slot. Dragging works in this page: tray to equation, along the line, and out to the tray.'],
  ['Model','model-first-estimate','First estimate*','5.5 · 4.2 · 12','model','Model','est r1 c2','Reached by pressing Estimate on the state before: the equation slides to the top (300ms, easing out; instant with reduced motion) and the results, the SE chip and the decision bar fade in. The Specification tests card now sits beside the results from this first estimate, since it can be used from then on: no test has been run, so it lists the kinds of test, each opening the builder. The results card keeps its size. One run: no History yet. Check is not in the sidebar until Next: Check is pressed.'],
  ['Model','model-hidden','Before the lock','5.5 · rule 5','model','Model','est','Back from Check to fix the model, so Check is in the sidebar. No Lock here: it lives on Check. The row for educ is simply absent.'],
+ ['Model','model-addterm-est','New variable after an estimate','5.5','model','Model','est addterm inter','The small plus opens the builder over the step as it stands: the equation stays at the top, and the results, the specification tests and the decision bar stay in place behind it. Closing it, or Add to tray, returns to them. The plus does the same on every Model state after the first estimate: try it on First estimate or After the lock.'],
  ['Model','model-card-built','Details card: a built term being edited*','5.5','model','Model','est vbuilt','Clicked into, with the recipe being changed. Runs 2 and 3 use tenursq, so the change is saved as a new recipe and there is no Delete.'],
  ['Model','model-changed','Equation changed: Estimate returns','10','model','Model','est shown stale unl','Estimate shows only while the equation differs from the last estimate.'],
- ['Model','model-joint','Specification test: builder open*','5.5','model','Model','est joint','The same builder as on Result, offering only terms other than educ and terms built from it, before and after the lock. Tests already run sit beside the results.'],
+ ['Model','model-joint','Specification test: builder open*','5.5','model','Model','est joint','The same builder as on Result, offering only terms other than educ and terms built from it, before and after the lock. Tests already run sit beside the results. Test opens it over the step as it stands, so on After the lock the model stays locked, and closing it returns there.'],
  ['Model','model-overflow','Long equation: groups*','5.5','model','Model','est more','17 terms don\'t fit on one line, so they fold into groups by kind: controls (with their squares), one chip per dummy set, interactions. educ and educ_female, built from it, never fold. controls is open: its terms sit under the line, to reorder, drag out or open.'],
  ['Model','model-longnames','Long names: groups, then +N more*','5.5','model','Model','est more long','Where grouping still can\'t make the line fit, the last groups fold into "+N more", which opens the same way. Past that, the outcome and the variable of interest shorten in the middle; the tooltip has the full name.'],
  ['Model','model-manyvars','Tray with 50 columns*','5.5','model','Model','est many','Worst case: 50 columns, long names. The sections scroll inside the tray; long names shorten with the full name in the tooltip and the details card.'],
@@ -973,7 +974,7 @@ const S=[
 const STEPL=['data','clean','describe','question','model','check','result','robustness','report'];
 const REACH={'sidebar-expanded':'model','sidebar-collapsed':'check','sidebar-flyout':'check',loading:'data',data:'data','data-question':['data','question'],clean:'clean','clean-health':'clean','clean-marked':'clean',describe:'describe','describe-pair':'question',question:'question',
  'model-first':'model','model-terms':'model','model-search':'model','model-naming':'model','model-card-rename':'model','clean-rename':'clean','model-addterm':'model','model-logrefused':'model','model-bigcat':'model','model-drag':'model','model-card-column':'model','model-first-estimate':'model',
- 'model-hidden':'check','model-joint':'check','model-overflow':'check','model-longnames':'check','model-card-built':'check','model-manyvars':'check',
+ 'model-hidden':'check','model-addterm-est':'check','model-joint':'check','model-overflow':'check','model-longnames':'check','model-card-built':'check','model-manyvars':'check',
  'model-changed':'result','model-shown':'result','model-expanded':'result','result-expanded':'result','model-tweaked':'result','model-sechange':'result','model-small':'result','model-compare':'result','model-detailed':'result',
  'lock-dialog':'check','lock-dialog-switch':'result','check-locked':'result',result:'result','result-needslock':'result','result-addtest':'result','result-small':'result',robustness:'robustness','robustness-addrow':'robustness','report-prespecified':'report','report-chosen':'report',
  settings:'check','help-about':'check','help-howto':'check','help-why':'check','help-why-contents':'check','help-why-link':'check'};
@@ -981,7 +982,7 @@ const reachOf=s=>{const r=REACH[s.id]||(s.step=='check'?'check':null);return !r?
 const STAGE={data:'Datasets',loading:'Datasets',clean:'Datasets',describe:'Datasets',question:'Specify',model:'Specify',check:'Specify',result:'Conclude',robustness:'Conclude',report:'Conclude'};
 const ORDER=['Datasets','Specify','Conclude'],STI={Datasets:'tbl',Specify:'eqn',Conclude:'flag'};
 // a popover or dialog state, and the state Escape or a click outside returns to
-const PARENT={'help-why-contents':'help-why','model-expanded':'model-shown','result-expanded':'result','model-joint':'model-hidden','result-addtest':'result','lock-dialog':'check','lock-dialog-switch':'check','sidebar-flyout':'sidebar-collapsed','project-menu':'sidebar-expanded','report-export':'report-prespecified','question-voi-menu':'question-exploratory','question-build':'question-voi-menu','robustness-addrow':'robustness','model-addterm':'model-terms','model-naming':'model-terms','model-logrefused':'model-terms','model-bigcat':'model-terms'};
+const PARENT={'help-why-contents':'help-why','model-expanded':'model-shown','result-expanded':'result','model-joint':'model-hidden','result-addtest':'result','lock-dialog':'check','lock-dialog-switch':'check','sidebar-flyout':'sidebar-collapsed','project-menu':'sidebar-expanded','report-export':'report-prespecified','question-voi-menu':'question-exploratory','question-build':'question-voi-menu','robustness-addrow':'robustness','model-addterm':'model-terms','model-naming':'model-terms','model-logrefused':'model-terms','model-bigcat':'model-terms','model-addterm-est':'model-hidden'};
 S.filter(s=>s.flags.includes('pop')).forEach(s=>PARENT[s.id]='check');
 // the row that opens each card, so focus returns to it
 const ROWOF={'check-measurement':'check-ovb','check-proxy':'check-ovb','check-badcontrols':'check-ovb','check-detailed':'check-ovb'};
@@ -1151,7 +1152,8 @@ function reportRender(F,open){
 // estimand's result was seen, while it is written; 'q3' an estimand copied onto another dataset with Ask on another dataset
 function questionRender(F){
   const qb=F.includes('qbuild'),nv=$('#newvar');(qb?$('#sc-question'):$('#eqcard')).appendChild(nv);nv.style.top=qb?'calc(50% - 150px)':'98px'; // the same builder, opened from either place
-  nv.querySelector('[aria-label=Close]').dataset.go=qb?'question-voi-menu':'model-terms';$('#nmadd').dataset.go=qb?'question-exploratory':'model-terms';$('#nmadd').lastChild.textContent=qb?'Use as variable of interest':'Add to tray';
+  // closing or finishing the builder returns to the step it opened over (5.5)
+  const back=qb?'question-voi-menu':PARENT[cur.id]||cur.id;nv.querySelectorAll('[data-go]').forEach(b=>b.dataset.go=back);$('#nmadd').dataset.go=qb?'question-exploratory':back;$('#nmadd').lastChild.textContent=qb?'Use as variable of interest':'Add to tray';
   const voiMenu=F.includes('qvoi')&&!qb?`<div class="pop menu voim" role="menu" aria-label="Variable of interest"><div class="vlist" data-scroll="pick"><h3 class="navh">Columns</h3>${['educ:years of education','exper:years potential experience','tenure:years with current employer','female:=1 if female','married:=1 if married'].map(v=>{const [a,b]=v.split(':');return `<button class="nav" role="menuitem"><span class="nm">${a} <span class="muted small">${b}</span></span></button>`}).join('')}<button class="nav muted" role="menuitem">18 more columns</button><h3 class="navh">Built terms</h3>${['expersq:exper squared','tenursq:tenure squared','marrmale:married men','marrfem:married women','singfem:single women'].map(v=>{const [a,b]=v.split(':');return `<button class="nav" role="menuitem"><span class="nm">${a} <span class="muted small">${b}</span></span></button>`}).join('')}</div>
     <button class="nav bterm" role="menuitem" data-go="question-build" aria-haspopup="dialog" data-autofocus>${ic('plus','sm')}<span>Build a term<br><span class="small muted">A log, power, interaction, dummies or a rescaled column</span></span></button></div>`:'';
   const has=f=>F.includes(f),ask=has('qask'),qx=has('qx'),q3=has('q3'),pre=has('qvoi'),opt=' <span style="font-weight:400">(optional)</span>',why=infoB('How planned and exploratory estimands differ');
@@ -1186,13 +1188,13 @@ const HYPS=(([b,c,s1,s3])=>[['Is the return to education zero?',`${b_('educ')} =
 const KINDS=[['Is a coefficient different from a value?','t'],['Are two coefficients equal, or does a combination equal a value?','t on the combination'],['Do several terms matter together?','Wald F'],['Do several restrictions hold together?','Wald F']];
 function testBuilder(onResult){
   const k=onResult?1:2,ch=(t,on)=>`<button class="chip ${on?'on':''}" aria-pressed="${!!on}">${t}</button>`,dd=t=>`<button class="chip">${t} ${ic('chevd','sm')}</button>`;
-  return `<div class="pop tb" role="dialog" aria-label="New test"><div class="row"><b>New test</b><button class="ib" style="margin-left:auto" data-go="${onResult?'result':'model-hidden'}" title="Close (Escape)" aria-label="Close">${ic('x')}</button></div>
+  return `<div class="pop tb" role="dialog" aria-label="New test"><div class="row"><b>New test</b><button class="ib" style="margin-left:auto" data-go="${onResult?'result':PARENT[cur.id]||cur.id}" title="Close (Escape)" aria-label="Close">${ic('x')}</button></div>
    <div class="tap" role="radiogroup" aria-label="What do you want to ask?">${KINDS.map(([q,t],i)=>`<button role="radio" aria-checked="${i==k}" tabindex="${i==k?0:-1}"><span>${q}</span><span class="small muted">${t}</span></button>`).join('')}</div>
    ${onResult?`<div class="row" style="gap:6px">${dd('educ')}${dd('−')}${dd('tenure')}<span>=</span><span class="inp s tn" style="width:56px">0</span></div>`
      :`<div class="field"><span class="lab">Terms</span><div class="row" style="gap:6px">${['exper','expersq','tenure','tenursq'].map(t=>ch(t)).join('')}${['marrmale','marrfem','singfem'].map(t=>ch(t,1)).join('')}</div></div>`}
    <div class="row nw"><span class="h0" style="font-size:15px">H₀: ${onResult?`${b_('educ')} − ${b_('tenure')} = 0`:`${b_('marrmale')} = ${b_('marrfem')} = ${b_('singfem')} = 0`}</span><span class="sp"></span><span class="small muted">HC1 · classical alongside</span></div>
    ${onResult?'':`<p class="small muted">Tests with educ are on Result ${infoB('Why tests with educ wait for the lock','lockrule')}</p>`}
-   <div class="row" style="justify-content:flex-end"><button class="btn pri" data-go="${onResult?'result':'model-hidden'}" data-autofocus>${ic('play')}Run test</button></div></div>`;
+   <div class="row" style="justify-content:flex-end"><button class="btn pri" data-go="${onResult?'result':PARENT[cur.id]||cur.id}" data-autofocus>${ic('play')}Run test</button></div></div>`;
 }
 
 // runs. null = term not in the run, '' = never seen
@@ -1422,7 +1424,7 @@ function drawTray(){
   $('#tsecs').innerHTML='<div class="tgrid">'+['numeric','binary','categorical','built'].map(t=>{const l=vs.filter(v=>typeOf(v)==t),open=!folds.has(t);if(!l.length&&t!='built')return '';
     return `<button class="tsec" data-tfold="${t}" aria-expanded="${open}" title="${open?'Fold':'Unfold'} ${t} variables">${ic('chev','sm tw')}${t[0].toUpperCase()+t.slice(1)}<span class="tn" style="font-weight:400">${l.length}</span></button><div class="tchips">`+
       (open?l.map(v=>`<button class="chip drag ${has('drag')&&v=='nonwhite'?'ghost':''}" draggable="true" data-var="${v}" title="${v}" aria-label="${v}, ${t}. Enter adds it to the equation, Space opens its details">${ic('grip','sm')}<span class="nm">${v}</span></button>`).join(''):'')+
-      (t=='built'?`<button class="ib s line" data-go="model-addterm" title="Build a new variable: log, power, interaction, dummies, rescale" aria-label="Build a new variable">${ic('plus','sm')}</button>${has('hints')?'<span class="hint">Press + to build a new variable</span>':''}`:'')+'</div>'}).join('')+'</div>';
+      (t=='built'?`<button class="ib s line" ${has('est')?'data-nv':'data-go="model-addterm"'} aria-haspopup="dialog" title="Build a new variable: log, power, interaction, dummies, rescale" aria-label="Build a new variable">${ic('plus','sm')}</button>${has('hints')?'<span class="hint">Press + to build a new variable</span>':''}`:'')+'</div>'}).join('')+'</div>';
   $('#tsecs .tchips').append(sw);if(had)$('#vsearch').focus();
 }
 const termBtn=t=>`<button class="term" draggable="true" data-var="${t}" data-eq aria-label="${t}${V[t]&&V[t][5]?', '+V[t][5]:''}. Delete removes it, Alt with the arrow keys moves it, Space opens its details">${t}</button>`;
@@ -1548,8 +1550,8 @@ function render(F,step){
   // specification tests stay on Model, before and after the lock; hypothesis tests about educ are on Result only
   const T=has('r1')||has('small')?[]:has('joint')?SPECT.slice(0,1):SPECT;
   const t0=has('r1');$('#testcol').hidden=!T.length&&!t0;$('#testcol').classList.toggle('t0',t0);$('#sidecol').hidden=$('#testcol').hidden&&$('#histcol').hidden;
-  $('#spec-list').innerHTML=t0?`<li class="trow muted">No tests run yet. Ask one:</li>`+KINDS.map(([q,t])=>`<li><button class="arow" data-go="model-joint" aria-haspopup="dialog"><span class="tx"><span>${q}</span><span class="small muted">${t.replace(/^t\b/,'t test')}${t[0]=='W'?' test':''}</span></span>${ic('chev','sm')}</button></li>`).join(''):T.map(t=>`<li class="trow"><b>${t[0]}</b><span>${t[5]}</span><span class="h0" style="white-space:normal">H₀: ${t[1]}</span><span class="tn">HC1 ${t[2]} · ${t[3]} <span class="muted">· classical ${t[4]}</span></span></li>`).join('');
-  $('#tb-model').innerHTML=testBuilder(false);$('#tb-result').innerHTML=testBuilder(true);
+  $('#spec-list').innerHTML=t0?`<li class="trow muted">No tests run yet. Ask one:</li>`+KINDS.map(([q,t])=>`<li><button class="arow" data-tb aria-haspopup="dialog"><span class="tx"><span>${q}</span><span class="small muted">${t.replace(/^t\b/,'t test')}${t[0]=='W'?' test':''}</span></span>${ic('chev','sm')}</button></li>`).join(''):T.map(t=>`<li class="trow"><b>${t[0]}</b><span>${t[5]}</span><span class="h0" style="white-space:normal">H₀: ${t[1]}</span><span class="tn">HC1 ${t[2]} · ${t[3]} <span class="muted">· classical ${t[4]}</span></span></li>`).join('');
+  $(has('compare')?'#cmp-card':'#res-card').append($('#tb-model'));$('#tb-model').innerHTML=testBuilder(false);$('#tb-result').innerHTML=testBuilder(true);
   const sm=step=='result'&&has('small');
   $('#hyp').innerHTML=sm?tbl(['<Question','<H₀','HC1','HC3','p (HC1)','p (HC3)','One-sided p (β > value, HC3)','Classical','<Reading'],HYPS.map(t=>[t[0],`<span class="h0">${t[1]}</span>`,...t.slice(2)]))
     :tbl(['<Question','<H₀','HC1','p','One-sided p (β > value)','Classical','<Reading'],HYPT.map(t=>[t[0],`<span class="h0">${t[1]}</span>`,...t.slice(2)]));
@@ -1647,7 +1649,7 @@ $$('[data-tap]').forEach(e=>{const [l,...o]=e.dataset.tap.split('|');e.outerHTML
 const frame=$('#frame');let revNow=false,helpKey=null,cur=S[0],sticky={collapsed:false,detailed:false},forceD=null,W=1512,H=945;
 $('#idx').innerHTML=[...new Set(S.map(s=>s.g))].map(g=>`<span class="idx-g"><b>${g}</b>${S.filter(s=>s.g==g).map(s=>`<button data-idx="${s.id}" class="${s.isNew?'new':''}">${s.label}</button>`).join('')}</span>`).join('');
 function go(id,fromIndex){
-  closeX(true);
+  closeX(true);pin=null;
   const s=S.find(x=>x.id==id)||S[0],prev=cur,keep=document.activeElement&&document.activeElement.dataset.keep;
   const slide=!fromIndex&&prev.step=='model'&&!prev.flags.includes('est')&&s.id=='model-first-estimate'&&!matchMedia('(prefers-reduced-motion:reduce)').matches&&$('#eqcard').getBoundingClientRect().top;
   if(s.id=='help-why-link')helpKey=helpKey||'se';else if(s.step=='settings')helpKey=null;
@@ -1674,8 +1676,7 @@ function go(id,fromIndex){
   $$('[data-idx]').forEach(b=>b.setAttribute('aria-current',b.dataset.idx==s.id));
   $('#body').scrollTop=0; if(location.hash.slice(1)!=s.id&&!document.documentElement.classList.contains('nt')) history.replaceState(null,'','#'+s.id);
   drawEq();drawPlots();
-  // a builder that opens in a page that scrolls is brought fully into view
-  const pp=$$('#body .pop').find(e=>e.offsetParent);if(pp){const b=$('#body'),dd=(pp.getBoundingClientRect().bottom-b.getBoundingClientRect().bottom)/(+frame.style.zoom||1)+12;if(dd>0)b.scrollTop+=dd}
+  popInView();
   const vt=F.includes('vcol')||F.includes('vren')?$('#tsecs [data-var="tenure"]'):F.includes('vbuilt')?$('#eqcard [data-eq][data-var="tenursq"]'):null;
   if(vt) showCard(vt,true,F.includes('vbuilt'),F.includes('vren'));
   if(XOPEN[s.id]) openX($(XOPEN[s.id]+' [data-xopen]'),fromIndex);
@@ -1690,8 +1691,17 @@ function go(id,fromIndex){
   // focus moves into an open dialog (never onto an action that can't be undone), and back to the row or button that opened it
   if(!fromIndex){const dl=openDialog();
     if(dl&&PARENT[s.id]) (keep&&dl.querySelector(`[data-keep="${keep}"]`)||PARENT[prev.id]&&dl.querySelector('[role=tab][aria-selected=true]')||dl.querySelector('[data-autofocus]')||dl.querySelector('.pri')||dl.querySelector('button,a,input')||dl).focus({preventScroll:true});
-    else if(PARENT[prev.id]==s.id) $$(`[data-go="${ROWOF[prev.id]||prev.id}"]`).find(e=>e.offsetParent)?.focus({preventScroll:true});}
+    else if(PARENT[prev.id]==s.id) $$({'model-joint':'[data-tb]','model-addterm-est':'[data-nv]'}[prev.id]||`[data-go="${ROWOF[prev.id]||prev.id}"]`).find(e=>e.offsetParent)?.focus({preventScroll:true});}
 }
+// a builder that opens in a page that scrolls is brought fully into view
+function popInView(){const pp=$$('#body .pop').find(e=>e.offsetParent);if(pp){const b=$('#body'),dd=(pp.getBoundingClientRect().bottom-b.getBoundingClientRect().bottom)/(+frame.style.zoom||1)+12;if(dd>0)b.scrollTop+=dd}}
+// ---------- builders on an estimated Model step (5.5): the small plus (new variable) and Test (specification tests) open their builder over the step
+// as it stands, without leaving it, so a locked model stays locked; closing or finishing returns to it. A popover already open gives way to the step
+// beneath. The new-variable builder opens on Interaction, educ × female, because the estimated runs already hold the marital dummies Dummies suggests ----------
+const PINS={nv:'#newvar',tb:'#tb-model'};let pin=null; // the builder open in place: its key, the state it is over, and the control that opened it
+function openIn(k,btn){if(PARENT[cur.id])go(PARENT[cur.id]);else if(pin)$(PINS[pin.k]).hidden=true;pin={k,at:cur.id,btn};const el=$(PINS[k]);el.hidden=false;
+  if(k=='nv')tab('inter');popInView();(k=='nv'?$('#nmadd'):el.querySelector('[data-autofocus]')).focus({preventScroll:true})}
+function closeIn(){const {k,btn}=pin;pin=null;$(PINS[k]).hidden=true;(btn.isConnected&&btn.offsetParent?btn:$$(`[data-${k}]`).find(e=>e.offsetParent))?.focus({preventScroll:true})}
 // ---------- expand (10): the card grows from where it sits into the centre; Escape or Close shrinks it back and focus returns to its button ----------
 const XOPEN={'model-expanded':'#res-card','result-expanded':'#hyp-card'}; // the two states that draw it; every other numeric card opens the same way on a click
 let xb=null;const xOn=()=>$('#x-s').classList.contains('on'),still=()=>document.documentElement.classList.contains('nt')||matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -1741,6 +1751,8 @@ document.addEventListener('click',e=>{
   // opened by a click or from the keyboard, the card takes focus on its first field; Escape or Close hands it back to the variable
   const vb=e.target.closest('[data-var]');if(vb){showCard(vb,true);return $('#vcard input')?.focus()}
   if(vc.el&&!e.target.closest('#vcard,#x-s')) hideCard();
+  const ob=e.target.closest('[data-nv],[data-tb]');if(ob) return openIn('nv' in ob.dataset?'nv':'tb',ob);
+  if(pin&&e.target.closest(PINS[pin.k]+' [data-go]')) return closeIn();
   const gb=e.target.closest('[data-grp]');if(gb){const k=gb.dataset.grp;openG.has(k)?openG.delete(k):openG.add(k);drawEq();return $(`#eq [data-grp="${gb.dataset.grp}"]`)?.focus()}
   const tf=e.target.closest('[data-tfold]');if(tf){const t=tf.dataset.tfold;folds.has(t)?folds.delete(t):folds.add(t);drawTray();return $(`[data-tfold="${t}"]`).focus()}
   const r=e.target.closest('[role=radio],[role=switch]');
@@ -1755,7 +1767,7 @@ document.addEventListener('click',e=>{
   else if(t.dataset.size) setSize(...t.dataset.size.split('x').map(Number));
   else if(t.hasAttribute('data-fold')){const b=t.nextElementSibling;b.hidden=!b.hidden;t.setAttribute('aria-expanded',!b.hidden)}
   else if(t.hasAttribute('data-collapse')){const b=t.closest('.card').querySelector('.hd').nextElementSibling;b.hidden=!b.hidden}
-  else{if(t.dataset.act=='collapse')sticky.collapsed=!sticky.collapsed;else sticky.detailed=!sticky.detailed;go(PARENT[cur.id]&&t.dataset.act=='collapse'?PARENT[cur.id]:cur.id)}
+  else{const p=pin;if(t.dataset.act=='collapse')sticky.collapsed=!sticky.collapsed;else sticky.detailed=!sticky.detailed;go(PARENT[cur.id]&&t.dataset.act=='collapse'?PARENT[cur.id]:cur.id);if(p&&p.at==cur.id){pin=p;$(PINS[p.k]).hidden=false;popInView()}}
 });
 const pick=r=>{r.closest('[role=radiogroup]').querySelectorAll('[role=radio]').forEach(b=>{b.setAttribute('aria-checked',b==r);b.tabIndex=b==r?0:-1});r.focus()};
 const step=d=>go(S[(S.indexOf(cur)+d+S.length)%S.length].id,true);
@@ -1763,6 +1775,7 @@ $('#prev').onclick=()=>step(-1);$('#next').onclick=()=>step(1);
 document.addEventListener('keydown',e=>{
   if(xOn()){if(e.key=='Escape')return closeX();if(e.key!='Tab')return}
   if(e.key=='Escape'&&vc.el){const el=vc.el;hideCard();return el.focus()}
+  if(e.key=='Escape'&&pin) return closeIn();
   if(e.key=='Escape'&&openG.size&&cur.step=='model'&&!PARENT[cur.id]){openG.clear();return drawEq()}
   if(e.key=='Escape'&&PARENT[cur.id]) return go(PARENT[cur.id]);
   if(e.key=='/'&&cur.step=='model'&&!e.target.closest('input,textarea')){e.preventDefault();$('#tsecs').scrollTop=0;return $('#vsearch').focus()}
@@ -1846,7 +1859,7 @@ window.selfCheck=()=>{
       if(s.step=='model'&&s.flags.includes('est')&&!$('#histcol').hidden){const a=($('#runname').textContent.match(/Run \d+/)||[])[0],b=(($$('#hist-list .hrow').map(e=>e.textContent).find(x=>x.includes('current'))||'').match(/Run \d+/)||[])[0];if(a!=b)bad.push(tag+'Results says '+a+' but History marks '+b+' as current')}
       if(s.step=='model'&&s.flags.includes('est')&&!$('#testcol').hidden&&!vis($('#testcol'))) bad.push(tag+'the specification tests are hidden');
       // the specification tests sit beside the results from the first estimate, with a way to start one
-      if(s.id=='model-first-estimate'&&!(vis($('#testcol'))&&$$('#testcol [data-go="model-joint"]').some(vis))) bad.push(tag+'the specification tests card is not beside the first estimate');
+      if(s.id=='model-first-estimate'&&!(vis($('#testcol'))&&$$('#testcol [data-tb]').some(vis))) bad.push(tag+'the specification tests card is not beside the first estimate');
       // an estimand's page: its dataset is always named; it says it is exploratory exactly when the estimand was started after a look; Ask on another
       // dataset shows only once the project has another dataset; Next: Model only once the page is complete
       if(s.step=='question'){const SY=storyOf(s),oq=SY.Q.find(q=>q.k==SY.open),tx=$('#qcard').textContent,done=!$$('#qcard .inp .muted').some(e=>vis(e)&&/^Choose/.test(e.textContent))&&$$('#qcard .tap').every(t=>t.querySelector('[aria-checked=true]'));
@@ -1953,6 +1966,27 @@ window.selfCheck=()=>{
         if(s.id=='model-overflow'&&!($('#mt').scrollHeight>$('#mt').clientHeight+1)) bad.push(tag+'many terms do not scroll inside the results card');
         if(s.id=='model-overflow'&&getComputedStyle($('#mt thead')).position!='sticky') bad.push(tag+'the table head is not pinned');
         if(s.flags.includes('shown')&&!s.flags.includes('compare')&&!$('#mt thead tr.voi')) bad.push(tag+'the row of the variable of interest is not in the pinned head')}
+      // after the first estimate nothing on Model leads back to an earlier state (5.5): no link or Escape reaches a state before the estimate, or from a
+      // locked model to one that is not locked (only a changed model unlocks), and every
+      // control that opens a builder (the small plus, Test, the tests card's plus and its kinds) opens it over the step as it stands, so a locked model
+      // stays locked. Close, the builder's own action and Escape return to that same state, the step unmoved behind it, focus on the control that opened it
+      if(s.step=='model'&&s.flags.includes('est')){const pre=id=>{const t=S.find(x=>x.id==id);return !!t&&t.step=='model'&&!t.flags.includes('est')},at=PARENT[s.id]||s.id,lab=e=>(e.textContent.trim()||e.getAttribute('aria-label')).slice(0,40);
+        const unl=id=>{const t=S.find(x=>x.id==id);return s.flags.includes('locked')&&!!t&&t.step=='model'&&!t.flags.includes('locked')};
+        const back=()=>$$('#frame [data-go]').filter(vis).forEach(e=>{const g=e.dataset.go;if(pre(g)||unl(g)) bad.push(tag+'"'+lab(e)+'" leads back to '+g+(pre(g)?', before the first estimate':', which drops the lock'))});
+        const lay=()=>[$('#eqcard'),...$$('#sc-model>.cols>.card,#testcol,#abar').filter(vis)].map(e=>{const r=e.getBoundingClientRect();return [e.id,r.left,r.top+(e.closest('#body')?$('#body').scrollTop:0),r.width,r.height].map(v=>typeof v=='number'?Math.round(v):v).join(' ')}).join(', ');
+        const sig=()=>[$$('#sc-model>.cols>.card,#testcol').filter(vis).map(e=>e.id).join(' '),$('#runname').textContent,$$('#mt tr').length,!!$('#mt thead tr.voi'),$('#abar').textContent,$$('.side [data-tree] [data-s]').map(b=>b.dataset.s).join()].join(' | ');
+        back();if(pre(PARENT[s.id])||unl(PARENT[s.id])) bad.push(tag+'Escape leads back to '+PARENT[s.id]+(pre(PARENT[s.id])?', before the first estimate':', which drops the lock'));
+        if(s.flags.includes('addterm')&&!(vis($('#newvar'))&&$$('#sc-model>.cols>.card').some(vis)&&vis($('#testcol'))&&vis($('#abar'))&&$('#eqcard').getBoundingClientRect().top<$('#sc-model>.cols').getBoundingClientRect().top)) bad.push(tag+'the builder is not over the estimated step: equation at the top, results, specification tests and decision bar behind it');
+        const before=PARENT[s.id]?null:sig();
+        for(const [k,fin,what] of [['nv','Add to tray','the new-variable builder'],['tb','Run test','the test builder']]){const el=$(PINS[k]),box=()=>el.matches('.pop')?el:el.querySelector('.pop'),ops=()=>$$(`#frame [data-${k}]`).filter(vis);
+          if(!ops().length){bad.push(tag+'nothing opens '+what+' over this step');continue}
+          for(const [how,i] of [...ops().map((o,i)=>['Close',i]),[fin,0],['Escape',0]]){const o=ops()[i];if(!o)break;const name=lab(o);o.click();const open=lay();
+            if(cur.id!=at||!vis(el)||!$$('#sc-model>.cols>.card').some(vis)||!vis($('#abar'))||(before&&sig()!=before)){bad.push(tag+'"'+name+'" does not open '+what+' over this step as it stands');break}
+            if(out1(box().getBoundingClientRect(),fr)) bad.push(tag+what+' opened over this step leaves the window');
+            if(!el.contains(document.activeElement)) bad.push(tag+'focus does not move into '+what);
+            back();for(const e of el.querySelectorAll('[data-go]')) if(vis(e)&&e.dataset.go!=at) bad.push(tag+what+'\'s "'+lab(e)+'" leads to '+e.dataset.go+', not back to '+at);
+            if(how=='Escape') document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));else [...el.querySelectorAll('button')].find(b=>vis(b)&&(how=='Close'?b.getAttribute('aria-label')=='Close':b.textContent.trim()==how)).click();
+            if(cur.id!=at||vis(el)||lay()!=open||(before&&sig()!=before)||document.activeElement!=ops()[i]) bad.push(tag+how+' in '+what+' does not return to '+at+' as it stood, with focus on "'+name+'"')}}}
       // primary actions: the periwinkle-to-blue slice with plum text, never a block colour
       for(const b of $$('#frame .pri')){if(!vis(b))continue;const cs=getComputedStyle(b);if(!cs.backgroundImage.includes('gradient')||cs.color!='rgb(79, 63, 99)')bad.push(tag+'primary button is not the gradient: '+b.textContent.trim())}
     }
