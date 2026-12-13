@@ -7,6 +7,7 @@ import json
 from importlib.metadata import distribution
 from pathlib import Path
 
+import pandas as pd
 import wooldridge
 
 SAMPLES = ("wage1", "wage2", "gpa1", "hprice1", "ceosal1", "401ksubs")
@@ -25,6 +26,11 @@ under its licence:
 {licence}"""
 
 
+def package_data(name: str) -> pd.DataFrame:
+    """The package's data, parsed exactly: `wooldridge.data` uses the default parser, whose last bits vary by CPU."""
+    return pd.read_csv(PACKAGE / "datasets" / f"{name}.csv.bz2", float_precision="round_trip")
+
+
 def labels(name: str) -> dict[str, str]:
     """The variable labels in the package's description table, which reads `| variable | label |` line by line."""
     text = (PACKAGE / "description" / f"{name}.txt").read_text(encoding="utf-8")
@@ -35,7 +41,7 @@ def labels(name: str) -> dict[str, str]:
 
 def main() -> None:
     for name in SAMPLES:
-        wooldridge.data(name).to_csv(OUT / f"{name}.csv", index=False, lineterminator="\n")
+        package_data(name).to_csv(OUT / f"{name}.csv", index=False, lineterminator="\n")
     descriptions = {name: labels(name) for name in SAMPLES}
     (OUT / "descriptions.json").write_text(json.dumps(descriptions, indent=2, ensure_ascii=False) + "\n")
     package = distribution("wooldridge")

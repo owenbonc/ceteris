@@ -4,6 +4,7 @@ import json
 import zipfile
 from datetime import date, timedelta
 from io import BytesIO
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -170,7 +171,10 @@ def test_a_dta_whose_value_labels_repeat_loads_its_codes_as_numbers():
 @pytest.mark.parametrize("name", protocol.SAMPLES)
 def test_each_sample_is_the_wooldridge_dataset_as_bundled_bytes(name):
     data, table = io.read_sample(name)
-    pd.testing.assert_frame_equal(table.frame, wooldridge.data(name), check_dtype=False, check_exact=True)
+    package = Path(wooldridge.__file__).parent / "datasets" / f"{name}.csv.bz2"
+    # wooldridge.data parses with pandas' default float parser, whose last bits vary by CPU.
+    expected = pd.read_csv(package, float_precision="round_trip")
+    pd.testing.assert_frame_equal(table.frame, expected, check_dtype=False, check_exact=True)
     described = [column for column in io.column_meta(table) if "description" in column]
     assert len(described) >= len(table.frame.columns) - 2
     assert data == (io.SAMPLES / f"{name}.csv").read_bytes()
