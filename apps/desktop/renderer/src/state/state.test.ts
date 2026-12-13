@@ -369,7 +369,7 @@ describe('what the engine said', () => {
     const said = { effects: [{ block: 'b1', dropped: 3, changed: 0 }], warnings: ['log(wage) left out 2 rows where wage <= 0.'] };
     engine.says(said);
     const block: CleanBlock = { id: 'b1', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } };
-    expect(await store.actions.changeClean(file, [block])).toMatchObject({ ...said, meta: { rows: 1 } });
+    expect(await store.actions.changeClean(file, () => [block])).toMatchObject({ ...said, meta: { rows: 1 } });
     expect((await store.actions.estimate(threadId, spec(['educ']))).warnings).toEqual(said.warnings);
   });
 });
@@ -378,12 +378,21 @@ describe('Clean', () => {
   it('builds the pipeline with the recipes following a column a Rename block no longer renames, and saves them (criterion 5)', async () => {
     await ready();
     const rename: CleanBlock = { id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } };
-    await store.actions.changeClean(file, [rename]);
+    await store.actions.changeClean(file, () => [rename]);
     const square: TermRecipe = { id: 'sq', name: 'schoolsq', kind: 'power', inputs: ['schooling'], params: { power: 2 } };
     await store.actions.changeTerms(file, (terms) => [...terms, square]);
-    await store.actions.changeClean(file, [{ ...rename, enabled: false }]);
+    await store.actions.changeClean(file, (clean) => clean.map((b) => ({ ...b, enabled: false })));
     expect(engine.of('applyPipeline').at(-1)?.terms).toEqual([{ ...square, inputs: ['educ'] }]);
     expect(session().project.datasets[0]?.terms).toEqual([{ ...square, inputs: ['educ'] }]);
+  });
+
+  it('builds each change from the pipeline as the queue reaches it, so two quick switches both land (5.2)', async () => {
+    await ready();
+    const drop = (id: string): CleanBlock => ({ id, enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } });
+    await store.actions.changeClean(file, () => [drop('a'), drop('b')]);
+    const off = (id: string) => (clean: CleanBlock[]) => clean.map((b) => (b.id === id ? { ...b, enabled: false } : b));
+    await Promise.all([store.actions.changeClean(file, off('a')), store.actions.changeClean(file, off('b'))]);
+    expect(session().project.datasets[0]?.clean.map((b) => b.enabled)).toEqual([false, false]);
   });
 });
 

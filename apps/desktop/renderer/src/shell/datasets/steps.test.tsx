@@ -13,7 +13,7 @@ const store = vi.hoisted(() => ({
   requests: [] as { type: string; payload: Record<string, unknown> }[],
   actions: {
     setColumnType: vi.fn(() => Promise.resolve()),
-    changeClean: vi.fn(() => Promise.resolve()),
+    changeClean: vi.fn((_dataset: string, _update: (clean: CleanBlock[]) => CleanBlock[]) => Promise.resolve()),
     reach: vi.fn(() => Promise.resolve()),
     navigate: vi.fn(),
     setSource: vi.fn(() => Promise.resolve()),
@@ -107,6 +107,9 @@ function open(clean: CleanBlock[], threads: Thread[] = [], log: LogEntry[] = [])
   store.session = { project: { ...createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-12-13T00:00:00.000Z' }), datasets: [dataset], threads }, log, path: null, warnings: [] };
 }
 
+/** Each Clean change sent so far, run in order over the pipeline the session holds, as the store's queue runs them. */
+const changed = () => store.actions.changeClean.mock.calls.reduce((clean, [, update]) => update(clean), store.session?.project.datasets[0]?.clean ?? []);
+
 const thread = (outcome: string, focus: string): Thread => ({
   id: 't1',
   dataset: hash,
@@ -156,7 +159,16 @@ describe('Clean', () => {
     open([rename, filter]);
     show(<Clean dataset={hash} />);
     await user.click(await screen.findByRole('switch', { name: 'Filter on' }));
-    expect(store.actions.changeClean).toHaveBeenCalledWith(hash, [rename, { ...filter, enabled: false }]);
+    expect(changed()).toEqual([rename, { ...filter, enabled: false }]);
+  });
+
+  test('two quick switches both land: each change is built from the pipeline the one before it left', async () => {
+    const user = userEvent.setup();
+    open([rename, filter]);
+    show(<Clean dataset={hash} />);
+    await user.click(await screen.findByRole('switch', { name: 'Filter on' }));
+    await user.click(screen.getByRole('switch', { name: 'Rename on' }));
+    expect(changed()).toEqual([{ ...rename, enabled: false }, { ...filter, enabled: false }]);
   });
 
   test('after a look, a change says first that the report lists it as a sample change (rule 3)', async () => {
@@ -170,7 +182,7 @@ describe('Clean', () => {
     expect(store.actions.changeClean).not.toHaveBeenCalled();
     expect(screen.getByRole('alertdialog').textContent).toContain('sample change');
     await user.click(screen.getByRole('button', { name: 'Apply change' }));
-    expect(store.actions.changeClean).toHaveBeenCalledWith(hash, [rename]);
+    expect(changed()).toEqual([rename]);
   });
 });
 

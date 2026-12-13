@@ -501,7 +501,7 @@ describe('Model', () => {
     await add('exper');
     await estimate();
     first.unmount();
-    await store.actions.changeClean(hash, [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]);
+    await store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]);
     show(threadId);
     expect(line()).toEqual(['schooling', 'exper']);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));

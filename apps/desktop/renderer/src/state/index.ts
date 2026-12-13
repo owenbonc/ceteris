@@ -188,14 +188,16 @@ const queuedSidebar = queue();
  * appended first, then the session takes it and the working copy autosaves it, so a failed append leaves no trace.
  */
 function persist<C extends domain.Change>(change: (project: Project) => C): Promise<C> {
-  return queued(async () => {
-    const next = change(current().project);
-    if (next.entries.length > 0) await api().invoke('project:appendLog', { projectId: next.project.id, entries: next.entries });
-    const session = current();
-    set({ session: { ...session, project: next.project, log: [...session.log, ...next.entries] } });
-    await api().invoke('project:write', { project: next.project });
-    return next;
-  });
+  return queued(() => save(change(current().project)));
+}
+
+/** persist's body, for a job already in the queue. */
+async function save<C extends domain.Change>(next: C): Promise<C> {
+  if (next.entries.length > 0) await api().invoke('project:appendLog', { projectId: next.project.id, entries: next.entries });
+  const session = current();
+  set({ session: { ...session, project: next.project, log: [...session.log, ...next.entries] } });
+  await api().invoke('project:write', { project: next.project });
+  return next;
 }
 
 async function edit(change: (project: Project) => Project): Promise<void> {
@@ -539,16 +541,21 @@ export const actions = {
       return meta.hash;
     }),
 
-  /** Logs each Clean block that changed as a sample change, and answers what the engine said of the pipeline (5.2). */
-  async changeClean(dataset: string, clean: CleanBlock[]): Promise<PipelineResult> {
-    const at = now();
-    const change = (project: Project, pipelineHash: string) => domain.changeClean(project, { dataset, clean, pipelineHash, now: at });
-    // The recipes follow the columns the new pipeline renames, so the engine builds them as the project will hold them.
-    const { terms } = domain.datasetOf(change(current().project, '').project, dataset);
-    const applied = await engine.request('applyPipeline', { dataset, clean, terms });
-    await persist((project) => change(project, applied.pipelineHash));
-    return applied;
-  },
+  /**
+   * Logs each Clean block that changed as a sample change, and answers what the engine said of the pipeline (5.2).
+   * update runs on the pipeline as the queue reaches it, so a change queued earlier is never undone.
+   */
+  changeClean: (dataset: string, update: (clean: CleanBlock[]) => CleanBlock[]): Promise<PipelineResult> =>
+    queued(async () => {
+      const at = now();
+      const clean = update(domain.datasetOf(current().project, dataset).clean);
+      const change = (project: Project, pipelineHash: string) => domain.changeClean(project, { dataset, clean, pipelineHash, now: at });
+      // The recipes follow the columns the new pipeline renames, so the engine builds them as the project will hold them.
+      const { terms } = domain.datasetOf(change(current().project, '').project, dataset);
+      const applied = await engine.request('applyPipeline', { dataset, clean, terms });
+      await save(change(current().project, applied.pipelineHash));
+      return applied;
+    }),
 
   /** change runs on the dataset's terms as the queue reaches it, so an edit queued earlier is never undone. */
   changeTerms: (dataset: string, change: (terms: TermRecipe[]) => TermRecipe[]): Promise<void> =>

@@ -25,7 +25,7 @@ import './datasets.css';
 const newId = () => crypto.randomUUID();
 
 /** A pipeline change: the block to open once it lands, or the block moved from the keyboard, to keep its focus. */
-type Pending = { clean: CleanBlock[]; select?: string; move?: string };
+type Pending = { update: (clean: CleanBlock[]) => CleanBlock[]; select?: string; move?: string };
 const NO_TERMS: never[] = [];
 
 type WithRows = Exclude<Finding, { kind: 'constant' }>;
@@ -51,10 +51,10 @@ export function Clean({ dataset: hash }: { dataset: string }) {
   const { clean } = dataset;
   const looked = afterLook(session.project, session.log, hash);
 
-  const commit = async ({ clean: next, select, move }: Pending) => {
+  const commit = async ({ update, select, move }: Pending) => {
     setError(null);
     try {
-      await actions.changeClean(hash, next);
+      await actions.changeClean(hash, update);
       if (select !== undefined) setEditing({ id: select });
       if (move !== undefined) setMoved(move);
     } catch (failure) {
@@ -89,7 +89,7 @@ export function Clean({ dataset: hash }: { dataset: string }) {
               setPicked(findingKey(finding));
               setEditing(null);
             }}
-            onAdd={(block) => { change({ clean: [...clean, block], select: block.id }); }}
+            onAdd={(block) => { change({ update: (blocks) => [...blocks, block], select: block.id }); }}
           />
           <Card
             className="ds-card cl-pipeline"
@@ -123,7 +123,7 @@ export function Clean({ dataset: hash }: { dataset: string }) {
           editing={editing}
           effect={selected >= 0 ? (effects?.find((e) => e.block === clean[selected]?.id) ?? null) : null}
           onSave={(block) => {
-            change({ clean: selected >= 0 ? clean.map((b) => (b.id === block.id ? block : b)) : [...clean, block], select: block.id });
+            change({ update: (blocks) => (blocks.some((b) => b.id === block.id) ? blocks.map((b) => (b.id === block.id ? block : b)) : [...blocks, block]), select: block.id });
           }}
           onClose={() => { setEditing(null); }}
         />
@@ -420,7 +420,7 @@ function Pipeline({
             }}
             onDrop={(event) => {
               event.preventDefault();
-              if (dragged !== null && dragged !== i) onChange({ clean: move(clean, dragged, i) });
+              if (dragged !== null && dragged !== i) onChange({ update: moveTo(clean[dragged]?.id, i) });
               setDragged(null);
               setOver(null);
             }}
@@ -438,7 +438,7 @@ function Pipeline({
                 const to = event.key === 'ArrowUp' ? i - 1 : event.key === 'ArrowDown' ? i + 1 : null;
                 if (to === null || to < 0 || to >= clean.length) return;
                 event.preventDefault();
-                onChange({ clean: move(clean, i, to), move: block.id });
+                onChange({ update: moveTo(block.id, to), move: block.id });
               }}
             >
               <Icon name="grip" small />
@@ -449,7 +449,7 @@ function Pipeline({
               className="cl-switch"
               aria-checked={block.enabled}
               aria-label={`${name} on`}
-              onClick={() => { onChange({ clean: clean.map((b) => (b.id === block.id ? { ...b, enabled: !b.enabled } : b)) }); }}
+              onClick={() => { onChange({ update: (blocks) => blocks.map((b) => (b.id === block.id ? { ...b, enabled: !block.enabled } : b)) }); }}
             >
               <span />
             </button>
@@ -467,7 +467,7 @@ function Pipeline({
             {outcome && <InfoLink entry="sample" />}
             {bar(block.enabled ? (effect?.kept ?? null) : null, !block.enabled)}
             <span className="cl-count tn">{block.enabled ? count(effect?.kept ?? null) : ''}</span>
-            <IconButton icon="trash" size="sm" label={`Delete ${name}`} onClick={() => { onChange({ clean: clean.filter((b) => b.id !== block.id) }); }} />
+            <IconButton icon="trash" size="sm" label={`Delete ${name}`} onClick={() => { onChange({ update: (blocks) => blocks.filter((b) => b.id !== block.id) }); }} />
           </li>
         );
       })}
@@ -492,6 +492,12 @@ function Pipeline({
     </ol>
   );
 }
+
+/** Moves the block to a place, in whatever pipeline the change reaches. */
+const moveTo = (id: string | undefined, to: number) => (blocks: CleanBlock[]) => {
+  const from = blocks.findIndex((b) => b.id === id);
+  return from < 0 ? blocks : move(blocks, from, to);
+};
 
 function effectText(block: CleanBlock, effect: BlockEffect | undefined): string {
   if (!effect) return '…';
