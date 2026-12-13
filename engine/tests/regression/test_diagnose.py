@@ -234,6 +234,12 @@ def test_diagnose_gives_check_the_plots_and_vifs_of_native_statsmodels(wage):
     close(result["residuals"], fit.resid.tolist())
     close(result["leverage"], influence.hat_matrix_diag.tolist())
     close(result["cooks"], influence.cooks_distance[0].tolist())
+    cutoff = 4 / len(used)
+    close([result["influential"]["cutoff"]], [cutoff])
+    assert result["influential"]["rows"] == used.index[influence.cooks_distance[0] > cutoff].tolist()
+    assert 0 < len(result["influential"]["rows"]) < len(used)
+    close(result["studentized"], influence.resid_studentized_external.tolist())
+    close([result["skewness"], result["kurtosis"]], [stats.skew(fit.resid), stats.kurtosis(fit.resid, fisher=False)])
     close(result["qq"]["theoretical"], qq.theoretical_quantiles.tolist())
     close(result["qq"]["sample"], qq.sample_quantiles.tolist())
     exog = fit.model.exog
@@ -241,6 +247,12 @@ def test_diagnose_gives_check_the_plots_and_vifs_of_native_statsmodels(wage):
     close(
         [vif["value"] for vif in result["vif"]], [variance_inflation_factor(exog, i) for i in range(1, exog.shape[1])]
     )
+    close([vif["seFactor"] ** 2 for vif in result["vif"]], [vif["value"] for vif in result["vif"]])
+    correlation = used[EXAMPLE_76].corr()
+    assert [pair["terms"] for pair in result["pairs"]][:2] == [["exper", "expersq"], ["tenure", "tenursq"]]
+    assert len(result["pairs"]) == 3
+    every = sorted((correlation.loc[a, b] for i, a in enumerate(EXAMPLE_76) for b in EXAMPLE_76[i + 1 :]), key=abs)
+    close([pair["correlation"] for pair in result["pairs"]], every[:-4:-1])
     json.dumps(result, allow_nan=False)
 
 
