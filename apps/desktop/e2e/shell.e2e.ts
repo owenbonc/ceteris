@@ -151,7 +151,7 @@ test('Settings switches the explanations, and Help has About with the engine, Ho
   await page.keyboard.press('Tab');
   await expect(texts).toBeFocused();
   await page.keyboard.press('PageDown');
-  await expect.poll(() => texts.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await expect.poll(() => texts.evaluate((element: { scrollTop: number }) => element.scrollTop)).toBeGreaterThan(0);
   await notices.getByRole('button', { name: 'Close' }).click();
   await page.getByRole('button', { name: 'How to use Ceteris' }).click();
   await shot('help-howto-1512');
