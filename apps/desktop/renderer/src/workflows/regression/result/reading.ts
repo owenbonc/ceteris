@@ -1,35 +1,22 @@
 // The one-line reading of the result on the variable of interest (5.7), from what a revealed view carries: the size
-// comes from the engine's helper for it, or its estimate; the significance is p against 0.05, nothing computed.
-import type { CoefView, Estimand, HelperRequest, HelperView } from '@ceteris/contracts';
+// comes from the engine's helper for it, or its estimate; the significance is the engine's conclusion.
+import type { Estimand, HelperRequest, HelperView } from '@ceteris/contracts';
 import { formatValue } from '../../../ui/format';
+import type { ShownCoef } from '../shared';
 
-export type ShownCoef = Extract<CoefView, { state: 'shown' }>;
 type Sign = NonNullable<Estimand['expected']>['sign'];
 type ShownHelper = Extract<HelperView, { state: 'shown' }>;
 
-export type Conclusion = {
+export type Conclusion = ShownCoef['conclusion'] & {
   sign: number;
-  significant: boolean;
-  /** The model's SEs and HC3 disagree at 5 percent (rule 10). */
-  borderline: boolean;
   /** The p the conclusion follows: HC3's when the run carries the small-sample column, else the model's own. */
   p: number;
   followsHc3: boolean;
 };
 
-/**
- * Rule 10: a run carries the HC3 column exactly when its conclusion follows HC3 (never a clustered one), so the
- * conclusion reads HC3's p when it is there.
- */
+/** Rule 10: a run carries the HC3 column exactly when its conclusion follows HC3 (never a clustered one). */
 export function conclusionOf(coef: ShownCoef): Conclusion {
-  const hc3 = coef.hc3;
-  return {
-    sign: Math.sign(coef.estimate),
-    significant: (hc3?.p ?? coef.p) < 0.05,
-    borderline: hc3 !== undefined && coef.p < 0.05 !== hc3.p < 0.05,
-    p: hc3?.p ?? coef.p,
-    followsHc3: hc3 !== undefined,
-  };
+  return { sign: Math.sign(coef.estimate), ...coef.conclusion, p: coef.hc3?.p ?? coef.p, followsHc3: coef.hc3 !== undefined };
 }
 
 const signed = (x: number) => (x > 0 ? `+${formatValue(x)}` : formatValue(x));

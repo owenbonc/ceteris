@@ -28,11 +28,12 @@ import {
   type Ask,
   type HelperItem,
   type Precision,
+  type ShownCoef,
   type TestItem,
   type TestOf,
 } from '../shared';
 import { LockedBar, NoLockedModel, focusIn, frameOf, seOf } from './locked';
-import { conclusionOf, foundSign, signWord, sizeOf, type ShownCoef } from './reading';
+import { conclusionOf, foundSign, signWord, sizeOf } from './reading';
 
 export function Result({ threadId }: { threadId: string }) {
   const session = useSession();

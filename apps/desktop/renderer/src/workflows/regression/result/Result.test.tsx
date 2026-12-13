@@ -108,6 +108,7 @@ describe('Result', () => {
     state.n = 187;
     state.mainP = 0.01;
     state.mainHc3P = 0.03;
+    state.mainRejects = [true, true];
     const first = await locked();
     showResult(first.threadId);
     await waitFor(() => {
@@ -118,7 +119,7 @@ describe('Result', () => {
 
     kit = await setUp();
     ({ Result } = await import('./Result'));
-    Object.assign(state, { n: 187, mainP: 0.04243, mainHc3P: 0.0585 });
+    Object.assign(state, { n: 187, mainP: 0.04243, mainHc3P: 0.0585, mainRejects: [true, false] });
     const second = await locked();
     showResult(second.threadId);
     await waitFor(() => {

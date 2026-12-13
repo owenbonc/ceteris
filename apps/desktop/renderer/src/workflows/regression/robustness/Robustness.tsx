@@ -15,12 +15,11 @@ import { Icon } from '../../../ui/icons';
 import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
-import { formats, listed, type Precision } from '../shared';
+import { formats, listed, robustnessSummary, type Precision, type ShownCoef } from '../shared';
 import { LockedBar, NoLockedModel, focusIn, frameOf, seOf } from '../result/locked';
-import { conclusionOf, type ShownCoef } from '../result/reading';
+import { conclusionOf } from '../result/reading';
 import { automaticRows, leftOut, type Alternative } from './alternatives';
 import { debatableControls, groupingColumn } from './answers';
-import { holds, summaryOf } from './summary';
 import './robustness.css';
 
 export function Robustness({ threadId }: { threadId: string }) {
@@ -128,13 +127,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   // Labelled by what differs from the main model (5.8).
   const rows = rowRuns.map((run) => rowOf(run, runName(project, { ...run, parentId: locked.id })));
   const ready = main.coef !== null && rows.every((row) => row.coef !== null);
-  const summary =
-    main.coef && ready
-      ? summaryOf(
-          main.coef,
-          rows.flatMap((row) => (row.coef ? [row.coef] : [])),
-        )
-      : null;
+  const summary = main.coef && ready ? robustnessSummary(main.coef, rows.flatMap((row) => (row.coef ? [row.coef] : []))) : null;
 
   const focus = focusIn(project, thread, dataset, locked) ?? '';
   const { clean, recipes } = frameOf(project, dataset, locked);
@@ -223,7 +216,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
               </p>
             )}
             <div className="rob-scroll">
-              <RowsTable main={main} rows={rows} adding={pending > 0} />
+              <RowsTable main={main} rows={rows} holds={summary?.holds} adding={pending > 0} />
             </div>
             {influence.state === 'failed' && (
               <Notice
@@ -290,21 +283,21 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
             <b>{summary.lead}</b> {summary.rest}
           </p>
         )}
-        <RowsTable main={main} rows={rows} adding={false} precision="full" />
+        <RowsTable main={main} rows={rows} holds={summary?.holds} adding={false} precision="full" />
       </ExpandView>
     </>
   );
 }
 
 /** The main result first, then each row: what differs, its SE type, the estimate, SE, p and interval the conclusion follows. */
-function RowsTable({ main, rows, adding, precision }: { main: Row; rows: Row[]; adding: boolean; precision?: Precision }) {
+function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: Row[]; holds: boolean[] | undefined; adding: boolean; precision?: Precision }) {
   const f = formats(precision);
   const coefs = [main, ...rows].flatMap((row) => (row.coef ? [row.coef] : []));
   const ciOf = (coef: ShownCoef) => coef.hc3?.ci ?? coef.ci;
   const domain: [number, number] = [Math.min(...coefs.map((c) => ciOf(c)[0])), Math.max(...coefs.map((c) => ciOf(c)[1]))];
-  const line = (row: Row, isMain: boolean) => {
+  const line = (row: Row, kept: boolean | undefined) => {
+    const isMain = row === main;
     const { coef, view } = row;
-    const kept = main.coef && coef && !isMain ? holds(main.coef, coef) : null;
     return (
       <tr key={row.run.id} className={isMain ? 'rob-main' : undefined}>
         <th scope="row">
@@ -325,7 +318,7 @@ function RowsTable({ main, rows, adding, precision }: { main: Row; rows: Row[]; 
         <Td num>{coef && `${f.value(ciOf(coef)[0])} to ${f.value(ciOf(coef)[1])}`}</Td>
         <Td num>{view && coef && formatCount(view.n)}</Td>
         <Td className="rob-holds">
-          {kept !== null && (
+          {kept !== undefined && (
             <span className={kept ? 'rob-yes' : 'rob-no'}>
               <Icon name={kept ? 'check' : 'x'} small />
               <span className="rob-sr">{kept ? 'Holds' : 'Doesn’t hold'}</span>
@@ -362,8 +355,8 @@ function RowsTable({ main, rows, adding, precision }: { main: Row; rows: Row[]; 
         </tr>
       </thead>
       <tbody>
-        {line(main, true)}
-        {rows.map((row) => line(row, false))}
+        {line(main, undefined)}
+        {rows.map((row, i) => line(row, holds?.[i]))}
         {adding && (
           <tr aria-label="Adding a row">
             <td colSpan={9}>

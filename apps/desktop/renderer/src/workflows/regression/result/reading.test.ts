@@ -1,8 +1,10 @@
 import type { HelperRequest, HelperView } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
-import { conclusionOf, sizeOf, type ShownCoef } from './reading';
+import type { ShownCoef } from '../shared';
+import { conclusionOf, sizeOf } from './reading';
 
-const coef = (estimate: number, p: number, hc3p?: number): ShownCoef => ({
+// p and the conclusion as the engine gives them together.
+const coef = (estimate: number, p: number, conclusion: ShownCoef['conclusion'], hc3p?: number): ShownCoef => ({
   state: 'shown',
   term: 'educ',
   estimate,
@@ -11,14 +13,16 @@ const coef = (estimate: number, p: number, hc3p?: number): ShownCoef => ({
   t: 10.66,
   p,
   ci: [0.06437, 0.09345],
+  conclusion,
   ...(hc3p !== undefined && {
     hc3: { se: 0.0081, t: 1.9, p: hc3p, ci: [-0.001, 0.06] },
   }),
 });
+const significant = { significant: true, borderline: false };
 const ci = { se: 0.8, ci: [6.6, 9.8] as [number, number] };
 const size = (helpers: { request: HelperRequest; view: HelperView }[], estimate = 0.07891) =>
   sizeOf({
-    coef: coef(estimate, 0.0001),
+    coef: coef(estimate, 0.0001, significant),
     helpers,
     focus: 'educ',
     outcome: 'lwage',
@@ -26,8 +30,9 @@ const size = (helpers: { request: HelperRequest; view: HelperView }[], estimate 
   });
 
 describe('the reading on Result (5.7, rule 10)', () => {
-  test('follows the model’s own p without the HC3 column', () => {
-    expect(conclusionOf(coef(0.03, 0.04))).toMatchObject({
+  test('reads the engine’s conclusion, beside the model’s own p without the HC3 column', () => {
+    expect(conclusionOf(coef(0.03, 0.04, significant))).toEqual({
+      sign: 1,
       significant: true,
       borderline: false,
       p: 0.04,
@@ -35,17 +40,13 @@ describe('the reading on Result (5.7, rule 10)', () => {
     });
   });
 
-  test('under the small-sample rule it follows HC3 and is borderline when the two disagree at 5 percent', () => {
-    expect(conclusionOf(coef(0.031, 0.04243, 0.0585))).toEqual({
+  test('under the small-sample rule it shows HC3’s p, and borderline is the engine’s', () => {
+    expect(conclusionOf(coef(0.031, 0.04243, { significant: false, borderline: true }, 0.0585))).toEqual({
       sign: 1,
       significant: false,
       borderline: true,
       p: 0.0585,
       followsHc3: true,
-    });
-    expect(conclusionOf(coef(0.031, 0.01, 0.02))).toMatchObject({
-      significant: true,
-      borderline: false,
     });
   });
 

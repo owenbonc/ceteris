@@ -15,17 +15,20 @@ const columns = [
   { name: 'female', kind: 'binary' },
 ];
 
-/** What the main model and each alternative estimate for educ: a sign flip without tenure, insignificant without the influential rows. */
-export function educOf(spec: ModelSpec): {
-  estimate: number;
-  p: number;
-  hc3p: number;
-} {
-  if (spec.excludeRows) return { estimate: 0.2222, p: 0.4111, hc3p: 0.4222 };
-  if (!spec.regressors.includes('tenure')) return { estimate: -0.1234, p: 0.001234, hc3p: 0.002345 };
-  if (spec.se === 'HC0') return { estimate: 0.4321, p: 0.01717, hc3p: 0.01818 };
-  return { estimate: 0.4321, p: state.mainP, hc3p: state.mainHc3P };
+/**
+ * What the main model and each alternative estimate for educ: a sign flip without tenure, insignificant without the
+ * influential rows. rejects: whether p and HC3's p are under 5 percent, written beside them as the engine decides it.
+ */
+export function educOf(spec: ModelSpec): { estimate: number; p: number; hc3p: number; rejects: [boolean, boolean] } {
+  if (spec.excludeRows) return { estimate: 0.2222, p: 0.4111, hc3p: 0.4222, rejects: [false, false] };
+  if (!spec.regressors.includes('tenure')) return { estimate: -0.1234, p: 0.001234, hc3p: 0.002345, rejects: [true, true] };
+  if (spec.se === 'HC0') return { estimate: 0.4321, p: 0.01717, hc3p: 0.01818, rejects: [true, true] };
+  return { estimate: 0.4321, p: state.mainP, hc3p: state.mainHc3P, rejects: state.mainRejects };
 }
+
+/** The engine's conclusion (rule 10): with the HC3 column it follows HC3, borderline where the two disagree. */
+const concluded = (small: boolean, [model, hc3]: [boolean, boolean]) =>
+  small ? { significant: hc3, borderline: model !== hc3 } : { significant: model, borderline: false };
 
 export const secrets = ['0.4321', '0.03217', '0.3123', '0.5123', '0.6543', '0.6432', '65.43', '54.05'];
 
@@ -33,6 +36,7 @@ export const state = {
   n: 526,
   mainP: 0.03217,
   mainHc3P: 0.03321,
+  mainRejects: [true, true] as [boolean, boolean],
   explanations: 'concise' as 'concise' | 'detailed',
   written: undefined as Project | undefined,
   /** Every entry appended to log.jsonl. */
@@ -88,6 +92,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
               t: 2.151,
               p: educ.p,
               ci: [0.3123, 0.5123],
+              conclusion: concluded(small, educ.rejects),
               ...(small && {
                 hc3: { se: 0.0081, t: 1.9, p: educ.hc3p, ci: [0.3013, 0.5233] },
               }),
@@ -100,6 +105,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
               t: 5.154,
               p: 0.0001,
               ci: [0.0166, 0.037],
+              conclusion: concluded(small, [true, true]),
               ...(small && {
                 hc3: { se: 0.0055, t: 4.9, p: 0.0001, ci: [0.016, 0.038] },
               }),
@@ -224,6 +230,7 @@ export async function setUp(): Promise<Kit> {
     n: 526,
     mainP: 0.03217,
     mainHc3P: 0.03321,
+    mainRejects: [true, true],
     explanations: 'concise',
     written: undefined,
     log: [],
