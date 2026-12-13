@@ -1,0 +1,48 @@
+import type { HelperRequest, HelperView } from '@ceteris/contracts';
+import { describe, expect, test } from 'vitest';
+import { conclusionOf, sizeOf, type ShownCoef } from './reading';
+
+const coef = (estimate: number, p: number, hc3p?: number): ShownCoef => ({
+  state: 'shown',
+  term: 'educ',
+  estimate,
+  se: 0.0074,
+  classicalSe: 0.0072,
+  t: 10.66,
+  p,
+  ci: [0.06437, 0.09345],
+  ...(hc3p !== undefined && { hc3: { se: 0.0081, t: 1.9, p: hc3p, ci: [-0.001, 0.06] } }),
+});
+const ci = { se: 0.8, ci: [6.6, 9.8] as [number, number] };
+const size = (helpers: { request: HelperRequest; view: HelperView }[], estimate = 0.07891) =>
+  sizeOf({ coef: coef(estimate, 0.0001), helpers, focus: 'educ', outcome: 'lwage', level: 'wage' });
+
+describe('the reading on Result (5.7, rule 10)', () => {
+  test('follows the model’s own p without the HC3 column', () => {
+    expect(conclusionOf(coef(0.03, 0.04))).toMatchObject({ significant: true, borderline: false, p: 0.04, followsHc3: false });
+  });
+
+  test('under the small-sample rule it follows HC3 and is borderline when the two disagree at 5 percent', () => {
+    expect(conclusionOf(coef(0.031, 0.04243, 0.0585))).toEqual({ sign: 1, significant: false, borderline: true, p: 0.0585, followsHc3: true });
+    expect(conclusionOf(coef(0.031, 0.01, 0.02))).toMatchObject({ significant: true, borderline: false });
+  });
+
+  test('leads with the size from the helper about the variable of interest, in plain units', () => {
+    const logs: HelperRequest = { kind: 'logs', term: 'educ' };
+    const view: HelperView = { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: 7.891, ...ci }, exact: { estimate: 8.211, ...ci } };
+    expect(size([{ request: logs, view }])).toBe('+8.211% wage per one more educ');
+    expect(size([{ request: logs, view: { ...view, form: 'log-log', exact: undefined } }])).toBe('+7.891% wage per 1% more educ');
+  });
+
+  test('a square reads the marginal effect at the mean before a log reading; no helper reads the estimate', () => {
+    const quadratic: HelperRequest = { kind: 'quadratic', term: 'educ', square: 'educsq' };
+    const helpers: { request: HelperRequest; view: HelperView }[] = [
+      { request: { kind: 'logs', term: 'educ' }, view: { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: 7.9, ...ci } } },
+      { request: quadratic, view: { state: 'shown', kind: 'quadratic', at: 12.56, marginal: { estimate: 0.0521, ...ci }, turningPoint: { estimate: 30, ...ci }, sharePast: 0 } },
+      { request: { kind: 'logs', term: 'exper' }, view: { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: 1, ...ci } } },
+    ];
+    expect(size(helpers)).toBe('+0.05210 lwage per one more educ at educ = 12.56 (its mean)');
+    expect(size([], -0.5414)).toBe('−0.5414 lwage per one more educ');
+    expect(size([{ request: quadratic, view: { state: 'withheld', kind: 'quadratic', terms: ['educ'] } }], 0.1)).toBe('+0.1000 lwage per one more educ');
+  });
+});
