@@ -46,23 +46,30 @@ const survey = [
   '60,3183,44,Student,FR',
 ].join('\n');
 
+// Past the target size of 100,000 rows, so it loads with the speed warning and its grid must scroll to its last row.
+const big = ['x,y,z', ...Array.from({ length: 120_000 }, (_, i) => `${String(i)},${String((i * 7) % 1000)},${String(i % 3)}`)].join('\n');
+
 test.beforeAll(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'ceteris-datasets-'));
   await mkdir(shots, { recursive: true });
   await writeFile(path.join(dir, 'survey.csv'), survey);
+  await writeFile(path.join(dir, 'big.csv'), big);
   ({ ceteris, page } = await launch(path.join(dir, 'user-data')));
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(message.text());
   });
-  await ceteris.evaluate(({ dialog }, file) => {
-    Object.assign(dialog, {
-      showMessageBox: () => Promise.resolve({ response: 1, checkboxChecked: false }),
-      showOpenDialog: () => Promise.resolve({ canceled: false, filePaths: [file] }),
-    });
-  }, path.join(dir, 'survey.csv'));
+  await ceteris.evaluate(({ dialog }) => {
+    Object.assign(dialog, { showMessageBox: () => Promise.resolve({ response: 1, checkboxChecked: false }) });
+  });
   await page.setViewportSize({ width: 1512, height: 945 });
 });
+
+/** The file the next file chooser answers with. */
+const picks = (name: string) =>
+  ceteris.evaluate(({ dialog }, file) => {
+    Object.assign(dialog, { showOpenDialog: () => Promise.resolve({ canceled: false, filePaths: [file] }) });
+  }, path.join(dir, name));
 
 test.afterAll(async () => {
   await ceteris.close();
@@ -131,7 +138,8 @@ test('Summary on WAGE1 shows statistics, a distribution and correlations, and a 
 });
 
 test('a second dataset gets its own steps, its overlap, and a health check that lists every problem with its block', async () => {
-  await page.getByRole('button', { name: 'Add dataset' }).click({ force: true });
+  await picks('survey.csv');
+  await page.getByRole('button', { name: 'Add dataset' }).press('Enter');
   await expect(page.locator('.crumb')).toHaveText('Datasets · survey.csv', { timeout: 60_000 });
   await expect(page.getByText(/its rows with WAGE1/)).toBeVisible();
   // "None" is a category, so it is no missing value as loaded (criterion 2).
@@ -162,5 +170,22 @@ test('a second dataset gets its own steps, its overlap, and a health check that 
 
   await next('Next: Summary');
   await expect(page.locator('.su-stats').getByRole('row', { name: /^income/ })).toBeVisible();
+});
+
+test('a file past the target size shows the Data skeleton while it loads, then the speed warning, and its grid reaches its last row', async () => {
+  await picks('big.csv');
+  await page.getByRole('button', { name: 'Add dataset' }).press('Enter');
+  await expect(page.locator('.ds-loading')).toBeVisible();
+  await expect(page.locator('.ds-loading')).toContainText('Reading big.csv');
+  await page.screenshot({ path: path.join(shots, 'datasets-loading-1512.png'), animations: 'disabled' });
+  await expect(page.locator('.crumb')).toHaveText('Datasets · big.csv', { timeout: 60_000 });
+  await expect(page.getByText(/past the target size of 100,000 rows by 50 columns \(120,000 by 3\)/)).toBeVisible();
+  const grid = page.getByRole('region', { name: /^Rows of big\.csv as loaded/ });
+  // The e2e files see no DOM types; the grid is a scrolling element.
+  await grid.evaluate((node: { scrollTop: number; scrollHeight: number }) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  await expect(grid.locator('tbody tr').filter({ hasText: '120,000' })).toContainText('119999');
+  await shoot('data-big');
   expect(errors).toEqual([]);
 });

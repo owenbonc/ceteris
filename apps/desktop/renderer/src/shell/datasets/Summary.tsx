@@ -48,32 +48,34 @@ export function Summary({ dataset: hash }: { dataset: string }) {
   const summaryOf = (name: string) => stats.data?.columns.find((c) => c.name === name);
   return (
     <>
-      <StepBody className={shownPair ? 'su-step su-paired' : 'su-step'}>
+      <StepBody className="ds-fit">
         <Teach title="Summary. ">
           Look at each column before modelling it: its spread, its skew and any odd values. A correlation is measured with nothing held fixed, so it is not the
           effect a regression estimates.
         </Teach>
         {error && <p className="grid-error" role="alert">{error}</p>}
-        {shownPair && (
-          <PairCard
-            pair={shownPair}
+        <div className={shownPair ? 'su-grid su-paired' : 'su-grid'}>
+          {shownPair && (
+            <PairCard
+              pair={shownPair}
+              options={numbers}
+              led={pair === null}
+              result={scatter.data}
+              ranges={[summaryOf(shownPair.x), summaryOf(shownPair.y)]}
+              onChange={setPair}
+              onClose={lead ? undefined : () => { setPair(null); }}
+            />
+          )}
+          <StatsCard columns={stats.data?.columns ?? null} />
+          <DistributionCard columns={stats.data?.columns ?? null} preferred={lead?.y ?? numbers[0] ?? null} />
+          <CorrelationCard
             options={numbers}
-            led={pair === null}
-            result={scatter.data}
-            ranges={[summaryOf(shownPair.x), summaryOf(shownPair.y)]}
-            onChange={setPair}
-            onClose={lead ? undefined : () => { setPair(null); }}
+            chosen={correlate}
+            onChoose={setChosen}
+            result={table.data?.correlations ?? null}
+            onScatter={shownPair ? undefined : () => { const [y, x] = numbers; if (x && y) setPair({ y, x }); }}
           />
-        )}
-        <StatsCard columns={stats.data?.columns ?? null} />
-        <DistributionCard columns={stats.data?.columns ?? null} preferred={lead?.y ?? numbers[0] ?? null} />
-        <CorrelationCard
-          options={numbers}
-          chosen={correlate}
-          onChoose={setChosen}
-          result={table.data?.correlations ?? null}
-          onScatter={shownPair ? undefined : () => { const [y, x] = numbers; if (x && y) setPair({ y, x }); }}
-        />
+        </div>
       </StepBody>
       <DecisionBar back={<Button onClick={() => { actions.navigate({ screen: 'dataset', dataset: hash, step: 'clean' }); }}>Back</Button>}>
         <Button

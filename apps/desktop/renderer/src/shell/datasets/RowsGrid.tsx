@@ -19,6 +19,8 @@ export function RowsGrid({ frame, columns, total, label }: { frame: FrameKey; co
   const [error, setError] = useState<string | null>(null);
   const asked = useRef(new Set<number>());
   const frameId = `${frame.dataset}/${frame.pipeline}/${frame.recipes}`;
+  // Wide enough for the last row's number.
+  const rowWidth = 32 + formatCount(total).length * 8;
 
   // A new frame starts from its first page; pages of the old one are dropped.
   useEffect(() => {
@@ -78,9 +80,9 @@ export function RowsGrid({ frame, columns, total, label }: { frame: FrameKey; co
   return (
     <div className="grid-scroll" ref={box} tabIndex={0} role="region" aria-label={label}>
       {error && <p className="grid-error" role="alert">{error}</p>}
-      <table className="tbl grid" aria-rowcount={total + 1} style={{ minWidth: 64 + columns.length * 104 }}>
+      <table className="tbl grid" aria-rowcount={total + 1} style={{ minWidth: rowWidth + columns.length * 104 }}>
         <colgroup>
-          <col style={{ width: 64 }} />
+          <col style={{ width: rowWidth }} />
           {columns.map((name) => (
             <col key={name} />
           ))}

@@ -73,7 +73,7 @@
   flex: 1;
   min-width: 0;
 }
-.ds-vartable td {
+.tbl.ds-vartable td {
   vertical-align: middle;
 }
 .ds-varhead {
@@ -192,26 +192,22 @@
 }
 
 /* ---------- Summary ---------- */
-.su-step {
+.su-grid {
+  flex: 1;
+  min-height: 0;
   display: grid;
   gap: var(--space-4);
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  grid-template-rows: auto minmax(220px, 1fr) minmax(260px, 1fr);
+  grid-template-rows: minmax(220px, 1fr) minmax(260px, 1fr);
   grid-template-areas:
-    'teach teach'
     'sum sum'
     'hist corr';
 }
 .su-paired {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
   grid-template-areas:
-    'teach teach'
     'pair sum'
     'hist corr';
-}
-.su-step > .teach,
-.su-step > .grid-error {
-  grid-area: teach;
 }
 .su-pair {
   grid-area: pair;

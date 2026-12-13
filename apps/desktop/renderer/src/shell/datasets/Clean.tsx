@@ -123,10 +123,10 @@ export function Clean({ dataset: hash }: { dataset: string }) {
 }
 
 function Health({ dataset, findings: found, error, onAdd }: { dataset: Dataset; findings: Finding[] | null; error: string | null; onAdd: (block: CleanBlock) => void }) {
-  if (error) return <Card className="cl-health" title="Data health"><p className="pad grid-error">{error}</p></Card>;
+  if (error) return <Card className="ds-card cl-health" title="Data health"><p className="pad grid-error">{error}</p></Card>;
   if (!found) {
     return (
-      <Card className="cl-health" title="Data health" aria-busy="true">
+      <Card className="ds-card cl-health" title="Data health" aria-busy="true">
         <div className="pad stack">
           <Skeleton width="80%" />
           <Skeleton width="60%" />
@@ -136,7 +136,7 @@ function Health({ dataset, findings: found, error, onAdd }: { dataset: Dataset; 
   }
   if (found.length === 0) {
     return (
-      <Card className="cl-health">
+      <Card className="ds-card cl-health">
         <p className="cl-allclear">
           <Icon name="check" small />
           <span>
@@ -148,7 +148,7 @@ function Health({ dataset, findings: found, error, onAdd }: { dataset: Dataset; 
   }
   return (
     <Card
-      className="cl-health"
+      className="ds-card cl-health"
       aria-label="Data health check"
       title={
         <>
