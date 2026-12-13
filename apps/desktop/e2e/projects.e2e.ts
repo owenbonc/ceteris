@@ -79,9 +79,9 @@ test('a project saves to a .ctrs with its data and the running libraries’ vers
   expect(JSON.parse(decode(files['versions.json']))).toEqual({ app: '0.1.0', ...versions });
   expect(JSON.parse(decode(files['results.json']))).toEqual({ A: results });
 
-  expect(await invoke('project:close', { projectId: 'e2e', analysis: '', versions })).toBe('closed');
+  expect(await invoke('project:close', { projectId: 'e2e', analysis: '', versions, place: null })).toBe('closed');
   expect(await invoke('project:recoverable')).toEqual([]);
-  expect(await invoke('project:open', { path: file, versions })).toEqual({ project, path: file, log: entries, warnings: [] });
+  expect(await invoke('project:open', { path: file, groupId: null, versions })).toEqual({ project, path: file, log: entries, warnings: [], place: null });
   expect(await invoke('project:recent')).toMatchObject([{ id: 'e2e', path: file, name: 'Synthetic wages' }]);
 });
 
@@ -100,7 +100,7 @@ test('after the app is killed, the working copy is offered and restores with eve
 
 test('quitting closes the open project: its file gets the session’s log and the engine’s versions, and no restore is offered', async () => {
   const file = path.join(dir, 'synthetic.ctrs');
-  expect(await invoke('project:close', { projectId: 'e2e', analysis: '', versions })).toBe('closed');
+  expect(await invoke('project:close', { projectId: 'e2e', analysis: '', versions, place: null })).toBe('closed');
   // The store opens it, as a double-click on the file does; main takes the session's entries once it is open.
   await ceteris.evaluate(({ BrowserWindow }, target) => {
     BrowserWindow.getAllWindows()[0]?.webContents.send('ceteris:project:openRequested', { path: target });
@@ -116,5 +116,5 @@ test('quitting closes the open project: its file gets the session’s log and th
 
   await launch();
   expect(await invoke('project:recoverable')).toEqual([]);
-  expect((await invoke('project:open', { path: file, versions }))?.warnings).toEqual([]);
+  expect((await invoke('project:open', { path: file, groupId: null, versions })).warnings).toEqual([]);
 });

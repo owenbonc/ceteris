@@ -22,6 +22,7 @@ import {
 import { columnName, refOf, sameRef, termNames } from './variables';
 
 export { builtFrom, columnName, frameLogs, logColumns, refOf, sameRef, termNames, variableName, type LogColumn } from './variables';
+export { datasetLabel, projectStage, projectSummary } from './summary';
 export {
   chanceLines,
   countLine,

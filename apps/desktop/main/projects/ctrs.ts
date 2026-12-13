@@ -1,6 +1,7 @@
 // The .ctrs project file (5.11): a zip of readable files, checked dataset by dataset when it is opened.
 import { project as projectSchema, type LogEntry, type Project } from '@ceteris/contracts';
 import { runResults } from '@ceteris/contracts/engine';
+import { renameProject } from '@ceteris/project';
 import { unzip, zip, type Unzipped } from 'fflate';
 import { z } from 'zod';
 import { parseJson, safeName, sha256 } from './files';
@@ -66,6 +67,19 @@ export async function unpack(bytes: Uint8Array): Promise<Unpacked> {
     }),
     versions: kept === undefined ? null : parseJson(versions, kept, 'Its versions.json'),
   };
+}
+
+export async function renamed(bytes: Uint8Array, name: string): Promise<{ project: Project; bytes: Uint8Array }> {
+  const files = await new Promise<Unzipped>((resolve, reject) => {
+    unzip(bytes, (error, unzipped) => {
+      if (error) reject(new Error('This isn’t a Ceteris project file: it doesn’t open as a zip archive.'));
+      else resolve(unzipped);
+    });
+  });
+  const recipe = files['recipe.json'];
+  if (recipe === undefined) throw new Error('This isn’t a Ceteris project file: it has no recipe.json.');
+  const project = renameProject(parseJson(projectSchema, new TextDecoder().decode(recipe), 'Its recipe.json'), name);
+  return { project, bytes: await pack({ ...files, 'recipe.json': JSON.stringify(project) }) };
 }
 
 /** The warning 5.11 asks for when the file was saved with other library versions. */

@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { act, render, screen } from '@testing-library/react';
+import { readdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { actions } from '../state';
 import { App } from './App';
@@ -35,4 +37,21 @@ test('a step that throws keeps the sidebar and the File menu, and going to anoth
   });
   expect(screen.getByRole('heading', { name: 'What do you want to find out?' })).toBeTruthy();
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('no label anywhere says Open project, Open file or Open saved work: the control is Import project (4.1)', async () => {
+  const desktop = path.join(import.meta.dirname, '../../..');
+  const sources = await Promise.all(
+    ['renderer/src', 'main', 'preload'].map(async (folder) =>
+      (await readdir(path.join(desktop, folder), { recursive: true }))
+        .filter((file) => /\.tsx?$/.test(file) && !file.includes('.test.'))
+        .map((file) => path.join(desktop, folder, file)),
+    ),
+  );
+  const offending: string[] = [];
+  for (const file of sources.flat()) {
+    const code = (await readFile(file, 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    if (/open (project|file|saved work)/i.test(code.replace(/the open project/gi, ''))) offending.push(file);
+  }
+  expect(offending).toEqual([]);
 });
