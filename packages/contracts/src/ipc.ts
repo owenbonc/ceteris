@@ -70,6 +70,8 @@ export const settings = z.strictObject({
   explanations: z.enum(['concise', 'detailed']),
   // How-to hints retired once their action was done (section 10); Show tips again empties it.
   tipsDone: z.array(id),
+  // The release whose update notice was dismissed, which never shows again (section 6).
+  updateDismissed: id.nullable(),
 });
 export type Settings = z.infer<typeof settings>;
 
@@ -84,6 +86,8 @@ export const channels = {
   'app:listening': { input: none, output: done },
   // The update check, the only request that leaves the app in Phase 1 (section 6).
   'app:checkUpdate': { input: none, output: z.strictObject({ version: id, url: z.url() }).nullable() },
+  // Opens the release page app:checkUpdate answered in the user's browser; main refuses any other URL.
+  'app:openUpdate': { input: z.strictObject({ url: id }), output: done },
   'settings:get': { input: none, output: settings },
   'settings:set': { input: settings, output: done },
   // Opens the file dialog for CSV, XLSX or .dta and reads the chosen file; null when cancelled.

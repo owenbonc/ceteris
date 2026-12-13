@@ -102,7 +102,7 @@ function fakeMain() {
   const answer = (channel: Channel): unknown => {
     switch (channel) {
       case 'settings:get':
-        return { explanations: 'concise', tipsDone: [] };
+        return { explanations: 'concise', tipsDone: [], updateDismissed: null };
       case 'project:recent':
       case 'groups:list':
       case 'project:recoverable':

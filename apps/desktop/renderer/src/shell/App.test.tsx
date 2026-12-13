@@ -15,7 +15,7 @@ vi.mock('./Settings', () => ({
 test('a step that throws keeps the sidebar and the File menu, and going to another screen shows it', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   const menu: ((command: unknown) => void)[] = [];
-  const answers: Record<string, unknown> = { 'settings:get': { explanations: 'concise', tipsDone: [] }, 'project:recent': [], 'groups:list': [], 'project:archived': [], 'sidebar:get': { first: 'groups', sort: 'recent' }, 'project:recoverable': [] };
+  const answers: Record<string, unknown> = { 'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null }, 'project:recent': [], 'groups:list': [], 'project:archived': [], 'sidebar:get': { first: 'groups', sort: 'recent' }, 'project:recoverable': [] };
   vi.stubGlobal('ceteris', {
     invoke: (channel: string) => Promise.resolve(answers[channel]),
     on: (event: string, listener: (command: unknown) => void) => {

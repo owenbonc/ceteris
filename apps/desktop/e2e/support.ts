@@ -7,9 +7,12 @@ import path from 'node:path';
 type PageGlobal = typeof globalThis & { ceteris: CeterisApi };
 export type Launched = { ceteris: ElectronApplication; page: Page };
 
-/** The built app (pnpm build first), its settings in userData; env adds harness hooks such as CETERIS_REQUEST_LOG. */
+/**
+ * The built app (pnpm build first) under --test-hooks, its settings in userData; env adds harness hooks such as
+ * CETERIS_REQUEST_LOG and CETERIS_UPDATE_FEED. Without a feed it makes no update check, so no test reaches the real one.
+ */
 export const start = (userData: string, env: Record<string, string> = {}) =>
-  electron.launch({ args: [path.join(import.meta.dirname, '..')], env: { ...process.env, CETERIS_USER_DATA: userData, ...env } });
+  electron.launch({ args: ['--test-hooks', path.join(import.meta.dirname, '..')], env: { ...process.env, CETERIS_USER_DATA: userData, ...env } });
 
 /** start, then its window once the preload has exposed the bridge. */
 export async function launch(userData: string, env: Record<string, string> = {}): Promise<Launched> {

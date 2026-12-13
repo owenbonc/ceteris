@@ -13,6 +13,7 @@ import { SettingsScreen } from './Settings';
 import { Sidebar } from './Sidebar';
 import { PickDataset, Start } from './Start';
 import { StepFrame } from './StepFrame';
+import { UpdateNotice } from './UpdateNotice';
 import { DatasetLoading } from './datasets/Data';
 
 /** Carries out a File menu command as the matching button would. */
@@ -110,22 +111,21 @@ export function App() {
         <div className="app">
           <Sidebar />
           <main className={screen.screen === 'start' || (screen.screen === 'estimand' && session?.project.datasets.length === 0) ? 'main main-glow' : 'main'}>
-            {(failure || engine.state === 'failed') && (
-              <div className="frame-notices">
-                {engine.state === 'failed' && <Notice>The engine couldn't start: {engine.message}</Notice>}
-                {failure && (
-                  <Notice
-                    actions={
-                      <Button variant="quiet" onClick={actions.dismissFailure}>
-                        Dismiss
-                      </Button>
-                    }
-                  >
-                    {failure}
-                  </Notice>
-                )}
-              </div>
-            )}
+            <div className="frame-notices">
+              {engine.state === 'failed' && <Notice>The engine couldn't start: {engine.message}</Notice>}
+              {failure && (
+                <Notice
+                  actions={
+                    <Button variant="quiet" onClick={actions.dismissFailure}>
+                      Dismiss
+                    </Button>
+                  }
+                >
+                  {failure}
+                </Notice>
+              )}
+              <UpdateNotice />
+            </div>
             <PlaceContext value={key}>
               <FailureBoundary key={key}>
                 <Screen route={screen} />

@@ -1,10 +1,10 @@
 import type { CeterisApi, Settings } from '@ceteris/contracts';
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { launch } from './support';
 
-const app = path.join(import.meta.dirname, '..');
 // The page's globals this file uses, typed here since it runs under Node.
 type PageGlobal = typeof globalThis & {
   ceteris: CeterisApi;
@@ -23,11 +23,7 @@ const errors: string[] = [];
 test.beforeAll(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'ceteris-e2e-'));
   launched = performance.now();
-  ceteris = await electron.launch({
-    args: [app],
-    env: { ...process.env, CETERIS_USER_DATA: path.join(dir, 'user-data'), CETERIS_REQUEST_LOG: path.join(dir, 'requests.log') },
-  });
-  page = await ceteris.firstWindow();
+  ({ ceteris, page } = await launch(path.join(dir, 'user-data'), { CETERIS_REQUEST_LOG: path.join(dir, 'requests.log') }));
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(message.text());
   });
@@ -45,7 +41,7 @@ test('the built app opens, its engine reports ready, and nothing is requested ou
   console.log(`engine ready ${String(Math.round(performance.now() - launched))} ms after launch`);
 
   expect(await page.evaluate(() => (globalThis as PageGlobal).ceteris.invoke('app:info'))).toMatchObject({ electron: '45.7.0' });
-  const settings = { explanations: 'loud', tipsDone: [] } as unknown as Settings;
+  const settings = { explanations: 'loud', tipsDone: [], updateDismissed: null } as unknown as Settings;
   const malformed = page.evaluate((input) => (globalThis as PageGlobal).ceteris.invoke('settings:set', input), settings);
   await expect(malformed).rejects.toThrow('explanations');
 

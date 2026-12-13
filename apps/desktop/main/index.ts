@@ -1,5 +1,5 @@
 // Electron main: serves the app from app://ceteris/ under a strict CSP, refuses every other request, and answers IPC.
-import { app, BrowserWindow, ClipboardItem, Menu, clipboard, protocol, session } from 'electron';
+import { app, BrowserWindow, ClipboardItem, Menu, clipboard, protocol, session, shell } from 'electron';
 import { appendFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -9,7 +9,7 @@ import { appMenu, menuListening, setExports } from './menu';
 import { projectFiles } from './projects';
 import { saveFile } from './save';
 import { settingsFile } from './settings';
-import { checkUpdate } from './update';
+import { checkUpdate, openRelease } from './update';
 
 // Only the app's own origin, plus compiling WebAssembly for Pyodide: nothing inline, no eval, no other origin.
 const CSP = [
@@ -40,9 +40,21 @@ const MIME: Record<string, string> = {
   '.png': 'image/png',
 };
 
-// Test harness hooks, unset in normal use: a throwaway settings folder, and a file listing every request the session makes.
-const { CETERIS_USER_DATA, CETERIS_REQUEST_LOG } = process.env;
+// Test harness hooks, read only under --test-hooks: a throwaway settings folder, a file listing every request the
+// session and main's fetch make, and a stub release feed. Under the switch with no feed there is no update check at all.
+const testing = app.commandLine.hasSwitch('test-hooks');
+const { CETERIS_USER_DATA, CETERIS_REQUEST_LOG, CETERIS_UPDATE_FEED } = testing ? process.env : {};
 if (CETERIS_USER_DATA) app.setPath('userData', CETERIS_USER_DATA);
+if (CETERIS_REQUEST_LOG) {
+  const log = CETERIS_REQUEST_LOG;
+  const send = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    appendFileSync(log, `main ${JSON.stringify({ url, headers: init?.headers ?? null, body: init?.body ?? null })}\n`);
+    return send(input, init);
+  };
+}
+const check = (version: string) => (!testing ? checkUpdate(version) : CETERIS_UPDATE_FEED ? checkUpdate(version, CETERIS_UPDATE_FEED) : null);
 
 // The engine worker must keep full speed when the window is behind another app (SPEC §6).
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -131,7 +143,8 @@ void app.whenReady().then(async () => {
       chrome: process.versions.chrome,
       node: process.versions.node,
     }),
-    'app:checkUpdate': () => checkUpdate(app.getVersion()),
+    'app:checkUpdate': () => check(app.getVersion()),
+    'app:openUpdate': ({ url }) => openRelease(url, (page) => shell.openExternal(page)),
     'app:quit': () => {
       quitting = true;
       app.quit();

@@ -1,7 +1,7 @@
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { checkUpdate } from './update';
+import { checkUpdate, openRelease } from './update';
 
 const page = (tag: string) => `https://github.com/owenbonc/ceteris/releases/tag/${tag}`;
 const release = (tag: string, extra: object = {}) => JSON.stringify({ tag_name: tag, html_url: page(tag), draft: false, prerelease: false, ...extra });
@@ -72,5 +72,30 @@ describe('checkUpdate', () => {
     expect(seen[0]?.body).toBe('');
     expect(seen[0]?.headers['user-agent']).toBe('Ceteris/0.1.0');
     expect(seen[0]?.headers.cookie).toBeUndefined();
+  });
+});
+
+describe('openRelease', () => {
+  it('opens one of this repo’s release pages in the browser', async () => {
+    const opened: string[] = [];
+    await openRelease(page('v0.2.0'), (url) => { opened.push(url); return Promise.resolve(); });
+    expect(opened).toEqual([page('v0.2.0')]);
+  });
+
+  it.each([
+    ['http', 'http://github.com/owenbonc/ceteris/releases/tag/v0.2.0'],
+    ['another host', 'https://example.com/owenbonc/ceteris/releases/tag/v0.2.0'],
+    ['a look-alike host', 'https://github.com.evil.example/owenbonc/ceteris/releases/tag/v0.2.0'],
+    ['another repo', 'https://github.com/owenbonc/other/releases/tag/v0.2.0'],
+    ['a path that climbs out of the releases', 'https://github.com/owenbonc/ceteris/releases/../../other/releases/x'],
+    ['credentials', 'https://user:pass@github.com/owenbonc/ceteris/releases/tag/v0.2.0'],
+    ['another port', 'https://github.com:8443/owenbonc/ceteris/releases/tag/v0.2.0'],
+    ['javascript:', 'javascript:alert(1)//github.com/owenbonc/ceteris/releases/'],
+    ['file:', 'file:///owenbonc/ceteris/releases/tag/v0.2.0'],
+    ['not a URL', 'github.com/owenbonc/ceteris/releases/tag/v0.2.0'],
+  ])('refuses %s and opens nothing', async (_, url) => {
+    const opened: string[] = [];
+    await expect(openRelease(url, (target) => { opened.push(target); return Promise.resolve(); })).rejects.toThrow('not a Ceteris release page');
+    expect(opened).toEqual([]);
   });
 });
