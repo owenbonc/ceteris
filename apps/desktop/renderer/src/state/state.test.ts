@@ -442,7 +442,12 @@ describe('robustness rows', () => {
     await vi.waitFor(() => {
       expect(asked).toBe(true);
     });
-    return { pending, release: () => resolve(undefined) };
+    return {
+      pending,
+      release: () => {
+        resolve(undefined);
+      },
+    };
   }
 
   it('a row of A still being estimated when B is locked is never B’s: no run kept, no look, no promotion, the label as it was', async () => {
