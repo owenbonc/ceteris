@@ -2,6 +2,7 @@
 // where.json, beside it, holds the path of its .ctrs file, null until the first save.
 import { logEntry, project as projectSchema, type LogEntry, type Project } from '@ceteris/contracts';
 import { runResults, type RunResults } from '@ceteris/contracts/engine';
+import { sameValue } from '@ceteris/project';
 import { mkdir, open, readdir, readFile, rm, stat, truncate } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
@@ -11,12 +12,10 @@ const results = z.record(z.string(), runResults);
 const where = z.strictObject({ path: z.string().min(1).nullable() });
 const isTemporary = (name: string) => name.startsWith('.') && name.endsWith('.tmp');
 
-/** A dataset's file in data/<hash>/. */
 export type DataFile = { hash: string; name: string; bytes: Uint8Array };
 
 export type WorkingCopy = { project: Project; path: string | null; log: LogEntry[] };
 
-/** One entry per line, every line checked against the contracts. */
 export function parseLog(text: string): LogEntry[] {
   return text
     .split('\n')
@@ -39,6 +38,8 @@ export function workingCopies(userData: string) {
     if (text === null) throw new Error('This project has no working copy.');
     return parseJson(projectSchema, text, 'The working copy’s recipe.json');
   };
+  const raw = (projectId: string, name: 'recipe.json' | 'log.jsonl' | 'results.json') =>
+    readFile(file(projectId, name)).catch(() => Buffer.from(name === 'results.json' ? '{}' : ''));
   const log = async (projectId: string): Promise<LogEntry[]> => {
     const text = (await readText(file(projectId, 'log.jsonl'))) ?? '';
     const end = text.lastIndexOf('\n') + 1;
@@ -58,8 +59,11 @@ export function workingCopies(userData: string) {
       await writeAtomic(file(created.id, 'recipe.json'), JSON.stringify(created));
     },
 
-    /** Unpacks a .ctrs file's contents, keeping the log's bytes as they were so it only ever grows. */
-    async unpack({ project: opened, log, results: kept, data }: { project: Project; log: Uint8Array; results: Uint8Array; data: DataFile[] }, saved: string) {
+    /** Unpacks a .ctrs file's contents, keeping the log's bytes as they were so it only ever grows; saved: its path. */
+    async unpack(
+      { project: opened, log, results: kept, data }: { project: Project; log: Uint8Array; results: Uint8Array; data: DataFile[] },
+      saved: string | null,
+    ) {
       const id = opened.id;
       for (const { hash, name, bytes } of data) {
         await mkdir(path.join(dir(id), 'data', hash), { recursive: true });
@@ -78,8 +82,13 @@ export function workingCopies(userData: string) {
     },
 
     /** The bytes a .ctrs file carries as they are: recipe.json, log.jsonl and results.json. */
-    raw: (projectId: string, name: 'recipe.json' | 'log.jsonl' | 'results.json') =>
-      readFile(file(projectId, name)).catch(() => Buffer.from(name === 'results.json' ? '{}' : '')),
+    raw,
+
+    /** A never-saved working copy of another's files, under the project given. */
+    async copy(from: string, to: Project): Promise<void> {
+      const data = await Promise.all(to.datasets.map(({ meta }) => this.readData(from, meta.hash)));
+      await this.unpack({ project: to, log: await raw(from, 'log.jsonl'), results: await raw(from, 'results.json'), data }, null);
+    },
 
     write: (changed: Project) => writeAtomic(file(changed.id, 'recipe.json'), JSON.stringify(changed)),
 
@@ -113,10 +122,12 @@ export function workingCopies(userData: string) {
       return { hash, name, bytes };
     },
 
+    /** A refit or one more test keeps the run's earlier test results; a test run again replaces its own. */
     async recordResults(projectId: string, runId: string, value: RunResults): Promise<void> {
       const text = await readText(file(projectId, 'results.json'));
       const all = text === null ? {} : parseJson(results, text, 'results.json');
-      await writeAtomic(file(projectId, 'results.json'), JSON.stringify({ ...all, [runId]: value }));
+      const kept = (all[runId]?.tests ?? []).filter((old) => !value.tests.some((test) => sameValue(test.request, old.request)));
+      await writeAtomic(file(projectId, 'results.json'), JSON.stringify({ ...all, [runId]: { result: value.result, tests: [...kept, ...value.tests] } }));
     },
 
     remove: (projectId: string) => rm(dir(projectId), { recursive: true, force: true }),

@@ -1,33 +1,27 @@
 // Project files (5.11) and the recent list with its groups, which live in the settings folder (§7).
+import type { ChannelInput } from '@ceteris/contracts';
 import { dialog, type BrowserWindow, type MessageBoxOptions, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import path from 'node:path';
-import pyodide from 'pyodide/package.json';
-import { z } from 'zod';
 import type { Handlers } from '../ipc';
-import { pack, readme, unpack, versionWarnings, type Versions } from './ctrs';
-import { parseJson, serial, writeAtomic } from './files';
+import { pack, readme, unpack, versionWarnings } from './ctrs';
+import { serial, writeAtomic } from './files';
 import { libraryFile } from './library';
 import { workingCopies } from './working';
 
 export type ProjectChannel = Extract<keyof Handlers, `project:${string}` | `groups:${string}`>;
 export type ProjectHandlers = Pick<Handlers, ProjectChannel>;
 
-/**
- * userData: the app's settings folder; window: the open window, for dialogs; version: the app's; web: the folder the
- * renderer and Pyodide are served from.
- */
-export type ProjectContext = { userData: string; window: () => BrowserWindow | null; version: string; web: string };
+/** userData: the app's settings folder; window: the open window, for dialogs; version: the app's. */
+export type ProjectContext = { userData: string; window: () => BrowserWindow | null; version: string };
 
-// The engine runs exactly the Pyodide build and the packages in the lock the app ships (engine/tests/test_pins.py).
-const pyodideLock = z.object({
-  packages: z.object({ pandas: z.object({ version: z.string() }), statsmodels: z.object({ version: z.string() }) }),
-});
+type EngineVersions = ChannelInput<'project:save'>['versions'];
 
-export function projectHandlers({ userData, window, version, web }: ProjectContext): ProjectHandlers {
+/** The project and group handlers, and whether a project is open, which quitting must close first (5.11). */
+export function projectFiles({ userData, window, version }: ProjectContext): { handlers: ProjectHandlers; isOpen: () => boolean } {
   const library = libraryFile(userData);
   const working = workingCopies(userData);
-  // The project open in the window: the only one the renderer may change. Every other working copy is a crash's leftover.
+  // The project open in the window: the only one the renderer may change.
   let current: string | null = null;
   const now = () => new Date().toISOString();
   /** One job at a time on a project's files, so a save never reads them mid-write. */
@@ -37,16 +31,9 @@ export function projectHandlers({ userData, window, version, web }: ProjectConte
     return projectId;
   };
 
-  let libraries: Promise<Versions> | undefined;
-  const versions = () =>
-    (libraries ??= readFile(path.join(web, 'pyodide', 'pyodide-lock.json'), 'utf8').then((text) => {
-      const { packages } = parseJson(pyodideLock, text, 'Pyodide’s lock file');
-      return { app: version, pyodide: pyodide.version, pandas: packages.pandas.version, statsmodels: packages.statsmodels.version };
-    }));
-
-  async function writeCtrs(projectId: string, target: string, analysis: string): Promise<void> {
+  async function writeCtrs(projectId: string, target: string, analysis: string, versions: EngineVersions): Promise<void> {
     const project = await working.project(projectId);
-    const running = await versions();
+    const running = { app: version, ...versions };
     const files: Record<string, Uint8Array | string> = {
       'recipe.json': await working.raw(projectId, 'recipe.json'),
       'log.jsonl': await working.raw(projectId, 'log.jsonl'),
@@ -96,7 +83,7 @@ export function projectHandlers({ userData, window, version, web }: ProjectConte
     return (['save', 'discard', 'cancel'] as const)[response] ?? 'cancel';
   }
 
-  return {
+  const handlers: ProjectHandlers = {
     'project:recent': () => library.recent(),
     'project:forget': ({ path: file }) => library.forget(file),
     'groups:list': () => library.groups(),
@@ -111,7 +98,7 @@ export function projectHandlers({ userData, window, version, web }: ProjectConte
       current = project.id;
     },
 
-    async 'project:open'({ path: chosen }) {
+    async 'project:open'({ path: chosen, versions }) {
       const file = chosen ?? (await chooseProject());
       if (file === null) return null;
       const unpacked = await unpack(await readFile(file));
@@ -126,7 +113,7 @@ export function projectHandlers({ userData, window, version, web }: ProjectConte
       current = id;
       await library.opened({ id, path: copy.path ?? file, name: copy.project.name, openedAt: now() });
       const warnings = restoring ? ['Ceteris restored the changes made to this project before it last closed unexpectedly.'] : [];
-      return { ...copy, warnings: [...warnings, ...versionWarnings(unpacked.versions, await versions())] };
+      return { ...copy, warnings: [...warnings, ...versionWarnings(unpacked.versions, { app: version, ...versions })] };
     },
 
     'project:recoverable': async () => (await working.list()).filter(({ projectId }) => projectId !== current),
@@ -149,21 +136,29 @@ export function projectHandlers({ userData, window, version, web }: ProjectConte
     'project:recordResults': ({ projectId, runId, results }) =>
       inCopy(opened(projectId), () => working.recordResults(projectId, runId, results)),
 
-    async 'project:save'({ projectId, as, analysis }) {
+    async 'project:save'({ projectId, as, analysis, versions }) {
       const saved = await inCopy(opened(projectId), async () => {
         const { project, path: before } = await working.read(projectId);
         const target = !as && before !== null ? before : await chooseTarget(project.name);
         if (target === null) return null;
-        await writeCtrs(projectId, target, analysis);
-        await working.setPath(projectId, target);
-        return { path: target, name: project.name };
+        // Saved as another file, it becomes a new project, so two files never share a working copy or a recent entry.
+        const id = before === null || target === before ? projectId : randomUUID();
+        if (id !== projectId) await working.copy(projectId, { ...project, id });
+        await writeCtrs(id, target, analysis, versions);
+        await working.setPath(id, target);
+        if (id !== projectId) {
+          await working.remove(projectId);
+          current = id;
+        }
+        return { path: target, projectId: id, name: project.name };
       });
       if (saved === null) return null;
-      await library.opened({ id: projectId, path: saved.path, name: saved.name, openedAt: now() });
-      return { path: saved.path };
+      await library.opened({ id: saved.projectId, path: saved.path, name: saved.name, openedAt: now() });
+      if (saved.projectId !== projectId) await library.fileWith(saved.projectId, projectId);
+      return { path: saved.path, projectId: saved.projectId };
     },
 
-    async 'project:close'({ projectId, analysis }) {
+    async 'project:close'({ projectId, analysis, versions }) {
       const closed = await inCopy(opened(projectId), async () => {
         const { project, path: before } = await working.read(projectId);
         let target = before;
@@ -173,7 +168,7 @@ export function projectHandlers({ userData, window, version, web }: ProjectConte
           if (choice === 'save') target = await chooseTarget(project.name);
           if (choice === 'save' && target === null) return null;
         }
-        if (target !== null) await writeCtrs(projectId, target, analysis);
+        if (target !== null) await writeCtrs(projectId, target, analysis, versions);
         await working.remove(projectId);
         return { path: target, name: project.name };
       });
@@ -184,4 +179,5 @@ export function projectHandlers({ userData, window, version, web }: ProjectConte
       return 'closed';
     },
   };
+  return { handlers, isOpen: () => current !== null };
 }

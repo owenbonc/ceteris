@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pickDataset } from './dataset';
 import { serve } from './ipc';
-import { projectHandlers } from './projects';
+import { projectFiles } from './projects';
 import { settingsFile } from './settings';
 import { checkUpdate } from './update';
 
@@ -50,8 +50,19 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let window: BrowserWindow | null = null;
+// Set by app:quit, the renderer's word that its project is closed: nothing holds the quit after it.
+let quitting = false;
 
-function openWindow() {
+/** While a project is open, a close or quit waits for the renderer to close it, which may ask to save (5.11). */
+function holdFor(isOpen: () => boolean) {
+  return (event: { preventDefault(): void }) => {
+    if (quitting || !isOpen() || !window || window.webContents.isCrashed()) return;
+    event.preventDefault();
+    window.webContents.send('ceteris:app:closeRequested');
+  };
+}
+
+function openWindow(hold: ReturnType<typeof holdFor>) {
   window = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -65,6 +76,7 @@ function openWindow() {
   });
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.once('ready-to-show', () => window?.show());
+  window.on('close', hold);
   window.on('closed', () => {
     window = null;
   });
@@ -109,6 +121,7 @@ void app.whenReady().then(() => {
 
   const userData = app.getPath('userData');
   const settings = settingsFile(userData);
+  const projects = projectFiles({ userData, window: () => window, version: app.getVersion() });
   serve({
     'app:info': () => ({
       version: app.getVersion(),
@@ -117,10 +130,16 @@ void app.whenReady().then(() => {
       node: process.versions.node,
     }),
     'app:checkUpdate': () => checkUpdate(app.getVersion()),
+    'app:quit': () => {
+      quitting = true;
+      app.quit();
+    },
     'settings:get': () => settings.get(),
     'settings:set': (value) => settings.set(value),
     'dataset:pick': () => (window ? pickDataset(window) : null),
-    ...projectHandlers({ userData, window: () => window, version: app.getVersion(), web: ROOT }),
+    ...projects.handlers,
   });
-  openWindow();
+  const hold = holdFor(projects.isOpen);
+  app.on('before-quit', hold);
+  openWindow(hold);
 });

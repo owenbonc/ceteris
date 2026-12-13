@@ -6,7 +6,8 @@ import { z } from 'zod';
 import { parseJson, safeName, sha256 } from './files';
 import { parseLog, type DataFile } from './working';
 
-export const versions = z.object({ app: z.string(), pyodide: z.string(), pandas: z.string(), statsmodels: z.string() });
+// What opening compares; versions.json holds every version the engine reported.
+export const versions = z.object({ app: z.string(), pyodide: z.string().nullable(), pandas: z.string(), statsmodels: z.string() });
 export type Versions = z.infer<typeof versions>;
 
 export type Unpacked = {
@@ -70,7 +71,7 @@ export async function unpack(bytes: Uint8Array): Promise<Unpacked> {
 /** The warning 5.11 asks for when the file was saved with other library versions. */
 export function versionWarnings(saved: Versions | null, running: Versions): string[] {
   if (!saved || (['pyodide', 'pandas', 'statsmodels'] as const).every((library) => saved[library] === running[library])) return [];
-  const list = (v: Versions) => `Pyodide ${v.pyodide}, pandas ${v.pandas} and statsmodels ${v.statsmodels}`;
+  const list = (v: Versions) => `Pyodide ${v.pyodide ?? 'none'}, pandas ${v.pandas} and statsmodels ${v.statsmodels}`;
   return [`This project was saved with ${list(saved)}; this copy of Ceteris runs ${list(running)}, so results may differ slightly.`];
 }
 
@@ -83,7 +84,7 @@ log.jsonl      An append-only log of everything done, one JSON entry per line wi
                work; it can't prove it.
 results.json   Every run's full results and test results, by run id. Ceteris refits instead of reading them.
 analysis.py    A script that rebuilds each run's Clean pipeline and terms and re-estimates every run.
-versions.json  The versions of Ceteris, Pyodide, pandas and statsmodels that saved this file.
+versions.json  The versions of Ceteris, Python, Pyodide and the libraries that saved this file.
 
 To rerun the analysis without Ceteris, unzip this file, install the same libraries
 (pip install pandas==${v.pandas} statsmodels==${v.statsmodels}), and run "python analysis.py" in the unzipped folder.

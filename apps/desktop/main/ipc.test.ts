@@ -15,6 +15,7 @@ const run = {
   recipeHash: hash('c'),
   tests: [],
 };
+const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
 const opened: OpenedProject = {
   project: {
     id: 'p1',
@@ -36,11 +37,11 @@ const opened: OpenedProject = {
 
 describe('an IPC answer', () => {
   it('reaches the renderer when it fits its channel', async () => {
-    await expect(call({ 'project:open': () => opened }, 'project:open', { path: null })).resolves.toEqual(opened);
+    await expect(call({ 'project:open': () => opened }, 'project:open', { path: null, versions })).resolves.toEqual(opened);
   });
 
   it('is refused in main when a run carries its results, so no hidden number crosses (rule 5)', async () => {
     const leaking = { ...opened, project: { ...opened.project, runs: [{ ...run, result: { coefs: [{ term: 'educ', estimate: 0.0827 }] } }] } };
-    await expect(call({ 'project:open': () => leaking }, 'project:open', { path: null })).rejects.toThrow('result');
+    await expect(call({ 'project:open': () => leaking }, 'project:open', { path: null, versions })).rejects.toThrow('result');
   });
 });

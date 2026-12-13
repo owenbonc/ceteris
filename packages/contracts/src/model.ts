@@ -186,7 +186,9 @@ export type DatasetStep = z.infer<typeof datasetStep>;
 export const estimandStep = z.enum(['estimand', 'model', 'check', 'result', 'robustness', 'report']);
 export type EstimandStep = z.infer<typeof estimandStep>;
 
-export const overlap = z.strictObject({ with: sha256, share: z.number().min(0).max(1).nullable() });
+// share: of this dataset's rows found in `with`; reverse: of `with`'s rows found in this one. null: the rows couldn't be compared.
+const share = z.number().min(0).max(1).nullable();
+export const overlap = z.strictObject({ with: sha256, share, reverse: share });
 export type Overlap = z.infer<typeof overlap>;
 
 /** clean and terms: the dataset's current pipeline and recipes, shared by every estimand on it. */

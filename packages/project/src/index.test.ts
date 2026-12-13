@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { at, hash, Story, wage1 } from './fixtures.test-util';
 import {
   addDataset,
+  addRun,
   addTest,
   askOnAnotherDataset,
   changeClean,
@@ -66,6 +67,14 @@ describe('datasets', () => {
     expect(changes([block('z', { params: { columns: ['w'] } })])).toEqual([['removed', 'y'], ['removed', 'x']]);
     expect(story.project.datasets[0]?.clean).toEqual([block('z', { params: { columns: ['w'] } })]);
   });
+
+  it('reads a block’s params by value, whatever order their keys come in', () => {
+    const filter: CleanBlock = { id: 'f', enabled: true, kind: 'filter', params: { column: 'exper', op: '<', value: 40 } };
+    const story = new Story().dataset();
+    story.apply(changeClean(story.project, { dataset: hash('a'), clean: [filter], pipelineHash: hash('b'), now: at(5) }));
+    const reordered: CleanBlock = { ...filter, params: { value: 40, op: '<', column: 'exper' } };
+    expect(changeClean(story.project, { dataset: hash('a'), clean: [reordered], pipelineHash: hash('b'), now: at(6) }).entries).toEqual([]);
+  });
 });
 
 describe('estimands', () => {
@@ -88,6 +97,8 @@ describe('estimands', () => {
     expect(() => editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, outcome: { column: 'wage' } } })).toThrow('fixed');
     expect(() => editEstimand(story.project, { threadId: 't1', estimand: page })).toThrow('fixed');
     expect(() => editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, expected: { sign: '-', at: at(2) } } })).toThrow('fixed');
+    const reordered = { at: at(2), why: 'Schooling raises productivity.', sign: '+' as const };
+    expect(editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, expected: reordered } }).threads[0]?.estimand.expected).toEqual(page.expected);
   });
 
   it('keeps its dataset once estimated', () => {
@@ -153,6 +164,14 @@ describe('runs', () => {
     expect(story.project.recipes).toEqual({ [hash('c')]: terms, [hash('e')]: [] });
   });
 
+  it('adds a run before its observation count is known, leaving the small-sample rule as it was', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const added = addRun(story.project, { run: run('A', ['educ']), clean, terms, now: at(3) });
+    expect(added.project.runs).toEqual([added.run]);
+    expect(added.project.threads[0]?.smallSample).toBe(false);
+    expect(added.entries).toEqual(record(story, run('A', ['educ']), 249, clean, terms).entries);
+  });
+
   it('turns the estimand small-sample once a run has under 250 observations, and never back (rule 10)', () => {
     const story = new Story().dataset().estimand('t1', 2);
     story.apply(record(story, run('A', ['educ'])));
@@ -191,7 +210,9 @@ describe('runs', () => {
     project = noteRun(project, { runId: 'A', note: '' });
     expect(project.runs[0]).not.toHaveProperty('note');
     project = addTest(addTest(project, { runId: 'A', test: { kind: 'reset' } }), { runId: 'A', test: { kind: 'reset' } });
-    expect(project.runs[0]?.tests).toEqual([{ kind: 'reset' }]);
+    project = addTest(project, { runId: 'A', test: { kind: 'linear', combination: [{ term: 'educ', weight: 1 }], value: 0 } });
+    project = addTest(project, { runId: 'A', test: { value: 0, combination: [{ weight: 1, term: 'educ' }], kind: 'linear' } });
+    expect(project.runs[0]?.tests).toEqual([{ kind: 'reset' }, { kind: 'linear', combination: [{ term: 'educ', weight: 1 }], value: 0 }]);
   });
 
   it('nests a model whose terms are a strict subset, on the same outcome and sample', () => {

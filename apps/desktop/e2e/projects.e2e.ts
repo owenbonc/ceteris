@@ -37,6 +37,8 @@ const saveTo = (file: string) =>
   }, file);
 
 const csv = new TextEncoder().encode('wage,educ,exper\n3.10,11,2\n3.24,12,22\n3.00,11,2\n6.00,8,44\n');
+const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
+const decode = (bytes: Uint8Array | undefined) => new TextDecoder().decode(bytes);
 const hash = createHash('sha256').update(csv).digest('hex');
 const at = (minute: number) => `2026-12-12T14:${String(minute).padStart(2, '0')}:00.000Z`;
 
@@ -87,15 +89,15 @@ test('a project saves to a .ctrs with its data and the running libraries’ vers
 
   const file = path.join(dir, 'synthetic.ctrs');
   await saveTo(file);
-  expect(await invoke('project:save', { projectId: 'e2e', as: false, analysis: 'import statsmodels\n' })).toEqual({ path: file });
+  expect(await invoke('project:save', { projectId: 'e2e', as: false, analysis: 'import statsmodels\n', versions })).toEqual({ path: file, projectId: 'e2e' });
   const files = unzipSync(await readFile(file));
   expect(files[`data/${hash}/synthetic.csv`]).toEqual(csv);
-  expect(JSON.parse(new TextDecoder().decode(files['versions.json']))).toEqual({ app: '0.1.0', pyodide: '314.0.8', pandas: '3.0.2', statsmodels: '0.14.6' });
-  expect(JSON.parse(new TextDecoder().decode(files['results.json']))).toEqual({ A: results });
+  expect(JSON.parse(decode(files['versions.json']))).toEqual({ app: '0.1.0', ...versions });
+  expect(JSON.parse(decode(files['results.json']))).toEqual({ A: results });
 
-  expect(await invoke('project:close', { projectId: 'e2e', analysis: '' })).toBe('closed');
+  expect(await invoke('project:close', { projectId: 'e2e', analysis: '', versions })).toBe('closed');
   expect(await invoke('project:recoverable')).toEqual([]);
-  expect(await invoke('project:open', { path: file })).toEqual({ project, path: file, log: entries, warnings: [] });
+  expect(await invoke('project:open', { path: file, versions })).toEqual({ project, path: file, log: entries, warnings: [] });
   expect(await invoke('project:recent')).toMatchObject([{ id: 'e2e', path: file, name: 'Synthetic wages' }]);
 });
 
@@ -110,4 +112,25 @@ test('after the app is killed, the working copy is offered and restores with eve
   expect(restored.log.at(-1)).toEqual(look);
   expect(restored.project).toEqual(story().project);
   expect(restored.path).toBe(path.join(dir, 'synthetic.ctrs'));
+});
+
+test('quitting closes the open project: its file gets the session’s log and the engine’s versions, and no restore is offered', async () => {
+  const file = path.join(dir, 'synthetic.ctrs');
+  expect(await invoke('project:close', { projectId: 'e2e', analysis: '', versions })).toBe('closed');
+  // The store opens it, as a double-click on the file does; main takes the session's entries once it is open.
+  await ceteris.evaluate(({ BrowserWindow }, target) => {
+    BrowserWindow.getAllWindows()[0]?.webContents.send('ceteris:project:openRequested', { path: target });
+  }, file);
+  const look: LogEntry = { type: 'look', at: at(10), runId: 'A', threadId: 't1' };
+  const appended = () => invoke('project:appendLog', { projectId: 'e2e', entries: [look] }).then(() => true, () => false);
+  await expect.poll(appended, { timeout: 60_000 }).toBe(true);
+
+  await ceteris.close();
+  const files = unzipSync(await readFile(file));
+  expect(decode(files['log.jsonl']).trimEnd().split('\n').map((line) => JSON.parse(line) as unknown).at(-1)).toEqual(look);
+  expect(JSON.parse(decode(files['versions.json']))).toMatchObject({ app: '0.1.0', pyodide: '314.0.8', pandas: '3.0.2', statsmodels: '0.14.6' });
+
+  await launch();
+  expect(await invoke('project:recoverable')).toEqual([]);
+  expect((await invoke('project:open', { path: file, versions }))?.warnings).toEqual([]);
 });

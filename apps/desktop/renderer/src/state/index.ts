@@ -18,6 +18,7 @@ import {
   type ModelSpec,
   type OpenedProject,
   type PickedFile,
+  type PipelineResult,
   type Project,
   type ProjectGroup,
   type RecentProject,
@@ -110,6 +111,7 @@ function load(): void {
   if (loading) return;
   loading = true;
   api().on('project:openRequested', ({ path }) => void actions.openProject(path));
+  api().on('app:closeRequested', () => void quit());
   void Promise.all([api().invoke('settings:get'), refreshLibrary(), api().invoke('project:recoverable')]).then(([settings, , recoverable]) => {
     set({ settings, recoverable });
   });
@@ -120,7 +122,6 @@ async function refreshLibrary(): Promise<void> {
   set({ recent, groups });
 }
 
-// Writes to the working copy, one after another, so the log always leads and the latest project always lands last.
 let writes: Promise<unknown> = Promise.resolve();
 function queued<T>(job: () => Promise<T>): Promise<T> {
   const next = writes.then(job);
@@ -128,30 +129,35 @@ function queued<T>(job: () => Promise<T>): Promise<T> {
   return next;
 }
 
-/** Takes the change at once, then appends its entries and autosaves the project, the log first. */
-function persist({ project, entries }: domain.Change): Promise<void> {
-  const session = current();
-  set({ session: { ...session, project, log: [...session.log, ...entries] } });
+/**
+ * Makes a change to the open project once every earlier one is done, from the state they left: its entries are
+ * appended first, then the session takes it and the working copy autosaves it, so a failed append leaves no trace.
+ */
+function persist<C extends domain.Change>(change: (project: Project) => C): Promise<C> {
   return queued(async () => {
-    if (entries.length > 0) await api().invoke('project:appendLog', { projectId: project.id, entries });
-    const latest = state.session?.project;
-    if (latest?.id === project.id) await api().invoke('project:write', { project: latest });
+    const next = change(current().project);
+    if (next.entries.length > 0) await api().invoke('project:appendLog', { projectId: next.project.id, entries: next.entries });
+    const session = current();
+    set({ session: { ...session, project: next.project, log: [...session.log, ...next.entries] } });
+    await api().invoke('project:write', { project: next.project });
+    return next;
   });
 }
 
-const edit = (project: Project) => persist({ project, entries: [] });
+async function edit(change: (project: Project) => Project): Promise<void> {
+  await persist((project) => ({ project: change(project), entries: [] }));
+}
 
-let bridge: Bridge | undefined;
+let booted: { bridge: Bridge; ready: Promise<InitResult> } | undefined;
 
 /** The app's one engine behind the rule-5 bridge, booted on first use. Only actions.lock and actions.promote reveal. */
-function theBridge(): Bridge {
-  if (bridge) return bridge;
-  bridge = createBridge({
+function boot(): { bridge: Bridge; ready: Promise<InitResult> } {
+  if (booted) return booted;
+  const bridge = createBridge({
     restore: {
       async dataset(hash) {
         const { project } = current();
-        const meta = project.datasets.find((d) => d.meta.hash === hash)?.meta;
-        if (!meta) throw new Error(`The project has no dataset ${hash}.`);
+        const { meta } = domain.datasetOf(project, hash);
         const bytes = await api().invoke('project:readData', { projectId: project.id, hash });
         // A sample is the bundled CSV's bytes, kept in data/ like any loaded file, so a newer bundle can't change it.
         return { type: 'loadDataset', payload: { name: meta.name, format: meta.format === 'sample' ? 'csv' : meta.format, bytes } };
@@ -167,13 +173,12 @@ function theBridge(): Bridge {
       },
     },
     appendLook: async (entry) => {
-      const session = current();
-      set({ session: { ...session, log: [...session.log, entry] } });
-      await queued(() => api().invoke('project:appendLog', { projectId: session.project.id, entries: [entry] }));
+      await persist((project) => ({ project: domain.markLooked(project, { runId: entry.runId, at: entry.at }), entries: [entry] }));
     },
     record: (runId, results) => api().invoke('project:recordResults', { projectId: current().project.id, runId, results }),
   });
-  bridge.request('init', {}).then(
+  const ready = bridge.request('init', {});
+  ready.then(
     (result) => {
       set({ engine: { state: 'ready', ...result } });
     },
@@ -181,8 +186,13 @@ function theBridge(): Bridge {
       set({ engine: { state: 'failed', message: error instanceof Error ? error.message : String(error) } });
     },
   );
-  return bridge;
+  return (booted = { bridge, ready });
 }
+
+const theBridge = () => boot().bridge;
+
+/** The library versions the engine reported, which a project file records and opening one compares (5.11). */
+const versions = async () => (await boot().ready).versions;
 
 /** Requests rule 5 never hides: rows, summary, health check, diagnose and the rest. Runs go through the actions. */
 export const engine: Pick<Bridge, 'request' | 'cancel'> & { start(): void } = {
@@ -192,7 +202,7 @@ export const engine: Pick<Bridge, 'request' | 'cancel'> & { start(): void } = {
   },
   request: (type, payload) => theBridge().request(type, payload),
   cancel() {
-    bridge?.cancel();
+    booted?.bridge.cancel();
   },
 };
 
@@ -235,32 +245,24 @@ function enter(opened: OpenedProject, route: Route = landing(opened.project)): v
 async function close(): Promise<boolean> {
   const session = state.session;
   if (!session) return true;
-  const analysis = await script(session.project);
-  const closed = await queued(() => api().invoke('project:close', { projectId: session.project.id, analysis }));
+  const [analysis, running] = await Promise.all([script(session.project), versions()]);
+  const closed = await queued(() => api().invoke('project:close', { projectId: current().project.id, analysis, versions: running }));
   if (closed === 'cancelled') return false;
   set({ session: null, route: { screen: 'start', groupId: null } });
   void refreshLibrary();
   return true;
 }
 
-const threadOf = (project: Project, threadId: string) => {
-  const thread = project.threads.find((t) => t.id === threadId);
-  if (!thread) throw new Error(`The project has no estimand ${threadId}.`);
-  return thread;
-};
-
-const datasetOf = (project: Project, hash: string | null) => {
-  const dataset = project.datasets.find((d) => d.meta.hash === hash);
-  if (!dataset) throw new Error('Pick a dataset for this estimand first.');
-  return dataset;
-};
+/** Quitting closes the open project as Close does, and Cancel keeps the app running (5.11). */
+async function quit(): Promise<void> {
+  // A close that fails keeps the working copy, which the next launch offers to restore.
+  if (await close().catch(() => true)) await api().invoke('app:quit');
+}
 
 /** Holds the run in the bridge, refitting it after a reopen, then reveals it: the look is logged before any number shows. */
 async function reveal(runId: string): Promise<RunView> {
   await theBridge().estimate(current().project, runId);
-  const view = await theBridge().reveal(runId);
-  await edit(domain.markLooked(current().project, { runId, at: now() }));
-  return view;
+  return theBridge().reveal(runId);
 }
 
 export const actions = {
@@ -271,31 +273,28 @@ export const actions = {
   async start({ question, dataset, groupId }: StartInput): Promise<void> {
     const text = question.trim();
     if (!text && !dataset) throw new Error('Type a question or attach a dataset to start.');
-    if (!(await close())) return;
     const loaded = dataset && (await read(dataset));
-    const id = newId();
+    if (!(await close())) return;
     const at = now();
     // Named after its first dataset or estimand (4.1); with both at once, the question says more.
     const name = text || (loaded ? loaded.meta.name.replace(/\.(csv|xlsx|dta)$/i, '') : '');
-    let change: domain.Change = { project: domain.createProject({ id, name, track: loaded ? 'data-first' : 'question-first', now: at }), entries: [] };
-    await api().invoke('project:create', { project: change.project, groupId });
-    const merge = (next: domain.Change) => (change = { project: next.project, entries: [...change.entries, ...next.entries] });
-    if (loaded) {
-      await api().invoke('project:addData', { projectId: id, hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes });
-      merge(domain.addDataset(change.project, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [] }, now: at }));
-    }
+    const project = domain.createProject({ id: newId(), name, track: loaded ? 'data-first' : 'question-first', now: at });
+    await api().invoke('project:create', { project, groupId });
+    if (loaded) await api().invoke('project:addData', { projectId: project.id, hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes });
+    enter({ project, path: null, log: [], warnings: [] }, state.route);
     const threadId = newId();
-    if (text) merge(domain.newEstimand(change.project, { threadId, text, dataset: loaded ? loaded.meta.hash : null, now: at }));
-    enter(
-      { project: change.project, path: null, log: [], warnings: [] },
-      loaded ? { screen: 'dataset', dataset: loaded.meta.hash, step: 'data' } : { screen: 'estimand', threadId, step: 'estimand' },
-    );
-    await persist(change);
+    await persist((created) => {
+      const added = loaded ? domain.addDataset(created, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [] }, now: at }) : { project: created, entries: [] };
+      if (!text) return added;
+      const asked = domain.newEstimand(added.project, { threadId, text, dataset: loaded ? loaded.meta.hash : null, now: at });
+      return { project: asked.project, entries: [...added.entries, ...asked.entries] };
+    });
+    actions.navigate(loaded ? { screen: 'dataset', dataset: loaded.meta.hash, step: 'data' } : { screen: 'estimand', threadId, step: 'estimand' });
   },
 
   async openProject(path: string | null): Promise<void> {
     if (!(await close())) return;
-    const opened = await api().invoke('project:open', { path });
+    const opened = await api().invoke('project:open', { path, versions: await versions() });
     if (opened) enter(opened);
   },
 
@@ -304,12 +303,14 @@ export const actions = {
     enter(await api().invoke('project:restore', { projectId }));
   },
 
-  /** as: always ask where, for Save As. */
+  /** as: always ask where, for Save As; saved as another file, the project carries on under that file's new id. */
   async saveProject(as: boolean): Promise<void> {
-    const { project } = current();
-    const analysis = await script(project);
-    const saved = await queued(() => api().invoke('project:save', { projectId: project.id, as, analysis }));
-    if (saved && state.session) set({ session: { ...state.session, path: saved.path } });
+    const [analysis, running] = await Promise.all([script(current().project), versions()]);
+    await queued(async () => {
+      const saved = await api().invoke('project:save', { projectId: current().project.id, as, analysis, versions: running });
+      const session = current();
+      if (saved) set({ session: { ...session, project: { ...session.project, id: saved.projectId }, path: saved.path } });
+    });
     await refreshLibrary();
   },
 
@@ -317,9 +318,8 @@ export const actions = {
     await close();
   },
 
-  renameProject: (name: string): Promise<void> => edit(domain.renameProject(current().project, name)),
+  renameProject: (name: string): Promise<void> => edit((project) => domain.renameProject(project, name)),
 
-  /** Remove from list: the file stays on disk. */
   async forgetProject(path: string): Promise<void> {
     await api().invoke('project:forget', { path });
     await refreshLibrary();
@@ -336,13 +336,11 @@ export const actions = {
     await refreshLibrary();
   },
 
-  /** Its projects go back to the Projects list; no project file changes. */
   async deleteGroup(groupId: string): Promise<void> {
     await api().invoke('groups:delete', { groupId });
     await refreshLibrary();
   },
 
-  /** groupId null: out of every group. */
   async moveToGroup(projectId: string, groupId: string | null): Promise<void> {
     await api().invoke('groups:move', { projectId, groupId });
     await refreshLibrary();
@@ -353,42 +351,47 @@ export const actions = {
     set({ settings });
   },
 
-  /** Loads another dataset, comparing its rows with each of the project's (5.4); the same file twice is the same dataset. */
+  /** Loads another dataset, comparing its rows with each of the project's both ways (5.4); the same file twice is the same dataset. */
   async addDataset(source: DatasetSource): Promise<void> {
     const { meta, bytes, name } = await read(source);
     const { project } = current();
     if (!project.datasets.some((d) => d.meta.hash === meta.hash)) {
+      const share = async (a: string, b: string) => (await engine.request('compareRows', { a, b })).share;
       const overlap = await Promise.all(
-        project.datasets.map(async (d) => ({ with: d.meta.hash, share: (await engine.request('compareRows', { a: meta.hash, b: d.meta.hash })).share })),
+        project.datasets.map(async ({ meta: { hash } }) => ({ with: hash, share: await share(meta.hash, hash), reverse: await share(hash, meta.hash) })),
       );
       await api().invoke('project:addData', { projectId: project.id, hash: meta.hash, name, bytes });
-      await persist(domain.addDataset(current().project, { dataset: { meta, clean: [], terms: [], overlap }, now: now() }));
+      await persist((latest) => domain.addDataset(latest, { dataset: { meta, clean: [], terms: [], overlap }, now: now() }));
     }
     actions.navigate({ screen: 'dataset', dataset: meta.hash, step: 'data' });
   },
 
-  async changeClean(dataset: string, clean: CleanBlock[]): Promise<void> {
-    const { terms } = datasetOf(current().project, dataset);
-    const { pipelineHash } = await engine.request('applyPipeline', { dataset, clean, terms });
-    await persist(domain.changeClean(current().project, { dataset, clean, pipelineHash, now: now() }));
+  /** Logs each Clean block that changed as a sample change, and answers what the engine said of the pipeline (5.2). */
+  async changeClean(dataset: string, clean: CleanBlock[]): Promise<PipelineResult> {
+    const { terms } = domain.datasetOf(current().project, dataset);
+    const applied = await engine.request('applyPipeline', { dataset, clean, terms });
+    await persist((project) => domain.changeClean(project, { dataset, clean, pipelineHash: applied.pipelineHash, now: now() }));
+    return applied;
   },
 
-  changeTerms: (dataset: string, terms: TermRecipe[]): Promise<void> => edit(domain.changeTerms(current().project, { dataset, terms })),
+  changeTerms: (dataset: string, terms: TermRecipe[]): Promise<void> => edit((project) => domain.changeTerms(project, { dataset, terms })),
 
   async newEstimand(text: string, dataset: string | null): Promise<void> {
     const threadId = newId();
-    await persist(domain.newEstimand(current().project, { threadId, text, dataset, now: now() }));
+    await persist((project) => domain.newEstimand(project, { threadId, text, dataset, now: now() }));
     actions.navigate({ screen: 'estimand', threadId, step: 'estimand' });
   },
 
   /** Copies the estimand onto another dataset by variable name; its page asks for any the dataset lacks (5.4). */
   async askOnAnotherDataset(threadId: string, dataset: string): Promise<void> {
     const copy = newId();
-    await persist(domain.askOnAnotherDataset(current().project, { from: threadId, threadId: copy, dataset, rename: {}, now: now() }));
+    await persist((project) => domain.askOnAnotherDataset(project, { from: threadId, threadId: copy, dataset, rename: {}, now: now() }));
     actions.navigate({ screen: 'estimand', threadId: copy, step: 'estimand' });
   },
 
-  pickDataset: (threadId: string, dataset: string): Promise<void> => persist(domain.pickDataset(current().project, { threadId, dataset, now: now() })),
+  async pickDataset(threadId: string, dataset: string): Promise<void> {
+    await persist((project) => domain.pickDataset(project, { threadId, dataset, now: now() }));
+  },
 
   /**
    * After the first estimate, a new outcome or variable of interest starts a new estimand with its own expected sign,
@@ -396,15 +399,16 @@ export const actions = {
    */
   async editEstimand(threadId: string, estimand: Estimand): Promise<void> {
     const { project } = current();
-    const { estimand: before } = threadOf(project, threadId);
-    const estimated = project.runs.some((r) => r.threadId === threadId);
-    if (!estimated || (domain.sameRef(before.outcome, estimand.outcome) && domain.sameRef(before.focus, estimand.focus))) {
-      await edit(domain.editEstimand(project, { threadId, estimand }));
+    const { estimand: before, dataset } = domain.threadOf(project, threadId);
+    if (!domain.estimated(project, threadId) || (domain.sameRef(before.outcome, estimand.outcome) && domain.sameRef(before.focus, estimand.focus))) {
+      await edit((latest) => domain.editEstimand(latest, { threadId, estimand }));
       return;
     }
     const fresh = newId();
-    const created = domain.newEstimand(project, { threadId: fresh, text: estimand.text, dataset: threadOf(project, threadId).dataset, now: now() });
-    await persist({ project: domain.editEstimand(created.project, { threadId: fresh, estimand: { ...estimand, expected: null } }), entries: created.entries });
+    await persist((latest) => {
+      const created = domain.newEstimand(latest, { threadId: fresh, text: estimand.text, dataset, now: now() });
+      return { project: domain.editEstimand(created.project, { threadId: fresh, estimand: { ...estimand, expected: null } }), entries: created.entries };
+    });
     actions.navigate({ screen: 'estimand', threadId: fresh, step: 'estimand' });
   },
 
@@ -412,45 +416,44 @@ export const actions = {
   async reach(route: Exclude<Route, { screen: 'start' | 'settings' }>): Promise<void> {
     const target = route.screen === 'dataset' ? { dataset: route.dataset, step: route.step } : { threadId: route.threadId, step: route.step };
     actions.navigate(route);
-    await edit(domain.reach(current().project, target));
+    await edit((project) => domain.reach(project, target));
   },
 
   /**
    * Runs, through the bridge: an existing run with the same spec and hashes reopens, with no new run and no new look
-   * (5.10). Estimating never unlocks: Model unlocks a locked estimand when its model changes.
+   * (5.10). Estimating never unlocks: Model unlocks a locked estimand when its model changes. warnings: the engine's
+   * notes on the built terms, such as rows a log left out (5.5).
    */
-  async estimate(threadId: string, spec: ModelSpec, parentId?: string): Promise<{ run: Run; view: RunView }> {
-    const { clean, terms, meta } = datasetOf(current().project, threadOf(current().project, threadId).dataset);
-    const { pipelineHash, recipeHash } = await engine.request('applyPipeline', { dataset: meta.hash, clean, terms });
+  async estimate(threadId: string, spec: ModelSpec, parentId?: string): Promise<{ run: Run; view: RunView; warnings: string[] }> {
+    const { dataset } = domain.threadOf(current().project, threadId);
+    if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
+    const { clean, terms } = domain.datasetOf(current().project, dataset);
+    const { pipelineHash, recipeHash, warnings } = await engine.request('applyPipeline', { dataset, clean, terms });
     const key = { threadId, spec, pipelineHash, recipeHash };
     const existing = domain.findRun(current().project, key);
-    if (existing) return { run: existing, view: await theBridge().estimate(current().project, existing.id) };
+    if (existing) return { run: existing, view: await theBridge().estimate(current().project, existing.id), warnings };
 
     const fresh: Run = { id: newId(), createdAt: now(), ...key, ...(parentId !== undefined && { parentId }), tests: [] };
-    // n is known only once estimated: the run is fitted first under the estimand's current small-sample rule.
-    const staged = domain.recordRun(current().project, { run: fresh, clean, terms, n: Number.POSITIVE_INFINITY, now: fresh.createdAt });
-    let view = await theBridge().estimate(staged.project, fresh.id);
-    const recorded = domain.recordRun(current().project, { run: fresh, clean, terms, n: view.n, now: fresh.createdAt });
-    await persist(recorded);
-    const turnedSmall = threadOf(recorded.project, threadId).smallSample !== threadOf(staged.project, threadId).smallSample;
-    // The rule-10 HC3 column now applies, or the same model was recorded meanwhile under another id.
-    if (turnedSmall || recorded.run.id !== fresh.id) view = await theBridge().estimate(current().project, recorded.run.id);
-    return { run: recorded.run, view };
+    // Fitted before it is recorded, since its observation count decides the estimand's small-sample rule (rule 10).
+    const { n } = await theBridge().estimate(domain.addRun(current().project, { run: fresh, clean, terms, now: fresh.createdAt }).project, fresh.id);
+    const { run } = await persist((project) => domain.recordRun(project, { run: fresh, clean, terms, n, now: fresh.createdAt }));
+    // The bridge refits only when the rule just turned on.
+    return { run, view: await theBridge().estimate(current().project, run.id), warnings };
   },
 
   runView: (runId: string): Promise<RunView> => theBridge().estimate(current().project, runId),
 
   async runTest(runId: string, test: TestRequest): Promise<TestView> {
     const view = await theBridge().test(current().project, runId, test);
-    await edit(domain.addTest(current().project, { runId, test }));
+    await edit((project) => domain.addTest(project, { runId, test }));
     return view;
   },
 
   runHelper: (runId: string, helper: HelperRequest): Promise<HelperView> => theBridge().helper(current().project, runId, helper),
 
-  noteRun: (runId: string, note: string): Promise<void> => edit(domain.noteRun(current().project, { runId, note })),
+  noteRun: (runId: string, note: string): Promise<void> => edit((project) => domain.noteRun(project, { runId, note })),
 
-  setCard: (threadId: string, card: CardState): Promise<void> => edit(domain.setCard(current().project, { threadId, card })),
+  setCard: (threadId: string, card: CardState): Promise<void> => edit((project) => domain.setCard(project, { threadId, card })),
 
   /**
    * Lock and see result: logs the lock, then reveals the run through the bridge, which logs the look first. openCards:
@@ -458,16 +461,18 @@ export const actions = {
    */
   async lock(threadId: string, runId: string, openCards: string[], reason?: string): Promise<RunView> {
     await theBridge().estimate(current().project, runId);
-    await persist(domain.lock(current().project, { threadId, runId, openCards, reason, now: now() }));
+    await persist((project) => domain.lock(project, { threadId, runId, openCards, reason, now: now() }));
     return reveal(runId);
   },
 
-  unlock: (threadId: string): Promise<void> => persist(domain.unlock(current().project, { threadId, now: now() })),
+  async unlock(threadId: string): Promise<void> {
+    await persist((project) => domain.unlock(project, { threadId, now: now() }));
+  },
 
   /** Adds the run as a robustness row and reveals it through the bridge, which logs the look first. */
   async promote(threadId: string, runId: string): Promise<void> {
     await theBridge().estimate(current().project, runId);
-    await persist(domain.promote(current().project, { threadId, runId, now: now() }));
+    await persist((project) => domain.promote(project, { threadId, runId, now: now() }));
     await reveal(runId);
   },
 };

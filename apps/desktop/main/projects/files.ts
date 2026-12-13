@@ -1,6 +1,6 @@
 // Disk primitives the project files share: atomic replacement, one queue per file set, and parsing what comes off disk.
 import { createHash } from 'node:crypto';
-import { open, readFile, rename } from 'node:fs/promises';
+import { open, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { z } from 'zod';
 
@@ -9,14 +9,19 @@ export const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).
 /** Writes beside the target, then renames over it, so a crash leaves the old file or the new one, never half of either. */
 export async function writeAtomic(file: string, data: Uint8Array | string): Promise<void> {
   const temporary = path.join(path.dirname(file), `.${path.basename(file)}.tmp`);
-  const handle = await open(temporary, 'w');
   try {
-    await handle.writeFile(data);
-    await handle.sync();
-  } finally {
-    await handle.close();
+    const handle = await open(temporary, 'w');
+    try {
+      await handle.writeFile(data);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await rename(temporary, file);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
   }
-  await rename(temporary, file);
 }
 
 const queues = new Map<string, Promise<unknown>>();
@@ -28,7 +33,6 @@ export function serial<T>(key: string, job: () => Promise<T>): Promise<T> {
   return next;
 }
 
-/** A file's text, or null when it doesn't exist. */
 export async function readText(file: string): Promise<string | null> {
   try {
     return await readFile(file, 'utf8');

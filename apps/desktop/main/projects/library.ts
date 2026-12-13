@@ -1,6 +1,7 @@
 // The recent projects list and the project groups, kept in the app's settings folder and never in a .ctrs file (§7).
 import { projectGroup, recentProject, type ProjectGroup, type RecentProject } from '@ceteris/contracts';
 import { randomUUID } from 'node:crypto';
+import { rename } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { parseJson, readText, serial, writeAtomic } from './files';
@@ -18,14 +19,16 @@ function groupOf(groups: ProjectGroup[], groupId: string): ProjectGroup {
 
 export function libraryFile(userData: string) {
   const file = path.join(userData, 'projects.json');
+  const fresh: Library = { recent: [], groups: [] };
+  /** A list Ceteris can't read is set aside under a dated name, never overwritten, and the app starts a fresh one. */
   const read = async (): Promise<Library> => {
     const text = await readText(file);
-    if (text === null) return { recent: [], groups: [] };
-    // Like settings, a list the app rebuilds as it is used: an unreadable file starts afresh instead of blocking the app.
+    if (text === null) return fresh;
     try {
       return parseJson(library, text, 'projects.json');
     } catch {
-      return { recent: [], groups: [] };
+      await rename(file, path.join(userData, `projects.unreadable-${new Date().toISOString().replaceAll(':', '-')}.json`));
+      return fresh;
     }
   };
   /** One read-modify-write at a time; an edit that returns the library unchanged writes nothing. */
@@ -37,9 +40,8 @@ export function libraryFile(userData: string) {
     });
 
   return {
-    /** Most recent first. */
-    recent: async (): Promise<RecentProject[]> => (await read()).recent.toSorted((a, b) => b.openedAt.localeCompare(a.openedAt)),
-    groups: async (): Promise<ProjectGroup[]> => (await read()).groups,
+    recent: async (): Promise<RecentProject[]> => (await serial(file, read)).recent.toSorted((a, b) => b.openedAt.localeCompare(a.openedAt)),
+    groups: async (): Promise<ProjectGroup[]> => (await serial(file, read)).groups,
     /** A project opened or saved at a path: one entry per project, and one per file. */
     opened: (entry: RecentProject) =>
       update((l) => ({ ...l, recent: [entry, ...l.recent.filter((r) => r.id !== entry.id && r.path !== entry.path)] })),
@@ -49,6 +51,9 @@ export function libraryFile(userData: string) {
     forget: (file: string) => update((l) => ({ ...l, recent: l.recent.filter((r) => r.path !== file) })),
     /** A project deleted unsaved leaves the list and its group. */
     discard: (projectId: string) => update((l) => ({ recent: l.recent.filter((r) => r.id !== projectId), groups: ungroup(l.groups, projectId) })),
+    /** Files a project in the group its original is in: Save As keeps the copy beside it. */
+    fileWith: (projectId: string, original: string) =>
+      update((l) => ({ ...l, groups: l.groups.map((g) => (g.projects.includes(original) ? { ...g, projects: [...g.projects, projectId] } : g)) })),
     async createGroup(name: string): Promise<ProjectGroup> {
       const group = { id: randomUUID(), name, projects: [] };
       await update((l) => ({ ...l, groups: [...l.groups, group] }));
@@ -59,7 +64,6 @@ export function libraryFile(userData: string) {
         groupOf(l.groups, groupId);
         return { ...l, groups: l.groups.map((g) => (g.id === groupId ? { ...g, name } : g)) };
       }),
-    /** Its projects go back to the ungrouped list; no project file is touched. */
     deleteGroup: (groupId: string) => update((l) => ({ ...l, groups: l.groups.filter((g) => g.id !== groupId) })),
     /** Into one group, or out of every group with null: a project is in at most one. */
     move: (projectId: string, groupId: string | null) =>

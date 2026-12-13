@@ -17,9 +17,9 @@ import {
   type Thread,
   type VariableRef,
 } from '@ceteris/contracts';
-import { sameRef, variableName } from './variables';
+import { sameRef, termNames, variableName } from './variables';
 
-export { sameRef, variableName } from './variables';
+export { sameRef, termNames, variableName } from './variables';
 export {
   chanceLines,
   countLine,
@@ -37,13 +37,22 @@ export type Change = { project: Project; entries: LogEntry[] };
 const unchanged = (project: Project): Change => ({ project, entries: [] });
 const withStep = <T extends string>(steps: T[], step: T): T[] => (steps.includes(step) ? steps : [...steps, step]);
 
-function threadOf(project: Project, threadId: string): Thread {
+/** Whether two JSON values are equal, whatever order their objects' keys come in. */
+export function sameValue(a: unknown, b: unknown): boolean {
+  const sorted = (_key: string, value: unknown): unknown =>
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([x], [y]) => (x < y ? -1 : 1)))
+      : value;
+  return JSON.stringify(a, sorted) === JSON.stringify(b, sorted);
+}
+
+export function threadOf(project: Project, threadId: string): Thread {
   const thread = project.threads.find((t) => t.id === threadId);
   if (!thread) throw new Error(`The project has no estimand ${threadId}.`);
   return thread;
 }
 
-function datasetOf(project: Project, hash: string): Dataset {
+export function datasetOf(project: Project, hash: string): Dataset {
   const dataset = project.datasets.find((d) => d.meta.hash === hash);
   if (!dataset) throw new Error(`The project has no dataset ${hash}.`);
   return dataset;
@@ -70,7 +79,8 @@ const updateDataset = (project: Project, hash: string, update: (dataset: Dataset
   datasets: project.datasets.map((d) => (d.meta.hash === hash ? update(d) : d)),
 });
 
-const estimated = (project: Project, threadId: string) => project.runs.some((r) => r.threadId === threadId);
+/** Whether the estimand has a run, which fixes its dataset, outcome, variable of interest and expected sign (5.4). */
+export const estimated = (project: Project, threadId: string) => project.runs.some((r) => r.threadId === threadId);
 
 const blankEstimand: Estimand = { text: '', outcome: null, focus: null, unit: null, reading: null, expected: null };
 
@@ -141,7 +151,7 @@ function blockChanges(before: CleanBlock[], after: CleanBlock[]): BlockChange[] 
     if (!was) changes.push({ change: 'added', block });
     else {
       if (was.enabled !== block.enabled) changes.push({ change: block.enabled ? 'enabled' : 'disabled', block });
-      if (JSON.stringify(was.params) !== JSON.stringify(block.params) || was.kind !== block.kind) changes.push({ change: 'edited', block });
+      if (!sameValue(was.params, block.params) || was.kind !== block.kind) changes.push({ change: 'edited', block });
       if (moved.has(kept.indexOf(block))) changes.push({ change: 'moved', block });
     }
   }
@@ -152,11 +162,10 @@ function blockChanges(before: CleanBlock[], after: CleanBlock[]): BlockChange[] 
 
 /** Positions outside a longest increasing run of the old indices: the blocks a reorder moved, not those it shifted. */
 function outOfOrder(indices: number[]): Set<number> {
-  const longest = (chains: number[][]) => chains.reduce((a, b) => (b.length > a.length ? b : a), []);
-  // chains[i]: the longest increasing run of old indices that ends at position i.
-  const chains: number[][] = [];
-  for (const [i, index] of indices.entries()) chains.push([...longest(chains.filter((_, j) => (indices[j] ?? index) < index)), i]);
-  const stays = new Set(longest(chains));
+  const longest = (runs: number[][]) => runs.reduce((a, b) => (b.length > a.length ? b : a), []);
+  const runEndingAt: number[][] = [];
+  for (const [i, index] of indices.entries()) runEndingAt.push([...longest(runEndingAt.filter((_, j) => (indices[j] ?? index) < index)), i]);
+  const stays = new Set(longest(runEndingAt));
   return new Set([...indices.keys()].filter((i) => !stays.has(i)));
 }
 
@@ -189,7 +198,7 @@ export function askOnAnotherDataset(
   const recipes = source.dataset === null ? [] : datasetOf(project, source.dataset).terms;
   const names = new Set([
     ...target.meta.columns.map((c) => variableName({ column: c.name }, target.clean, []) ?? c.name),
-    ...target.terms.flatMap((r) => (r.kind === 'dummies' ? r.params.dummies.map((d) => d.name) : [r.name])),
+    ...target.terms.flatMap(termNames),
   ]);
   const copied: TermRecipe[] = [];
   const copy = (ref: VariableRef | null): VariableRef | null => {
@@ -231,7 +240,7 @@ export function editEstimand(project: Project, { threadId, estimand }: { threadI
   const fixed =
     !sameRef(before.outcome, estimand.outcome) ||
     !sameRef(before.focus, estimand.focus) ||
-    JSON.stringify(before.expected) !== JSON.stringify(estimand.expected);
+    !sameValue(before.expected, estimand.expected);
   if (fixed && estimated(project, threadId)) {
     throw new Error('The outcome, variable of interest and expected sign are fixed at the estimand’s first estimate (5.4).');
   }
@@ -239,52 +248,61 @@ export function editEstimand(project: Project, { threadId, estimand }: { threadI
 }
 
 const sortedRows = (spec: ModelSpec) => [...(spec.excludeRows ?? [])].sort((a, b) => a - b);
+const asSet = (values: readonly (string | number)[] = []) => JSON.stringify([...values].sort());
+const seLabel = (spec: ModelSpec) => (spec.se === 'cluster' ? `clustered by ${spec.clusterBy}` : spec.se);
 
-/** A model's identity: its terms as a set, so reordering them in the equation is the same model. */
-const specKey = (spec: ModelSpec) =>
-  JSON.stringify([spec.outcome, [...spec.regressors].sort(), spec.se, spec.se === 'cluster' ? spec.clusterBy : null, sortedRows(spec)]);
+type ModelKey = Pick<Run, 'threadId' | 'spec' | 'pipelineHash' | 'recipeHash'>;
 
-/** Run identity (5.10): an existing run with the same spec and hashes. */
-export function findRun(
-  project: Project,
-  { threadId, spec, pipelineHash, recipeHash }: { threadId: string; spec: ModelSpec; pipelineHash: string; recipeHash: string },
-): Run | undefined {
-  const key = specKey(spec);
-  return project.runs.find(
-    (r) => r.threadId === threadId && r.pipelineHash === pipelineHash && r.recipeHash === recipeHash && specKey(r.spec) === key,
+/** Same estimand, data, terms and sample, the terms as a set: only the SE type can differ. */
+export function sameModel(a: ModelKey, b: ModelKey): boolean {
+  return (
+    a.threadId === b.threadId &&
+    a.pipelineHash === b.pipelineHash &&
+    a.recipeHash === b.recipeHash &&
+    a.spec.outcome === b.spec.outcome &&
+    asSet(a.spec.regressors) === asSet(b.spec.regressors) &&
+    asSet(a.spec.excludeRows) === asSet(b.spec.excludeRows)
   );
 }
 
-/**
- * Adds the run with its pipeline and recipe snapshots; an existing identical run comes back unchanged, with no entry.
- * n: the run's observation count, which its RunView shows before any look. Under 250, the thread's smallSample turns
- * on and never clears (rule 10).
- */
-export function recordRun(
+/** Run identity (5.10): an existing run of the same model under the same SE type. */
+export function findRun(project: Project, key: ModelKey): Run | undefined {
+  return project.runs.find((r) => sameModel(r, key) && seLabel(r.spec) === seLabel(key.spec));
+}
+
+/** Adds the run with its pipeline and recipe snapshots; an existing identical run comes back unchanged, with no entry. */
+export function addRun(
   project: Project,
-  { run, clean, terms, n, now }: { run: Run; clean: CleanBlock[]; terms: TermRecipe[]; n: number; now: string },
+  { run, clean, terms, now }: { run: Run; clean: CleanBlock[]; terms: TermRecipe[]; now: string },
 ): Change & { run: Run } {
   const existing = findRun(project, run);
   if (existing) return { ...unchanged(project), run: existing };
-  const next = updateThread(
-    {
-      ...project,
-      runs: [...project.runs, run],
-      pipelines: { ...project.pipelines, [run.pipelineHash]: project.pipelines[run.pipelineHash] ?? clean },
-      recipes: { ...project.recipes, [run.recipeHash]: project.recipes[run.recipeHash] ?? terms },
-    },
-    run.threadId,
-    (t) => (n < 250 ? { ...t, smallSample: true } : t),
-  );
+  const next: Project = {
+    ...project,
+    runs: [...project.runs, run],
+    pipelines: { ...project.pipelines, [run.pipelineHash]: project.pipelines[run.pipelineHash] ?? clean },
+    recipes: { ...project.recipes, [run.recipeHash]: project.recipes[run.recipeHash] ?? terms },
+  };
   const { id: runId, threadId, spec, pipelineHash, recipeHash, parentId } = run;
   const entry: LogEntry = { type: 'run', at: now, runId, threadId, spec, pipelineHash, recipeHash, ...(parentId !== undefined && { parentId }) };
   return { project: next, entries: [entry], run };
 }
 
-const outputs = (recipe: TermRecipe) => (recipe.kind === 'dummies' ? recipe.params.dummies.map((d) => d.name) : [recipe.name]);
-const recipeFor = (recipes: TermRecipe[] | undefined, name: string) => JSON.stringify(recipes?.find((r) => outputs(r).includes(name)) ?? null);
+/**
+ * addRun, with n, the run's observation count, which its RunView shows before any look. Under 250, the thread's
+ * smallSample turns on and never clears (rule 10).
+ */
+export function recordRun(
+  project: Project,
+  { n, ...added }: { run: Run; clean: CleanBlock[]; terms: TermRecipe[]; n: number; now: string },
+): Change & { run: Run } {
+  const change = addRun(project, added);
+  if (n >= 250) return change;
+  return { ...change, project: updateThread(change.project, change.run.threadId, (t) => ({ ...t, smallSample: true })) };
+}
+
+const recipeFor = (recipes: TermRecipe[] | undefined, name: string) => recipes?.find((r) => termNames(r).includes(name)) ?? null;
 const plural = (count: number, word: string) => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
-const seLabel = (spec: ModelSpec) => (spec.se === 'cluster' ? `clustered by ${spec.clusterBy}` : spec.se);
 
 /** Named by what changed from its parent, for example "+ tenure, tenursq" or "SE: HC3" (5.10); a first run by its terms. */
 export function runName(project: Project, run: Run): string {
@@ -297,7 +315,7 @@ export function runName(project: Project, run: Run): string {
   const dropped = sortedRows(now).filter((row) => !sortedRows(then).includes(row));
   const restored = sortedRows(then).filter((row) => !sortedRows(now).includes(row));
   const recipes = now.regressors.filter(
-    (r) => then.regressors.includes(r) && recipeFor(project.recipes[run.recipeHash], r) !== recipeFor(project.recipes[parent.recipeHash], r),
+    (r) => then.regressors.includes(r) && !sameValue(recipeFor(project.recipes[run.recipeHash], r), recipeFor(project.recipes[parent.recipeHash], r)),
   );
   const changes = [
     added.length > 0 && `+ ${added.join(', ')}`,
@@ -318,8 +336,7 @@ export function noteRun(project: Project, { runId, note }: { runId: string; note
 
 /** Keeps the tests run on a run, so they rerun after a reopen. */
 export function addTest(project: Project, { runId, test }: { runId: string; test: TestRequest }): Project {
-  const key = JSON.stringify(test);
-  return updateRun(project, runId, (run) => (run.tests.some((t) => JSON.stringify(t) === key) ? run : { ...run, tests: [...run.tests, test] }));
+  return updateRun(project, runId, (run) => (run.tests.some((t) => sameValue(t, test)) ? run : { ...run, tests: [...run.tests, test] }));
 }
 
 /** Whether smaller's regressors are a subset of larger's, on the same outcome and sample, for the nested F test. */
@@ -379,7 +396,6 @@ export function markLooked(project: Project, { runId, at }: { runId: string; at:
   return updateRun(project, runId, (run) => (run.lookedAt === undefined ? { ...run, lookedAt: at } : run));
 }
 
-/** Keeps a reasoning card's answers, replacing the card's earlier state. */
 export function setCard(project: Project, { threadId, card }: { threadId: string; card: CardState }): Project {
   return updateThread(project, threadId, (t) => ({ ...t, cards: [...t.cards.filter((c) => c.card !== card.card), card] }));
 }

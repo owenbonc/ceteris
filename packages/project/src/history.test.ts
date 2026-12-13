@@ -52,9 +52,9 @@ describe('the model label (5.10)', () => {
   });
 });
 
-const wage2: Dataset = { ...wage1, meta: { ...wage1.meta, name: 'wage2.csv', hash: hash('d') }, overlap: [{ with: hash('a'), share: 0.94 }] };
-const fresh: Dataset = { ...wage1, meta: { ...wage1.meta, name: 'cps.csv', hash: hash('e') }, overlap: [{ with: hash('a'), share: 0.02 }] };
-const uncomparable: Dataset = { ...wage1, meta: { ...wage1.meta, name: 'nls.csv', hash: hash('f') }, overlap: [{ with: hash('a'), share: null }] };
+const wage2: Dataset = { ...wage1, meta: { ...wage1.meta, name: 'wage2.csv', hash: hash('d') }, overlap: [{ with: hash('a'), share: 0.94, reverse: 0.9 }] };
+const fresh: Dataset = { ...wage1, meta: { ...wage1.meta, name: 'cps.csv', hash: hash('e') }, overlap: [{ with: hash('a'), share: 0.02, reverse: 0.01 }] };
+const uncomparable: Dataset = { ...wage1, meta: { ...wage1.meta, name: 'nls.csv', hash: hash('f') }, overlap: [{ with: hash('a'), share: null, reverse: null }] };
 
 describe('planned or exploratory (5.4)', () => {
   it('counts every estimand created before the first look as planned, however many there are', () => {
@@ -93,16 +93,19 @@ describe('planned or exploratory (5.4)', () => {
     expect(estimandMarking(copied(fresh).log, 't2')).toEqual({ kind: 'planned' });
   });
 
-  it('doesn’t guess when the rows couldn’t be compared', () => {
-    expect(estimandMarking(copied(uncomparable).log, 't2')).toEqual({ kind: 'planned' });
+  it('doesn’t guess when the rows couldn’t be compared, and says so for the report', () => {
+    expect(estimandMarking(copied(uncomparable).log, 't2')).toEqual({ kind: 'planned', uncompared: { from: 't1' } });
   });
 
-  it('reads the overlap from whichever dataset was added later', () => {
-    // WAGE1 added after the CPS copy's dataset: WAGE1's entry holds the pair's share.
-    const cps: Dataset = { ...fresh, overlap: [] };
-    const story = new Story().dataset(cps, 1).dataset({ ...wage1, overlap: [{ with: hash('e'), share: 0.5 }] }, 2);
-    story.estimand('t1', 3).apply(askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('e'), rename: {}, now: at(4) }));
-    expect(estimandMarking(story.log, 't2')).toEqual({ kind: 'exploratory', overlap: { from: 't1', share: 0.5 } });
+  it('reads the share of the copy’s own rows found in its source’s dataset, whichever was added first', () => {
+    // A subset loaded first, then the full file: every row of the subset is in it, and the subset is a tenth of it.
+    const subset: Dataset = { ...fresh, overlap: [] };
+    const full: Dataset = { ...wage1, overlap: [{ with: hash('e'), share: 0.1, reverse: 1 }] };
+    const story = new Story().dataset(subset, 1).dataset(full, 2).estimand('t1', 3, hash('a')).estimand('t2', 4, hash('e'));
+    story.apply(askOnAnotherDataset(story.project, { from: 't1', threadId: 't3', dataset: hash('e'), rename: {}, now: at(5) }));
+    story.apply(askOnAnotherDataset(story.project, { from: 't2', threadId: 't4', dataset: hash('a'), rename: {}, now: at(6) }));
+    expect(estimandMarking(story.log, 't3')).toEqual({ kind: 'exploratory', overlap: { from: 't1', share: 1 } });
+    expect(estimandMarking(story.log, 't4')).toEqual({ kind: 'planned' });
   });
 });
 

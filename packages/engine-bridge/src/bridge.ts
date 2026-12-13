@@ -27,7 +27,7 @@ export type BridgeOptions = {
   engine: Pick<EngineClient, 'request' | 'cancel'>;
   /** Appends the look to the working copy's log.jsonl and resolves once it is on disk. */
   appendLook(entry: LookEntry): Promise<void>;
-  /** Hands a run's full results to the project file, which is not blinded (5.11). */
+  /** Hands a run's full results to the project file, which is not blinded and keeps the tests recorded before (5.11). */
   record(runId: string, results: RunResults): Promise<void>;
   now?: () => string;
 };
@@ -109,7 +109,7 @@ export class Bridge {
       this.#live(session);
       // A re-estimate (the estimand turned small-sample) replaced held meanwhile; its record must stand.
       if (this.#held.get(runId) === held) {
-        await this.#options.record(runId, { result: held.result, tests: [...held.tests.values(), result] });
+        await this.#options.record(runId, { result: held.result, tests: [{ request: test, result }] });
         this.#live(session);
         held.tests.set(key, result);
       }

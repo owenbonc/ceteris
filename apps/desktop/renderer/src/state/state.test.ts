@@ -1,4 +1,4 @@
-import { channels, type CeterisApi, type Channel, type LogEntry, type ModelSpec, type OpenedProject, type Project } from '@ceteris/contracts';
+import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type LogEntry, type ModelSpec, type OpenedProject, type Project } from '@ceteris/contracts';
 import type { Bridge, Restore } from '@ceteris/engine-bridge';
 import { modelLabel } from '@ceteris/project';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,24 +9,27 @@ const file = 'a'.repeat(64);
 const sample = 'e'.repeat(64);
 const bytes = new TextEncoder().encode('wage,lwage,educ,exper\n3.10,1.131,11,2\n');
 const columns = ['lwage', 'educ', 'exper'].map((name) => ({ name, kind: 'numeric' as const }));
+const lookTime = '2026-12-12T15:00:00.000Z';
 
 /** The engine's far side: answers by request type, and keeps every request it got. */
 function fakeEngine() {
   const requests: { type: string; payload: Record<string, unknown> }[] = [];
   let n = 526;
+  let pipeline = { effects: [] as unknown[], warnings: [] as string[] };
   const request = (type: string, payload: Record<string, unknown>): unknown => {
     requests.push({ type, payload });
     switch (type) {
       case 'init':
         return { versions: { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' }, loadMs: 1 };
       case 'loadDataset':
+        if (payload.name === 'broken.csv') throw new Error('broken.csv is unreadable.');
         return { name: payload.name, format: payload.format, rows: 1, hash: file, columns };
       case 'loadSample':
         return { meta: { name: 'WAGE1', format: 'sample', rows: 1, hash: sample, columns }, bytes };
       case 'compareRows':
-        return { share: 0.94 };
+        return { share: payload.a === file ? 0.94 : 0.5 };
       case 'applyPipeline':
-        return { meta: { name: 'wage1.csv', format: 'csv', rows: 1, hash: payload.dataset, columns }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), warnings: [] };
+        return { meta: { name: 'wage1.csv', format: 'csv', rows: 1, hash: payload.dataset, columns }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), ...pipeline };
       case 'estimate': {
         const spec = payload.spec as ModelSpec;
         const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001] }));
@@ -42,6 +45,10 @@ function fakeEngine() {
     observations(count: number) {
       n = count;
     },
+    /** What applyPipeline answers beside its meta and hashes. */
+    says(said: typeof pipeline) {
+      pipeline = said;
+    },
     engine: {
       request: (type: string, payload: Record<string, unknown>) => Promise.resolve().then(() => request(type, payload)),
       cancel: () => undefined,
@@ -55,7 +62,9 @@ type Copy = { project: Project; log: LogEntry[]; data: Map<string, Uint8Array>; 
 function fakeMain() {
   const copies = new Map<string, Copy>();
   const files = new Map<string, Copy>();
-  const sent: { channel: Channel; input: unknown }[] = [];
+  const sent: { channel: Channel; input: Record<string, unknown> }[] = [];
+  const listeners = new Map<AppEvent, (payload: unknown) => void>();
+  let closing: 'closed' | 'cancelled' | Error = 'closed';
   let held: { channel: Channel; when: (input: Record<string, unknown>) => boolean; until: Promise<undefined> } | undefined;
   const copy = (projectId: string) => {
     const found = copies.get(projectId);
@@ -89,14 +98,28 @@ function fakeMain() {
       case 'project:write':
         copy((input.project as Project).id).project = input.project as Project;
         return undefined;
-      case 'project:save':
-      case 'project:close': {
-        const saved = copy(input.projectId as string);
+      case 'project:save': {
+        let saved = copy(input.projectId as string);
+        if (input.as === true && saved.path !== null) {
+          // Saved as another file: a new project under a new id.
+          copies.delete(saved.project.id);
+          saved = { ...saved, project: { ...saved.project, id: `${saved.project.id}-as` }, path: `/projects/${saved.project.name} again.ctrs` };
+          copies.set(saved.project.id, saved);
+        }
         saved.path ??= `/projects/${saved.project.name}.ctrs`;
         files.set(saved.path, structuredClone({ ...saved, analysis: input.analysis }));
-        if (channel === 'project:close') copies.delete(saved.project.id);
-        return channel === 'project:close' ? 'closed' : { path: saved.path };
+        return { path: saved.path, projectId: saved.project.id };
       }
+      case 'project:close': {
+        if (closing instanceof Error) throw closing;
+        if (closing === 'cancelled') return closing;
+        const saved = copy(input.projectId as string);
+        if (saved.path !== null) files.set(saved.path, structuredClone({ ...saved, analysis: input.analysis }));
+        copies.delete(saved.project.id);
+        return 'closed';
+      }
+      case 'app:quit':
+        return undefined;
       case 'project:open': {
         const saved = files.get(input.path as string);
         if (!saved) return null;
@@ -114,20 +137,33 @@ function fakeMain() {
       if (held?.channel === channel && held.when(parsed)) await held.until;
       return channels[channel].output.parse(answer(channel, parsed));
     },
-    on: () => () => undefined,
+    on(event: AppEvent, listener: (payload: unknown) => void) {
+      listeners.set(event, listener);
+      return () => listeners.delete(event);
+    },
   } as unknown as CeterisApi;
   return {
     api,
     copies,
     files,
     sent: (channel: Channel) => sent.filter((s) => s.channel === channel).map((s) => s.input),
-    /** Holds the answers to matching calls until the returned function is called. */
+    /** Every call in the order it was made. */
+    calls: () => [...sent],
+    emit(event: AppEvent) {
+      listeners.get(event)?.(undefined);
+    },
+    /** How project:close answers: closed, the user's Cancel, or a failure. */
+    closes(answer: 'closed' | 'cancelled' | Error) {
+      closing = answer;
+    },
+    /** Holds the answers to matching calls until the returned function is called, which fails them when given an error. */
     hold(channel: Channel, when: (input: Record<string, unknown>) => boolean) {
-      const { promise, resolve } = Promise.withResolvers<undefined>();
+      const { promise, resolve, reject } = Promise.withResolvers<undefined>();
       held = { channel, when, until: promise };
-      return () => {
+      return (error?: Error) => {
         held = undefined;
-        resolve(undefined);
+        if (error) reject(error);
+        else resolve(undefined);
       };
     },
   };
@@ -152,7 +188,7 @@ vi.mock('@ceteris/engine-bridge', async (original) => {
     ...bridge,
     createBridge: (options: Parameters<typeof bridge.createBridge>[0]) => {
       restore = options.restore;
-      return new bridge.Bridge({ ...options, engine: engine.engine });
+      return new bridge.Bridge({ ...options, engine: engine.engine, now: () => lookTime });
     },
   };
 });
@@ -214,13 +250,36 @@ describe('starting a project', () => {
     expect(main.sent('project:addData')).toMatchObject([{ name: 'wage1.csv', hash: sample }]);
   });
 
-  it('compares a second dataset’s rows with the project’s others, and keeps the same file once', async () => {
+  it('compares a second dataset’s rows with the project’s others both ways, and keeps the same file once', async () => {
     await store.actions.start({ question: '', dataset: { sample: 'wage1' }, groupId: null });
     expect(session().project.name).toBe('WAGE1');
     await store.actions.addDataset(wage1);
     await store.actions.addDataset(wage1);
-    expect(engine.of('compareRows')).toEqual([{ a: file, b: sample }]);
-    expect(session().project.datasets.map((d) => d.overlap)).toEqual([[], [{ with: sample, share: 0.94 }]]);
+    expect(engine.of('compareRows')).toEqual([
+      { a: file, b: sample },
+      { a: sample, b: file },
+    ]);
+    expect(session().project.datasets.map((d) => d.overlap)).toEqual([[], [{ with: sample, share: 0.94, reverse: 0.5 }]]);
+  });
+
+  it('reads the new dataset before closing the open project, so one it can’t read leaves that project open', async () => {
+    await store.actions.start({ question, dataset: wage1, groupId: null });
+    const open = session();
+    const broken = { file: { name: 'broken.csv', format: 'csv' as const, bytes } };
+    await expect(store.actions.start({ question: '', dataset: broken, groupId: null })).rejects.toThrow('unreadable');
+    expect(session()).toEqual(open);
+    expect(main.sent('project:close')).toEqual([]);
+  });
+});
+
+describe('what the engine said', () => {
+  it('comes back from Clean and from estimating: each block’s effect and the notes on built terms (5.2, 5.5)', async () => {
+    const threadId = await ready();
+    const said = { effects: [{ block: 'b1', dropped: 3, changed: 0 }], warnings: ['log(wage) left out 2 rows where wage <= 0.'] };
+    engine.says(said);
+    const block: CleanBlock = { id: 'b1', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } };
+    expect(await store.actions.changeClean(file, [block])).toMatchObject({ ...said, meta: { rows: 1 } });
+    expect((await store.actions.estimate(threadId, spec(['educ']))).warnings).toEqual(said.warnings);
   });
 });
 
@@ -273,7 +332,7 @@ describe('locking', () => {
       return view;
     });
     await vi.waitFor(() => {
-      expect(main.sent('project:appendLog').some((input) => isLook(input as Record<string, unknown>))).toBe(true);
+      expect(main.sent('project:appendLog').some(isLook)).toBe(true);
     });
     expect(shown).toBe(false);
     release();
@@ -284,8 +343,94 @@ describe('locking', () => {
       { type: 'lock', runId: run.id, openCards: ['mlr4'] },
       { type: 'look', runId: run.id },
     ]);
-    expect(session().project.runs[0]?.lookedAt).toEqual(expect.any(String) as unknown);
+    expect(session().log.at(-1)).toEqual({ type: 'look', at: lookTime, runId: run.id, threadId });
+    expect(session().project.runs[0]?.lookedAt).toBe(lookTime);
     expect(modelLabel(session().log, threadId)).toEqual({ kind: 'pre-specified' });
+  });
+});
+
+describe('log first', () => {
+  const isLock = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'lock');
+
+  it('takes a change only once its entries are on disk, and a failed append leaves no trace', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const before = session();
+    const release = main.hold('project:appendLog', isLock);
+    const locked = store.actions.lock(threadId, run.id, []);
+    await vi.waitFor(() => {
+      expect(main.sent('project:appendLog').some(isLock)).toBe(true);
+    });
+    expect(session()).toEqual(before);
+    release(new Error('disk full'));
+    await expect(locked).rejects.toThrow('disk full');
+    expect(session()).toEqual(before);
+
+    await store.actions.noteRun(run.id, 'first try');
+    const saved = main.copies.get(before.project.id);
+    expect(saved?.project.threads[0]?.lockedRunId).toBeNull();
+    expect(saved?.log).toEqual(session().log);
+  });
+
+  it('writes each change’s own project, never one holding a later change whose entries aren’t appended yet', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    const release = main.hold('project:write', () => true);
+    const carded = store.actions.setCard(threadId, { card: 'ovb', status: 'not-checked', answers: {} });
+    await vi.waitFor(() => {
+      expect(main.sent('project:write').some((input) => (input.project as Project).threads[0]?.cards.length === 1)).toBe(true);
+    });
+    const noted = store.actions.noteRun(run.id, 'first try');
+    const locked = store.actions.lock(threadId, run.id, []);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    release();
+    await Promise.all([carded, noted, locked]);
+    const calls = main.calls();
+    const appended = calls.findIndex((c) => c.channel === 'project:appendLog' && isLock(c.input));
+    const written = calls.findIndex((c) => c.channel === 'project:write' && (c.input.project as Project).threads[0]?.lockedRunId === run.id);
+    expect(appended).toBeGreaterThan(-1);
+    expect(written).toBeGreaterThan(appended);
+  });
+});
+
+describe('quitting', () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  it('closes the open project as Close does, writing its file with the session’s log, then lets the app quit (5.11)', async () => {
+    const threadId = await ready();
+    await store.actions.saveProject(false);
+    await store.actions.estimate(threadId, spec(['educ']));
+    const { log, path } = session();
+    main.emit('app:closeRequested');
+    await vi.waitFor(() => {
+      expect(main.sent('app:quit')).toHaveLength(1);
+    });
+    const order = main.calls().map((c) => c.channel);
+    expect(order.lastIndexOf('project:close')).toBeLessThan(order.indexOf('app:quit'));
+    expect(main.files.get(path ?? '')?.log).toEqual(log);
+    expect(store.useSession()).toBeNull();
+  });
+
+  it('keeps the app running when the user cancels closing a project never saved', async () => {
+    await ready();
+    main.closes('cancelled');
+    main.emit('app:closeRequested');
+    await vi.waitFor(() => {
+      expect(main.sent('project:close')).toHaveLength(1);
+    });
+    await settle();
+    expect(main.sent('app:quit')).toEqual([]);
+    expect(store.useSession()).not.toBeNull();
+  });
+
+  it('still quits when closing fails, leaving the working copy for the next launch to restore', async () => {
+    await ready();
+    main.closes(new Error('disk full'));
+    main.emit('app:closeRequested');
+    await vi.waitFor(() => {
+      expect(main.sent('app:quit')).toHaveLength(1);
+    });
+    expect(main.copies.size).toBe(1);
   });
 });
 
@@ -295,17 +440,32 @@ describe('saving and reopening', () => {
     const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
     await store.actions.lock(threadId, run.id, []);
     await store.actions.saveProject(false);
-    expect(main.sent('project:save')).toMatchObject([{ as: false, analysis: expect.stringContaining('# Ceteris couldn') as unknown }]);
+    expect(main.sent('project:save')).toMatchObject([
+      { as: false, analysis: expect.stringContaining('# Ceteris couldn') as unknown, versions: { pyodide: '314.0.8', pandas: '3.0.2', statsmodels: '0.14.6' } },
+    ]);
     const { project, log, path } = session();
     expect(path).toBe(`/projects/${question}.ctrs`);
 
     await store.actions.closeProject();
     expect(store.useSession()).toBeNull();
     await store.actions.openProject(path);
+    expect(main.sent('project:open')).toMatchObject([{ path, versions: { pandas: '3.0.2' } }]);
     expect(session()).toMatchObject({ project, log, path });
     const fits = engine.of('estimate').length;
     expect(await store.actions.runView(run.id)).toMatchObject({ visibility: 'revealed' });
     expect(engine.of('estimate')).toHaveLength(fits + 1);
+  });
+
+  it('carries on under the new file’s id after Save As to another file, the first file left as it was', async () => {
+    const threadId = await ready();
+    await store.actions.saveProject(false);
+    const first = session();
+    await store.actions.saveProject(true);
+    expect(session().project.id).not.toBe(first.project.id);
+    expect(session().path).not.toBe(first.path);
+    expect(main.files.get(first.path ?? '')?.project.id).toBe(first.project.id);
+    await store.actions.setCard(threadId, { card: 'ovb', status: 'reasoned', answers: {} });
+    expect(main.copies.get(session().project.id)?.project).toEqual(session().project);
   });
 
   it('re-sends a dataset the engine lost from the project’s own bytes, a sample as the CSV it was', async () => {

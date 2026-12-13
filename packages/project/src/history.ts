@@ -8,6 +8,8 @@ export type ModelLabel = { kind: 'pre-specified' } | { kind: 'chosen-after'; loo
 /** 5.4: planned, or exploratory because it started after another's look, or was copied onto data sharing rows with its source's. */
 export type EstimandMarking =
   | { kind: 'planned' }
+  // A copy whose rows couldn't be compared with its source's: counted planned, and the report says it couldn't compare.
+  | { kind: 'planned'; uncompared: { from: string } }
   | { kind: 'exploratory'; after: string }
   | { kind: 'exploratory'; overlap: { from: string; share: number } };
 
@@ -51,21 +53,27 @@ export function estimandMarking(log: LogEntry[], threadId: string): EstimandMark
     .slice(0, createdAt)
     .findLast((entry) => entry.type === 'look' && entry.threadId !== threadId && dataset !== null && uses.get(entry.threadId) === dataset);
   if (seen?.type === 'look') return { kind: 'exploratory', after: seen.threadId };
-  const source = created.from === undefined ? null : (uses.get(created.from) ?? null);
-  const share = dataset === null || source === null ? null : overlap(log, dataset, source);
-  // Over 10 percent of rows shared: the copy is no fresh test of the lead; null means the rows couldn't be compared.
-  if (created.from !== undefined && share !== null && share > 0.1) return { kind: 'exploratory', overlap: { from: created.from, share } };
+  const { from } = created;
+  const source = from === undefined ? null : (uses.get(from) ?? null);
+  if (from === undefined || dataset === null || source === null) return { kind: 'planned' };
+  const share = overlap(log, dataset, source);
+  if (share === null) return { kind: 'planned', uncompared: { from } };
+  // Over 10 percent of its rows shared: the copy is no fresh test of the lead.
+  if (share !== undefined && share > 0.1) return { kind: 'exploratory', overlap: { from, share } };
   return { kind: 'planned' };
 }
 
-/** Recorded once per pair, by whichever dataset was added later: the share of its rows found in the other. */
-function overlap(log: LogEntry[], a: string, b: string): number | null {
-  for (const entry of log) {
-    if (entry.type !== 'datasetAdded' || (entry.dataset !== a && entry.dataset !== b)) continue;
-    const found = entry.overlaps.find((o) => o.with === (entry.dataset === a ? b : a));
-    if (found) return found.share;
-  }
-  return null;
+/** The share of target's rows found in source's, from the datasetAdded entry of whichever was added later. */
+function overlap(log: LogEntry[], target: string, source: string): number | null | undefined {
+  const shares = log.flatMap((entry) =>
+    entry.type === 'datasetAdded'
+      ? entry.overlaps.flatMap((o) => [
+          { of: entry.dataset, in: o.with, share: o.share },
+          { of: o.with, in: entry.dataset, share: o.reverse },
+        ])
+      : [],
+  );
+  return shares.find((s) => s.of === target && s.in === source)?.share;
 }
 
 /** The report's opening count, for example "5 estimands: 2 planned, 3 exploratory" (5.10). */

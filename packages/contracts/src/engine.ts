@@ -181,8 +181,8 @@ export const helperResult = z.discriminatedUnion('kind', [
 ]);
 export type HelperResult = z.infer<typeof helperResult>;
 
-/** What the project file keeps of a run beyond its spec (5.11: files are not blinded). */
-export const runResults = z.strictObject({ result: estimateResult, tests: z.array(testResult) });
+/** What the project file keeps of a run beyond its spec (5.11: files are not blinded): each test's result beside its request. */
+export const runResults = z.strictObject({ result: estimateResult, tests: z.array(z.strictObject({ request: testRequest, result: testResult })) });
 export type RunResults = z.infer<typeof runResults>;
 
 const keyed = { key: frameKey, spec: modelSpec, smallSample: z.boolean() };
