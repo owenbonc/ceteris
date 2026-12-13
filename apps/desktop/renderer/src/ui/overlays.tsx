@@ -2,19 +2,30 @@
 // blurs the step behind, closes on Escape and returns focus to what opened it.
 import { AlertDialog } from '@base-ui/react/alert-dialog';
 import { Dialog } from '@base-ui/react/dialog';
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { Button, IconButton } from './buttons';
 import { Chip } from './card';
 
 type Overlay = { open: boolean; onOpenChange: (open: boolean) => void; title: ReactNode; children: ReactNode };
 
-/** A panel over the right half of the window, at least 600px wide, with the step slightly blurred behind it. */
-export function SidePeek({ open, onOpenChange, title, actions, footer, children }: Overlay & { actions?: ReactNode; footer?: ReactNode }) {
+/**
+ * A panel over the right half of the window, at least 600px wide, with the step slightly blurred behind it. finalFocus:
+ * where focus goes on close, when that isn't what opened it (Check's peek moves between rows).
+ */
+export function SidePeek({
+  open,
+  onOpenChange,
+  title,
+  actions,
+  footer,
+  finalFocus,
+  children,
+}: Overlay & { actions?: ReactNode; footer?: ReactNode; finalFocus?: RefObject<HTMLElement | null> }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Backdrop className="scrim scrim-peek" />
-        <Dialog.Popup className="peek">
+        <Dialog.Popup className="peek" finalFocus={finalFocus}>
           <header className="peek-head">
             <Dialog.Title className="peek-title">{title}</Dialog.Title>
             <div className="card-actions">
