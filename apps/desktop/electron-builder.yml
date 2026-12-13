@@ -11,6 +11,8 @@ files:
 extraResources:
   - from: out/web
     to: web
+# Fails a package without THIRD-PARTY-NOTICES.txt, Electron's licence or Chromium's notices.
+afterPack: scripts/after-pack.mjs
 # The 1024 px master of SPEC §10's icon, which electron-builder converts to .icns and .ico.
 icon: ../../docs/design/app-icon.png
 mac:
