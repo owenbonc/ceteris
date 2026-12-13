@@ -452,6 +452,56 @@ def test_the_quadratic_gives_the_marginal_effect_turning_point_and_share_past_it
     close(result["sharePast"], float((wage1.exper > point).mean()))
 
 
+def test_a_loaded_square_reads_by_its_recipe_exactly_as_the_square_built_in_model(wage1):
+    def ask(type_: str, payload: dict) -> dict:
+        response = json.loads(protocol.respond(json.dumps({"id": "r", "type": type_, "payload": payload})))
+        assert response["ok"], response
+        return response["result"]
+
+    meta = ask("loadSample", {"name": "wage1"})["meta"]
+    loaded = {c["name"]: c["recipe"] for c in meta["columns"] if "recipe" in c}
+    assert loaded["expersq"] == {"kind": "power", "inputs": ["exper"], "params": {"power": 2}}
+    square = {"id": "sq", "name": "exper_sq", "kind": "power", "inputs": ["exper"], "params": {"power": 2}}
+
+    def reading(terms: list[dict], name: str) -> dict:
+        built = ask("applyPipeline", {"dataset": meta["hash"], "clean": [], "terms": terms})
+        key = {"dataset": meta["hash"], "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
+        model = spec("HC1", ["exper", name], "wage")
+        request = {"kind": "quadratic", "term": "exper", "square": name}
+        return ask("helper", {"key": key, "spec": model, "smallSample": False, "helper": request, "recipes": loaded})
+
+    by_load, by_model = reading([], "expersq"), reading([square], "exper_sq")
+    fit = native(wage1, "wage", ["exper", "expersq"], "HC1")
+    b1, b2 = fit.params["exper"], fit.params["expersq"]
+    gradient = np.array([-1 / (2 * b2), b1 / (2 * b2**2)])
+    delta_se = np.sqrt(
+        gradient @ fit.cov_params().loc[["exper", "expersq"], ["exper", "expersq"]].to_numpy() @ gradient
+    )
+    for result in (by_load, by_model):
+        close(result["turningPoint"]["estimate"], -b1 / (2 * b2))
+        close(result["turningPoint"]["se"], delta_se)
+    for part in ("marginal", "turningPoint"):
+        close(by_load[part]["estimate"], by_model[part]["estimate"])
+        close(by_load[part]["se"], by_model[part]["se"])
+        close(by_load[part]["ci"], by_model[part]["ci"])
+
+
+def test_a_loaded_column_named_a_square_or_product_reads_by_its_recipe_within_the_files_rounding(wage1):
+    rounded = wage1.assign(exper=wage1.exper + 0.004, educexper=(wage1.educ * wage1.exper).round(-1))
+    rounded = rounded.assign(expersq=(rounded.exper**2).round(-1))
+    columns = {
+        "expersq": {"kind": "power", "inputs": ["exper"], "params": {"power": 2}},
+        "educexper": {"kind": "interaction", "inputs": ["educ", "exper"], "params": {}},
+    }
+    quadratic = {"kind": "quadratic", "term": "exper", "square": "expersq"}
+    interaction = {"kind": "interaction", "term": "educ", "by": "exper", "interaction": "educexper"}
+    model = spec("HC1", ["educ", "exper", "expersq", "educexper"], "wage")
+    for request in (quadratic, interaction):
+        helper(rounded, model, request, recipes=[], columns=columns, small_sample=False)
+        with pytest.raises(EngineError, match="isn't"):
+            helper(rounded, model, request, recipes=[], columns={}, small_sample=False)
+
+
 def test_the_quadratic_reads_at_a_chosen_value_and_carries_hc3_in_a_small_sample(wage1):
     request = {"kind": "quadratic", "term": "exper", "square": "expersq", "at": 10}
     result = helper(
