@@ -1,4 +1,4 @@
-import { dataset, type CleanBlock, type Dataset, type Estimand, type ModelSpec, type Run, type TermRecipe } from '@ceteris/contracts';
+import { dataset, type CleanBlock, type Dataset, type Estimand, type ModelSpec, type Project, type Run, type TermRecipe } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
 import { at, hash, Story, wage1 } from './fixtures.test-util';
 import {
@@ -21,6 +21,7 @@ import {
   runName,
   setCard,
   setColumnType,
+  type ColumnType,
 } from './index';
 
 const spec = (regressors: string[], change: Partial<ModelSpec> = {}): ModelSpec => ({ outcome: 'lwage', regressors, se: 'HC1', ...change }) as ModelSpec;
@@ -96,6 +97,24 @@ describe('a column’s type', () => {
     const { project } = new Story().dataset();
     expect(() => setColumnType(project, { dataset: hash('a'), column: 'lwage', type: { kind: 'log', logOf: '  ' } })).toThrow('names the variable');
     expect(() => setColumnType(project, { dataset: hash('a'), column: 'salary', type: { kind: 'numeric' } })).toThrow('no column salary');
+  });
+
+  it('remembers for good every column once typed a log of another, whatever its type says now (rule 5, 5.1)', () => {
+    const columns = [
+      { name: 'sales', kind: 'numeric' as const },
+      { name: 'lsales', kind: 'log' as const, logOf: 'sales' },
+      { name: 'roe', kind: 'numeric' as const },
+    ];
+    const { project } = new Story().dataset({ ...wage1, meta: { ...wage1.meta, columns } });
+    const retype = (p: Project, column: string, type: ColumnType) => setColumnType(p, { dataset: hash('a'), column, type });
+    const history = (p: Project) => p.datasets[0]?.logHistory;
+    expect(history(retype(project, 'lsales', { kind: 'log', logOf: 'sales' }))).toEqual([]);
+    expect(history(retype(project, 'roe', { kind: 'binary' }))).toEqual([]);
+    const numeric = retype(project, 'lsales', { kind: 'numeric' });
+    expect(history(numeric)).toEqual([{ column: 'lsales', of: 'sales' }]);
+    const again = retype(retype(numeric, 'lsales', { kind: 'log', logOf: 'sales' }), 'lsales', { kind: 'numeric' });
+    expect(history(again)).toEqual([{ column: 'lsales', of: 'sales' }]);
+    expect(history(retype(project, 'lsales', { kind: 'log', logOf: 'roe' }))).toEqual([{ column: 'lsales', of: 'sales' }]);
   });
 });
 

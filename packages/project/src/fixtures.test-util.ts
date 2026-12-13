@@ -16,6 +16,7 @@ export const wage1: Dataset = {
   clean: [],
   terms: [],
   overlap: [],
+  logHistory: [],
 };
 
 /** Replays operations, collecting the log as the store appends it. */
