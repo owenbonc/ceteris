@@ -81,7 +81,7 @@ const updateDataset = (project: Project, hash: string, update: (dataset: Dataset
   datasets: project.datasets.map((d) => (d.meta.hash === hash ? update(d) : d)),
 });
 
-/** Whether the estimand has a run, which fixes its dataset, outcome, variable of interest and expected sign (5.4). */
+/** Whether the estimand has a run, which fixes its dataset, outcome, variable of interest, reading and expected sign (5.4). */
 export const estimated = (project: Project, threadId: string) => project.runs.some((r) => r.threadId === threadId);
 
 const blankEstimand: Estimand = { text: '', outcome: null, focus: null, unit: null, reading: null, expected: null };
@@ -423,15 +423,16 @@ export function pickDataset(project: Project, { threadId, dataset, now }: { thre
   };
 }
 
-/** Outcome, variable of interest and expected sign are fixed once the estimand has a run (5.4). */
+/** Outcome, variable of interest, reading and expected sign are fixed once the estimand has a run (5.4). */
 export function editEstimand(project: Project, { threadId, estimand }: { threadId: string; estimand: Estimand }): Project {
   const before = threadOf(project, threadId).estimand;
   const fixed =
     !sameRef(before.outcome, estimand.outcome) ||
     !sameRef(before.focus, estimand.focus) ||
+    before.reading !== estimand.reading ||
     !sameValue(before.expected, estimand.expected);
   if (fixed && estimated(project, threadId)) {
-    throw new Error('The outcome, variable of interest and expected sign are fixed at the estimand’s first estimate (5.4).');
+    throw new Error('The outcome, variable of interest, reading and expected sign are fixed at the estimand’s first estimate (5.4).');
   }
   return updateThread(project, threadId, (t) => ({ ...t, estimand }));
 }

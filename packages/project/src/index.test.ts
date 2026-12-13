@@ -142,7 +142,7 @@ describe('estimands', () => {
     expected: { sign: '+', why: 'Schooling raises productivity.', at: at(2) },
   };
 
-  it('lets the page change freely until the first estimate, then fixes outcome, variable of interest and expected sign', () => {
+  it('lets the page change freely until the first estimate, then fixes outcome, variable of interest, reading and expected sign', () => {
     const story = new Story().dataset().estimand('t1', 2);
     story.project = editEstimand(story.project, { threadId: 't1', estimand: page });
     story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } } });
@@ -152,6 +152,7 @@ describe('estimands', () => {
     expect(() => editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, outcome: { column: 'wage' } } })).toThrow('fixed');
     expect(() => editEstimand(story.project, { threadId: 't1', estimand: page })).toThrow('fixed');
     expect(() => editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, expected: { sign: '-', at: at(2) } } })).toThrow('fixed');
+    expect(() => editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, reading: 'association' } })).toThrow('fixed');
     const reordered = { at: at(2), why: 'Schooling raises productivity.', sign: '+' as const };
     expect(editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, expected: reordered } }).threads[0]?.estimand.expected).toEqual(page.expected);
   });
