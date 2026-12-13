@@ -893,8 +893,8 @@ describe('saving and reopening', () => {
     for (let value = 1; value <= 12; value++) await preview([filter(value)]);
     const rows = (frame: typeof older, positions?: number[]) =>
       store.engine.request('rows', { key: { dataset: file, pipeline: frame.pipelineHash, recipes: frame.recipeHash }, offset: 0, limit: 10, positions });
-    expect((await rows(asLoaded, [0])).values).toEqual([[asLoaded.pipelineHash]]);
-    expect((await rows(older)).values).toEqual([[older.pipelineHash]]);
+    await expect(rows(asLoaded, [0])).resolves.toMatchObject({ values: [[asLoaded.pipelineHash]] });
+    await expect(rows(older)).resolves.toMatchObject({ values: [[older.pipelineHash]] });
     expect(engine.of('applyPipeline').slice(-2)).toEqual([
       { dataset: file, clean: [], terms: [] },
       { dataset: file, clean: [filter(0)], terms: [] },
@@ -912,7 +912,7 @@ describe('saving and reopening', () => {
     const [oldest, next] = keys;
     if (!oldest || !next) throw new Error('No frames were asked for.');
     await expect(restore.pipeline(oldest)).rejects.toThrow('no longer holds');
-    expect(await restore.pipeline(next)).toEqual({ clean: [filter(1)], terms: [] });
+    await expect(restore.pipeline(next)).resolves.toEqual({ clean: [filter(1)], terms: [] });
   });
 });
 

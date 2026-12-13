@@ -188,7 +188,7 @@ describe('Clean', () => {
     expect(await screen.findByText(/On the outcome: selection risk/)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Delete Filter' }));
     expect(store.actions.changeClean).not.toHaveBeenCalled();
-    expect(screen.getByRole('alertdialog').textContent).toContain('sample change');
+    expect(screen.queryByRole('alertdialog')?.textContent ?? '').toContain('sample change');
     await user.click(screen.getByRole('button', { name: 'Apply change' }));
     expect(changed()).toEqual([rename]);
   });
@@ -253,7 +253,7 @@ describe('a Rename after a look', () => {
     await user.click(await screen.findByRole('option', { name: 'educ' }));
     await user.type(screen.getByRole('textbox', { name: 'Value' }), '12');
     await user.click(screen.getByRole('button', { name: 'Add block' }));
-    expect(screen.getByRole('alertdialog').textContent).toContain('sample change');
+    expect(screen.queryByRole('alertdialog')?.textContent ?? '').toContain('sample change');
     expect(store.actions.changeClean).toHaveBeenCalledOnce();
   });
 });
@@ -296,7 +296,7 @@ describe('moving a block from the keyboard after a look', () => {
     const grip = await screen.findByRole('button', { name: /^Move Rename/ });
     grip.focus();
     await user.keyboard('{ArrowDown}');
-    expect(screen.getByRole('alertdialog').textContent).toContain('sample change');
+    expect(screen.queryByRole('alertdialog')?.textContent ?? '').toContain('sample change');
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(store.actions.changeClean).not.toHaveBeenCalled();
     await user.click(screen.getByRole('switch', { name: 'Filter on' }));
@@ -336,7 +336,7 @@ describe('the block editor', () => {
     await user.clear(value);
     await user.type(value, '15');
     await user.click(screen.getByRole('button', { name: 'Apply change' }));
-    expect(screen.getByRole('alertdialog').textContent).toContain('sample change');
+    expect(screen.queryByRole('alertdialog')?.textContent ?? '').toContain('sample change');
     expect(store.actions.changeClean).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(store.actions.changeClean).not.toHaveBeenCalled();
