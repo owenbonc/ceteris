@@ -44,13 +44,21 @@ const open = (file: string) =>
     BrowserWindow.getAllWindows()[0]?.webContents.send('ceteris:project:openRequested', { path: target });
   }, file);
 
-/** File › Close Project, as the user closes it: the store writes the .ctrs file. */
-const closeProject = () =>
-  ceteris.evaluate(({ Menu }) => {
-    const item = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu?.items.find((m) => m.label === 'Close Project');
-    if (!item) throw new Error('The File menu has no Close Project.');
+/** Clicks File › …labels, as the user does. */
+const fileMenu = (...labels: string[]) =>
+  ceteris.evaluate(({ Menu }, path) => {
+    let items = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu?.items ?? [];
+    let item: (typeof items)[number] | undefined;
+    for (const label of path) {
+      item = items.find((m) => m.label === label);
+      items = item?.submenu?.items ?? [];
+    }
+    if (!item?.enabled) throw new Error(`File › ${path.join(' › ')} isn't there or isn't enabled.`);
     (item.click as () => void)();
-  });
+  }, labels);
+
+/** File › Close Project, as the user closes it: the store writes the .ctrs file. */
+const closeProject = () => fileMenu('Close Project');
 
 /** Locks the run with the domain's own functions, logging the lock and its look as the store and the bridge do. */
 async function lockRun(file: string, runNumber: number): Promise<void> {
@@ -189,9 +197,28 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   const combined = path.join(dir, 'project.html');
   await support.saveTo(ceteris, combined);
   await page.getByRole('button', { name: 'Returns to education: project menu' }).click();
-  await page.getByRole('menuitem', { name: /Export project report/ }).click();
+  await page.getByRole('menuitem', { name: 'Export' }).click();
+  await expect(page.getByRole('menuitem', { name: /^Report for this estimand/ })).toBeVisible();
+  await page.screenshot({ path: path.join(shots, 'report-export-menu-1512.png') });
+  await page.getByRole('menuitem', { name: /^Combined project report/ }).click();
   await expect.poll(() => readFile(combined, 'utf8').catch(() => ''), { timeout: 60_000 }).toContain(question);
   const project = await readFile(combined, 'utf8');
   expect(project).toContain('1 estimand: 1 planned, 0 exploratory');
   expect(project).not.toContain(await educOf(file, first.id));
+
+  const zip = path.join(dir, 'replication.zip');
+  await support.saveTo(ceteris, zip);
+  await fileMenu('Export', 'Replication Package…');
+  await expect.poll(() => readFile(zip).then(() => true, () => false), { timeout: 60_000 }).toBe(true);
+  const entries = unzipSync(await readFile(zip));
+  const wage1 = await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'));
+  const hash = createHash('sha256').update(wage1).digest('hex');
+  expect(Object.keys(entries).sort()).toEqual(['README.txt', 'analysis.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json']);
+  expect(entries[`data/${hash}/wage1.csv`]).toEqual(new Uint8Array(wage1));
+  const report = new TextDecoder().decode(entries['report.html']);
+  expect(report).toContain(question);
+  expect(report).toContain(await educOf(file, second.id));
+  expect(report).not.toContain(await educOf(file, first.id));
+  expect(new TextDecoder().decode(entries['analysis.py'])).toContain('statsmodels');
+  expect(new TextDecoder().decode(entries['log.jsonl'])).toContain('"type":"look"');
 });
