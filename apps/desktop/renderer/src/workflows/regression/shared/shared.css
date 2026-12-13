@@ -69,12 +69,19 @@
 .res-focus th[scope='row'] {
   font-weight: 600;
 }
+/* Quiet, and never taller than a row: the info link's 20px target overhangs the line instead of growing it. */
 .res-waits {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
   font-size: var(--text-xs);
+  line-height: 1;
+  color: var(--ink-2);
   white-space: nowrap;
+  vertical-align: middle;
+}
+.res-waits .info {
+  margin-block: -4px;
 }
 /* The variable of interest is lit with the selected slice, as in the sidebar: where the user's question is. */
 .res-table .res-focus {
