@@ -127,6 +127,7 @@ const testResult = (test: TestResult['test'], terms?: string[]): TestResult => (
   oneSidedP: secret(),
   classical: { statistic: secret(), p: secret() },
   hc3: { statistic: secret(), p: secret(), oneSidedP: secret() },
+  conclusion: { significant: true, borderline: false },
 });
 
 /** frame: the columns the engine infers on a run's built frame, under its names there. */
@@ -681,6 +682,19 @@ describe('a coefficient’s conclusion, which gives its significance away', () =
     expect(estimateOnly.visibility).toBe('estimate');
     expect(concluded(estimateOnly)).toEqual(shownOnly);
     expect(concluded(await bridge.estimate(project, 'A'))).toEqual(['const', ...builtFromEduc, ...others].sort());
+  });
+});
+
+describe('a test’s conclusion, which gives its verdict away', () => {
+  it('rides only on a test whose statistic and p are shown: never on a withheld test, before or after an SE change', async () => {
+    const { bridge } = setup();
+    const project = makeProject([makeRun('A'), makeRun('E', { spec: { se: 'HC3' } })]);
+    const withheld = await bridge.test(project, 'A', joint(['educ']));
+    expect(withheld).toEqual({ state: 'withheld', test: 'joint', terms: ['educ'] });
+    expect(await bridge.test(project, 'A', joint(['exper']))).toMatchObject({ state: 'shown', conclusion: { significant: true, borderline: false } });
+    await bridge.reveal('A');
+    expect(await bridge.test(project, 'E', joint(['educ']))).not.toHaveProperty('conclusion');
+    expect(await bridge.test(project, 'A', joint(['educ']))).toMatchObject({ state: 'shown', conclusion: { significant: true, borderline: false } });
   });
 });
 

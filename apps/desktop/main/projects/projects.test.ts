@@ -192,7 +192,7 @@ describe('results.json', () => {
     await started();
     const reset: TestRequest = { kind: 'reset' };
     const linear: TestRequest = { kind: 'linear', combination: [{ term: 'educ', weight: 1 }], value: 0 };
-    const outcome = (test: 'reset' | 'linear', statistic: number) => ({ test, statistic, p: 0.5, reading: 'No evidence against it at 5 percent.' });
+    const outcome = (test: 'reset' | 'linear', statistic: number) => ({ test, statistic, p: 0.5, reading: 'No evidence against it at 5 percent.', conclusion: { significant: false, borderline: false } });
     const record = (result: RunResults['result'], tests: RunResults['tests']) => invoke('project:recordResults', { projectId: 'p1', runId: 'A', results: { result, tests } });
     await record(results.result, [{ request: reset, result: outcome('reset', 1) }]);
     await record(results.result, [{ request: linear, result: outcome('linear', 2) }]);

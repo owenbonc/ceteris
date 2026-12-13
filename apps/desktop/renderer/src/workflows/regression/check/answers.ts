@@ -1,5 +1,4 @@
-// What Robustness reads from Check's cards. shortcut: Check's fix round exports these two from check/index.ts with these
-// signatures; once it is on phase-1, import them from there and delete this file.
+// What Check's cards store, read for the steps after it, so none of them reads the answers' shape itself.
 import { variableRef, type CardState, type VariableRef } from '@ceteris/contracts';
 import { z } from 'zod';
 

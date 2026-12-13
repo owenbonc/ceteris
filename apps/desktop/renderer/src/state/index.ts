@@ -78,6 +78,8 @@ type State = {
   engine: EngineStatus;
   /** An action that failed, in main's words, shown until the user dismisses it. */
   failure: string | null;
+  /** The run on screen in each estimand, by thread id, which Model and Check share; forgotten when the project closes. */
+  shown: Record<string, string>;
   /** The dataset the engine is reading, so the main area shows the Data step's skeleton until it lands (5.1). */
   loading: LoadingDataset | null;
 };
@@ -98,6 +100,7 @@ let state: State = {
   settings: null,
   engine: { state: 'starting' },
   failure: null,
+  shown: {},
   loading: null,
 };
 const listeners = new Set<() => void>();
@@ -124,6 +127,19 @@ export const useTipsDone = () => useStore((s) => s.settings?.tipsDone ?? null);
 export const useEngineStatus = () => useStore((s) => s.engine);
 export const useFailure = () => useStore((s) => s.failure);
 export const useLoadingDataset = () => useStore((s) => s.loading);
+
+/** The estimand's run on screen: the one last shown while it is still the estimand's, else the locked run, else the latest. */
+function shownOf({ session, shown }: State, threadId: string): Run | null {
+  const runs = session?.project.runs.filter((r) => r.threadId === threadId) ?? [];
+  const locked = session?.project.threads.find((t) => t.id === threadId)?.lockedRunId;
+  return runs.find((r) => r.id === shown[threadId]) ?? runs.find((r) => r.id === locked) ?? runs.at(-1) ?? null;
+}
+export const useShownRun = (threadId: string) => useStore((s) => shownOf(s, threadId));
+export const shownRun = (threadId: string): Run | null => shownOf(state, threadId);
+
+function show(threadId: string, runId: string): void {
+  set({ shown: { ...state.shown, [threadId]: runId } });
+}
 
 /** An error in the user's words: Electron wraps an error from main in its own, and the user needs only main's. */
 export const plainMessage = (error: unknown): string =>
@@ -355,7 +371,7 @@ async function close(): Promise<boolean> {
   const closed = await queued(() => api().invoke('project:close', { projectId: current().project.id, analysis, versions: running, place }));
   if (closed === 'cancelled') return false;
   sessions++;
-  set({ session: null, route: { screen: 'start', groupId: null } });
+  set({ session: null, shown: {}, route: { screen: 'start', groupId: null } });
   for (const listener of closedListeners) listener();
   void refreshLibrary();
   return true;
@@ -403,6 +419,8 @@ export const actions = {
   navigate(route: Route): void {
     set({ route });
   },
+
+  showRun: show,
 
   async start(input: StartInput): Promise<void> {
     if (input.dataset) await loadingWhile(input.dataset, () => started(input));
@@ -641,7 +659,11 @@ export const actions = {
     const { pipelineHash, recipeHash, warnings } = await engine.request('applyPipeline', { dataset, clean, terms });
     const key = { threadId, spec, pipelineHash, recipeHash };
     const existing = domain.findRun(current().project, key);
-    if (existing && !domain.appMade(current().log, existing.id)) return { run: existing, view: await theBridge().estimate(current().project, existing.id), warnings };
+    if (existing && !domain.appMade(current().log, existing.id)) {
+      const view = await theBridge().estimate(current().project, existing.id);
+      show(threadId, existing.id);
+      return { run: existing, view, warnings };
+    }
 
     const fresh: Run = { id: newId(), createdAt: now(), ...key, ...(parentId !== undefined && { parentId }), tests: [] };
     const run = existing ?? fresh;
@@ -660,6 +682,7 @@ export const actions = {
         if (errors.length > 0) throw errors[0];
       });
     }
+    show(threadId, run.id);
     return { run, view: await theBridge().estimate(current().project, run.id), warnings };
   },
 
@@ -713,10 +736,14 @@ export const actions = {
   async lock(threadId: string, runId: string, openCards: string[], reason?: string): Promise<RunView> {
     await theBridge().estimate(current().project, runId);
     await persist((project) => domain.lock(project, { threadId, runId, openCards, reason, now: now() }));
+    show(threadId, runId);
     return reveal(runId);
   },
 
+  /** Pins the locked run on screen first: with no lock to fall back to, the screen would move to the latest run. */
   async unlock(threadId: string): Promise<void> {
+    const { lockedRunId } = domain.threadOf(current().project, threadId);
+    if (lockedRunId) show(threadId, lockedRunId);
     await persist((project) => domain.unlock(project, { threadId, now: now() }));
   },
 

@@ -41,6 +41,7 @@ def test_reset_matches_native_statsmodels_under_the_models_se_type_with_the_clas
     close(result["classical"]["statistic"], float(np.squeeze(plain.fvalue)))
     close(result["classical"]["p"], float(plain.pvalue))
     assert "hc3" not in result
+    assert result["conclusion"] == {"significant": bool(model.pvalue < 0.05), "borderline": False}
 
 
 def test_a_small_sample_reset_carries_hc3_and_its_reading_follows_it(wooldridge_data):
@@ -56,6 +57,7 @@ def test_a_small_sample_reset_carries_hc3_and_its_reading_follows_it(wooldridge_
     close(result["hc3"]["statistic"], float(np.squeeze(hc3.fvalue)))
     close(result["hc3"]["p"], float(hc3.pvalue))
     assert result["p"] < 0.05 <= result["hc3"]["p"]
+    assert result["conclusion"] == {"significant": False, "borderline": True}
     assert result["reading"].startswith("RESET doesn't reject at the 5 percent level")
     assert "Borderline: HC1 and HC3 disagree at the 5 percent level" in result["reading"]
 
@@ -109,7 +111,7 @@ def test_in_a_small_sample_estimand_a_clustered_reset_follows_its_cluster_f_with
     ("kind", "ending"),
     [
         ("breuschPagan", "Handled by robust SEs, which this model uses."),
-        ("jarqueBera", "With robust SEs, inference relies on asymptotics, not normality."),
+        ("jarqueBera", "With robust SEs and 88 rows, inference rests on large-sample results, not on normality."),
     ],
 )
 def test_in_a_small_sample_estimand_clustered_readings_speak_of_the_cluster_ses_the_model_uses(
@@ -133,6 +135,7 @@ def test_breusch_pagan_matches_native_statsmodels_and_wooldridge_example_84(wool
     close(result["statistic"], lm)
     close(result["p"], p)
     assert result["df"] == [3]
+    assert result["conclusion"] == {"significant": True, "borderline": False}
     printed(result["statistic"], "14.09")
     printed(result["p"], ".0028")
 
@@ -147,6 +150,7 @@ def test_whites_special_form_matches_its_auxiliary_regression_and_wooldridge_exa
     close(result["statistic"], lm)
     close(result["p"], stats.chi2.sf(lm, 2))
     assert result["df"] == [2]
+    assert result["conclusion"] == {"significant": False, "borderline": False}
     printed(result["statistic"], "3.45")
     printed(result["p"], ".178")
 
@@ -157,6 +161,7 @@ def test_jarque_bera_matches_native_statsmodels(wage):
     close(result["statistic"], statistic)
     close(result["p"], p)
     assert result["df"] == [2]
+    assert result["conclusion"] == {"significant": bool(p < 0.05), "borderline": False}
 
 
 @pytest.mark.parametrize("kind", ["breuschPagan", "white"])
@@ -202,11 +207,11 @@ def test_a_rejection_in_a_huge_sample_warns_that_the_departure_may_be_too_small_
     assert "With 20,000 rows, tests reject departures too small to matter" in result["reading"]
 
 
-def test_jarque_bera_says_inference_relies_on_asymptotics_with_robust_ses_or_a_large_sample(wage):
+def test_jarque_bera_says_inference_rests_on_large_sample_results_with_robust_ses_or_a_large_sample(wage):
     robust = diagnostic_test(wage, spec("HC1"), "jarqueBera", small_sample=False)["reading"]
     large = diagnostic_test(wage, spec("classical"), "jarqueBera", small_sample=False)["reading"]
-    assert robust.endswith("With robust SEs, inference relies on asymptotics, not normality.")
-    assert large.endswith("In a sample this large, inference relies on asymptotics, not normality.")
+    assert robust.endswith("With robust SEs and 526 rows, inference rests on large-sample results, not on normality.")
+    assert large.endswith("With 526 rows, inference rests on large-sample results, not on normality.")
 
 
 def test_in_a_small_sample_jarque_bera_speaks_of_the_hc3_ses_the_conclusion_follows(wooldridge_data):
@@ -216,7 +221,8 @@ def test_in_a_small_sample_jarque_bera_speaks_of_the_hc3_ses_the_conclusion_foll
     )
     assert result["p"] < 0.05
     assert result["reading"].endswith(
-        "With the HC3 SEs the conclusion follows, inference relies on asymptotics, not normality."
+        "With the HC3 SEs the conclusion follows and 88 rows, inference rests on large-sample results, "
+        "not on normality."
     )
     assert "classical" not in result["reading"]
 

@@ -2,19 +2,32 @@
 // blurs the step behind, closes on Escape and returns focus to what opened it.
 import { AlertDialog } from '@base-ui/react/alert-dialog';
 import { Dialog } from '@base-ui/react/dialog';
-import type { ReactNode } from 'react';
-import { Button, IconButton } from './buttons';
+import type { ReactNode, RefObject } from 'react';
+import { Button, cx, IconButton } from './buttons';
 import { Chip } from './card';
 
 type Overlay = { open: boolean; onOpenChange: (open: boolean) => void; title: ReactNode; children: ReactNode };
 
-/** A panel over the right half of the window, at least 600px wide, with the step slightly blurred behind it. */
-export function SidePeek({ open, onOpenChange, title, actions, footer, children }: Overlay & { actions?: ReactNode; footer?: ReactNode }) {
+/**
+ * A panel over the right half of the window, at least 600px wide, with the step slightly blurred behind it. initialFocus:
+ * where focus starts; finalFocus: where it goes on close, when that isn't what opened it (Check's peek moves between rows).
+ */
+export function SidePeek({
+  className,
+  open,
+  onOpenChange,
+  title,
+  actions,
+  footer,
+  initialFocus,
+  finalFocus,
+  children,
+}: Overlay & { className?: string; actions?: ReactNode; footer?: ReactNode; initialFocus?: RefObject<HTMLElement | null>; finalFocus?: RefObject<HTMLElement | null> }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Backdrop className="scrim scrim-peek" />
-        <Dialog.Popup className="peek">
+        <Dialog.Popup className={cx('peek', className)} initialFocus={initialFocus} finalFocus={finalFocus}>
           <header className="peek-head">
             <Dialog.Title className="peek-title">{title}</Dialog.Title>
             <div className="card-actions">
@@ -31,12 +44,12 @@ export function SidePeek({ open, onOpenChange, title, actions, footer, children 
 }
 
 /** A card grown into a large centred view, every value at full precision; Escape or close shrinks it back. */
-export function ExpandView({ open, onOpenChange, title, children }: Overlay) {
+export function ExpandView({ className, open, onOpenChange, title, children }: Overlay & { className?: string }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Backdrop className="scrim" />
-        <Dialog.Popup className="xcard">
+        <Dialog.Popup className={cx('xcard', className)}>
           <header className="card-head">
             <Dialog.Title className="card-title">{title}</Dialog.Title>
             <div className="card-actions">

@@ -120,7 +120,9 @@ describe('ResultsTable, one run', () => {
     table({ runs: [builtHidden()], focus: ['educ'] });
     const head = screen.getAllByRole('rowgroup')[0];
     expect(within(head as HTMLElement).getByRole('rowheader', { name: 'educ' })).toBeTruthy();
-    expect(cellsOf('educ')).toEqual(['', '0.007400', '', '', '']);
+    // In the empty estimate cell's place, a quiet note with the lock rule's info link (5.5); other hidden rows stay empty.
+    expect(cellsOf('educ')).toEqual(['shows at the lock', '0.007400', '', '', '']);
+    expect(within(screen.getByRole('row', { name: /^educ / })).getByRole('button', { name: 'Why: Why the result waits for the lock' })).toBeTruthy();
     expect(waits('educ')).toBe('shown when you lock the model');
     expect(cellsOf('educsq')).toEqual(['', '0.0004100', '', '', '']);
     expect(waits('educsq')).toBe('shown when you lock the model');
@@ -134,6 +136,7 @@ describe('ResultsTable, one run', () => {
     const run = seOnly('r1');
     table({ runs: [{ ...run, coefs: [{ ...smuggled, ...run.coefs[0] } as CoefView, ...run.coefs.slice(1)] }], focus: ['educ'] });
     expect(cellsOf('educ')).toEqual(['0.08270', '0.008100', '', '', '']);
+    expect(page()).not.toContain('shows at the lock');
     for (const number of ['43.21', '0.03217', '0.3123', '0.5123']) expect(page()).not.toContain(number);
     expect(waits('educ')).toBe('shown when you lock the model');
     expect(page()).toContain('R² = 0.3157');
@@ -146,6 +149,7 @@ describe('ResultsTable, one run', () => {
     for (const number of HIDDEN) expect(page()).toContain(number);
     expect(page()).toContain('F(2, 522) = 65.43');
     expect(page()).not.toContain('shown when you lock the model');
+    expect(page()).not.toContain('shows at the lock');
   });
 });
 
@@ -192,6 +196,7 @@ describe('TestList', () => {
     df: [2, 520],
     p: 0.015,
     reading: `${test} reading.`,
+    conclusion: { significant: true, borderline: false },
     ...extra,
   });
   const nestedRequest: TestRequest = {

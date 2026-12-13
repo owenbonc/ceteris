@@ -18,7 +18,7 @@ import { Table, Td, Th } from '../../../ui/table';
 import { formats, listed, robustnessSummary, type Precision, type ShownCoef } from '../shared';
 import { LockedBar, NoLockedModel, focusIn, frameOf, seOf } from '../result/locked';
 import { automaticRows, leftOut, type Alternative } from './alternatives';
-import { debatableControls, groupingColumn } from './answers';
+import { debatableControls, groupingColumn } from '../check';
 import './robustness.css';
 
 export function Robustness({ threadId }: { threadId: string }) {

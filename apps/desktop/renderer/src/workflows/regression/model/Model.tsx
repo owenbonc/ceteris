@@ -6,7 +6,7 @@ import type { Dataset, ModelSpec, Project, Run, RunView, TestRequest, Thread, Va
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
 import { builtFrom, columnName, frameLogs, logColumns, refOf, runName, sameRef, sameValue, variableName } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { actions, useSession } from '../../../state';
+import { actions, useSession, useShownRun } from '../../../state';
 import { Button, IconButton, Tip, cx } from '../../../ui/buttons';
 import { Card, DecisionBar, Skeleton, StepBody } from '../../../ui/card';
 import { Hint, Margin, Teach, useHintDone } from '../../../ui/explain';
@@ -100,26 +100,23 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const key = usePlaceKey();
   const runs = project.runs.filter((r) => r.threadId === thread.id);
   const locked = runs.find((r) => r.id === thread.lockedRunId) ?? null;
-  const start = locked ?? runs.at(-1) ?? null;
+  const run = useShownRun(thread.id);
   const { outcome: outcomeRef, focus: focusRef } = thread.estimand;
   // A line from before the estimand's outcome or variable of interest changed starts again.
   const current = (line: VariableRef[]) => sameRef(line[0] ?? null, focusRef) && !line.some((ref) => sameRef(ref, outcomeRef));
-  const named = start?.spec.regressors.flatMap(
-    (t) => refOf(t, dataset.meta.columns, project.pipelines[start.pipelineHash] ?? dataset.clean, project.recipes[start.recipeHash] ?? dataset.terms) ?? [],
+  const named = run?.spec.regressors.flatMap(
+    (t) => refOf(t, dataset.meta.columns, project.pipelines[run.pipelineHash] ?? dataset.clean, project.recipes[run.recipeHash] ?? dataset.terms) ?? [],
   );
   const fresh = named && current(named) ? named : focusRef ? [focusRef] : [];
-  const [runId, setRunId] = useDraft<string | null>(key, 'run', start?.id ?? null);
-  const run = runs.find((r) => r.id === runId) ?? null;
   const [line, setLine] = useDraft<VariableRef[]>(key, 'terms', fresh);
   const terms = line.flatMap((ref) => variableName(ref, dataset.clean, dataset.terms) ?? []);
   const setTerms = (names: string[]) => {
     setLine(names.flatMap((name) => refOf(name, dataset.meta.columns, dataset.clean, dataset.terms) ?? []));
   };
-  const [se, setSe] = useDraft<SeChoice>(key, 'se', start ? choiceOf(start.spec) : { se: 'HC1' });
+  const [se, setSe] = useDraft<SeChoice>(key, 'se', run ? choiceOf(run.spec) : { se: 'HC1' });
   if (!current(line) && !sameValue(line, fresh)) {
     setLine(fresh);
-    setSe(start ? choiceOf(start.spec) : { se: 'HC1' });
-    setRunId(start?.id ?? null);
+    setSe(run ? choiceOf(run.spec) : { se: 'HC1' });
   }
   const [classical, setClassical] = useDraft(key, 'classical', false);
   const [view, setView] = useState<RunView | null>(null);
@@ -153,20 +150,20 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
 
   const estimated = runs.length > 0 && run !== null;
   const stale = run === null || !matches(terms, se, run);
-  const shown = view?.runId === runId ? view : null;
+  const shown = view?.runId === run?.id ? view : null;
   const looked = runs.some((r) => r.lookedAt !== undefined);
   const number = (r: Run) => runs.indexOf(r) + 1;
 
   useEffect(() => {
-    if (runId === null) return;
+    if (!run) return;
     let live = true;
-    actions.runView(runId).then((next) => {
+    actions.runView(run.id).then((next) => {
       if (live) setView(next);
     }, actions.fail);
     return () => {
       live = false;
     };
-  }, [runId]);
+  }, [run?.id]);
 
   // The specification tests already run on the shown run: the bridge answers each from what it holds.
   useEffect(() => {
@@ -280,7 +277,6 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     try {
       const spec: ModelSpec = { outcome, regressors, ...choice };
       const result = await actions.estimate(thread.id, spec, run?.id);
-      setRunId(result.run.id);
       setView(result.view);
       setWarnings(result.warnings);
       setFailure(null);

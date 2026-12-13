@@ -39,6 +39,7 @@ def test_a_joint_test_is_a_wald_f_under_the_models_se_type_with_the_classical_f_
     close(result["classical"]["statistic"], float(np.squeeze(classical.fvalue)))
     close(result["classical"]["p"], float(classical.pvalue))
     assert result["reading"] == "tenure and tenursq matter together at the 5 percent level."
+    assert result["conclusion"] == {"significant": bool(model.pvalue < 0.05), "borderline": False}
     assert "hc3" not in result
     json.dumps(result, allow_nan=False)
 
@@ -100,6 +101,7 @@ def test_a_coefficient_against_a_value_is_a_t_test_and_reads_its_hypothesis(wage
     close(result["statistic"], float(np.squeeze(model.tvalue)))
     close(result["p"], float(model.pvalue))
     assert "oneSidedP" not in result
+    assert result["conclusion"] == {"significant": bool(model.pvalue < 0.05), "borderline": False}
     assert result["reading"] == "No evidence at the 5 percent level against educ = 0.08."
 
 
@@ -182,6 +184,7 @@ def test_when_hc1_and_hc3_disagree_at_5_percent_the_reading_is_borderline_and_fo
     test = {"kind": "linear", "combination": combination(("PC", 1)), "value": value}
     result = restriction_test(gpa, spec("HC1", regressors, "colGPA"), test, small_sample=True)
     assert result["p"] < 0.05 <= result["hc3"]["p"]
+    assert result["conclusion"] == {"significant": False, "borderline": True}
     assert result["reading"].startswith("No evidence at the 5 percent level against PC = ")
     assert "Borderline: HC1 and HC3 disagree at the 5 percent level" in result["reading"]
 
@@ -250,6 +253,7 @@ def test_a_nested_comparison_tests_the_added_terms_on_the_bigger_runs_sample(wag
     close(result["p"], float(model.pvalue))
     close(result["classical"]["statistic"], by_hand)
     close(result["classical"]["p"], stats.f.sf(by_hand, 2, big.df_resid))
+    assert result["conclusion"] == {"significant": bool(model.pvalue < 0.05), "borderline": False}
     assert "rows" not in result["reading"]
 
 

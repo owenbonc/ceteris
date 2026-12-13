@@ -87,10 +87,12 @@ def _f_test(f: Fit, se: str, restrictions: list[Restriction], says: _Says) -> di
     matrix, values = _matrix(f, restrictions)
     model = wald(f.model, matrix, values)
     hc3 = wald(f.hc3, matrix, values) if f.hc3 is not None else None
+    verdict = conclusion(model["p"], hc3, se)
     return {
         **model,
         "df": [len(restrictions), inference_df(f.model)],
-        "reading": _reading(conclusion(model["p"], hc3, se), says, restrictions),
+        "reading": _reading(verdict, says, restrictions),
+        "conclusion": verdict.verdict(),
         "terms": _terms(restrictions),
         "hypothesis": ", ".join(map(_written, restrictions)),
         "classical": wald(f.classical, matrix, values),
@@ -115,11 +117,13 @@ def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None) ->
         f"The data reject {hypothesis} at the 5 percent level.",
         f"No evidence at the 5 percent level against {hypothesis}.",
     )
+    verdict = conclusion(model["p"], hc3, se)
     return {
         "test": "linear",
         **model,
         "df": [inference_df(f.model)],
-        "reading": _reading(conclusion(model["p"], hc3, se), says, [restriction]),
+        "reading": _reading(verdict, says, [restriction]),
+        "conclusion": verdict.verdict(),
         "terms": _terms([restriction]),
         "hypothesis": hypothesis,
         "classical": t(f.classical, one_sided=False),

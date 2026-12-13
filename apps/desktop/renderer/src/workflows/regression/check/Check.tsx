@@ -1,5 +1,608 @@
-import { StepPlaceholder } from '../../../shell/Placeholder';
+// Check (5.6): the assumption cards as rows, each opening in the side peek, and the decision bar with the model's
+// precision beside Lock and see result, the app's one reveal path from a step (rule 5). Nothing here reads a hidden
+// number: the run's view carries none before the lock, and only actions.lock reveals.
+import type { Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TestKind, Thread } from '@ceteris/contracts';
+import { builtFrom, columnName, frameLogs, variableName } from '@ceteris/project';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { actions, engine, useSession, useSettings, useShownRun } from '../../../state';
+import { Button, cx, IconButton, Tip } from '../../../ui/buttons';
+import { Card, DecisionBar, EmptyState, Skeleton, StepBody } from '../../../ui/card';
+import { Margin, Teach } from '../../../ui/explain';
+import { formatCount } from '../../../ui/format';
+import { attempt } from '../../../ui/failure';
+import { InfoLink } from '../../../ui/help';
+import { Icon } from '../../../ui/icons';
+import { ExpandView, SidePeek } from '../../../ui/overlays';
+import { useDraft, usePlaceKey } from '../../../ui/place';
+import { STATUS, StatusLegend, StatusSymbol, type Status } from '../../../ui/status';
+import { formats, pText, seName, type Precision } from '../shared';
+import { asksWhySwitch, CARDS, cardStatus, DIAGNOSTICS, firstLook, GROUPS, labelIfLocked, openCards, ORDER, REASONING, reasonedLine, rejects, type CardId, type ReasoningId, type Verdicts } from './cards';
+import { controlRows, pairReason, type ControlRow } from './controls';
+import { LockDialog, type OpenCard } from './LockDialog';
+import { cardNotes, LIST_NOTES } from './notes';
+import { BadControls, MarkReasoned, Measurement, Omitted, Proxy, Selection, savedCard } from './Reasoning';
+import { Influence, Mlr1, Mlr3, Mlr5, Mlr6, readings, robustSes, type Evidence, type Tests } from './TestCards';
+import './check.css';
 
 export function Check({ threadId }: { threadId: string }) {
-  return <StepPlaceholder route={`estimand/${threadId}/check`} owner="G: Check and lock" />;
+  const session = useSession();
+  const run = useShownRun(threadId);
+  const thread = session?.project.threads.find((t) => t.id === threadId);
+  const dataset = session?.project.datasets.find((d) => d.meta.hash === thread?.dataset);
+  // During a step transition the old route draws for a frame with its thread gone: draw nothing.
+  if (!session || !thread || !dataset) return null;
+  if (!run)
+    return (
+      <StepBody>
+        <EmptyState
+          icon="eqn"
+          title="Estimate a model first"
+          action={
+            <Button
+              onClick={() => {
+                actions.navigate({ screen: 'estimand', threadId, step: 'model' });
+              }}
+            >
+              Go to Model
+            </Button>
+          }
+        />
+      </StepBody>
+    );
+  return <CheckStep key={`${run.id}:${String(thread.smallSample)}`} project={session.project} log={session.log} thread={thread} dataset={dataset} run={run} />;
+}
+
+/** "Smallest effect this model could detect …": the minimum detectable effect and the SE it comes from (5.5). */
+function MdeLine({ precision, outcome, focus, digits }: { precision: { mde: number; se: number; label: string }; outcome: string; focus: string; digits: Precision }) {
+  const f = formats(digits);
+  return (
+    <span className="tn check-mde-line">
+      <span>
+        Smallest effect this model could detect <b>{f.value(precision.mde)}</b> in {outcome} per unit of {focus}
+      </span>{' '}
+      ·{' '}
+      <span>
+        SE of {focus} <b>{f.value(precision.se)}</b> ({precision.label})
+      </span>
+    </span>
+  );
+}
+
+const time = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+function CheckStep({ project, log, thread, dataset, run }: { project: Project; log: LogEntry[]; thread: Thread; dataset: Dataset; run: Run }) {
+  const clean = project.pipelines[run.pipelineHash] ?? dataset.clean;
+  const recipes = project.recipes[run.recipeHash] ?? dataset.terms;
+  const focus = (thread.estimand.focus && variableName(thread.estimand.focus, clean, recipes)) ?? run.spec.regressors[0] ?? '';
+  const outcome = run.spec.outcome;
+  const [view, setView] = useState<RunView | null>(null);
+  const [tests, setTests] = useState<Tests>({});
+  const [diagnose, setDiagnose] = useState<DiagnoseResult | null>(null);
+  const [cleaned, setCleaned] = useState<number | null>(null);
+  const [open, setOpen] = useState<CardId | null>(null);
+  const [tab, setTab] = useDraft<ReasoningId>(usePlaceKey(), 'mlr4-tab', 'mlr4-omitted');
+  const [expanded, setExpanded] = useState<'list' | 'card' | 'mde' | null>(null);
+  const [locking, setLocking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const rows = useRef(new Map<CardId, HTMLButtonElement>());
+  const back = useRef<HTMLElement | null>(null);
+  const done = useRef<HTMLButtonElement>(null);
+  const { explanations } = useSettings();
+
+  useEffect(() => {
+    let live = true;
+    const key = { dataset: dataset.meta.hash, pipeline: run.pipelineHash, recipes: run.recipeHash };
+    // The view first, so the bridge holds the run before the tests ask for it.
+    void actions
+      .runView(run.id)
+      .then(async (next) => {
+        if (!live) return;
+        setView(next);
+        await Promise.all(
+          DIAGNOSTICS.map(async (kind) => {
+            const test = await actions.runTest(run.id, { kind });
+            if (live) setTests((done) => ({ ...done, [kind]: test }));
+          }),
+        );
+      })
+      .catch(actions.fail);
+    engine.request('diagnose', { key, spec: run.spec }).then((next) => {
+      if (live) setDiagnose(next);
+    }, actions.fail);
+    engine.request('applyPipeline', { dataset: dataset.meta.hash, clean, terms: recipes }).then((next) => {
+      if (live) setCleaned(next.meta.rows);
+    }, actions.fail);
+    return () => {
+      live = false;
+    };
+    // A run's spec and snapshots never change; the step remounts for another run or the small-sample rule.
+  }, []);
+
+  const verdicts: Verdicts = {};
+  for (const kind of DIAGNOSTICS) {
+    const test = tests[kind];
+    const verdict = test ? rejects(test) : null;
+    if (verdict !== null) verdicts[kind] = verdict;
+  }
+  const context = { cards: thread.cards, verdicts, estimated: view !== null };
+  const status = (card: CardId) => cardStatus(card, context);
+  const locked = thread.lockedRunId === run.id;
+  const columns = dataset.meta.columns.map((c) => columnName(c.name, clean));
+  const logs = frameLogs(dataset, clean);
+  const evidence: Evidence = { view, tests, diagnose, focus, outcome, related: (a, b) => pairReason(a, b, recipes, logs) };
+  const built = builtFrom(focus, recipes, logs);
+  const controls = controlRows(
+    run.spec.regressors.filter((r) => !built.has(r)),
+    { columns: dataset.meta.columns, clean, recipes, logs },
+  );
+  const robust = view !== null && robustSes(view);
+  const reasoned = reasonedLine(thread.cards);
+
+  function finding(card: CardId, precision: Precision): string {
+    const f = formats(precision);
+    const p = (kind: TestKind) => {
+      const test = tests[kind];
+      return test?.state === 'shown' ? `p ${pText(f.p(test.hc3?.p ?? test.p))}` : '';
+    };
+    switch (card) {
+      case 'mlr1':
+        return tests.reset ? `RESET ${p('reset')}` : '';
+      case 'mlr3': {
+        const highest = diagnose?.vif.reduce((top, v) => (v.value > top ? v.value : top), 0);
+        return highest ? `Highest VIF ${f.value(highest)}` : '';
+      }
+      case 'mlr2': {
+        if (status('mlr2') === 'reasoned') return 'Reasoned through';
+        const lost = Object.entries(view?.rowsLost ?? {}).filter(([, n]) => n > 0);
+        return lost.length === 0 ? 'No rows lost to missing values' : `Rows lost to missing ${lost.map(([v]) => v).join(', ')}`;
+      }
+      case 'mlr4':
+        return reasoned;
+      case 'mlr5':
+        if (status('mlr5') === 'violated') return robust ? 'Handled by robust SEs' : 'Classical SEs assume equal spread';
+        return status('mlr5') === 'looks-fine' ? 'No evidence against equal spread' : '';
+      case 'mlr6':
+        if (status('mlr6') === 'violated') return robust ? `Not needed: robust SEs, ${formatCount(view.n)} rows` : 'Matters for classical SEs in small samples';
+        return status('mlr6') === 'looks-fine' ? `Jarque-Bera ${p('jarqueBera')}` : '';
+      case 'influence': {
+        if (!diagnose) return '';
+        const n = diagnose.influential.rows.length;
+        return n === 0 ? 'None above the cut-off' : `${String(n)} above the cut-off`;
+      }
+    }
+  }
+
+  const go = (step: number) => {
+    if (open === null) return;
+    setOpen(ORDER[(ORDER.indexOf(open) + step + ORDER.length) % ORDER.length] ?? open);
+  };
+  // Kept after closing, so the peek's close finds the row of the card it showed last.
+  if (open !== null) back.current = rows.current.get(open) ?? null;
+
+  // Moving to another card can unmount what had focus; focus stays in the peek, so Escape and the keys keep working.
+  useEffect(() => {
+    const popup = document.querySelector<HTMLElement>('.peek');
+    if (open !== null && popup && !popup.contains(document.activeElement)) done.current?.focus();
+  }, [open]);
+
+  // Up and down move between cards without closing, unless a control that uses those keys has focus.
+  useEffect(() => {
+    if (open === null) return;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.key !== 'ArrowUp' && event.key !== 'ArrowDown') || event.altKey || event.metaKey || event.ctrlKey || expanded !== null) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [role="radio"], [role="listbox"], [role="option"], [role="menu"], [role="menuitem"], [role="combobox"]')) return;
+      event.preventDefault();
+      go(event.key === 'ArrowDown' ? 1 : -1);
+    };
+    // Capture: the dialog keeps its own key events from bubbling to the document.
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+    };
+  });
+
+  const fixInModel = () => {
+    actions.navigate({ screen: 'estimand', threadId: thread.id, step: 'model' });
+  };
+
+  // The statuses as known now: a testable card whose test hasn't answered is recorded open, as still checking.
+  const stillOpen = openCards(context);
+  const openList: OpenCard[] = stillOpen.map((card) => {
+    const s = status(card) ?? 'not-checked';
+    return { id: card, name: CARDS[card].name, status: s, detail: card === 'mlr4' ? reasoned : s === 'cant-test' ? 'no reasoning yet' : 'still checking' };
+  });
+  const whySwitch = asksWhySwitch(log, thread.id, run.id);
+  const runs = project.runs.filter((r) => r.threadId === thread.id);
+  const runLabel = (id: string) => `Run ${String(runs.findIndex((r) => r.id === id) + 1)}`;
+  const lastLook = log.findLast((entry): entry is Extract<LogEntry, { type: 'look' }> => entry.type === 'look' && entry.threadId === thread.id);
+  const first = firstLook(log, thread.id);
+
+  const lock = async (reason?: string): Promise<boolean> => {
+    setBusy(true);
+    try {
+      await actions.lock(thread.id, run.id, stillOpen, reason);
+      actions.navigate({ screen: 'estimand', threadId: thread.id, step: 'result' });
+      return true;
+    } catch (error) {
+      actions.fail(error);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const focusCoef = view?.coefs.find((c) => c.term === focus);
+  const precision = focusCoef && view && { se: focusCoef.hc3?.se ?? focusCoef.se, label: focusCoef.hc3 ? 'HC3' : seName(view.seType), mde: view.mde };
+  const lockedAt = thread.lockLog.findLast((entry) => entry.runId === run.id)?.at;
+
+  return (
+    <>
+      <div className="check-row">
+        <StepBody>
+          <Card
+            title="Assumptions"
+            className="check-list"
+            onExpand={() => {
+              setExpanded('list');
+            }}
+          >
+            <div className="check-legend">
+              <StatusLegend />
+              <InfoLink entry="status" />
+            </div>
+            {GROUPS.map((group) => (
+              <section key={group.name} className="check-group" aria-labelledby={`check-${group.name}`}>
+                <h4 className="check-group-name" id={`check-${group.name}`}>
+                  {group.name}
+                </h4>
+                {group.cards.map((card) => {
+                  const s = status(card);
+                  const found = finding(card, 'display');
+                  return (
+                    <button
+                      key={card}
+                      type="button"
+                      className="check-item"
+                      aria-haspopup="dialog"
+                      ref={(node) => {
+                        if (node) rows.current.set(card, node);
+                        else rows.current.delete(card);
+                      }}
+                      onClick={() => {
+                        setOpen(card);
+                      }}
+                    >
+                      {s ? (
+                        <Tip label={STATUS[s].label}>
+                          <span className={`status status-${s}`} role="img" aria-label={STATUS[s].label}>
+                            <Icon name={STATUS[s].icon} />
+                          </span>
+                        </Tip>
+                      ) : (
+                        <span className="status" aria-hidden="true">
+                          <Icon name="pin" />
+                        </span>
+                      )}
+                      <span className="check-name">{CARDS[card].name}</span>
+                      <span className="check-found tn">{found || (view ? '' : <Skeleton width={120} />)}</span>
+                      <Icon name="chev" small />
+                    </button>
+                  );
+                })}
+              </section>
+            ))}
+          </Card>
+        </StepBody>
+        <Margin>
+          {LIST_NOTES.map(([title, text]) => (
+            <Teach key={title} title={title}>
+              {text}
+            </Teach>
+          ))}
+        </Margin>
+      </div>
+
+      {locked ? (
+        <DecisionBar
+          back={
+            <>
+              <Tip label="Unlock to change this model. The result you saw stays in History.">
+                <Button icon="unlock" onClick={() => { attempt(actions.unlock(thread.id)); }}>
+                  Unlock
+                </Button>
+              </Tip>
+              {lockedAt && (
+                <span className="small muted check-locked">
+                  <Icon name="lock" small /> Locked {time(lockedAt)}
+                </span>
+              )}
+            </>
+          }
+        >
+          <Button onClick={fixInModel}>Fix in Model</Button>
+          <Button
+            variant="primary"
+            trailingIcon="arrowr"
+            onClick={() => {
+              actions.navigate({ screen: 'estimand', threadId: thread.id, step: 'result' });
+            }}
+          >
+            Next: Result
+          </Button>
+        </DecisionBar>
+      ) : (
+        <DecisionBar
+          note={
+            precision ? (
+              <span className="check-mde">
+                <MdeLine precision={precision} outcome={outcome} focus={focus} digits="display" />
+                <InfoLink entry="mde" />
+                <IconButton
+                  icon="expand"
+                  size="sm"
+                  label="Expand the minimum detectable effect"
+                  onClick={() => {
+                    setExpanded('mde');
+                  }}
+                />
+              </span>
+            ) : (
+              <Skeleton width={420} />
+            )
+          }
+        >
+          <Button onClick={fixInModel}>Fix in Model</Button>
+          <InfoLink entry="lockrule" />
+          <Button
+            variant="primary"
+            icon="lock"
+            aria-haspopup="dialog"
+            disabled={busy}
+            onClick={() => {
+              if (stillOpen.length === 0 && !whySwitch && !first) void lock();
+              else setLocking(true);
+            }}
+          >
+            Lock and see result
+          </Button>
+        </DecisionBar>
+      )}
+
+      <SidePeek
+        className="check-peek"
+        open={open !== null}
+        onOpenChange={(next) => {
+          if (!next) setOpen(null);
+        }}
+        initialFocus={done}
+        finalFocus={back}
+        title={
+          open && (
+            <span className="peek-name">
+              {status(open) ? <StatusSymbol status={status(open) as Status} /> : <Icon name="pin" />}
+              {CARDS[open].name}
+              {status(open) && <InfoLink entry="status" />}
+            </span>
+          )
+        }
+        actions={
+          <>
+            {open && ['mlr1', 'mlr3', 'mlr5', 'mlr6', 'influence'].includes(open) && (
+              <IconButton
+                icon="expand"
+                label="Expand"
+                onClick={() => {
+                  setExpanded('card');
+                }}
+              />
+            )}
+            <IconButton icon="chevu" label="Previous card (up arrow)" onClick={() => { go(-1); }} />
+            <IconButton icon="chevd" label="Next card (down arrow)" onClick={() => { go(1); }} />
+          </>
+        }
+        footer={
+          open && (
+            <>
+              <span className="small check-fails">
+                {CARDS[open].fails && (
+                  <>
+                    <b>If it fails</b> · {open === 'mlr4' ? `the estimate on ${focus} is biased, and more data doesn't fix it` : CARDS[open].fails}
+                  </>
+                )}
+              </span>
+              {(open === 'mlr1' || open === 'mlr5') && <Button onClick={fixInModel}>Fix in Model</Button>}
+              {open === 'mlr2' && <MarkReasoned saved={savedCard(thread.id, thread.cards, 'mlr2')} />}
+              {open === 'mlr4' && <MarkReasoned saved={savedCard(thread.id, thread.cards, tab)} />}
+              <Button
+                ref={done}
+                variant="primary"
+                onClick={() => {
+                  setOpen(null);
+                }}
+              >
+                Done
+              </Button>
+            </>
+          )
+        }
+      >
+        {open && (
+          <div className={cx('peek-wrap', explanations === 'detailed' && 'peek-cols')}>
+            <div className="peek-main">
+              {open === 'mlr4' && <Tabs value={tab} onChange={setTab} />}
+              <CardBody
+                card={open}
+                tab={tab}
+                evidence={evidence}
+                precision="display"
+                thread={thread}
+                loaded={dataset.meta.rows}
+                cleaned={cleaned}
+                columns={columns}
+                controls={controls}
+                fixInModel={fixInModel}
+              />
+            </div>
+            {explanations === 'detailed' && (
+              <aside className="peek-notes" aria-label="Notes">
+                <h2 className="margin-head">
+                  <Icon name="book" small />
+                  In detail
+                </h2>
+                {readings(open, tests).map((text) => (
+                  <Teach key={text}>{text}</Teach>
+                ))}
+                {cardNotes(open, tab, { focus, outcome }).map(([title, text]) => (
+                  <Teach key={title} title={title}>
+                    {text}
+                  </Teach>
+                ))}
+              </aside>
+            )}
+          </div>
+        )}
+      </SidePeek>
+
+      <ExpandView
+        className={cx('check-x', expanded === 'card' && open === 'mlr3' && 'check-x-wide')}
+        open={expanded !== null}
+        onOpenChange={(next) => {
+          if (!next) setExpanded(null);
+        }}
+        title={expanded === 'list' ? 'Assumptions' : expanded === 'mde' ? 'Minimum detectable effect' : open ? CARDS[open].name : ''}
+      >
+        {expanded === 'list' && (
+          <ul className="check-full pad">
+            {ORDER.map((card) => (
+              <li key={card}>
+                <b>{CARDS[card].name}</b> <span className="tn">{finding(card, 'full')}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {expanded === 'mde' && precision && (
+          <p className="pad">
+            <MdeLine precision={precision} outcome={outcome} focus={focus} digits="full" />
+          </p>
+        )}
+        {expanded === 'card' && open && (
+          <div className="pad stack check-x-body">
+            <CardBody
+              card={open}
+              tab={tab}
+              evidence={evidence}
+              precision="full"
+              thread={thread}
+              loaded={dataset.meta.rows}
+              cleaned={cleaned}
+              columns={columns}
+              controls={controls}
+              fixInModel={fixInModel}
+            />
+          </div>
+        )}
+      </ExpandView>
+
+      <LockDialog
+        open={locking}
+        onOpenChange={setLocking}
+        cards={openList}
+        focus={focus}
+        firstLook={first}
+        whySwitch={whySwitch}
+        label={labelIfLocked(log, thread.id, run.id)}
+        seen={lastLook ? { run: runLabel(lastLook.runId), at: time(lastLook.at) } : null}
+        current={runLabel(run.id)}
+        onLock={lock}
+      />
+    </>
+  );
+}
+
+/** MLR.4's four reasoning cards as tabs: left and right move between them, as people expect of tabs. */
+function Tabs({ value, onChange }: { value: ReasoningId; onChange: (tab: ReasoningId) => void }) {
+  const move = (event: ReactKeyboardEvent, at: number) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    const next = REASONING[(at + (event.key === 'ArrowRight' ? 1 : -1) + REASONING.length) % REASONING.length];
+    if (!next) return;
+    onChange(next.id);
+    document.getElementById(`tab-${next.id}`)?.focus();
+  };
+  return (
+    <div className="check-tabs" role="tablist" aria-label="Reasoning cards">
+      {REASONING.map((r, i) => (
+        <button
+          key={r.id}
+          id={`tab-${r.id}`}
+          type="button"
+          role="tab"
+          className="chip chip-choice"
+          aria-selected={r.id === value}
+          aria-controls="check-tabpanel"
+          data-checked={r.id === value ? '' : undefined}
+          tabIndex={r.id === value ? 0 : -1}
+          onClick={() => {
+            onChange(r.id);
+          }}
+          onKeyDown={(event) => {
+            move(event, i);
+          }}
+        >
+          {r.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function CardBody({
+  card,
+  tab,
+  evidence,
+  precision,
+  thread,
+  loaded,
+  cleaned,
+  columns,
+  controls,
+  fixInModel,
+}: {
+  card: CardId;
+  tab: ReasoningId;
+  evidence: Evidence;
+  precision: Precision;
+  thread: Thread;
+  loaded: number;
+  cleaned: number | null;
+  columns: string[];
+  controls: ControlRow[];
+  fixInModel: () => void;
+}) {
+  const selection = savedCard(thread.id, thread.cards, 'mlr2');
+  const reasoning = savedCard(thread.id, thread.cards, tab);
+  const { focus, outcome } = evidence;
+  switch (card) {
+    case 'mlr1':
+      return <Mlr1 evidence={evidence} precision={precision} />;
+    case 'mlr3':
+      return <Mlr3 evidence={evidence} precision={precision} />;
+    case 'mlr5':
+      return <Mlr5 evidence={evidence} precision={precision} />;
+    case 'mlr6':
+      return <Mlr6 evidence={evidence} precision={precision} />;
+    case 'influence':
+      return <Influence evidence={evidence} precision={precision} />;
+    case 'mlr2':
+      return <Selection saved={selection} view={evidence.view} loaded={loaded} cleaned={cleaned} columns={columns} fixInModel={fixInModel} />;
+    case 'mlr4':
+      return (
+        <div role="tabpanel" id="check-tabpanel" aria-labelledby={`tab-${tab}`} className="stack check-tabpanel" key={tab}>
+          {tab === 'mlr4-omitted' && <Omitted saved={reasoning} focus={focus} outcome={outcome} />}
+          {tab === 'mlr4-measurement' && <Measurement saved={reasoning} focus={focus} outcome={outcome} />}
+          {tab === 'mlr4-proxy' && <Proxy saved={reasoning} focus={focus} outcome={outcome} columns={columns} />}
+          {tab === 'mlr4-bad' && <BadControls saved={reasoning} cards={thread.cards} focus={focus} outcome={outcome} controls={controls} />}
+        </div>
+      );
+  }
 }
