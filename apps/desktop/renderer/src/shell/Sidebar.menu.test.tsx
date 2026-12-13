@@ -20,7 +20,9 @@ const project = (id: string, name: string, daysAgo: number, created: string): Re
 const wages = project('w', 'Returns to education', 0, '2026-12-01T09:00:00.000Z');
 const crime = project('c', 'Crime and police', 1, '2026-12-03T09:00:00.000Z');
 const houses = project('h', 'House prices', 2, '2026-12-02T09:00:00.000Z');
-const groups: ProjectGroup[] = [{ id: 'g', name: 'Dissertation', projects: ['h'] }];
+// Never saved: it lives as its working copy (5.11).
+const draft: RecentProject = { ...project('n', 'Draft question', 3, '2026-12-04T09:00:00.000Z'), path: null };
+const groups: ProjectGroup[] = [{ id: 'g', name: 'Dissertation', projects: ['h', 'n'] }];
 
 const answers: Record<string, unknown> = {};
 const invoke = vi.fn((channel: string, _input?: unknown) => Promise.resolve(answers[channel]));
@@ -33,7 +35,7 @@ beforeEach(async () => {
   Object.assign(answers, {
     'settings:get': { explanations: 'concise', tipsDone: [] },
     'sidebar:get': { first: 'groups', sort: 'recent' },
-    'project:recent': [wages, crime, houses],
+    'project:recent': [wages, crime, houses, draft],
     'project:archived': [],
     'groups:list': groups,
     'project:recoverable': [],
@@ -223,3 +225,28 @@ test('Archive leaves the sidebar; Search lists the project under Archived, where
   expect(open).toHaveBeenCalledWith('/p/c.ctrs', undefined);
 });
 
+test('a project with no file offers Delete project… and never Remove from the list; one with a file the other way round', async () => {
+  const user = userEvent.setup();
+  const remove = vi.spyOn(actions, 'deleteProject').mockResolvedValue();
+  await user.click(screen.getByRole('button', { name: 'Dissertation' }));
+  await user.click(screen.getByRole('button', { name: 'Draft question: project menu' }));
+  await screen.findByRole('menu', { name: 'Project menu' });
+  expect(menuItems('Project menu')).toEqual(expect.arrayContaining([expect.stringMatching(/^Archive/), expect.stringMatching(/^Delete project…/)] as unknown[]));
+  expect(menuItems('Project menu').some((item) => item.startsWith('Remove from the list'))).toBe(false);
+  await user.click(screen.getByRole('menuitem', { name: /^Delete project…/ }));
+  expect(remove).toHaveBeenCalledWith('n');
+  await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
+
+  await user.click(screen.getByRole('button', { name: 'Returns to education: project menu' }));
+  await screen.findByRole('menu', { name: 'Project menu' });
+  expect(menuItems('Project menu').some((item) => item.startsWith('Remove from the list'))).toBe(true);
+  expect(menuItems('Project menu').some((item) => item.startsWith('Delete project'))).toBe(false);
+});
+
+test('a project with no file opens from its row through its working copy', async () => {
+  const user = userEvent.setup();
+  const restore = vi.spyOn(actions, 'restoreProject').mockResolvedValue();
+  await user.click(screen.getByRole('button', { name: 'Dissertation' }));
+  await user.click(screen.getByRole('button', { name: 'Draft question' }));
+  expect(restore).toHaveBeenCalledWith('n', undefined);
+});

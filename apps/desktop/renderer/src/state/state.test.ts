@@ -110,7 +110,7 @@ function fakeMain() {
   const places = new Map<string, ProjectPlace>();
   const sent: { channel: Channel; input: Record<string, unknown> }[] = [];
   const listeners = new Map<AppEvent, (payload: unknown) => void>();
-  let closing: 'closed' | 'cancelled' | Error = 'closed';
+  let closing: Error | null = null;
   let opensWith: string[] = [];
   let picked: string | null = null;
   let held: { channel: Channel; when: (input: Record<string, unknown>) => boolean; until: Promise<undefined> } | undefined;
@@ -164,13 +164,24 @@ function fakeMain() {
         return { path: saved.path, projectId: saved.project.id };
       }
       case 'project:close': {
-        if (closing instanceof Error) throw closing;
-        if (closing === 'cancelled') return closing;
+        if (closing) throw closing;
         const saved = copy(input.projectId as string);
         if (input.place) places.set(saved.project.id, input.place as ProjectPlace);
-        if (saved.path !== null) files.set(saved.path, structuredClone({ ...saved, analysis: input.analysis }));
-        copies.delete(saved.project.id);
-        return 'closed';
+        // A project with no file keeps its working copy (5.11).
+        if (saved.path !== null) {
+          files.set(saved.path, structuredClone({ ...saved, analysis: input.analysis }));
+          copies.delete(saved.project.id);
+        }
+        return undefined;
+      }
+      case 'project:restore': {
+        const kept = copy(input.projectId as string);
+        return { project: kept.project, path: kept.path, log: kept.log, warnings: [], place: places.get(kept.project.id) ?? null } satisfies OpenedProject;
+      }
+      case 'project:rename': {
+        const renamed = copy(input.projectId as string);
+        renamed.project = { ...renamed.project, name: input.name as string };
+        return undefined;
       }
       case 'app:quit':
         return undefined;
@@ -216,9 +227,8 @@ function fakeMain() {
     picks(path: string | null) {
       picked = path;
     },
-    /** How project:close answers: closed, the user's Cancel, or a failure. */
-    closes(answer: 'closed' | 'cancelled' | Error) {
-      closing = answer;
+    closeFails(error: Error | null) {
+      closing = error;
     },
     /** Holds the answers to matching calls until the returned function is called, which fails them when given an error. */
     hold(channel: Channel, when: (input: Record<string, unknown>) => boolean) {
@@ -793,26 +803,143 @@ describe('quitting', () => {
     expect(store.useSession()).toBeNull();
   });
 
-  it('keeps the app running when the user cancels closing a project never saved', async () => {
+  it('keeps a project with no file: closing asks nothing, and its working copy stays for the sidebar', async () => {
     await ready();
-    main.closes('cancelled');
+    const { project } = session();
     main.emit('app:closeRequested');
     await vi.waitFor(() => {
-      expect(main.sent('project:close')).toHaveLength(1);
+      expect(main.sent('app:quit')).toHaveLength(1);
+    });
+    expect(main.copies.get(project.id)?.project).toEqual(project);
+    expect(main.sent('project:save')).toEqual([]);
+  });
+
+  it('waits for every change to reach the working copy before closing, so a quit right after an edit loses nothing', async () => {
+    await ready();
+    const release = main.hold('project:write', () => true);
+    const renaming = store.actions.renameProject('Edited just before quitting');
+    main.emit('app:closeRequested');
+    await settle();
+    expect(main.sent('project:close')).toEqual([]);
+    expect(main.sent('app:quit')).toEqual([]);
+    release();
+    await renaming;
+    await vi.waitFor(() => {
+      expect(main.sent('app:quit')).toHaveLength(1);
+    });
+    const order = main.calls().map((c) => c.channel);
+    expect(order.lastIndexOf('project:write')).toBeLessThan(order.indexOf('project:close'));
+    expect([...main.copies.values()][0]?.project.name).toBe('Edited just before quitting');
+  });
+
+  it('closes once when quit is asked twice in a row, and quits', async () => {
+    await ready();
+    main.emit('app:closeRequested');
+    main.emit('app:closeRequested');
+    await vi.waitFor(() => {
+      expect(main.sent('app:quit').length).toBeGreaterThan(0);
+    });
+    await settle();
+    expect(main.sent('project:close')).toHaveLength(1);
+    expect(store.useFailure()).toBeNull();
+  });
+
+  it('stays open and says why when the file can’t be written, and quits keeping the working copy when asked again', async () => {
+    await ready();
+    main.closeFails(new Error('Ceteris couldn’t write returns.ctrs: the disk is full.'));
+    main.emit('app:closeRequested');
+    await vi.waitFor(() => {
+      expect(store.useFailure() ?? '').toMatch(/couldn’t write returns\.ctrs: the disk is full\. Quit again to leave it/);
+    });
+    expect(main.sent('app:quit')).toEqual([]);
+    expect(store.useSession()).not.toBeNull();
+    main.emit('app:closeRequested');
+    await vi.waitFor(() => {
+      expect(main.sent('app:quit')).toHaveLength(1);
+    });
+    expect(main.copies.size).toBe(1);
+  });
+
+  it('says why again when a later quit can’t write its file, after a close went through in between', async () => {
+    await ready();
+    const full = new Error('Ceteris couldn’t write returns.ctrs: the disk is full.');
+    main.closeFails(full);
+    main.emit('app:closeRequested');
+    await vi.waitFor(() => {
+      expect(store.useFailure() ?? '').toMatch(/Quit again to leave it/);
+    });
+    store.actions.dismissFailure();
+    main.closeFails(null);
+    await store.actions.closeProject();
+
+    await ready();
+    main.closeFails(full);
+    main.emit('app:closeRequested');
+    await vi.waitFor(() => {
+      expect(store.useFailure() ?? '').toMatch(/Quit again to leave it/);
     });
     await settle();
     expect(main.sent('app:quit')).toEqual([]);
     expect(store.useSession()).not.toBeNull();
   });
 
-  it('still quits when closing fails, leaving the working copy for the next launch to restore', async () => {
-    await ready();
-    main.closes(new Error('disk full'));
+  it('closes a project still starting when quit comes, with its dataset and question, before the app quits', async () => {
+    expect(store.useSession()).toBeNull();
+    const release = main.hold('project:addData', () => true);
+    const starting = store.actions.start({ question, dataset: wage1, groupId: null });
+    await vi.waitFor(() => {
+      expect(main.sent('project:addData')).toHaveLength(1);
+    });
     main.emit('app:closeRequested');
+    await settle();
+    expect(main.sent('app:quit')).toEqual([]);
+    release();
+    await starting;
     await vi.waitFor(() => {
       expect(main.sent('app:quit')).toHaveLength(1);
     });
-    expect(main.copies.size).toBe(1);
+    const order = main.calls().map((c) => c.channel);
+    expect(order.indexOf('project:close')).toBeGreaterThan(order.lastIndexOf('project:write'));
+    expect(order.indexOf('project:close')).toBeLessThan(order.indexOf('app:quit'));
+    const [kept] = [...main.copies.values()];
+    expect(kept?.project.threads.map((t) => t.estimand.text)).toEqual([question]);
+    expect(kept?.data.has(file)).toBe(true);
+  });
+
+  it('renames the project by its id once its queued close is done, so the rename is never dropped', async () => {
+    await ready();
+    const { project } = session();
+    const release = main.hold('project:close', () => true);
+    const closing = store.actions.closeProject();
+    const renaming = store.actions.renameProject('Renamed while closing');
+    await settle();
+    release();
+    await closing;
+    await expect(renaming).resolves.toBeUndefined();
+    expect(main.sent('project:rename')).toEqual([{ projectId: project.id, name: 'Renamed while closing' }]);
+    expect(main.copies.get(project.id)?.project.name).toBe('Renamed while closing');
+  });
+
+  it('opens a project with no file from its row through its working copy, at the step it closed on', async () => {
+    const threadId = await ready();
+    store.actions.navigate({ screen: 'estimand', threadId, step: 'estimand' });
+    const { project } = session();
+    await store.actions.closeProject();
+    await store.actions.openListed({ id: project.id, path: null });
+    expect(main.sent('project:restore')).toEqual([{ projectId: project.id }]);
+    expect(main.sent('project:open')).toEqual([]);
+    expect(session().project).toEqual(project);
+    expect(store.useRoute()).toEqual({ screen: 'estimand', threadId, step: 'estimand' });
+  });
+
+  it('keeps the project open when Close can’t write its file', async () => {
+    await ready();
+    main.closeFails(new Error('Ceteris couldn’t write returns.ctrs: its folder is gone.'));
+    await expect(store.actions.closeProject()).rejects.toThrow('its folder is gone');
+    expect(store.useSession()).not.toBeNull();
+    main.closeFails(null);
+    await store.actions.closeProject();
+    expect(store.useSession()).toBeNull();
   });
 });
 

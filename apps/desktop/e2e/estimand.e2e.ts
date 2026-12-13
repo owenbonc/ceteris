@@ -47,9 +47,6 @@ test.beforeAll(async () => {
     if (message.type() === 'error') errors.push(message.text());
   });
   page.on('pageerror', (error) => errors.push(error.message));
-  await ceteris.evaluate(({ dialog }) => {
-    Object.assign(dialog, { showMessageBox: () => Promise.resolve({ response: 1, checkboxChecked: false }) });
-  });
   await size(1512, 945);
 });
 
@@ -75,6 +72,7 @@ test('a question with WAGE1 opens its Estimand page, picked to WAGE1, with Next 
 test('the outcome and the variable of interest are picked from menus that end with Build a term', async () => {
   await page.getByRole('button', { name: 'Outcome: choose a variable' }).click();
   await page.getByRole('menuitem', { name: /^lwage( |$)/ }).click();
+  await expect(page.getByRole('menuitem', { name: /^lwage( |$)/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Outcome: lwage' })).toBeVisible();
   await page.getByRole('button', { name: 'Variable of interest: choose a variable' }).click();
   await expect(page.getByRole('menuitem', { name: /Build a term/ })).toBeVisible();
@@ -98,6 +96,7 @@ test('combination dummies from female and married name single men as the base gr
   await builder().getByRole('tab', { name: 'Dummies' }).click();
   await builder().getByRole('button', { name: 'Choose a column' }).click();
   await page.getByRole('menuitem', { name: /^female( |$)/ }).click();
+  await expect(page.getByRole('menuitem', { name: /^female( |$)/ })).toHaveCount(0);
   await builder().getByRole('button', { name: 'Add a column' }).click();
   await page.getByRole('menuitem', { name: /^married( |$)/ }).click();
   await expect(builder().getByText('Base group: female = 0, married = 0')).toBeVisible({ timeout: 30_000 });
@@ -199,7 +198,7 @@ function story(): { project: Project; entries: LogEntry[] } {
 }
 
 test('an estimand started after another’s look says it is exploratory while it is written', async () => {
-  // Main holds one open project: the first one closes through File › Close project, unsaved, before this one is made.
+  // Main holds one open project: the first one closes through File › Close project before this one is made.
   await ceteris.evaluate(({ Menu }) => {
     const close = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu?.items.find((m) => m.label === 'Close Project');
     if (!close) throw new Error('The File menu has no Close Project.');
