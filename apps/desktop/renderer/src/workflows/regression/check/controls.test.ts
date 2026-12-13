@@ -1,7 +1,7 @@
 // Bad controls asks once per variable (5.6), and what the cards store reads back for Robustness.
 import type { CardState, CleanBlock, TermRecipe } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
-import { controlRows } from './controls';
+import { controlRows, pairReason } from './controls';
 import { CARDS, debatableControls, groupingColumn } from './index';
 
 const columns = ['wage', 'lwage', 'educ', 'exper', 'tenure', 'female', 'married'].map((name) => ({ name, kind: 'numeric' as const }));
@@ -39,6 +39,16 @@ describe('Bad controls: one row per variable', () => {
 
   test("a term the frame can't name stays a row of its own, with no ref", () => {
     expect(controlRows(['mystery'], frame)).toEqual([{ key: 'mystery', ref: null, terms: ['mystery'] }]);
+  });
+});
+
+describe("MLR.3's closest pairs: why two terms move together", () => {
+  test('worded from the recipe or log column that builds one from the other, either way round, else empty', () => {
+    expect(pairReason('exper', 'expersq', recipes, frame.logs)).toBe('a variable and its square');
+    expect(pairReason('expersq', 'exper', recipes, frame.logs)).toBe('a variable and its square');
+    expect(pairReason('tenxexp', 'tenyears', recipes, frame.logs)).toBe('an interaction and one of its parts');
+    expect(pairReason('wage', 'lwage', recipes, frame.logs)).toBe('a variable and its log');
+    expect(pairReason('exper', 'tenyears', recipes, frame.logs)).toBe('');
   });
 });
 

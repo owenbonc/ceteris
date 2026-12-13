@@ -1,6 +1,6 @@
 // Check's teaching text (section 10, Detailed only): the notes beside the list and beside each open card. Written for a
 // student meeting each assumption for the first time.
-import type { CardId, ReasoningId } from './cards';
+import type { CardId, ReasoningId, Verdicts } from './cards';
 
 type Note = [title: string, text: string];
 type Names = { focus: string; outcome: string };
@@ -90,5 +90,32 @@ export function cardNotes(card: CardId, tab: ReasoningId, { focus, outcome }: Na
         ["Cook's distance", 'How much the estimates move when that one row is left out. The dashed line is the usual cut-off, 4 divided by the number of rows.'],
         ['What happens next', 'Once the model is locked, Robustness can show the estimate without a point beside the main result. The point stays in the main model.'],
       ];
+  }
+}
+
+/**
+ * A testable card's lead in Concise: its tests' verdicts at 5 percent in words, then what the model's SEs make of a
+ * rejection. null until every test the card follows has answered. The engine's full sentences show in Detailed.
+ */
+export function testLead(card: 'mlr1' | 'mlr5' | 'mlr6', verdicts: Verdicts, robust: boolean): { verdict: string; then: string } | null {
+  switch (card) {
+    case 'mlr1': {
+      const reset = verdicts.reset;
+      if (reset === undefined) return null;
+      return reset ? { verdict: 'RESET rejects the functional form.', then: 'A square, a log or an interaction may be missing.' } : { verdict: 'RESET finds no missing nonlinearity.', then: '' };
+    }
+    case 'mlr5': {
+      const { breuschPagan: bp, white } = verdicts;
+      if (bp === undefined || white === undefined) return null;
+      if (!bp && !white) return { verdict: 'Neither test rejects equal spread.', then: '' };
+      const verdict = bp && white ? 'Both tests reject equal spread.' : bp ? "Breusch-Pagan rejects equal spread; White doesn't." : "White rejects equal spread; Breusch-Pagan doesn't.";
+      return { verdict, then: robust ? 'Handled by robust SEs.' : 'Classical SEs assume it.' };
+    }
+    case 'mlr6': {
+      const jb = verdicts.jarqueBera;
+      if (jb === undefined) return null;
+      if (!jb) return { verdict: 'No evidence against normal residuals.', then: '' };
+      return { verdict: 'Jarque-Bera rejects normal residuals.', then: robust ? 'Not needed: robust SEs.' : 'Matters for classical SEs in small samples.' };
+    }
   }
 }

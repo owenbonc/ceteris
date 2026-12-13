@@ -1,5 +1,5 @@
-// Bad controls asks once per variable (5.6): a control's powers, logs, rescales and interactions ride with it, and a
-// dummy set is one row.
+// How the model's terms relate through their recipes: Bad controls asks once per variable (5.6), a control's powers,
+// logs, rescales and interactions riding with it and a dummy set one row; MLR.3's closest pairs say why two move together.
 import type { CleanBlock, ColumnMeta, TermRecipe, VariableRef } from '@ceteris/contracts';
 import { refOf, termNames, type LogColumn } from '@ceteris/project';
 
@@ -30,4 +30,28 @@ export function controlRows(controls: string[], frame: Frame): ControlRow[] {
     else rows.set(root.name, { ref: root.ref, terms: [term] });
   }
   return [...rows].map(([root, { ref, terms }]) => ({ key: terms.includes(root) ? root : (terms[0] ?? root), ref, terms }));
+}
+
+/** Why two terms move together when one is built from the other by a recipe or a log column, in words; '' otherwise. */
+export function pairReason(a: string, b: string, recipes: TermRecipe[], logs: LogColumn[]): string {
+  for (const [part, built] of [
+    [a, b],
+    [b, a],
+  ] as const) {
+    if (logs.some((l) => l.name === built && l.of === part)) return 'a variable and its log';
+    const recipe = recipes.find((r) => termNames(r).includes(built) && r.inputs.includes(part));
+    switch (recipe?.kind) {
+      case 'power':
+        return recipe.params.power === 2 ? 'a variable and its square' : 'a variable and its cube';
+      case 'log':
+        return 'a variable and its log';
+      case 'rescale':
+        return 'a variable and its rescaling';
+      case 'interaction':
+        return 'an interaction and one of its parts';
+      case 'dummies':
+        return 'a variable and one of its dummies';
+    }
+  }
+  return '';
 }
