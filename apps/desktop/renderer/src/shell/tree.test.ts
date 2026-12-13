@@ -39,7 +39,7 @@ describe('the projects list', () => {
 });
 
 describe("the open project's tree", () => {
-  const added = addDataset(createProject({ id: 'p', name: 'WAGE1', track: 'data-first', now: at }), { dataset: { meta, clean: [], terms: [], overlap: [] }, now: at });
+  const added = addDataset(createProject({ id: 'p', name: 'WAGE1', track: 'data-first', now: at }), { dataset: { meta, clean: [], terms: [], overlap: [], logHistory: [] }, now: at });
 
   test('a dataset shows only the steps reached, in order, and marks the one the user is in', () => {
     const project = reach(reach(added.project, { dataset: hash, step: 'summary' }), { dataset: hash, step: 'data' });
@@ -60,7 +60,7 @@ describe("the open project's tree", () => {
     const asked = newEstimand(createProject({ id: 'q', name: 'Q', track: 'question-first', now: at }), { threadId: 't', text: 'Q?', dataset: null, now: at });
     const route = { screen: 'start', groupId: null } as const;
     expect(projectTree(asked.project, asked.entries, route).estimands[0]?.writing).toBe(true);
-    const loaded = addDataset(asked.project, { dataset: { meta, clean: [], terms: [], overlap: [] }, now: at });
+    const loaded = addDataset(asked.project, { dataset: { meta, clean: [], terms: [], overlap: [], logHistory: [] }, now: at });
     const picked = pickDataset(loaded.project, { threadId: 't', dataset: hash, now: at });
     expect(projectTree(picked.project, [...asked.entries, ...loaded.entries, ...picked.entries], route).estimands[0]?.writing).toBe(false);
   });
