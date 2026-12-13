@@ -1,4 +1,4 @@
-import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectPlace, type TestRequest } from '@ceteris/contracts';
+import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectPlace, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import type { Bridge, Restore } from '@ceteris/engine-bridge';
 import { modelLabel } from '@ceteris/project';
 import { createHash } from 'node:crypto';
@@ -325,6 +325,16 @@ describe('what the engine said', () => {
   });
 });
 
+describe('built variables', () => {
+  it('each change to the terms runs on the latest list, so two queued from the same render both land (5.5)', async () => {
+    await ready();
+    const square: TermRecipe = { id: 'sq', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
+    const cube: TermRecipe = { id: 'cu', name: 'educcu', kind: 'power', inputs: ['educ'], params: { power: 3 } };
+    await Promise.all([store.actions.changeTerms(file, (terms) => [...terms, square]), store.actions.changeTerms(file, (terms) => [...terms, cube])]);
+    expect(session().project.datasets[0]?.terms.map((r) => r.id)).toEqual(['sq', 'cu']);
+  });
+});
+
 describe('a column’s type', () => {
   it('is saved on the dataset with no log entry, and the logs helper then reads the column as a log (5.1, 5.5)', async () => {
     const threadId = await ready();
@@ -373,6 +383,17 @@ describe('runs', () => {
     expect(second?.estimand).toMatchObject({ focus: { column: 'exper' }, expected: null });
     expect(store.useRoute()).toEqual({ screen: 'estimand', threadId: second?.id, step: 'estimand' });
     await expect(store.actions.editEstimand(threadId, { ...estimand, expected: { sign: '-', at: estimand.expected?.at ?? '' } })).rejects.toThrow('fixed');
+  });
+
+  it('starts a new estimand when the reading changes after the first estimate (5.4)', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, spec(['educ']));
+    const { estimand } = session().project.threads[0] ?? {};
+    if (!estimand) throw new Error('no estimand');
+    await store.actions.editEstimand(threadId, { ...estimand, reading: 'association' });
+    const [first, second] = session().project.threads;
+    expect(first?.estimand.reading).toBe('causal');
+    expect(second?.estimand).toMatchObject({ reading: 'association', focus: { column: 'educ' }, expected: null });
   });
 });
 
