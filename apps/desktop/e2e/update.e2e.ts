@@ -33,16 +33,16 @@ test.afterAll(async () => {
   await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 });
 
-/** The app on userData, checking feed; main's every fetch is logged, so a check is seen even when it can't connect. */
-async function start(userData: string, url = feed): Promise<Launched & { checked: () => Promise<void> }> {
+/** The app on userData, checking feed; answered: main's answer to the shell's check, once main has sent it. */
+async function start(userData: string, url = feed): Promise<Launched & { answered: () => Promise<unknown> }> {
   const log = path.join(dir, `${path.basename(userData)}-${String(Date.now())}.log`);
   const launched = await launch(path.join(dir, userData), { CETERIS_UPDATE_FEED: url, CETERIS_REQUEST_LOG: log });
-  const checked = async () => {
-    await expect.poll(async () => (await readFile(log, 'utf8').catch(() => '')).includes(`"url":"${url}"`), { timeout: 30_000 }).toBe(true);
-    // The answer is a local round trip; give the shell a moment to show anything it would.
-    await launched.page.waitForTimeout(1000);
+  const answered = async () => {
+    const line = () => readFile(log, 'utf8').then((text) => text.split('\n').find((l) => l.startsWith('answered app:checkUpdate ')), () => undefined);
+    await expect.poll(line, { timeout: 30_000 }).toBeDefined();
+    return JSON.parse((await line())?.slice('answered app:checkUpdate '.length) ?? '') as unknown;
   };
-  return { ...launched, checked };
+  return { ...launched, answered };
 }
 
 const notice = (on: Page) => on.getByRole('status').filter({ hasText: 'is available' });
@@ -67,10 +67,11 @@ test('a newer release shows the notice, its link asks main to open the release p
   await first.ceteris.close();
 
   const again = await start('newer');
-  await again.checked();
-  await expect(notice(again.page)).toHaveCount(0);
+  expect(await again.answered()).toEqual({ version: '0.2.0', url: page('v0.2.0') });
+  // About shows the same answer the shell holds, so by then the shell has rendered it too.
   await about(again.page);
   await expect(again.page.getByText('Ceteris 0.2.0 is available')).toBeVisible();
+  await expect(notice(again.page)).toHaveCount(0);
   await again.ceteris.close();
 });
 
@@ -83,7 +84,7 @@ for (const [name, body, url] of [
     answer = body;
     const before = hits;
     const app = await start(name.replaceAll(' ', '-'), url);
-    await app.checked();
+    expect(await app.answered()).toBeNull();
     expect(hits - before).toBe(url ? 0 : 1);
     await expect(notice(app.page)).toHaveCount(0);
     await about(app.page);

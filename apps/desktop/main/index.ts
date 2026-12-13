@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pickDataset } from './dataset';
 import { serve } from './ipc';
+import { testHooks } from './hooks';
 import { appMenu, holdMenuWhileReloading, menuListening, setExports } from './menu';
 import { projectFiles } from './projects';
 import { saveFile } from './save';
@@ -40,21 +41,17 @@ const MIME: Record<string, string> = {
   '.png': 'image/png',
 };
 
-// Test harness hooks, read only under --test-hooks: a throwaway settings folder, a file listing every request the
-// session and main's fetch make, and a stub release feed. Under the switch with no feed there is no update check at all.
-const testing = app.commandLine.hasSwitch('test-hooks');
-const { CETERIS_USER_DATA, CETERIS_REQUEST_LOG, CETERIS_UPDATE_FEED } = testing ? process.env : {};
-if (CETERIS_USER_DATA) app.setPath('userData', CETERIS_USER_DATA);
-if (CETERIS_REQUEST_LOG) {
-  const log = CETERIS_REQUEST_LOG;
+const hooks = testHooks(app.commandLine.hasSwitch('test-hooks'), process.env);
+if (hooks.userData) app.setPath('userData', hooks.userData);
+const { requestLog } = hooks;
+if (requestLog) {
   const send = globalThis.fetch;
   globalThis.fetch = (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
-    appendFileSync(log, `main ${JSON.stringify({ url, headers: init?.headers ?? null, body: init?.body ?? null })}\n`);
+    appendFileSync(requestLog, `main ${JSON.stringify({ url, headers: init?.headers ?? null, body: init?.body ?? null })}\n`);
     return send(input, init);
   };
 }
-const check = (version: string) => (!testing ? checkUpdate(version) : CETERIS_UPDATE_FEED ? checkUpdate(version, CETERIS_UPDATE_FEED) : null);
 
 // The engine worker must keep full speed when the window is behind another app (SPEC §6).
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -127,7 +124,7 @@ void app.whenReady().then(async () => {
   // Main's own requests (Node's fetch, for the update check) don't pass through this filter.
   const ses = session.defaultSession;
   ses.webRequest.onBeforeRequest((details, callback) => {
-    if (CETERIS_REQUEST_LOG) appendFileSync(CETERIS_REQUEST_LOG, `${details.url.slice(0, 300)}\n`);
+    if (requestLog) appendFileSync(requestLog, `${details.url.slice(0, 300)}\n`);
     callback({ cancel: !details.url.startsWith(ORIGIN) });
   });
   ses.setPermissionRequestHandler((_contents, _permission, callback) => {
@@ -144,7 +141,11 @@ void app.whenReady().then(async () => {
       chrome: process.versions.chrome,
       node: process.versions.node,
     }),
-    'app:checkUpdate': () => check(app.getVersion()),
+    'app:checkUpdate': async () => {
+      const found = hooks.feed ? await checkUpdate(app.getVersion(), hooks.feed) : null;
+      if (requestLog) appendFileSync(requestLog, `answered app:checkUpdate ${JSON.stringify(found)}\n`);
+      return found;
+    },
     'app:openUpdate': ({ url }) => openRelease(url, (page) => shell.openExternal(page)),
     'app:quit': () => {
       quitting = true;

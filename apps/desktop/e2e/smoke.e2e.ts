@@ -49,7 +49,8 @@ test('the built app opens, its engine reports ready, and nothing is requested ou
 
   const requests = (await readFile(path.join(dir, 'requests.log'), 'utf8')).split('\n').filter(Boolean);
   expect(requests.some((url) => url.endsWith('/pyodide/pyodide.asm.wasm'))).toBe(true);
-  expect(requests.filter((url) => !url.startsWith('app://ceteris/'))).toEqual([]);
+  // Under --test-hooks with no feed, main answers the shell's check without making one.
+  await expect.poll(async () => (await readFile(path.join(dir, 'requests.log'), 'utf8')).split('\n').filter((line) => line && !line.startsWith('app://ceteris/'))).toEqual(['answered app:checkUpdate null']);
   expect(errors).toEqual([]);
 });
 

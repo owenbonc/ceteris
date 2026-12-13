@@ -2,7 +2,7 @@
 import type { ChannelOutput } from '@ceteris/contracts';
 import { z } from 'zod';
 
-const LATEST = 'https://api.github.com/repos/owenbonc/ceteris/releases/latest';
+export const LATEST = 'https://api.github.com/repos/owenbonc/ceteris/releases/latest';
 const PAGES = '/owenbonc/ceteris/releases/';
 const release = z.object({ tag_name: z.string(), html_url: z.string(), draft: z.boolean(), prerelease: z.boolean() });
 
@@ -35,9 +35,9 @@ function newer(a: number[], b: number[]): boolean {
 /**
  * The newer release and its page, or null when this is the latest or the check fails (offline, rate limited, bad
  * answer): an update notice is never worth an error. Sends only the request, with a User-Agent naming the app and
- * version. feed: a stub release feed, for tests only.
+ * version.
  */
-export async function checkUpdate(version: string, feed = LATEST): Promise<ChannelOutput<'app:checkUpdate'>> {
+export async function checkUpdate(version: string, feed: string): Promise<ChannelOutput<'app:checkUpdate'>> {
   try {
     const response = await fetch(feed, {
       headers: { Accept: 'application/vnd.github+json', 'User-Agent': `Ceteris/${version}` },
