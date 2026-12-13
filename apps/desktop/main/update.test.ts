@@ -47,6 +47,7 @@ describe('checkUpdate', () => {
     ['a page that climbs out of the releases', release('v0.2.0', { html_url: 'https://github.com/owenbonc/ceteris/releases/../../other/repo' })],
     ['a page over http', release('v0.2.0', { html_url: 'http://github.com/owenbonc/ceteris/releases/tag/v0.2.0' })],
     ['a page behind userinfo', release('v0.2.0', { html_url: 'https://github.com@evil.example/owenbonc/ceteris/releases/tag/v0.2.0' })],
+    ['a page with credentials', release('v0.2.0', { html_url: 'https://user:pass@github.com/owenbonc/ceteris/releases/tag/v0.2.0' })],
     ['a page that isn\'t a URL', release('v0.2.0', { html_url: 'not a url' })],
     ['malformed JSON', '{"tag_name": '],
     ['an answer of the wrong shape', JSON.stringify({ message: 'Not Found' })],

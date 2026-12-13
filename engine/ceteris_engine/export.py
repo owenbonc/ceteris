@@ -12,6 +12,7 @@ users.
 import json
 import platform
 import unicodedata
+from pathlib import PurePath
 from string import Template
 from typing import Any
 
@@ -367,6 +368,9 @@ def export_python(project: Project) -> str:
             # A sample is kept under its bundled file name, which read_sample gives as its lower-case name.
             stored = f"{meta['name'].lower()}.csv" if meta["format"] == "sample" else meta["name"]
             fmt = "csv" if meta["format"] == "sample" else meta["format"]
+            # A shared project file can be edited by hand, and the script must never read outside its data folder.
+            if stored != PurePath(stored).name or "\\" in stored or stored in {".", ".."}:
+                raise EngineError("bad-request", f"A dataset's file name can't be a path: {stored!r}.")
             source = ", ".join(map(_literal, (meta["hash"], stored, fmt)))
             parts.append(f"\n{dataset} = load({source})  {_comment(meta['name'])}")
         for index, run in enumerate(runs, 1):

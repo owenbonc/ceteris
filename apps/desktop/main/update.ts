@@ -35,7 +35,7 @@ export async function checkUpdate(version: string, feed = LATEST): Promise<Chann
     if (latest.draft || latest.prerelease || !theirs || !ours || !newer(theirs, ours)) return null;
     // Parsed, so `..` segments are resolved before the path is checked.
     const page = new URL(latest.html_url);
-    if (page.protocol !== 'https:' || page.host !== 'github.com' || !page.pathname.startsWith(PAGES)) return null;
+    if (page.protocol !== 'https:' || page.host !== 'github.com' || page.username || page.password || !page.pathname.startsWith(PAGES)) return null;
     return { version: theirs.join('.'), url: page.href };
   } catch {
     return null;

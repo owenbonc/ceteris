@@ -32,6 +32,7 @@ PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
 # 4 significant figures it prints.
 GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "64", "80", "250", "1252", "2000", "2.8"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
+HASH = re.compile(r"[0-9a-f]{64}")
 
 
 def ask(type_: str, payload: dict, data: bytes | None = None) -> dict:
@@ -130,6 +131,20 @@ def same(rerun, engine, where: str = "") -> None:
         assert rerun == engine, where
 
 
+@pytest.mark.parametrize("name", ["../outside.csv", "/etc/passwd", "sub/data.csv", "sub\\data.csv", ".."])
+def test_a_dataset_name_that_is_a_path_never_reaches_the_script(tmp_path, name):
+    f = Fixture(tmp_path)
+    data = f.dataset("synthetic.csv", "csv", synthetic().to_csv(index=False).encode())
+    f.run(
+        f.thread(data, {"column": "age"}, small_sample=False),
+        "age",
+        {"outcome": "wage", "regressors": ["age"], "se": "HC1"},
+    )
+    next(d for d in f.project["datasets"] if d["meta"]["hash"] == data)["meta"]["name"] = name
+    with pytest.raises(EngineError, match="can't be a path"):
+        export_python(f.project)
+
+
 def check(fixture: Fixture) -> str:
     script, rerun = fixture.rerun()
     assert set(rerun) == set(fixture.expected)
@@ -139,8 +154,9 @@ def check(fixture: Fixture) -> str:
     # project holds, a pinned version, a counter or one of the generator's own.
     versions = [platform.python_version(), *(lib.__version__ for lib in (np, scipy, pd, statsmodels, patsy))]
     counters = {str(i) for i in range(len(fixture.project["runs"]) + len(fixture.project["threads"]) + 1)}
-    known = set(NUMBER.findall(json.dumps(fixture.project) + " ".join(versions)))
-    stray = set(NUMBER.findall(script)) - known - counters - GENERATOR
+    # Hashes go first: their digit runs would vouch for any short number.
+    known = set(NUMBER.findall(HASH.sub("", json.dumps(fixture.project)) + " ".join(versions)))
+    stray = set(NUMBER.findall(HASH.sub("", script))) - known - counters - GENERATOR
     assert not stray, stray
     return script
 
@@ -298,7 +314,8 @@ def test_text_from_the_project_reaches_the_script_only_as_a_literal_or_a_comment
     frame = synthetic().rename(columns=evil)
     frame[evil("region")] = frame[evil("region")].map(lambda value: value and evil(value))
     frame[evil("sales")] = frame[evil("sales")].replace("n/a", evil("n/a"))
-    data = f.dataset(evil("synthetic") + ".csv", "csv", frame.to_csv(index=False).encode())
+    # The app stores no file name with a backslash (safeName in main), and the script refuses one.
+    data = f.dataset(evil("synthetic").replace("\\", "") + ".csv", "csv", frame.to_csv(index=False).encode())
     clean = [
         {"id": f"c{i}", "enabled": True, "kind": kind, "params": params}
         for i, (kind, params) in enumerate(
