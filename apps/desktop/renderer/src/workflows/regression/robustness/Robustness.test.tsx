@@ -175,6 +175,33 @@ describe('Robustness', () => {
     expect(page()).not.toContain('0.3013');
   });
 
+  test('m2: with one row’s result still coming, no Holds mark and no summary show; then each mark sits on its own row', async () => {
+    const { threadId } = await locked();
+    await filled(threadId, 5);
+    const { promise, resolve } = Promise.withResolvers();
+    state.looking = promise;
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Add row' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^A run from History/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^Run 1/ }));
+    // The row is in the table before its look is logged, so its result can't show yet.
+    await waitFor(() => {
+      expect(rowNames()).toContain('Without tenure');
+    });
+    await settle();
+    expect(rowText(/^Without tenure/)).not.toContain('0.1234');
+    expect(screen.queryByText(/^Holds in/)).toBeNull();
+    const marked = within(table()).getAllByRole('row').slice(1).filter((row) => /Holds|Doesn’t hold/.test(row.textContent));
+    expect(marked).toEqual([]);
+
+    resolve(undefined);
+    await waitFor(() => {
+      expect(screen.getByText('Holds in 4 of 6 alternatives:')).toBeTruthy();
+    });
+    for (const name of [/^SE: classical/, /^SE: HC0/, /^SE: HC2/, /^SE: HC3/]) expect(rowText(name)).toContain('Holds');
+    for (const name of [/^Without 2 influential points/, /^Without tenure/]) expect(rowText(name)).toContain('Doesn’t hold');
+  });
+
   test('finding 3: rows hang off the locked model; locking B shows B’s own rows, relocking A brings A’s back with no new look', async () => {
     const { threadId, main } = await locked();
     const first = await filled(threadId, 5);
