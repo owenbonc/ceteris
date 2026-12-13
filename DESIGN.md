@@ -102,7 +102,7 @@ components:
     rounded: "{rounded.card}"
     padding: "16px 18px"
   nav-row-selected:
-    backgroundColor: "linear-gradient(115deg, {colors.aurora-pink}, {colors.aurora-lavender})"
+    backgroundColor: "linear-gradient(115deg, {colors.aurora-pink} 40%, 78%, #EAD8FB)"
     textColor: "{colors.plum-ink}"
     rounded: "{rounded.control}"
 ---
@@ -137,7 +137,7 @@ A restrained palette: one plum ink, one hairline, white, and the aurora used onl
 
 ### The aurora (fills only)
 - **Pink** (#FFE3E8), **Lavender** (#E7D6FF), **Periwinkle** (#C6CFFF), **Blue** (#8EB7FF). On white they reach only 1.21:1 to 2.03:1, so they never carry text or a boundary that matters.
-- **Selected slice:** the light end of the gradient, pink into lavender. Used on the selected sidebar row and the variable of interest. Plum ink is at least 6.95:1 on it.
+- **Selected slice:** the light end of the gradient: light pink across most of the element, turning toward lavender only in its last part and ending short of full lavender at #EAD8FB (`linear-gradient(115deg, pink 40%, 78%, #EAD8FB)`; Owen, December 13). Used on the selected sidebar row and the variable of interest. Plum ink is at least 7.06:1 on it, and soft plum ink 4.65:1.
 - **Primary slice:** the deepest section, periwinkle into blue. Used on primary buttons. Plum ink is 6.19:1 on periwinkle and 4.66:1 on blue.
 - **Glow:** two soft radial blooms, pink and lavender, behind the start screen only.
 

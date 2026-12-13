@@ -22,8 +22,9 @@
   --nc: #857c93;
   --mark: #5b6bd0;
   --aurora: linear-gradient(115deg, var(--pink), var(--lav) 33%, var(--peri) 66%, var(--blue));
-  /* Each lit element shows one stretched section of the aurora, never the full sweep. */
-  --slice: var(--aurora) 6% 0 / 520% 100% no-repeat;
+  /* Each lit element shows one stretched section of the aurora, never the full sweep. The selected slice stays light
+     pink for most of the element and turns toward lavender only in its last part (Owen, December 13). */
+  --slice: linear-gradient(115deg, var(--pink) 40%, 78%, #ead8fb) no-repeat;
   --deep: var(--aurora) 100% 0 / 300% 100% no-repeat;
   --viz: linear-gradient(0deg, var(--blue), var(--peri) 40%, var(--lav) 75%, var(--pink));
 

@@ -10,6 +10,7 @@ import {
   useSensor,
   useSensors,
   type Announcements,
+  type Modifier,
   type DragEndEvent,
 } from '@dnd-kit/core';
 import type { ProjectGroup } from '@ceteris/contracts';
@@ -217,6 +218,12 @@ function ProjectTree() {
   );
 }
 
+// The lifted pill hangs just below the pointer, as in the Claude desktop app, so the row under it stays visible as the target.
+const belowPointer: Modifier = ({ activatorEvent, draggingNodeRect, transform }) => {
+  if (!(activatorEvent instanceof PointerEvent) || !draggingNodeRect) return transform;
+  return { ...transform, x: transform.x + activatorEvent.clientX - draggingNodeRect.left - 24, y: transform.y + activatorEvent.clientY - draggingNodeRect.top + 12 };
+};
+
 type Naming = { kind: 'group'; moveProject?: string } | { kind: 'renameGroup'; groupId: string } | { kind: 'renameProject' };
 
 function ProjectItem({
@@ -298,7 +305,7 @@ function ProjectItem({
           )}
         </Menu>
       </div>
-      {row.open && !folded && <ProjectTree />}
+      {row.open && !folded && !dragging && <ProjectTree />}
     </>
   );
 }
@@ -306,7 +313,7 @@ function ProjectItem({
 function GroupBlock({ id, label, valid, children }: { id: string; label: string; valid: boolean; children: ReactNode }) {
   const { setNodeRef, isOver } = useDroppable({ id, data: { name: label }, disabled: !valid });
   return (
-    <div ref={setNodeRef} className={cx('pgrp', isOver && 'drop-target')}>
+    <div ref={setNodeRef} className={cx('pgrp', isOver && valid && 'drop-target')}>
       {children}
     </div>
   );
@@ -492,7 +499,7 @@ function Expanded({ onCollapse }: { onCollapse: () => void }) {
             </GroupBlock>
           )}
         </nav>
-        <DragOverlay dropAnimation={null}>
+        <DragOverlay dropAnimation={null} modifiers={[belowPointer]}>
           {active && (
             <span className="nav sess lift">
               <span className="nm">{active.name}</span>

@@ -280,11 +280,13 @@ h2.hf {
 }
 /* While a project is dragged its slot closes up, as in the Claude desktop app's Code sidebar. */
 .drag-source {
-  display: none;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
 }
 /* The lifted project: a compact flat pill under the pointer. */
 .lift {
-  width: auto;
+  width: max-content;
   max-width: 240px;
   background: var(--surface);
   border: 1px solid var(--action);
@@ -595,6 +597,7 @@ h2.hf {
 }
 .placeholder p {
   padding: 16px 18px;
+  overflow-wrap: anywhere;
 }
 
 /* ---------- settings ---------- */

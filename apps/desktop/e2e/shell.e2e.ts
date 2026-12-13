@@ -89,10 +89,13 @@ test('a group is created from the Groups heading’s plus, and dragging the proj
   await page.mouse.down();
   await page.mouse.move(from.x + 44, from.y + from.height / 2 - 6, { steps: 3 });
   await page.mouse.move(to.x + 60, to.y + to.height / 2, { steps: 8 });
+  await page.mouse.move(to.x + 64, to.y + to.height / 2, { steps: 2 });
   await expect(page.locator('.drop-target')).toHaveCount(1);
   await expect(page.locator('.lift')).toBeVisible();
   await shot('sidebar-drag-1512');
   await page.mouse.up();
+  // dnd-kit swallows clicks for 50ms after a drop, so a click that ends the drag doesn't also open the row.
+  await page.waitForTimeout(100);
   await expect(page.locator('.lift')).toHaveCount(0);
   const groups = await invoke(page, 'groups:list');
   expect(groups[0]?.projects).toHaveLength(1);
@@ -125,6 +128,8 @@ test('Settings switches the explanations, and Help has About with the engine, Ho
   await shot('help-howto-1512');
   await page.getByRole('button', { name: 'Why Ceteris works this way' }).click();
   await page.getByRole('button', { name: 'Contents' }).click();
+  await expect(page.getByRole('menu')).toBeVisible();
+  await page.waitForTimeout(250);
   await shot('help-why-contents-1512');
   await page.getByRole('menuitem', { name: 'Standard errors' }).click();
   await expect(page.getByRole('heading', { name: 'Standard errors' })).toBeFocused();
