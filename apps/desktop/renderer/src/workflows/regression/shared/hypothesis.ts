@@ -56,7 +56,7 @@ export function restrictionsOf(test: TestOf): Restriction[] {
 
 export const termsOf = (test: TestOf): string[] => [...new Set(restrictionsOf(test).flatMap((r) => r.combination.map((c) => c.term)))];
 
-const listed = (names: string[]) => (names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`);
+export const listed = (names: string[]) => (names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`);
 const number = (x: number) => String(x).replace('-', '−');
 
 /** Two coefficients equal, as a pair, when the restriction is exactly β_a − β_b = 0. */

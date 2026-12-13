@@ -23,6 +23,7 @@ import {
   TestList,
   helperRequests,
   isRestrictionTest,
+  listed,
   seChoiceLabel,
   seName,
   termsOf,
@@ -67,7 +68,6 @@ const QUIET = {
   },
   screenReaderInstructions: { draggable: '' },
 };
-const listed = (names: string[]) => (names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`);
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** The tray's variables: columns by type, then the built terms, a dummy set as one variable. */
