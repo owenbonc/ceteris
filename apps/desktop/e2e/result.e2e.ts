@@ -94,7 +94,7 @@ async function seed(): Promise<string> {
   });
   const entries: LogEntry[] = [...added.entries, ...asked.entries];
   for (const [i, spec] of [earlier, example76].entries()) {
-    const { n } = await ask<{ n: number }>('estimate', { key, spec, smallSample: false, focus: 'educ' });
+    const { n } = await ask<{ n: number }>('estimate', { key, spec, smallSample: false, focus: 'educ', recipes: {} });
     const run = {
       id: `run${String(i + 1)}`,
       threadId: 't1',

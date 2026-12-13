@@ -130,7 +130,7 @@ test('a saved project’s analysis.py reproduces its results.json outside the ap
   for (const [i, { id, spec, tests }] of runs.entries()) {
     const run = { id, threadId: 't1', createdAt: at(4 + i), spec, pipelineHash: built.pipelineHash, recipeHash: built.recipeHash, tests: [] };
     const keyed = { key, spec, smallSample: false };
-    const result = await ask<EstimateResult>('estimate', { ...keyed, focus: 'marrfem' });
+    const result = await ask<EstimateResult>('estimate', { ...keyed, focus: 'marrfem', recipes: {} });
     const recorded = recordRun(project, { run, clean: [], terms: [marriage], n: result.n, now: at(4 + i) });
     project = tests.reduce((p, request) => addTest(p, { runId: id, test: request }), recorded.project);
     entries.push(...recorded.entries);
