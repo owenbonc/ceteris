@@ -45,6 +45,23 @@ describe('the model label (5.10)', () => {
     expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 1, of: 3 });
   });
 
+  it('leaves standard robustness rows out of both counts (5.10)', () => {
+    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', educ, 3).lock('t1', 'A', 4);
+    story.run('t1', 'S0', educ, 5, 526, 'HC0').promote('t1', 'S0', 5, true).run('t1', 'S3', educ, 6, 526, 'HC3').promote('t1', 'S3', 6, true);
+    story.unlock('t1', 7).run('t1', 'B', tenure, 8).lock('t1', 'B', 9);
+    expect(story.log.filter((e) => e.type === 'robustness').map((e) => e.type === 'robustness' && e.standard)).toEqual([true, true]);
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 1, of: 2 });
+  });
+
+  it('counts a standard row the user later locked', () => {
+    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', educ, 3).lock('t1', 'A', 4);
+    story.run('t1', 'S0', educ, 5, 526, 'HC0').promote('t1', 'S0', 5, true).run('t1', 'S3', educ, 6, 526, 'HC3').promote('t1', 'S3', 6, true);
+    story.unlock('t1', 7).lock('t1', 'S0', 8).unlock('t1', 9).run('t1', 'B', tenure, 10).lock('t1', 'B', 11);
+    story.unlock('t1', 12).run('t1', 'C', female, 13).lock('t1', 'C', 14);
+    // A, S0 and B looked at; A, S0, B and C created: S3 stays out.
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 3, of: 4 });
+  });
+
   it('reads only its own estimand', () => {
     const story = threeRuns().estimand('t2', 6).run('t2', 'D', educ, 7).lock('t2', 'D', 8).unlock('t2', 9);
     story.lock('t1', 'B', 10);

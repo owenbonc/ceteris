@@ -403,15 +403,15 @@ export function unlock(project: Project, { threadId, now }: { threadId: string; 
   };
 }
 
-/** A robustness row of the locked model (5.8). */
-export function promote(project: Project, { threadId, runId, now }: { threadId: string; runId: string; now: string }): Change {
+/** A robustness row of the locked model (5.8); standard: one of the rows the app fills in. */
+export function promote(project: Project, { threadId, runId, now, standard }: { threadId: string; runId: string; now: string; standard?: true }): Change {
   const thread = threadOf(project, threadId);
   runOf(project, threadId, runId);
   if (thread.lockedRunId === null) throw new Error('A run becomes a robustness row of the locked model, so lock a model first (5.8).');
   if (thread.lockedRunId === runId || thread.robustness.includes(runId)) return unchanged(project);
   return {
     project: updateThread(project, threadId, (t) => ({ ...t, robustness: [...t.robustness, runId] })),
-    entries: [{ type: 'robustness', at: now, threadId, runId }],
+    entries: [{ type: 'robustness', at: now, threadId, runId, ...(standard && { standard }) }],
   };
 }
 

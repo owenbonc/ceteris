@@ -39,8 +39,11 @@ export function modelLabel(log: LogEntry[], threadId: string): ModelLabel | null
   // No look yet: the locked model is the one the first look will show.
   if (atFirstLook === undefined || atFirstLook === locked) return { kind: 'pre-specified' };
   const before = log.slice(0, lockedAt).filter((entry) => 'threadId' in entry && entry.threadId === threadId);
-  const looked = new Set(before.flatMap((entry) => (entry.type === 'look' ? [entry.runId] : [])));
-  return { kind: 'chosen-after', looked: looked.size, of: before.filter((entry) => entry.type === 'run').length };
+  // A run the app filled in as a standard robustness row (5.8) counts in neither, unless the user locked it.
+  const chosen = (runId: string) =>
+    !before.some((e) => e.type === 'robustness' && e.runId === runId && e.standard) || before.some((e) => e.type === 'lock' && e.runId === runId);
+  const looked = new Set(before.flatMap((entry) => (entry.type === 'look' && chosen(entry.runId) ? [entry.runId] : [])));
+  return { kind: 'chosen-after', looked: looked.size, of: before.filter((entry) => entry.type === 'run' && chosen(entry.runId)).length };
 }
 
 export function estimandMarking(log: LogEntry[], threadId: string): EstimandMarking {

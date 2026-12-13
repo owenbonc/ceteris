@@ -25,7 +25,8 @@ export const logEntry = z.discriminatedUnion('type', [
   z.strictObject({ ...at, type: z.literal('look'), runId: id, threadId: id }),
   z.strictObject({ ...at, type: z.literal('lock'), threadId: id, runId: id, openCards: z.array(id), reason: z.string().optional() }),
   z.strictObject({ ...at, type: z.literal('unlock'), threadId: id, runId: id }),
-  z.strictObject({ ...at, type: z.literal('robustness'), threadId: id, runId: id }),
+  // standard: one of the rows the app fills in (5.8), which the label leaves out of its counts (5.10).
+  z.strictObject({ ...at, type: z.literal('robustness'), threadId: id, runId: id, standard: z.literal(true).optional() }),
   z.strictObject({
     ...at,
     type: z.literal('sampleChange'),
