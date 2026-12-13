@@ -76,8 +76,6 @@ for library, version in PINNED.items():
         )
 
 DATA = Path(__file__).resolve().parent / "data"
-# Below this many observations HC3 behaves better than HC1 (Long and Ervin 2000), so Ceteris adds its column.
-SMALL_SAMPLE = 250
 # Every run's results by run id, as results.json holds them except that each test is its result alone, in the order
 # the run lists its tests.
 results = {}
@@ -173,9 +171,9 @@ def fit(frame, outcome, regressors, se, cluster=None, exclude=(), small_sample=F
         lost={name: int(kept[name].isna().sum()) for name in names},
         model=model,
         classical=model if se == "classical" else ols(y, x, "classical", None),
-        # Once an estimand has a model under 250 observations, the conclusion follows HC3, except beside cluster SEs:
-        # HC3 ignores the grouping.
-        hc3=ols(y, x, "HC3", None) if se != "cluster" and (small_sample or len(y) < SMALL_SAMPLE) else None,
+        # Once an estimand has a model under 250 observations, the conclusion follows HC3 (Long and Ervin 2000), except
+        # beside cluster SEs: HC3 ignores the grouping.
+        hc3=ols(y, x, "HC3", None) if se != "cluster" and small_sample else None,
     )
 
 
@@ -198,6 +196,17 @@ def column(results, term):
     }
 
 
+def conclusion(result):
+    """Significant at 5 percent, following HC3 where it is there; borderline where the model's p and HC3's disagree."""
+    significant = result.get("hc3", result)["p"] < 0.05
+    return {"significant": significant, "borderline": "hc3" in result and (result["p"] < 0.05) != significant}
+
+
+def concluded(test):
+    """A test's result with its conclusion, as for a coefficient."""
+    return {**test, "conclusion": conclusion(test)}
+
+
 def estimate(run, focus):
     """The coefficient table, R-squared and the overall F; mde is 2.8 times the variable of interest's SE under the
     SEs the conclusion follows, the effect the model has an 80 percent chance to detect at 5 percent."""
@@ -208,6 +217,7 @@ def estimate(run, focus):
         coef["classicalSe"] = float(run.classical.bse[term])
         if run.hc3 is not None:
             coef["hc3"] = column(run.hc3, term)
+        coef["conclusion"] = conclusion(coef)
         coefs.append(coef)
     overall = wald(run.model, slopes)
     f = {"stat": overall["statistic"], "p": overall["p"], "df": [len(slopes), df(run.model)]}
@@ -525,7 +535,7 @@ def _run(index: int, run: dict[str, Any], frame: str, focus: str, small_sample: 
     if spec.get("excludeRows"):
         arguments.append(f"exclude={_literal(spec['excludeRows'])}")
     arguments.append(f"small_sample={_literal(small_sample)}")
-    tests = [_test(test, spec) for test in run["tests"]]
+    tests = [f"concluded({_test(test, spec)})" for test in run["tests"]]
     held = f"results[{_literal(run['id'])}]"
     lines = [
         "\n" + _comment(title),

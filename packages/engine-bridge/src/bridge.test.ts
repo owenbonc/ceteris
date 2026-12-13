@@ -1,4 +1,4 @@
-import { termRecipe, type CleanBlock, type ColumnMeta, type Dataset, type LogEntry, type LookEntry, type Project, type Run, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
+import { termRecipe, type CleanBlock, type ColumnMeta, type Dataset, type LogEntry, type LookEntry, type Project, type Run, type RunView, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
 import type { Coef, EstimateResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
 import { describe, expect, it } from 'vitest';
 import { Bridge } from './bridge';
@@ -82,7 +82,7 @@ function makeProject(runs: Run[], { focus = { column: 'educ' }, smallSample = tr
     reached: [],
     lockLog: [],
     cards: [],
-    robustness: [],
+    robustness: {},
   });
   return {
     id: 'p1',
@@ -115,6 +115,7 @@ const coef = (term: string, i: number): Coef => {
     p: n(),
     ci: [n(), n()],
     hc3: { se: 0.03 * (i + 1), t: n(), p: n(), ci: [n(), n()] },
+    conclusion: { significant: true, borderline: false },
   };
 };
 const testResult = (test: TestResult['test'], terms?: string[]): TestResult => ({
@@ -126,6 +127,7 @@ const testResult = (test: TestResult['test'], terms?: string[]): TestResult => (
   oneSidedP: secret(),
   classical: { statistic: secret(), p: secret() },
   hc3: { statistic: secret(), p: secret(), oneSidedP: secret() },
+  conclusion: { significant: true, borderline: false },
 });
 
 /** frame: the columns the engine infers on a run's built frame, under its names there. */
@@ -663,6 +665,36 @@ describe('a model after a look', () => {
     expect(view.fit.state).toBe('estimate');
     expect(Object.keys(view.fit).sort()).toEqual(['adjR2', 'r2', 'state']);
     expect((await bridge.test(project, 'E', joint(['educ']))).state).toBe('withheld');
+  });
+});
+
+describe('a coefficient’s conclusion, which gives its significance away', () => {
+  const concluded = (view: RunView) => view.coefs.flatMap((c) => ('conclusion' in c ? [c.term] : [])).sort();
+  const shownOnly = ['const', ...others].sort();
+
+  it('is withheld with t and p: before the look, and where only the estimate shows after an SE change; shown once revealed', async () => {
+    const { bridge } = setup();
+    const project = makeProject([makeRun('A'), makeRun('E', { spec: { se: 'HC3' } })]);
+    const hidden = await bridge.estimate(project, 'A');
+    expect(concluded(hidden)).toEqual(shownOnly);
+    await bridge.reveal('A');
+    const estimateOnly = await bridge.estimate(project, 'E');
+    expect(estimateOnly.visibility).toBe('estimate');
+    expect(concluded(estimateOnly)).toEqual(shownOnly);
+    expect(concluded(await bridge.estimate(project, 'A'))).toEqual(['const', ...builtFromEduc, ...others].sort());
+  });
+});
+
+describe('a test’s conclusion, which gives its verdict away', () => {
+  it('rides only on a test whose statistic and p are shown: never on a withheld test, before or after an SE change', async () => {
+    const { bridge } = setup();
+    const project = makeProject([makeRun('A'), makeRun('E', { spec: { se: 'HC3' } })]);
+    const withheld = await bridge.test(project, 'A', joint(['educ']));
+    expect(withheld).toEqual({ state: 'withheld', test: 'joint', terms: ['educ'] });
+    expect(await bridge.test(project, 'A', joint(['exper']))).toMatchObject({ state: 'shown', conclusion: { significant: true, borderline: false } });
+    await bridge.reveal('A');
+    expect(await bridge.test(project, 'E', joint(['educ']))).not.toHaveProperty('conclusion');
+    expect(await bridge.test(project, 'A', joint(['educ']))).toMatchObject({ state: 'shown', conclusion: { significant: true, borderline: false } });
   });
 });
 

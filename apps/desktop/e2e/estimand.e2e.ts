@@ -215,7 +215,7 @@ test('an estimand started after another’s look says it is exploratory while it
   const file = path.join(dir, 'later.ctrs');
   await saveTo(ceteris, file);
   await invoke(page, 'project:save', { projectId: 'later', as: false, analysis: '', versions });
-  await invoke(page, 'project:close', { projectId: 'later', analysis: '', versions });
+  await invoke(page, 'project:close', { projectId: 'later', analysis: '', versions, place: null });
   await ceteris.evaluate(({ BrowserWindow }, target) => {
     BrowserWindow.getAllWindows()[0]?.webContents.send('ceteris:project:openRequested', { path: target });
   }, file);

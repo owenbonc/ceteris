@@ -39,6 +39,8 @@ export function History({ threadId, current, reopened, compared, onCompare, onSt
   if (!project || !thread || runs.length < 2) return null;
   const number = (run: Run) => runs.indexOf(run) + 1;
   const locked = thread.lockedRunId;
+  // The locked model's robustness rows (5.8); rows added under an earlier lock belong to that model.
+  const isRow = (runId: string) => locked !== null && (thread.robustness[locked] ?? []).some((row) => row.runId === runId);
 
   const pick = (runId: string, on: boolean) => {
     const next = on ? [...picked, runId] : picked.filter((id) => id !== runId);
@@ -108,13 +110,13 @@ export function History({ threadId, current, reopened, compared, onCompare, onSt
                     }}
                   />
                 )}
-                {locked !== null && run.id !== locked && !thread.robustness.includes(run.id) && (
+                {locked !== null && run.id !== locked && !isRow(run.id) && (
                   <IconButton
                     icon="pin"
                     size="sm"
                     label={`Add Run ${n} as a robustness row. Counts as a look`}
                     onClick={() => {
-                      attempt(actions.promote(threadId, run.id));
+                      attempt(actions.promote(threadId, locked, run.id));
                     }}
                   />
                 )}
@@ -150,7 +152,7 @@ export function History({ threadId, current, reopened, compared, onCompare, onSt
                 ) : (
                   lockedAt && ' · was locked'
                 )}
-                {thread.robustness.includes(run.id) && ' · robustness row'}
+                {isRow(run.id) && ' · robustness row'}
               </span>
             </li>
           );

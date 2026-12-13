@@ -1,6 +1,6 @@
-import type { Channel, ChannelInput, ColumnMeta, LogEntry, Project } from '@ceteris/contracts';
+import type { Channel, ChannelInput, ColumnMeta, Project } from '@ceteris/contracts';
 import type { RunResults } from '@ceteris/contracts/engine';
-import { addDataset, createProject, editEstimand, lock, markLooked, newEstimand, reach } from '@ceteris/project';
+import { addDataset, createProject, editEstimand, newEstimand, reach } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { unzipSync } from 'fflate';
 import { createHash } from 'node:crypto';
@@ -36,7 +36,7 @@ async function seed(file: string): Promise<void> {
   await invoke('project:write', { project });
   await support.saveTo(ceteris, file);
   await invoke('project:save', { projectId: created.id, as: false, analysis: '', versions });
-  await invoke('project:close', { projectId: created.id, analysis: '', versions });
+  await invoke('project:close', { projectId: created.id, analysis: '', versions, place: null });
 }
 
 const open = (file: string) =>
@@ -60,20 +60,6 @@ const fileMenu = (...labels: string[]) =>
 /** File › Close Project, as the user closes it: the store writes the .ctrs file. */
 const closeProject = () => fileMenu('Close Project');
 
-/** Locks the run with the domain's own functions, logging the lock and its look as the store and the bridge do. */
-async function lockRun(file: string, runNumber: number): Promise<void> {
-  const opened = await invoke('project:open', { path: file, versions });
-  if (!opened) throw new Error('The project did not open.');
-  const run = opened.project.runs[runNumber - 1];
-  if (!run) throw new Error(`The project has no run ${String(runNumber)}.`);
-  const locked = lock(opened.project, { threadId: 't1', runId: run.id, openCards: ['mlr2'], now: at(30) });
-  const look: LogEntry = { type: 'look', at: at(30), runId: run.id, threadId: 't1' };
-  const project = reach(markLooked(locked.project, { runId: run.id, at: at(30) }), { threadId: 't1', step: 'report' });
-  await invoke('project:appendLog', { projectId: project.id, entries: [...locked.entries, look] });
-  await invoke('project:write', { project });
-  await invoke('project:close', { projectId: project.id, analysis: '', versions });
-}
-
 async function size(width: number, height: number) {
   await ceteris.evaluate(
     ({ BrowserWindow }, [w, h]) => {
@@ -91,6 +77,8 @@ async function shoot(name: string) {
   await page.screenshot({ path: path.join(shots, `report-${name}-1280.png`) });
   await size(1512, 945);
 }
+
+const step = (name: string) => page.locator('.steps').getByRole('button', { name, exact: true });
 
 const addByKeyboard = async (name: string) => {
   await page.getByRole('group', { name: 'Variables not in the equation' }).getByRole('button', { name: `${name}. Enter adds it to the equation` }).focus();
@@ -156,19 +144,26 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   expect(clip.text.split('\n')[0]).toMatch(/^Term\tRun 1/);
   await shoot('compare');
 
-  await closeProject();
-  await expect(page.locator('.top-title')).toHaveCount(0, { timeout: 30_000 });
-  await lockRun(file, 2);
-  await open(file);
-  await expect(page.locator('.top-title')).not.toHaveCount(0, { timeout: 60_000 });
-  await page.getByRole('button', { name: 'Report', exact: true }).click();
+  // Locked through Check's own button, with the cards it leaves open; Robustness then fills in its standard rows.
+  await page.getByRole('button', { name: /Next: Check/ }).click();
+  await expect(page.locator('.top-title')).toHaveText('Check');
+  await page.getByRole('button', { name: 'Lock and see result' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Lock anyway' }).click();
+  await expect(page.locator('.top-title')).toHaveText('Result', { timeout: 60_000 });
+  await page.getByRole('button', { name: /Next: Robustness/ }).click();
+  await expect(page.locator('.rob-summary')).toContainText(/^Holds in \d of 5 alternatives/, { timeout: 120_000 });
+  await step('Report').click();
   await expect(page.locator('.top-title')).toHaveText('Report');
   const models = page.locator('.rep-models');
-  await expect(models.getByRole('table').first().getByRole('row')).toHaveCount(3, { timeout: 60_000 });
+  await expect(models.getByRole('table').first()).toContainText('Not looked at', { timeout: 60_000 });
   await expect(page.getByText('Run 2: Pre-specified')).toBeVisible();
-  await expect(models).toContainText('Not looked at');
   await expect(models).toContainText('difference from Run 1');
   await expect(page.getByText(/The label covers this project only/)).toBeVisible();
+  const cards = page.locator('.rep-sec').filter({ has: page.getByRole('heading', { name: 'Assumptions open at lock' }) });
+  await expect(cards).toContainText('MLR.2 Random sampling');
+  const robustness = page.locator('.rep-sec').filter({ has: page.getByRole('heading', { name: 'Robustness' }) });
+  await expect(robustness).toContainText(/Holds in \d of 5 alternatives: same sign, significant at 5%/);
+  for (const row of ['SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3']) await expect(robustness.getByRole('row', { name: new RegExp(`^Run \\d+: ${row}`) })).toBeVisible();
   await shoot('report');
 
   // The exported file holds the locked run's estimate and nothing of the run not looked at (criterion 7).
@@ -185,10 +180,10 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
 
   await closeProject();
   await expect(page.locator('.top-title')).toHaveCount(0, { timeout: 30_000 });
-  const opened = await invoke('project:open', { path: file, versions });
-  const [first, second] = opened?.project.runs ?? [];
-  if (!opened || !first || !second) throw new Error('The project lost its runs.');
-  await invoke('project:close', { projectId: opened.project.id, analysis: '', versions });
+  const opened = await invoke('project:open', { path: file, groupId: null, versions });
+  const [first, second] = opened.project.runs;
+  if (!first || !second) throw new Error('The project lost its runs.');
+  await invoke('project:close', { projectId: opened.project.id, analysis: '', versions, place: null });
   expect(exported).toContain(await educOf(file, second.id));
   expect(exported).not.toContain(await educOf(file, first.id));
 

@@ -68,11 +68,13 @@ def _reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: str, hc3: bo
             reading += " Handled by robust SEs, which this model uses."
     if kind == "jarqueBera":
         if hc3:
-            reading += " With the HC3 SEs the conclusion follows, inference relies on asymptotics, not normality."
+            reading += f" With the HC3 SEs the conclusion follows and {n:,} rows,"
+            reading += " inference rests on large-sample results"
         elif se != "classical":
-            reading += " With robust SEs, inference relies on asymptotics, not normality."
+            reading += f" With robust SEs and {n:,} rows, inference rests on large-sample results"
         else:
-            reading += " In a sample this large, inference relies on asymptotics, not normality."
+            reading += f" With {n:,} rows, inference rests on large-sample results"
+        reading += ", not on normality."
     if rejects and n >= LARGE:
         reading += f" With {n:,} rows, tests reject departures too small to matter, so judge the size from the plot."
     if not rejects and n < FEW:
@@ -99,7 +101,7 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
     HC3 when follows_hc3), Breusch-Pagan and White's special form (LM, n times the auxiliary R-squared) or
     Jarque-Bera, with a plain-English reading that accounts for sample size and the SEs the conclusion follows."""
     s = sample(frame, spec)
-    hc3 = follows_hc3(spec["se"], small_sample, s)
+    hc3 = follows_hc3(spec["se"], small_sample)
     fit = ols(s.endog, s.exog, "classical", None)
     fitted, resid = fit.fittedvalues, fit.resid
     if kind == "reset":
@@ -113,7 +115,12 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
         statistic, p, _, _ = het_breuschpagan(resid, regressors)
         result = {"statistic": float(statistic), "df": [regressors.shape[1] - 1], "p": float(p)}
     verdict = conclusion(result["p"], result.get("hc3"), spec["se"])
-    return {"test": kind, **result, "reading": _reading(kind, verdict, len(s.endog), spec["se"], hc3)}
+    return {
+        "test": kind,
+        **result,
+        "reading": _reading(kind, verdict, len(s.endog), spec["se"], hc3),
+        "conclusion": verdict.verdict(),
+    }
 
 
 def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:

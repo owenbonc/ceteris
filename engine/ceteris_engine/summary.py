@@ -30,7 +30,12 @@ def _summary(frame: pd.DataFrame, name: str, kind: str) -> dict[str, Any]:
     values = column(frame, name)
     counts = {"name": name, "count": int(values.notna().sum()), "missing": int(values.isna().sum())}
     if kind == "categorical":
-        frequencies = [{"value": cell(value), "count": int(n)} for value, n in values.value_counts().items()]
+        frequencies = [
+            {"value": cell(value), "count": int(n), "share": float(share)}
+            for (value, n), share in zip(
+                values.value_counts().items(), values.value_counts(normalize=True), strict=True
+            )
+        ]
         return {"kind": "categorical", **counts, "frequencies": frequencies}
     if kind not in ("numeric", "log", "binary"):
         return {"kind": "other", **counts}
@@ -48,7 +53,11 @@ def _summary(frame: pd.DataFrame, name: str, kind: str) -> dict[str, Any]:
         "median": _stat(median),
         "q3": _stat(q3),
         "max": _stat(x.max()),
-        "histogram": {"edges": [float(edge) for edge in edges], "counts": [int(n) for n in bars]},
+        "histogram": {
+            "edges": [float(edge) for edge in edges],
+            "counts": [int(n) for n in bars],
+            "shares": [float(n / len(finite)) for n in bars],
+        },
     }
 
 

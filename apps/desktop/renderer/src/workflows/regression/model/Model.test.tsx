@@ -99,6 +99,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
               t: SECRET.educT,
               p: SECRET.educP,
               ci: SECRET.educCi,
+              conclusion: { significant: true, borderline: false },
               ...hc3(0.0074),
             }
           : term === 'educsq'
@@ -110,6 +111,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
                 t: -5.719,
                 p: 0.0002,
                 ci: [-0.0031, -0.0015],
+                conclusion: { significant: true, borderline: false },
                 ...hc3(0.00041),
               }
             : {
@@ -120,6 +122,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
                 t: 5.154,
                 p: 0.0001,
                 ci: [0.0166, 0.037],
+                conclusion: { significant: true, borderline: false },
                 ...hc3(0.0052),
               };
       const coefs = [...spec.regressors, 'const'].map(coef);
@@ -145,6 +148,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
         p: 0.00001,
         reading: 'tenure and tenursq matter together at the 5 percent level.',
         classical: { statistic: 19.32, p: 0.00001 },
+        conclusion: { significant: true, borderline: false },
       };
     }
     case 'helper':
@@ -165,7 +169,10 @@ function fakeMain() {
     switch (channel) {
       case 'settings:get':
         return { explanations, tipsDone: [] };
+      case 'sidebar:get':
+        return { first: 'groups', sort: 'recent' };
       case 'project:recent':
+      case 'project:archived':
       case 'groups:list':
       case 'project:recoverable':
         return [];
@@ -338,7 +345,7 @@ describe('Model', () => {
       within(screen.getByRole('row', { name: new RegExp(`^${term} `) }))
         .getAllByRole('cell')
         .map((c) => c.textContent);
-    expect(cells('educ')).toEqual(['', '0.007400', '', '', '']);
+    expect(cells('educ')).toEqual(['shows at the lock', '0.007400', '', '', '']);
     expect(cells('educsq')).toEqual(['', '0.0004100', '', '', '']);
 
     const runId = written?.runs[0]?.id ?? '';
@@ -495,7 +502,7 @@ describe('Model', () => {
     await add('exper');
     await estimate();
     first.unmount();
-    await store.actions.changeClean(hash, [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]);
+    await store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]);
     show(threadId);
     expect(line()).toEqual(['schooling', 'exper']);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
@@ -613,6 +620,17 @@ describe('Model', () => {
     });
     const heads = screen.getAllByRole('columnheader').map((h) => h.textContent);
     expect(new Set(heads).size).toBe(heads.length);
+  });
+
+  test('Model shows the run on screen the store holds: after relocking an earlier run and unlocking, that run', async () => {
+    const threadId = await ready();
+    const spec = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, se: 'HC1' });
+    const a = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    await store.actions.estimate(threadId, spec(['educ', 'exper', 'tenure']));
+    await store.actions.lock(threadId, a, []);
+    await store.actions.unlock(threadId);
+    show(threadId);
+    expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 1:/);
   });
 
   test('switching back to a run reads its stored tests without writing the project', async () => {

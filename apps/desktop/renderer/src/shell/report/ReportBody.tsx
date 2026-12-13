@@ -1,19 +1,20 @@
 // The report (5.10), drawn from what loadReport read: the project's context, then each estimand's question, reported
 // model with its label, result, robustness, open cards, sample changes and every model estimated. Every number comes
 // from a masked view through the shared pieces, so a run not looked at shows none of its hidden numbers (rule 5).
-import type { CoefView, Dataset } from '@ceteris/contracts';
-import { chanceLines, countLine, estimandMarking, modelLabel, runName, sampleChanges, variableName } from '@ceteris/project';
+import type { Dataset } from '@ceteris/contracts';
+import { chanceLines, countLine, estimandMarking, modelLabel, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
 import type { ReactNode } from 'react';
 import { Teach } from '../../ui/explain';
 import { formatCount, formatPercent } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { Table, Td, Th } from '../../ui/table';
-import { Helpers, ResultsTable, TestList, formats, seChoiceLabel, seName, type Precision } from '../../workflows/regression/shared';
+import { CARDS, type CardId } from '../../workflows/regression/check';
+import { Helpers, ResultsTable, TestList, formats, robustnessSummary, rowName, seChoiceLabel, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
 import { clock } from '../history/History';
 import { focusName } from '../history/runs';
 import { CopyTableButton } from './copy';
-import { SIGNS, blockLine, holdsLine, labelLine, markingLine, roleOf, testName } from './lines';
+import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
 import type { EstimandData, ReportData, RunData } from './load';
 
 export function Context({ data }: { data: ReportData }) {
@@ -152,13 +153,28 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
   const { thread, runs } = estimand;
   const locked = runs.find((r) => r.run.id === thread.lockedRunId);
   if (!locked) return null;
-  const rows = thread.robustness.flatMap((id) => runs.filter((r) => r.run.id === id));
-  const coefOf = (row: RunData) => row.view.coefs.find((c) => c.term === focusName(data.project, thread, row.run));
+  const rows = (thread.robustness[locked.run.id] ?? []).flatMap(({ runId }) => runs.filter((r) => r.run.id === runId));
+  const coefOf = (row: RunData) => row.view.coefs.find((c): c is ShownCoef => c.state === 'shown' && c.term === focusName(data.project, thread, row.run));
   const main = coefOf(locked);
+  const coefs = rows.flatMap((row) => coefOf(row) ?? []);
+  const summary = main && coefs.length === rows.length ? robustnessSummary(main, coefs) : null;
   const f = formats(precision);
   // The row's own SE type, whose name the SE column gives; HC3 decides only the conclusion (rule 10).
-  const cells = (coef: CoefView | undefined) =>
-    coef?.state === 'shown' ? [f.value(coef.estimate), f.value(coef.se), f.p(coef.p), `${f.value(coef.ci[0])} to ${f.value(coef.ci[1])}`] : ['', '', '', ''];
+  const cells = (coef: ShownCoef | undefined) =>
+    coef ? [f.value(coef.estimate), f.value(coef.se), f.p(coef.p), `${f.value(coef.ci[0])} to ${f.value(coef.ci[1])}`] : ['', '', '', ''];
+  const line = (row: RunData, label: string, holds: boolean | undefined) => (
+    <tr key={row.run.id}>
+      <th scope="row">{label}</th>
+      <Td>{runSe(row)}</Td>
+      {cells(coefOf(row)).map((cell, i) => (
+        <Td key={i} num>
+          {cell}
+        </Td>
+      ))}
+      <Td num>{formatCount(row.view.n)}</Td>
+      <Td>{holds === undefined ? '' : holds ? 'Holds' : 'Doesn’t hold'}</Td>
+    </tr>
+  );
   return (
     <section className="rep-sec" data-copy>
       <div className="rep-head">
@@ -169,7 +185,11 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
         <p className="small">No robustness rows.</p>
       ) : (
         <>
-          {main?.state === 'shown' && <p>{holdsLine(main, rows.map(coefOf).filter((c) => c !== undefined))}</p>}
+          {summary && (
+            <p>
+              <b>{summary.lead}</b> {summary.rest}
+            </p>
+          )}
           <div className="rep-table">
             <Table>
               <thead>
@@ -191,21 +211,12 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
                   <Th scope="col" num>
                     n
                   </Th>
+                  <Th scope="col">Holds</Th>
                 </tr>
               </thead>
               <tbody>
-                {[locked, ...rows].map((row) => (
-                  <tr key={row.run.id}>
-                    <th scope="row">{row === locked ? 'Main result (locked)' : `Run ${String(row.number)}: ${runName(data.project, row.run)}`}</th>
-                    <Td>{runSe(row)}</Td>
-                    {cells(coefOf(row)).map((cell, i) => (
-                      <Td key={i} num>
-                        {cell}
-                      </Td>
-                    ))}
-                    <Td num>{formatCount(row.view.n)}</Td>
-                  </tr>
-                ))}
+                {line(locked, 'Main result (locked)', undefined)}
+                {rows.map((row, i) => line(row, `Run ${String(row.number)}: ${rowName(data.project, row.run, locked.run)}`, summary?.holds[i]))}
               </tbody>
             </Table>
           </div>
@@ -219,7 +230,7 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
   const { thread } = estimand;
   const changes = sampleChanges(data.log, thread.id);
   const dataset = data.project.datasets.find((d) => d.meta.hash === thread.dataset);
-  const renames = dataset?.clean.filter((b) => b.kind === 'rename') ?? [];
+  const renamed = dataset && renameLine(dataset.clean);
   const open = thread.lockLog.filter((entry) => entry.runId === thread.lockedRunId).at(-1)?.openCards ?? [];
   const list = (items: ReactNode[]) => (items.length === 0 ? <p className="small">None.</p> : <ul className="rep-list small">{items}</ul>);
   return (
@@ -227,7 +238,7 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
       {thread.lockedRunId && (
         <section className="rep-sec">
           <h3>Assumptions open at lock</h3>
-          {list(open.map((card) => <li key={card}>{card}</li>))}
+          {list(open.map((card) => <li key={card}>{card in CARDS ? CARDS[card as CardId].name : card}</li>))}
         </section>
       )}
       <section className="rep-sec">
@@ -240,17 +251,7 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
           )),
         )}
         <Teach>Clean changes made after the first look can change the sample, so the report lists them (rule 3).</Teach>
-      </section>
-      <section className="rep-sec">
-        <h3>Renamed columns</h3>
-        {list(
-          renames.map((b) => (
-            <li key={b.id}>
-              {b.params.from} → {b.params.to}
-              {!b.enabled && ' (turned off)'}
-            </li>
-          )),
-        )}
+        {renamed && <p className="small">{renamed}</p>}
       </section>
     </>
   );
@@ -295,7 +296,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
                   'Not looked at'
                 )}
               </Td>
-              <Td>{roleOf(row.run.id, thread, clock)}</Td>
+              <Td>{roleOf(row.run.id, thread, clock, number)}</Td>
             </tr>
           ))}
         </tbody>

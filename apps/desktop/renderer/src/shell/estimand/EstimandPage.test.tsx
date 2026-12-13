@@ -77,6 +77,22 @@ describe('the Estimand page', () => {
     expect(store.project().threads[0]?.estimand).toMatchObject({ reading: 'causal', expected: { sign: '+' } });
   });
 
+  test('Enter in the question saves it and keeps the focus in the field, so the same key press activates nothing else', async () => {
+    const { project, log } = story((apply, current) => {
+      apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
+      apply(unchanged(editEstimand(current(), { threadId: 't1', estimand: { ...filled, reading: 'causal', expected: { sign: '+', at: at(2) } } })));
+    });
+    store.seed(project, log);
+    const user = userEvent.setup();
+    render(<EstimandPage threadId="t1" />);
+    const field = screen.getByRole('textbox', { name: 'Question' });
+    await user.clear(field);
+    await user.type(field, 'Does schooling raise wages?{Enter}');
+    expect(store.project().threads[0]?.estimand.text).toBe('Does schooling raise wages?');
+    expect(document.activeElement).toBe(field);
+    expect(store.actions.reach).not.toHaveBeenCalled();
+  });
+
   test('after the first estimate, the outcome, variable of interest, reading and expected sign are shown, not picked', async () => {
     const { project, log } = story((apply, current) => {
       apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));

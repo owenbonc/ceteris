@@ -162,6 +162,8 @@ A restrained palette: one plum ink, one hairline, white, and the aurora used onl
 ### Charts
 Marks that fill (bars, areas, bands) take a gradient from the primary button's blue to the selected step's lavender, with an edge in **Chart mark** (#5B6BD0, 4.71:1) so every mark keeps 3:1 against white. Lines and points use Chart mark or darker aurora steps. Never a flat block of blue.
 
+**Diagrams** (the reasoning cards' pictures) are inline SVG drawn at one unit to one pixel, 340 wide: their width and height equal their viewBox, centred, shrinking only where the panel is narrower. Their labels stay on the type scale (12px for notes, 14px for node names, never above the card title), and lines use ink and soft ink, never a status colour. A name past 14 characters is cut to 13 and an ellipsis, with the full name in the SVG's `<title>` tooltip.
+
 ### Named Rules
 **The Light Rule.** The aurora marks only where the user is and what they do next. If a lit element is neither, remove the light.
 **The No-Text Rule.** No aurora hue is ever text or an essential edge.
@@ -202,7 +204,7 @@ Flat by default. Cards are separated by a hairline and white space, never by a s
 
 ## Shapes
 
-Corners are concentric and never go below half their container's radius: cards at 16px hold controls at 10px and chips at 8px, and dialogs at 20px hold controls at 10px. Icons drawn at 15px take a 2.1 stroke, so their line matches the 18px icons' 1.75. Small icon buttons are 32px (24px for row pluses and dots) and carry an invisible hit slop of 6px around them. Round things are only the Explanations coin, the rail's action circles, the brand mark and the group pill on the start screen.
+Corners are concentric and never go below half their container's radius: cards at 16px hold controls at 10px and chips at 8px, and dialogs at 20px hold controls at 10px. Icons drawn at 15px take a 2.1 stroke, so their line matches the 18px icons' 1.75. Small icon buttons are 32px (24px for row pluses and dots) and carry an invisible hit slop of 6px around them. Round things are only the Explanations coin, the rail's action circles, the brand mark and the start screen's group picker and Import project.
 
 ## Components
 
@@ -222,7 +224,27 @@ White, hairline border, 16px corners, no shadow, never nested. A header row (tit
 ### Sidebar rows
 8px by 7px padding, 10px corners. Hover fills with plum at 7 percent. The selected row takes the selected slice and weight 600, so where you are never rests on the slice's 1.21:1 tint alone. A folding row's arrow sits right after its name. A row's three dots and its plus show only on hover or keyboard focus, fading in over 140ms while growing from 0.9, over the count, so nothing moves.
 
-**New and its square** (Owen, December 13): New is a 36px-tall row with a plus and "New"; on the start screen it takes the selected slice as its fill, like any current row. Beside it, 6px apart, sits a 36px square with 10px corners and a folder-with-plus icon ("Open a project or start a group"), a second, special kind of New whose menu holds Open project and New group. It rests transparent and fills with plum at 8 percent on hover. On the start screen it wears a soft 2px ring of the primary slice (periwinkle into blue, `--deep`) around a white face, while New keeps its pink-into-lavender fill (Owen, December 13). The ring is the pale gradient, the focus ring a solid action blue drawn 2px outside it, so focus and the ring never look alike.
+**New** is alone on its row (Owen, December 13): a 36px-tall row with a plus and "New"; on the start screen it takes the selected slice as its fill, like any current row. Import project lives on the start screen, in the File menu and on the rail; New group on the Groups heading's plus, the start screen's group picker and the sidebar's menu.
+
+**The right-end column** (Owen, December 13): the fold button, Search's key, a heading's plus and a row's dots and plus are centred 20px from the sidebar's inner edge (`--slot-centre`), in 28px slots (`--slot`), so they line up down the sidebar; a group's dots sit one slot to the left of its plus.
+
+**Search row** (Owen, December 13): directly under New, a sidebar row with the magnifier, "Search" and a quiet ⌘K (Ctrl K on Windows) key cap in the right-end column in soft plum on a hairline, shown only while the row is hovered or has keyboard focus (it fades in over 150ms and out over 100ms). It is never shown as selected: the palette opens over the app and is not a page. The rail carries the same action as a circle.
+
+**Space in the sidebar** (Owen, December 13): three steps, each measured from a row's edge to the next heading's words. Rows sit 2px apart; the two sections 24px (`--between-sections`, `--space-5`), so they read as separate; the top actions (New, Search) 32px above the first section (`--after-actions`, `--space-6`), so the actions read as their own block.
+
+**Sections** (Owen, December 13): Groups and Projects are both always shown, Groups before any group exists. Either heading drags to swap them, with the same lift, drop target and instant drop as dragging a project; Alt with the up or down arrow on a focused heading swaps them too, and from the keyboard or the menu they slide past each other over 150ms (instant under reduced motion). The order and the sort are kept beside the recent list.
+
+**The sidebar's menu** (Owen, December 13): a right-click or Control-click on the sidebar, or Shift+F10 or the context-menu key, opens the menu surface at the pointer: New project, New group, a separator, Sort by (Recent, Name, Date created, the current one ticked), Move Groups below (or above) Projects, Collapse all, Expand all. On a group's or project's row the same gesture opens that row's own menu, under its dots.
+
+**Archive** sits beside Remove from the list in an unopened project's menu (archive icon, hint "Find it in Search, under Archived"). Search's Archived tab lists archived projects with a Restore button on each row (Shift+Enter from the keyboard, as its footer says).
+
+**Unopened project rows:** the stage icon (table for Datasets, equation for Specify, flag for Conclude) before the name, and the first dataset's name, with "+N" for more, at the row's right end in 12px soft plum; the dots show over it on hover or focus. The open project's row shows its stage icon too.
+
+### Search palette
+A 680px dialog 14 percent down the window, 20px corners, the dialog shadow, over the light scrim (the side peek's: 7 percent plum, 2.5px blur). Laid out like the Claude desktop app's palette in Ceteris's light surfaces: a 17px search field with a close button; tabs All, Projects, Groups, Estimands, Data, Archived, the current one on the selected slice at 600; 44px result rows with the kind's icon, the name, and right-aligned in 13px soft plum when a project was last opened or which project an estimand or dataset belongs to; the highlighted row fills with plum at 7 percent and shows an ↵ key cap; a footer of key hints (Close Esc, Change type ← →, on Archived Restore ⇧↵, Open ↵). It fades in from 0.98 scale over 220ms and out over 150ms; under reduced motion only the opacity changes.
+
+### Group picker and Import project
+Under the composer, at its left, a quiet 32px pill (folder icon, the group's name or "No group", a chevron that turns over 180ms) like the Claude desktop app's "Project or folder" control; at its right, Import project as a quiet folder-and-words button. Both rest transparent in soft plum and take a 70 percent white face and plum ink on hover. The picker's menu is the menu surface: the groups with a tick on the current one, then New group (the pill turns into a 220px naming field) and No group once one is picked.
 
 ### Fields
 - **Select** (`Select`): a compact picker, as the wireframes' "lwage ⌄": the chosen label at 500 and a small chevron in a 10px-cornered white control with a hairline border, 5px by 10px padding. Hover and open darken the border to soft plum; the chevron turns over 180ms. Its list is the menu surface with a tick on the current choice and an optional hint per option; arrow keys, typeahead, Enter and Escape behave as the operating system's. Its accessible name is its label, for when the words beside it say what it picks.
@@ -230,7 +252,7 @@ White, hairline border, 16px corners, no shadow, never nested. A header row (tit
 - **Choice group** (`ChoiceGroup`): a labelled row of choice chips, 8px apart, with radio semantics: the arrow keys move the choice, Tab leaves the set, and the chosen chip shows the soft plum border at 500.
 
 ### Tables
-`Table`, `Th` and `Td`: text cells read left, wrap and align to the top; a numeric cell (`num`) sits at the right edge in tabular figures and never wraps. Headers are 12px at 600 in soft plum over a hairline; rows are divided by the soft hairline (#F1EEF5); the first column has no left padding, so it lines up with the card's text.
+`Table`, `Th` and `Td`: text cells read left, wrap and align to the top; a numeric cell (`num`) sits at the right edge in tabular figures and never wraps. Headers are 12px at 600 in soft plum over a hairline; rows are divided by the soft hairline (#F1EEF5); the first column has no left padding, so it lines up with the card's text. In a side panel or an expanded card, a long table scrolls inside itself with its headings pinned, so the panel around it never scrolls as a whole.
 
 ### Panels
 `Panel`: a card whose header ends in a chevron button (Hide or Show and its title, as tooltip and name) that folds it to its header, for the assumption cards, History and Robustness. The body's height eases out over 180ms (`--dur-fold`); under reduced motion it folds at once. Folded or open is remembered per screen while the project is open, and its header actions show only while it is open.

@@ -1,6 +1,5 @@
-// The report's lines in words (5.10), from the log-derived label and marking and from masked views: nothing here
-// computes a statistic, it reads the p values and signs the views carry.
-import type { CleanBlock, CoefView, Estimand, TestRequest, Thread } from '@ceteris/contracts';
+// The report's lines in words (5.10): the log-derived label and marking, tests, Clean blocks and each run's part.
+import type { CleanBlock, Estimand, TestRequest, Thread } from '@ceteris/contracts';
 import type { EstimandMarking, ModelLabel } from '@ceteris/project';
 import { formatPercent } from '../../ui/format';
 import { questionOf } from '../../workflows/regression/shared';
@@ -30,18 +29,6 @@ export function markingLine(marking: EstimandMarking, question: (threadId: strin
   return 'uncompared' in marking ? `Planned: its rows couldn’t be compared with the data of “${question(marking.uncompared.from)}”` : 'Planned';
 }
 
-type Shown = Extract<CoefView, { state: 'shown' }>;
-
-/** Significant at 5 percent under the SE its conclusion follows: HC3 where the row carries it (rule 10). */
-export const significant = (coef: Shown): boolean => (coef.hc3?.p ?? coef.p) < 0.05;
-
-/** 5.8's summary: the rows keeping the main result's sign and its significance at 5 percent. A row not shown keeps nothing. */
-export function holdsLine(main: Shown, rows: CoefView[]): string {
-  const held = rows.filter((row) => row.state === 'shown' && Math.sign(row.estimate) === Math.sign(main.estimate) && significant(row) === significant(main));
-  const of = `${String(rows.length)} alternative${rows.length === 1 ? '' : 's'}`;
-  return `Holds in ${String(held.length)} of ${of}: same sign, ${significant(main) ? '' : 'not '}significant at 5%`;
-}
-
 export function blockLine(block: CleanBlock): string {
   switch (block.kind) {
     case 'filter':
@@ -57,12 +44,21 @@ export function blockLine(block: CleanBlock): string {
   }
 }
 
-/** A run's part in the estimand: the reported model, a model locked and then changed, a robustness row. */
-export function roleOf(runId: string, thread: Pick<Thread, 'lockedRunId' | 'robustness' | 'lockLog'>, clock: (iso: string) => string): string {
+/**
+ * A run's part in the estimand: the reported model, a model locked and then changed, a robustness row of the reported
+ * model or of another locked one (5.8). number: a run's number by its id.
+ */
+export function roleOf(
+  runId: string,
+  thread: Pick<Thread, 'lockedRunId' | 'robustness' | 'lockLog'>,
+  clock: (iso: string) => string,
+  number: (runId: string) => number,
+): string {
   const lockedAt = thread.lockLog.filter((entry) => entry.runId === runId).at(-1)?.at;
+  const rowOf = Object.entries(thread.robustness).flatMap(([lockedId, rows]) => (rows.some((row) => row.runId === runId) ? [lockedId] : []));
   return [
     lockedAt && (thread.lockedRunId === runId ? `Reported, locked ${clock(lockedAt)}` : `Locked ${clock(lockedAt)}, then changed`),
-    thread.robustness.includes(runId) && 'Robustness row',
+    ...rowOf.map((lockedId) => (lockedId === thread.lockedRunId ? 'Robustness row' : `Robustness row of Run ${String(number(lockedId))}`)),
   ]
     .filter(Boolean)
     .join('. ');

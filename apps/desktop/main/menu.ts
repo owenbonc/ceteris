@@ -1,6 +1,12 @@
-// The app menu. File's commands go to the renderer, which carries them out as its own buttons do (4.1, 5.1).
-import { SAMPLES, sampleName, type ChannelInput, type ExportKind, type MenuCommand } from '@ceteris/contracts';
+// The app menu. File's and View's commands go to the renderer, which carries them out as its own buttons do (4.1, 5.1).
+import { SAMPLES, sampleName, type ChannelInput, type ExportKind, type MenuCommand, type SidebarLayout } from '@ceteris/contracts';
 import { Menu, type BrowserWindow, type MenuItemConstructorOptions } from 'electron';
+
+const SORTS = [
+  { sort: 'recent', label: 'Recent' },
+  { sort: 'name', label: 'Name' },
+  { sort: 'created', label: 'Date created' },
+] as const;
 
 // File › Export's items (5.10), enabled once a project is open; this estimand's report only while an estimand is open.
 const EXPORTS: { kind: ExportKind; label: string; needs: 'project' | 'estimand' }[] = [
@@ -11,19 +17,24 @@ const EXPORTS: { kind: ExportKind; label: string; needs: 'project' | 'estimand' 
 ];
 const exportId = (kind: ExportKind) => `export:${kind}`;
 
+// What is open, kept so a menu rebuilt for the sidebar's layout enables the same Export items.
+let open: ChannelInput<'menu:exports'> = { project: false, estimand: false };
+
 /** Enables File › Export's items for what is open. */
-export function setExports(open: ChannelInput<'menu:exports'>): void {
+export function setExports(now: ChannelInput<'menu:exports'>): void {
+  open = now;
   for (const { kind, needs } of EXPORTS) {
     const item = Menu.getApplicationMenu()?.getMenuItemById(exportId(kind));
     if (item) item.enabled = open[needs];
   }
 }
 
-export function appMenu(window: () => BrowserWindow | null): Menu {
+/** layout: the sidebar's as stored, which the View menu's ticked sort and its move follow; main rebuilds it on each change. */
+export function appMenu(window: () => BrowserWindow | null, layout: SidebarLayout): Menu {
   const send = (command: MenuCommand) => () => window()?.webContents.send('ceteris:app:menu', command);
   const file: MenuItemConstructorOptions[] = [
     { label: 'New Project', accelerator: 'CmdOrCtrl+N', click: send({ command: 'new' }) },
-    { label: 'Open Project…', accelerator: 'CmdOrCtrl+O', click: send({ command: 'open' }) },
+    { label: 'Import Project…', accelerator: 'CmdOrCtrl+O', toolTip: 'Open a saved Ceteris file (.ctrs)', click: send({ command: 'import' }) },
     {
       label: 'Open Sample Dataset',
       submenu: sampleName.options.map((sample) => {
@@ -38,7 +49,7 @@ export function appMenu(window: () => BrowserWindow | null): Menu {
     { type: 'separator' },
     {
       label: 'Export',
-      submenu: EXPORTS.map(({ kind, label }) => ({ id: exportId(kind), label, enabled: false, click: send({ command: 'export', export: kind }) })),
+      submenu: EXPORTS.map(({ kind, label, needs }) => ({ id: exportId(kind), label, enabled: open[needs], click: send({ command: 'export', export: kind }) })),
     },
   ];
   const mac = process.platform === 'darwin';
@@ -47,7 +58,17 @@ export function appMenu(window: () => BrowserWindow | null): Menu {
     ...(mac ? [{ role: 'appMenu' } as const] : []),
     { label: 'File', submenu: mac ? file : [...file, { type: 'separator' }, { role: 'quit' }] },
     { role: 'editMenu' },
-    { label: 'View', submenu: [{ role: 'togglefullscreen' }] },
+    {
+      label: 'View',
+      submenu: [
+        { label: 'Sort Sidebar By', submenu: SORTS.map(({ sort, label }) => ({ label, type: 'radio', checked: layout.sort === sort, click: send({ command: 'sort', sort }) })) },
+        { label: layout.first === 'groups' ? 'Move Groups below Projects' : 'Move Groups above Projects', click: send({ command: 'moveSections' }) },
+        { label: 'Collapse All', click: send({ command: 'collapseAll' }) },
+        { label: 'Expand All', click: send({ command: 'expandAll' }) },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
     { role: 'windowMenu' },
   ]);
 }

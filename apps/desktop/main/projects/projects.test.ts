@@ -3,7 +3,7 @@ import type { RunResults } from '@ceteris/contracts/engine';
 import { addDataset, createProject, newEstimand, recordRun } from '@ceteris/project';
 import { unzipSync, zipSync } from 'fflate';
 import { createHash } from 'node:crypto';
-import { appendFile, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,10 +12,11 @@ import { projectFiles, type ProjectChannel } from './index';
 
 const dialog = vi.hoisted(() => ({ showSaveDialog: vi.fn(), showOpenDialog: vi.fn(), showMessageBox: vi.fn() }));
 vi.mock('electron', () => ({ ipcMain: {}, dialog }));
-// Lets a test stop a save between writing its temporary file and renaming it over the old one, as a kill would.
+// Lets a test stop a save between writing its temporary file and renaming it over the old one, as a kill would, and
+// hold a read to interleave two jobs.
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>();
-  return { ...fs, rename: vi.fn(fs.rename) };
+  return { ...fs, rename: vi.fn(fs.rename), readFile: vi.fn(fs.readFile) };
 });
 
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -42,7 +43,7 @@ const results: RunResults = {
     n: 3,
     df: 0,
     rowsLost: {},
-    coefs: [{ term: 'educ', estimate: 0.0827, se: 0.0076, classicalSe: 0.0076, t: 10.9, p: 0.0001, ci: [0.0678, 0.0976] }],
+    coefs: [{ term: 'educ', estimate: 0.0827, se: 0.0076, classicalSe: 0.0076, t: 10.9, p: 0.0001, ci: [0.0678, 0.0976], conclusion: { significant: true, borderline: false } }],
     r2: 0.316,
     adjR2: 0.312,
     f: { stat: 80.4, p: 0.0001, df: [1, 0], robust: true },
@@ -120,12 +121,12 @@ describe('saving a project', () => {
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
     await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
-    expect(await invoke('project:close', { projectId: 'p1', analysis: '', versions })).toBe('closed');
+    expect(await invoke('project:close', { projectId: 'p1', analysis: '', versions, place: null })).toBe('closed');
     expect(await invoke('project:recoverable')).toEqual([]);
     const oldLog = (await unzipped(file))['log.jsonl'];
 
     main = handlers();
-    expect(await invoke('project:open', { path: file, versions })).toEqual({ project, path: file, log: entries, warnings: [] });
+    expect(await invoke('project:open', { path: file, groupId: null, versions })).toEqual({ project, path: file, log: entries, warnings: [], place: null });
     const look: LogEntry = { type: 'look', at: at(9), runId: 'A', threadId: 't1' };
     await invoke('project:appendLog', { projectId: 'p1', entries: [look] });
     expect(await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions })).toEqual({ path: file, projectId: 'p1' });
@@ -241,7 +242,7 @@ describe('results.json', () => {
     await started();
     const reset: TestRequest = { kind: 'reset' };
     const linear: TestRequest = { kind: 'linear', combination: [{ term: 'educ', weight: 1 }], value: 0 };
-    const outcome = (test: 'reset' | 'linear', statistic: number) => ({ test, statistic, p: 0.5, reading: 'No evidence against it at 5 percent.' });
+    const outcome = (test: 'reset' | 'linear', statistic: number) => ({ test, statistic, p: 0.5, reading: 'No evidence against it at 5 percent.', conclusion: { significant: false, borderline: false } });
     const record = (result: RunResults['result'], tests: RunResults['tests']) => invoke('project:recordResults', { projectId: 'p1', runId: 'A', results: { result, tests } });
     await record(results.result, [{ request: reset, result: outcome('reset', 1) }]);
     await record(results.result, [{ request: linear, result: outcome('linear', 2) }]);
@@ -264,7 +265,7 @@ describe('opening a project', () => {
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
     await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
-    await invoke('project:close', { projectId: 'p1', analysis: '', versions });
+    await invoke('project:close', { projectId: 'p1', analysis: '', versions, place: null });
     if (edit) {
       await writeFile(file, zipSync(edit(await unzipped(file))));
     }
@@ -274,21 +275,21 @@ describe('opening a project', () => {
 
   it('refuses a file whose dataset no longer matches its hash', async () => {
     const file = await saved((files) => ({ ...files, [`data/${hash}/wage1.csv`]: new TextEncoder().encode('wage,lwage,educ,exper\n9.99,2.302,16,2\n') }));
-    await expect(invoke('project:open', { path: file, versions })).rejects.toThrow('no longer matches its SHA-256 hash');
+    await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toThrow('no longer matches its SHA-256 hash');
     expect(await readdir(path.join(userData, 'working')).catch(() => [])).toEqual([]);
   });
 
   it('refuses a file missing a dataset, and one that isn’t a project', async () => {
     const file = await saved((files) => Object.fromEntries(Object.entries(files).map(([name, data]) => [name.replace(hash, 'd'.repeat(64)), data])));
-    await expect(invoke('project:open', { path: file, versions })).rejects.toThrow('wage1.csv is missing');
+    await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toThrow('wage1.csv is missing');
     await writeFile(file, 'not a zip');
-    await expect(invoke('project:open', { path: file, versions })).rejects.toThrow('doesn’t open as a zip');
+    await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toThrow('doesn’t open as a zip');
   });
 
   it('warns when the file was saved with other library versions', async () => {
     const file = await saved();
-    const opened = await invoke('project:open', { path: file, versions: { ...versions, pandas: '3.1.0' } });
-    expect(opened?.warnings).toEqual([
+    const opened = await invoke('project:open', { path: file, groupId: null, versions: { ...versions, pandas: '3.1.0' } });
+    expect(opened.warnings).toEqual([
       'This project was saved with Pyodide 314.0.8, pandas 3.0.2 and statsmodels 0.14.6; this copy of Ceteris runs Pyodide 314.0.8, pandas 3.1.0 and statsmodels 0.14.6, so results may differ slightly.',
     ]);
   });
@@ -296,14 +297,16 @@ describe('opening a project', () => {
   it('reads only the entries Ceteris writes, so no entry reaches outside the working copy', async () => {
     const x = new TextEncoder().encode('x');
     const file = await saved((files) => ({ ...files, '../escaped.txt': x, [`data/${hash}/../../../escaped.txt`]: x }));
-    await invoke('project:open', { path: file, versions });
+    await invoke('project:open', { path: file, groupId: null, versions });
     expect(await readdir(dir)).not.toContain('escaped.txt');
     expect(await readdir(userData)).not.toContain('escaped.txt');
   });
 
-  it('returns null when the open dialog is cancelled', async () => {
+  it('picks the file with the open dialog, and picks nothing when it is cancelled', async () => {
+    dialog.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/projects/returns.ctrs'] });
+    expect(await invoke('project:pick')).toBe('/projects/returns.ctrs');
     dialog.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
-    expect(await invoke('project:open', { path: null, versions })).toBeNull();
+    expect(await invoke('project:pick')).toBeNull();
   });
 });
 
@@ -315,7 +318,7 @@ describe('the working copy', () => {
 
     main = handlers();
     expect(await invoke('project:recoverable')).toMatchObject([{ projectId: 'p1', name: 'Returns to education' }]);
-    expect(await invoke('project:restore', { projectId: 'p1' })).toEqual({ project, path: null, log: entries, warnings: [] });
+    expect(await invoke('project:restore', { projectId: 'p1' })).toEqual({ project, path: null, log: entries, warnings: [], place: null });
     expect(await invoke('project:recoverable')).toEqual([]);
     const look: LogEntry = { type: 'look', at: at(9), runId: 'A', threadId: 't1' };
     await invoke('project:appendLog', { projectId: 'p1', entries: [look] });
@@ -331,9 +334,9 @@ describe('the working copy', () => {
     await invoke('project:appendLog', { projectId: 'p1', entries: [look] });
 
     main = handlers();
-    const opened = await invoke('project:open', { path: file, versions });
-    expect(opened?.log.at(-1)).toEqual(look);
-    expect(opened?.warnings).toEqual(['Ceteris restored the changes made to this project before it last closed unexpectedly.']);
+    const opened = await invoke('project:open', { path: file, groupId: null, versions });
+    expect(opened.log.at(-1)).toEqual(look);
+    expect(opened.warnings).toEqual(['Ceteris restored the changes made to this project before it last closed unexpectedly.']);
   });
 
   it('is changed only for the open project, and only with bytes that match their hash', async () => {
@@ -350,18 +353,18 @@ describe('closing a project never saved', () => {
   it('cancels, deletes on Don’t Save, or saves where the user picks', async () => {
     await started();
     answer(2);
-    expect(await invoke('project:close', { projectId: 'p1', analysis: '', versions })).toBe('cancelled');
+    expect(await invoke('project:close', { projectId: 'p1', analysis: '', versions, place: null })).toBe('cancelled');
     expect(projects.isOpen()).toBe(true);
     expect((await invoke('project:restore', { projectId: 'p1' })).project.id).toBe('p1');
 
     answer(0);
     dialog.showSaveDialog.mockResolvedValueOnce({ canceled: true, filePath: '' });
-    expect(await invoke('project:close', { projectId: 'p1', analysis: '', versions })).toBe('cancelled');
+    expect(await invoke('project:close', { projectId: 'p1', analysis: '', versions, place: null })).toBe('cancelled');
 
     const file = path.join(dir, 'kept');
     answer(0);
     saveTo(file);
-    expect(await invoke('project:close', { projectId: 'p1', analysis: '', versions })).toBe('closed');
+    expect(await invoke('project:close', { projectId: 'p1', analysis: '', versions, place: null })).toBe('closed');
     expect(projects.isOpen()).toBe(false);
     expect(Object.keys(await unzipped(`${file}.ctrs`))).toContain('log.jsonl');
     expect(await invoke('project:recent')).toMatchObject([{ id: 'p1', path: `${file}.ctrs` }]);
@@ -372,7 +375,7 @@ describe('closing a project never saved', () => {
     const group = await invoke('groups:create', { name: 'Dissertation' });
     await started('p1', group.id);
     answer(1);
-    expect(await invoke('project:close', { projectId: 'p1', analysis: '', versions })).toBe('closed');
+    expect(await invoke('project:close', { projectId: 'p1', analysis: '', versions, place: null })).toBe('closed');
     expect(await readdir(path.join(userData, 'working'))).toEqual([]);
     expect(await invoke('groups:list')).toEqual([{ ...group, projects: [] }]);
   });
@@ -442,5 +445,321 @@ describe('project groups', () => {
     await invoke('project:forget', { path: file });
     expect(await invoke('project:recent')).toEqual([]);
     expect(await readFile(file)).toBeTruthy();
+  });
+});
+
+describe('the recent list', () => {
+  /** The story saved to returns.ctrs and closed, as a project that isn't open. */
+  async function closed(groupId: string | null = null) {
+    await started('p1', groupId);
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:close', { projectId: 'p1', analysis: '', versions, place: null });
+    return file;
+  }
+
+  it('records each project’s stage, datasets by name and estimands by question when it is written and closed', async () => {
+    const { project } = await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    // toEqual, so a field holding a count or any statistic fails it (rule 5).
+    expect(await invoke('project:recent')).toEqual([
+      {
+        id: 'p1',
+        path: file,
+        name: 'Returns to education',
+        openedAt: expect.any(String) as unknown,
+        createdAt: at(0),
+        stage: 'datasets',
+        datasets: [{ hash, name: 'wage1.csv' }],
+        estimands: [{ id: 't1', question: 'What is the effect of education on wages?' }],
+      },
+    ]);
+    const thread = project.threads[0];
+    if (!thread) throw new Error('The story has no estimand.');
+    const reaching = (...steps: ('model' | 'result')[]) => ({ ...project, threads: [{ ...thread, reached: [...thread.reached, ...steps] }] });
+    await invoke('project:write', { project: reaching('model') });
+    expect(await invoke('project:recent')).toMatchObject([{ stage: 'specify' }]);
+    await invoke('project:write', { project: reaching('model', 'result') });
+    await invoke('project:close', { projectId: 'p1', analysis: '', versions, place: null });
+    expect(await invoke('project:recent')).toMatchObject([{ stage: 'conclude' }]);
+  });
+
+  it('keeps the step a project closed at beside it, never in its file, and hands it back on open', async () => {
+    const file = await closed();
+    main = handlers();
+    await invoke('project:open', { path: file, groupId: null, versions });
+    const place = { screen: 'estimand' as const, threadId: 't1', step: 'model' as const };
+    await invoke('project:close', { projectId: 'p1', analysis: '', versions, place });
+    expect(Object.values(await unzipped(file)).map(text).join('\n')).not.toContain('"step"');
+    expect((await invoke('project:open', { path: file, groupId: null, versions })).place).toEqual(place);
+    // Closed from a screen outside the project, it keeps the step recorded before.
+    await invoke('project:close', { projectId: 'p1', analysis: '', versions, place: null });
+    expect((await invoke('project:open', { path: file, groupId: null, versions })).place).toEqual(place);
+  });
+
+  it('files an imported project in the picked group, and with no group picked leaves it in the group it has', async () => {
+    const thesis = await invoke('groups:create', { name: 'Thesis' });
+    const work = await invoke('groups:create', { name: 'Work' });
+    const file = await closed(thesis.id);
+    // A rewrite of the same bytes still replaces the file, so its inode or time changes.
+    const untouched = async () => {
+      const { ino, mtimeMs } = await stat(file);
+      return { bytes: await readFile(file), ino, mtimeMs };
+    };
+    const before = await untouched();
+    await invoke('project:open', { path: file, groupId: null, versions });
+    expect(await untouched()).toEqual(before);
+    expect((await invoke('groups:list')).find((g) => g.id === thesis.id)?.projects).toEqual(['p1']);
+    await invoke('project:close', { projectId: 'p1', analysis: '', versions, place: null });
+    await invoke('project:open', { path: file, groupId: work.id, versions });
+    expect(Object.fromEntries((await invoke('groups:list')).map((g) => [g.name, g.projects]))).toEqual({ Thesis: [], Work: ['p1'] });
+    await invoke('project:close', { projectId: 'p1', analysis: '', versions, place: null });
+    // A group deleted meanwhile stops the import before anything opens.
+    await expect(invoke('project:open', { path: file, groupId: 'gone', versions })).rejects.toThrow('no longer exists');
+    expect(projects.isOpen()).toBe(false);
+  });
+
+  it('leaves the project closed when its group goes before it is filed', async () => {
+    const thesis = await invoke('groups:create', { name: 'Thesis' });
+    const work = await invoke('groups:create', { name: 'Work' });
+    const file = await closed(thesis.id);
+    const settings = path.join(userData, 'projects.json');
+    const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    let deleted = false;
+    vi.mocked(rename).mockImplementation(async (from, to) => {
+      if (!deleted && to !== settings) {
+        deleted = true;
+        await invoke('groups:delete', { groupId: work.id });
+      }
+      await fs.rename(from, to);
+    });
+    await expect(invoke('project:open', { path: file, groupId: work.id, versions })).rejects.toThrow('no longer exists');
+    expect(projects.isOpen()).toBe(false);
+    expect(await invoke('project:recoverable')).toMatchObject([{ projectId: 'p1' }]);
+    await expect(invoke('project:rename', { path: file, name: 'Wages' })).resolves.toBeUndefined();
+  });
+
+  it('leaves the groups as they were when the import fails to unpack', async () => {
+    const thesis = await invoke('groups:create', { name: 'Thesis' });
+    const work = await invoke('groups:create', { name: 'Work' });
+    const file = await closed(thesis.id);
+    const settings = path.join(userData, 'projects.json');
+    const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    vi.mocked(rename).mockImplementation(async (from, to) => {
+      if (to !== settings) throw new Error('disk full');
+      await fs.rename(from, to);
+    });
+    await expect(invoke('project:open', { path: file, groupId: work.id, versions })).rejects.toThrow('disk full');
+    expect(Object.fromEntries((await invoke('groups:list')).map((g) => [g.name, g.projects]))).toEqual({ Thesis: ['p1'], Work: [] });
+    expect(projects.isOpen()).toBe(false);
+  });
+});
+
+describe('renaming a project that isn’t open', () => {
+  async function closed() {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: 'import pandas\n', versions });
+    await invoke('project:close', { projectId: 'p1', analysis: 'import pandas\n', versions, place: null });
+    return file;
+  }
+
+  it('renames it in its file and the recent list, and changes nothing else in the file', async () => {
+    const file = await closed();
+    const before = await unzipped(file);
+    await invoke('project:rename', { path: file, name: 'Wages and schooling' });
+    const after = await unzipped(file);
+    expect(JSON.parse(text(after['recipe.json']))).toEqual({ ...JSON.parse(text(before['recipe.json'])), name: 'Wages and schooling' });
+    expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());
+    for (const name of Object.keys(before).filter((n) => n !== 'recipe.json')) expect(after[name]).toEqual(before[name]);
+    expect(await invoke('project:recent')).toMatchObject([{ id: 'p1', name: 'Wages and schooling' }]);
+  });
+
+  it('trims the name and refuses a blank one, leaving the file as it was', async () => {
+    const file = await closed();
+    await invoke('project:rename', { path: file, name: '  Wages  ' });
+    expect(JSON.parse(text((await unzipped(file))['recipe.json']))).toMatchObject({ name: 'Wages' });
+    const before = await readFile(file);
+    await expect(invoke('project:rename', { path: file, name: '' })).rejects.toThrow();
+    await expect(invoke('project:rename', { path: file, name: '   ' })).rejects.toThrow('needs a name');
+    expect(await readFile(file)).toEqual(before);
+    expect(await invoke('project:recent')).toMatchObject([{ name: 'Wages' }]);
+  });
+
+  it('refuses a file that isn’t in the recent list, leaving it as it was', async () => {
+    const file = await closed();
+    const elsewhere = path.join(dir, 'elsewhere.ctrs');
+    await copyFile(file, elsewhere);
+    const before = await readFile(elsewhere);
+    await expect(invoke('project:rename', { path: elsewhere, name: 'Wages' })).rejects.toThrow('isn’t in the recent list');
+    expect(await readFile(elsewhere)).toEqual(before);
+  });
+
+  it('is refused when an open of the same file starts first, and the open sees the new name when it starts after', async () => {
+    const file = await closed();
+    const [opening, renaming] = await Promise.allSettled([
+      invoke('project:open', { path: file, groupId: null, versions }),
+      invoke('project:rename', { path: file, name: 'Wages' }),
+    ]);
+    expect(renaming).toMatchObject({ status: 'rejected', reason: { message: expect.stringContaining('That project is open') as unknown } });
+    expect(opening).toMatchObject({ status: 'fulfilled', value: { project: { name: 'Returns to education' } } });
+    expect(JSON.parse(text((await unzipped(file))['recipe.json']))).toMatchObject({ name: 'Returns to education' });
+    await invoke('project:close', { projectId: 'p1', analysis: '', versions, place: null });
+
+    const [renamed, opened] = await Promise.all([
+      invoke('project:rename', { path: file, name: 'Wages' }),
+      invoke('project:open', { path: file, groupId: null, versions }),
+    ]);
+    expect(renamed).toBeUndefined();
+    expect(opened.project.name).toBe('Wages');
+  });
+
+  it('leaves the file as it was when the write stops midway', async () => {
+    const file = await closed();
+    const before = await readFile(file);
+    vi.mocked(rename).mockRejectedValueOnce(new Error('killed'));
+    await expect(invoke('project:rename', { path: file, name: 'Wages and schooling' })).rejects.toThrow('killed');
+    expect(await readFile(file)).toEqual(before);
+    expect((await readdir(dir)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+    expect(await invoke('project:recent')).toMatchObject([{ name: 'Returns to education' }]);
+  });
+
+  it('is refused when the file now holds another project, leaving it as it was', async () => {
+    const file = await closed();
+    const files = await unzipped(file);
+    const recipe = JSON.parse(text(files['recipe.json'])) as Project;
+    await writeFile(file, zipSync({ ...files, 'recipe.json': new TextEncoder().encode(JSON.stringify({ ...recipe, id: 'p2' })) }));
+    const before = await readFile(file);
+    await expect(invoke('project:rename', { path: file, name: 'Wages' })).rejects.toThrow('holds another project');
+    expect(await readFile(file)).toEqual(before);
+  });
+
+  it('renames the working copy a crash left too, so restoring it keeps the new name', async () => {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    main = handlers();
+    await invoke('project:rename', { path: file, name: 'Wages' });
+    expect((await invoke('project:restore', { projectId: 'p1' })).project.name).toBe('Wages');
+  });
+
+  it('is refused when a restore of the project gets there first', async () => {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    main = handlers();
+    const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    const recipe = path.join(userData, 'working', 'p1', 'recipe.json');
+    const settings = path.join(userData, 'projects.json');
+    const held = Promise.withResolvers<undefined>();
+    const listed = Promise.withResolvers<undefined>();
+    vi.mocked(readFile).mockImplementation((async (target: string, ...rest: []) => {
+      if (target === recipe) await held.promise;
+      const read = await fs.readFile(target, ...rest);
+      if (target === settings) listed.resolve(undefined);
+      return read;
+    }) as typeof readFile);
+    const restoring = invoke('project:restore', { projectId: 'p1' });
+    const renaming = invoke('project:rename', { path: file, name: 'Wages' });
+    // The rename has read the recent list and gone as far as it can before the restore lets go.
+    await listed.promise;
+    await new Promise(setImmediate);
+    held.resolve(undefined);
+    const [restored, renamed] = await Promise.allSettled([restoring, renaming]);
+    expect(renamed).toMatchObject({ status: 'rejected', reason: { message: expect.stringContaining('That project is open') as unknown } });
+    expect(restored).toMatchObject({ status: 'fulfilled', value: { project: { name: 'Returns to education' } } });
+    expect(JSON.parse(text((await unzipped(file))['recipe.json']))).toMatchObject({ name: 'Returns to education' });
+  });
+
+  it('is refused for the open project, which renames through its own writes', async () => {
+    const file = await closed();
+    await invoke('project:open', { path: file, groupId: null, versions });
+    await expect(invoke('project:rename', { path: file, name: 'Wages' })).rejects.toThrow('That project is open');
+  });
+});
+
+describe('archiving and the sidebar’s layout', () => {
+  /** Two projects saved and closed: p1 in returns.ctrs, p2 in houses.ctrs. */
+  async function two() {
+    const files = [];
+    for (const [id, name] of [['p1', 'returns'], ['p2', 'houses']] as const) {
+      await started(id);
+      const file = path.join(dir, `${name}.ctrs`);
+      saveTo(file);
+      await invoke('project:save', { projectId: id, as: false, analysis: '', versions });
+      await invoke('project:close', { projectId: id, analysis: '', versions, place: null });
+      files.push(file);
+    }
+    return files;
+  }
+  // A rewrite of the same bytes still replaces the file, so its inode or time changes.
+  const untouched = async (file: string) => {
+    const { ino, mtimeMs } = await stat(file);
+    return { bytes: await readFile(file), ino, mtimeMs };
+  };
+
+  it('archives and restores a project without reading or writing its file, and keeps the mark beside the recent list', async () => {
+    const [returns = ''] = await two();
+    const before = await untouched(returns);
+    vi.mocked(readFile).mockClear();
+    await invoke('project:archive', { projectId: 'p1', archived: true });
+    expect(await invoke('project:archived')).toEqual(['p1']);
+    expect(JSON.parse(await readFile(path.join(userData, 'projects.json'), 'utf8'))).toMatchObject({ archived: ['p1'] });
+    await invoke('project:archive', { projectId: 'p1', archived: true });
+    expect(await invoke('project:archived')).toEqual(['p1']);
+    await invoke('project:archive', { projectId: 'p1', archived: false });
+    expect(await invoke('project:archived')).toEqual([]);
+    expect(vi.mocked(readFile).mock.calls.map(([target]) => target)).not.toContain(returns);
+    expect(await untouched(returns)).toEqual(before);
+    expect(await invoke('project:recent')).toHaveLength(2);
+  });
+
+  it('brings an archived project back when it is opened, and drops the mark with Remove from list', async () => {
+    const [returns = '', houses = ''] = await two();
+    await invoke('project:archive', { projectId: 'p1', archived: true });
+    await invoke('project:archive', { projectId: 'p2', archived: true });
+    await invoke('project:open', { path: returns, groupId: null, versions });
+    expect(await invoke('project:archived')).toEqual(['p2']);
+    await invoke('project:forget', { path: houses });
+    expect(await invoke('project:archived')).toEqual([]);
+  });
+
+  it('refuses the open project and a project not in the list', async () => {
+    const [returns = ''] = await two();
+    await invoke('project:open', { path: returns, groupId: null, versions });
+    await expect(invoke('project:archive', { projectId: 'p1', archived: true })).rejects.toThrow('close it before archiving');
+    await expect(invoke('project:archive', { projectId: 'gone', archived: true })).rejects.toThrow('isn’t in the list');
+    expect(await invoke('project:archived')).toEqual([]);
+  });
+
+  it('keeps the section order and sort across a restart, and accepts only the choices the sidebar offers', async () => {
+    expect(await invoke('sidebar:get')).toEqual({ first: 'groups', sort: 'recent' });
+    await invoke('sidebar:set', { first: 'projects', sort: 'name' });
+    main = handlers();
+    expect(await invoke('sidebar:get')).toEqual({ first: 'projects', sort: 'name' });
+    await expect(invoke('sidebar:set', { first: 'projects', sort: 'size' } as never)).rejects.toThrow();
+    await expect(invoke('sidebar:set', { first: 'middle', sort: 'name' } as never)).rejects.toThrow();
+    expect(await invoke('sidebar:get')).toEqual({ first: 'projects', sort: 'name' });
+  });
+
+  it('sets aside a list with a sort it doesn’t know, or without the archived marks and layout, as unreadable', async () => {
+    const settings = path.join(userData, 'projects.json');
+    const aside = async () => (await readdir(userData)).filter((name) => /^projects\.unreadable-.+\.json$/.test(name));
+    const unknownSort = JSON.stringify({ recent: [], archived: [], groups: [], places: {}, sidebar: { first: 'groups', sort: 'size' } });
+    await writeFile(settings, unknownSort);
+    expect(await invoke('sidebar:get')).toEqual({ first: 'groups', sort: 'recent' });
+    expect(await aside()).toHaveLength(1);
+    await rm(path.join(userData, (await aside())[0] ?? ''));
+    const older = JSON.stringify({ recent: [], groups: [{ id: 'g', name: 'Thesis', projects: [] }], places: {} });
+    await writeFile(settings, older);
+    expect(await invoke('groups:list')).toEqual([]);
+    const [kept = ''] = await aside();
+    expect(await readFile(path.join(userData, kept), 'utf8')).toBe(older);
   });
 });

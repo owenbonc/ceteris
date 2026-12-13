@@ -24,6 +24,8 @@ def test_numeric_statistics_match_pandas_and_ignore_missing_values(wage2):
     histogram = result["histogram"]
     assert (len(histogram["counts"]), sum(histogram["counts"])) == (11, 741)
     assert (histogram["edges"][0], histogram["edges"][-1]) == (described["min"], described["max"])
+    native, _ = np.histogram(wage2["feduc"].dropna(), bins="sturges")
+    assert histogram["shares"] == pytest.approx(native / wage2["feduc"].notna().sum(), rel=1e-12)
 
 
 def test_a_log_column_gets_the_statistics_and_histogram_of_a_numeric_one(wage2):
@@ -37,7 +39,7 @@ def test_a_log_column_gets_the_statistics_and_histogram_of_a_numeric_one(wage2):
 def test_a_binary_column_gets_its_share_and_two_bars(wage1):
     result = summary.summarize(wage1, [{"name": "female", "kind": "binary"}], [], [])["columns"][0]
     assert result["mean"] == pytest.approx(wage1["female"].mean())
-    assert result["histogram"] == {"edges": [0, 0.5, 1], "counts": [274, 252]}
+    assert result["histogram"] == {"edges": [0, 0.5, 1], "counts": [274, 252], "shares": [274 / 526, 252 / 526]}
 
 
 def test_a_categorical_column_gets_a_frequency_table_and_other_kinds_their_counts():
@@ -51,7 +53,12 @@ def test_a_categorical_column_gets_a_frequency_table_and_other_kinds_their_count
             "name": "region",
             "count": 3,
             "missing": 1,
-            "frequencies": [{"value": "north", "count": 2}, {"value": "south", "count": 1}],
+            "frequencies": [
+                {"value": value, "count": int(n), "share": share}
+                for (value, n), share in zip(
+                    frame["region"].value_counts().items(), frame["region"].value_counts(normalize=True), strict=True
+                )
+            ],
         },
         {"kind": "other", "name": "note", "count": 2, "missing": 2},
     ]

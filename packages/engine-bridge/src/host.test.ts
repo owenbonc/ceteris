@@ -69,7 +69,7 @@ async function ceoProject(engineClient: EngineClient, meta: DatasetMeta): Promis
         reached: [],
         lockLog: [],
         cards: [],
-        robustness: [],
+        robustness: {},
       },
     ],
     reached: {},
@@ -218,7 +218,7 @@ describe('the engine in Pyodide', () => {
     expect(dataset).toHaveBeenCalledTimes(1);
     py.runPython('from ceteris_engine import protocol; protocol._datasets.clear(); protocol._frames.clear()');
     const report = await engineClient.request('healthCheck', { key: { dataset: csvHash, pipeline: pipelineHash, recipes: recipeHash } });
-    expect(report).toEqual({ missing: [], codes: [], duplicates: 1, constant: [] });
+    expect(report).toEqual({ missing: [], codes: [], duplicates: { count: 1, rows: [2], handled: false }, constant: [], created: [] });
     expect(dataset).toHaveBeenCalledWith(csvHash);
     expect(pipeline).toHaveBeenCalledWith({ dataset: csvHash, pipeline: pipelineHash, recipes: recipeHash });
   });

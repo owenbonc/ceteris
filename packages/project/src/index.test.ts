@@ -2,11 +2,13 @@ import { dataset, type CleanBlock, type Dataset, type Estimand, type ModelSpec, 
 import { describe, expect, it } from 'vitest';
 import { at, hash, Story, wage1 } from './fixtures.test-util';
 import {
+  renameLine,
   addDataset,
   addRun,
   addTest,
   askOnAnotherDataset,
   changeClean,
+  claimRun,
   describeColumn,
   editEstimand,
   findRun,
@@ -22,6 +24,7 @@ import {
   runName,
   setCard,
   setColumnType,
+  setSource,
   type ColumnType,
 } from './index';
 
@@ -71,6 +74,41 @@ describe('datasets', () => {
     expect(story.project.datasets[0]?.clean).toEqual([block('z', { params: { columns: ['w'] } })]);
   });
 
+  it('never logs a change that only renames as a sample change: a Rename added, edited, switched, moved or deleted (5.2)', () => {
+    const story = new Story().dataset();
+    const changes = (clean: CleanBlock[]) => {
+      const before = story.log.length;
+      story.apply(changeClean(story.project, { dataset: hash('a'), clean, pipelineHash: hash('b'), now: at(5) }));
+      return story.log.slice(before).map((e) => e.type === 'sampleChange' && [e.change, e.block.id]);
+    };
+    const rename = (from: string, to: string): CleanBlock => ({ id: 'r', enabled: true, kind: 'rename', params: { from, to } });
+    const filter = (column: string): CleanBlock => ({ id: 'f', enabled: true, kind: 'filter', params: { column, op: '<', value: 40 } });
+    expect(changes([filter('exper')])).toEqual([['added', 'f']]);
+    expect(changes([filter('exper'), rename('wage', 'pay')])).toEqual([]);
+    expect(changes([filter('exper'), rename('wage', 'hourly')])).toEqual([]);
+    expect(changes([filter('exper'), { ...rename('wage', 'hourly'), enabled: false }])).toEqual([]);
+    expect(changes([{ ...rename('exper', 'years'), enabled: false }, filter('exper')])).toEqual([]);
+    // Moved above the filter, the Rename takes the filter's column with it: the same rows, under a new name.
+    expect(changes([rename('exper', 'years'), filter('years')])).toEqual([]);
+    expect(changes([filter('exper')])).toEqual([]);
+  });
+
+  it('logs a Rename edit that points a later block at another column, since the rows change', () => {
+    const story = new Story().dataset();
+    const rename = (from: string): CleanBlock => ({ id: 'r', enabled: true, kind: 'rename', params: { from, to: 'pay' } });
+    const filter: CleanBlock = { id: 'f', enabled: true, kind: 'filter', params: { column: 'pay', op: '<', value: 40 } };
+    story.apply(changeClean(story.project, { dataset: hash('a'), clean: [rename('wage'), filter], pipelineHash: hash('b'), now: at(5) }));
+    const edited = changeClean(story.project, { dataset: hash('a'), clean: [rename('educ'), filter], pipelineHash: hash('b'), now: at(6) });
+    expect(edited.entries.map((e) => e.type === 'sampleChange' && [e.change, e.block.id])).toEqual([['edited', 'r']]);
+  });
+
+  it('gives the report its own line of the old and new name of each Rename block that is on (5.2)', () => {
+    const rename = (id: string, from: string, to: string, enabled = true): CleanBlock => ({ id, enabled, kind: 'rename', params: { from, to } });
+    const filter: CleanBlock = { id: 'f', enabled: true, kind: 'filter', params: { column: 'pay', op: '<', value: 40 } };
+    expect(renameLine([rename('r1', 'wage', 'pay'), filter, rename('r2', 'exper', 'years'), rename('r3', 'educ', 'school', false)])).toBe('Renamed: wage → pay, exper → years');
+    expect(renameLine([filter])).toBeNull();
+  });
+
   it('reads a block’s params by value, whatever order their keys come in', () => {
     const filter: CleanBlock = { id: 'f', enabled: true, kind: 'filter', params: { column: 'exper', op: '<', value: 40 } };
     const story = new Story().dataset();
@@ -105,6 +143,20 @@ describe('a column’s type', () => {
     const back = setColumnType(logged, { dataset: hash('a'), column: 'lwage', type: { kind: 'numeric' } });
     expect(back.datasets[0]?.meta.columns).toEqual([{ name: 'lwage', kind: 'numeric', description: 'log(wage)' }]);
     expect(dataset.parse(back.datasets[0])).toEqual(back.datasets[0]);
+  });
+
+  it('sets and clears a source line and a column description, changing no data or run', () => {
+    const { project } = new Story().dataset();
+    const sourced = setSource(project, { dataset: hash('a'), source: ' CPS March 1976 ' });
+    expect(sourced.datasets[0]?.meta.source).toBe('CPS March 1976');
+    expect(setSource(sourced, { dataset: hash('a'), source: ' ' }).datasets[0]?.meta).not.toHaveProperty('source');
+    const column = project.datasets[0]?.meta.columns[0]?.name ?? '';
+    const described = describeColumn(project, { dataset: hash('a'), column, description: 'hourly wage' });
+    expect(described.datasets[0]?.meta.columns[0]?.description).toBe('hourly wage');
+    expect(described.runs).toBe(project.runs);
+    expect(describeColumn(described, { dataset: hash('a'), column, description: '' }).datasets[0]?.meta.columns[0]).not.toHaveProperty('description');
+    expect(dataset.parse(described.datasets[0])).toEqual(described.datasets[0]);
+    expect(() => describeColumn(project, { dataset: hash('a'), column: 'salary', description: 'x' })).toThrow('no column salary');
   });
 
   it('refuses a log that names nothing and a column the dataset lacks', () => {
@@ -313,14 +365,49 @@ describe('locking', () => {
     expect(() => lock(story.project, { threadId: 't1', runId: 'X', openCards: [], now: at(8) })).toThrow('no run');
   });
 
-  it('promotes a run to a robustness row of the locked model, once', () => {
+  it('promotes a run to a robustness row of the locked model, once, naming the locked run', () => {
     const story = locked();
-    expect(() => promote(story.project, { threadId: 't1', runId: 'B', now: at(5) })).toThrow('lock a model first');
-    story.lock('t1', 'A', 5).apply(promote(story.project, { threadId: 't1', runId: 'B', now: at(6) }));
-    expect(story.log.at(-1)).toEqual({ type: 'robustness', at: at(6), threadId: 't1', runId: 'B' });
-    expect(promote(story.project, { threadId: 't1', runId: 'B', now: at(7) }).entries).toEqual([]);
-    expect(promote(story.project, { threadId: 't1', runId: 'A', now: at(7) }).entries).toEqual([]);
-    expect(story.project.threads[0]?.robustness).toEqual(['B']);
+    // A promotion for a model no longer locked (none, or another since) changes nothing.
+    expect(promote(story.project, { threadId: 't1', runId: 'B', lockedRunId: 'A', now: at(5) })).toEqual({ project: story.project, entries: [] });
+    story.lock('t1', 'A', 5);
+    expect(promote(story.project, { threadId: 't1', runId: 'A', lockedRunId: 'B', now: at(6) })).toEqual({ project: story.project, entries: [] });
+    story.apply(promote(story.project, { threadId: 't1', runId: 'B', lockedRunId: 'A', now: at(6) }));
+    expect(story.log.at(-1)).toEqual({ type: 'robustness', at: at(6), threadId: 't1', runId: 'B', lockedRunId: 'A' });
+    expect(promote(story.project, { threadId: 't1', runId: 'B', lockedRunId: 'A', now: at(7) }).entries).toEqual([]);
+    expect(promote(story.project, { threadId: 't1', runId: 'B', lockedRunId: 'A', now: at(7), standard: true }).entries).toEqual([]);
+    expect(promote(story.project, { threadId: 't1', runId: 'A', lockedRunId: 'A', now: at(7) }).entries).toEqual([]);
+    expect(story.project.threads[0]?.robustness).toEqual({ A: [{ runId: 'B' }] });
+  });
+
+  it('keeps rows by the locked run they were added under (5.8): relocking brings a model’s own rows back', () => {
+    const story = locked().run('t1', 'C', ['educ', 'tenure'], 5).lock('t1', 'A', 6).promote('t1', 'C', 7, true);
+    story.unlock('t1', 8).lock('t1', 'B', 9).promote('t1', 'A', 10);
+    expect(story.project.threads[0]?.robustness).toEqual({ A: [{ runId: 'C', standard: true }], B: [{ runId: 'A' }] });
+    const entries = story.log.length;
+    story.unlock('t1', 11).lock('t1', 'A', 12);
+    expect(promote(story.project, { threadId: 't1', runId: 'C', lockedRunId: 'A', now: at(13), standard: true }).entries).toEqual([]);
+    expect(story.log.slice(entries).map((e) => e.type)).toEqual(['unlock', 'lock']);
+  });
+
+  it('the user promoting a row the app filled in makes it theirs: their choice wins whichever came first', () => {
+    const story = locked().lock('t1', 'A', 5).promote('t1', 'B', 6, true).promote('t1', 'B', 7);
+    expect(story.log.filter((e) => e.type === 'robustness')).toEqual([
+      { type: 'robustness', at: at(6), threadId: 't1', runId: 'B', lockedRunId: 'A', standard: true },
+      { type: 'robustness', at: at(7), threadId: 't1', runId: 'B', lockedRunId: 'A' },
+    ]);
+    expect(story.project.threads[0]?.robustness).toEqual({ A: [{ runId: 'B' }] });
+    expect(promote(story.project, { threadId: 't1', runId: 'B', lockedRunId: 'A', now: at(8), standard: true }).entries).toEqual([]);
+  });
+
+  it('logs a run the app made for a standard row as such; the user estimating it later claims it under rule 10', () => {
+    const story = locked().lock('t1', 'A', 5);
+    const made = run('S', ['educ'], { spec: spec(['educ'], { se: 'HC0' }), parentId: 'A', createdAt: at(6) });
+    story.apply(addRun(story.project, { run: made, clean: [], terms: [], now: at(6), standard: true }));
+    expect(story.log.at(-1)).toMatchObject({ type: 'run', runId: 'S', standard: true });
+    story.apply(claimRun(story.project, { runId: 'S', n: 200, now: at(7) }));
+    expect(story.log.at(-1)).toEqual({ type: 'run', at: at(7), runId: 'S', threadId: 't1', spec: made.spec, pipelineHash: hash('b'), recipeHash: hash('c'), parentId: 'A' });
+    expect(story.project.runs.filter((r) => r.id === 'S')).toHaveLength(1);
+    expect(story.project.threads[0]?.smallSample).toBe(true);
   });
 
   it('records the first look only', () => {

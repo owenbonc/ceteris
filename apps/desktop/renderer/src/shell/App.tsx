@@ -1,4 +1,5 @@
 // The app: the sidebar on the left on every screen, the main area built for the current step (4.1).
+import { CSPProvider } from '@base-ui/react/csp-provider';
 import { menuCommand, type MenuCommand } from '@ceteris/contracts';
 import { useEffect, useRef, useState } from 'react';
 import { actions, useEngineStatus, useFailure, useRoute, useSession, type Route, type Session } from '../state';
@@ -12,6 +13,7 @@ import { SettingsScreen } from './Settings';
 import { Sidebar } from './Sidebar';
 import { PickDataset, Start } from './Start';
 import { StepFrame } from './StepFrame';
+import { DatasetLoading } from './datasets/Data';
 
 /** Carries out a File menu command as the matching button would. */
 function onMenu(command: MenuCommand, session: Session | null, route: Route): void {
@@ -20,7 +22,7 @@ function onMenu(command: MenuCommand, session: Session | null, route: Route): vo
     case 'new':
       actions.navigate({ screen: 'start', groupId: null });
       return;
-    case 'open':
+    case 'import':
       attempt(actions.openProject(null));
       return;
     case 'sample':
@@ -54,7 +56,10 @@ const screenKey = (route: Route): string => {
 function Screen({ route }: { route: Route }) {
   const session = useSession();
   if (route.screen === 'settings') return <SettingsScreen page={route.page} entry={route.entry} />;
-  if (route.screen === 'start' || !session) return <Start groupId={route.screen === 'start' ? route.groupId : null} />;
+  if (route.screen === 'start' || !session) {
+    const groupId = route.screen === 'start' ? route.groupId : null;
+    return <Start key={groupId} groupId={groupId} />;
+  }
   if (route.screen === 'estimand' && route.step === 'estimand' && session.project.datasets.length === 0) {
     const thread = session.project.threads.find((t) => t.id === route.threadId);
     if (thread) return <PickDataset thread={thread} />;
@@ -93,33 +98,37 @@ export function App() {
   const screen = useShownRoute(route, session?.project.id ?? null);
   const key = screen.screen === 'start' ? placeKey(false, 'start') : placeKey(session !== null, screenKey(screen));
   return (
-    <TipProvider>
-      <div className="app">
-        <Sidebar />
-        <main className={screen.screen === 'start' || (screen.screen === 'estimand' && session?.project.datasets.length === 0) ? 'main main-glow' : 'main'}>
-          {(failure || engine.state === 'failed') && (
-            <div className="frame-notices">
-              {engine.state === 'failed' && <Notice>The engine couldn't start: {engine.message}</Notice>}
-              {failure && (
-                <Notice
-                  actions={
-                    <Button variant="quiet" onClick={actions.dismissFailure}>
-                      Dismiss
-                    </Button>
-                  }
-                >
-                  {failure}
-                </Notice>
-              )}
-            </div>
-          )}
-          <PlaceContext value={key}>
-            <FailureBoundary key={key}>
-              <Screen route={screen} />
-            </FailureBoundary>
-          </PlaceContext>
-        </main>
-      </div>
-    </TipProvider>
+    // The CSP refuses style elements, so Base UI's scrollbar rule lives in ui.css instead.
+    <CSPProvider disableStyleElements>
+      <TipProvider>
+        <div className="app">
+          <Sidebar />
+          <main className={screen.screen === 'start' || (screen.screen === 'estimand' && session?.project.datasets.length === 0) ? 'main main-glow' : 'main'}>
+            {(failure || engine.state === 'failed') && (
+              <div className="frame-notices">
+                {engine.state === 'failed' && <Notice>The engine couldn't start: {engine.message}</Notice>}
+                {failure && (
+                  <Notice
+                    actions={
+                      <Button variant="quiet" onClick={actions.dismissFailure}>
+                        Dismiss
+                      </Button>
+                    }
+                  >
+                    {failure}
+                  </Notice>
+                )}
+              </div>
+            )}
+            <PlaceContext value={key}>
+              <FailureBoundary key={key}>
+                <Screen route={screen} />
+              </FailureBoundary>
+            </PlaceContext>
+            <DatasetLoading />
+          </main>
+        </div>
+      </TipProvider>
+    </CSPProvider>
   );
 }

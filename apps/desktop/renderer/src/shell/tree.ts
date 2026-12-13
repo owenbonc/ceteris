@@ -1,25 +1,68 @@
 // What the sidebar shows, worked out from the store alone (4.1, 4.2): the groups and projects, and the open project's
 // two sections with the steps reached so far.
-import { datasetStep, estimandStep, type DatasetMeta, type DatasetStep, type EstimandStep, type LogEntry, type Project, type ProjectGroup, type RecentProject } from '@ceteris/contracts';
-import { estimandMarking } from '@ceteris/project';
+import {
+  datasetStep,
+  estimandStep,
+  type DatasetStep,
+  type EstimandStep,
+  type LogEntry,
+  type Project,
+  type ProjectGroup,
+  type ProjectStage,
+  type ProjectSummary,
+  type RecentProject,
+  type SidebarSort,
+} from '@ceteris/contracts';
+import { datasetLabel, estimandMarking } from '@ceteris/project';
+import type { IconName } from '../ui/icons';
 import type { Route } from '../state';
 
-/** path: null for the open project before its first save, which the recent list doesn't hold yet. */
-export type ProjectRow = { id: string; name: string; path: string | null; open: boolean };
+export { datasetLabel };
+
+/** The open project as the sidebar shows it; path: null before its first save, which the recent list doesn't hold yet. */
+export type OpenProject = { id: string; name: string; path: string | null; createdAt: string } & ProjectSummary;
+export type ProjectRow = OpenProject & { open: boolean };
 export type Library = { groups: { group: ProjectGroup; projects: ProjectRow[] }[]; loose: ProjectRow[]; empty: boolean };
 
+export const STAGES: Record<ProjectStage, { name: string; icon: IconName }> = {
+  datasets: { name: 'Datasets', icon: 'tbl' },
+  specify: { name: 'Specify', icon: 'eqn' },
+  conclude: { name: 'Conclude', icon: 'flag' },
+};
+
+export const datasetChip = ({ datasets }: ProjectSummary): string | null =>
+  datasets[0] ? `${datasets[0].name}${datasets.length > 1 ? ` +${String(datasets.length - 1)}` : ''}` : null;
+
+type Row = ProjectRow & { openedAt: string | null };
+
+function rows(recent: RecentProject[], open: OpenProject | null): Row[] {
+  const listed = recent
+    .map((r): Row => (r.id === open?.id ? { ...open, path: r.path, open: true, openedAt: r.openedAt } : { ...r, open: false }))
+    .toSorted((a, b) => Number(b.open) - Number(a.open) || (b.openedAt ?? '').localeCompare(a.openedAt ?? ''));
+  return open && !listed.some((r) => r.open) ? [{ ...open, open: true, openedAt: null }, ...listed] : listed;
+}
+
+const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const sorts: Record<SidebarSort, ((a: Row, b: Row) => number) | null> = {
+  recent: null,
+  name: (a, b) => byName.compare(a.name, b.name),
+  created: (a, b) => b.createdAt.localeCompare(a.createdAt),
+};
+
 /**
- * Groups with their projects and the projects in no group, most recent first. The open project shows under its own
- * name wherever it is filed; moved: a drop not yet saved, shown at once (projectId to groupId, null for no group).
+ * Groups with their projects and the projects in no group, in the sidebar's sort, leaving archived projects out. The
+ * open project shows under its own name wherever it is filed; moved: a drop not yet saved, shown at once (projectId to
+ * groupId, null for no group).
  */
 export function library(
   recent: RecentProject[],
   groups: ProjectGroup[],
-  open: { id: string; name: string; path: string | null } | null,
-  moved?: { projectId: string; groupId: string | null },
+  open: OpenProject | null,
+  { sort, archived, moved }: { sort: SidebarSort; archived: readonly string[]; moved?: { projectId: string; groupId: string | null } },
 ): Library {
-  const rows: ProjectRow[] = recent.map((r) => ({ id: r.id, name: r.id === open?.id ? open.name : r.name, path: r.path, open: r.id === open?.id }));
-  if (open && !rows.some((r) => r.id === open.id)) rows.unshift({ ...open, open: true });
+  const listed = rows(recent, open).filter((r) => !archived.includes(r.id));
+  const order = sorts[sort];
+  const all: ProjectRow[] = (order ? listed.toSorted(order) : listed).map(({ openedAt: _, ...row }) => row);
   const filed = groups.map((group) => {
     const ids = new Set(group.projects.filter((id) => id !== moved?.projectId));
     if (moved?.groupId === group.id) ids.add(moved.projectId);
@@ -27,9 +70,9 @@ export function library(
   });
   const grouped = new Set(filed.flatMap(({ ids }) => [...ids]));
   return {
-    groups: filed.map(({ group, ids }) => ({ group, projects: rows.filter((r) => ids.has(r.id)) })),
-    loose: rows.filter((r) => !grouped.has(r.id)),
-    empty: rows.length === 0 && groups.length === 0,
+    groups: filed.map(({ group, ids }) => ({ group, projects: all.filter((r) => ids.has(r.id)) })),
+    loose: all.filter((r) => !grouped.has(r.id)),
+    empty: all.length === 0 && groups.length === 0,
   };
 }
 
@@ -45,8 +88,6 @@ export const STEP_NAMES: Record<DatasetStep | EstimandStep, string> = {
   robustness: 'Robustness',
   report: 'Report',
 };
-
-export const datasetLabel = (meta: DatasetMeta): string => (meta.format === 'sample' ? meta.name.replace(/\.csv$/i, '').toUpperCase() : meta.name);
 
 export type DatasetEntry = { hash: string; name: string; steps: DatasetStep[]; here: boolean };
 export type EstimandEntry = {
@@ -97,4 +138,52 @@ export function projectTree(project: Project, log: LogEntry[], route: Route): Pr
     }),
     inEstimands: route.screen === 'estimand',
   };
+}
+
+export type SearchTab = 'all' | 'project' | 'group' | 'estimand' | 'dataset' | 'archived';
+
+/** A Search result (4.1); an estimand or dataset names its project, which opening it opens there. */
+export type SearchResult = { key: string; name: string } & (
+  | { kind: 'project' | 'archived'; project: ProjectRow; openedAt: string | null }
+  | { kind: 'group'; groupId: string }
+  | { kind: 'estimand'; project: ProjectRow; threadId: string }
+  | { kind: 'dataset'; project: ProjectRow; hash: string }
+);
+
+/**
+ * Every project in the sidebar by name, its estimands by question and its datasets by name, and the groups by name: a
+ * plain case-insensitive substring, never a dataset's contents (rule 1). Most recent first: the open project, then by
+ * when each was last opened; a group ranks with its most recent project. Archived projects show only under Archived,
+ * by name (4.1).
+ */
+export function searchResults(
+  recent: RecentProject[],
+  groups: ProjectGroup[],
+  open: OpenProject | null,
+  archived: readonly string[],
+  tab: SearchTab,
+  query: string,
+): SearchResult[] {
+  const needle = query.trim().toLocaleLowerCase();
+  const hit = (text: string) => text.toLocaleLowerCase().includes(needle);
+  const all = rows(recent, open);
+  if (tab === 'archived')
+    return all
+      .filter((r) => archived.includes(r.id) && hit(r.name))
+      .map(({ openedAt, ...project }) => ({ kind: 'archived', key: `a:${project.id}`, name: project.name, project, openedAt }));
+  const projects = all.filter((r) => !archived.includes(r.id));
+  const ranked: [number, SearchResult][] = [];
+  projects.forEach(({ openedAt, ...project }, rank) => {
+    if (hit(project.name)) ranked.push([rank, { kind: 'project', key: `p:${project.id}`, name: project.name, project, openedAt }]);
+    for (const e of project.estimands) if (hit(e.question)) ranked.push([rank, { kind: 'estimand', key: `e:${project.id}:${e.id}`, name: e.question, project, threadId: e.id }]);
+    for (const d of project.datasets) if (hit(d.name)) ranked.push([rank, { kind: 'dataset', key: `d:${project.id}:${d.hash}`, name: d.name, project, hash: d.hash }]);
+  });
+  for (const group of groups) {
+    const rank = Math.min(projects.length, ...group.projects.map((id) => projects.findIndex((p) => p.id === id)).filter((i) => i !== -1));
+    if (hit(group.name)) ranked.push([rank, { kind: 'group', key: `g:${group.id}`, name: group.name, groupId: group.id }]);
+  }
+  return ranked
+    .filter(([, r]) => tab === 'all' || r.kind === tab)
+    .toSorted(([a], [b]) => a - b)
+    .map(([, r]) => r);
 }

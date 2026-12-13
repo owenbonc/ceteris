@@ -5,7 +5,6 @@ import { logColumns, threadOf, type ReportedResult } from '@ceteris/project';
 import { actions } from '../../state';
 import { helperRequests, type HelperItem, type TestItem } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
-import { significant } from './lines';
 
 export type RunData = { run: Run; number: number; view: RunView; tests: TestItem[] };
 /** helpers: the reported model's interpretation helpers. */
@@ -40,7 +39,7 @@ async function reported(project: Project): Promise<ReportedResult[]> {
       if (!run) return [];
       const focus = focusName(project, thread, run);
       const coef = (await actions.runView(run.id)).coefs.find((c) => c.term === focus);
-      return coef?.state === 'shown' ? [{ threadId: thread.id, outcome: run.spec.outcome, focus, significant: significant(coef) }] : [];
+      return coef?.state === 'shown' ? [{ threadId: thread.id, outcome: run.spec.outcome, focus, significant: coef.conclusion.significant }] : [];
     }),
   );
   return results.flat();

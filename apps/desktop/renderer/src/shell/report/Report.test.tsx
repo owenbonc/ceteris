@@ -24,10 +24,12 @@ const shown = (k: number) => {
 };
 
 // Each SE type's own numbers for the variable of interest, and HC3's beside them in a small-sample estimand (rule 10).
-const SE_ROWS: Partial<Record<string, { se: number; p: number; ci: [number, number] }>> = {
-  classical: { se: 0.0071, p: 0.0211, ci: [0.0311, 0.0411] },
-  HC0: { se: 0.0072, p: 0.0222, ci: [0.0322, 0.0422] },
-  HC2: { se: 0.0073, p: 0.0233, ci: [0.0333, 0.0433] },
+// significant: the engine's conclusion, which for HC2 disagrees with its own p below 0.05, as when HC3 decides
+// (rule 10), so a report that counted significance from p would show it.
+const SE_ROWS: Partial<Record<string, { se: number; p: number; ci: [number, number]; significant: boolean }>> = {
+  classical: { se: 0.0071, p: 0.0211, ci: [0.0311, 0.0411], significant: true },
+  HC0: { se: 0.0072, p: 0.0222, ci: [0.0322, 0.0422], significant: true },
+  HC2: { se: 0.0073, p: 0.0233, ci: [0.0333, 0.0433], significant: false },
 };
 const HC3 = { se: 0.0099, t: 3.3, p: 0.0444, ci: [0.0511, 0.0611] as [number, number] };
 
@@ -63,6 +65,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
         ...(term === 'educ'
           ? { term, estimate: s.estimate, se: own?.se ?? 0.0074, classicalSe: 0.0072, t: s.t, p: own?.p ?? s.p, ci: own?.ci ?? s.ci }
           : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037] }),
+        conclusion: { significant: term !== 'educ' || (own?.significant ?? true), borderline: false },
         ...(payload.smallSample === true && { hc3: HC3 }),
       }));
       return {
@@ -79,7 +82,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
     }
     case 'runTest':
       tested.push(payload.test);
-      return { test: (payload.test as { kind: string }).kind, statistic: 24.61, df: [2, 520], p: 0.00002, reading: 'tenure and south matter together at the 5 percent level.' };
+      return { test: (payload.test as { kind: string }).kind, statistic: 24.61, df: [2, 520], p: 0.00002, reading: 'tenure and south matter together at the 5 percent level.', conclusion: { significant: true, borderline: false } };
     case 'exportPython':
       return { script: '# analysis\n' };
     default:
@@ -92,7 +95,10 @@ function fakeMain() {
     switch (channel) {
       case 'settings:get':
         return { explanations: 'concise', tipsDone: [] };
+      case 'sidebar:get':
+        return { first: 'groups', sort: 'recent' };
       case 'project:recent':
+      case 'project:archived':
       case 'groups:list':
       case 'project:recoverable':
         return [];
@@ -235,7 +241,7 @@ describe('History', () => {
     view.rerender(<History threadId={threadId} current={r2} />);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Add Run 1 as a robustness row. Counts as a look' }));
     await waitFor(() => {
-      expect(project().threads[0]?.robustness).toEqual([r1]);
+      expect(project().threads[0]?.robustness).toEqual({ [r2]: [{ runId: r1 }] });
     });
     expect(project().runs.find((r) => r.id === r1)?.lookedAt).toBeDefined();
     await settle();
@@ -375,20 +381,17 @@ describe('Report', () => {
   test('criterion 3: a Clean change after the first look is a sample change in the report', async () => {
     const threadId = await ready();
     const a = await run(threadId, ['educ', 'exper']);
-    await store.actions.changeClean(hash, [{ id: 'f1', enabled: true, kind: 'filter', params: { column: 'educ', op: '>', value: 0 } }]);
+    await store.actions.changeClean(hash, () => [{ id: 'f1', enabled: true, kind: 'filter', params: { column: 'educ', op: '>', value: 0 } }]);
     await report(threadId);
     expect(screen.getByRole('heading', { name: 'Sample changes after the first look' }).parentElement?.textContent).toContain('None.');
     cleanup();
     await store.actions.lock(threadId, a, []);
-    await store.actions.changeClean(hash, [
-      { id: 'f1', enabled: true, kind: 'filter', params: { column: 'educ', op: '>', value: 0 } },
-      { id: 'r1', enabled: true, kind: 'rename', params: { from: 'south', to: 'region_south' } },
-    ]);
+    await store.actions.changeClean(hash, (clean) => [...clean, { id: 'd1', enabled: true, kind: 'dropMissing', params: { columns: ['exper'] } }]);
+    await store.actions.changeClean(hash, (clean) => [...clean, { id: 'r1', enabled: true, kind: 'rename', params: { from: 'south', to: 'region_south' } }]);
     await report(threadId);
-    const changes = screen.getByRole('heading', { name: 'Sample changes after the first look' }).parentElement?.textContent ?? '';
-    expect(changes).toContain('Rename: south → region_south · added');
-    expect(changes).not.toContain('Filter');
-    expect(screen.getByRole('heading', { name: 'Renamed columns' }).parentElement?.textContent).toContain('south → region_south');
+    const changes = screen.getByRole('heading', { name: 'Sample changes after the first look' }).parentElement;
+    expect(within(changes as HTMLElement).getAllByRole('listitem').map((li) => li.textContent.split(' at ')[0])).toEqual(['Drop missing: exper · added']);
+    expect(changes?.textContent).toContain('Renamed: south → region_south');
   });
 
   test('criterion 7: the report and its exported file hold the locked run’s hidden numbers and none of a run not looked at', async () => {
@@ -424,7 +427,7 @@ describe('Report', () => {
     const threadId = await ready();
     const main = await run(threadId, ['educ', 'exper']);
     await store.actions.lock(threadId, main, []);
-    for (const se of ['classical', 'HC0', 'HC2'] as const) await store.actions.promote(threadId, await run(threadId, ['educ', 'exper'], main, se));
+    for (const se of ['classical', 'HC0', 'HC2'] as const) await store.actions.promote(threadId, main, await run(threadId, ['educ', 'exper'], main, se));
     await report(threadId);
     const section = within(screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement);
     const row = (se: string) => section.getAllByRole('row').find((r) => r.querySelectorAll('td')[0]?.textContent === se)?.textContent ?? '';
@@ -435,6 +438,63 @@ describe('Report', () => {
       expect(row(se)).toContain(`${own.ci[0].toPrecision(4)} to ${own.ci[1].toPrecision(4)}`);
       expect(row(se)).not.toContain(HC3.se.toPrecision(4));
     }
+  });
+
+  test('the robustness summary and each row’s mark follow the engine’s conclusion, not p below 0.05', async () => {
+    const threadId = await ready();
+    const main = await run(threadId, ['educ', 'exper']);
+    await store.actions.lock(threadId, main, []);
+    for (const se of ['classical', 'HC0', 'HC2'] as const) await store.actions.promote(threadId, main, await run(threadId, ['educ', 'exper'], main, se));
+    await report(threadId);
+    const section = within(screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement);
+    expect(section.getByText('Holds in 2 of 3 alternatives:').parentElement?.textContent).toBe('Holds in 2 of 3 alternatives: same sign, significant at 5%');
+    const mark = (se: string) => section.getAllByRole('row').find((r) => r.querySelectorAll('td')[0]?.textContent === se)?.querySelector('td:last-child')?.textContent;
+    expect([mark('classical'), mark('HC0'), mark('HC2')]).toEqual(['Holds', 'Holds', 'Doesn’t hold']);
+  });
+
+  test('the robustness table holds the reported model’s rows only, each labelled by what differs from it', async () => {
+    const threadId = await ready();
+    const a = await run(threadId, ['educ']);
+    const b = await run(threadId, ['educ', 'exper'], a);
+    const c = await run(threadId, ['educ', 'exper', 'tenure'], b);
+    await store.actions.lock(threadId, b, []);
+    await store.actions.promote(threadId, b, c);
+    await store.actions.lock(threadId, c, [], 'Tenure matters.');
+    await store.actions.promote(threadId, c, a);
+    await report(threadId);
+    const section = within(screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement);
+    const labels = section.getAllByRole('row').slice(1).map((r) => r.querySelector('th')?.textContent);
+    expect(labels).toEqual(['Main result (locked)', 'Run 1: Without exper, tenure']);
+    expect(section.getByText(/^Holds in/).textContent).toBe('Holds in 1 of 1 alternative:');
+    const models = within(screen.getByRole('heading', { name: 'Every model estimated' }).closest('section') as HTMLElement);
+    const role = (n: number) => within(models.getAllByRole('table')[0] as HTMLElement).getAllByRole('row')[n]?.querySelector('td:last-child')?.textContent;
+    expect(role(1)).toBe('Robustness row');
+    expect(role(3)).toMatch(/^Reported, locked .*\. Robustness row of Run 2$/);
+  });
+
+  test('cards left open at lock are named as Check names them', async () => {
+    const threadId = await ready();
+    await store.actions.lock(threadId, await run(threadId, ['educ', 'exper']), ['mlr4', 'influence']);
+    await report(threadId);
+    const open = screen.getByRole('heading', { name: 'Assumptions open at lock' }).parentElement;
+    expect(within(open as HTMLElement).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['MLR.4 Zero conditional mean', 'Influential points']);
+  });
+
+  test('the chance line counts the engine’s conclusions on the exploratory estimands’ results', async () => {
+    const first = await ready();
+    const asked = project().threads[0]?.estimand;
+    if (!asked) throw new Error('No estimand.');
+    await store.actions.lock(first, await run(first, ['educ']), []);
+    for (const se of ['HC0', 'HC2'] as const) {
+      await store.actions.newEstimand(`Does schooling raise wages under ${se}?`, hash);
+      const threadId = project().threads.at(-1)?.id ?? '';
+      await store.actions.editEstimand(threadId, { ...asked, text: `Does schooling raise wages under ${se}?` });
+      await store.actions.lock(threadId, await run(threadId, ['educ', 'exper'], undefined, se), []);
+    }
+    await report(first);
+    expect(screen.getByText(/^Exploratory estimands of educ on lwage:/).textContent).toBe(
+      'Exploratory estimands of educ on lwage: 1 of 2 significant; about 0.1 expected by chance',
+    );
   });
 
   test('rule 5: Copy table carries no hidden number of a run not looked at in either clipboard form, and a looked-at run’s', async () => {

@@ -1,0 +1,328 @@
+// Test support for Result and Robustness: the real store and bridge over a faked engine and main, as Model's tests do.
+// Each hidden number is written so its 4-significant-figure form can be searched for in the page.
+import { channels, type Channel, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TestRequest } from '@ceteris/contracts';
+import { render } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { vi } from 'vitest';
+
+export const hash = 'a'.repeat(64);
+const columns = [
+  { name: 'wage', kind: 'numeric' },
+  { name: 'lwage', kind: 'log', logOf: 'wage' },
+  { name: 'educ', kind: 'numeric' },
+  { name: 'exper', kind: 'numeric' },
+  { name: 'tenure', kind: 'numeric' },
+  { name: 'female', kind: 'binary' },
+];
+
+/**
+ * What the main model and each alternative estimate for educ: a sign flip without tenure, insignificant without the
+ * influential rows. rejects: whether p and HC3's p are under 5 percent, written beside them as the engine decides it.
+ */
+export function educOf(spec: ModelSpec): { estimate: number; p: number; hc3p: number; rejects: [boolean, boolean] } {
+  if (spec.excludeRows) return { estimate: 0.2222, p: 0.4111, hc3p: 0.4222, rejects: [false, false] };
+  if (!spec.regressors.includes('tenure')) return { estimate: -0.1234, p: 0.001234, hc3p: 0.002345, rejects: [true, true] };
+  if (spec.se === 'HC0') return { estimate: 0.4321, p: 0.01717, hc3p: 0.01818, rejects: [true, true] };
+  if (spec.se === 'classical') return { estimate: 0.4321, p: 0.02929, hc3p: state.mainHc3P, rejects: [true, state.mainRejects[1]] };
+  if (spec.se === 'HC3') return { estimate: 0.4321, p: state.mainHc3P, hc3p: state.mainHc3P, rejects: [state.mainRejects[1], state.mainRejects[1]] };
+  if (spec.se === 'HC2') return { estimate: 0.4321, p: 0.03131, hc3p: state.mainHc3P, rejects: [true, state.mainRejects[1]] };
+  return { estimate: 0.4321, p: state.mainP, hc3p: state.mainHc3P, rejects: state.mainRejects };
+}
+
+/** The engine's conclusion (rule 10): with the HC3 column it follows HC3, borderline where the two disagree. */
+/** educ's SE and interval under each SE type, so each row's own numbers can be told apart. */
+const ERRORS: Record<ModelSpec['se'], { se: number; ci: [number, number] }> = {
+  classical: { se: 0.0072, ci: [0.3171, 0.5471] },
+  HC0: { se: 0.0073, ci: [0.3181, 0.5461] },
+  HC1: { se: 0.0074, ci: [0.3123, 0.5123] },
+  HC2: { se: 0.0075, ci: [0.3191, 0.5451] },
+  HC3: { se: 0.0081, ci: [0.3013, 0.5233] },
+  cluster: { se: 0.0091, ci: [0.3001, 0.5641] },
+};
+
+const concluded = (small: boolean, [model, hc3]: [boolean, boolean]) =>
+  small ? { significant: hc3, borderline: model !== hc3 } : { significant: model, borderline: false };
+
+export const secrets = ['0.4321', '0.03217', '0.3123', '0.5123', '0.6543', '0.6432', '65.43', '54.05'];
+
+export const state = {
+  n: 526,
+  mainP: 0.03217,
+  mainHc3P: 0.03321,
+  mainRejects: [true, true] as [boolean, boolean],
+  explanations: 'concise' as 'concise' | 'detailed',
+  written: undefined as Project | undefined,
+  /** Every entry appended to log.jsonl. */
+  log: [] as LogEntry[],
+  asked: [] as { type: string; payload: Record<string, unknown> }[],
+  /** The engine's influential rows; null: diagnose fails. */
+  influential: [7, 9] as number[] | null,
+  /** Holds each look's append to the log until it settles, as a slow disk would. */
+  looking: Promise.resolve() as Promise<unknown>,
+  /** A model the engine refuses to estimate. */
+  refuses: (_spec: ModelSpec) => false,
+  /** What opening a project file answers. */
+  opens: null as OpenedProject | null,
+};
+
+export function engine(type: string, payload: Record<string, unknown>): unknown {
+  state.asked.push({ type, payload });
+  switch (type) {
+    case 'init':
+      return {
+        versions: {
+          python: '3.14.2',
+          pyodide: '314.0.8',
+          numpy: '2',
+          scipy: '1',
+          pandas: '3',
+          statsmodels: '0.14.6',
+          patsy: '1',
+        },
+        loadMs: 1,
+      };
+    case 'loadDataset':
+      return { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns };
+    case 'applyPipeline':
+      return {
+        meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns },
+        // Each Clean pipeline its own hash, so a run's snapshot and the dataset's current pipeline can differ.
+        pipelineHash: (payload.clean as unknown[]).length === 0 ? 'b'.repeat(64) : 'd'.repeat(64),
+        recipeHash: 'c'.repeat(64),
+        effects: [],
+        warnings: [],
+      };
+    case 'estimate': {
+      const spec = payload.spec as ModelSpec;
+      if (state.refuses(spec)) throw new Error('The engine refuses this model.');
+      const small = payload.smallSample === true && spec.se !== 'cluster';
+      const educ = educOf(spec);
+      const coef = (term: string) =>
+        term === 'educ'
+          ? {
+              term,
+              estimate: educ.estimate,
+              se: ERRORS[spec.se].se,
+              classicalSe: 0.0072,
+              t: 2.151,
+              p: educ.p,
+              ci: ERRORS[spec.se].ci,
+              conclusion: concluded(small, educ.rejects),
+              ...(small && {
+                hc3: { se: 0.0081, t: 1.9, p: educ.hc3p, ci: [0.3013, 0.5233] },
+              }),
+            }
+          : {
+              term,
+              estimate: 0.0268,
+              se: 0.0052,
+              classicalSe: 0.0051,
+              t: 5.154,
+              p: 0.0001,
+              ci: [0.0166, 0.037],
+              conclusion: concluded(small, [true, true]),
+              ...(small && {
+                hc3: { se: 0.0055, t: 4.9, p: 0.0001, ci: [0.016, 0.038] },
+              }),
+            };
+      const coefs = [...spec.regressors, 'const'].map(coef);
+      const n = state.n - (spec.excludeRows?.length ?? 0);
+      return {
+        n,
+        df: n - coefs.length,
+        rowsLost: {},
+        coefs,
+        r2: 0.6543,
+        adjR2: 0.6432,
+        f: {
+          stat: 65.43,
+          p: 0.00001,
+          df: [coefs.length - 1, n - coefs.length],
+          robust: true,
+        },
+        seType: spec.se,
+        ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy }),
+        mde: 0.0207,
+      };
+    }
+    case 'runTest': {
+      const test = payload.test as TestRequest;
+      return {
+        test: test.kind,
+        statistic: 3.456,
+        p: 0.000548,
+        reading: 'The data reject educ = 0.1 at the 5 percent level.',
+        terms: ['educ'],
+        classical: { statistic: 3.5, p: 0.0005 },
+        conclusion: { significant: true, borderline: false },
+      };
+    }
+    case 'helper':
+      return {
+        kind: 'logs',
+        form: 'log-level',
+        effect: { estimate: 43.21, se: 0.74, ci: [31.23, 51.23] },
+        exact: { estimate: 54.05, se: 1.1, ci: [36.6, 66.9] },
+      };
+    case 'diagnose': {
+      if (state.influential === null) throw new Error('The engine couldn’t read the influential points.');
+      const rows = Array.from({ length: state.n }, (_, i) => i);
+      return {
+        rows,
+        fitted: rows.map(() => 1),
+        residuals: rows.map(() => 0),
+        leverage: rows.map(() => 0.01),
+        cooks: rows.map(() => 0.001),
+        studentized: rows.map(() => 0),
+        influential: { cutoff: 4 / state.n, rows: state.influential },
+        qq: { theoretical: [], sample: [] },
+        skewness: 0,
+        kurtosis: 3,
+        vif: [],
+        pairs: [],
+      };
+    }
+    default:
+      throw new Error(`not implemented: ${type}`);
+  }
+}
+
+function fakeMain() {
+  const answer = (channel: Channel): unknown => {
+    switch (channel) {
+      case 'settings:get':
+        return { explanations: state.explanations, tipsDone: [] };
+      case 'sidebar:get':
+        return { first: 'groups', sort: 'recent' };
+      case 'project:recent':
+      case 'project:archived':
+      case 'groups:list':
+      case 'project:recoverable':
+        return [];
+      case 'project:open':
+        return state.opens;
+      case 'project:close':
+        return 'closed';
+      default:
+        return undefined;
+    }
+  };
+  return {
+    async invoke(channel: Channel, input?: unknown) {
+      const parsed = channels[channel].input.parse(input);
+      if (channel === 'project:write') state.written = (parsed as { project: Project }).project;
+      if (channel === 'project:appendLog') {
+        const { entries } = channels['project:appendLog'].input.parse(input);
+        if (entries.some((e) => e.type === 'look')) await state.looking;
+        state.log.push(...entries);
+      }
+      return channels[channel].output.parse(answer(channel));
+    },
+    on: () => () => undefined,
+  };
+}
+
+/** The bridge over the fake engine, for vi.mock('@ceteris/engine-bridge', ...) in each test file. */
+export async function fakeBridge(original: () => Promise<typeof import('@ceteris/engine-bridge')>) {
+  const bridge = await original();
+  return {
+    ...bridge,
+    createBridge: (options: Parameters<typeof bridge.createBridge>[0]) =>
+      new bridge.Bridge({
+        ...options,
+        engine: {
+          // A failed request rejects, as the worker's does.
+          request: (type: string, payload: Record<string, unknown>) => new Promise((resolve) => {
+              resolve(engine(type, payload));
+            }),
+          cancel: () => undefined,
+        } as never,
+      }),
+  };
+}
+
+export type Kit = {
+  store: typeof import('../../../state');
+  TipProvider: typeof import('../../../ui/buttons').TipProvider;
+  PlaceContext: typeof import('../../../ui/place').PlaceContext;
+};
+
+/** Fresh store and globals for each test. */
+export async function setUp(): Promise<Kit> {
+  Object.assign(state, {
+    n: 526,
+    mainP: 0.03217,
+    mainHc3P: 0.03321,
+    mainRejects: [true, true],
+    explanations: 'concise',
+    written: undefined,
+    log: [],
+    asked: [],
+    influential: [7, 9],
+    looking: Promise.resolve(),
+    refuses: () => false,
+    opens: null,
+  });
+  vi.stubGlobal('ceteris', fakeMain());
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  vi.resetModules();
+  return {
+    store: await import('../../../state'),
+    TipProvider: (await import('../../../ui/buttons')).TipProvider,
+    PlaceContext: (await import('../../../ui/place')).PlaceContext,
+  };
+}
+
+export const MAIN: ModelSpec = {
+  outcome: 'lwage',
+  regressors: ['educ', 'exper', 'tenure'],
+  se: 'HC1',
+};
+
+/** A project on wage1 with its estimand's page done: lwage on educ, expected +. */
+export async function ready({ store }: Kit): Promise<string> {
+  await store.actions.start({
+    question: 'Does schooling raise wages?',
+    dataset: {
+      file: { name: 'wage1.csv', format: 'csv', bytes: new Uint8Array([1]) },
+    },
+    groupId: null,
+  });
+  const threadId = state.written?.threads[0]?.id ?? '';
+  await store.actions.editEstimand(threadId, {
+    text: 'Does schooling raise wages?',
+    outcome: { column: 'lwage' },
+    focus: { column: 'educ' },
+    unit: 'person',
+    reading: 'causal',
+    expected: { sign: '+', at: '2026-12-13T09:00:00.000Z' },
+  });
+  return threadId;
+}
+
+export function show(kit: Kit, step: string, element: ReactElement) {
+  return render(
+    <kit.TipProvider>
+      <kit.PlaceContext value={`project/estimand/${step}`}>{element}</kit.PlaceContext>
+    </kit.TipProvider>,
+  );
+}
+
+/** Everything the page holds: its text, every attribute value and so every accessible name. */
+export function page(): string {
+  const parts = [document.body.textContent];
+  for (const el of document.body.querySelectorAll('*')) for (const attr of el.attributes) parts.push(attr.value);
+  return parts.join('\n');
+}

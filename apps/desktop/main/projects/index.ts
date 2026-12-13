@@ -1,15 +1,16 @@
 // Project files (5.11) and the recent list with its groups, which live in the settings folder (§7).
 import type { ChannelInput } from '@ceteris/contracts';
+import { renameProject } from '@ceteris/project';
 import { dialog, type BrowserWindow, type MessageBoxOptions, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { Handlers } from '../ipc';
-import { pack, readme, replicationReadme, unpack, versionWarnings, type Versions } from './ctrs';
+import { pack, readme, renamed, replicationReadme, unpack, versionWarnings, type Versions } from './ctrs';
 import { serial, writeAtomic } from './files';
 import { libraryFile } from './library';
 import { workingCopies } from './working';
 
-export type ProjectChannel = Extract<keyof Handlers, `project:${string}` | `groups:${string}`>;
+export type ProjectChannel = Extract<keyof Handlers, `project:${string}` | `groups:${string}` | `sidebar:${string}`>;
 export type ProjectHandlers = Pick<Handlers, ProjectChannel>;
 
 /** userData: the app's settings folder; window: the open window, for dialogs; version: the app's. */
@@ -76,7 +77,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
       'ctrs',
     );
 
-  async function chooseProject(): Promise<string | null> {
+  async function pickProject(): Promise<string | null> {
     const options: OpenDialogOptions = { properties: ['openFile'], filters: [{ name: 'Ceteris project', extensions: ['ctrs'] }] };
     const owner = window();
     const { canceled, filePaths } = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
@@ -100,6 +101,14 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
   const handlers: ProjectHandlers = {
     'project:recent': () => library.recent(),
     'project:forget': ({ path: file }) => library.forget(file),
+    'project:archived': () => library.archived(),
+    // Not the open project: it leaves the sidebar only once it is closed, so archiving never has to close it (4.1).
+    'project:archive': async ({ projectId, archived }) => {
+      if (archived && projectId === current) throw new Error('That project is open: close it before archiving it.');
+      await library.archive(projectId, archived);
+    },
+    'sidebar:get': () => library.sidebar(),
+    'sidebar:set': (layout) => library.setSidebar(layout),
     'groups:list': () => library.groups(),
     'groups:create': ({ name }) => library.createGroup(name),
     'groups:rename': ({ groupId, name }) => library.renameGroup(groupId, name),
@@ -112,37 +121,70 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
       current = project.id;
     },
 
-    async 'project:open'({ path: chosen, versions }) {
-      const file = chosen ?? (await chooseProject());
-      if (file === null) return null;
-      const unpacked = await unpack(await readFile(file));
-      const { id } = unpacked.project;
-      const restoring = current !== id && (await working.exists(id));
-      const copy = await inCopy(id, async () => {
-        // An open project, or one a crash left a working copy of, holds newer work than its file.
-        if (current === id || restoring) return working.read(id);
-        await working.unpack({ project: unpacked.project, log: unpacked.raw.log, results: unpacked.raw.results, data: unpacked.data }, file);
-        return { project: unpacked.project, path: file, log: unpacked.log };
-      });
-      current = id;
-      await library.opened({ id, path: copy.path ?? file, name: copy.project.name, openedAt: now() });
-      const warnings = restoring ? ['Ceteris restored the changes made to this project before it last closed unexpectedly.'] : [];
-      return { ...copy, warnings: [...warnings, ...versionWarnings(unpacked.versions, { app: version, ...versions })] };
-    },
+    'project:pick': pickProject,
+
+    'project:open': ({ path: file, groupId, versions }) =>
+      serial(file, async () => {
+        if (groupId !== null) await library.group(groupId);
+        const unpacked = await unpack(await readFile(file));
+        const { id } = unpacked.project;
+        const restoring = current !== id && (await working.exists(id));
+        let before: string | null = null;
+        const copy = await inCopy(id, async () => {
+          const fresh = current !== id && !restoring;
+          if (fresh) await working.unpack({ project: unpacked.project, log: unpacked.raw.log, results: unpacked.raw.results, data: unpacked.data }, file);
+          const opening = fresh ? { project: unpacked.project, path: file, log: unpacked.log } : await working.read(id);
+          before = current;
+          current = id;
+          return opening;
+        });
+        try {
+          if (groupId !== null) await library.move(id, groupId);
+          await library.opened(copy.project, copy.path ?? file, now());
+          const warnings = restoring ? ['Ceteris restored the changes made to this project before it last closed unexpectedly.'] : [];
+          return {
+            ...copy,
+            warnings: [...warnings, ...versionWarnings(unpacked.versions, { app: version, ...versions })],
+            place: await library.place(id),
+          };
+        } catch (error) {
+          // The renderer holds no session for a failed open, so main must not either.
+          current = before;
+          throw error;
+        }
+      }),
 
     'project:recoverable': async () => (await working.list()).filter(({ projectId }) => projectId !== current),
 
     async 'project:restore'({ projectId }) {
-      const copy = await inCopy(projectId, () => working.read(projectId));
-      current = projectId;
-      if (copy.path !== null) await library.opened({ id: projectId, path: copy.path, name: copy.project.name, openedAt: now() });
-      return { ...copy, warnings: [] };
+      const copy = await inCopy(projectId, async () => {
+        const read = await working.read(projectId);
+        current = projectId;
+        return read;
+      });
+      if (copy.path !== null) await library.opened(copy.project, copy.path, now());
+      return { ...copy, warnings: [], place: await library.place(projectId) };
     },
 
     async 'project:write'({ project }) {
       await inCopy(opened(project.id), () => working.write(project));
-      await library.renamed(project.id, project.name);
+      await library.wrote(project);
     },
+
+    'project:rename': ({ path: file, name }) =>
+      serial(file, async () => {
+        const entry = (await library.recent()).find((r) => r.path === file);
+        if (!entry) throw new Error('That file isn’t in the recent list, so Ceteris won’t change it.');
+        const next = await inCopy(entry.id, async () => {
+          if (entry.id === current) throw new Error('That project is open: rename it from its row while it is open.');
+          const changed = await renamed(await readFile(file), name);
+          if (changed.project.id !== entry.id) throw new Error('That file holds another project now, so Ceteris won’t rename it.');
+          await writeAtomic(file, changed.bytes);
+          if (await working.exists(entry.id)) await working.write(renameProject(await working.project(entry.id), name));
+          return changed;
+        });
+        await library.wrote(next.project);
+      }),
 
     'project:addData': ({ projectId, hash, name, bytes }) => inCopy(opened(projectId), () => working.addData(projectId, hash, name, bytes)),
     'project:readData': async ({ projectId, hash }) => (await inCopy(opened(projectId), () => working.readData(projectId, hash))).bytes,
@@ -164,10 +206,10 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
           await working.remove(projectId);
           current = id;
         }
-        return { path: target, projectId: id, name: project.name };
+        return { path: target, projectId: id, project: { ...project, id } };
       });
       if (saved === null) return null;
-      await library.opened({ id: saved.projectId, path: saved.path, name: saved.name, openedAt: now() });
+      await library.opened(saved.project, saved.path, now());
       if (saved.projectId !== projectId) await library.fileWith(saved.projectId, projectId);
       return { path: saved.path, projectId: saved.projectId };
     },
@@ -192,7 +234,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         return target;
       }),
 
-    async 'project:close'({ projectId, analysis, versions }) {
+    async 'project:close'({ projectId, analysis, versions, place }) {
       const closed = await inCopy(opened(projectId), async () => {
         const { project, path: before } = await working.read(projectId);
         let target = before;
@@ -204,12 +246,15 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         }
         if (target !== null) await writeCtrs(projectId, target, analysis, versions);
         await working.remove(projectId);
-        return { path: target, name: project.name };
+        return { path: target, project };
       });
       if (closed === null) return 'cancelled';
       current = null;
       if (closed.path === null) await library.discard(projectId);
-      else await library.opened({ id: projectId, path: closed.path, name: closed.name, openedAt: now() });
+      else {
+        await library.opened(closed.project, closed.path, now());
+        await library.closedAt(projectId, place);
+      }
       return 'closed';
     },
   };

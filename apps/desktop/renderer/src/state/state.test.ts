@@ -1,5 +1,5 @@
-import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TermRecipe, type TestRequest } from '@ceteris/contracts';
-import type { Bridge, Restore } from '@ceteris/engine-bridge';
+import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectPlace, type TermRecipe, type TestRequest } from '@ceteris/contracts';
+import { EngineError, type Bridge, type Restore } from '@ceteris/engine-bridge';
 import { modelLabel } from '@ceteris/project';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -17,12 +17,15 @@ const file = createHash('sha256').update(bytes).digest('hex');
 const sample = 'e'.repeat(64);
 const columns = ['lwage', 'educ', 'exper'].map((name) => ({ name, kind: 'numeric' as const }));
 const lookTime = '2026-12-12T15:00:00.000Z';
+const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 /** The engine's far side: answers by request type, and keeps every request it got. */
 function fakeEngine() {
   const requests: { type: string; payload: Record<string, unknown> }[] = [];
   let n = 526;
   let pipeline = { effects: [] as unknown[], warnings: [] as string[] };
+  // The engine's frame cache: the pipelines it still holds, newest last, when the test bounds it.
+  let frames: string[] | null = null;
   let intercepted: { when: (type: string, payload: Record<string, unknown>) => boolean; then: () => Promise<void> } | undefined;
   const request = (type: string, payload: Record<string, unknown>): unknown => {
     requests.push({ type, payload });
@@ -34,19 +37,25 @@ function fakeEngine() {
         return { name: payload.name, format: payload.format, rows: 1, hash: file, columns };
       case 'loadSample':
         return { meta: { name: 'WAGE1', format: 'sample', rows: 1, hash: sample, columns }, bytes };
+      case 'rows': {
+        const { pipeline } = payload.key as { pipeline: string };
+        if (frames && !frames.includes(pipeline)) throw new EngineError({ kind: 'missing-pipeline', message: 'The engine no longer holds this cleaned data.' });
+        return { total: 1, positions: [0], values: [[pipeline]] };
+      }
       case 'compareRows':
         return { share: payload.a === file ? 0.94 : 0.5 };
       case 'applyPipeline':
-        return { meta: { name: 'wage1.csv', format: 'csv', rows: 1, hash: payload.dataset, columns }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), ...pipeline };
+        frames = frames && [...frames.filter((f) => f !== digest(payload.clean)), digest(payload.clean)].slice(-8);
+        return { meta: { name: 'wage1.csv', format: 'csv', rows: 1, hash: payload.dataset, columns }, pipelineHash: digest(payload.clean), recipeHash: digest(payload.terms), ...pipeline };
       case 'estimate': {
         const spec = payload.spec as ModelSpec;
         const hc3 = payload.smallSample ? { hc3: { se: 0.03, t: 1000, p: 1000, ci: [1000, 1001] } } : {};
-        const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001], ...hc3 }));
+        const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001], conclusion: { significant: true, borderline: payload.smallSample === true }, ...hc3 }));
         return { n, df: n - coefs.length, rowsLost: {}, coefs, r2: 1000, adjR2: 1000, f: { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length], robust: true }, seType: spec.se, mde: payload.smallSample ? 0.03 : 0.02 };
       }
       case 'runTest': {
         const test = payload.test as TestRequest;
-        const result = { test: test.kind, statistic: 1000, p: 1000, reading: 'reading' };
+        const result = { test: test.kind, statistic: 1000, p: 1000, reading: 'reading', conclusion: { significant: true, borderline: false } };
         return payload.smallSample ? { ...result, hc3: { statistic: 1000, p: 1000 } } : result;
       }
       case 'helper':
@@ -65,6 +74,10 @@ function fakeEngine() {
     says(said: typeof pipeline) {
       pipeline = said;
     },
+    /** Keeps only the last 8 frames, as the engine does, re-sending a lost one through the store's restore as the client does. */
+    evicts() {
+      frames = [];
+    },
     /** Makes the matching requests wait for then(), and fail if it rejects. */
     intercept(when: NonNullable<typeof intercepted>['when'], then: () => Promise<void>) {
       intercepted = { when, then };
@@ -72,7 +85,14 @@ function fakeEngine() {
     engine: {
       async request(type: string, payload: Record<string, unknown>) {
         if (intercepted?.when(type, payload)) await intercepted.then();
-        return request(type, payload);
+        try {
+          return request(type, payload);
+        } catch (error) {
+          if (!(error instanceof EngineError) || error.failure.kind !== 'missing-pipeline') throw error;
+          const key = payload.key as FrameKey;
+          request('applyPipeline', { dataset: key.dataset, ...(await restore.pipeline(key)) });
+          return request(type, payload);
+        }
       },
       cancel: () => undefined,
     } as unknown as BridgeOptions['engine'],
@@ -85,10 +105,12 @@ type Copy = { project: Project; log: LogEntry[]; data: Map<string, Uint8Array>; 
 function fakeMain() {
   const copies = new Map<string, Copy>();
   const files = new Map<string, Copy>();
+  const places = new Map<string, ProjectPlace>();
   const sent: { channel: Channel; input: Record<string, unknown> }[] = [];
   const listeners = new Map<AppEvent, (payload: unknown) => void>();
   let closing: 'closed' | 'cancelled' | Error = 'closed';
   let opensWith: string[] = [];
+  let picked: string | null = null;
   let held: { channel: Channel; when: (input: Record<string, unknown>) => boolean; until: Promise<undefined> } | undefined;
   const copy = (projectId: string) => {
     const found = copies.get(projectId);
@@ -101,7 +123,10 @@ function fakeMain() {
         return { explanations: 'concise', tipsDone: [] };
       case 'settings:set':
         return undefined;
+      case 'sidebar:get':
+        return { first: 'groups', sort: 'recent' };
       case 'project:recent':
+      case 'project:archived':
       case 'groups:list':
       case 'project:recoverable':
         return [];
@@ -140,17 +165,20 @@ function fakeMain() {
         if (closing instanceof Error) throw closing;
         if (closing === 'cancelled') return closing;
         const saved = copy(input.projectId as string);
+        if (input.place) places.set(saved.project.id, input.place as ProjectPlace);
         if (saved.path !== null) files.set(saved.path, structuredClone({ ...saved, analysis: input.analysis }));
         copies.delete(saved.project.id);
         return 'closed';
       }
       case 'app:quit':
         return undefined;
+      case 'project:pick':
+        return picked;
       case 'project:open': {
         const saved = files.get(input.path as string);
-        if (!saved) return null;
+        if (!saved) throw new Error(`no file ${input.path as string}`);
         copies.set(saved.project.id, structuredClone(saved));
-        return { project: saved.project, path: saved.path, log: saved.log, warnings: opensWith } satisfies OpenedProject;
+        return { project: saved.project, path: saved.path, log: saved.log, warnings: opensWith, place: places.get(saved.project.id) ?? null } satisfies OpenedProject;
       }
       default:
         throw new Error(`unexpected ${channel}`);
@@ -172,6 +200,7 @@ function fakeMain() {
     api,
     copies,
     files,
+    places,
     sent: (channel: Channel) => sent.filter((s) => s.channel === channel).map((s) => s.input),
     /** Every call in the order it was made. */
     calls: () => [...sent],
@@ -181,6 +210,9 @@ function fakeMain() {
     /** The warnings project:open answers with, such as library versions that differ from the file's. */
     warnsOnOpen(warnings: string[]) {
       opensWith = warnings;
+    },
+    picks(path: string | null) {
+      picked = path;
     },
     /** How project:close answers: closed, the user's Cancel, or a failure. */
     closes(answer: 'closed' | 'cancelled' | Error) {
@@ -295,6 +327,49 @@ describe('starting a project', () => {
     expect(session().project.datasets.map((d) => d.overlap)).toEqual([[], [{ with: sample, share: 0.94, reverse: 0.5 }]]);
   });
 
+  it('drops a dataset whose file was read after another project opened, leaving that project as it was', async () => {
+    await store.actions.start({ question, dataset: { sample: 'wage1' }, groupId: null });
+    const { promise: read, resolve } = Promise.withResolvers<undefined>();
+    engine.intercept((type) => type === 'loadDataset', () => read);
+    const adding = store.actions.addDataset(wage1);
+    await store.actions.start({ question: 'Another question', dataset: null, groupId: null });
+    const other = session();
+    resolve(undefined);
+    expect(await adding).toBeNull();
+    expect(session()).toEqual(other);
+    expect(main.sent('project:addData').map((s) => s.projectId)).not.toContain(other.project.id);
+    expect(store.useRoute()).toEqual({ screen: 'estimand', threadId: other.project.threads[0]?.id, step: 'estimand' });
+  });
+
+  it('drops a dataset whose rows were still being compared when another project opened', async () => {
+    await store.actions.start({ question, dataset: { sample: 'wage1' }, groupId: null });
+    const { promise: compared, resolve } = Promise.withResolvers<undefined>();
+    let comparing = false;
+    engine.intercept((type) => type === 'compareRows' && (comparing = true), () => compared);
+    const adding = store.actions.addDataset(wage1);
+    await vi.waitFor(() => {
+      expect(comparing).toBe(true);
+    });
+    await store.actions.start({ question: 'Another question', dataset: null, groupId: null });
+    const other = session();
+    resolve(undefined);
+    await expect(adding).resolves.toBeNull();
+    expect(session()).toEqual(other);
+    expect(main.sent('project:addData').map((s) => s.projectId)).not.toContain(other.project.id);
+  });
+
+  it('shows the loading skeleton until every load in flight has landed', async () => {
+    await store.actions.start({ question, dataset: { sample: 'wage1' }, groupId: null });
+    const { promise: read, resolve } = Promise.withResolvers<undefined>();
+    engine.intercept((type, payload) => type === 'loadDataset' && payload.name === 'slow.csv', () => read);
+    const slow = store.actions.addDataset({ file: { name: 'slow.csv', format: 'csv', bytes } });
+    await store.actions.addDataset(wage1);
+    expect(store.useLoadingDataset()).toMatchObject({ name: 'slow.csv' });
+    resolve(undefined);
+    await slow;
+    expect(store.useLoadingDataset()).toBeNull();
+  });
+
   it('reads the new dataset before closing the open project, so one it can’t read leaves that project open', async () => {
     await store.actions.start({ question, dataset: wage1, groupId: null });
     const open = session();
@@ -311,8 +386,30 @@ describe('what the engine said', () => {
     const said = { effects: [{ block: 'b1', dropped: 3, changed: 0 }], warnings: ['log(wage) left out 2 rows where wage <= 0.'] };
     engine.says(said);
     const block: CleanBlock = { id: 'b1', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } };
-    expect(await store.actions.changeClean(file, [block])).toMatchObject({ ...said, meta: { rows: 1 } });
+    expect(await store.actions.changeClean(file, () => [block])).toMatchObject({ ...said, meta: { rows: 1 } });
     expect((await store.actions.estimate(threadId, spec(['educ']))).warnings).toEqual(said.warnings);
+  });
+});
+
+describe('Clean', () => {
+  it('builds the pipeline with the recipes following a column a Rename block no longer renames, and saves them (criterion 5)', async () => {
+    await ready();
+    const rename: CleanBlock = { id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } };
+    await store.actions.changeClean(file, () => [rename]);
+    const square: TermRecipe = { id: 'sq', name: 'schoolsq', kind: 'power', inputs: ['schooling'], params: { power: 2 } };
+    await store.actions.changeTerms(file, (terms) => [...terms, square]);
+    await store.actions.changeClean(file, (clean) => clean.map((b) => ({ ...b, enabled: false })));
+    expect(engine.of('applyPipeline').at(-1)?.terms).toEqual([{ ...square, inputs: ['educ'] }]);
+    expect(session().project.datasets[0]?.terms).toEqual([{ ...square, inputs: ['educ'] }]);
+  });
+
+  it('builds each change from the pipeline as the queue reaches it, so two quick switches both land (5.2)', async () => {
+    await ready();
+    const drop = (id: string): CleanBlock => ({ id, enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } });
+    await store.actions.changeClean(file, () => [drop('a'), drop('b')]);
+    const off = (id: string) => (clean: CleanBlock[]) => clean.map((b) => (b.id === id ? { ...b, enabled: false } : b));
+    await Promise.all([store.actions.changeClean(file, off('a')), store.actions.changeClean(file, off('b'))]);
+    expect(session().project.datasets[0]?.clean.map((b) => b.enabled)).toEqual([false, false]);
   });
 });
 
@@ -363,6 +460,8 @@ describe('runs', () => {
     expect(session().project.threads[0]?.smallSample).toBe(true);
     expect(engine.of('estimate').map((p) => p.smallSample)).toEqual([false, true]);
     expect(view.mde).toBe(0.03);
+    // The first estimate's view is the refit: it carries the HC3 column and the conclusion that follows it.
+    expect(view.coefs.find((c) => c.term === 'const')).toMatchObject({ state: 'shown', hc3: { se: 0.03 }, conclusion: { borderline: true } });
   });
 
   it('starts a new estimand when the variable of interest changes after the first estimate (5.4)', async () => {
@@ -416,6 +515,203 @@ describe('locking', () => {
     expect(session().log.at(-1)).toEqual({ type: 'look', at: lookTime, runId: run.id, threadId });
     expect(session().project.runs[0]?.lookedAt).toBe(lookTime);
     expect(modelLabel(session().log, threadId)).toEqual({ kind: 'pre-specified' });
+  });
+});
+
+describe('the run on screen, which Model and Check share', () => {
+  const shown = (threadId: string) => store.shownRun(threadId)?.id;
+
+  it('is the run last estimated, reopened or locked, and stays on the locked run through an unlock', async () => {
+    const threadId = await ready();
+    expect(store.shownRun(threadId)).toBeNull();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run;
+    expect(shown(threadId)).toBe(b.id);
+    // Reopening an older model shows it.
+    await store.actions.estimate(threadId, spec(['educ']));
+    expect(shown(threadId)).toBe(a.id);
+    await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    // The review's sequence: relocking A, then unlocking, leaves A on screen, not the latest run.
+    await store.actions.lock(threadId, a.id, []);
+    expect(shown(threadId)).toBe(a.id);
+    // The run put on screen comes before the locked one.
+    store.actions.showRun(threadId, b.id);
+    expect(shown(threadId)).toBe(b.id);
+    store.actions.showRun(threadId, a.id);
+    await store.actions.unlock(threadId);
+    expect(shown(threadId)).toBe(a.id);
+    store.actions.showRun(threadId, b.id);
+    expect(shown(threadId)).toBe(b.id);
+  });
+
+  it('an unlock with another run on screen puts the locked run back, so the next lock locks it', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
+    await store.actions.lock(threadId, a.id, []);
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run;
+    expect(shown(threadId)).toBe(b.id);
+    await store.actions.unlock(threadId);
+    expect(shown(threadId)).toBe(a.id);
+  });
+
+  it("falls back to the locked run, else the latest, when the run shown isn't in the estimand", async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run;
+    store.actions.showRun(threadId, 'gone');
+    expect(shown(threadId)).toBe(b.id);
+    await store.actions.lock(threadId, a.id, []);
+    store.actions.showRun(threadId, 'gone');
+    expect(shown(threadId)).toBe(a.id);
+    // A run of another estimand is never this one's.
+    await store.actions.newEstimand(question, session().project.datasets[0]?.meta.hash ?? null);
+    const other = session().project.threads[1]?.id ?? '';
+    store.actions.showRun(other, a.id);
+    expect(store.shownRun(other)).toBeNull();
+  });
+
+  it('is forgotten when the project closes: reopened, it starts from the locked run, else the latest', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run;
+    store.actions.showRun(threadId, a.id);
+    await store.actions.saveProject(false);
+    const { path } = session();
+    await store.actions.closeProject();
+    await store.actions.openProject(path);
+    expect(shown(threadId)).toBe(b.id);
+    await store.actions.lock(threadId, a.id, []);
+    store.actions.showRun(threadId, b.id);
+    await store.actions.saveProject(false);
+    await store.actions.closeProject();
+    await store.actions.openProject(path);
+    expect(shown(threadId)).toBe(a.id);
+  });
+});
+
+describe('robustness rows', () => {
+  const hc0 = (regressors: string[]): ModelSpec => ({ ...spec(regressors), se: 'HC0' });
+  const alternative = async (threadId: string, lockedId: string, model: ModelSpec) => {
+    const run = await store.actions.estimateAlternative(threadId, lockedId, model, true);
+    if (!run) throw new Error(`no row for ${lockedId}`);
+    return run;
+  };
+  /** Holds the engine's fit of the HC0 row until release, as a slow engine would, and waits until it is asked. */
+  async function holdRow(start: () => Promise<unknown>) {
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept(
+      (type, payload) => {
+        const row = type === 'estimate' && (payload.spec as ModelSpec).se === 'HC0';
+        asked ||= row;
+        return row;
+      },
+      () => promise,
+    );
+    const pending = start();
+    await vi.waitFor(() => {
+      expect(asked).toBe(true);
+    });
+    return {
+      pending,
+      release: () => {
+        resolve(undefined);
+      },
+    };
+  }
+
+  it('a row of A still being estimated when B is locked is never B’s: no run kept, no look, no promotion, the label as it was', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const { pending, release } = await holdRow(() => store.actions.estimateAlternative(threadId, a, hc0(['educ']), true));
+    await store.actions.unlock(threadId);
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    await store.actions.lock(threadId, b, []);
+    const unseen = (await store.actions.estimate(threadId, spec(['educ', 'tenure']))).run.id;
+    const label = modelLabel(session().log, threadId);
+    const { log, project } = session();
+    release();
+    expect(await pending).toBeNull();
+    const runs = project.runs.map((r) => r.id);
+    // A promotion asked for A after the relock, of a run never looked at, changes nothing either: no row, no look.
+    await store.actions.promote(threadId, a, unseen, true);
+    expect(session().log).toEqual(log);
+    expect(session().project.runs.map((r) => r.id)).toEqual(runs);
+    expect(session().project.threads[0]?.robustness).toEqual({});
+    expect(modelLabel(session().log, threadId)).toEqual(label);
+  });
+
+  it('unlocking while a row is being estimated records no refusal and promotes nothing', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const { pending, release } = await holdRow(() => store.actions.estimateAlternative(threadId, a, hc0(['educ']), true));
+    await store.actions.unlock(threadId);
+    const { log } = session();
+    release();
+    await expect(pending).resolves.toBeNull();
+    await store.actions.promote(threadId, a, a, true);
+    expect(session().log).toEqual(log);
+    expect(session().project.threads[0]?.robustness).toEqual({});
+  });
+
+  it('keeps each row under the locked run it was added under, and its promotion names that run (5.8)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const ofA = await alternative(threadId, a, hc0(['educ']));
+    await store.actions.promote(threadId, a, ofA.id, true);
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    await store.actions.lock(threadId, b, []);
+    const ofB = await alternative(threadId, b, hc0(['educ', 'exper']));
+    await store.actions.promote(threadId, b, ofB.id, true);
+    expect(session().project.threads[0]?.robustness).toEqual({ [a]: [{ runId: ofA.id, standard: true }], [b]: [{ runId: ofB.id, standard: true }] });
+    expect(session().log.flatMap((e) => (e.type === 'robustness' ? [[e.runId, e.lockedRunId]] : []))).toEqual([
+      [ofA.id, a],
+      [ofB.id, b],
+    ]);
+  });
+
+  it('refuses an alternative when the locked run’s snapshots are missing, rather than estimating on an empty pipeline', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.lock(threadId, run.id, []);
+    await store.actions.saveProject(false);
+    const { path } = session();
+    await store.actions.closeProject();
+    const saved = main.files.get(path ?? '');
+    if (!saved) throw new Error('not saved');
+    saved.project.pipelines = {};
+    await store.actions.openProject(path);
+    const fits = engine.of('estimate').length;
+    await expect(store.actions.estimateAlternative(threadId, run.id, { ...spec(['educ']), se: 'HC0' }, true)).rejects.toThrow('snapshots');
+    expect(engine.of('estimate')).toHaveLength(fits);
+    expect(session().project.runs).toHaveLength(1);
+  });
+
+  it('a model the user estimates that so far is only an app-made row becomes theirs: logged, under rule 10 as a new run, counted', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    engine.observations(200);
+    const row = await alternative(threadId, a, hc0(['educ']));
+    await store.actions.promote(threadId, a, row.id, true);
+    expect(session().project.threads[0]?.smallSample).toBe(false);
+    await store.actions.unlock(threadId);
+
+    const { run, view } = await store.actions.estimate(threadId, hc0(['educ']));
+    expect(run.id).toBe(row.id);
+    expect(session().log.flatMap((e) => (e.type === 'run' && e.runId === row.id ? [e.standard] : []))).toEqual([true, undefined]);
+    expect(session().project.threads[0]?.smallSample).toBe(true);
+    expect(view.mde).toBe(0.03);
+    const logged = session().log.length;
+    await store.actions.estimate(threadId, hc0(['educ']));
+    expect(session().log).toHaveLength(logged);
+
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    await store.actions.lock(threadId, b, []);
+    expect(modelLabel(session().log, threadId)).toEqual({ kind: 'chosen-after', looked: 2, of: 3 });
   });
 });
 
@@ -571,6 +867,21 @@ describe('saving and reopening', () => {
     expect(engine.of('estimate')).toHaveLength(fits + 1);
   });
 
+  it('reads a run’s first look from the log when the project was saved between the look and its lookedAt', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await store.actions.lock(threadId, run.id, []);
+    await store.actions.saveProject(false);
+    const { path } = session();
+    await store.actions.closeProject();
+    const saved = main.files.get(path ?? '');
+    if (!saved) throw new Error('not saved');
+    saved.project.runs = saved.project.runs.map(({ lookedAt: _, ...r }) => r);
+    await store.actions.openProject(path);
+    expect(session().project.runs.find((r) => r.id === run.id)?.lookedAt).toBe(lookTime);
+    expect(session().log.filter((e) => e.type === 'look')).toHaveLength(1);
+  });
+
   it('carries on under the new file’s id after Save As to another file, the first file left as it was', async () => {
     const threadId = await ready();
     await store.actions.saveProject(false);
@@ -581,6 +892,50 @@ describe('saving and reopening', () => {
     expect(main.files.get(first.path ?? '')?.project.id).toBe(first.project.id);
     await store.actions.setCard(threadId, { card: 'ovb', status: 'reasoned', answers: {} });
     expect(main.copies.get(session().project.id)?.project).toEqual(session().project);
+  });
+
+  it('reopens at the step open when it closed, or the furthest step reached once that step is no longer reached', async () => {
+    const threadId = await ready();
+    await store.actions.reach({ screen: 'estimand', threadId, step: 'model' });
+    await store.actions.saveProject(false);
+    const { path, project } = session();
+    store.actions.navigate({ screen: 'dataset', dataset: file, step: 'data' });
+    await store.actions.closeProject();
+    expect(main.sent('project:close').at(-1)).toMatchObject({ place: { screen: 'dataset', dataset: file, step: 'data' } });
+    await store.actions.openProject(path);
+    expect(store.useRoute()).toEqual({ screen: 'dataset', dataset: file, step: 'data' });
+
+    await store.actions.closeProject();
+    main.places.set(project.id, { screen: 'estimand', threadId, step: 'result' });
+    await store.actions.openProject(path);
+    expect(store.useRoute()).toEqual({ screen: 'estimand', threadId, step: 'model' });
+  });
+
+  it('opens a project at the step Search asked for, and files an imported project in the picked group', async () => {
+    const threadId = await ready();
+    await store.actions.saveProject(false);
+    const { path } = session();
+    await store.actions.closeProject();
+    await store.actions.openProject(path, { groupId: 'g1', place: { screen: 'estimand', threadId, step: 'estimand' } });
+    expect(main.sent('project:open').at(-1)).toMatchObject({ path, groupId: 'g1' });
+    expect(store.useRoute()).toEqual({ screen: 'estimand', threadId, step: 'estimand' });
+  });
+
+  it('asks for the file before closing the open project, and leaves it open when the dialog is cancelled', async () => {
+    await ready();
+    const { project } = session();
+    main.picks(null);
+    await store.actions.openProject(null);
+    expect(main.calls().map((c) => c.channel)).not.toContain('project:close');
+    expect(session().project.id).toBe(project.id);
+
+    await store.actions.saveProject(false);
+    const { path } = session();
+    main.picks(path);
+    await store.actions.openProject(null, { groupId: 'g1' });
+    const order = main.calls().map((c) => c.channel).filter((c) => ['project:pick', 'project:close', 'project:open'].includes(c));
+    expect(order).toEqual(['project:pick', 'project:pick', 'project:close', 'project:open']);
+    expect(main.sent('project:open').at(-1)).toMatchObject({ path, groupId: 'g1' });
   });
 
   it('keeps the warnings a project opened with dismissed on every step once the user dismisses them', async () => {
@@ -599,11 +954,38 @@ describe('saving and reopening', () => {
   it('re-sends a dataset the engine lost from the project’s own bytes, a sample as the CSV it was', async () => {
     await store.actions.start({ question, dataset: { sample: 'wage1' }, groupId: null });
     expect(await restore.dataset(sample)).toEqual({ type: 'loadDataset', payload: { name: 'WAGE1', format: 'csv', bytes } });
-    const { project } = session();
-    expect(await restore.pipeline({ dataset: sample, pipeline: 'b'.repeat(64), recipes: 'c'.repeat(64) })).toEqual({
-      clean: project.datasets[0]?.clean,
-      terms: project.datasets[0]?.terms,
-    });
+  });
+
+  it('rebuilds any pipeline asked for this session once the engine has dropped its frame: the data as loaded and an older preview', async () => {
+    await store.actions.start({ question, dataset: wage1, groupId: null });
+    engine.evicts();
+    const preview = (clean: CleanBlock[]) => store.engine.request('applyPipeline', { dataset: file, clean, terms: [] });
+    const filter = (value: number): CleanBlock => ({ id: `f${String(value)}`, enabled: true, kind: 'filter', params: { column: 'educ', op: '>=', value } });
+    const asLoaded = await preview([]);
+    const older = await preview([filter(0)]);
+    for (let value = 1; value <= 12; value++) await preview([filter(value)]);
+    const rows = (frame: typeof older, positions?: number[]) =>
+      store.engine.request('rows', { key: { dataset: file, pipeline: frame.pipelineHash, recipes: frame.recipeHash }, offset: 0, limit: 10, positions });
+    await expect(rows(asLoaded, [0])).resolves.toMatchObject({ values: [[asLoaded.pipelineHash]] });
+    await expect(rows(older)).resolves.toMatchObject({ values: [[older.pipelineHash]] });
+    expect(engine.of('applyPipeline').slice(-2)).toEqual([
+      { dataset: file, clean: [], terms: [] },
+      { dataset: file, clean: [filter(0)], terms: [] },
+    ]);
+  });
+
+  it('forgets the pipelines asked for longest ago, so the session’s memory of them stays small', async () => {
+    await store.actions.start({ question, dataset: wage1, groupId: null });
+    const filter = (value: number): CleanBlock => ({ id: `f${String(value)}`, enabled: true, kind: 'filter', params: { column: 'educ', op: '>=', value } });
+    const keys: FrameKey[] = [];
+    for (let value = 0; value <= 48; value++) {
+      const { pipelineHash, recipeHash } = await store.engine.request('applyPipeline', { dataset: file, clean: [filter(value)], terms: [] });
+      keys.push({ dataset: file, pipeline: pipelineHash, recipes: recipeHash });
+    }
+    const [oldest, next] = keys;
+    if (!oldest || !next) throw new Error('No frames were asked for.');
+    await expect(restore.pipeline(oldest)).rejects.toThrow('no longer holds');
+    await expect(restore.pipeline(next)).resolves.toEqual({ clean: [filter(1)], terms: [] });
   });
 });
 

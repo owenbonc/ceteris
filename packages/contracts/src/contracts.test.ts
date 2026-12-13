@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { estimateResult, requests, responseEnvelope } from './engine';
+import { estimateResult, requests, responseEnvelope, testResult } from './engine';
 import { channels, columnMeta, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
 
 const hash = (c: string) => c.repeat(64);
@@ -76,7 +76,7 @@ const wage1Project = {
       reached: ['estimand', 'model', 'check', 'result'],
       lockLog: [{ at, runId: 'run1', openCards: ['mlr4'] }],
       cards: [{ card: 'mlr4', status: 'reasoned', answers: { omitted: 'ability' } }],
-      robustness: [],
+      robustness: {},
     },
   ],
   reached: { [hash('a')]: ['data', 'clean', 'summary'] },
@@ -207,7 +207,7 @@ describe('engine messages', () => {
   });
 
   // Example 8.1's educ row under HC1, from the Phase 0 spike (P0.4).
-  const educ = { term: 'educ', estimate: 0.07891, se: 0.00741, classicalSe: 0.00669, t: 10.65, p: 1e-24, ci: [0.0643, 0.0935] };
+  const educ = { term: 'educ', estimate: 0.07891, se: 0.00741, classicalSe: 0.00669, t: 10.65, p: 1e-24, ci: [0.0643, 0.0935], conclusion: { significant: true, borderline: false } };
   const result = {
     n: 526,
     df: 517,
@@ -224,6 +224,16 @@ describe('engine messages', () => {
     expect(estimateResult.parse(result)).toEqual(result);
     expect(estimateResult.safeParse({ ...result, coefs: [{ ...educ, se: Number.NaN }] }).success).toBe(false);
     expect(estimateResult.safeParse({ ...result, coefs: [{ ...educ, se: null }] }).success).toBe(false);
+  });
+
+  it('rejects a coefficient without the conclusion the engine decides (rule 10)', () => {
+    expect(estimateResult.safeParse({ ...result, coefs: [{ ...educ, conclusion: undefined }] }).success).toBe(false);
+  });
+
+  it('rejects a test without the conclusion the engine decides (rule 10)', () => {
+    const reset = { test: 'reset', statistic: 1.56, df: [2, 515], p: 0.21, reading: 'RESET doesn’t reject.', conclusion: { significant: false, borderline: false } };
+    expect(testResult.parse(reset)).toEqual(reset);
+    expect(testResult.safeParse({ ...reset, conclusion: undefined }).success).toBe(false);
   });
 
   it('carries a typed error with a plain-English message', () => {
