@@ -73,15 +73,17 @@ test('right-clicking a section heading opens the sidebar’s menu too, and New g
 
 test('on a project’s or a group’s row the same gesture opens that row’s own menu', async () => {
   fireEvent.contextMenu(screen.getByRole('button', { name: 'Crime and police' }));
-  expect(await screen.findByRole('menu', { name: 'Project menu' })).toBeTruthy();
+  await act(() => Promise.resolve());
   expect(screen.queryByRole('menu', { name: 'Sidebar menu' })).toBeNull();
+  expect(screen.queryByRole('menu', { name: 'Project menu' })).not.toBeNull();
   expect(within(screen.getByRole('menu', { name: 'Project menu' })).getByRole('menuitem', { name: /^Archive/ })).toBeTruthy();
   await userEvent.setup().keyboard('{Escape}');
   await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
 
   fireEvent.contextMenu(screen.getByRole('button', { name: 'Dissertation' }));
-  expect(await screen.findByRole('menu', { name: 'Group menu' })).toBeTruthy();
+  await act(() => Promise.resolve());
   expect(screen.queryByRole('menu', { name: 'Sidebar menu' })).toBeNull();
+  expect(screen.queryByRole('menu', { name: 'Group menu' })).not.toBeNull();
 });
 
 test('Shift+F10 opens the menu of what has focus: a row’s own, or the sidebar’s on a heading', async () => {
