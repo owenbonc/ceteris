@@ -75,8 +75,8 @@ function answer(type: string, payload: Record<string, unknown>): unknown {
       return {
         columns: asked.map(({ name }) =>
           said.categories > 0
-            ? { kind: 'categorical', name, count: 3, missing: 0, frequencies: Array.from({ length: said.categories }, (_, i) => ({ value: `c${String(i)}`, count: 1 })) }
-            : { kind: 'numeric', name, count: 3, missing: 0, mean: 1, sd: 1, min: 0, q1: 0, median: 1, q3: 2, max: 3, histogram: { edges: [0, 1, 2], counts: [1, 2] } },
+            ? { kind: 'categorical', name, count: 3, missing: 0, frequencies: Array.from({ length: said.categories }, (_, i) => ({ value: `c${String(i)}`, count: 1, share: 1 / said.categories })) }
+            : { kind: 'numeric', name, count: 3, missing: 0, mean: 1, sd: 1, min: 0, q1: 0, median: 1, q3: 2, max: 3, histogram: { edges: [0, 1, 2], counts: [1, 2], shares: [1 / 3, 2 / 3] } },
         ),
         correlations: { columns: correlate, matrix: correlate.map((_, i) => correlate.map((_, j) => (i === j ? 1 : 0.4059))) },
         scatter: scatter.map(([x, y]) => ({ x, y, xs: [11, 12], ys: [1.1, 1.2] })),
@@ -211,6 +211,26 @@ describe('a health finding', () => {
   });
 });
 
+describe('moving a block from the keyboard after a look', () => {
+  test('Cancel on rule 3’s question leaves nothing to take focus at the next change', async () => {
+    const user = userEvent.setup();
+    const look: LogEntry = { type: 'look', at: '2026-12-13T00:00:00.000Z', runId: 'r', threadId: 't1' };
+    open([rename, filter], [thread('educ', 'lwage')], [look]);
+    const { rerender } = render(<Clean dataset={hash} />);
+    const grip = await screen.findByRole('button', { name: /^Move Rename/ });
+    grip.focus();
+    await user.keyboard('{ArrowDown}');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(store.actions.changeClean).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('switch', { name: 'Filter on' }));
+    await user.click(screen.getByRole('button', { name: 'Apply change' }));
+    open([rename, { ...filter, enabled: false }], [thread('educ', 'lwage')], [look]);
+    rerender(<Clean dataset={hash} />);
+    await act(() => Promise.resolve());
+    expect(document.activeElement).not.toBe(screen.getByRole('button', { name: /^Move Rename/ }));
+  });
+});
+
 describe('the block editor', () => {
   const look: LogEntry = { type: 'look', at: '2026-12-13T00:00:00.000Z', runId: 'r', threadId: 't1' };
   const pipelines = () => store.requests.filter((r) => r.type === 'applyPipeline').map((r) => r.payload.clean);
@@ -302,10 +322,31 @@ describe('Summary', () => {
     await act(() => Promise.resolve());
   });
 
-  test('with no estimand naming both, no pair leads', async () => {
+  test('with no estimand naming both, no pair leads and the correlation table waits for columns to be chosen', async () => {
     open([]);
     render(<Summary dataset={hash} />);
     expect(await screen.findByText('Summary statistics')).toBeTruthy();
     expect(screen.queryByText(/Raw correlation/)).toBeNull();
+    expect(await screen.findByText('Choose columns to correlate.')).toBeTruthy();
+    expect(store.requests.filter((r) => r.type === 'summarize' && (r.payload.correlate as string[]).length > 0)).toEqual([]);
+  });
+
+  test('the correlation table starts from the estimand’s outcome and variable of interest', async () => {
+    open([], [thread('lwage', 'educ')]);
+    render(<Summary dataset={hash} />);
+    await waitFor(() => {
+      expect(store.requests.some((r) => r.type === 'summarize' && JSON.stringify(r.payload.correlate) === JSON.stringify(['lwage', 'educ']) && (r.payload.scatter as unknown[]).length === 0)).toBe(true);
+    });
+  });
+
+  test('the distribution expands to every bar’s bounds, rows and share at full precision', async () => {
+    const user = userEvent.setup();
+    open([]);
+    render(<Summary dataset={hash} />);
+    const card = (await screen.findByText('Distribution')).closest('section') ?? document.body;
+    await user.click(await within(card).findByRole('button', { name: 'Expand' }));
+    const view = await screen.findByRole('dialog');
+    expect(view.textContent).toContain('1 to 2');
+    expect(view.textContent).toContain(String(2 / 3));
   });
 });

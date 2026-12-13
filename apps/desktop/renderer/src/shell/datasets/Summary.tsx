@@ -34,7 +34,8 @@ export function Summary({ dataset: hash }: { dataset: string }) {
   const lead = session ? leadingPair(session.project, hash) : null;
   const [chosen, setChosen] = useDraft<string[] | null>(place, 'correlate', null);
   const [pair, setPair] = useDraft<{ y: string; x: string } | null>(place, 'pair', null);
-  const correlate = (chosen ?? [...new Set([...(lead ? [lead.y, lead.x] : []), ...numbers])].slice(0, 5)).filter((c) => numbers.includes(c));
+  // Starts from the estimand's pair when it names one, else from nothing until the user chooses (5.3).
+  const correlate = (chosen ?? (lead ? [lead.y, lead.x] : [])).filter((c) => numbers.includes(c));
   const shownPair = pair ?? lead;
   const stats = useRequest('summarize', frame.data && kinds && { key: frame.data.key, columns: kinds, correlate: [], scatter: [] });
   const table = useRequest('summarize', frame.data && correlate.length > 0 ? { key: frame.data.key, columns: [], correlate, scatter: [] } : null);
@@ -209,6 +210,7 @@ function DistributionCard({ columns, preferred }: { columns: ColumnSummary[] | n
   const place = usePlaceKey();
   const [picked, setPicked] = useDraft<string | null>(place, 'distribution', null);
   const [allowed, setAllowed] = useDraft<string[]>(place, 'many', []);
+  const [open, setOpen] = useState(false);
   const shown = columns?.filter((c) => c.kind !== 'other') ?? [];
   const column = shown.find((c) => c.name === (picked ?? preferred)) ?? shown[0];
   let body: ReactNode = <Skeleton height={140} />;
@@ -253,9 +255,49 @@ function DistributionCard({ columns, preferred }: { columns: ColumnSummary[] | n
           {column && <Select label="Column to show" value={column.name} options={shown.map((c) => ({ value: c.name, label: c.name }))} onChange={setPicked} />}
         </span>
       }
+      onExpand={column ? () => { setOpen(true); } : undefined}
     >
       <div className="su-plot">{body}</div>
+      {column && (
+        <ExpandView open={open} onOpenChange={setOpen} title={`Distribution of ${column.name}`}>
+          <div className="ds-scroll">
+            <DistributionTable column={column} />
+          </div>
+        </ExpandView>
+      )}
     </Card>
+  );
+}
+
+/** Every bar's bounds or every category, with its rows and share, at full precision. */
+function DistributionTable({ column }: { column: Extract<ColumnSummary, { kind: 'numeric' | 'categorical' }> }) {
+  const rows =
+    column.kind === 'numeric'
+      ? column.histogram.counts.map((count, i) => ({
+          label: `${formatFull(column.histogram.edges[i] ?? 0)} to ${formatFull(column.histogram.edges[i + 1] ?? 0)}`,
+          count,
+          share: column.histogram.shares[i] ?? 0,
+        }))
+      : column.frequencies.map((f) => ({ label: String(f.value), count: f.count, share: f.share }));
+  return (
+    <Table>
+      <thead>
+        <tr>
+          <Th>{column.kind === 'numeric' ? 'Bar' : 'Value'}</Th>
+          <Th num>Rows</Th>
+          <Th num>Share</Th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => (
+          <tr key={row.label}>
+            <Td className="nm">{row.label}</Td>
+            <Td num>{formatCount(row.count)}</Td>
+            <Td num>{formatFull(row.share)}</Td>
+          </tr>
+        ))}
+      </tbody>
+    </Table>
   );
 }
 
