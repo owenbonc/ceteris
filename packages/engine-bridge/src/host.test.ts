@@ -37,18 +37,6 @@ beforeAll(async () => {
   py = await loadPyodide({ indexURL });
   engine = await bootEngine(py);
   bootMs = performance.now() - started;
-  // Stand-ins for the reading and cleaning modules, so these tests cover the path a request takes, not the statistics.
-  py.runPython(`
-import io as bytes_io
-import pandas as pd
-from ceteris_engine import clean, io, terms
-from ceteris_engine.contracts import Table
-io.read_file = lambda data, fmt: Table(pd.read_csv(bytes_io.BytesIO(data)), {})
-io.column_meta = lambda table: [{"name": c, "kind": "numeric"} for c in table.frame]
-clean.apply_pipeline = lambda frame, blocks: (frame, [])
-clean.health_check = lambda frame: {"missing": [], "codes": [], "duplicates": int(frame.duplicated().sum()), "constant": []}
-terms.build_terms = lambda frame, recipes: (frame, [])
-`);
 });
 
 const client = (restore: Restore) => new EngineClient({ restore, spawn: () => new InProcessWorker(engine) });
@@ -64,7 +52,22 @@ describe('the engine in Pyodide', () => {
 
   it('receives a file’s bytes intact: its hash is the SHA-256 of what was sent', async () => {
     const meta = await client(noRestore).request('loadDataset', { name: 'wage.csv', format: 'csv', bytes: csv });
-    expect(meta).toMatchObject({ name: 'wage.csv', format: 'csv', rows: 3, hash: csvHash });
+    expect(meta).toEqual({
+      name: 'wage.csv',
+      format: 'csv',
+      rows: 3,
+      hash: csvHash,
+      columns: [
+        { name: 'wage', kind: 'numeric' },
+        { name: 'educ', kind: 'numeric' },
+      ],
+    });
+  });
+
+  it('loads a bundled sample whose hash is the SHA-256 of the bytes it returns', async () => {
+    const { meta, bytes } = await client(noRestore).request('loadSample', { name: 'wage1' });
+    expect(meta).toMatchObject({ name: 'WAGE1', format: 'sample', rows: 526 });
+    expect(meta.hash).toBe(createHash('sha256').update(bytes).digest('hex'));
   });
 
   it('answers a request the engine can’t take with a typed error', async () => {
@@ -81,7 +84,7 @@ describe('the engine in Pyodide', () => {
     expect(dataset).toHaveBeenCalledTimes(1);
     py.runPython('from ceteris_engine import protocol; protocol._datasets.clear(); protocol._frames.clear()');
     const report = await engineClient.request('healthCheck', { key: { dataset: csvHash, pipeline: pipelineHash, recipes: recipeHash } });
-    expect(report.duplicates).toBe(1);
+    expect(report).toEqual({ missing: [], codes: [], duplicates: 1, constant: [] });
     expect(dataset).toHaveBeenCalledWith(csvHash);
     expect(pipeline).toHaveBeenCalledWith({ dataset: csvHash, pipeline: pipelineHash, recipes: recipeHash });
   });
