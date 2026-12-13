@@ -1,7 +1,3 @@
-// History, Compare and the Report on WAGE1: two runs built in Model, compared with Test the difference, a lock, the
-// report, its HTML export and the project's combined report. The estimand page and Check are other builders', so the
-// project is seeded with the domain's own functions and the lock is made with them (lock, markLooked and a look entry)
-// between a close and a reopen, as a double-click on the file opens it.
 import type { Channel, ChannelInput, ColumnMeta, LogEntry, Project } from '@ceteris/contracts';
 import type { RunResults } from '@ceteris/contracts/engine';
 import { addDataset, createProject, editEstimand, lock, markLooked, newEstimand, reach } from '@ceteris/project';
@@ -124,7 +120,6 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   await expect(page.locator('.top-title')).toHaveText('Model', { timeout: 60_000 });
   await size(1512, 945);
 
-  // Two runs from the real Model step; History shows from the second.
   for (const name of ['exper', 'expersq']) await addByKeyboard(name);
   await estimate();
   await expect(page.getByRole('region', { name: 'History' })).toHaveCount(0);
@@ -153,7 +148,6 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   expect(clip.text.split('\n')[0]).toMatch(/^Term\tRun 1/);
   await shoot('compare');
 
-  // The run Model shows is Run 2; lock it, then open the report from the sidebar.
   await closeProject();
   await expect(page.locator('.top-title')).toHaveCount(0, { timeout: 30_000 });
   await lockRun(file, 2);
@@ -190,7 +184,6 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   expect(exported).toContain(await educOf(file, second.id));
   expect(exported).not.toContain(await educOf(file, first.id));
 
-  // The project's menu exports every estimand in one report.
   await open(file);
   await expect(page.locator('.top-title')).toHaveText('Report', { timeout: 60_000 });
   const combined = path.join(dir, 'project.html');

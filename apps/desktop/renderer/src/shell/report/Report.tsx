@@ -33,7 +33,6 @@ export function Report({ threadId }: { threadId: string }) {
   const [saved, setSaved] = useState<string | null>(null);
   const thread = session?.project.threads.find((t) => t.id === threadId);
 
-  // Read again whenever the project or its log changes; the report on screen stays while it reloads.
   useEffect(() => {
     if (!session || !thread) return;
     let live = true;

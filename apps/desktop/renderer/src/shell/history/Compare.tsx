@@ -24,7 +24,6 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
   const thread = project?.threads.find((t) => t.id === threadId);
   const all = project?.runs.filter((r) => r.threadId === threadId) ?? [];
   const runs = runIds.flatMap((id) => all.filter((r) => r.id === id));
-  // A promotion while comparing reveals a run: its view is read again.
   const looks = runs.map((r) => `${r.id}:${r.lookedAt ?? ''}`).join();
 
   useEffect(() => {
