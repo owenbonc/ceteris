@@ -116,12 +116,12 @@ describe('Result', () => {
       }),
     );
     const builder = screen.getByRole('dialog', { name: 'New test' });
-    await user.click(within(builder).getByRole('button', { name: 'exper', exact: true }));
+    await user.click(within(builder).getByRole('button', { name: 'exper' }));
     await user.click(within(builder).getByRole('button', { name: 'Run test' }));
     expect(await within(builder).findByText(/A test here includes educ/)).toBeTruthy();
     expect(state.asked.some((a) => a.type === 'runTest')).toBe(false);
 
-    await user.click(within(builder).getByRole('button', { name: 'educ', exact: true }));
+    await user.click(within(builder).getByRole('button', { name: 'educ' }));
     await user.click(within(builder).getByRole('button', { name: 'Run test' }));
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: 'New test' })).toBeNull();
