@@ -226,14 +226,14 @@ export const NOTICES: { library: string; use: string; licence: string; packages:
   {
     library: 'libffi, Expat, mpdecimal, HACL*, zlib, bzip2, XZ Utils, Zstandard, SQLite',
     use: 'parts of Python’s standard library, built into Pyodide',
-    licence: 'MIT, BSD, zlib and public domain',
-    packages: ['libffi', 'expat', 'mpdecimal', 'zlib', 'zstd', 'sqlite'],
+    licence: 'MIT, BSD, Apache 2.0, zlib, the bzip2 licence and public domain',
+    packages: ['libffi', 'expat', 'mpdecimal', 'hacl', 'zlib', 'bzip2', 'liblzma', 'zstd', 'sqlite'],
   },
   {
     library: 'Emscripten, musl, LLVM’s libc++, libc++abi and compiler-rt',
     use: 'the runtime that runs Python in the app',
     licence: 'MIT and University of Illinois/NCSA; LLVM’s under Apache 2.0 with LLVM Exceptions',
-    packages: ['libc++', 'libc++abi', 'compiler-rt'],
+    packages: ['emscripten', 'musl', 'libc++', 'libc++abi', 'compiler-rt'],
   },
   { library: 'pandas', use: 'data tables', licence: 'BSD 3-Clause', packages: ['pandas'] },
   { library: 'NumPy', use: 'arrays', licence: 'BSD 3-Clause, with parts under 0BSD, MIT, zlib and CC0 1.0', packages: ['numpy'] },

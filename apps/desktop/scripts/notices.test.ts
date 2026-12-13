@@ -59,19 +59,23 @@ describe('THIRD-PARTY-NOTICES.txt', () => {
     await expect(writeNotices(bundles(), web)).rejects.toThrow(/numpy 1\.0 ships numpy\/libextra\.so/);
   });
 
-  test('has a section, with its source, for each library Pyodide links into pyodide.asm.wasm whose text is on hand', async () => {
+  test('has a section, with its source, for each library Pyodide links into pyodide.asm.wasm', async () => {
     await writeNotices(bundles(), web);
     const text = await notices();
     const linked = headings(text).filter((h) => h.endsWith('(linked into pyodide.asm.wasm)'));
-    expect(linked.map((h) => h.split(' ')[0])).toEqual(['libffi', 'expat', 'mpdecimal', 'zlib', 'zstd', 'sqlite', 'libc++', 'libc++abi', 'compiler-rt']);
+    expect(linked.map((h) => h.split(' ')[0])).toEqual([
+      'libffi', 'expat', 'mpdecimal', 'hacl', 'zlib', 'bzip2', 'liblzma', 'zstd', 'sqlite', 'emscripten', 'musl', 'libc++', 'libc++abi', 'compiler-rt',
+    ]);
     for (const heading of linked) expect(text.split(`${heading}\n${'='.repeat(80)}\n\n`)[1]).toMatch(/^Source: /);
   });
 
-  test('claims every component only for the sections it has, and names those shipped without their text', async () => {
+  test('lists nothing as shipped without its text, and gives Python the code CPython incorporates', async () => {
     await writeNotices(bundles(), web);
-    const head = (await notices()).split(`\n${'='.repeat(80)}\n`)[0] ?? '';
-    expect(head).not.toMatch(/Every component below ships with the app, under its name and version, followed by its licence as the component provides it/);
-    for (const name of ['HACL*', 'bzip2', 'XZ Utils', 'Emscripten', 'musl', 'Doc/license.rst']) expect(head).toContain(name);
+    const text = await notices();
+    const head = text.split(`\n${'='.repeat(80)}\n`)[0] ?? '';
+    expect(head).not.toMatch(/not included/);
+    const python = text.split(/^python \S+ \(the standard library\)\n={80}\n\n/m)[1]?.split(`\n${'='.repeat(80)}\n`)[0] ?? '';
+    expect(python).toMatch(/Licenses and Acknowledgements for Incorporated Software/);
   });
 
   test('has one section for the bundler’s runtime helpers when a bundle holds them', async () => {

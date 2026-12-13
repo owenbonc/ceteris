@@ -24,16 +24,8 @@ const BUNDLER = '\0bundler';
 export const BUNDLES = ['main/index.ts', 'preload/index.ts', 'renderer', 'worker'];
 
 /** Libraries CPython's and Emscripten's builds link into pyodide.asm.wasm, each with its text in licences/. */
-const LINKED = ['libffi', 'expat', 'mpdecimal', 'zlib', 'zstd', 'sqlite', 'libc++', 'libc++abi', 'compiler-rt'];
-
-/** Also linked into pyodide.asm.wasm, but their licence texts are not in licences/ yet. */
-export const UNNOTICED = [
-  'HACL* (MIT)',
-  'bzip2 1.0.6 (the bzip2 licence)',
-  'liblzma from XZ Utils (public domain)',
-  'Emscripten 5.0.3’s runtime (MIT and University of Illinois/NCSA)',
-  'musl, Emscripten’s C library (MIT)',
-  'the code CPython incorporates under other licences, which its Doc/license.rst lists',
+const LINKED = [
+  'libffi', 'expat', 'mpdecimal', 'hacl', 'zlib', 'bzip2', 'liblzma', 'zstd', 'sqlite', 'emscripten', 'musl', 'libc++', 'libc++abi', 'compiler-rt',
 ];
 
 /** Shared libraries a wheel vendors beside its own code, by file name: each one's text in licences/. */
@@ -138,7 +130,7 @@ export async function writeNotices(bundles, web = path.join(desktop, 'out/web'))
     ...[...npm].sort(([a], [b]) => a.localeCompare(b)).map(([heading, texts]) => section(heading, texts)),
     ...(dirs.has(BUNDLER) ? [await bundlerSection()] : []),
     section(`pyodide ${pyodideVersion}`, [await kept('MPL-2.0')]),
-    section(`python ${info.python} (the standard library)`, [await kept('CPython')]),
+    section(`python ${info.python} (the standard library)`, [await kept('CPython'), await kept('CPython-incorporated')]),
     ...(await Promise.all(LINKED.map(async (name) => section(`${name} (linked into pyodide.asm.wasm)`, [await kept(name)])))),
     ...(await Promise.all(
       python.flatMap(([heading, texts, vendored]) => [
@@ -151,8 +143,6 @@ export async function writeNotices(bundles, web = path.join(desktop, 'out/web'))
   const head = `Third-party notices for Ceteris. Ceteris itself is open source under the MIT licence.
 
 Each section below is a third-party component that ships with the app, under its name (and version, where its package records one), followed by its licence text: the component's own licence files, or a copy kept with Ceteris's source whose first line says where it came from.
-
-These also ship, linked into Pyodide's runtime (pyodide.asm.wasm), but their licence texts are not included here yet: ${UNNOTICED.join('; ')}.
 `;
   await writeFile(path.join(web, 'THIRD-PARTY-NOTICES.txt'), [head, ...sections].join('\n'));
 }

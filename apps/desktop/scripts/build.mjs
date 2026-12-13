@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
-import { BUNDLES, shipped, UNNOTICED, writeNotices } from './notices.mjs';
+import { BUNDLES, shipped, writeNotices } from './notices.mjs';
 
 // Under Node, the electron package exports the path to its binary.
 const electron = /** @type {string} */ (createRequire(import.meta.url)('electron'));
@@ -47,7 +47,6 @@ const outputs = await Promise.all([
 ]);
 if (!watch) {
   await writeNotices(bundles);
-  console.warn(`THIRD-PARTY-NOTICES.txt lacks the licence texts of: ${UNNOTICED.join('; ')}.`);
 } else {
   /** @type {import('node:child_process').ChildProcess | undefined} */
   let app;
