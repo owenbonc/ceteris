@@ -12,10 +12,11 @@ import { projectFiles, type ProjectChannel } from './index';
 
 const dialog = vi.hoisted(() => ({ showSaveDialog: vi.fn(), showOpenDialog: vi.fn(), showMessageBox: vi.fn() }));
 vi.mock('electron', () => ({ ipcMain: {}, dialog }));
-// Lets a test stop a save between writing its temporary file and renaming it over the old one, as a kill would.
+// Lets a test stop a save between writing its temporary file and renaming it over the old one, as a kill would, and
+// hold a read to interleave two jobs.
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>();
-  return { ...fs, rename: vi.fn(fs.rename) };
+  return { ...fs, rename: vi.fn(fs.rename), readFile: vi.fn(fs.readFile) };
 });
 
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -470,6 +471,26 @@ describe('the recent list', () => {
     expect(projects.isOpen()).toBe(false);
   });
 
+  it('leaves the project closed when its group goes before it is filed', async () => {
+    const thesis = await invoke('groups:create', { name: 'Thesis' });
+    const work = await invoke('groups:create', { name: 'Work' });
+    const file = await closed(thesis.id);
+    const settings = path.join(userData, 'projects.json');
+    const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    let deleted = false;
+    vi.mocked(rename).mockImplementation(async (from, to) => {
+      if (!deleted && to !== settings) {
+        deleted = true;
+        await invoke('groups:delete', { groupId: work.id });
+      }
+      await fs.rename(from, to);
+    });
+    await expect(invoke('project:open', { path: file, groupId: work.id, versions })).rejects.toThrow('no longer exists');
+    expect(projects.isOpen()).toBe(false);
+    expect(await invoke('project:recoverable')).toMatchObject([{ projectId: 'p1' }]);
+    await expect(invoke('project:rename', { path: file, name: 'Wages' })).resolves.toBeUndefined();
+  });
+
   it('leaves the groups as they were when the import fails to unpack', async () => {
     const thesis = await invoke('groups:create', { name: 'Thesis' });
     const work = await invoke('groups:create', { name: 'Work' });
@@ -554,6 +575,55 @@ describe('renaming a project that isn’t open', () => {
     expect(await readFile(file)).toEqual(before);
     expect((await readdir(dir)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
     expect(await invoke('project:recent')).toMatchObject([{ name: 'Returns to education' }]);
+  });
+
+  it('is refused when the file now holds another project, leaving it as it was', async () => {
+    const file = await closed();
+    const files = await unzipped(file);
+    const recipe = JSON.parse(text(files['recipe.json'])) as Project;
+    await writeFile(file, zipSync({ ...files, 'recipe.json': new TextEncoder().encode(JSON.stringify({ ...recipe, id: 'p2' })) }));
+    const before = await readFile(file);
+    await expect(invoke('project:rename', { path: file, name: 'Wages' })).rejects.toThrow('holds another project');
+    expect(await readFile(file)).toEqual(before);
+  });
+
+  it('renames the working copy a crash left too, so restoring it keeps the new name', async () => {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    main = handlers();
+    await invoke('project:rename', { path: file, name: 'Wages' });
+    expect((await invoke('project:restore', { projectId: 'p1' })).project.name).toBe('Wages');
+  });
+
+  it('is refused when a restore of the project gets there first', async () => {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    main = handlers();
+    const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    const recipe = path.join(userData, 'working', 'p1', 'recipe.json');
+    const settings = path.join(userData, 'projects.json');
+    const held = Promise.withResolvers<undefined>();
+    const listed = Promise.withResolvers<undefined>();
+    vi.mocked(readFile).mockImplementation((async (target: string, ...rest: []) => {
+      if (target === recipe) await held.promise;
+      const read = await fs.readFile(target, ...rest);
+      if (target === settings) listed.resolve(undefined);
+      return read;
+    }) as typeof readFile);
+    const restoring = invoke('project:restore', { projectId: 'p1' });
+    const renaming = invoke('project:rename', { path: file, name: 'Wages' });
+    // The rename has read the recent list and gone as far as it can before the restore lets go.
+    await listed.promise;
+    await new Promise(setImmediate);
+    held.resolve(undefined);
+    const [restored, renamed] = await Promise.allSettled([restoring, renaming]);
+    expect(renamed).toMatchObject({ status: 'rejected', reason: { message: expect.stringContaining('That project is open') as unknown } });
+    expect(restored).toMatchObject({ status: 'fulfilled', value: { project: { name: 'Returns to education' } } });
+    expect(JSON.parse(text((await unzipped(file))['recipe.json']))).toMatchObject({ name: 'Returns to education' });
   });
 
   it('is refused for the open project, which renames through its own writes', async () => {

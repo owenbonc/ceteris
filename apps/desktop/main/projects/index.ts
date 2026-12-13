@@ -101,36 +101,45 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
 
     'project:pick': pickProject,
 
-    // Queued on the file, so a rename of it runs wholly before or after.
     'project:open': ({ path: file, groupId, versions }) =>
       serial(file, async () => {
         if (groupId !== null) await library.group(groupId);
         const unpacked = await unpack(await readFile(file));
         const { id } = unpacked.project;
         const restoring = current !== id && (await working.exists(id));
+        let before: string | null = null;
         const copy = await inCopy(id, async () => {
-          // An open project, or one a crash left a working copy of, holds newer work than its file.
           const fresh = current !== id && !restoring;
           if (fresh) await working.unpack({ project: unpacked.project, log: unpacked.raw.log, results: unpacked.raw.results, data: unpacked.data }, file);
           const opening = fresh ? { project: unpacked.project, path: file, log: unpacked.log } : await working.read(id);
+          before = current;
           current = id;
           return opening;
         });
-        if (groupId !== null) await library.move(id, groupId);
-        await library.opened(copy.project, copy.path ?? file, now());
-        const warnings = restoring ? ['Ceteris restored the changes made to this project before it last closed unexpectedly.'] : [];
-        return {
-          ...copy,
-          warnings: [...warnings, ...versionWarnings(unpacked.versions, { app: version, ...versions })],
-          place: await library.place(id),
-        };
+        try {
+          if (groupId !== null) await library.move(id, groupId);
+          await library.opened(copy.project, copy.path ?? file, now());
+          const warnings = restoring ? ['Ceteris restored the changes made to this project before it last closed unexpectedly.'] : [];
+          return {
+            ...copy,
+            warnings: [...warnings, ...versionWarnings(unpacked.versions, { app: version, ...versions })],
+            place: await library.place(id),
+          };
+        } catch (error) {
+          // The renderer holds no session for a failed open, so main must not either.
+          current = before;
+          throw error;
+        }
       }),
 
     'project:recoverable': async () => (await working.list()).filter(({ projectId }) => projectId !== current),
 
     async 'project:restore'({ projectId }) {
-      const copy = await inCopy(projectId, () => working.read(projectId));
-      current = projectId;
+      const copy = await inCopy(projectId, async () => {
+        const read = await working.read(projectId);
+        current = projectId;
+        return read;
+      });
       if (copy.path !== null) await library.opened(copy.project, copy.path, now());
       return { ...copy, warnings: [], place: await library.place(projectId) };
     },
