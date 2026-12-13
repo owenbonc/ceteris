@@ -1,6 +1,7 @@
 // Criterion 19's last clause: a project saved by the built app unzips to an analysis.py that, run natively beside its
 // data/, reproduces results.json to a relative 1e-8. The engine is the app's own Pyodide worker.
 import type { CeterisApi, Channel, ChannelInput, ChannelOutput, DatasetMeta, ModelSpec, Project, TermRecipe, TestRequest } from '@ceteris/contracts';
+import type { EstimateResult, RunResults, TestResult } from '@ceteris/contracts/engine';
 import { addDataset, addTest, createProject, editEstimand, newEstimand, recordRun } from '@ceteris/project';
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { unzipSync } from 'fflate';
@@ -125,22 +126,22 @@ test('a saved project’s analysis.py reproduces its results.json outside the ap
     },
   ];
 
-  const results: Record<string, { result: unknown; tests: { request: TestRequest; result: unknown }[] }> = {};
+  const results: Record<string, RunResults> = {};
   for (const [i, { id, spec, tests }] of runs.entries()) {
     const run = { id, threadId: 't1', createdAt: at(4 + i), spec, pipelineHash: built.pipelineHash, recipeHash: built.recipeHash, tests: [] };
     const keyed = { key, spec, smallSample: false };
-    const result = await ask<{ n: number }>('estimate', { ...keyed, focus: 'marrfem' });
+    const result = await ask<EstimateResult>('estimate', { ...keyed, focus: 'marrfem' });
     const recorded = recordRun(project, { run, clean: [], terms: [marriage], n: result.n, now: at(4 + i) });
     project = tests.reduce((p, request) => addTest(p, { runId: id, test: request }), recorded.project);
     entries.push(...recorded.entries);
-    results[id] = { result, tests: await Promise.all(tests.map(async (request) => ({ request, result: await ask('runTest', { ...keyed, test: request }) }))) };
+    results[id] = { result, tests: await Promise.all(tests.map(async (request) => ({ request, result: await ask<TestResult>('runTest', { ...keyed, test: request }) }))) };
   }
   const { script } = await ask<{ script: string }>('exportPython', { project });
 
   await invoke('project:create', { project: createProject({ id: 'export', name: project.name, track: 'data-first', now: at(0) }), groupId: null });
   await invoke('project:addData', { projectId: 'export', hash: meta.hash, name: 'wage1.csv', bytes: new Uint8Array(data) });
   await invoke('project:appendLog', { projectId: 'export', entries });
-  for (const [runId, held] of Object.entries(results)) await invoke('project:recordResults', { projectId: 'export', runId, results: held as never });
+  for (const [runId, held] of Object.entries(results)) await invoke('project:recordResults', { projectId: 'export', runId, results: held });
   await invoke('project:write', { project });
   const file = path.join(dir, 'marriage.ctrs');
   await ceteris.evaluate(({ dialog }, target) => {
@@ -157,7 +158,8 @@ test('a saved project’s analysis.py reproduces its results.json outside the ap
   // The engine's uv environment pins the libraries the app ships, as analysis.py asks; -W error fails on its version warning.
   const code = "import json, runpy; json.dump(runpy.run_path('analysis.py')['results'], open('../rerun.json', 'w'))";
   execFileSync('uv', ['run', '--frozen', '--project', engine, 'python', '-I', '-W', 'error', '-c', code], { cwd: unzipped });
-  const rerun = JSON.parse(await readFile(path.join(dir, 'rerun.json'), 'utf8')) as typeof results;
+  // The script keeps each run's tests in the order the run lists them, without their requests.
+  const rerun = JSON.parse(await readFile(path.join(dir, 'rerun.json'), 'utf8')) as Record<string, { result: EstimateResult; tests: TestResult[] }>;
   const saved = JSON.parse(await readFile(path.join(unzipped, 'results.json'), 'utf8')) as typeof results;
 
   expect(Object.keys(rerun).sort()).toEqual(['A', 'B', 'C']);
@@ -165,7 +167,7 @@ test('a saved project’s analysis.py reproduces its results.json outside the ap
     same(rerun[run.id]?.result, saved[run.id]?.result, run.id);
     for (const [i, request] of run.tests.entries()) {
       const recorded = saved[run.id]?.tests.find((t) => JSON.stringify(t.request) === JSON.stringify(request));
-      same((rerun[run.id]?.tests as unknown[])[i], recorded?.result, `${run.id} ${request.kind}`);
+      same(rerun[run.id]?.tests[i], recorded?.result, `${run.id} ${request.kind}`);
     }
   }
 });

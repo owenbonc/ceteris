@@ -292,6 +292,21 @@ def test_an_estimand_without_runs_writes_nothing_for_it_and_a_lost_focus_is_refu
         export_python(f.project)
 
 
+def test_a_filter_operator_that_isnt_a_comparison_never_reaches_the_script(tmp_path):
+    f = Fixture(tmp_path)
+    data = f.dataset("synthetic.csv", "csv", synthetic().to_csv(index=False).encode())
+    clean = [{"id": "c", "enabled": True, "kind": "filter", "params": {"column": "age", "op": ">=", "value": 18}}]
+    f.run(
+        f.thread(data, {"column": "age"}, small_sample=False),
+        "age",
+        {"outcome": "wage", "regressors": ["age"], "se": "HC1"},
+        clean=clean,
+    )
+    clean[0]["params"]["op"] = "> 0) | __import__('os').system('x') | (1"
+    with pytest.raises(EngineError, match="can't compare"):
+        export_python(f.project)
+
+
 def test_a_version_mismatch_warns_and_still_runs(tmp_path):
     f = Fixture(tmp_path)
     data = f.dataset("wage1.csv", "sample", (SAMPLES / "wage1.csv").read_bytes())

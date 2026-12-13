@@ -17,6 +17,7 @@ import scipy
 import statsmodels
 
 from . import EngineError
+from .clean import _OPS
 from .contracts import CleanBlock, Project, TermRecipe
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
@@ -396,6 +397,9 @@ def _drop_missing(frame: str, params: dict[str, Any]) -> str:
 
 def _filter(frame: str, params: dict[str, Any]) -> str:
     values = f"{frame}[{params['column']!r}]"
+    # The operator is the one value written into the script unquoted, so it must be a comparison.
+    if params["op"] not in _OPS:
+        raise EngineError("bad-request", f"A filter can't compare with {params['op']!r}.")
     return (
         f"# A missing value meets no condition, so the filter keeps only rows known to meet it.\n"
         f"{frame} = {frame}[({values} {params['op']} {params['value']!r}) & {values}.notna()]"
