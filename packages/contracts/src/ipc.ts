@@ -70,8 +70,8 @@ export const settings = z.strictObject({
   explanations: z.enum(['concise', 'detailed']),
   // How-to hints retired once their action was done (section 10); Show tips again empties it.
   tipsDone: z.array(id),
-  // The release whose update notice was dismissed, which never shows again (section 6).
-  updateDismissed: id.nullable(),
+  // The release whose update notice was dismissed, which never shows again (section 6); absent from older settings files.
+  updateDismissed: id.nullable().default(null),
 });
 export type Settings = z.infer<typeof settings>;
 
