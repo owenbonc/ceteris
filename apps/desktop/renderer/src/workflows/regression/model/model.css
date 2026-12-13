@@ -1,5 +1,9 @@
 /* Model (5.5): the equation card, then the results beside the specification tests. */
 .model {
+  /* The tray's measures: its section labels' column, its height before it scrolls, and the search box once open. */
+  --tray-label: 118px;
+  --tray-height: 210px;
+  --tray-search: 224px;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -31,8 +35,10 @@
 .model-body:not(.model-est) .eq-line {
   padding: 36px 18px 30px;
 }
-.eq-line > .notice {
+.eq-line > .card-note {
   align-self: stretch;
+  padding-inline: 0;
+  border: 0;
 }
 .eq-wrap {
   width: 100%;
@@ -47,13 +53,14 @@
   gap: 0;
   width: 100%;
   min-height: 46px;
-  font-size: var(--text-headline);
-  border-radius: var(--r-control);
-  transition: background-color var(--dur-hover);
 }
-.eq-over {
-  background: rgb(91 107 208 / 6%);
-  box-shadow: inset 0 0 0 1.5px var(--mark);
+/* Where a dragged variable will land: its neighbours part around a dashed slot (the wireframe's drag state). */
+.eq-slot {
+  display: inline-block;
+  width: 5.6em;
+  height: 1.9em;
+  border: 1.5px dashed var(--action);
+  border-radius: var(--r-control);
 }
 /* The measuring copy: laid out like the line, out of sight, clipped so it never widens the step. */
 .eq-measure-box {
@@ -65,6 +72,7 @@
 }
 .eq-measure {
   width: max-content;
+  font-size: var(--text-headline);
 }
 .eq-run,
 .eq-item {
@@ -73,13 +81,14 @@
   min-width: 0;
 }
 .eq-op {
-  padding: 0 10px;
+  padding: 0 0.5em;
   color: var(--ink-2);
 }
+/* Sized in em, so the whole line steps down from the headline size to the body size before anything folds. */
 .eq .chip.term,
 .eq .eq-group {
-  font-size: var(--text-headline);
-  padding: 4px 13px;
+  font-size: inherit;
+  padding: 0.2em 0.65em;
   border-radius: var(--r-control);
 }
 .term .nm,
@@ -95,9 +104,6 @@
 .eq .term-focus {
   background: var(--slice);
   border-color: transparent;
-}
-.term-over {
-  box-shadow: inset 2px 0 0 var(--mark);
 }
 .eq-group {
   gap: 6px;
@@ -137,17 +143,20 @@
   align-items: flex-start;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
-  max-height: 210px;
+  max-height: var(--tray-height);
   border-radius: 0 0 var(--r-card) var(--r-card);
-  transition: background-color var(--dur-hover);
 }
 .tray-over {
-  background: rgb(91 107 208 / 6%);
+  outline: 2px dashed var(--action);
+  outline-offset: calc(-1 * var(--space-1));
 }
+/* Room for the focus ring of the first row's chips, without a scrollbar for it. */
 .tray-secs {
   flex: 1;
   min-width: 0;
-  max-height: 186px;
+  max-height: calc(var(--tray-height) - 2 * var(--space-3));
+  padding: var(--space-1);
+  margin: calc(-1 * var(--space-1));
   overflow: auto;
   display: flex;
   flex-direction: column;
@@ -160,7 +169,7 @@
 }
 .tray-head {
   flex: none;
-  width: 118px;
+  width: var(--tray-label);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -201,28 +210,58 @@
 .tray-none {
   padding: 4px 6px;
 }
-.tray-search {
+/* Search: a small pill that opens into a box in place on a click, Tab or "/", and closes once empty and left (5.5). */
+.tray-pill {
   flex: none;
-}
-.tray-box {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px;
-  border: 1px solid var(--nc);
+  height: 28px;
+  width: 34px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
   border-radius: 999px;
-  width: 220px;
+  background: var(--surface);
+  color: var(--ink-2);
+  cursor: pointer;
+  overflow: hidden;
+  transition:
+    width var(--dur-panel) var(--ease-turn),
+    border-color var(--dur-hover);
 }
-.tray-box input {
+.tray-pill:hover {
+  border-color: var(--ink-2);
+}
+.tray-pill input {
+  flex: 1;
+  min-width: 0;
   border: 0;
   outline: 0;
+  padding: 0;
   background: none;
-  min-width: 0;
-  flex: 1;
+  color: var(--ink);
+  opacity: 0;
+  transition: opacity var(--dur-hover);
 }
-.tray-box:focus-within {
+.tray-pill:focus-within,
+.tray-pill-open {
+  width: var(--tray-search);
+  border-color: var(--nc);
+  cursor: text;
+}
+.tray-pill:focus-within input,
+.tray-pill-open input {
+  opacity: 1;
+}
+.tray-pill:focus-within {
   outline: 2px solid var(--action);
   outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tray-pill,
+  .tray-pill input {
+    transition: none;
+  }
 }
 .eq-act {
   display: flex;
@@ -239,7 +278,7 @@
   gap: var(--space-4);
 }
 .model-enter {
-  animation: model-in 300ms var(--ease-out) 60ms both;
+  animation: model-in var(--dur-drawer) var(--ease-out) var(--dur-out) both;
 }
 @keyframes model-in {
   from {
@@ -262,9 +301,48 @@
   font-weight: 400;
   margin-left: var(--space-2);
 }
-.res-notice {
-  padding: var(--space-2) 18px 0;
+/* A note at the top of a card: a line over a divider, not a box inside the box. */
+.card-note {
   flex: none;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2) 18px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: var(--text-sm);
+}
+.card-note > .icon {
+  flex: none;
+  align-self: center;
+  color: var(--action);
+}
+.card-note-warn > .icon {
+  color: var(--amber);
+}
+.card-note-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Fixes go under the words, so a long list never squeezes the explanation. */
+.card-note-warn .card-note-actions {
+  flex-basis: 100%;
+  padding-left: calc(var(--space-2) + 15px);
+}
+.card-note-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+.card-note-name {
+  display: inline-block;
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
 }
 .res-loading {
   display: flex;

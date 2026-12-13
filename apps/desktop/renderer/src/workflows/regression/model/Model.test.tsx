@@ -76,7 +76,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
     }
     case 'estimate': {
       const spec = payload.spec as ModelSpec;
-      if (spec.se === 'cluster' && spec.clusterBy === 'tenure') return { failure: FAILS };
+      if (spec.se === 'cluster' && spec.clusterBy === 'wage') return { failure: FAILS };
       const hc3 = (se: number) =>
         payload.smallSample && spec.se !== 'cluster'
           ? {
@@ -522,7 +522,7 @@ describe('Model', () => {
     });
     expect(seChip()).toHaveProperty('disabled', false);
 
-    await pickSe('Cluster by', 'tenure');
+    await pickSe('Cluster by', 'wage');
     await screen.findByText(FAILS.message);
     expect(seChip().getAttribute('aria-label')).toMatch(/^Standard error type: HC0/);
     expect(screen.queryByText(/Equation changed/)).toBeNull();
@@ -592,5 +592,16 @@ describe('Model', () => {
       expect(line()).toEqual(['educ', 'exper', 'female']);
     });
     vi.restoreAllMocks();
+  });
+
+  test('Cluster by offers grouping columns first, never the outcome, a regressor or a log', async () => {
+    show(await ready());
+    await add('exper');
+    await estimate();
+    const user = userEvent.setup();
+    await user.click(seChip());
+    await user.click(await screen.findByRole('menuitem', { name: 'Cluster by' }));
+    const menu = await screen.findByRole('menu', { name: 'Cluster by' });
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['female', 'wage', 'tenure']);
   });
 });

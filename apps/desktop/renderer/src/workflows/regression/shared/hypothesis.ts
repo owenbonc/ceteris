@@ -9,26 +9,31 @@ export type TestOf = Extract<TestRequest, { kind: 'joint' | 'linear' | 'restrict
 /** What the builder asks first, in the user's words. */
 export type Ask = 'value' | 'combination' | 'joint' | 'restrictions';
 
-export const ASKS: { ask: Ask; question: string; test: string }[] = [
+/** test: the test named in full; short: as the builder names it beside the question. */
+export const ASKS: { ask: Ask; question: string; test: string; short: string }[] = [
   {
     ask: 'value',
     question: 'Is a coefficient different from a value?',
     test: 't test',
+    short: 't',
   },
   {
     ask: 'combination',
     question: 'Are two coefficients equal, or does a combination equal a value?',
     test: 't test on the combination',
+    short: 't',
   },
   {
     ask: 'joint',
     question: 'Do several terms matter together?',
     test: 'Wald F test',
+    short: 'Wald F',
   },
   {
     ask: 'restrictions',
     question: 'Do several restrictions hold together?',
     test: 'Wald F test',
+    short: 'Wald F',
   },
 ];
 

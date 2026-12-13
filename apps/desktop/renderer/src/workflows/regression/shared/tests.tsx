@@ -81,47 +81,69 @@ function TermPick({ terms, value, onChange, label }: { terms: string[]; value: s
   return <Select label={label} value={value} onChange={onChange} options={terms.map((t) => ({ value: t, label: t }))} placeholder="term" />;
 }
 
+/** A weighted sum of coefficients equal to a value, written as it reads: term − term = value. */
 function Combination({
   terms,
   rows,
+  value,
   onChange,
   label,
 }: {
   terms: string[];
   rows: Draft['combination'];
-  onChange: (rows: Draft['combination']) => void;
+  value: string;
+  onChange: (rows: Draft['combination'], value: string) => void;
   label: string;
 }) {
   return (
-    <span className="tb-combo">
+    <span className="tb-part">
       {rows.map((row, i) => (
         <span key={i} className="tb-part">
-          <input
-            className="tb-num tn"
-            inputMode="decimal"
-            aria-label={`${label}: weight ${String(i + 1)}`}
-            value={row.weight}
-            onChange={(e) => {
-              onChange(rows.map((r, j) => (j === i ? { ...r, weight: e.target.value } : r)));
-            }}
-          />
-          ×
+          {i > 0 && (
+            <Select
+              label={`${label}: sign of term ${String(i + 1)}`}
+              value={row.weight.trim().startsWith('-') || row.weight.trim().startsWith('−') ? '-1' : '1'}
+              onChange={(weight) => {
+                onChange(
+                  rows.map((r, j) => (j === i ? { ...r, weight } : r)),
+                  value,
+                );
+              }}
+              options={[
+                { value: '1', label: '+' },
+                { value: '-1', label: '−' },
+              ]}
+            />
+          )}
           <TermPick
             label={`${label}: term ${String(i + 1)}`}
             terms={terms}
             value={row.term}
             onChange={(term) => {
-              onChange(rows.map((r, j) => (j === i ? { ...r, term } : r)));
+              onChange(
+                rows.map((r, j) => (j === i ? { ...r, term } : r)),
+                value,
+              );
             }}
           />
         </span>
       ))}
+      =
+      <input
+        className="field-input tb-value tn"
+        inputMode="decimal"
+        aria-label={`${label}: value`}
+        value={value}
+        onChange={(e) => {
+          onChange(rows, e.target.value);
+        }}
+      />
       <IconButton
         icon="plus"
         size="sm"
         label={`${label}: add a term`}
         onClick={() => {
-          onChange([...rows, { term: null, weight: '1' }]);
+          onChange([...rows, { term: null, weight: '1' }], value);
         }}
       />
     </span>
@@ -178,6 +200,7 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, on
         <b id={titleId}>New test</b>
         <IconButton icon="x" label="Close" onClick={onClose} />
       </div>
+      <div className="tb-body">
       <div className="tb-asks" role="radiogroup" aria-label="What do you want to ask?">
         {ASKS.map((a) => (
           <button
@@ -203,8 +226,8 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, on
               buttons?.[ASKS.indexOf(next)]?.focus();
             }}
           >
-            <span>{a.question}</span>
-            <span className="small muted">{a.test}</span>
+            <span className="tb-ask-q">{a.question}</span>
+            <span className="small muted">{a.short}</span>
           </button>
         ))}
       </div>
@@ -224,7 +247,7 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, on
               />
               =
               <input
-                className="tb-num tn"
+                className="field-input tb-value tn"
                 inputMode="decimal"
                 aria-label="Value"
                 value={draft.value}
@@ -235,26 +258,15 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, on
             </span>
           )}
           {draft.ask === 'combination' && (
-            <span className="tb-part">
-              <Combination
-                label="Combination"
-                terms={terms}
-                rows={draft.combination}
-                onChange={(combination) => {
-                  set({ combination });
-                }}
-              />
-              =
-              <input
-                className="tb-num tn"
-                inputMode="decimal"
-                aria-label="Value"
-                value={draft.value}
-                onChange={(e) => {
-                  set({ value: e.target.value });
-                }}
-              />
-            </span>
+            <Combination
+              label="Combination"
+              terms={terms}
+              rows={draft.combination}
+              value={draft.value}
+              onChange={(combination, value) => {
+                set({ combination, value });
+              }}
+            />
           )}
           {draft.ask === 'joint' && (
             <div className="tb-terms" role="group" aria-label="Terms">
@@ -264,7 +276,8 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, on
                   <button
                     key={term}
                     type="button"
-                    className={cx('chip chip-button', on && 'chip-on')}
+                    className="chip chip-button chip-choice"
+                    data-checked={on || undefined}
                     aria-pressed={on}
                     onClick={() => {
                       set({
@@ -281,30 +294,18 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, on
           {draft.ask === 'restrictions' && (
             <div className="stack tb-restrictions">
               {draft.restrictions.map((r, i) => (
-                <span key={i} className="tb-part">
-                  <Combination
-                    label={`Restriction ${String(i + 1)}`}
-                    terms={terms}
-                    rows={r.combination}
-                    onChange={(combination) => {
-                      set({
-                        restrictions: draft.restrictions.map((x, j) => (j === i ? { ...x, combination } : x)),
-                      });
-                    }}
-                  />
-                  =
-                  <input
-                    className="tb-num tn"
-                    inputMode="decimal"
-                    aria-label={`Restriction ${String(i + 1)}: value`}
-                    value={r.value}
-                    onChange={(e) => {
-                      set({
-                        restrictions: draft.restrictions.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)),
-                      });
-                    }}
-                  />
-                </span>
+                <Combination
+                  key={i}
+                  label={`Restriction ${String(i + 1)}`}
+                  terms={terms}
+                  rows={r.combination}
+                  value={r.value}
+                  onChange={(combination, value) => {
+                    set({
+                      restrictions: draft.restrictions.map((x, j) => (j === i ? { combination, value } : x)),
+                    });
+                  }}
+                />
               ))}
               <Button
                 variant="quiet"
@@ -323,14 +324,16 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, on
             {typeof request === 'string' ? <span className="small muted">H₀ appears once the test is filled in</span> : <Formula lines={formulaOf(request)} />}
             <span className="small muted">{seLabel} · classical alongside</span>
           </div>
+          {typeof request !== 'string' && <Teach>{wordsOf(request)}</Teach>}
         </div>
       )}
       {note && <p className="small muted">{note}</p>}
-      <p className="field-error" id={errorId} aria-live="polite">
-        {error}
-      </p>
+      </div>
       <div className="tb-actions">
-        <Button variant="primary" disabled={busy || terms.length === 0} aria-describedby={errorId} onClick={() => void run()}>
+        <p className="field-error" id={errorId} aria-live="polite">
+          {error}
+        </p>
+        <Button variant="primary" icon="play" disabled={busy || terms.length === 0} aria-describedby={errorId} onClick={() => void run()}>
           Run test
         </Button>
       </div>

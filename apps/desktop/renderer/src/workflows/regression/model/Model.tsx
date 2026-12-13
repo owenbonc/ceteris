@@ -1,13 +1,13 @@
 // Model (5.5): build the equation from the tray, estimate it, and test what belongs in it. Results come only as masked
 // views (rule 5): before the look the variable of interest's row, its built terms' rows, R² and F are not in the page.
-import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragStartEvent } from '@dnd-kit/core';
+import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
 import { builtFrom, columnName, frameLogs, logColumns, runName, termNames, variableName } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, useSession } from '../../../state';
-import { Button, IconButton } from '../../../ui/buttons';
-import { Card, DecisionBar, Notice, Skeleton, StepBody } from '../../../ui/card';
+import { Button, IconButton, Tip, cx } from '../../../ui/buttons';
+import { Card, DecisionBar, Skeleton, StepBody } from '../../../ui/card';
 import { Hint, Margin, Teach, useHintDone } from '../../../ui/explain';
 import { attempt } from '../../../ui/failure';
 import { InfoLink } from '../../../ui/help';
@@ -27,6 +27,7 @@ import {
   seName,
   termsOf,
   type Ask,
+  type ClusterColumns,
   type HelperItem,
   type SeChoice,
   type TestItem,
@@ -66,6 +67,7 @@ const QUIET = {
   },
   screenReaderInstructions: { draggable: '' },
 };
+const listed = (names: string[]) => (names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`);
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** The tray's variables: columns by type, then the built terms, a dummy set as one variable. */
@@ -135,6 +137,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     anchor: Element;
   } | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
+  const [slot, setSlot] = useState<number | null>(null);
   const [said, setSaid] = useState('');
   const [entering, setEntering] = useState(false);
   const card = useRef<HTMLElement>(null);
@@ -150,6 +153,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const sensors = useSensors(useSensor(PointerSensor, LIFT));
 
   const focusTerms = builtFrom(focus, dataset.terms, frameLogs(dataset, dataset.clean));
+  const logged = new Set([...logColumns(dataset.meta.columns, dataset.clean).map((l) => l.name), ...dataset.terms.filter((r) => r.kind === 'log').map((r) => r.name)]);
   const items = trayItems(dataset, outcome).filter((item) => !item.terms.every((t) => terms.includes(t)));
   const refs = new Map<string, VariableRef>();
   for (const item of trayItems(dataset, outcome)) for (const t of item.terms) refs.set(t, item.ref);
@@ -224,8 +228,12 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     if (top.current === null || !node || !estimated) return;
     const delta = top.current - node.getBoundingClientRect().top;
     top.current = null;
-    if (delta !== 0 && !reduced())
-      node.animate([{ transform: `translateY(${String(delta)}px)` }, { transform: 'none' }], { duration: 300, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+    if (delta === 0 || reduced()) return;
+    const tokens = getComputedStyle(document.documentElement);
+    node.animate([{ transform: `translateY(${String(delta)}px)` }, { transform: 'none' }], {
+      duration: parseFloat(tokens.getPropertyValue('--dur-drawer')),
+      easing: tokens.getPropertyValue('--ease-out'),
+    });
   }, [estimated]);
 
   useEffect(
@@ -335,8 +343,18 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     window.clearTimeout(hover.current);
     setDragging(String(active.id));
   };
+  const onDragOver = ({ active, over }: DragOverEvent) => {
+    const to = over ? String(over.id) : null;
+    const at = to?.startsWith('eq:') ? terms.indexOf(to.slice(3)) : to === 'eq-line' ? terms.length : null;
+    const id = String(active.id);
+    const built = id.startsWith('eq:') ? focusTerms.has(id.slice(3)) : (items.find((i) => `tray:${i.key}` === id)?.terms.some((t) => focusTerms.has(t)) ?? false);
+    // A term lands after those built from the variable of interest unless it is one of them.
+    const pinned = terms.filter((t) => focusTerms.has(t)).length;
+    setSlot(at === null ? null : built ? Math.min(Math.max(1, at), pinned) : Math.max(pinned, at));
+  };
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     setDragging(null);
+    setSlot(null);
     if (!over) return;
     const from = String(active.id);
     const to = String(over.id);
@@ -360,9 +378,16 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   };
 
   const specTerms = (run?.spec.regressors ?? terms).filter((t) => !focusTerms.has(t));
-  const clusterColumns = dataset.meta.columns
-    .filter((c) => c.kind === 'binary' || c.kind === 'categorical' || c.kind === 'numeric')
-    .map((c) => columnName(c.name, dataset.clean));
+  // Never the outcome, a regressor or a log: grouping columns first, then the rest (5.6).
+  const clusterable = dataset.meta.columns
+    .filter((c) => c.kind !== 'log')
+    .map((c) => ({ kind: c.kind, name: columnName(c.name, dataset.clean) }))
+    .filter((c) => c.name !== outcome && !(run?.spec.regressors ?? terms).includes(c.name));
+  const grouping = new Set(['categorical', 'text', 'binary']);
+  const clusterColumns: ClusterColumns = {
+    grouping: clusterable.filter((c) => grouping.has(c.kind)).map((c) => c.name),
+    other: clusterable.filter((c) => !grouping.has(c.kind)).map((c) => c.name),
+  };
   const change = run ? describeChange(terms, run.spec.regressors) : '';
 
   const equationCard = (
@@ -376,6 +401,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           focusTerms={focusTerms}
           refOf={(name) => refs.get(name) ?? null}
           onRemove={remove}
+          slot={slot}
           onStep={(term, step) => {
             place(term, terms.indexOf(term) + step);
           }}
@@ -394,7 +420,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
       />
       {!estimated && (
         <div className="eq-act">
-          <Button variant="primary" disabled={busy} onClick={() => void estimate(terms, se)}>
+          <Button variant="primary" icon="play" disabled={busy} onClick={() => void estimate(terms, se)}>
             {busy ? 'Estimating…' : 'Estimate'}
           </Button>
         </div>
@@ -405,22 +431,22 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   let notice: ReactNode = null;
   if (run && stale)
     notice = (
-      <Notice tone="info">
+      <CardNote>
         Equation changed since Run {number(run)}
         {change && ` (${change})`}. Showing Run {number(run)}.
-      </Notice>
+      </CardNote>
     );
   else if (shown?.visibility === 'estimate')
     notice = (
-      <Notice tone="info" actions={<InfoLink entry="se" />}>
+      <CardNote actions={<InfoLink entry="se" />}>
         Only the SE type differs from a model you have seen: its estimate and R² stay; its t, p, CI and F wait for the lock.
-      </Notice>
+      </CardNote>
     );
   else if (shown?.visibility === 'hidden' && looked)
     notice = (
-      <Notice tone="info" actions={<InfoLink entry="lockrule" />}>
+      <CardNote actions={<InfoLink entry="lockrule" />}>
         New model: its result for {focus} waits for the lock.
-      </Notice>
+      </CardNote>
     );
 
   const results = run && (
@@ -464,11 +490,9 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           : undefined
       }
     >
-      {notice && <div className="res-notice">{notice}</div>}
+      {notice}
       {warnings.map((w) => (
-        <div key={w} className="res-notice">
-          <Notice tone="info">{w}</Notice>
-        </div>
+        <CardNote key={w}>{w}</CardNote>
       ))}
       {shown ? (
         <ResultsTable
@@ -590,9 +614,11 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
             sensors={sensors}
             accessibility={QUIET}
             onDragStart={onDragStart}
+            onDragOver={onDragOver}
             onDragEnd={onDragEnd}
             onDragCancel={() => {
               setDragging(null);
+              setSlot(null);
             }}
           >
             {equationCard}
@@ -611,17 +637,51 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           )}
         </StepBody>
         <Margin>
-          <Teach title="Build the equation">
-            Drag the variables you need to hold fixed into the equation, then estimate it. Every model you estimate is kept in the history.
+          <Teach title="The equation in words">
+            {outcome} is explained by {focus}
+            {terms.length > 1 && <>, holding {listed(terms.filter((t) => t !== focus))} fixed</>}, plus an error for everything the equation leaves out.
+            The coefficient on {focus} is its effect with the others held fixed.
           </Teach>
-          <Teach title="Why some numbers aren't shown yet">
-            The estimate for {focus}, its t statistic, p value and confidence interval, the same for every term built from it, and R², adjusted R² and F appear
-            once you lock the model on Check. Deciding the model before seeing the answer keeps the choice honest.
-          </Teach>
-          <Teach title="Specification tests">
-            Test whether a control belongs, for example whether a square is needed. For a causal question, a confounder belongs in the model whatever its
-            significance, and R² can't tell you which controls belong.
-          </Teach>
+          {!estimated && (
+            <Teach title="Build the equation">
+              Drag in the variables you need to hold fixed, then estimate it. Every model you estimate is kept in the history.
+            </Teach>
+          )}
+          {terms.some((t) => dataset.terms.some((r) => r.kind === 'power' && r.name === t)) && (
+            <Teach title="Squares">
+              With a square, the effect of a variable changes as it grows, so one coefficient no longer tells the whole story. The helper under the table
+              reads the effect at the mean and where it turns.
+            </Teach>
+          )}
+          {(logged.has(outcome) || terms.some((t) => logged.has(t))) && (
+            <Teach title="Logs">
+              With a logged outcome, a coefficient times 100 is roughly the percent change for one more unit; with a logged variable too, it is the percent
+              change for a 1 percent change. The helper gives the exact figure.
+            </Teach>
+          )}
+          {run && (
+            <Teach title="Standard errors">
+              {run.spec.se === 'cluster'
+                ? `Clustered by ${run.spec.clusterBy}: the errors of rows in one group may move together, and these standard errors allow for it.`
+                : run.spec.se === 'classical'
+                  ? 'Classical standard errors assume the errors spread the same in every row. Robust ones don’t, which is why HC1 is the default.'
+                  : `${run.spec.se} standard errors stay valid when the errors spread more in some rows than others; HC1 matches Stata’s , robust.`}{' '}
+              {run.spec.se !== 'cluster' && 'Under 250 rows an HC3 column joins, the more cautious one. '}
+              <InfoLink entry="se" />
+            </Teach>
+          )}
+          {!locked?.lookedAt && (
+            <Teach title={`Why ${focus} isn’t in the table yet`}>
+              Its estimate, and the R² and F that would give it away, wait until you lock the model on Check. Deciding the model before seeing the answer
+              keeps the choice honest. Its standard error shows on Check, beside Lock and see result.
+            </Teach>
+          )}
+          {run && (
+            <Teach title="Specification tests">
+              Test whether a control belongs, for example whether a square is needed. For a causal question, a confounder belongs in the model whatever its
+              significance, and R² can’t tell you which controls belong.
+            </Teach>
+          )}
         </Margin>
       </div>
       {estimated && (
@@ -647,7 +707,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           }
         >
           {stale ? (
-            <Button variant="primary" disabled={busy} onClick={() => void estimate(terms, se)}>
+            <Button variant="primary" icon="play" disabled={busy} onClick={() => void estimate(terms, se)}>
               {busy ? 'Estimating…' : 'Estimate'}
             </Button>
           ) : (
@@ -729,9 +789,20 @@ function describeChange(terms: string[], before: string[]): string {
 
 const dragLabel = (id: string, items: TrayItem[]) => (id.startsWith('tray:') ? (items.find((i) => `tray:${i.key}` === id)?.name ?? '') : id.slice(3));
 
+/** What the user should know about a card's content, as a line at its top: a divider and space, not a box in the box. */
+function CardNote({ tone = 'info', actions, children }: { tone?: 'warn' | 'info'; actions?: ReactNode; children: ReactNode }) {
+  return (
+    <div className={cx('card-note', tone === 'warn' && 'card-note-warn')} role={tone === 'warn' ? 'alert' : 'status'}>
+      <Icon name={tone === 'warn' ? 'alert' : 'info'} small />
+      <span className="card-note-text">{children}</span>
+      {actions && <span className="card-note-actions">{actions}</span>}
+    </div>
+  );
+}
+
 /**
- * Why estimation stopped, in the engine's plain words, with its fixes: collinear terms can each be left out here (MLR.3);
- * a term one row determines names its three fixes (5.5).
+ * Why estimation stopped, in the engine's plain words, with its fixes under them: collinear terms can each be left out
+ * here (MLR.3); a term one row determines names its three fixes (5.5).
  */
 function EngineFailureNotice({
   failure,
@@ -746,25 +817,29 @@ function EngineFailureNotice({
 }) {
   const removable = failure.kind === 'collinear' ? failure.terms.filter((t) => t !== focus && terms.includes(t)) : [];
   return (
-    <Notice
+    <CardNote
+      tone="warn"
       actions={
-        <>
-          {removable.map((term) => (
-            <Button
-              key={term}
-              variant="quiet"
-              onClick={() => {
-                onRemove(term);
-              }}
-            >
-              Leave {term} out
-            </Button>
-          ))}
-          {failure.kind === 'collinear' && <InfoLink entry="collinear" />}
-        </>
+        failure.kind === 'collinear' && (
+          <>
+            {removable.map((term) => (
+              <Tip key={term} label={`Leave ${term} out`}>
+                <Button
+                  variant="quiet"
+                  onClick={() => {
+                    onRemove(term);
+                  }}
+                >
+                  Leave <span className="nm card-note-name">{term}</span> out
+                </Button>
+              </Tip>
+            ))}
+            <InfoLink entry="collinear" />
+          </>
+        )
       }
     >
       {failure.message}
-    </Notice>
+    </CardNote>
   );
 }

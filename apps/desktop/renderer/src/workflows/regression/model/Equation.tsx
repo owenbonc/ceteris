@@ -3,7 +3,7 @@
 // and the variable of interest and terms built from it never fold.
 import { useDraggable, useDroppable } from '@dnd-kit/core';
 import type { TermRecipe, VariableRef } from '@ceteris/contracts';
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { cx } from '../../../ui/buttons';
 import { Icon } from '../../../ui/icons';
 import { fold, groupsOf, type Fold, type Group } from './line';
@@ -19,6 +19,8 @@ export type EquationProps = {
   focusTerms: ReadonlySet<string>;
   refOf: (name: string) => VariableRef | null;
   onRemove: (term: string) => void;
+  /** Where a dragged variable would land, as a place in terms; null when nothing is dragged over the line. */
+  slot: number | null;
   onStep: (term: string, step: -1 | 1) => void;
   details: DetailsHandlers;
 };
@@ -38,7 +40,7 @@ function TermChip({ term, focus, props }: { term: string; focus: boolean; props:
         drop.setNodeRef(node);
       }}
       type="button"
-      className={cx('chip chip-button term', focus && 'term-focus', drag.isDragging && 'var-lifted', drop.isOver && !drag.isDragging && 'term-over')}
+      className={cx('chip chip-button term', focus && 'term-focus', drag.isDragging && 'var-lifted')}
       aria-label={focus ? `${term}, the variable of interest` : `${term}. Delete removes it; Alt and the arrow keys move it`}
       title={term}
       onPointerDown={drag.listeners?.onPointerDown as ((event: PointerEvent) => void) | undefined}
@@ -74,6 +76,14 @@ function TermChip({ term, focus, props }: { term: string; focus: boolean; props:
   );
 }
 
+/** The dashed place a dragged variable will land in (5.5). */
+const Slot = () => (
+  <span className="eq-item" aria-hidden="true">
+    <Plus />
+    <span className="eq-slot" />
+  </span>
+);
+
 const Plus = () => (
   <span className="eq-op" aria-hidden="true">
     +
@@ -82,7 +92,7 @@ const Plus = () => (
 
 function GroupChip({ group, open, onToggle, count }: { group: Group; open: boolean; onToggle: () => void; count?: number }) {
   return (
-    <button type="button" className={cx('chip chip-button eq-group', open && 'chip-on')} aria-expanded={open} onClick={onToggle}>
+    <button type="button" className="chip chip-button chip-choice eq-group" data-checked={open || undefined} aria-expanded={open} onClick={onToggle}>
       <span className="nm">{group.label}</span>
       <span className="muted tn">{count ?? group.terms.length}</span>
       <Icon name={open ? 'chevu' : 'chevd'} small />
@@ -94,11 +104,11 @@ export function Equation(props: EquationProps) {
   const { outcome, terms, recipes, focusTerms } = props;
   const { pinned, groups } = groupsOf(terms, recipes, focusTerms);
   const flat = terms.filter((t) => !focusTerms.has(t));
-  const [layout, setLayout] = useState<Fold>({ kind: 'flat' });
+  const [layout, setLayout] = useState<Fold>({ kind: 'flat', scale: 1 });
   const [open, setOpen] = useState<string[]>([]);
   const line = useRef<HTMLDivElement>(null);
   const measure = useRef<HTMLDivElement>(null);
-  const { setNodeRef, isOver } = useDroppable({ id: 'eq-line' });
+  const { setNodeRef } = useDroppable({ id: 'eq-line' });
 
   // The measuring copy holds every chip the line could show; its widths decide the least folding that fits.
   useLayoutEffect(() => {
@@ -106,10 +116,13 @@ export function Equation(props: EquationProps) {
     const copy = measure.current;
     if (!box || !copy) return;
     const widths = (selector: string) => [...copy.querySelectorAll<HTMLElement>(selector)].map((el) => el.offsetWidth);
+    // The text steps down from the headline size to the body size before anything folds (5.5).
+    const root = getComputedStyle(document.documentElement);
+    const shrink = parseFloat(root.getPropertyValue('--text-md')) / parseFloat(root.getPropertyValue('--text-headline')) || 1;
     const decide = () => {
       const [fixed = 0] = widths('[data-m="fixed"]');
       const [more = 0] = widths('[data-m="more"]');
-      setLayout(fold(box.clientWidth, fixed, widths('[data-m="flat"]'), widths('[data-m="group"]'), more));
+      setLayout(fold(box.clientWidth, fixed, widths('[data-m="flat"]'), widths('[data-m="group"]'), more, shrink));
     };
     decide();
     const observer = new ResizeObserver(decide);
@@ -153,7 +166,8 @@ export function Equation(props: EquationProps) {
           line.current = node;
           setNodeRef(node);
         }}
-        className={cx('eq', isOver && 'eq-over')}
+        className="eq"
+        style={{ fontSize: `calc(var(--text-headline) * ${String(layout.scale)})` }}
         role="list"
         aria-label="Equation. Drop a variable here to add it"
       >
@@ -161,17 +175,23 @@ export function Equation(props: EquationProps) {
           {head}
         </span>
         {pinned.map((term, i) => (
-          <span key={term} role="listitem" className="eq-item">
-            {i > 0 && <Plus />}
-            {chip(term)}
-          </span>
+          <Fragment key={term}>
+            {props.slot === i && i > 0 && <Slot />}
+            <span role="listitem" className="eq-item">
+              {i > 0 && <Plus />}
+              {chip(term)}
+            </span>
+          </Fragment>
         ))}
         {layout.kind === 'flat'
-          ? flat.map((term) => (
-              <span key={term} role="listitem" className="eq-item">
-                <Plus />
-                {chip(term)}
-              </span>
+          ? flat.map((term, i) => (
+              <Fragment key={term}>
+                {props.slot === pinned.length + i && <Slot />}
+                <span role="listitem" className="eq-item">
+                  <Plus />
+                  {chip(term)}
+                </span>
+              </Fragment>
             ))
           : [...shownGroups, ...(more ? [more] : [])].map((group) => (
               <span key={group.id} role="listitem" className="eq-item">
@@ -186,6 +206,7 @@ export function Equation(props: EquationProps) {
                 />
               </span>
             ))}
+        {props.slot !== null && (layout.kind === 'grouped' || props.slot >= terms.length) && <Slot />}
       </div>
       {openGroups.length > 0 && (
         <div className="eq-panel" role="group" aria-label="Terms in the open groups">

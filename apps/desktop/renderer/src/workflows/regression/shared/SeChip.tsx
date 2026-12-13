@@ -24,8 +24,32 @@ const TYPES = [
 
 export const seChoiceLabel = (choice: SeChoice): string => (choice.se === 'cluster' ? `clustered by ${choice.clusterBy}` : choice.se);
 
-/** columns: the columns the model can cluster by. disabled: while a change is being estimated. */
-export function SeChip({ value, columns, disabled = false, onChange }: { value: SeChoice; columns: string[]; disabled?: boolean; onChange: (next: SeChoice) => void }) {
+/** The columns a model can cluster by: grouping columns first (categorical, text, binary), then the rest. */
+export type ClusterColumns = { grouping: string[]; other: string[] };
+
+/** disabled: while a change is being estimated. */
+export function SeChip({
+  value,
+  columns,
+  disabled = false,
+  onChange,
+}: {
+  value: SeChoice;
+  columns: ClusterColumns;
+  disabled?: boolean;
+  onChange: (next: SeChoice) => void;
+}) {
+  const item = (column: string) => (
+    <MenuItem
+      key={column}
+      icon={value.se === 'cluster' && value.clusterBy === column ? 'check' : undefined}
+      onClick={() => {
+        onChange({ se: 'cluster', clusterBy: column });
+      }}
+    >
+      {column}
+    </MenuItem>
+  );
   const shown = seChoiceLabel(value);
   return (
     <Menu
@@ -45,21 +69,15 @@ export function SeChip({ value, columns, disabled = false, onChange }: { value: 
         }}
         options={TYPES.map((t) => ({ ...t }))}
       />
-      {columns.length > 0 && (
+      {columns.grouping.length + columns.other.length > 0 && (
         <>
           <MenuSeparator />
           <SubMenu label="Cluster by">
-            {columns.map((column) => (
-              <MenuItem
-                key={column}
-                icon={value.se === 'cluster' && value.clusterBy === column ? 'check' : undefined}
-                onClick={() => {
-                  onChange({ se: 'cluster', clusterBy: column });
-                }}
-              >
-                {column}
-              </MenuItem>
-            ))}
+            <div className="se-cluster">
+              {columns.grouping.map(item)}
+              {columns.grouping.length > 0 && columns.other.length > 0 && <MenuSeparator />}
+              {columns.other.map(item)}
+            </div>
           </SubMenu>
         </>
       )}

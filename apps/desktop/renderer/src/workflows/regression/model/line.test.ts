@@ -61,9 +61,15 @@ describe('groupsOf', () => {
 });
 
 describe('fold', () => {
+  test('shrinks the text down to its smallest size before anything folds', () => {
+    expect(fold(500, 200, [200, 200], [150], 80, 0.7)).toEqual({ kind: 'flat', scale: 0.83 });
+    expect(fold(500, 200, [300, 300], [150], 80, 0.7)).toEqual({ kind: 'grouped', shown: 1, scale: 1 });
+  });
+
   test('stays flat while every term fits', () => {
     expect(fold(500, 200, [100, 100, 100], [150], 80)).toEqual({
       kind: 'flat',
+      scale: 1,
     });
   });
 
@@ -71,14 +77,17 @@ describe('fold', () => {
     expect(fold(500, 200, [100, 100, 150], [100, 100, 100], 80)).toEqual({
       kind: 'grouped',
       shown: 3,
+      scale: 1,
     });
     expect(fold(450, 200, [100, 100, 150], [100, 100, 100], 80)).toEqual({
       kind: 'grouped',
       shown: 1,
+      scale: 1,
     });
     expect(fold(250, 200, [100, 100, 150], [100, 100, 100], 80)).toEqual({
       kind: 'grouped',
       shown: 0,
+      scale: 1,
     });
   });
 });

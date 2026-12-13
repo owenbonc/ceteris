@@ -3,7 +3,7 @@
 // the top match; a click or a half-second hover opens its details card.
 import { useDraggable, useDroppable } from '@dnd-kit/core';
 import type { VariableRef } from '@ceteris/contracts';
-import { useEffect, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { IconButton, cx } from '../../../ui/buttons';
 import { Hint } from '../../../ui/explain';
 import { Icon } from '../../../ui/icons';
@@ -125,14 +125,14 @@ export function Tray({
   details: DetailsHandlers;
 }) {
   const [query, setQuery] = useState('');
-  const [searching, setSearching] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
   const { setNodeRef, isOver } = useDroppable({ id: 'tray' });
 
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || document.querySelector('[role="dialog"]')) return;
       e.preventDefault();
-      setSearching(true);
+      search.current?.focus();
     };
     window.addEventListener('keydown', onKey);
     return () => {
@@ -162,53 +162,37 @@ export function Tray({
         ))}
         {needle && shown.length === 0 && <p className="small muted tray-none">No variable matches “{query}”.</p>}
       </div>
-      <div className="tray-search">
-        {searching || query ? (
-          <label className="tray-box">
-            <Icon name="search" small />
-            <input
-              // It opens only when asked for, by "/" or the pill, so it takes the focus as it appears.
-              autoFocus
-              type="search"
-              placeholder="Search variables"
-              aria-label="Search variables. Enter adds the top match to the equation"
-              aria-keyshortcuts="/"
-              autoComplete="off"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  const top = shown[0];
-                  if (top) {
-                    onAdd(top);
-                    setQuery('');
-                  }
-                }
-                if (e.key === 'Escape') {
-                  e.preventDefault();
-                  setQuery('');
-                  setSearching(false);
-                }
-              }}
-              onBlur={() => {
-                if (!query) setSearching(false);
-              }}
-            />
-          </label>
-        ) : (
-          <IconButton
-            icon="search"
-            size="sm"
-            label="Search variables (/)"
-            onClick={() => {
-              setSearching(true);
-                    }}
-          />
-        )}
-      </div>
+      {/* The search pill opens into a box while it has focus or a query, and closes once it is empty and left (5.5). */}
+      <label className={cx('tray-pill', query && 'tray-pill-open')}>
+        <Icon name="search" small />
+        <input
+          ref={search}
+          type="search"
+          placeholder="Search variables"
+          aria-label="Search variables. Enter adds the top match to the equation"
+          aria-keyshortcuts="/"
+          autoComplete="off"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              const top = shown[0];
+              if (top) {
+                onAdd(top);
+                setQuery('');
+              }
+            }
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              setQuery('');
+              e.currentTarget.blur();
+            }
+          }}
+        />
+      </label>
     </div>
   );
 }

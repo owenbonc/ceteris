@@ -158,12 +158,12 @@ function OneRun({ run, focus: [focus], classical = false, precision, controls, f
           <tbody>{constLast(run.coefs.filter((c) => c.term !== focus), (c) => c.term).map(row)}</tbody>
         </Table>
       </div>
-      <p className="res-foot small tn">
+      <div className="res-foot small tn">
         <span>n = {formatCount(run.n)}</span>
         <span>df = {formatCount(run.df)}</span>
         <Fit run={run} precision={precision} />
         {footer}
-      </p>
+      </div>
     </div>
   );
 }
@@ -259,11 +259,11 @@ function Compared({ runs, focus, titles, classical = false, precision, controls,
           </tfoot>
         </Table>
       </div>
-      <p className="res-foot small">
+      <div className="res-foot small">
         <span>Each cell: the estimate, then its SE in brackets under the run's SE type.</span>
         <InfoLink entry="se" />
         {footer}
-      </p>
+      </div>
       <Teach>A run not yet looked at shows only its standard errors for the variable of interest, and no R² or F: comparing them across runs would give the result away.</Teach>
     </div>
   );

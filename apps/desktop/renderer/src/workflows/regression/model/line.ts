@@ -38,21 +38,26 @@ export function groupsOf(terms: string[], recipes: TermRecipe[], focusTerms: Rea
   return { pinned, groups };
 }
 
-/** How the line is drawn: every term flat, or the first `shown` groups as chips and the rest in "+N more". */
-export type Fold = { kind: 'flat' } | { kind: 'grouped'; shown: number };
+/** How the line is drawn: every term flat, or the first `shown` groups as chips and the rest in "+N more", at `scale` of its full text size. */
+export type Fold = ({ kind: 'flat' } | { kind: 'grouped'; shown: number }) & { scale: number };
 
 /**
- * The least folding that fits `available`. Widths are measured chips, each with the separator before it: fixed for the
- * outcome, the equals sign and the pinned terms; flat for each other term; groups for each group chip; more for "+N more".
- * Where nothing fits, everything after the pinned terms is in "+N more" and long names shorten.
+ * The least folding that fits `available`, with the text as large as it can be. Widths are measured chips at full size,
+ * each with the separator before it: fixed for the outcome, the equals sign and the pinned terms; flat for each other
+ * term; groups for each group chip; more for "+N more". The text first shrinks down to `shrink` of its size, then the
+ * terms fold (5.5). Where nothing fits, everything after the pinned terms is in "+N more" and long names shorten.
  */
-export function fold(available: number, fixed: number, flat: number[], groups: number[], more: number): Fold {
+export function fold(available: number, fixed: number, flat: number[], groups: number[], more: number, shrink = 1): Fold {
   const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
-  if (fixed + sum(flat) <= available) return { kind: 'flat' };
+  const scale = (width: number) => Math.min(1, Math.floor((100 * available) / width) / 100);
+  const fits = (width: number) => width * shrink <= available;
+  const flatWidth = fixed + sum(flat);
+  if (fits(flatWidth)) return { kind: 'flat', scale: scale(flatWidth) };
   for (let shown = groups.length; shown > 0; shown--) {
-    if (fixed + sum(groups.slice(0, shown)) + (shown < groups.length ? more : 0) <= available) return { kind: 'grouped', shown };
+    const width = fixed + sum(groups.slice(0, shown)) + (shown < groups.length ? more : 0);
+    if (fits(width)) return { kind: 'grouped', shown, scale: scale(width) };
   }
-  return { kind: 'grouped', shown: 0 };
+  return { kind: 'grouped', shown: 0, scale: shrink };
 }
 
 export function move<T>(items: T[], from: number, to: number): T[] {
