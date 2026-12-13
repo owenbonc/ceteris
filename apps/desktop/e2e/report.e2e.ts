@@ -1,0 +1,215 @@
+import type { Channel, ChannelInput, ColumnMeta, Project } from '@ceteris/contracts';
+import type { RunResults } from '@ceteris/contracts/engine';
+import { addDataset, createProject, editEstimand, newEstimand, reach } from '@ceteris/project';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { unzipSync } from 'fflate';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import * as support from './support';
+
+let dir: string;
+let ceteris: ElectronApplication;
+let page: Page;
+
+const shots = path.join(import.meta.dirname, 'screenshots');
+const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
+const at = (minute: number) => `2026-12-13T09:${String(minute).padStart(2, '0')}:00.000Z`;
+const question = 'What is the effect of education on wages?';
+const invoke = <C extends Channel>(channel: C, input?: ChannelInput<C>) => support.invoke(page, channel, input);
+
+async function seed(file: string): Promise<void> {
+  const bytes = await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'));
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  const names = new TextDecoder().decode(bytes).split('\n')[0]?.trim().split(',') ?? [];
+  const numeric = new Set(['wage', 'educ', 'exper', 'tenure', 'numdep', 'expersq', 'tenursq']);
+  const columns = names.map((name): ColumnMeta => (name === 'lwage' ? { name, kind: 'log', logOf: 'wage' } : { name, kind: numeric.has(name) ? 'numeric' : 'binary' }));
+  const created = createProject({ id: 'report-e2e', name: 'Returns to education', track: 'data-first', now: at(0) });
+  const added = addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [], overlap: [], logHistory: [] }, now: at(1) });
+  const asked = newEstimand(added.project, { threadId: 't1', text: question, dataset: hash, now: at(2) });
+  const estimand = { text: question, outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal' as const, expected: { sign: '+' as const, at: at(3) } };
+  const project: Project = reach(editEstimand(asked.project, { threadId: 't1', estimand }), { threadId: 't1', step: 'model' });
+  await invoke('project:create', { project: created, groupId: null });
+  await invoke('project:addData', { projectId: created.id, hash, name: 'wage1.csv', bytes: new Uint8Array(bytes) });
+  await invoke('project:appendLog', { projectId: created.id, entries: [...added.entries, ...asked.entries] });
+  await invoke('project:write', { project });
+  await support.saveTo(ceteris, file);
+  await invoke('project:save', { projectId: created.id, as: false, analysis: '', versions });
+  await invoke('project:close', { projectId: created.id, analysis: '', versions, place: null });
+}
+
+const open = (file: string) =>
+  ceteris.evaluate(({ BrowserWindow }, target) => {
+    BrowserWindow.getAllWindows()[0]?.webContents.send('ceteris:project:openRequested', { path: target });
+  }, file);
+
+const fileMenu = (...labels: string[]) =>
+  ceteris.evaluate(({ Menu }, path) => {
+    let items = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu?.items ?? [];
+    let item: (typeof items)[number] | undefined;
+    for (const label of path) {
+      item = items.find((m) => m.label === label);
+      items = item?.submenu?.items ?? [];
+    }
+    if (!item?.enabled) throw new Error(`File › ${path.join(' › ')} isn't there or isn't enabled.`);
+    (item.click as () => void)();
+  }, labels);
+
+const closeProject = () => fileMenu('Close Project');
+
+async function size(width: number, height: number) {
+  await ceteris.evaluate(
+    ({ BrowserWindow }, [w, h]) => {
+      BrowserWindow.getAllWindows()[0]?.setContentSize(w ?? 0, h ?? 0);
+    },
+    [width, height],
+  );
+  await page.waitForTimeout(300);
+}
+
+async function shoot(name: string) {
+  await size(1512, 945);
+  await page.screenshot({ path: path.join(shots, `report-${name}-1512.png`) });
+  await size(1280, 800);
+  await page.screenshot({ path: path.join(shots, `report-${name}-1280.png`) });
+  await size(1512, 945);
+}
+
+const addByKeyboard = async (name: string) => {
+  await page.getByRole('group', { name: 'Variables not in the equation' }).getByRole('button', { name: `${name}. Enter adds it to the equation` }).focus();
+  await page.keyboard.press('Enter');
+};
+
+const estimate = async () => {
+  await page.getByRole('button', { name: 'Estimate', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Next: Check/ })).toBeVisible({ timeout: 60_000 });
+};
+
+/** The educ estimate the project file keeps for a run (files are not blinded, 5.11), at 4 significant figures. */
+async function educOf(file: string, runId: string): Promise<string> {
+  const results = JSON.parse(new TextDecoder().decode(unzipSync(await readFile(file))['results.json'])) as Record<string, RunResults>;
+  const estimate = results[runId]?.result.coefs.find((c) => c.term === 'educ')?.estimate;
+  if (estimate === undefined) throw new Error(`results.json has no educ for ${runId}.`);
+  return estimate.toPrecision(4);
+}
+
+test.beforeAll(async () => {
+  dir = await mkdtemp(path.join(tmpdir(), 'ceteris-e2e-report-'));
+  await mkdir(shots, { recursive: true });
+  ({ ceteris, page } = await support.launch(path.join(dir, 'user-data')));
+});
+
+test.afterAll(async () => {
+  await ceteris.close();
+  await rm(dir, { recursive: true, force: true });
+});
+
+test('two runs, compare with Test the difference, lock, the report and its HTML export', async () => {
+  const file = path.join(dir, 'wage1.ctrs');
+  await seed(file);
+  await open(file);
+  await expect(page.locator('.top-title')).toHaveText('Model', { timeout: 60_000 });
+  await size(1512, 945);
+
+  for (const name of ['exper', 'expersq']) await addByKeyboard(name);
+  await estimate();
+  await expect(page.getByRole('region', { name: 'History' })).toHaveCount(0);
+  for (const name of ['tenure', 'tenursq']) await addByKeyboard(name);
+  await estimate();
+  const history = page.getByRole('region', { name: 'History' });
+  await expect(history).toContainText('+ tenure, tenursq');
+  await expect(history).toContainText('not looked at');
+  await shoot('history');
+
+  await history.getByRole('checkbox', { name: 'Compare Run 1' }).check();
+  await history.getByRole('checkbox', { name: 'Compare Run 2' }).check();
+  await history.getByRole('button', { name: 'Compare' }).click();
+  const compare = page.locator('.cmp-card');
+  await expect(compare.locator('.res-compare')).toBeVisible({ timeout: 60_000 });
+  // Rule 5: neither run is looked at, so the educ row shows standard errors only and no R² anywhere.
+  await expect(compare.locator('tfoot tr').first()).toHaveText(/^R²\s*$/);
+  await compare.getByRole('button', { name: "Test Run 2's extra terms" }).click();
+  await expect(compare.locator('.tl-item')).toContainText('Test the difference: do tenure and tenursq matter together?', { timeout: 60_000 });
+  await compare.getByRole('button', { name: 'Copy table' }).click();
+  const clip = await ceteris.evaluate(async ({ clipboard }) => {
+    const [item] = await clipboard.read();
+    return { html: item ? await (await item.getType('text/html')).text() : '', text: await clipboard.readText() };
+  });
+  expect(clip.html).toContain('<table');
+  expect(clip.text.split('\n')[0]).toMatch(/^Term\tRun 1/);
+  await shoot('compare');
+
+  // Locked through Check's own button, with the cards it leaves open; Robustness then fills in its standard rows.
+  await page.getByRole('button', { name: /Next: Check/ }).click();
+  await expect(page.locator('.top-title')).toHaveText('Check');
+  await page.getByRole('button', { name: 'Lock and see result' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Lock anyway' }).click();
+  await expect(page.locator('.top-title')).toHaveText('Result', { timeout: 60_000 });
+  await page.getByRole('button', { name: /Next: Robustness/ }).click();
+  await expect(page.locator('.rob-summary')).toContainText(/^Holds in \d of 5 alternatives/, { timeout: 120_000 });
+  await page.getByRole('button', { name: 'Next: Report' }).click();
+  await expect(page.locator('.top-title')).toHaveText('Report');
+  const models = page.locator('.rep-models');
+  await expect(models.getByRole('table').first()).toContainText('Not looked at', { timeout: 60_000 });
+  await expect(page.getByText('Run 2: Pre-specified')).toBeVisible();
+  await expect(models).toContainText('difference from Run 1');
+  await expect(page.getByText(/The label covers this project only/)).toBeVisible();
+  const cards = page.locator('.rep-sec').filter({ has: page.getByRole('heading', { name: 'Assumptions open at lock' }) });
+  await expect(cards).toContainText('MLR.2 Random sampling');
+  const robustness = page.locator('.rep-sec').filter({ has: page.getByRole('heading', { name: 'Robustness' }) });
+  await expect(robustness).toContainText(/Holds in \d of 5 alternatives: same sign, significant at 5%/);
+  for (const row of ['SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3']) await expect(robustness.getByRole('row', { name: new RegExp(`^Run \\d+: ${row}`) })).toBeVisible();
+  await shoot('report');
+
+  // The exported file holds the locked run's estimate and nothing of the run not looked at (criterion 7).
+  const html = path.join(dir, 'report.html');
+  await page.getByRole('button', { name: 'Export HTML' }).click();
+  await expect(page.getByRole('dialog', { name: 'Export HTML' })).toBeVisible();
+  await shoot('export');
+  await support.saveTo(ceteris, html);
+  await page.getByRole('button', { name: 'Save the file' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Saved to' })).toBeVisible();
+  const exported = await readFile(html, 'utf8');
+  expect(exported).toMatch(/^<!DOCTYPE html>/);
+  expect(exported).toContain('Full precision');
+
+  await closeProject();
+  await expect(page.locator('.top-title')).toHaveCount(0, { timeout: 30_000 });
+  const opened = await invoke('project:open', { path: file, groupId: null, versions });
+  const [first, second] = opened.project.runs;
+  if (!first || !second) throw new Error('The project lost its runs.');
+  await invoke('project:close', { projectId: opened.project.id, analysis: '', versions, place: null });
+  expect(exported).toContain(await educOf(file, second.id));
+  expect(exported).not.toContain(await educOf(file, first.id));
+
+  await open(file);
+  await expect(page.locator('.top-title')).toHaveText('Report', { timeout: 60_000 });
+  const combined = path.join(dir, 'project.html');
+  await support.saveTo(ceteris, combined);
+  await page.getByRole('button', { name: 'Returns to education: project menu' }).click();
+  await page.getByRole('menuitem', { name: 'Export' }).click();
+  await expect(page.getByRole('menuitem', { name: /^Report for this estimand/ })).toBeVisible();
+  await page.screenshot({ path: path.join(shots, 'report-export-menu-1512.png') });
+  await page.getByRole('menuitem', { name: /^Combined project report/ }).click();
+  await expect.poll(() => readFile(combined, 'utf8').catch(() => ''), { timeout: 60_000 }).toContain(question);
+  const project = await readFile(combined, 'utf8');
+  expect(project).toContain('1 estimand: 1 planned, 0 exploratory');
+  expect(project).not.toContain(await educOf(file, first.id));
+
+  const zip = path.join(dir, 'replication.zip');
+  await support.saveTo(ceteris, zip);
+  await fileMenu('Export', 'Replication Package…');
+  await expect.poll(() => readFile(zip).then(() => true, () => false), { timeout: 60_000 }).toBe(true);
+  const entries = unzipSync(await readFile(zip));
+  const wage1 = await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'));
+  const hash = createHash('sha256').update(wage1).digest('hex');
+  expect(Object.keys(entries).sort()).toEqual(['README.txt', 'analysis.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json']);
+  expect(entries[`data/${hash}/wage1.csv`]).toEqual(new Uint8Array(wage1));
+  const report = new TextDecoder().decode(entries['report.html']);
+  expect(report).toContain(question);
+  expect(report).toContain(await educOf(file, second.id));
+  expect(report).not.toContain(await educOf(file, first.id));
+  expect(new TextDecoder().decode(entries['analysis.py'])).toContain('statsmodels');
+  expect(new TextDecoder().decode(entries['log.jsonl'])).toContain('"type":"look"');
+});

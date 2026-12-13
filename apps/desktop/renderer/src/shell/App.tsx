@@ -2,12 +2,13 @@
 import { CSPProvider } from '@base-ui/react/csp-provider';
 import { menuCommand, type MenuCommand } from '@ceteris/contracts';
 import { useEffect, useRef, useState } from 'react';
-import { actions, useEngineStatus, useFailure, useRoute, useSession, type Route } from '../state';
+import { actions, useEngineStatus, useFailure, useRoute, useSession, type Route, type Session } from '../state';
 import { Button, TipProvider } from '../ui/buttons';
 import { Notice } from '../ui/card';
 import { PlaceContext, placeKey } from '../ui/place';
 import { transition } from '../ui/transition';
 import { attempt, FailureBoundary } from '../ui/failure';
+import { exportAs } from './report/exports';
 import { SettingsScreen } from './Settings';
 import { Sidebar } from './Sidebar';
 import { PickDataset, Start } from './Start';
@@ -15,7 +16,8 @@ import { StepFrame } from './StepFrame';
 import { DatasetLoading } from './datasets/Data';
 
 /** Carries out a File menu command as the matching button would. */
-function onMenu(command: MenuCommand, open: boolean): void {
+function onMenu(command: MenuCommand, session: Session | null, route: Route): void {
+  const open = session !== null;
   switch (command.command) {
     case 'new':
       actions.navigate({ screen: 'start', groupId: null });
@@ -32,6 +34,9 @@ function onMenu(command: MenuCommand, open: boolean): void {
       return;
     case 'close':
       if (open) attempt(actions.closeProject());
+      return;
+    case 'export':
+      if (session) attempt(exportAs(command.export, session, route.screen === 'estimand' ? route.threadId : null));
   }
 }
 
@@ -82,9 +87,14 @@ export function App() {
   const engine = useEngineStatus();
   const failure = useFailure();
 
-  const open = useRef(false);
-  open.current = session !== null;
-  useEffect(() => window.ceteris.on('app:menu', (command) => { onMenu(menuCommand.parse(command), open.current); }), []);
+  const latest = useRef({ session, route });
+  latest.current = { session, route };
+  useEffect(() => window.ceteris.on('app:menu', (command) => { onMenu(menuCommand.parse(command), latest.current.session, latest.current.route); }), []);
+  const estimandOpen = session !== null && route.screen === 'estimand';
+  const estimands = (session?.project.threads.length ?? 0) > 0;
+  useEffect(() => {
+    attempt(window.ceteris.invoke('menu:exports', { project: session !== null, estimands, estimand: estimandOpen }));
+  }, [session !== null, estimands, estimandOpen]);
 
   const screen = useShownRoute(route, session?.project.id ?? null);
   const key = screen.screen === 'start' ? placeKey(false, 'start') : placeKey(session !== null, screenKey(screen));

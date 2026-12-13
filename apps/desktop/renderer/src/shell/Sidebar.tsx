@@ -22,6 +22,7 @@ import { ContextMenu, Menu, MenuChoices, MenuItem, MenuSeparator, SubMenu } from
 import { transition } from '../ui/transition';
 import appIcon from '../../../../../docs/design/app-icon.svg';
 import { attempt } from '../ui/failure';
+import { ExportMenu } from './report/exports';
 import { SEARCH_KEY, SearchPalette, isSearchKey, mac } from './SidebarSearch';
 import { STAGES, STEP_NAMES, datasetChip, library, projectTree, type EstimandEntry, type ProjectRow } from './tree';
 
@@ -246,6 +247,8 @@ function ProjectItem({
 }) {
   const { setNodeRef, listeners } = useDraggable({ id: row.id, data: { kind: 'project', name: row.name, groupId } });
   const [menu, setMenu] = useState(false);
+  const session = useSession();
+  const route = useRoute();
   if (naming?.kind === 'renameProject' && naming.projectId === row.id)
     return (
       <NameField
@@ -305,6 +308,12 @@ function ProjectItem({
               New group
             </MenuItem>
           </SubMenu>
+          {row.open && session && (
+            <>
+              <MenuSeparator />
+              <ExportMenu session={session} threadId={route.screen === 'estimand' ? route.threadId : null} />
+            </>
+          )}
           {!row.open && row.path && (
             <>
               <MenuSeparator />

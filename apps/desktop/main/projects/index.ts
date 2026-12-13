@@ -5,8 +5,8 @@ import { dialog, type BrowserWindow, type MessageBoxOptions, type OpenDialogOpti
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { Handlers } from '../ipc';
-import { pack, readme, renamed, unpack, versionWarnings } from './ctrs';
-import { serial, writeAtomic } from './files';
+import { pack, readme, renamed, replicationReadme, unpack, versionWarnings, type Versions } from './ctrs';
+import { serial, withExtension, writeAtomic } from './files';
 import { libraryFile } from './library';
 import { workingCopies } from './working';
 
@@ -32,36 +32,50 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     return projectId;
   };
 
-  async function writeCtrs(projectId: string, target: string, analysis: string, versions: EngineVersions): Promise<void> {
+  /** What a .ctrs file and the replication package share: the log, every dataset as loaded, analysis.py and the versions. */
+  async function shared(projectId: string, analysis: string, versions: EngineVersions): Promise<{ files: Record<string, Uint8Array | string>; running: Versions }> {
     const project = await working.project(projectId);
     const running = { app: version, ...versions };
     const files: Record<string, Uint8Array | string> = {
-      'recipe.json': await working.raw(projectId, 'recipe.json'),
       'log.jsonl': await working.raw(projectId, 'log.jsonl'),
-      'results.json': await working.raw(projectId, 'results.json'),
       'analysis.py': analysis,
       'versions.json': `${JSON.stringify(running, null, 2)}\n`,
-      'README.txt': readme(running),
     };
     for (const { meta } of project.datasets) {
       const { hash, name, bytes } = await working.readData(projectId, meta.hash);
       files[`data/${hash}/${name}`] = bytes;
     }
+    return { files, running };
+  }
+
+  async function writeCtrs(projectId: string, target: string, analysis: string, versions: EngineVersions): Promise<void> {
+    const { files, running } = await shared(projectId, analysis, versions);
+    files['recipe.json'] = await working.raw(projectId, 'recipe.json');
+    files['results.json'] = await working.raw(projectId, 'results.json');
+    files['README.txt'] = readme(running);
     await writeAtomic(target, await pack(files));
   }
 
-  async function chooseTarget(name: string): Promise<string | null> {
-    const options: SaveDialogOptions = {
-      title: 'Save project: the file includes its data',
-      message: 'The project file always contains its datasets, so sharing it shares the data.',
-      defaultPath: `${name.replace(/[/\\:*?"<>|]/g, '-')}.ctrs`,
-      filters: [{ name: 'Ceteris project', extensions: ['ctrs'] }],
-    };
+  /** The save dialog; the path it answers, with the extension added when the user left it off, or null when cancelled. */
+  async function chooseSave(options: SaveDialogOptions, extension: string): Promise<string | null> {
     const owner = window();
     const { canceled, filePath } = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
     if (canceled || !filePath) return null;
-    return filePath.endsWith('.ctrs') ? filePath : `${filePath}.ctrs`;
+    return withExtension(filePath, extension);
   }
+
+  const plainName = (name: string) => name.replace(/[/\\:*?"<>|]/g, '-');
+
+  const chooseTarget = (name: string) =>
+    chooseSave(
+      {
+        title: 'Save project: the file includes its data',
+        message: 'The project file always contains its datasets, so sharing it shares the data.',
+        defaultPath: `${plainName(name)}.ctrs`,
+        filters: [{ name: 'Ceteris project', extensions: ['ctrs'] }],
+      },
+      'ctrs',
+    );
 
   async function pickProject(): Promise<string | null> {
     const options: OpenDialogOptions = { properties: ['openFile'], filters: [{ name: 'Ceteris project', extensions: ['ctrs'] }] };
@@ -199,6 +213,26 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
       if (saved.projectId !== projectId) await library.fileWith(saved.projectId, projectId);
       return { path: saved.path, projectId: saved.projectId };
     },
+
+    'project:exportPackage': ({ projectId, report, analysis, versions }) =>
+      inCopy(opened(projectId), async () => {
+        const { name } = await working.project(projectId);
+        const target = await chooseSave(
+          {
+            title: 'Export replication package: it includes the data',
+            message: 'The replication package contains its datasets, so sharing it shares the data.',
+            defaultPath: `${plainName(name)} replication.zip`,
+            filters: [{ name: 'Zip archive', extensions: ['zip'] }],
+          },
+          'zip',
+        );
+        if (target === null) return null;
+        const { files, running } = await shared(projectId, analysis, versions);
+        files['report.html'] = report;
+        files['README.txt'] = replicationReadme(running);
+        await writeAtomic(target, await pack(files));
+        return target;
+      }),
 
     async 'project:close'({ projectId, analysis, versions, place }) {
       const closed = await inCopy(opened(projectId), async () => {

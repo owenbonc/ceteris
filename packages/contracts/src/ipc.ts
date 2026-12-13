@@ -10,6 +10,8 @@ const done = z.void();
 const projectId = z.strictObject({ projectId: id });
 // The library versions the engine reported: a .ctrs file records them, and opening one compares them (5.11).
 const versions = initResult.shape.versions;
+// A report or script the renderer hands main to write; capped so one message can't exhaust main's memory.
+const document = z.string().max(2 ** 25);
 
 export const pickedFile = z.strictObject({ name: id, format: fileFormat, bytes: z.instanceof(Uint8Array) });
 export type PickedFile = z.infer<typeof pickedFile>;
@@ -84,6 +86,12 @@ export const channels = {
   'settings:set': { input: settings, output: done },
   // Opens the file dialog for CSV, XLSX or .dta and reads the chosen file; null when cancelled.
   'dataset:pick': { input: none, output: pickedFile.nullable() },
+  // Which of File › Export's items apply: a project is open, it has an estimand, an estimand is open.
+  'menu:exports': { input: z.strictObject({ project: z.boolean(), estimands: z.boolean(), estimand: z.boolean() }), output: done },
+  // A copied table in the two forms Word, Excel and Google Docs paste (5.10).
+  'clipboard:table': { input: z.strictObject({ html: z.string(), text: z.string() }), output: done },
+  // Saves a report (HTML) or the Python script where the user picks in main's dialog; the path, or null when cancelled.
+  'file:save': { input: z.strictObject({ name: id, kind: z.enum(['html', 'python']), content: document }), output: id.nullable() },
   'project:recent': { input: none, output: z.array(recentProject) },
   // Remove from list: the file stays on disk.
   'project:forget': { input: z.strictObject({ path: id }), output: done },
@@ -129,6 +137,9 @@ export const channels = {
     input: projectId.extend({ as: z.boolean(), analysis: z.string(), versions }),
     output: z.strictObject({ path: id, projectId: id }).nullable(),
   },
+  // The replication package (5.10): a .zip of the working copy's data and log, with this report (masked as the app
+  // shows it), analysis.py and the versions, written where the user picks in main's dialog; null when cancelled.
+  'project:exportPackage': { input: projectId.extend({ report: document, analysis: z.string(), versions }), output: id.nullable() },
   // Writes a saved project's .ctrs file; asks Save, Don't save or Cancel for a project never saved, where Don't save
   // deletes the working copy.
   // place: the step open as it closes, which reopening returns to; null keeps the one recorded before.
@@ -143,6 +154,10 @@ export type Channel = keyof Channels;
 export type ChannelInput<C extends Channel> = z.infer<Channels[C]['input']>;
 export type ChannelOutput<C extends Channel> = z.infer<Channels[C]['output']>;
 
+/** The Export submenu's items (5.10): this estimand's report, the combined report, the script, the replication package. */
+export const exportKind = z.enum(['report', 'projectReport', 'python', 'package']);
+export type ExportKind = z.infer<typeof exportKind>;
+
 /**
  * A File or View menu command, which the renderer carries out as its own buttons do. sample: File › Open sample dataset.
  * The View menu's are the sidebar's menu's second route (4.1): moveSections swaps Groups and Projects.
@@ -150,6 +165,7 @@ export type ChannelOutput<C extends Channel> = z.infer<Channels[C]['output']>;
 export const menuCommand = z.union([
   z.strictObject({ command: z.enum(['new', 'import', 'save', 'saveAs', 'close', 'moveSections', 'collapseAll', 'expandAll']) }),
   z.strictObject({ command: z.literal('sample'), sample: sampleName }),
+  z.strictObject({ command: z.literal('export'), export: exportKind }),
   z.strictObject({ command: z.literal('sort'), sort: sidebarLayout.shape.sort }),
 ]);
 export type MenuCommand = z.infer<typeof menuCommand>;

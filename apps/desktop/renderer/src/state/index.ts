@@ -454,6 +454,17 @@ export const actions = {
     await refreshLibrary();
   },
 
+  /** The replication package (5.10): main zips the working copy's data and log with projectId's report and analysis.py. */
+  async exportPackage(projectId: string, report: string): Promise<string | null> {
+    const still = () => {
+      const { project } = current();
+      if (project.id !== projectId) throw new Error('The project this report came from is no longer open, so no replication package was saved.');
+      return project;
+    };
+    const [analysis, running] = await Promise.all([script(still()), versions()]);
+    return queued(() => api().invoke('project:exportPackage', { projectId: still().id, report, analysis, versions: running }));
+  },
+
   /** The warnings the project opened with stay dismissed while it is open, on every step. */
   dismissWarnings(): void {
     set({ session: { ...current(), warnings: [] } });
@@ -650,9 +661,9 @@ export const actions = {
    * Runs, through the bridge: an existing run with the same spec and hashes reopens, with no new run and no new look
    * (5.10), except that one the app made for a standard robustness row becomes the user's, as a new run would (5.10).
    * Estimating never unlocks: Model unlocks a locked estimand when its model changes. warnings: the engine's notes on
-   * the built terms, such as rows a log left out (5.5).
+   * the built terms, such as rows a log left out (5.5); reopened: an existing run came back.
    */
-  async estimate(threadId: string, spec: ModelSpec, parentId?: string): Promise<{ run: Run; view: RunView; warnings: string[] }> {
+  async estimate(threadId: string, spec: ModelSpec, parentId?: string): Promise<{ run: Run; view: RunView; warnings: string[]; reopened: boolean }> {
     const { dataset } = domain.threadOf(current().project, threadId);
     if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
     const { clean, terms } = domain.datasetOf(current().project, dataset);
@@ -662,7 +673,7 @@ export const actions = {
     if (existing && !domain.appMade(current().log, existing.id)) {
       const view = await theBridge().estimate(current().project, existing.id);
       show(threadId, existing.id);
-      return { run: existing, view, warnings };
+      return { run: existing, view, warnings, reopened: true };
     }
 
     const fresh: Run = { id: newId(), createdAt: now(), ...key, ...(parentId !== undefined && { parentId }), tests: [] };
@@ -683,7 +694,7 @@ export const actions = {
       });
     }
     show(threadId, run.id);
-    return { run, view: await theBridge().estimate(current().project, run.id), warnings };
+    return { run, view: await theBridge().estimate(current().project, run.id), warnings, reopened: false };
   },
 
   /**

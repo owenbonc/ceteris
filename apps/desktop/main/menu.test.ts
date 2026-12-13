@@ -1,9 +1,9 @@
 import { menuCommand } from '@ceteris/contracts';
 import type { MenuItemConstructorOptions } from 'electron';
 import { expect, test, vi } from 'vitest';
-import { appMenu } from './menu';
+import { appMenu, setExports } from './menu';
 
-vi.mock('electron', () => ({ Menu: { buildFromTemplate: (template: unknown) => template } }));
+vi.mock('electron', () => ({ Menu: { buildFromTemplate: (template: unknown) => template, getApplicationMenu: () => null } }));
 
 type Item = MenuItemConstructorOptions & { submenu?: Item[] };
 
@@ -40,3 +40,30 @@ test('the ticked sort and the move follow the stored layout', () => {
   expect(items[0]?.submenu?.find((s) => s.checked)?.label).toBe('Date created');
   expect(items[1]?.label).toBe('Move Groups above Projects');
 });
+
+test('a menu rebuilt for a new sidebar layout keeps File › Export enabled for what is open', () => {
+  setExports({ project: true, estimands: true, estimand: false });
+  expect(exportsEnabled()).toEqual([
+    ['Report for This Estimand', false],
+    ['Combined Project Report', true],
+    ['Python Script', true],
+    ['Replication Package…', true],
+  ]);
+});
+
+test('the combined report stays disabled while the project has no estimand, as in the in-app menu', () => {
+  setExports({ project: true, estimands: false, estimand: false });
+  expect(exportsEnabled()).toEqual([
+    ['Report for This Estimand', false],
+    ['Combined Project Report', false],
+    ['Python Script', true],
+    ['Replication Package…', true],
+  ]);
+});
+
+function exportsEnabled() {
+  const template = appMenu(() => null, { first: 'groups', sort: 'name' }) as unknown as Item[];
+  const file = template.find((m) => m.label === 'File')?.submenu ?? [];
+  const exports = (file.find((i) => i.label === 'Export')?.submenu ?? []) as Item[];
+  return exports.map((i) => [i.label, i.enabled]);
+}

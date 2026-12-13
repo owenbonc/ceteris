@@ -54,6 +54,9 @@ export function parseJson<T>(schema: z.ZodType<T>, text: string, what: string): 
   return parsed.data;
 }
 
+/** A save dialog's path with the extension added when the user left it off, as Linux's dialog never adds one. */
+export const withExtension = (file: string, extension: string): string => (file.endsWith(`.${extension}`) ? file : `${file}.${extension}`);
+
 /** A file name with no folder in it, so data/<hash>/<name> stays inside data/. */
 export function safeName(name: string): string {
   if (name !== path.basename(name) || name.includes('\\') || name === '.' || name === '..') throw new Error(`“${name}” isn’t a plain file name.`);

@@ -6,4 +6,4 @@ export { Formula, TestBuilder, TestList, type TestBuilderProps, type TestItem, t
 export { Helpers, type AtRequest, type HelperItem, type HelpersProps } from './helpers';
 export { helperRequests } from './helperRequests';
 export { ASKS, isRestrictionTest, listed, nullOf, questionOf, seName, statOf, termsOf, wordsOf, type Ask, type Line, type TestOf } from './hypothesis';
-export { robustnessSummary, type RobustnessSummary, type ShownCoef } from './robustness';
+export { robustnessSummary, rowName, type RobustnessSummary, type ShownCoef } from './robustness';

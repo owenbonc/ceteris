@@ -440,12 +440,14 @@ describe('a column’s type', () => {
 describe('runs', () => {
   it('records a new model as a run, and reopens it for the same spec with no new run and no new entry (5.10)', async () => {
     const threadId = await ready();
-    const { run, view } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const { run, view, reopened } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
     expect(view).toMatchObject({ runId: run.id, visibility: 'hidden', fit: { state: 'hidden' } });
+    expect(reopened).toBe(false);
     expect(types(session().log).at(-1)).toBe('run');
     const before = session().log.length;
     const again = await store.actions.estimate(threadId, spec(['exper', 'educ']));
     expect(again.run).toEqual(run);
+    expect(again.reopened).toBe(true);
     expect(session().log).toHaveLength(before);
     expect(session().project.runs).toHaveLength(1);
     expect(main.copies.get(session().project.id)?.results).toHaveProperty(run.id);
