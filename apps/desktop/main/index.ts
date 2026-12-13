@@ -1,10 +1,11 @@
 // Electron main: serves the app from app://ceteris/ under a strict CSP, refuses every other request, and answers IPC.
-import { app, BrowserWindow, protocol, session } from 'electron';
+import { app, BrowserWindow, Menu, protocol, session } from 'electron';
 import { appendFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pickDataset } from './dataset';
 import { serve } from './ipc';
+import { appMenu } from './menu';
 import { projectFiles } from './projects';
 import { settingsFile } from './settings';
 import { checkUpdate } from './update';
@@ -139,6 +140,7 @@ void app.whenReady().then(() => {
     'dataset:pick': () => (window ? pickDataset(window) : null),
     ...projects.handlers,
   });
+  Menu.setApplicationMenu(appMenu(() => window));
   const hold = holdFor(projects.isOpen);
   app.on('before-quit', hold);
   openWindow(hold);

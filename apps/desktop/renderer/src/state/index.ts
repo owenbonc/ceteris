@@ -34,12 +34,16 @@ import { createBridge, type Bridge } from '@ceteris/engine-bridge';
 import * as domain from '@ceteris/project';
 import { useSyncExternalStore } from 'react';
 
-/** Where the main area is. start: the composer for a new project, filed in a group when groupId is set (4.1). */
+/**
+ * Where the main area is. start: the composer for a new project, filed in a group when groupId is set (4.1). settings:
+ * General or one of Help's pages (5.13); entry: the Why page's entry an info link opened.
+ */
 export type Route =
   | { screen: 'start'; groupId: string | null }
   | { screen: 'dataset'; dataset: string; step: DatasetStep }
   | { screen: 'estimand'; threadId: string; step: EstimandStep }
-  | { screen: 'settings' };
+  | { screen: 'settings'; page: SettingsPage; entry?: string };
+export type SettingsPage = 'general' | 'about' | 'howto' | 'why';
 
 /** The open project: its state, file path (null until first saved), log and the warnings it opened with. */
 export type Session = { project: Project; path: string | null; log: LogEntry[]; warnings: string[] };
@@ -351,8 +355,11 @@ export const actions = {
     set({ settings });
   },
 
-  /** Loads another dataset, comparing its rows with each of the project's both ways (5.4); the same file twice is the same dataset. */
-  async addDataset(source: DatasetSource): Promise<void> {
+  /**
+   * Loads another dataset, comparing its rows with each of the project's both ways (5.4); the same file twice is the same
+   * dataset. Answers its hash.
+   */
+  async addDataset(source: DatasetSource): Promise<string> {
     const { meta, bytes, name } = await read(source);
     const { project } = current();
     if (!project.datasets.some((d) => d.meta.hash === meta.hash)) {
@@ -364,6 +371,7 @@ export const actions = {
       await persist((latest) => domain.addDataset(latest, { dataset: { meta, clean: [], terms: [], overlap }, now: now() }));
     }
     actions.navigate({ screen: 'dataset', dataset: meta.hash, step: 'data' });
+    return meta.hash;
   },
 
   /** Logs each Clean block that changed as a sample change, and answers what the engine said of the pipeline (5.2). */

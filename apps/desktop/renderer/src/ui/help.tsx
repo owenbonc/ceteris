@@ -1,0 +1,284 @@
+// Help's entries (SPEC 5.13), written once and shared by Help and the info links beside each rule, so the two can't drift.
+import { actions } from '../state';
+import { Icon } from './icons';
+import { Tip } from './buttons';
+import { StatusLegend } from './status';
+
+/** Every entry has the same shape: the rule in one line, why it exists, what it means for the user's work, its source. */
+export type HelpEntry = { id: string; title: string; rule: string; why: string; means: string; source: string };
+
+export const WHY: HelpEntry[] = [
+  {
+    id: 'lockrule',
+    title: "Why the result waits for the lock",
+    rule: "The result on your variable of interest appears when you lock the model with Lock and see result: its estimate, t, p and confidence interval; the same for every term built from it; any joint test that includes them; their interpretation helpers; and R-squared, adjusted R-squared and the overall F. Its standard error and the minimum detectable effect show before, since they give away neither sign nor size. Locking a model is that model's look, and it is logged. An estimand is the quantity you set out to estimate: the coefficient on your variable of interest, for a given outcome, unit and reading. One started before any result on its dataset has been seen is planned; one started after another estimand's result was seen is marked Exploratory, and so is one asked on data that shares more than 10 percent of its rows with the data its lead came from.",
+    why: "Trying models is so cheap here that live results would invite searching for significance, even without meaning to. R-squared waits too, because comparing it across models that add or drop a term built from your variable of interest shows whether that term matters. An estimand prompted by a result is weaker evidence than one written beforehand: checking twelve subgroups at 5 percent finds at least one \"significant\" by chance about half the time.",
+    means: "Having a position is fine: the lock asks only that your position doesn't decide which evidence counts. Change the model as often as you like; nothing is blocked. You can lock, see the result, then change the model: that unlocks it, the changed model starts hidden, and the run you saw stays in History. The report says \"Pre-specified\" if the model you report was the first one you locked, otherwise \"Chosen after looking at M of N models\". Locking a different model after a look asks Why switch to this model?; the answer is optional, and the report shows it or \"no reason given\". Write the subgroups you mean to study before the first lock, so they count as planned; an exploratory estimand is never blocked, and the report says which is which. To test a lead as a planned estimand, add data you have not looked at and use Ask on another dataset.",
+    source: "Gelman and Loken, the garden of forking paths; CMA and European Commission guidance on econometric evidence.",
+  },
+  {
+    id: 'question',
+    title: "The estimand comes first",
+    rule: "The outcome, the variable of interest and the sign you expect are set on the Estimand page, before the first estimate. At the first estimate all three are fixed: the sign can't be edited, and changing the outcome or the variable of interest starts a new estimand in the same project, with its own expected sign, history and lock.",
+    why: "A sign picked after seeing the estimate is not a prediction, and switching the outcome or the variable of interest after a look is a search across results. Fixing them first makes the test you run later a test of what you set out to ask.",
+    means: "Pick the sign in one tap; None and Unsure are honest answers. It shows beside the result on Result and in the report, so you and a reader see whether theory and data agreed. The report lists every estimand.",
+    source: "Gelman and Loken, the garden of forking paths.",
+  },
+  {
+    id: 'se',
+    title: "Standard errors",
+    rule: "HC1 robust standard errors are the headline. Once any model in an estimand has under 250 rows, an HC3 column sits beside them for every model in that estimand and the conclusion follows HC3. Once on, it never switches off for that estimand. No test picks the type.",
+    why: "HC1 is what Stata and most published work report, so you can check numbers. HC3 behaves better in small samples. Choosing by a pretest distorts the final test.",
+    means: "If HC1 and HC3 disagree at the 5 percent level, the reading calls the result borderline. Changing only the SE type after a look keeps the estimate and R-squared you already saw; the new t, p, confidence interval and F wait for the next lock.",
+    source: "Long and Ervin (2000).",
+  },
+  {
+    id: 'mde',
+    title: "Minimum detectable effect",
+    rule: "Before the lock, beside Lock and see result, the app shows the smallest effect this model could reliably detect: 2.8 times the standard error.",
+    why: "It tells you whether this data can detect an effect worth knowing, without revealing the estimate's sign or size.",
+    means: "If the smallest detectable effect is larger than any effect you would find plausible, a \"no effect\" result will not mean much.",
+    source: "5 percent two-sided test with 80 percent power (1.96 + 0.84 = 2.8).",
+  },
+  {
+    id: 'status',
+    title: "Assumption statuses",
+    rule: "A testable assumption looks fine when its tests don't reject at 5 percent, and is violated when they do. One the data can't test never shows looks fine; its best status is reasoned through.",
+    why: "A pass on something that was never tested would be a fake test.",
+    means: "Looks fine means no evidence against, not confirmed. Open assumptions never block the lock; the report lists them.",
+    source: "Wooldridge, Introductory Econometrics, assumptions MLR.1 to MLR.6.",
+  },
+  {
+    id: 'collinear',
+    title: "No perfect collinearity (MLR.3)",
+    rule: "A column that never varies, or a term that is an exact combination of other terms, can't enter a model. Clean notes a column that never varies; Model stops the estimate and names the terms that are collinear.",
+    why: "With no variation, or with an exact combination, the data can't tell the terms' effects apart, so there is no single set of estimates.",
+    means: "Leave the column out, or drop one term of the combination; with dummies, the base group is left out for you. Terms that move closely together without being exact are a different matter: they cost precision, show as a VIF on Check, and are not a violation.",
+    source: "Wooldridge, Introductory Econometrics, assumption MLR.3.",
+  },
+  {
+    id: 'label',
+    title: "The report's label",
+    rule: "The report labels the model you report \"Pre-specified\" when it was the locked model at the moment of this estimand's first look. Otherwise it says \"Chosen after looking at M of N models\": M is the runs you had seen before the reported model was last locked, N the runs made before that lock, the reported model included.",
+    why: "A reader needs to know whether the model was settled before or after results were seen.",
+    means: "Lock the model you believe in first. You can still unlock and change it; the label then says so. It covers this project only: work done elsewhere on the same data can't be counted.",
+    source: "CMA and European Commission guidance on econometric evidence.",
+  },
+  {
+    id: 'sample',
+    title: "No rows dropped to improve fit",
+    rule: "Clean can drop or mark rows for reasons of validity. Unusual points are flagged, never deleted from the main model; the estimate without them is a Robustness row. A filter on the outcome shows a selection warning.",
+    why: "Dropping rows because of what they do to the result, or cutting the sample on the outcome, biases the estimate.",
+    means: "Clean changes made after your first look are listed in the report as sample changes.",
+    source: "Wooldridge, Introductory Econometrics, chapters 9 and 17.",
+  },
+  {
+    id: 'logs',
+    title: "No log of zero or a negative value",
+    rule: "A log is refused when the variable has zero or negative values. You choose: leave those rows out, or keep the variable in levels. There is no log of x plus a constant.",
+    why: "Results from log(x + c) depend on the constant and on the units of x.",
+    means: "Leaving rows out of the outcome is selection on y, so that choice carries a selection warning.",
+    source: "Chen and Roth (2024).",
+  },
+  {
+    id: 'kept',
+    title: "What is kept and logged",
+    rule: "Every model you estimate is kept, with when you first saw its result. The project file holds the original data untouched, every change as a recipe, a log of every run, look, lock and unlock, and a Python script that reruns it all.",
+    why: "A reader can only trust a result if they can see every specification tried, not just the one reported.",
+    means: "The report and the export list every model, seen or not. The log records honest work; it doesn't prove it. Files opened outside the app show every run's full results.",
+    source: "CMA and European Commission guidance on econometric evidence.",
+  },
+  {
+    id: 'device',
+    title: "What never leaves this device",
+    rule: "Your dataset never leaves this device. No request sends rows anywhere.",
+    why: "Research data is often confidential, and you shouldn't have to trust a server with it.",
+    means: "The app works offline. A project file contains the data, and the save dialog says so before you share one.",
+    source: "SPEC rule 1.",
+  },
+];
+
+export function RuleEntry({ entry }: { entry: HelpEntry }) {
+  return (
+    <dl className="rule">
+      <dt>The rule</dt>
+      <dd>{entry.rule}</dd>
+      <dt>Why</dt>
+      <dd>{entry.why}</dd>
+      <dt>What it means for you</dt>
+      <dd>{entry.means}</dd>
+      <dt>Source</dt>
+      <dd>{entry.source}</dd>
+    </dl>
+  );
+}
+
+/** The statuses entry carries the legend above its rule. */
+export const entryExtra = (id: string) => (id === 'status' ? <StatusLegend /> : null);
+
+/** A small link beside a rule's effect that opens its entry in Help (section 10). */
+export function InfoLink({ entry }: { entry: string }) {
+  const found = WHY.find((e) => e.id === entry);
+  if (!found) throw new Error(`Help has no entry ${entry}.`);
+  const label = `Why: ${found.title}`;
+  return (
+    <Tip label={label}>
+      <button type="button" className="info" aria-label={label} onClick={() => { actions.navigate({ screen: 'settings', page: 'why', entry }); }}>
+        <Icon name="info" small />
+      </button>
+    </Tip>
+  );
+}
+
+const STEPS: [string, string, string][] = [
+  ['Datasets', 'Data', "Load a file or a sample, say where it came from, and check each column's type. The plus on the Datasets heading loads another."],
+  ['', 'Clean', 'Read the health check, then add blocks that drop or mark rows. The original data never changes.'],
+  ['', 'Summary', 'Look at summary statistics, distributions and correlations.'],
+  [
+    'Estimands',
+    'Estimand',
+    'Its own row in the sidebar opens its page. Write its question in one line, pick its dataset, and name the outcome, the variable of interest and the sign you expect. Ask on another dataset copies it onto other data.',
+  ],
+  ['', 'Model', 'Drag variables into the equation and press Estimate. Test what belongs in the model.'],
+  ['', 'Check', 'Open each assumption, then Lock and see result.'],
+  ['', 'Result', 'Read the result and test hypotheses about it.'],
+  ['', 'Robustness', 'See what changes under other reasonable choices.'],
+  ['', 'Report', "Read this estimand's report, then export it and the Python script. The project's menu exports every estimand in one report."],
+];
+
+const KEYS: [string[], string][] = [
+  [['Enter'], 'Add the focused variable to the equation; confirm a dialog'],
+  [['Delete'], 'Remove the focused term'],
+  [['Alt'], 'Move the focused term, with ← or →'],
+  [['/'], 'Search the variables on Model'],
+  [['Space'], "Open a variable's details"],
+  [['↑', '↓'], 'Previous or next assumption card'],
+  [['Esc'], 'Close a panel, card or dialog'],
+  [['Tab'], 'Move to the next control'],
+];
+
+export function HowTo() {
+  return (
+    <div className="stack doc-stack">
+      <p className="measure">
+        A project is one investigation: its datasets and the estimands it studies on them. An estimand is the quantity you set out to estimate: the
+        coefficient on your variable of interest, for a given outcome, unit of observation and reading. Each starts from a question in one line, such as
+        “What is the effect of education on wages?”. The sidebar shows the project in two sections, Datasets with one entry per dataset and Estimands with
+        one entry per estimand. Each step ends at a decision at the bottom right; a step joins the sidebar when you reach it, and stays there.
+      </p>
+      <table className="wrap">
+        <thead>
+          <tr>
+            <th className="l">Section</th>
+            <th className="l">Step</th>
+            <th className="l">What you do</th>
+          </tr>
+        </thead>
+        <tbody>
+          {STEPS.map(([section, step, what]) => (
+            <tr key={step}>
+              <td>
+                <b>{section}</b>
+              </td>
+              <td className="l">{step}</td>
+              <td className="l">{what}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div>
+        <h3>Keyboard</h3>
+        <dl className="keys">
+          {KEYS.map(([keys, what]) => (
+            <div key={what} className="key-row">
+              <dt>
+                {keys.map((key) => (
+                  <kbd key={key} className="kbd">
+                    {key}
+                  </kbd>
+                ))}
+              </dt>
+              <dd>{what}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </div>
+  );
+}
+
+const NOTICES: [string, string, string][] = [
+  ['Pyodide', 'running Python on this device', 'Mozilla Public Licence 2.0'],
+  ['pandas', 'data tables', 'BSD 3-Clause'],
+  ['NumPy', 'arrays', 'BSD 3-Clause'],
+  ['SciPy', 'distributions', 'BSD 3-Clause'],
+  ['statsmodels', 'estimation and tests', 'BSD 3-Clause'],
+  ['Electron', 'the desktop shell', 'MIT'],
+  ['Google Sans Flex, Google Sans Code', 'typefaces', 'SIL Open Font Licence 1.1'],
+];
+
+/** version: the app's; engine: the library versions the engine reported, once it is ready. */
+export function About({ version, engine }: { version: string | null; engine: string | null }) {
+  return (
+    <div className="stack doc-stack">
+      <p className="read measure">
+        Ceteris is an all-in-one tool for econometrics. It takes you from a dataset or a research question to a diagnosed, defensible estimate, in the order
+        an applied econometrician works: prepare the data, specify a model that fits the question, check it, and only then test.
+      </p>
+      <p className="measure">
+        Its Detailed explanations also teach, so it works for learning econometrics as well as for doing it. This version covers regression on cross-section
+        data.
+      </p>
+      <dl className="rule">
+        <dt>Version</dt>
+        <dd className="tn">{version ?? '…'}</dd>
+        <dt>Engine</dt>
+        <dd className="tn" role="status">
+          {engine ?? 'Starting…'}
+        </dd>
+        <dt>Licence</dt>
+        <dd>Open source under the MIT licence. Licences, the textbook citation and third-party notices are below.</dd>
+        <dt>Your data</dt>
+        <dd>Stays on this device. Nothing is uploaded, and the app works offline.</dd>
+      </dl>
+      <h3>Licences</h3>
+      <dl className="rule">
+        <dt>Ceteris</dt>
+        <dd>An all-in-one tool for econometrics. MIT licence. Copyright (c) 2026 the Ceteris authors.</dd>
+        <dt>Sample datasets</dt>
+        <dd>
+          From the <span className="tn">wooldridge</span> Python package, MIT licence. WAGE1, WAGE2, GPA1, HPRICE1, CEOSAL1 and 401KSUBS are bundled with the
+          app and work offline.
+        </dd>
+        <dt>Textbook</dt>
+        <dd>
+          Wooldridge, J. M. (2020). <i>Introductory Econometrics: A Modern Approach</i> (7th edition). Cengage.
+        </dd>
+        <dt>Libraries</dt>
+        <dd>Pyodide, pandas and statsmodels, each under its own licence, listed below.</dd>
+      </dl>
+      <h3>Third-party notices</h3>
+      <table className="wrap">
+        <thead>
+          <tr>
+            <th className="l">Library</th>
+            <th className="l">Used for</th>
+            <th className="l">Licence</th>
+          </tr>
+        </thead>
+        <tbody>
+          {NOTICES.map(([library, use, licence]) => (
+            <tr key={library}>
+              <td>
+                <b>{library}</b>
+              </td>
+              <td className="l">{use}</td>
+              <td className="l">{licence}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="small muted">The full text of each licence ships with the app.</p>
+    </div>
+  );
+}

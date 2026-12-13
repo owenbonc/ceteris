@@ -35,7 +35,7 @@ export function TipProvider({ children }: { children: ReactNode }) {
   );
 }
 
-type ButtonProps = ComponentProps<'button'> & { variant?: 'primary' | 'secondary' | 'quiet'; icon?: IconName; trailingIcon?: IconName };
+type ButtonProps = ComponentProps<'button'> & { variant?: 'primary' | 'secondary' | 'quiet' | 'danger'; icon?: IconName; trailingIcon?: IconName };
 
 /** A text button, for when the words carry information an icon can't ("Lock and see result", a count). */
 export function Button({ variant = 'secondary', icon, trailingIcon, className, children, type = 'button', ...rest }: ButtonProps) {

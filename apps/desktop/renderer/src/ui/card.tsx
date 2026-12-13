@@ -2,6 +2,7 @@
 import type { ComponentProps, ReactNode } from 'react';
 import { IconButton, cx } from './buttons';
 import { Icon, type IconName } from './icons';
+import { usePlaceKey, useScrollPlace } from './place';
 
 type CardProps = Omit<ComponentProps<'section'>, 'title'> & {
   title?: ReactNode;
@@ -62,5 +63,25 @@ export function DecisionBar({ back, children, note }: { back?: ReactNode; note?:
       {note && <div className="decision-note">{note}</div>}
       <div className="decision-main">{children}</div>
     </footer>
+  );
+}
+
+/** A step's scrolling body, above its decision bar: it comes back scrolled where the user left it (section 10). */
+export function StepBody({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <div className={cx('step-body', className)} ref={useScrollPlace(usePlaceKey())}>
+      {children}
+    </div>
+  );
+}
+
+/** A calm line for what the user should know, such as a warning a project opened with; actions sit at its end. */
+export function Notice({ tone = 'warn', actions, children }: { tone?: 'warn' | 'info'; actions?: ReactNode; children: ReactNode }) {
+  return (
+    <div className={cx('notice', `notice-${tone}`)} role={tone === 'warn' ? 'alert' : 'status'}>
+      <Icon name={tone === 'warn' ? 'alert' : 'info'} small />
+      <span className="notice-text">{children}</span>
+      {actions && <span className="notice-actions">{actions}</span>}
+    </div>
   );
 }
