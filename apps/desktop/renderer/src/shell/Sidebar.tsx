@@ -416,7 +416,7 @@ function Expanded({ onCollapse }: { onCollapse: () => void }) {
           </button>
         </Tip>
         <Menu label="Open a project or start a group" trigger={<IconButton icon="folderplus" size="sm" label="Open a project or start a group" />}>
-          <MenuItem icon="folder" shortcut="⌘O" onClick={() => attempt(actions.openProject(null))}>
+          <MenuItem icon="folder" shortcut="⌘O" onClick={() => { attempt(actions.openProject(null)); }}>
             Open project…
           </MenuItem>
           <MenuItem icon="plus" onClick={newGroup}>
