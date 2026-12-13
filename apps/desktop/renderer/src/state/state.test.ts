@@ -1,5 +1,5 @@
-import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectPlace, type TermRecipe, type TestRequest } from '@ceteris/contracts';
-import type { Bridge, Restore } from '@ceteris/engine-bridge';
+import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectPlace, type TermRecipe, type TestRequest } from '@ceteris/contracts';
+import { EngineError, type Bridge, type Restore } from '@ceteris/engine-bridge';
 import { modelLabel } from '@ceteris/project';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -17,12 +17,15 @@ const file = createHash('sha256').update(bytes).digest('hex');
 const sample = 'e'.repeat(64);
 const columns = ['lwage', 'educ', 'exper'].map((name) => ({ name, kind: 'numeric' as const }));
 const lookTime = '2026-12-12T15:00:00.000Z';
+const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 /** The engine's far side: answers by request type, and keeps every request it got. */
 function fakeEngine() {
   const requests: { type: string; payload: Record<string, unknown> }[] = [];
   let n = 526;
   let pipeline = { effects: [] as unknown[], warnings: [] as string[] };
+  // The engine's frame cache: the pipelines it still holds, newest last, when the test bounds it.
+  let frames: string[] | null = null;
   let intercepted: { when: (type: string, payload: Record<string, unknown>) => boolean; then: () => Promise<void> } | undefined;
   const request = (type: string, payload: Record<string, unknown>): unknown => {
     requests.push({ type, payload });
@@ -34,10 +37,16 @@ function fakeEngine() {
         return { name: payload.name, format: payload.format, rows: 1, hash: file, columns };
       case 'loadSample':
         return { meta: { name: 'WAGE1', format: 'sample', rows: 1, hash: sample, columns }, bytes };
+      case 'rows': {
+        const { pipeline } = payload.key as { pipeline: string };
+        if (frames && !frames.includes(pipeline)) throw new EngineError({ kind: 'missing-pipeline', message: 'The engine no longer holds this cleaned data.' });
+        return { total: 1, positions: [0], values: [[pipeline]] };
+      }
       case 'compareRows':
         return { share: payload.a === file ? 0.94 : 0.5 };
       case 'applyPipeline':
-        return { meta: { name: 'wage1.csv', format: 'csv', rows: 1, hash: payload.dataset, columns }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), ...pipeline };
+        frames = frames && [...frames.filter((f) => f !== digest(payload.clean)), digest(payload.clean)].slice(-8);
+        return { meta: { name: 'wage1.csv', format: 'csv', rows: 1, hash: payload.dataset, columns }, pipelineHash: digest(payload.clean), recipeHash: digest(payload.terms), ...pipeline };
       case 'estimate': {
         const spec = payload.spec as ModelSpec;
         const hc3 = payload.smallSample ? { hc3: { se: 0.03, t: 1000, p: 1000, ci: [1000, 1001] } } : {};
@@ -65,6 +74,10 @@ function fakeEngine() {
     says(said: typeof pipeline) {
       pipeline = said;
     },
+    /** Keeps only the last 8 frames, as the engine does, re-sending a lost one through the store's restore as the client does. */
+    evicts() {
+      frames = [];
+    },
     /** Makes the matching requests wait for then(), and fail if it rejects. */
     intercept(when: NonNullable<typeof intercepted>['when'], then: () => Promise<void>) {
       intercepted = { when, then };
@@ -72,7 +85,14 @@ function fakeEngine() {
     engine: {
       async request(type: string, payload: Record<string, unknown>) {
         if (intercepted?.when(type, payload)) await intercepted.then();
-        return request(type, payload);
+        try {
+          return request(type, payload);
+        } catch (error) {
+          if (!(error instanceof EngineError) || error.failure.kind !== 'missing-pipeline') throw error;
+          const key = payload.key as FrameKey;
+          request('applyPipeline', { dataset: key.dataset, ...(await restore.pipeline(key)) });
+          return request(type, payload);
+        }
       },
       cancel: () => undefined,
     } as unknown as BridgeOptions['engine'],
@@ -835,11 +855,38 @@ describe('saving and reopening', () => {
   it('re-sends a dataset the engine lost from the project’s own bytes, a sample as the CSV it was', async () => {
     await store.actions.start({ question, dataset: { sample: 'wage1' }, groupId: null });
     expect(await restore.dataset(sample)).toEqual({ type: 'loadDataset', payload: { name: 'WAGE1', format: 'csv', bytes } });
-    const { project } = session();
-    expect(await restore.pipeline({ dataset: sample, pipeline: 'b'.repeat(64), recipes: 'c'.repeat(64) })).toEqual({
-      clean: project.datasets[0]?.clean,
-      terms: project.datasets[0]?.terms,
-    });
+  });
+
+  it('rebuilds any pipeline asked for this session once the engine has dropped its frame: the data as loaded and an older preview', async () => {
+    await store.actions.start({ question, dataset: wage1, groupId: null });
+    engine.evicts();
+    const preview = (clean: CleanBlock[]) => store.engine.request('applyPipeline', { dataset: file, clean, terms: [] });
+    const filter = (value: number): CleanBlock => ({ id: `f${String(value)}`, enabled: true, kind: 'filter', params: { column: 'educ', op: '>=', value } });
+    const asLoaded = await preview([]);
+    const older = await preview([filter(0)]);
+    for (let value = 1; value <= 12; value++) await preview([filter(value)]);
+    const rows = (frame: typeof older, positions?: number[]) =>
+      store.engine.request('rows', { key: { dataset: file, pipeline: frame.pipelineHash, recipes: frame.recipeHash }, offset: 0, limit: 10, positions });
+    expect((await rows(asLoaded, [0])).values).toEqual([[asLoaded.pipelineHash]]);
+    expect((await rows(older)).values).toEqual([[older.pipelineHash]]);
+    expect(engine.of('applyPipeline').slice(-2)).toEqual([
+      { dataset: file, clean: [], terms: [] },
+      { dataset: file, clean: [filter(0)], terms: [] },
+    ]);
+  });
+
+  it('forgets the pipelines asked for longest ago, so the session’s memory of them stays small', async () => {
+    await store.actions.start({ question, dataset: wage1, groupId: null });
+    const filter = (value: number): CleanBlock => ({ id: `f${String(value)}`, enabled: true, kind: 'filter', params: { column: 'educ', op: '>=', value } });
+    const keys: FrameKey[] = [];
+    for (let value = 0; value <= 48; value++) {
+      const { pipelineHash, recipeHash } = await store.engine.request('applyPipeline', { dataset: file, clean: [filter(value)], terms: [] });
+      keys.push({ dataset: file, pipeline: pipelineHash, recipes: recipeHash });
+    }
+    const [oldest, next] = keys;
+    if (!oldest || !next) throw new Error('No frames were asked for.');
+    await expect(restore.pipeline(oldest)).rejects.toThrow('no longer holds');
+    expect(await restore.pipeline(next)).toEqual({ clean: [filter(1)], terms: [] });
   });
 });
 

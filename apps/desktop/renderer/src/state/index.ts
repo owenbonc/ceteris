@@ -202,6 +202,15 @@ async function edit(change: (project: Project) => Project): Promise<void> {
   await persist((project) => ({ project: change(project), entries: [] }));
 }
 
+/** The blocks and recipes behind each hash the engine answered this session, newest last, so a lost frame can be rebuilt. */
+const applied = { pipelines: new Map<string, CleanBlock[]>(), recipes: new Map<string, TermRecipe[]>() };
+function remember<T>(kept: Map<string, T>, hash: string, value: T): void {
+  kept.delete(hash);
+  kept.set(hash, value);
+  // shortcut: the last 48 of each, well past the engine's 8 frames; raise it if a step asks for older ones.
+  for (const old of kept.keys()) if (kept.size > 48) kept.delete(old);
+}
+
 let booted: { bridge: Bridge; ready: Promise<InitResult> } | undefined;
 
 /** The app's one engine behind the rule-5 bridge, booted on first use. Only actions.lock and actions.promote reveal. */
@@ -218,11 +227,10 @@ function boot(): { bridge: Bridge; ready: Promise<InitResult> } {
       },
       pipeline(key) {
         const { project } = current();
-        const dataset = project.datasets.find((d) => d.meta.hash === key.dataset);
-        // A run's frame comes from its snapshots; every other request works on the dataset's current pipeline.
-        const clean = project.pipelines[key.pipeline] ?? dataset?.clean;
-        const terms = project.recipes[key.recipes] ?? dataset?.terms;
-        if (!clean || !terms) return Promise.reject(new Error(`The project has no dataset ${key.dataset}.`));
+        // A run's frame comes from its snapshots; any other frame from a pipeline applied this session.
+        const clean = project.pipelines[key.pipeline] ?? applied.pipelines.get(key.pipeline);
+        const terms = project.recipes[key.recipes] ?? applied.recipes.get(key.recipes);
+        if (!clean || !terms) return Promise.reject(new Error('Ceteris no longer holds this cleaned data; open the step again to rebuild it.'));
         return Promise.resolve({ clean, terms });
       },
     },
@@ -254,7 +262,16 @@ export const engine: Pick<Bridge, 'request' | 'cancel'> & { start(): void } = {
   start() {
     theBridge();
   },
-  request: (type, payload) => theBridge().request(type, payload),
+  async request(type, payload) {
+    const result = await theBridge().request(type, payload);
+    if (type === 'applyPipeline') {
+      const { clean, terms } = payload as Parameters<typeof engine.request<'applyPipeline'>>[1];
+      const { pipelineHash, recipeHash } = result as Awaited<ReturnType<typeof engine.request<'applyPipeline'>>>;
+      remember(applied.pipelines, pipelineHash, clean);
+      remember(applied.recipes, recipeHash, terms);
+    }
+    return result;
+  },
   cancel() {
     booted?.bridge.cancel();
   },
