@@ -1,0 +1,222 @@
+import base64
+import hashlib
+import json
+import zipfile
+from io import BytesIO
+
+import numpy as np
+import pandas as pd
+import pytest
+import wooldridge
+
+from ceteris_engine import EngineError, io, protocol
+from ceteris_engine.contracts import Table
+
+
+def ask(type_: str, payload: dict, data: bytes | None = None) -> dict:
+    return json.loads(protocol.respond(json.dumps({"id": "r1", "type": type_, "payload": payload}), data))
+
+
+def xlsx(rows: list[list]) -> bytes:
+    """A minimal one-sheet workbook: numbers as values, text as inline strings, None as an empty cell."""
+
+    def ref(row: int, col: int) -> str:
+        letters, col = "", col + 1
+        while col:
+            col, rest = divmod(col - 1, 26)
+            letters = chr(65 + rest) + letters
+        return f"{letters}{row + 1}"
+
+    def cell(row: int, col: int, value) -> str:
+        if value is None:
+            return ""
+        if isinstance(value, str):
+            return f'<c r="{ref(row, col)}" t="inlineStr"><is><t>{value}</t></is></c>'
+        return f'<c r="{ref(row, col)}"><v>{value}</v></c>'
+
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    rels = "http://schemas.openxmlformats.org/package/2006/relationships"
+    doc = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    data = "".join(
+        f'<row r="{r + 1}">' + "".join(cell(r, c, v) for c, v in enumerate(row)) + "</row>"
+        for r, row in enumerate(rows)
+    )
+    parts = {
+        "[Content_Types].xml": (
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/xl/workbook.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            '<Override PartName="/xl/worksheets/sheet1.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'
+        ),
+        "_rels/.rels": f'<Relationships xmlns="{rels}"><Relationship Id="rId1" Type="{doc}/officeDocument" '
+        'Target="xl/workbook.xml"/></Relationships>',
+        "xl/workbook.xml": f'<workbook xmlns="{main}" xmlns:r="{doc}"><sheets>'
+        '<sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": f'<Relationships xmlns="{rels}"><Relationship Id="rId1" '
+        f'Type="{doc}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+        "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{main}"><sheetData>{data}</sheetData></worksheet>',
+    }
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, xml in parts.items():
+            archive.writestr(name, '<?xml version="1.0" encoding="UTF-8"?>' + xml)
+    return buffer.getvalue()
+
+
+def dta(frame: pd.DataFrame, labels: dict[str, str]) -> bytes:
+    buffer = BytesIO()
+    frame.to_stata(buffer, write_index=False, variable_labels=labels)
+    return buffer.getvalue()
+
+
+def kinds(table: Table) -> dict[str, str]:
+    return {column["name"]: column["kind"] for column in io.column_meta(table)}
+
+
+MISSING_LIKE = ["None", "NA", "N/A", "null", "."]
+
+
+def test_only_empty_cells_are_missing_so_a_real_none_category_survives():
+    text = "id,answer,income\n" + "".join(f"{i},{word},{i * 10}\n" for i, word in enumerate(MISSING_LIKE)) + "5,,\n"
+    frame = io.read_file(text.encode(), "csv").frame
+    assert frame["answer"].tolist()[:5] == MISSING_LIKE
+    assert frame["answer"].isna().tolist() == [False] * 5 + [True]
+    assert frame["income"].isna().sum() == 1
+
+
+def test_column_kinds_are_inferred_from_the_values():
+    rows = [f"{i},{i % 2},{'abc'[i % 3]},person {i},2020-01-{i % 28 + 1:02d},{i * 1.5}" for i in range(100)]
+    table = io.read_file(("id,female,region,name,day,wage\n" + "\n".join(rows)).encode(), "csv")
+    assert kinds(table) == {
+        "id": "numeric",
+        "female": "binary",
+        "region": "categorical",
+        "name": "text",
+        "day": "date",
+        "wage": "numeric",
+    }
+
+
+def test_true_and_false_read_as_a_binary_zero_one_column():
+    frame = io.read_file(b"union,wage\nTRUE,1\nFALSE,2\n,3\n", "csv").frame
+    assert frame["union"].tolist()[:2] == [1.0, 0.0]
+    assert np.isnan(frame["union"].iloc[2])
+    assert kinds(Table(frame, {}))["union"] == "binary"
+
+
+def test_a_csv_saved_in_a_windows_code_page_still_reads():
+    frame = io.read_file("city,n\nMünchen,1\n".encode("cp1252"), "csv").frame
+    assert frame["city"].tolist() == ["München"]
+
+
+@pytest.mark.parametrize(("data", "fmt"), [(b"", "csv"), (b"not a workbook", "xlsx"), (b"not stata", "dta")])
+def test_bytes_that_are_not_that_format_are_an_unreadable_file(data, fmt):
+    with pytest.raises(EngineError) as raised:
+        io.read_file(data, fmt)
+    assert raised.value.kind == "unreadable-file"
+
+
+def test_an_xlsx_reads_its_first_sheet_with_only_empty_cells_missing():
+    workbook = xlsx([["wage", "answer", 1999], [3.1, "NA", 1], [None, "None", 2], [4, None, 3]])
+    frame = io.read_file(workbook, "xlsx").frame
+    assert list(frame.columns) == ["wage", "answer", "1999"]
+    assert frame["wage"].tolist()[::2] == [3.1, 4.0]
+    assert frame["answer"].tolist()[:2] == ["NA", "None"]
+    assert frame[["wage", "answer"]].isna().sum().tolist() == [1, 1]
+
+
+def test_a_dta_file_gives_its_variable_labels_as_descriptions_and_its_value_labels_as_text():
+    source = pd.DataFrame(
+        {
+            "wage": [3.1, np.nan, 4.0],
+            "region": pd.Categorical(["north", "south", "north"]),
+            "name": ["a", "", "None"],
+            "hired": pd.to_datetime(["2020-01-01", "2020-02-01", None]),
+        }
+    )
+    table = io.read_file(dta(source, {"wage": "hourly wage", "region": ""}), "dta")
+    assert table.descriptions == {"wage": "hourly wage"}
+    assert table.frame["region"].tolist() == ["north", "south", "north"]
+    # Stata keeps a missing string as an empty one; it loads as missing, like an empty CSV cell.
+    assert table.frame["name"].isna().tolist() == [False, True, False]
+    assert io.column_meta(table) == [
+        {"name": "wage", "kind": "numeric", "description": "hourly wage"},
+        {"name": "region", "kind": "categorical"},
+        {"name": "name", "kind": "categorical"},
+        {"name": "hired", "kind": "date"},
+    ]
+
+
+@pytest.mark.parametrize("name", protocol.SAMPLES)
+def test_each_sample_is_the_wooldridge_dataset_as_bundled_bytes(name):
+    data, table = io.read_sample(name)
+    pd.testing.assert_frame_equal(table.frame, wooldridge.data(name), check_dtype=False, check_exact=True)
+    described = [column for column in io.column_meta(table) if "description" in column]
+    assert len(described) >= len(table.frame.columns) - 2
+    assert data == (io.SAMPLES / f"{name}.csv").read_bytes()
+
+
+def test_the_samples_stay_under_a_megabyte_and_carry_the_package_licence_and_citation():
+    assert sum(path.stat().st_size for path in io.SAMPLES.glob("*.csv")) < 1_000_000
+    licence = (io.SAMPLES / "LICENSE.md").read_text()
+    assert "MIT License" in licence
+    assert "Introductory Econometrics: A Modern Approach" in licence
+
+
+def test_a_sample_loads_as_the_same_dataset_as_its_file_bytes():
+    sample = ask("loadSample", {"name": "wage1"})["result"]
+    data = base64.b64decode(sample["bytes"])
+    assert sample["meta"]["hash"] == hashlib.sha256(data).hexdigest()
+    assert sample["meta"]["name"] == "WAGE1"
+    assert {"name": "female", "kind": "binary", "description": "=1 if female"} in sample["meta"]["columns"]
+    loaded = ask("loadDataset", {"name": "wage1.csv", "format": "csv"}, data)["result"]
+    assert loaded["hash"] == sample["meta"]["hash"]
+    assert loaded["rows"] == sample["meta"]["rows"] == 526
+
+
+def frame(**columns) -> pd.DataFrame:
+    return pd.DataFrame(columns)
+
+
+def test_a_copy_resaved_with_less_precision_counts_as_the_same_rows(wage1):
+    as_stata_floats = wage1.astype({name: np.float32 for name in ["wage", "lwage"]}).astype(float)
+    assert io.compare_rows(wage1, as_stata_floats) == 1.0
+    resaved = pd.read_csv(BytesIO(wage1.to_csv(index=False, float_format="%.8g").encode()))
+    assert io.compare_rows(resaved, wage1) == 1.0
+
+
+def test_the_share_counts_the_first_datasets_rows_found_in_the_second():
+    first = frame(id=range(100), educ=[12] * 100)
+    second = frame(id=range(25, 225), educ=[12] * 200, exper=range(200))
+    assert io.compare_rows(first, second) == 0.75
+    assert io.compare_rows(second, first) == 75 / 200
+
+
+def test_columns_that_cant_tell_rows_apart_give_no_share():
+    assert io.compare_rows(frame(educ=[12, 16] * 50, wage=range(100)), frame(educ=[12, 16] * 50)) is None
+    assert io.compare_rows(frame(a=[1, 2]), frame(b=[1, 2])) is None
+
+
+def test_ninety_percent_unique_rows_is_enough_to_compare():
+    ninety = frame(id=list(range(90)) + [90] * 10)
+    eighty_nine = frame(id=list(range(89)) + [89] * 11)
+    assert io.compare_rows(ninety, ninety) == 1.0
+    assert io.compare_rows(eighty_nine, ninety) is None
+
+
+def test_a_page_of_rows_keeps_each_rows_place_in_the_original_file():
+    data = frame(
+        wage=[3.1, np.nan, 4.0, np.inf],
+        name=["a", None, "c", "d"],
+        hired=pd.to_datetime(["2020-01-01", None, "2020-03-01", "2020-04-01"]),
+    )
+    page = io.rows(data.drop(index=0), offset=1, limit=2)
+    assert page == {
+        "total": 3,
+        "positions": [2, 3],
+        "values": [[4.0, "c", "2020-03-01T00:00:00"], ["inf", "d", "2020-04-01T00:00:00"]],
+    }
+    assert io.rows(data, offset=1, limit=1)["values"] == [[None, None, None]]

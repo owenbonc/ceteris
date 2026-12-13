@@ -164,8 +164,8 @@ def _apply_pipeline(p: dict[str, Any]) -> dict[str, Any]:
     recipes = _kinds(p, "terms", _RECIPES)
     digest = _hash(p, "dataset")
     dataset = _dataset(digest)
-    cleaned, clean_warnings = clean.apply_pipeline(dataset.table.frame, blocks)
-    built, term_warnings = terms.build_terms(cleaned, recipes)
+    cleaned, effects = clean.apply_pipeline(dataset.table.frame, blocks)
+    built, warnings = terms.build_terms(cleaned, recipes)
     key = (digest, content_hash(blocks), content_hash(recipes))
     _frames[key] = _Frame(built, recipes)
     _frames.move_to_end(key)
@@ -175,7 +175,8 @@ def _apply_pipeline(p: dict[str, Any]) -> dict[str, Any]:
         "meta": _meta(digest, dataset, Table(built, dataset.table.descriptions)),
         "pipelineHash": key[1],
         "recipeHash": key[2],
-        "warnings": clean_warnings + term_warnings,
+        "effects": effects,
+        "warnings": warnings,
     }
 
 

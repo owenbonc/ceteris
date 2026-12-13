@@ -111,7 +111,7 @@ def test_the_oldest_built_frame_goes_first_and_comes_back_when_resent(data_modul
     first = {"dataset": dataset, "pipeline": keys[0]["pipelineHash"], "recipes": keys[0]["recipeHash"]}
     assert ask("healthCheck", {"key": first})["error"]["kind"] == "missing-pipeline"
     pipeline(dataset, blocks[0])
-    assert ask("healthCheck", {"key": first})["error"]["kind"] != "missing-pipeline"
+    assert ask("healthCheck", {"key": first})["ok"] is True
 
 
 def test_a_malformed_model_spec_is_refused_in_plain_english(data_modules):

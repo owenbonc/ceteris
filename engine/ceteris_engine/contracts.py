@@ -22,6 +22,7 @@ type Project = dict[str, Any]
 type ColumnRef = dict[str, Any]  # {name, kind}
 
 type ColumnMeta = dict[str, Any]
+type BlockEffect = dict[str, Any]  # {block, dropped, changed}
 type HealthReport = dict[str, Any]
 type RowsResult = dict[str, Any]
 type SummaryResult = dict[str, Any]
