@@ -101,8 +101,17 @@ export const diagnoseResult = z.strictObject({
   residuals: z.array(z.number()),
   leverage: z.array(z.number()),
   cooks: z.array(z.number()),
+  // Each row's residual in standard deviations, estimated without that row.
+  studentized: z.array(z.number()),
+  // The rows whose Cook's distance is above the cut-off, 4/n (5.6).
+  influential: z.strictObject({ cutoff: z.number(), rows: z.array(count) }),
   qq: z.strictObject({ theoretical: z.array(z.number()), sample: z.array(z.number()) }),
-  vif: z.array(z.strictObject({ term: name, value: z.number() })),
+  skewness: z.number(),
+  kurtosis: z.number(),
+  // seFactor: the VIF's square root, how many times wider the SE is than with unrelated regressors.
+  vif: z.array(z.strictObject({ term: name, value: z.number(), seFactor: z.number() })),
+  // The most correlated pairs of regressors, largest first.
+  pairs: z.array(z.strictObject({ terms: z.tuple([name, name]), correlation: z.number() })),
 });
 export type DiagnoseResult = z.infer<typeof diagnoseResult>;
 
