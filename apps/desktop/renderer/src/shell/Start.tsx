@@ -2,7 +2,7 @@
 // the question-first track, the screen that asks for the estimand's dataset.
 import type { PickedFile, SampleName, Thread } from '@ceteris/contracts';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { actions, useGroups, useRecentProjects, useRecoverable, type DatasetSource } from '../state';
+import { actions, useGroups, useRecentProjects, useRecoverable, useSession, type DatasetSource } from '../state';
 import { Button, IconButton, cx } from '../ui/buttons';
 import { Chip, Notice } from '../ui/card';
 import { Icon } from '../ui/icons';
@@ -44,7 +44,8 @@ function Restore() {
 
 export function Start({ groupId }: { groupId: string | null }) {
   const key = usePlaceKey();
-  const recent = useRecentProjects();
+  // The samples help at the very start only: once there is a project they open from the File menu (4.1).
+  const first = useRecentProjects().length === 0 && useSession() === null;
   const group = useGroups().find((g) => g.id === groupId);
   const [question, setQuestion, clearQuestion] = useDraft(key, 'question', '');
   const [file, setFile, clearFile] = useDraft<PickedFile | null>(key, 'file', null);
@@ -132,7 +133,7 @@ export function Start({ groupId }: { groupId: string | null }) {
             {file ? `Reading ${file.name}…` : 'Starting…'}
           </p>
         )}
-        {recent.length === 0 && (
+        {first && (
           <div className="samples">
             <span className="muted small">Samples</span>
             {SAMPLES.map(([sample, label]) => (

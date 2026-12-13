@@ -1,0 +1,165 @@
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { invoke, launch, openSample } from './support';
+
+// Untracked: what the screens look like at Owen's full screen and at the smallest window (SPEC section 10).
+const shots = path.join(import.meta.dirname, 'screenshots');
+
+let dir: string;
+let ceteris: ElectronApplication;
+let page: Page;
+const errors: string[] = [];
+
+// The viewport, not the window: a window this tall doesn't fit a screen with a title bar and menu bar.
+const size = (width: number, height: number) => page.setViewportSize({ width, height });
+
+const shot = (name: string) => page.screenshot({ path: path.join(shots, `${name}.png`) });
+const sidebar = () => page.getByRole('complementary', { name: 'Sidebar', exact: true });
+
+test.beforeAll(async () => {
+  dir = await mkdtemp(path.join(tmpdir(), 'ceteris-shell-'));
+  await mkdir(shots, { recursive: true });
+  ({ ceteris, page } = await launch(path.join(dir, 'user-data')));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  page.on('pageerror', (error) => errors.push(error.message));
+  // Closing an unsaved project asks Save, Don't save or Cancel: these tests answer Don't save.
+  await ceteris.evaluate(({ dialog }) => {
+    Object.assign(dialog, { showMessageBox: () => Promise.resolve({ response: 1, checkboxChecked: false }) });
+  });
+  await size(1512, 945);
+});
+
+test.afterAll(async () => {
+  await ceteris.close();
+  await rm(dir, { recursive: true, force: true });
+});
+
+test('the first launch shows the composer and the sample chips, and nothing else in the sidebar', async () => {
+  await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'WAGE1' })).toBeVisible();
+  await expect(sidebar().getByRole('heading')).toHaveCount(0);
+  expect(await page.evaluate(() => {
+    const window = globalThis as unknown as { innerHeight: number; document: { documentElement: { scrollHeight: number } } };
+    return window.document.documentElement.scrollHeight <= window.innerHeight;
+  })).toBe(true);
+  await shot('start-first-1512');
+  await size(1280, 800);
+  await shot('start-first-1280');
+  await size(1512, 945);
+});
+
+test('a question with a sample lands on Data with the estimand started, and the tree shows what was reached', async () => {
+  await page.getByRole('textbox', { name: /Research question/ }).fill('What is the effect of education on wages?');
+  await page.getByRole('button', { name: 'WAGE1' }).click();
+  await expect(page.locator('.crumb')).toHaveText('Datasets · WAGE1', { timeout: 60_000 });
+  await expect(page.getByRole('heading', { name: 'Data', level: 1 })).toBeVisible();
+  const side = sidebar();
+  // Named after its question; the estimand's own row stays a skeleton until its page is complete.
+  await expect(side.getByRole('button', { name: 'What is the effect of education on wages?', exact: true })).toHaveCount(1);
+  await expect(side.getByRole('button', { name: 'New estimand, being written' })).toHaveCount(0);
+  await side.getByRole('button', { name: 'Estimands' }).click();
+  await expect(side.getByRole('button', { name: 'New estimand, being written' })).toBeVisible();
+  await expect(side.getByRole('button', { name: 'Data', exact: true })).toHaveAttribute('aria-current', 'page');
+  await shot('data-step-1512');
+  await size(1280, 800);
+  await shot('data-step-1280');
+  await size(1512, 945);
+});
+
+test('a group is created from the Groups heading’s plus, and dragging the project onto it files it there', async () => {
+  await sidebar().getByRole('button', { name: 'Groups' }).hover();
+  await sidebar().getByRole('button', { name: 'New group' }).click();
+  const name = page.getByRole('textbox', { name: 'Name the new group' });
+  await expect(name).toBeFocused();
+  await name.fill('Dissertation');
+  await name.press('Enter');
+  const group = sidebar().getByRole('button', { name: 'Dissertation', exact: true });
+  await expect(group).toBeVisible();
+  await shot('sidebar-group-1512');
+
+  const project = sidebar().getByRole('button', { name: 'What is the effect of education on wages?', exact: true });
+  const from = await project.boundingBox();
+  const to = await group.boundingBox();
+  if (!from || !to) throw new Error('The rows are not on screen.');
+  await page.mouse.move(from.x + 40, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 44, from.y + from.height / 2 - 6, { steps: 3 });
+  await page.mouse.move(to.x + 60, to.y + to.height / 2, { steps: 8 });
+  await expect(page.locator('.drop-target')).toHaveCount(1);
+  await expect(page.locator('.lift')).toBeVisible();
+  await shot('sidebar-drag-1512');
+  await page.mouse.up();
+  await expect(page.locator('.lift')).toHaveCount(0);
+  const groups = await invoke(page, 'groups:list');
+  expect(groups[0]?.projects).toHaveLength(1);
+  await expect(page.getByRole('heading', { name: 'Projects' })).toHaveCount(0);
+  await shot('sidebar-filed-1512');
+});
+
+test('the sidebar collapses to the rail of actions and comes back as it was', async () => {
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  const rail = page.getByRole('complementary', { name: 'Sidebar, collapsed' });
+  for (const label of ['Expand sidebar', 'New project', 'Open project', 'Settings']) await expect(rail.getByRole('button', { name: label })).toBeVisible();
+  await shot('rail-1512');
+  await rail.getByRole('button', { name: 'Expand sidebar' }).click();
+  await expect(sidebar().getByRole('button', { name: 'Dissertation', exact: true })).toBeVisible();
+});
+
+test('Settings switches the explanations, and Help has About with the engine, How to and every rule', async () => {
+  await sidebar().getByRole('button', { name: 'Settings' }).click();
+  const coin = page.getByRole('button', { name: 'Detailed explanations' }).first();
+  await expect(coin).toHaveAttribute('aria-pressed', 'false');
+  await coin.click();
+  await expect(coin).toHaveAttribute('aria-pressed', 'true');
+  expect((await invoke(page, 'settings:get')).explanations).toBe('detailed');
+  await coin.click();
+  await shot('settings-1512');
+  await page.getByRole('button', { name: 'About' }).click();
+  await expect(page.getByText('Python 3.14.2, pandas 3.0.2, statsmodels 0.14.6')).toBeVisible({ timeout: 60_000 });
+  await shot('help-about-1512');
+  await page.getByRole('button', { name: 'How to use Ceteris' }).click();
+  await shot('help-howto-1512');
+  await page.getByRole('button', { name: 'Why Ceteris works this way' }).click();
+  await page.getByRole('button', { name: 'Contents' }).click();
+  await shot('help-why-contents-1512');
+  await page.getByRole('menuitem', { name: 'Standard errors' }).click();
+  await expect(page.getByRole('heading', { name: 'Standard errors' })).toBeFocused();
+  await shot('help-why-1512');
+  await size(1280, 800);
+  await shot('help-why-1280');
+  await size(1512, 945);
+});
+
+test('coming back to the start screen keeps the typed question; a question alone asks for a dataset', async () => {
+  await sidebar().getByRole('button', { name: 'New project', exact: true }).click();
+  const box = page.getByRole('textbox', { name: /Research question/ });
+  await box.fill('Does a smaller class raise test scores?');
+  await sidebar().getByRole('button', { name: 'Settings' }).click();
+  await sidebar().getByRole('button', { name: 'New project', exact: true }).click();
+  await expect(box).toHaveValue('Does a smaller class raise test scores?');
+  await expect(page.getByRole('main').getByRole('button', { name: 'WAGE1' })).toHaveCount(0);
+  await shot('start-1512');
+  await box.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Now pick a dataset' })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('main').getByText('Does a smaller class raise test scores?')).toBeVisible();
+  await shot('pick-dataset-1512');
+});
+
+test('a group’s plus starts a project filed in it, and the start screen says so', async () => {
+  const row = sidebar().getByRole('button', { name: 'Dissertation', exact: true });
+  await row.hover();
+  await sidebar().getByRole('button', { name: 'New project in Dissertation' }).click();
+  await expect(page.getByText('In Dissertation')).toBeVisible();
+  await shot('start-in-group-1512');
+});
+
+test('File › Open sample dataset adds the sample to the open project', async () => {
+  await openSample({ ceteris, page }, 'hprice1');
+  await shot('sample-added-1512');
+  await expect(sidebar().locator('.stg', { hasText: 'HPRICE1' })).toHaveAttribute('aria-expanded', 'true');
+  expect(errors).toEqual([]);
+});

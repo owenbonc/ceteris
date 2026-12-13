@@ -1,40 +1,24 @@
-import type { Channel, ChannelInput, ChannelOutput, CeterisApi, LogEntry } from '@ceteris/contracts';
+import type { Channel, ChannelInput, LogEntry } from '@ceteris/contracts';
 import type { RunResults } from '@ceteris/contracts/engine';
 import { addDataset, createProject, newEstimand, recordRun } from '@ceteris/project';
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { unzipSync } from 'fflate';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-
-const app = path.join(import.meta.dirname, '..');
-type PageGlobal = typeof globalThis & { ceteris: CeterisApi };
+import * as support from './support';
 
 let dir: string;
 let ceteris: ElectronApplication;
 let page: Page;
 
 async function launch() {
-  ceteris = await electron.launch({ args: [app], env: { ...process.env, CETERIS_USER_DATA: path.join(dir, 'user-data') } });
-  page = await ceteris.firstWindow();
-  await page.waitForFunction(() => 'ceteris' in globalThis);
+  ({ ceteris, page } = await support.launch(path.join(dir, 'user-data')));
 }
 
-/** Through the preload, as the store calls main; bytes cross as a plain array because evaluate serialises JSON-like values. */
-const invoke = <C extends Channel>(channel: C, input?: ChannelInput<C>) =>
-  page.evaluate(
-    ([name, value, data]) => {
-      const call = [name, data ? { ...(value as object), bytes: new Uint8Array(data) } : value] as Parameters<CeterisApi['invoke']>;
-      return (globalThis as PageGlobal).ceteris.invoke(...call);
-    },
-    [channel, input, input && typeof input === 'object' && 'bytes' in input ? [...input.bytes] : null] as const,
-  ) as Promise<ChannelOutput<C>>;
-
-const saveTo = (file: string) =>
-  ceteris.evaluate(({ dialog }, target) => {
-    Object.assign(dialog, { showSaveDialog: () => Promise.resolve({ canceled: false, filePath: target }) });
-  }, file);
+const invoke = <C extends Channel>(channel: C, input?: ChannelInput<C>) => support.invoke(page, channel, input);
+const saveTo = (file: string) => support.saveTo(ceteris, file);
 
 const csv = new TextEncoder().encode('wage,educ,exper\n3.10,11,2\n3.24,12,22\n3.00,11,2\n6.00,8,44\n');
 const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };

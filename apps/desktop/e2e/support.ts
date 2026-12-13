@@ -1,0 +1,49 @@
+// What every e2e suite needs: launching the built app on a throwaway settings folder, calling main as the store does,
+// answering the save dialog, and starting a project from a bundled sample through the File menu.
+import type { Channel, ChannelInput, ChannelOutput, CeterisApi, SampleName } from '@ceteris/contracts';
+import { _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test';
+import path from 'node:path';
+
+type PageGlobal = typeof globalThis & { ceteris: CeterisApi };
+export type Launched = { ceteris: ElectronApplication; page: Page };
+
+/** The built app (pnpm build first), its settings in userData; env adds harness hooks such as CETERIS_REQUEST_LOG. */
+export async function launch(userData: string, env: Record<string, string> = {}): Promise<Launched> {
+  const ceteris = await electron.launch({ args: [path.join(import.meta.dirname, '..')], env: { ...process.env, CETERIS_USER_DATA: userData, ...env } });
+  const page = await ceteris.firstWindow();
+  await page.waitForFunction(() => 'ceteris' in globalThis);
+  return { ceteris, page };
+}
+
+/** Through the preload, as the store calls main; bytes cross as a plain array because evaluate serialises JSON-like values. */
+export const invoke = <C extends Channel>(page: Page, channel: C, input?: ChannelInput<C>) =>
+  page.evaluate(
+    ([name, value, data]) => {
+      const call = [name, data ? { ...(value as object), bytes: new Uint8Array(data) } : value] as Parameters<CeterisApi['invoke']>;
+      return (globalThis as PageGlobal).ceteris.invoke(...call);
+    },
+    [channel, input, input && typeof input === 'object' && 'bytes' in input ? [...input.bytes] : null] as const,
+  ) as Promise<ChannelOutput<C>>;
+
+/** The next save dialog answers with file. */
+export const saveTo = (ceteris: ElectronApplication, file: string) =>
+  ceteris.evaluate(({ dialog }, target) => {
+    Object.assign(dialog, { showSaveDialog: () => Promise.resolve({ canceled: false, filePath: target }) });
+  }, file);
+
+/**
+ * File › Open Sample Dataset › name, as the user picks it: it starts a project on the sample, or adds the sample to the
+ * open one, and lands on its Data step once the engine has read it.
+ */
+export async function openSample({ ceteris, page }: Launched, name: SampleName): Promise<void> {
+  const label = name.toUpperCase();
+  await ceteris.evaluate(({ Menu }, item) => {
+    const file = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu;
+    const samples = file?.items.find((m) => m.label === 'Open Sample Dataset')?.submenu;
+    const sample = samples?.items.find((m) => m.label === item);
+    if (!sample) throw new Error(`The File menu has no sample ${item}.`);
+    // Electron types click loosely; the menu's handlers ignore their arguments.
+    (sample.click as () => void)();
+  }, label);
+  await expect(page.locator('.crumb')).toHaveText(`Datasets · ${label}`, { timeout: 60_000 });
+}

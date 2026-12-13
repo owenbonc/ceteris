@@ -408,14 +408,6 @@ function Expanded({ onCollapse }: { onCollapse: () => void }) {
             New
           </button>
         </Tip>
-        <Menu label="New project menu" trigger={<IconButton icon="chevd" size="sm" label="New project menu: open a project, new group" />}>
-          <MenuItem icon="folder" shortcut="⌘O" onClick={() => { attempt(actions.openProject(null)); }}>
-            Open project…
-          </MenuItem>
-          <MenuItem icon="plus" onClick={newGroup}>
-            New group
-          </MenuItem>
-        </Menu>
       </div>
       <DndContext
         sensors={sensors}
@@ -462,7 +454,7 @@ function Expanded({ onCollapse }: { onCollapse: () => void }) {
                               <span className="nm">{group.name}</span>
                               <Icon name="chev" small className="tw" />
                               {!isOpen && (
-                                <span className="end cnt tn" aria-label={`${String(projects.length)} projects`}>
+                                <span className="end cnt tn" aria-hidden="true">
                                   {projects.length}
                                 </span>
                               )}
