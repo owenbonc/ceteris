@@ -86,7 +86,9 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
   const firstRun = project.runs.find((r) => r.threadId === thread.id);
   const others = project.datasets.filter((d) => d.meta.hash !== thread.dataset);
   const focusName = variables.find((v) => estimand.focus && sameRef(v.ref, estimand.focus))?.name;
-  const outcomeName = variables.find((v) => estimand.outcome && sameRef(v.ref, estimand.outcome))?.name;
+  const outcomeVariable = variables.find((v) => estimand.outcome && sameRef(v.ref, estimand.outcome));
+  const outcomeName = outcomeVariable?.name;
+  const selects = outcomeVariable?.recipe?.kind === 'log' && outcomeVariable.recipe.params.dropNonPositive ? outcomeVariable.recipe.inputs[0] : null;
   const firstOnDataset = project.threads.find((t) => t.dataset === thread.dataset)?.id === thread.id;
   const backToSummary = dataset && firstOnDataset && project.reached[dataset.meta.hash]?.includes('summary');
 
@@ -175,6 +177,15 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                       )}
                       {detailsButton(estimand.outcome, outcomeName)}
                     </div>
+                    {selects && (
+                      <p className="build-warn small" role="note">
+                        <Icon name="alert" small />
+                        <span>
+                          {outcomeName} leaves out the rows where {selects} is zero or less: as the outcome, that selects the sample on y.
+                        </span>
+                        <InfoLink entry="logs" />
+                      </p>
+                    )}
                   </div>
                   <div className="field">
                     <span className="field-label" id={`${thread.id}-focus`}>
@@ -305,7 +316,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
             <span className="est-fixed small muted">
               <Icon name="lock" small />
               {fixed && firstRun
-                ? `Outcome, variable of interest and sign were fixed at the first estimate, ${new Date(firstRun.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}`
+                ? `Outcome, variable of interest and sign were fixed at the first estimate, ${new Date(firstRun.createdAt).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}`
                 : 'Outcome, variable of interest and sign are fixed at the first estimate'}
               <InfoLink entry="question" />
             </span>
@@ -341,16 +352,15 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
       {building && dataset && (
         <TermBuilder
           dataset={dataset.meta.hash}
-          doneLabel="Use as variable of interest"
+          asFocus
           onClose={() => { setBuilding(false); }}
-          onDone={(id, recipe) => {
+          onDone={(focus) => {
             setBuilding(false);
-            // A dummies recipe makes several coefficients: its dummies join the menu, and the user picks one.
-            if (recipe.kind !== 'dummies') attempt(save({ focus: { term: id } }));
+            attempt(save({ focus }));
           }}
         />
       )}
-      {details.open && dataset && <VariableDetails dataset={dataset.meta.hash} variable={details.open.variable} anchor={details.open.anchor} onClose={details.close} />}
+      {details.shown && dataset && <VariableDetails dataset={dataset.meta.hash} variable={details.shown.variable} anchor={details.shown.anchor} onClose={details.close} />}
     </>
   );
 }

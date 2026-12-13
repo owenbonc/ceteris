@@ -1,6 +1,6 @@
 // A stand-in for the renderer store in component tests: the session and its changes go through @ceteris/project's own
 // operations, and the engine answers from a handler each test sets. Tests mock '../state' with this module.
-import type { CleanBlock, Estimand, LogEntry, Project, TermRecipe } from '@ceteris/contracts';
+import type { Estimand, LogEntry, Project, TermRecipe } from '@ceteris/contracts';
 import * as domain from '@ceteris/project';
 import { useSyncExternalStore } from 'react';
 import { vi } from 'vitest';
@@ -47,6 +47,16 @@ export const plainMessage = (error: unknown) => (error instanceof Error ? error.
 export const onProjectClosed = () => undefined;
 export const engine = { request: vi.fn((type: string, payload: Record<string, unknown>) => Promise.resolve().then(() => handler(type, payload))) };
 
+/** Runs a domain operation as the store does: a refused change rejects, and nothing changes. */
+const run = (operation: () => void): Promise<void> => {
+  try {
+    operation();
+    return Promise.resolve();
+  } catch (error) {
+    return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+  }
+};
+
 export const actions = {
   navigate: vi.fn(),
   fail: vi.fn(),
@@ -54,30 +64,21 @@ export const actions = {
   setSettings: vi.fn(() => Promise.resolve()),
   newEstimand: vi.fn(() => Promise.resolve()),
   askOnAnotherDataset: vi.fn(() => Promise.resolve()),
-  editEstimand: vi.fn((threadId: string, estimand: Estimand) => {
-    update(domain.editEstimand(current(), { threadId, estimand }));
-    return Promise.resolve();
-  }),
-  pickDataset: vi.fn((threadId: string, dataset: string) => {
-    const change = domain.pickDataset(current(), { threadId, dataset, now: new Date().toISOString() });
-    update(change.project, change.entries);
-    return Promise.resolve();
-  }),
-  changeTerms: vi.fn((dataset: string, terms: TermRecipe[]) => {
-    update(domain.changeTerms(current(), { dataset, terms }));
-    return Promise.resolve();
-  }),
-  changeClean: vi.fn((dataset: string, clean: CleanBlock[]) => {
-    const change = domain.changeClean(current(), { dataset, clean, pipelineHash: 'b'.repeat(64), now: new Date().toISOString() });
-    update(change.project, change.entries);
-    return Promise.resolve();
-  }),
-  describeColumn: vi.fn((dataset: string, column: string, description: string) => {
-    update(domain.describeColumn(current(), { dataset, column, description }));
-    return Promise.resolve();
-  }),
-  reach: vi.fn((route: { threadId: string; step: 'model' }) => {
-    update(domain.reach(current(), { threadId: route.threadId, step: route.step }));
-    return Promise.resolve();
-  }),
+  editEstimand: vi.fn((threadId: string, estimand: Estimand) => run(() => { update(domain.editEstimand(current(), { threadId, estimand })); })),
+  pickDataset: vi.fn((threadId: string, dataset: string) =>
+    run(() => {
+      const change = domain.pickDataset(current(), { threadId, dataset, now: new Date().toISOString() });
+      update(change.project, change.entries);
+    }),
+  ),
+  changeTerms: vi.fn((dataset: string, terms: TermRecipe[]) => run(() => { update(domain.changeTerms(current(), { dataset, terms })); })),
+  changeRecipe: vi.fn((dataset: string, from: string, recipe: TermRecipe) => run(() => { update(domain.changeRecipe(current(), { dataset, from, recipe })); })),
+  renameColumn: vi.fn((dataset: string, column: string, to: string) =>
+    run(() => {
+      const change = domain.renameColumn(current(), { dataset, column, to, blockId: crypto.randomUUID(), pipelineHash: 'b'.repeat(64), now: new Date().toISOString() });
+      update(change.project, change.entries);
+    }),
+  ),
+  describeColumn: vi.fn((dataset: string, column: string, description: string) => run(() => { update(domain.describeColumn(current(), { dataset, column, description })); })),
+  reach: vi.fn((route: { threadId: string; step: 'model' }) => run(() => { update(domain.reach(current(), { threadId: route.threadId, step: route.step })); })),
 };

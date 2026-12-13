@@ -3,7 +3,7 @@
 // come from the engine's summarize; nothing from a run is shown here (rule 5).
 import type { ColumnSummary, Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
 import { Popover } from '@base-ui/react/popover';
-import { sameRef } from '@ceteris/project';
+import { recipeFixed, renameTerm, sameRef, usedBy } from '@ceteris/project';
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type ReactNode } from 'react';
 import { actions, plainMessage, useSession } from '../../../../state';
 import { Button, IconButton } from '../../../../ui/buttons';
@@ -14,7 +14,7 @@ import { InfoLink } from '../../../../ui/help';
 import { ExpandView } from '../../../../ui/overlays';
 import { BuildForm } from './BuildForm';
 import { summaryOf } from './frame';
-import { nameProblem, recipeFixed, recipeText, renameBlock, renameInputs, renameTerm, takenNames, usedBy, variableHint, variablesOf, type Variable } from './recipes';
+import { nameProblem, recipeText, takenNames, variableHint, variablesOf, type Variable } from './recipes';
 
 export type VariableDetailsProps = {
   dataset: string;
@@ -22,6 +22,8 @@ export type VariableDetailsProps = {
   /** The tray or equation element the card sits beside. */
   anchor: Element | null;
   onClose: () => void;
+  /** Whether Model's equation, saved or not, holds it: deleting it or changing its recipe takes it out. */
+  inEquation?: boolean;
 };
 
 /** How long the pointer must rest on a variable before its card opens, and may wander off before it closes. */
@@ -30,38 +32,42 @@ const CLOSE_DELAY = 250;
 
 /**
  * What a variable's trigger needs: open after a half-second hover, at once on a click (the keyboard's Enter and Space
- * click too); the card it opens closes itself when the pointer leaves both, unless clicked into.
+ * click too); the card it opens closes itself when the pointer leaves both, unless clicked into. trigger gives a plain
+ * element its handlers; open, hover and leave serve triggers that handle their own events.
  */
 export function useVariableDetails() {
-  const [open, setOpen] = useState<{ variable: VariableRef; anchor: Element } | null>(null);
+  const [shown, setShown] = useState<{ variable: VariableRef; anchor: Element } | null>(null);
   const timer = useRef<number>(undefined);
   useEffect(() => () => { window.clearTimeout(timer.current); }, []);
   const close = useCallback(() => {
     window.clearTimeout(timer.current);
-    setOpen(null);
+    setShown(null);
   }, []);
+  const open = (variable: VariableRef, anchor: Element) => {
+    window.clearTimeout(timer.current);
+    setShown({ variable, anchor });
+  };
+  const hover = (variable: VariableRef, anchor: Element) => {
+    window.clearTimeout(timer.current);
+    // With a card already open, the next one follows at once.
+    timer.current = window.setTimeout(() => { setShown({ variable, anchor }); }, shown ? 0 : OPEN_DELAY);
+  };
+  const leave = () => { window.clearTimeout(timer.current); };
   const trigger = (variable: VariableRef) => ({
     onPointerEnter(event: React.PointerEvent) {
-      if (event.pointerType !== 'mouse') return;
-      const anchor = event.currentTarget;
-      window.clearTimeout(timer.current);
-      // With a card already open, the next one follows at once.
-      timer.current = window.setTimeout(() => { setOpen({ variable, anchor }); }, open ? 0 : OPEN_DELAY);
+      if (event.pointerType === 'mouse') hover(variable, event.currentTarget);
     },
-    onPointerLeave() {
-      window.clearTimeout(timer.current);
-    },
+    onPointerLeave: leave,
     onClick(event: React.MouseEvent) {
-      window.clearTimeout(timer.current);
-      setOpen({ variable, anchor: event.currentTarget });
+      open(variable, event.currentTarget);
     },
   });
-  return { open, trigger, close };
+  return { shown, open, hover, leave, close, trigger };
 }
 
 const withoutNote = ({ note: _note, ...recipe }: TermRecipe): TermRecipe => recipe;
 
-export function VariableDetails({ dataset: hash, variable, anchor, onClose }: VariableDetailsProps): React.ReactNode {
+export function VariableDetails({ dataset: hash, variable, anchor, onClose, inEquation = false }: VariableDetailsProps): React.ReactNode {
   const session = useSession();
   const dataset = session?.project.datasets.find((d) => d.meta.hash === hash);
   const found = dataset && variablesOf(dataset).find((v) => sameRef(v.ref, variable));
@@ -113,7 +119,7 @@ export function VariableDetails({ dataset: hash, variable, anchor, onClose }: Va
               leave.current = window.setTimeout(onClose, CLOSE_DELAY);
             }}
           >
-            <Details key={JSON.stringify(variable)} dataset={dataset} variable={found} onClose={onClose} />
+            <Details key={JSON.stringify(variable)} dataset={dataset} variable={found} inEquation={inEquation} onClose={onClose} />
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
@@ -121,7 +127,7 @@ export function VariableDetails({ dataset: hash, variable, anchor, onClose }: Va
   );
 }
 
-function Details({ dataset, variable, onClose }: { dataset: Dataset; variable: Variable; onClose: () => void }) {
+function Details({ dataset, variable, inEquation, onClose }: { dataset: Dataset; variable: Variable; inEquation: boolean; onClose: () => void }) {
   const session = useSession();
   const [name, setName] = useState(variable.name);
   const [description, setDescription] = useState(variable.description ?? '');
@@ -143,21 +149,8 @@ function Details({ dataset, variable, onClose }: { dataset: Dataset; variable: V
     action().catch((error: unknown) => { setFailure(plainMessage(error)); });
   };
 
-  async function rename() {
-    const terms = dataset.terms;
-    if ('term' in variable.ref) {
-      await actions.changeTerms(hash, renameTerm(terms, variable.ref, name));
-      return;
-    }
-    // The recipes built on the column follow its new name first, so the pipeline the rename makes still builds them.
-    await actions.changeTerms(hash, renameInputs(terms, variable.name, name));
-    try {
-      await actions.changeClean(hash, [...dataset.clean, renameBlock(crypto.randomUUID(), variable.name, name)]);
-    } catch (error) {
-      await actions.changeTerms(hash, terms);
-      throw error;
-    }
-  }
+  const rename = () =>
+    'term' in variable.ref ? actions.changeTerms(hash, renameTerm(dataset.terms, variable.ref, name)) : actions.renameColumn(hash, variable.ref.column, name);
 
   function describe(text: string) {
     if (text.trim() === (variable.description ?? '')) return;
@@ -250,17 +243,18 @@ function Details({ dataset, variable, onClose }: { dataset: Dataset; variable: V
                 project={project}
                 dataset={dataset}
                 kind={recipe.kind}
-                editing={recipe}
+                editing={{ recipe, goes: !used }}
                 submitLabel="Save"
                 submitIcon="check"
                 onLevels={() => { setEditing(false); }}
                 onSubmit={async (changed) => {
-                  await actions.changeTerms(hash, dataset.terms.map((r) => (r.id === changed.id ? changed : r)));
-                  setEditing(false);
+                  await actions.changeRecipe(hash, recipe.id, changed);
+                  onClose();
                 }}
               />
               <span className="small muted">
-                Saved as a new recipe: earlier runs keep theirs <InfoLink entry="kept" />
+                {used ? `Saved as a new recipe beside ${variable.name}, which stays: ${used}` : 'Saved as a new recipe: earlier runs keep theirs.'}
+                {!used && inEquation && ` ${variable.name} leaves the equation.`} <InfoLink entry="kept" />
               </span>
               <div className="vcard-actions">
                 <Button onClick={() => { setEditing(false); }}>Cancel</Button>
@@ -276,6 +270,7 @@ function Details({ dataset, variable, onClose }: { dataset: Dataset; variable: V
         </div>
       )}
       <Stats summary={summary} />
+      {recipe && used && !editing && !fixed && <p className="vcard-actions vcard-apart small muted">Can’t be deleted: {used}</p>}
       {recipe && !used && !editing && (
         <div className="vcard-actions vcard-apart">
           <Button
@@ -287,6 +282,7 @@ function Details({ dataset, variable, onClose }: { dataset: Dataset; variable: V
           >
             Delete
           </Button>
+          {inEquation && <span className="small muted">It leaves the equation too.</span>}
         </div>
       )}
       {failure && <Notice>{failure}</Notice>}

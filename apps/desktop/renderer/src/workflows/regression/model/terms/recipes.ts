@@ -1,8 +1,8 @@
 // The term builder's and details card's domain (5.5): which variables a dataset offers, what each build kind takes,
-// the names it suggests and accepts, what a recipe says in words, and whether anything still uses a built variable.
+// the names it suggests and accepts, and what a recipe says in words. Whether a recipe is in use or fixed is @ceteris/project's.
 // Everything statistical (categories, counts, refused logs) comes from the engine; this only shapes recipes.
-import type { Cell, CleanBlock, ColumnKind, Dataset, Project, TermRecipe, VariableRef } from '@ceteris/contracts';
-import { columnName, termNames } from '@ceteris/project';
+import type { Cell, ColumnKind, Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
+import { columnName, freeName } from '@ceteris/project';
 
 /** A variable as the pickers, tray and details card show it. name: its name in the built frame. */
 export type Variable = {
@@ -26,7 +26,7 @@ export const KINDS: { kind: Kind; label: string }[] = [
   { kind: 'rescale', label: 'Rescale' },
 ];
 
-/** Above this many dummies, the builder asks before making them (5.5). */
+/** Above this many categories (or combinations), the builder asks before making dummies (5.5). */
 export const MANY_DUMMIES = 50;
 
 /** The dataset's columns under their names after Clean's renames, then its built variables, each dummy on its own. */
@@ -120,13 +120,6 @@ export function takenNames(dataset: Dataset, except: readonly string[] = []): Se
 export function plainName(text: string): string {
   const plain = text.replace(/\W+/g, '_').replace(/^_+|_+$/g, '');
   return /^[A-Za-z]/.test(plain) ? plain : `v${plain}`;
-}
-
-/** The name with _2, _3 and so on added until no variable has it. */
-export function freeName(name: string, taken: ReadonlySet<string>): string {
-  let free = name;
-  for (let n = 2; taken.has(free); n++) free = `${name}_${String(n)}`;
-  return free;
 }
 
 /** What the user is building, before it is a recipe. A rescale's factor is the text typed. */
@@ -231,17 +224,13 @@ export function suggestDummyName(inputs: readonly string[], values: readonly Cel
   return plainName(inputs.length === 1 ? `${inputs[0] ?? ''}_${String(values[0])}` : inputs.map((input, i) => `${input}${String(values[i])}`).join('_'));
 }
 
-/**
- * A dummies recipe: one dummy per group but the base, each named as typed or as suggested. A dummy that was already
- * in the recipe being changed keeps its id, so an estimand about it still names it.
- */
+/** A dummies recipe: one dummy per group but the base, each named as typed or as suggested. */
 export function dummiesRecipe({
   id,
   inputs,
   groups,
   base,
   names,
-  previous,
   newId,
   note,
 }: {
@@ -250,75 +239,15 @@ export function dummiesRecipe({
   groups: Cell[][];
   base: Cell[];
   names: Record<string, string>;
-  previous?: TermRecipe;
   newId: () => string;
   note?: string;
 }): TermRecipe {
-  const kept = previous?.kind === 'dummies' ? previous.params.dummies : [];
   const dummies = groups
     .filter((g) => groupKey(g) !== groupKey(base))
     .map((values) => ({
-      id: kept.find((d) => groupKey(d.values) === groupKey(values))?.id ?? newId(),
+      id: newId(),
       name: names[groupKey(values)] ?? suggestDummyName(inputs, values),
       values,
     }));
   return { id, name: plainName(inputs.join('_')), kind: 'dummies', inputs, params: { dummies, base }, ...(note ? { note } : {}) };
-}
-
-/** The recipes with every input named from renamed to its new name, as a rename reaches every recipe built on it. */
-export function renameInputs(terms: TermRecipe[], from: string, to: string): TermRecipe[] {
-  return terms.map((r) => (r.inputs.includes(from) ? ({ ...r, inputs: r.inputs.map((input) => (input === from ? to : input)) } as TermRecipe) : r));
-}
-
-/** Renames a built variable: its recipe's name, or one dummy's; the recipes built on it follow. Its recipe stays. */
-export function renameTerm(terms: TermRecipe[], ref: Extract<VariableRef, { term: string }>, to: string): TermRecipe[] {
-  const recipe = terms.find((r) => r.id === ref.term);
-  if (!recipe) return terms;
-  const from = recipe.kind === 'dummies' ? recipe.params.dummies.find((d) => d.id === ref.dummy)?.name : recipe.name;
-  if (from === undefined) return terms;
-  const renamed = terms.map((r): TermRecipe => {
-    if (r.id !== ref.term) return r;
-    if (r.kind !== 'dummies') return { ...r, name: to };
-    return { ...r, params: { ...r.params, dummies: r.params.dummies.map((d) => (d.id === ref.dummy ? { ...d, name: to } : d)) } };
-  });
-  return renameInputs(renamed, from, to);
-}
-
-/** The Rename block that gives a loaded column a new name from its details card (5.2). */
-export const renameBlock = (id: string, from: string, to: string): CleanBlock => ({ id, enabled: true, kind: 'rename', params: { from, to } });
-
-/** The estimands on the dataset that have been estimated and are about this recipe, whose outcome and variable of interest are fixed (5.4). */
-function fixedEstimands(project: Project, dataset: string, recipeId: string) {
-  const estimated = new Set(project.runs.map((r) => r.threadId));
-  return project.threads.filter(
-    (t) => t.dataset === dataset && estimated.has(t.id) && [t.estimand.outcome, t.estimand.focus].some((ref) => ref !== null && 'term' in ref && ref.term === recipeId),
-  );
-}
-
-/** Why a built variable's recipe can't change, or null: an estimated estimand's outcome or variable of interest is fixed (5.4). */
-export function recipeFixed(project: Project, dataset: string, recipeId: string): string | null {
-  return fixedEstimands(project, dataset, recipeId).length > 0
-    ? 'It is the outcome or variable of interest of an estimand that has been estimated, so its recipe is fixed. Start a new estimand to ask about another variable.'
-    : null;
-}
-
-/** Why a built variable can't be deleted, or null when nothing uses it: no estimand, model or other recipe (5.5). */
-export function usedBy(project: Project, dataset: string, recipeId: string): string | null {
-  const own = project.datasets.find((d) => d.meta.hash === dataset);
-  const recipe = own?.terms.find((r) => r.id === recipeId);
-  if (!own || !recipe) return null;
-  const names = new Set(termNames(recipe));
-  const builtOn = own.terms.find((r) => r.id !== recipeId && r.inputs.some((input) => names.has(input)));
-  if (builtOn) return `${builtOn.name} is built from it.`;
-  const threads = project.threads.filter((t) => t.dataset === dataset);
-  if (threads.some((t) => [t.estimand.outcome, t.estimand.focus].some((ref) => ref !== null && 'term' in ref && ref.term === recipeId))) {
-    return 'An estimand is about it.';
-  }
-  const ids = new Set(threads.map((t) => t.id));
-  const inModel = project.runs.some((run) => {
-    if (!ids.has(run.threadId)) return false;
-    const snapshot = project.recipes[run.recipeHash]?.find((r) => r.id === recipeId);
-    return snapshot !== undefined && termNames(snapshot).some((name) => name === run.spec.outcome || run.spec.regressors.includes(name));
-  });
-  return inModel ? 'A model uses it.' : null;
 }

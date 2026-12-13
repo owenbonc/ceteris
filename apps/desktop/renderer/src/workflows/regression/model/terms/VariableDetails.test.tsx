@@ -43,7 +43,7 @@ function Tray() {
           {name}
         </button>
       ))}
-      {details.open && <VariableDetails dataset={hash} variable={details.open.variable} anchor={details.open.anchor} onClose={details.close} />}
+      {details.shown && <VariableDetails dataset={hash} variable={details.shown.variable} anchor={details.shown.anchor} onClose={details.close} />}
     </>
   );
 }
@@ -109,7 +109,7 @@ describe('the variable details card', () => {
     expect(dataset()?.terms[0]?.inputs).toEqual(['job_tenure']);
   });
 
-  test('a built variable renames only its label, changes its recipe in place, and can be deleted while unused', async () => {
+  test('a built variable renames only its label, and a changed recipe is a new recipe with a name of its own', async () => {
     const user = userEvent.setup();
     render(<Tray />);
     await user.click(screen.getByRole('button', { name: 'tenursq' }));
@@ -123,40 +123,61 @@ describe('the variable details card', () => {
     expect(dataset()?.clean).toEqual([]);
 
     await user.click(screen.getByRole('button', { name: 'Change the recipe' }));
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true);
     await user.click(screen.getByRole('radio', { name: 'Cube' }));
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveProperty('value', 'tenure_cu');
     await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => {
-      expect(dataset()?.terms).toMatchObject([{ id: 'sq', kind: 'power', params: { power: 3 } }]);
+      expect(dataset()?.terms).toMatchObject([{ name: 'tenure_cu', kind: 'power', params: { power: 3 } }]);
     });
+    expect(dataset()?.terms[0]?.id).not.toBe('sq');
+  });
 
+  test('an unused built variable can be deleted; one in use says why not, and the equation’s card says what it loses', async () => {
+    const user = userEvent.setup();
+    const shown = render(<VariableDetails dataset={hash} variable={{ term: 'sq' }} anchor={document.body} onClose={() => undefined} inEquation />);
+    expect(screen.getByText('It leaves the equation too.')).toBeTruthy();
+    shown.unmount();
+    const ix: TermRecipe = { id: 'ix', name: 'sq_educ', kind: 'interaction', inputs: ['tenursq', 'educ'], params: {} };
+    store.seed({ ...store.project(), datasets: [{ ...wage1, terms: [sq, ix] }] });
+    render(<Tray />);
+    await user.click(screen.getByRole('button', { name: 'tenursq' }));
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    expect(screen.getByText('Can’t be deleted: sq_educ is built from it.')).toBeTruthy();
+    store.seed({ ...store.project(), datasets: [{ ...wage1, terms: [sq] }] });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Delete' })).toBeTruthy();
+    });
     await user.click(screen.getByRole('button', { name: 'Delete' }));
     await waitFor(() => {
       expect(dataset()?.terms).toEqual([]);
     });
   });
 
-  test('a built variable an estimand is about can’t be deleted', async () => {
+  test('after the first estimate, what the variable of interest is built from offers no recipe change (criterion 5)', async () => {
+    const ix: TermRecipe = { id: 'ix', name: 'sq_educ', kind: 'interaction', inputs: ['tenursq', 'educ'], params: {} };
     const project = store.project();
-    store.seed({
-      ...project,
-      threads: [
-        {
-          id: 't',
-          dataset: hash,
-          estimand: { text: 'q', outcome: { column: 'educ' }, focus: { term: 'sq' }, unit: null, reading: null, expected: null },
-          smallSample: false,
-          lockedRunId: null,
-          reached: ['estimand'],
-          lockLog: [],
-          cards: [],
-          robustness: [],
-        },
-      ],
-    });
+    const thread = {
+      id: 't',
+      dataset: hash,
+      estimand: { text: 'q', outcome: { column: 'educ' }, focus: { term: 'ix' }, unit: null, reading: null, expected: null },
+      smallSample: false,
+      lockedRunId: null,
+      reached: ['estimand' as const],
+      lockLog: [],
+      cards: [],
+      robustness: [],
+    };
+    store.seed({ ...project, datasets: [{ ...wage1, terms: [sq, ix] }], threads: [thread] });
     const user = userEvent.setup();
     render(<Tray />);
     await user.click(screen.getByRole('button', { name: 'tenursq' }));
-    expect(screen.getByRole('dialog', { name: 'tenursq, details' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Change the recipe' })).toBeTruthy();
+    const run = { id: 'r', threadId: 't', createdAt: '2026-12-13T10:00:00.000Z', spec: { outcome: 'educ', regressors: ['sq_educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+    store.seed({ ...store.project(), runs: [run] });
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Change the recipe' })).toBeNull();
+    });
+    expect(screen.getByText(/so its recipe is fixed/)).toBeTruthy();
   });
 });

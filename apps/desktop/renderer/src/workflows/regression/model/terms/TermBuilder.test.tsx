@@ -38,7 +38,10 @@ const terms = () => store.project().datasets[0]?.terms ?? [];
 const frame = { meta: wage1.meta, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), effects: [], warnings: [] };
 const counts: Record<string, number> = { '[0,0]': 86, '[0,1]': 188, '[1,0]': 120, '[1,1]': 132 };
 
-/** The engine as WAGE1 answers it: tenure has 68 zeros, female and married are 0/1, occupation has 120 categories. */
+/** How many categories occupation has. */
+let occupations = 120;
+
+/** The engine as WAGE1 answers it: tenure has 68 zeros, female and married are 0/1, occupation has `occupations` categories. */
 function wage1Engine(type: string, payload: Record<string, unknown>): unknown {
   if (type === 'applyPipeline') {
     const recipes = payload.terms as TermRecipe[];
@@ -51,11 +54,11 @@ function wage1Engine(type: string, payload: Record<string, unknown>): unknown {
     const columns = payload.columns as { name: string }[];
     return {
       columns: columns.map(({ name }) => {
-        if (name === 'occupation') return { kind: 'categorical', name, count: 526, missing: 0, frequencies: Array.from({ length: 120 }, (_, i) => ({ value: `job${String(i)}`, count: 4 })) };
+        if (name === 'occupation') return { kind: 'categorical', name, count: 526, missing: 0, frequencies: Array.from({ length: occupations }, (_, i) => ({ value: `job${String(i)}`, count: 4 })) };
         if (name === 'female' || name === 'married') return { kind: 'categorical', name, count: 526, missing: 0, frequencies: [{ value: 1, count: 300 }, { value: 0, count: 226 }] };
         const index = Number(name.replace('__probe_', ''));
         const key = ['[0,0]', '[0,1]', '[1,0]', '[1,1]'][index] ?? '';
-        return { kind: 'categorical', name, count: 526, missing: 0, frequencies: [{ value: 1, count: counts[key] ?? 0 }] };
+        return { kind: 'categorical', name, count: 526, missing: 0, frequencies: [{ value: 1, count: counts[key] ?? 4 }] };
       }),
       correlations: { columns: [], matrix: [] },
       scatter: [],
@@ -65,6 +68,7 @@ function wage1Engine(type: string, payload: Record<string, unknown>): unknown {
 }
 
 beforeEach(() => {
+  occupations = 120;
   store.seed(addDataset(createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-12-13T10:00:00.000Z' }), { dataset: wage1, now: '2026-12-13T10:00:00.000Z' }).project);
   store.answer(wage1Engine);
 });
@@ -73,10 +77,10 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function open() {
+async function open(asFocus = false) {
   const onDone = vi.fn();
   const onClose = vi.fn();
-  render(<TermBuilder dataset={hash} onDone={onDone} onClose={onClose} />);
+  render(<TermBuilder dataset={hash} onDone={onDone} onClose={onClose} asFocus={asFocus} />);
   const dialog = await screen.findByRole('dialog', { name: 'New variable' });
   return { dialog, onDone, onClose };
 }
@@ -99,7 +103,19 @@ describe('the term builder', () => {
     await waitFor(() => {
       expect(terms()).toMatchObject([{ name: 'exper_sq', kind: 'power', inputs: ['exper'], params: { power: 2 } }]);
     });
-    expect(onDone).toHaveBeenCalledWith(terms()[0]?.id, terms()[0]);
+    expect(onDone).toHaveBeenCalledWith({ term: terms()[0]?.id });
+  });
+
+  test('a term built from the variable of interest, however indirectly, says its result waits for the lock', async () => {
+    const sq: TermRecipe = { id: 'sq', name: 'educ_sq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
+    const project = store.project();
+    const thread = { id: 't', dataset: hash, estimand: { text: 'q', outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: null, reading: null, expected: null }, smallSample: false, lockedRunId: null, reached: ['estimand' as const], lockLog: [], cards: [], robustness: [] };
+    store.seed({ ...project, datasets: project.datasets.map((d) => ({ ...d, terms: [sq] })), threads: [thread] });
+    const user = userEvent.setup();
+    await open();
+    await user.click(screen.getByRole('tab', { name: 'Power' }));
+    await pick(user, panel('Power'), 'Variable to raise to the power', 'educ_sq');
+    expect(within(panel('Power')).getByText(/Built from educ_sq: its result waits for the lock/)).toBeTruthy();
   });
 
   test('a name already in use is refused before anything is made', async () => {
@@ -122,6 +138,11 @@ describe('the term builder', () => {
     await pick(user, panel('Log'), 'Variable to log', 'tenure');
     expect((await within(panel('Log')).findByRole('alert')).textContent).toContain('68 rows have tenure of zero or less: no log.');
     expect(within(panel('Log')).queryByRole('button', { name: 'Add to tray' })).toBeNull();
+    const options = panel('Log').querySelector('.log-options');
+    expect(options && within(options as HTMLElement).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      expect.stringMatching(/^Leave those 68 rows out/),
+      expect.stringMatching(/^Keep tenure in levels/),
+    ]);
     expect(panel('Log').textContent).not.toMatch(/\+ ?1|plus a constant/i);
     await user.click(within(panel('Log')).getByRole('button', { name: /Keep tenure in levels/ }));
     expect(onClose).toHaveBeenCalled();
@@ -167,17 +188,48 @@ describe('the term builder', () => {
     });
   });
 
-  test('a column with more than 50 categories asks before making dummies', async () => {
+  test.each([
+    [50, false],
+    [51, true],
+  ])('a column with %i categories asks before making dummies: %s', async (count, asks) => {
+    occupations = count;
     const user = userEvent.setup();
     const { onClose } = await open();
     await user.click(screen.getByRole('tab', { name: 'Dummies' }));
     const dummies = panel('Dummies');
     await user.click(within(dummies).getByRole('button', { name: 'Choose a column' }));
     await user.click(await screen.findByRole('menuitem', { name: 'occupation' }));
-    expect((await within(dummies).findByRole('alert')).textContent).toBe('occupation has 120 categories. Make 119 dummies?');
+    if (!asks) {
+      expect(await within(dummies).findByRole('table')).toBeTruthy();
+      expect(within(dummies).queryByRole('alert')).toBeNull();
+      return;
+    }
+    expect((await within(dummies).findByRole('alert')).textContent).toBe('occupation has 51 categories. Make 50 dummies?');
     expect(within(dummies).queryByRole('table')).toBeNull();
     await user.click(within(dummies).getByRole('button', { name: 'Leave it out' }));
     expect(onClose).toHaveBeenCalled();
     expect(terms()).toEqual([]);
+  });
+
+  test('built as the variable of interest, a dummy set asks which dummy that is, and the button fills it', async () => {
+    const user = userEvent.setup();
+    const { onDone } = await open(true);
+    await user.click(screen.getByRole('tab', { name: 'Dummies' }));
+    const dummies = panel('Dummies');
+    await user.click(within(dummies).getByRole('button', { name: 'Choose a column' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'female' }));
+    await user.click(within(dummies).getByRole('button', { name: 'Add a column' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'married' }));
+    await within(dummies).findByRole('table');
+    expect(within(dummies).queryByRole('button', { name: 'Use as variable of interest' })).toBeNull();
+    expect(within(dummies).getByRole('button', { name: 'Choose the variable of interest' })).toHaveProperty('disabled', true);
+    await user.click(within(dummies).getByRole('radio', { name: 'female1_married1 as the variable of interest' }));
+    await user.click(within(dummies).getByRole('button', { name: 'Use as variable of interest' }));
+    await waitFor(() => {
+      expect(terms()).toHaveLength(1);
+    });
+    const [recipe] = terms();
+    const dummy = recipe?.kind === 'dummies' ? recipe.params.dummies.find((d) => d.name === 'female1_married1') : undefined;
+    expect(onDone).toHaveBeenCalledWith({ term: recipe?.id, dummy: dummy?.id });
   });
 });

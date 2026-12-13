@@ -1,22 +1,17 @@
-import type { Dataset, Project, TermRecipe } from '@ceteris/contracts';
-import { createProject } from '@ceteris/project';
+import type { Dataset, TermRecipe } from '@ceteris/contracts';
+import { freeName } from '@ceteris/project';
 import { describe, expect, it } from 'vitest';
 import {
   dummiesRecipe,
-  freeName,
   groupsOf,
   inputsFor,
   interactionKind,
   nameProblem,
-  recipeFixed,
   recipeText,
-  renameInputs,
-  renameTerm,
   singleRecipe,
   suggestDummyName,
   suggestName,
   takenNames,
-  usedBy,
   variablesOf,
 } from './recipes';
 
@@ -93,15 +88,6 @@ describe('what each build kind makes', () => {
     ]);
     expect(recipeText(recipe)).toBe('dummies from female, married; base group female = 0, married = 0');
   });
-
-  it('a changed dummies recipe keeps the ids of the dummies it still makes', () => {
-    const groups = groupsOf([['north', 'south', 'west']]);
-    const first = dummiesRecipe({ id: 'r', inputs: ['region'], groups, base: ['north'], names: {}, newId });
-    const second = dummiesRecipe({ id: 'r', inputs: ['region'], groups, base: ['west'], names: {}, previous: first, newId });
-    const id = (recipe: TermRecipe, name: string) => (recipe.kind === 'dummies' ? recipe.params.dummies.find((d) => d.name === name)?.id : undefined);
-    expect(id(second, 'region_south')).toBe(id(first, 'region_south'));
-    expect(id(second, 'region_north')).toBeDefined();
-  });
 });
 
 describe('names', () => {
@@ -152,60 +138,5 @@ describe('the variables a dataset offers', () => {
     expect(interactionKind(educ, female)).toBe('continuous × dummy');
     expect(interactionKind(female, marrmale)).toBe('dummy × dummy');
     expect(interactionKind(educ, educ)).toBe('continuous × continuous');
-  });
-});
-
-describe('renaming', () => {
-  const terms: TermRecipe[] = [
-    { id: 'sq', name: 'educ_sq', kind: 'power', inputs: ['educ'], params: { power: 2 } },
-    { id: 'ix', name: 'sq_female', kind: 'interaction', inputs: ['educ_sq', 'female'], params: {} },
-  ];
-
-  it('a renamed column or term reaches every recipe built on it', () => {
-    expect(renameInputs(terms, 'educ', 'schooling')[0]?.inputs).toEqual(['schooling']);
-    const renamed = renameTerm(terms, { term: 'sq' }, 'educ2');
-    expect(renamed.map((r) => [r.name, r.inputs])).toEqual([
-      ['educ2', ['educ']],
-      ['sq_female', ['educ2', 'female']],
-    ]);
-  });
-});
-
-describe('whether a built variable is in use', () => {
-  const sq: TermRecipe = { id: 'sq', name: 'educ_sq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
-  const base = (): Project => ({
-    ...createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-12-13T10:00:00.000Z' }),
-    datasets: [{ ...wage1, terms: [sq] }],
-    threads: [
-      {
-        id: 't',
-        dataset: hash,
-        estimand: { text: 'q', outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: null, reading: null, expected: null },
-        smallSample: false,
-        lockedRunId: null,
-        reached: ['estimand'],
-        lockLog: [],
-        cards: [],
-        robustness: [],
-      },
-    ],
-  });
-
-  it('can be deleted while no estimand, model or recipe uses it', () => {
-    expect(usedBy(base(), hash, 'sq')).toBeNull();
-  });
-
-  it('is in use when a model used it, an estimand is about it, or another recipe is built on it', () => {
-    const run = { id: 'r', threadId: 't', createdAt: '2026-12-13T10:00:00.000Z', spec: { outcome: 'lwage', regressors: ['educ', 'educ_sq'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
-    expect(usedBy({ ...base(), runs: [run], recipes: { ['c'.repeat(64)]: [sq] } }, hash, 'sq')).toBe('A model uses it.');
-    const about = base();
-    const thread = about.threads[0];
-    if (!thread) throw new Error('missing');
-    const focused = { ...about, threads: [{ ...thread, estimand: { ...thread.estimand, focus: { term: 'sq' } } }] };
-    expect(usedBy(focused, hash, 'sq')).toBe('An estimand is about it.');
-    expect(recipeFixed(focused, hash, 'sq')).toBeNull();
-    expect(recipeFixed({ ...focused, runs: [run] }, hash, 'sq')).toMatch(/recipe is fixed/);
-    const ix: TermRecipe = { id: 'ix', name: 'sq_f', kind: 'interaction', inputs: ['educ_sq', 'female'], params: {} };
-    expect(usedBy({ ...base(), datasets: [{ ...wage1, terms: [sq, ix] }] }, hash, 'sq')).toBe('sq_f is built from it.');
   });
 });

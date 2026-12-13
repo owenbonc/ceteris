@@ -212,6 +212,8 @@
 }
 .vcard-apart {
   justify-content: flex-start;
+  align-items: center;
+  margin: 0;
   border-top: 1px solid var(--line);
   padding-top: var(--space-3);
 }
@@ -245,4 +247,7 @@ body:has(.builder, .vcard) .select-menu {
 }
 .build-table td {
   vertical-align: middle;
+}
+.build-focus {
+  text-align: center;
 }

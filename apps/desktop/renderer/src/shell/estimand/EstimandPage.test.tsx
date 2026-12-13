@@ -91,7 +91,7 @@ describe('the Estimand page', () => {
     expect(screen.queryByRole('button', { name: /^Variable of interest:/ })).toBeNull();
     expect(screen.queryByRole('radio', { name: 'Positive' })).toBeNull();
     expect(within(screen.getByRole('group', { name: 'Variable of interest' })).getByText('educ')).toBeTruthy();
-    expect(screen.getByText(/were fixed at the first estimate, \d\d:\d\d$/)).toBeTruthy();
+    expect(screen.getByText(/were fixed at the first estimate, .*2026.*\d\d:\d\d$/)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'New estimand to change them' }));
     expect(store.actions.newEstimand).toHaveBeenCalledWith(question, hash);
   });
@@ -111,6 +111,20 @@ describe('the Estimand page', () => {
     cleanup();
     render(<EstimandPage threadId="t1" />);
     expect(screen.queryByRole('note')).toBeNull();
+  });
+
+  test('picking as the outcome a log that leaves rows out warns that it selects the sample on y', async () => {
+    const { project, log } = story((apply, current) => {
+      apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
+    });
+    const logged = { id: 'lw', name: 'log_educ', kind: 'log' as const, inputs: ['educ'] as [string], params: { dropNonPositive: true } };
+    store.seed({ ...project, datasets: project.datasets.map((d) => ({ ...d, terms: [logged] })) }, log);
+    const user = userEvent.setup();
+    render(<EstimandPage threadId="t1" />);
+    expect(screen.queryByText(/selects the sample on y/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Outcome: choose a variable' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^log_educ/ }));
+    expect(await screen.findByText('log_educ leaves out the rows where educ is zero or less: as the outcome, that selects the sample on y.')).toBeTruthy();
   });
 
   test('Build a term makes a term that becomes the variable of interest', async () => {

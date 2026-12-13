@@ -1,0 +1,163 @@
+import type { Dataset, Estimand, Project, TermRecipe } from '@ceteris/contracts';
+import { describe, expect, it } from 'vitest';
+import { at, hash, Story, wage1 } from './fixtures.test-util';
+import { askOnAnotherDataset, changeRecipe, changeTerms, editEstimand, recipeFixed, renameColumn, renameTerm, usedBy } from './index';
+
+const educsq: TermRecipe = { id: 'sq', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
+const educsqFemale: TermRecipe = { id: 'ix', name: 'educsq_female', kind: 'interaction', inputs: ['educsq', 'female'], params: {} };
+const exper: TermRecipe = { id: 'ex', name: 'expersq', kind: 'power', inputs: ['exper'], params: { power: 2 } };
+const groups: TermRecipe = {
+  id: 'fm',
+  name: 'female_married',
+  kind: 'dummies',
+  inputs: ['female', 'married'],
+  params: {
+    base: [0, 0],
+    dummies: [
+      { id: 'd1', name: 'marrmale', values: [0, 1] },
+      { id: 'd2', name: 'singfem', values: [1, 0] },
+      { id: 'd3', name: 'marrfem', values: [1, 1] },
+    ],
+  },
+};
+const page: Estimand = { text: 'Is the return to schooling higher for women?', outcome: { column: 'lwage' }, focus: { term: 'ix' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(2) } };
+
+/** WAGE1 with educsq, educsq × female (the variable of interest) and expersq; estimated when asked. */
+function story(estimated: boolean, terms: TermRecipe[] = [educsq, educsqFemale, exper], estimand: Estimand = page): Story {
+  const s = new Story().dataset({ ...wage1, terms }).estimand('t1', 2);
+  s.project = editEstimand(s.project, { threadId: 't1', estimand });
+  return estimated ? s.run('t1', 'A', ['educsq_female', 'educsq', 'female'], 3) : s;
+}
+const termsOf = (project: Project) => project.datasets[0]?.terms ?? [];
+
+describe('what a fixed estimand is built from is fixed too (5.4, criterion 5)', () => {
+  it('after the first estimate the variable of interest and every recipe it is built from refuse a change', () => {
+    const before = story(false).project;
+    expect(recipeFixed(before, hash('a'), 'sq')).toBeNull();
+    const after = story(true).project;
+    expect(recipeFixed(after, hash('a'), 'ix')).toMatch(/Is the return to schooling higher for women\?/);
+    expect(recipeFixed(after, hash('a'), 'sq')).toMatch(/fixed/);
+    expect(recipeFixed(after, hash('a'), 'ex')).toBeNull();
+    const cube = { ...educsq, id: 'cu', name: 'educcu', params: { power: 3 as const } };
+    expect(() => changeRecipe(after, { dataset: hash('a'), from: 'sq', recipe: cube })).toThrow(/fixed/);
+  });
+
+  it('the outcome’s recipes are fixed the same way', () => {
+    const logged: TermRecipe = { id: 'lw', name: 'log_wage', kind: 'log', inputs: ['wage'], params: { dropNonPositive: false } };
+    const s = story(true, [educsq, educsqFemale, logged], { ...page, outcome: { term: 'lw' } });
+    expect(recipeFixed(s.project, hash('a'), 'lw')).toMatch(/fixed/);
+  });
+});
+
+describe('changeTerms keeps every recipe what it was', () => {
+  it('refuses a recipe changed in place: a changed recipe is a new recipe (5.5)', () => {
+    const { project } = story(false);
+    const cubed = termsOf(project).map((r) => (r.id === 'sq' ? { ...educsq, params: { power: 3 as const } } : r));
+    expect(() => changeTerms(project, { dataset: hash('a'), terms: cubed })).toThrow(/new recipe/);
+    const other = termsOf(project).map((r): TermRecipe => (r.id === 'ex' ? { ...exper, inputs: ['tenure'] } : r));
+    expect(() => changeTerms(project, { dataset: hash('a'), terms: other })).toThrow(/new recipe/);
+  });
+
+  it('lets a label, a note or a dummy’s name change, and the recipes built on it follow', () => {
+    const { project } = story(true);
+    const renamed = changeTerms(project, { dataset: hash('a'), terms: renameTerm(termsOf(project), { term: 'sq' }, 'educ2') });
+    expect(termsOf(renamed).map((r) => [r.name, r.inputs])).toEqual([
+      ['educ2', ['educ']],
+      ['educsq_female', ['educ2', 'female']],
+      ['expersq', ['exper']],
+    ]);
+    const noted = termsOf(project).map((r) => (r.id === 'sq' ? { ...r, note: 'years squared' } : r));
+    expect(termsOf(changeTerms(project, { dataset: hash('a'), terms: noted }))[0]?.note).toBe('years squared');
+  });
+
+  it('refuses to delete a recipe in use, saying which estimand, recipe or run uses it', () => {
+    const { project } = story(false);
+    const without = (id: string) => termsOf(project).filter((r) => r.id !== id);
+    expect(() => changeTerms(project, { dataset: hash('a'), terms: without('sq') })).toThrow('educsq_female is built from it.');
+    expect(() => changeTerms(project, { dataset: hash('a'), terms: without('ix') })).toThrow('The estimand “Is the return to schooling higher for women?” is about it.');
+    expect(termsOf(changeTerms(project, { dataset: hash('a'), terms: without('ex') })).map((r) => r.id)).toEqual(['sq', 'ix']);
+    const ran = new Story().dataset({ ...wage1, terms: [exper] }).estimand('t1', 2);
+    // The run's recipe snapshot holds expersq.
+    ran.project = { ...ran.project, recipes: { [hash('c')]: [exper] } };
+    ran.run('t1', 'A', ['educ', 'expersq'], 3);
+    expect(usedBy(ran.project, hash('a'), 'ex')).toBe('Run “educ, expersq” uses it.');
+    expect(() => changeTerms(ran.project, { dataset: hash('a'), terms: [] })).toThrow('Run “educ, expersq” uses it.');
+  });
+
+  it('a dummies recipe an estimand points into can’t lose that dummy; changing it makes a new recipe and the estimand keeps its own', () => {
+    const { project } = story(false, [groups], { ...page, focus: { term: 'fm', dummy: 'd3' } });
+    const fewer = { ...groups, params: { ...groups.params, dummies: groups.params.dummies.filter((d) => d.id !== 'd3') } } as TermRecipe;
+    expect(() => changeTerms(project, { dataset: hash('a'), terms: [fewer] })).toThrow(/new recipe/);
+    const changed = changeRecipe(project, { dataset: hash('a'), from: 'fm', recipe: { ...fewer, id: 'fm2' } });
+    expect(termsOf(changed).map((r) => r.id)).toEqual(['fm', 'fm2']);
+    expect(changed.threads[0]?.estimand.focus).toEqual({ term: 'fm', dummy: 'd3' });
+  });
+});
+
+describe('changeRecipe saves a changed recipe as a new one (5.5)', () => {
+  it('adds the new recipe under its own id, and removes the old one only when nothing uses it', () => {
+    const { project } = story(false);
+    const tenure: TermRecipe = { id: 'te', name: 'tenursq', kind: 'power', inputs: ['tenure'], params: { power: 2 } };
+    expect(termsOf(changeRecipe(project, { dataset: hash('a'), from: 'ex', recipe: tenure })).map((r) => r.id)).toEqual(['sq', 'ix', 'te']);
+    const cube: TermRecipe = { ...educsq, id: 'cu', name: 'educcu', params: { power: 3 } };
+    expect(termsOf(changeRecipe(project, { dataset: hash('a'), from: 'sq', recipe: cube })).map((r) => r.id)).toEqual(['sq', 'ix', 'ex', 'cu']);
+    expect(() => changeRecipe(project, { dataset: hash('a'), from: 'ex', recipe: { ...tenure, id: 'ex' } })).toThrow(/new recipe/);
+  });
+});
+
+describe('renaming a column', () => {
+  it('is one change: the Rename block, logged as a sample change, and every recipe built on the column follows it', () => {
+    const s = story(true);
+    s.apply(renameColumn(s.project, { dataset: hash('a'), column: 'educ', to: 'schooling', blockId: 'b1', pipelineHash: hash('e'), now: at(5) }));
+    const own = s.project.datasets[0];
+    expect(own?.clean).toEqual([{ id: 'b1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]);
+    expect(own?.terms[0]?.inputs).toEqual(['schooling']);
+    expect(s.log.at(-1)).toMatchObject({ type: 'sampleChange', change: 'added', pipelineHash: hash('e') });
+  });
+});
+
+describe('Ask on another dataset matches recipes by what they make, never by id alone', () => {
+  const cps = (terms: TermRecipe[]): Dataset => ({
+    ...wage1,
+    meta: { ...wage1.meta, name: 'cps.csv', hash: hash('d') },
+    terms,
+  });
+  const ask = (target: TermRecipe[]) => {
+    const s = story(false).dataset(cps(target), 4);
+    let n = 0;
+    return askOnAnotherDataset(s.project, {
+      from: 't1',
+      threadId: 't2',
+      dataset: hash('d'),
+      rename: {},
+      now: at(5),
+      newId: () => `new${String(++n)}`,
+    }).project;
+  };
+
+  it('uses the target’s recipe that makes the same thing', () => {
+    const same = ask([educsq, { ...educsqFemale, id: 'theirs', name: 'sqf' }]);
+    expect(same.threads[1]?.estimand.focus).toEqual({ term: 'theirs' });
+    expect(same.datasets[1]?.terms).toHaveLength(2);
+  });
+
+  it('copies under a new id and a free name when the target’s recipe of that id or name makes something else', () => {
+    const other: TermRecipe = { ...educsqFemale, inputs: ['educsq', 'married'] };
+    const copied = ask([educsq, other]);
+    expect(copied.threads[1]?.estimand.focus).toEqual({ term: 'new1' });
+    expect(copied.datasets[1]?.terms.at(-1)).toEqual({ ...educsqFemale, id: 'new1', name: 'educsq_female_2' });
+  });
+
+  it('maps a dummy by its group, and frees each dummy name that is taken', () => {
+    const s = new Story()
+      .dataset({ ...wage1, terms: [groups] })
+      .estimand('t1', 2)
+      .dataset(cps([{ ...exper, name: 'marrfem' }]), 3);
+    s.project = editEstimand(s.project, { threadId: 't1', estimand: { ...page, focus: { term: 'fm', dummy: 'd3' } } });
+    const { project } = askOnAnotherDataset(s.project, { from: 't1', threadId: 't2', dataset: hash('d'), rename: {}, now: at(5), newId: () => 'new' });
+    const copy = project.datasets[1]?.terms.at(-1);
+    expect(copy?.id).toBe('new');
+    expect(copy?.kind === 'dummies' && copy.params.dummies.map((d) => d.name)).toEqual(['marrmale', 'singfem', 'marrfem_2']);
+    expect(project.threads[1]?.estimand.focus).toEqual({ term: 'new', dummy: 'd3' });
+  });
+});

@@ -19,7 +19,7 @@ import {
   type Thread,
   type VariableRef,
 } from '@ceteris/contracts';
-import { sameRef, termNames, variableName } from './variables';
+import { columnName, sameRef, termNames } from './variables';
 
 export { builtFrom, columnName, frameLogs, logColumns, sameRef, termNames, variableName, type LogColumn } from './variables';
 export {
@@ -171,8 +171,138 @@ function outOfOrder(indices: number[]): Set<number> {
   return new Set([...indices.keys()].filter((i) => !stays.has(i)));
 }
 
+/** The recipe that makes the variable of this name in the dataset's frame, if a recipe makes it. */
+const recipeOf = (dataset: Dataset, name: string) => dataset.terms.find((r) => termNames(r).includes(name));
+
+/** A recipe's input as what it is, whatever it is called now: a loaded column, a recipe or one of its dummies. */
+function inputKey(dataset: Dataset, name: string): string {
+  const column = dataset.meta.columns.find((c) => columnName(c.name, dataset.clean) === name);
+  if (column) return `column:${column.name}`;
+  const recipe = recipeOf(dataset, name);
+  if (recipe?.kind === 'dummies') return `term:${recipe.id}:${recipe.params.dummies.find((d) => d.name === name)?.id ?? ''}`;
+  return recipe ? `term:${recipe.id}` : `name:${name}`;
+}
+
+/** What a recipe makes, apart from the names it gives: its kind, its parameters and what its inputs are. */
+const meaning = (dataset: Dataset, recipe: TermRecipe) => ({
+  kind: recipe.kind,
+  inputs: recipe.inputs.map((input) => inputKey(dataset, input)),
+  params: recipe.kind === 'dummies' ? { base: recipe.params.base, dummies: recipe.params.dummies.map(({ id, values }) => ({ id, values })) } : recipe.params,
+});
+
+/** Why the recipe can't go, or null: a recipe among terms built from it, an estimand about it, or a run whose model used it (5.5). */
+function usedIn(project: Project, dataset: Dataset, recipe: TermRecipe, terms: TermRecipe[]): string | null {
+  const names = new Set(termNames(recipe));
+  const builtOn = terms.find((r) => r.id !== recipe.id && r.inputs.some((input) => names.has(input)));
+  if (builtOn) return `${builtOn.name} is built from it.`;
+  const threads = project.threads.filter((t) => t.dataset === dataset.meta.hash);
+  const about = threads.find((t) => [t.estimand.outcome, t.estimand.focus].some((ref) => ref !== null && 'term' in ref && ref.term === recipe.id));
+  if (about) return `${about.estimand.text ? `The estimand “${about.estimand.text}”` : 'An estimand'} is about it.`;
+  const ids = new Set(threads.map((t) => t.id));
+  const run = project.runs.find((r) => {
+    const snapshot = project.recipes[r.recipeHash]?.find((s) => s.id === recipe.id);
+    return ids.has(r.threadId) && snapshot !== undefined && termNames(snapshot).some((name) => name === r.spec.outcome || r.spec.regressors.includes(name));
+  });
+  return run ? `Run “${runName(project, run)}” uses it.` : null;
+}
+
+/** Why a built variable can't be deleted, or null when no estimand, run or other recipe uses it (5.5). */
+export function usedBy(project: Project, dataset: string, recipeId: string): string | null {
+  const own = datasetOf(project, dataset);
+  const recipe = own.terms.find((r) => r.id === recipeId);
+  return recipe ? usedIn(project, own, recipe, own.terms) : null;
+}
+
+/**
+ * Why a built variable's recipe can't change, or null. An estimated estimand's outcome and variable of interest are
+ * fixed (5.4), and so is every recipe either is built from, however indirectly.
+ */
+export function recipeFixed(project: Project, dataset: string, recipeId: string): string | null {
+  const own = datasetOf(project, dataset);
+  for (const thread of project.threads) {
+    if (thread.dataset !== dataset || !estimated(project, thread.id)) continue;
+    const { outcome, focus } = thread.estimand;
+    const fixed = new Set([outcome, focus].flatMap((ref) => (ref !== null && 'term' in ref ? [ref.term] : [])));
+    // A Set's iteration reaches the recipes added while it runs.
+    for (const id of fixed) for (const input of own.terms.find((r) => r.id === id)?.inputs ?? []) {
+      const recipe = recipeOf(own, input);
+      if (recipe) fixed.add(recipe.id);
+    }
+    if (fixed.has(recipeId)) {
+      const named = thread.estimand.text ? `“${thread.estimand.text}”` : 'An estimand';
+      return `${named} has been estimated, and its outcome or variable of interest is this variable or is built from it, so its recipe is fixed (5.4). Start a new estimand to ask about another variable.`;
+    }
+  }
+  return null;
+}
+
+/**
+ * The dataset's built variables. A recipe keeps what it makes: a label, a note or a dummy's name may change, but a
+ * changed recipe is a new recipe (changeRecipe), so earlier runs keep theirs (5.5); a recipe in use can't be deleted.
+ */
 export function changeTerms(project: Project, { dataset, terms }: { dataset: string; terms: TermRecipe[] }): Project {
+  const before = datasetOf(project, dataset);
+  const after = { ...before, terms };
+  for (const old of before.terms) {
+    const now = terms.find((r) => r.id === old.id);
+    if (now && !sameValue(meaning(before, old), meaning(after, now))) {
+      throw new Error(`A changed recipe is saved as a new recipe, so ${old.name} keeps its own (5.5).`);
+    }
+    const why = now ? null : usedIn(project, before, old, terms);
+    if (why) throw new Error(`${old.name} can’t be deleted: ${why}`);
+  }
   return updateDataset(project, dataset, (d) => ({ ...d, terms }));
+}
+
+/** A built variable's recipe changed (5.5): the new recipe joins under its own id; the old one stays while anything uses it. */
+export function changeRecipe(project: Project, { dataset, from, recipe }: { dataset: string; from: string; recipe: TermRecipe }): Project {
+  const fixed = recipeFixed(project, dataset, from);
+  if (fixed) throw new Error(fixed);
+  const own = datasetOf(project, dataset);
+  const old = own.terms.find((r) => r.id === from);
+  if (!old) throw new Error(`The dataset has no recipe ${from}.`);
+  if (own.terms.some((r) => r.id === recipe.id)) throw new Error('A changed recipe is saved as a new recipe, under an id of its own (5.5).');
+  const kept = usedIn(project, own, old, own.terms) !== null;
+  return changeTerms(project, { dataset, terms: [...own.terms.filter((r) => kept || r.id !== from), recipe] });
+}
+
+/** The recipes with every input named from renamed to its new name, as a rename reaches every recipe built on it. */
+export const renameInputs = (terms: TermRecipe[], from: string, to: string): TermRecipe[] =>
+  terms.map((r) => (r.inputs.includes(from) ? termRecipe.parse({ ...r, inputs: r.inputs.map((input) => (input === from ? to : input)) }) : r));
+
+/** Renames a built variable: its recipe's name, or one dummy's; the recipes built on it follow. Its recipe stays. */
+export function renameTerm(terms: TermRecipe[], ref: Extract<VariableRef, { term: string }>, to: string): TermRecipe[] {
+  const recipe = terms.find((r) => r.id === ref.term);
+  const from = recipe?.kind === 'dummies' ? recipe.params.dummies.find((d) => d.id === ref.dummy)?.name : recipe?.name;
+  if (from === undefined) return terms;
+  const renamed = terms.map((r): TermRecipe => {
+    if (r.id !== ref.term) return r;
+    if (r.kind !== 'dummies') return { ...r, name: to };
+    return { ...r, params: { ...r.params, dummies: r.params.dummies.map((d) => (d.id === ref.dummy ? { ...d, name: to } : d)) } };
+  });
+  return renameInputs(renamed, from, to);
+}
+
+/**
+ * A loaded column renamed from its details card: a Rename block in Clean, logged as a sample change (5.2), and every
+ * recipe built on the column following its new name, in one change.
+ */
+export function renameColumn(
+  project: Project,
+  { dataset, column, to, blockId, pipelineHash, now }: { dataset: string; column: string; to: string; blockId: string; pipelineHash: string; now: string },
+): Change {
+  const own = datasetOf(project, dataset);
+  const from = columnName(column, own.clean);
+  const block: CleanBlock = { id: blockId, enabled: true, kind: 'rename', params: { from, to } };
+  const change = changeClean(project, { dataset, clean: [...own.clean, block], pipelineHash, now });
+  return { ...change, project: updateDataset(change.project, dataset, (d) => ({ ...d, terms: renameInputs(d.terms, from, to) })) };
+}
+
+/** The name with _2, _3 and so on added until no variable has it. */
+export function freeName(name: string, taken: ReadonlySet<string>): string {
+  let free = name;
+  for (let n = 2; taken.has(free); n++) free = `${name}_${String(n)}`;
+  return free;
 }
 
 /** A column's type as the user sets it on Data (5.1): a log names the variable it is the log of. */
@@ -222,40 +352,67 @@ export function newEstimand(
   };
 }
 
+/** What a recipe makes in a frame, by the names of its inputs there: its kind, parameters and a dummy set's groups. */
+const made = (recipe: TermRecipe) => ({
+  kind: recipe.kind,
+  inputs: recipe.inputs,
+  params: recipe.kind === 'dummies' ? { base: recipe.params.base, groups: recipe.params.dummies.map((d) => d.values) } : recipe.params,
+});
+
+/** The recipe under a new id, each name it gives made free of those taken. */
+function freed(recipe: TermRecipe, id: string, taken: Set<string>): TermRecipe {
+  const free = (name: string) => {
+    const unique = freeName(name, taken);
+    taken.add(unique);
+    return unique;
+  };
+  if (recipe.kind !== 'dummies') return { ...recipe, id, name: free(recipe.name) };
+  return { ...recipe, id, params: { ...recipe.params, dummies: recipe.params.dummies.map((d) => ({ ...d, name: free(d.name) })) } };
+}
+
 /**
  * Copies the estimand onto another dataset (5.4); rename maps its variables to the new dataset's names where they differ.
- * A variable the new dataset lacks is left blank, so the estimand's page asks for it. A built term comes with its recipe
- * when the new dataset has every input.
+ * A variable the new dataset lacks is left blank, so the estimand's page asks for it. A built term is the new dataset's
+ * recipe that makes the same thing, else a copy under a new id and a free name, when the new dataset has every input.
  */
 export function askOnAnotherDataset(
   project: Project,
-  { from, threadId, dataset, rename, now }: { from: string; threadId: string; dataset: string; rename: Record<string, string>; now: string },
+  {
+    from,
+    threadId,
+    dataset,
+    rename,
+    now,
+    newId,
+  }: { from: string; threadId: string; dataset: string; rename: Record<string, string>; now: string; newId: () => string },
 ): Change {
   const source = threadOf(project, from);
   if (source.dataset === dataset) throw new Error('Ask on another dataset needs a dataset other than the estimand’s own.');
   const target = datasetOf(project, dataset);
   const recipes = source.dataset === null ? [] : datasetOf(project, source.dataset).terms;
-  const names = new Set([
-    ...target.meta.columns.map((c) => variableName({ column: c.name }, target.clean, []) ?? c.name),
-    ...target.terms.flatMap(termNames),
-  ]);
-  const copied: TermRecipe[] = [];
+  let terms = target.terms;
+  const names = () => new Set([...target.meta.columns.map((c) => columnName(c.name, target.clean)), ...terms.flatMap(termNames)]);
   const copy = (ref: VariableRef | null): VariableRef | null => {
     if (ref === null) return null;
     if ('column' in ref) {
       const column = rename[ref.column] ?? ref.column;
       return target.meta.columns.some((c) => c.name === column) ? { column } : null;
     }
-    if ([...target.terms, ...copied].some((r) => r.id === ref.term)) return ref;
     const recipe = recipes.find((r) => r.id === ref.term);
-    const inputs = recipe?.inputs.map((input) => rename[input] ?? input) ?? [];
-    if (!recipe || !inputs.every((input) => names.has(input))) return null;
-    copied.push(termRecipe.parse({ ...recipe, inputs }));
-    return ref;
+    if (!recipe) return null;
+    const wanted = termRecipe.parse({ ...recipe, inputs: recipe.inputs.map((input) => rename[input] ?? input) });
+    if (!wanted.inputs.every((input) => names().has(input))) return null;
+    const same = terms.find((r) => sameValue(made(r), made(wanted)));
+    const found = same ?? freed(wanted, newId(), names());
+    if (!same) terms = [...terms, found];
+    if (ref.dummy === undefined) return { term: found.id };
+    const values = recipe.kind === 'dummies' ? recipe.params.dummies.find((d) => d.id === ref.dummy)?.values : undefined;
+    const dummy = found.kind === 'dummies' ? found.params.dummies.find((d) => sameValue(d.values, values)) : undefined;
+    return dummy ? { term: found.id, dummy: dummy.id } : null;
   };
   const { text, outcome, focus, unit, reading, expected } = source.estimand;
   const estimand: Estimand = { text, outcome: copy(outcome), focus: copy(focus), unit, reading, expected };
-  const next = updateDataset(project, dataset, (d) => ({ ...d, terms: [...d.terms, ...copied] }));
+  const next = updateDataset(project, dataset, (d) => ({ ...d, terms }));
   return {
     project: { ...next, threads: [...next.threads, freshThread(threadId, dataset, estimand)] },
     entries: [{ type: 'estimandCreated', at: now, threadId, dataset, from }],
