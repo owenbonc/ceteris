@@ -145,7 +145,6 @@ describe('the engine in Pyodide', () => {
     beforeAll(async () => {
       engineClient = client(noRestore);
       const { bytes } = await engineClient.request('loadSample', { name: 'ceosal1' });
-      // lsales, the last column, cut to two decimals: further from log(sales) than its rounding allows, so not inferred.
       const [header = '', ...rows] = new TextDecoder().decode(bytes).trimEnd().split('\n');
       const cutRows = rows.map((row) => row.replace(/[^,]+$/, (lsales) => (Math.floor(Number(lsales) * 100) / 100).toFixed(2)));
       cut = await engineClient.request('loadDataset', { name: 'ceosal1-cut.csv', format: 'csv', bytes: new TextEncoder().encode([header, ...cutRows, ''].join('\n')) });
