@@ -1,5 +1,376 @@
-import { StepPlaceholder } from '../Placeholder';
+// Summary (5.3): statistics per column, a histogram or frequency table per column, a correlation table for chosen
+// columns and a scatter plot for any pair. Once an estimand names its outcome and variable of interest, their scatter and
+// raw correlation lead: a simple correlation is not the model's result, so it shows before any look. Every number is the
+// engine's.
+import type { ColumnSummary, SummaryResult } from '@ceteris/contracts';
+import { Menu as Base } from '@base-ui/react/menu';
+import { useState, type ReactNode } from 'react';
+import { actions, useSession } from '../../state';
+import { Button, IconButton } from '../../ui/buttons';
+import { Card, DecisionBar, Skeleton, StepBody } from '../../ui/card';
+import { Teach } from '../../ui/explain';
+import { attempt } from '../../ui/failure';
+import { Select } from '../../ui/fields';
+import { formatCount, formatFull, formatValue } from '../../ui/format';
+import { Icon } from '../../ui/icons';
+import { ExpandView } from '../../ui/overlays';
+import { useDraft, usePlaceKey } from '../../ui/place';
+import { Table, Td, Th } from '../../ui/table';
+import { Histogram, Scatter } from './charts';
+import { frameKinds, isNumberKind, leadingPair } from './logic';
+import { usePipeline, useRequest } from './requests';
+import './datasets.css';
 
-export function Summary({ dataset }: { dataset: string }) {
-  return <StepPlaceholder route={`dataset/${dataset}/summary`} owner="E: Data, Clean, Summary" />;
+type Format = (x: number) => string;
+const MANY = 50;
+
+export function Summary({ dataset: hash }: { dataset: string }) {
+  const session = useSession();
+  const dataset = session?.project.datasets.find((d) => d.meta.hash === hash);
+  const place = usePlaceKey();
+  const frame = usePipeline(hash, dataset?.clean ?? [], dataset?.terms ?? []);
+  const kinds = dataset && frame.data ? frameKinds(dataset.meta.columns, frame.data.meta.columns, dataset.clean) : null;
+  const numbers = kinds?.filter((c) => isNumberKind(c.kind)).map((c) => c.name) ?? [];
+  const lead = session ? leadingPair(session.project, hash) : null;
+  const [chosen, setChosen] = useDraft<string[] | null>(place, 'correlate', null);
+  const [pair, setPair] = useDraft<{ y: string; x: string } | null>(place, 'pair', null);
+  const correlate = (chosen ?? [...new Set([...(lead ? [lead.y, lead.x] : []), ...numbers])].slice(0, 5)).filter((c) => numbers.includes(c));
+  const shownPair = pair ?? lead;
+  const stats = useRequest('summarize', frame.data && kinds && { key: frame.data.key, columns: kinds, correlate: [], scatter: [] });
+  const table = useRequest('summarize', frame.data && correlate.length > 0 ? { key: frame.data.key, columns: [], correlate, scatter: [] } : null);
+  const scatter = useRequest(
+    'summarize',
+    frame.data && shownPair && numbers.includes(shownPair.x) && numbers.includes(shownPair.y) ? { key: frame.data.key, columns: [], correlate: [shownPair.y, shownPair.x], scatter: [[shownPair.x, shownPair.y]] } : null,
+  );
+  if (!session || !dataset) return null;
+  const error = frame.error ?? stats.error ?? table.error ?? scatter.error;
+  const firstEstimand = session.project.threads.find((t) => t.dataset === hash);
+  const summaryOf = (name: string) => stats.data?.columns.find((c) => c.name === name);
+  return (
+    <>
+      <StepBody className={shownPair ? 'su-step su-paired' : 'su-step'}>
+        <Teach title="Summary. ">
+          Look at each column before modelling it: its spread, its skew and any odd values. A correlation is measured with nothing held fixed, so it is not the
+          effect a regression estimates.
+        </Teach>
+        {error && <p className="grid-error" role="alert">{error}</p>}
+        {shownPair && (
+          <PairCard
+            pair={shownPair}
+            options={numbers}
+            led={pair === null}
+            result={scatter.data}
+            ranges={[summaryOf(shownPair.x), summaryOf(shownPair.y)]}
+            onChange={setPair}
+            onClose={lead ? undefined : () => { setPair(null); }}
+          />
+        )}
+        <StatsCard columns={stats.data?.columns ?? null} />
+        <DistributionCard columns={stats.data?.columns ?? null} preferred={lead?.y ?? numbers[0] ?? null} />
+        <CorrelationCard
+          options={numbers}
+          chosen={correlate}
+          onChoose={setChosen}
+          result={table.data?.correlations ?? null}
+          onScatter={shownPair ? undefined : () => { const [y, x] = numbers; if (x && y) setPair({ y, x }); }}
+        />
+      </StepBody>
+      <DecisionBar back={<Button onClick={() => { actions.navigate({ screen: 'dataset', dataset: hash, step: 'clean' }); }}>Back</Button>}>
+        <Button
+          variant="primary"
+          trailingIcon="arrowr"
+          onClick={() => {
+            attempt(firstEstimand ? actions.reach({ screen: 'estimand', threadId: firstEstimand.id, step: 'estimand' }) : actions.newEstimand('', hash));
+          }}
+        >
+          Next: Estimand
+        </Button>
+      </DecisionBar>
+    </>
+  );
+}
+
+/** The outcome against the variable of interest, or any pair the user picks, with their raw correlation. */
+function PairCard({
+  pair,
+  options,
+  led,
+  result,
+  ranges: [xs, ys],
+  onChange,
+  onClose,
+}: {
+  pair: { y: string; x: string };
+  options: string[];
+  led: boolean;
+  result: SummaryResult | null;
+  ranges: [ColumnSummary | undefined, ColumnSummary | undefined];
+  onChange: (pair: { y: string; x: string }) => void;
+  onClose: (() => void) | undefined;
+}) {
+  const [open, setOpen] = useState(false);
+  const r = result?.correlations.matrix[0]?.[1] ?? null;
+  const points = result?.scatter[0];
+  const range = (c: ColumnSummary | undefined): [number, number] | null => (c?.kind === 'numeric' && c.min !== null && c.max !== null ? [c.min, c.max] : null);
+  const xRange = range(xs);
+  const yRange = range(ys);
+  const choose = options.map((value) => ({ value, label: value }));
+  const reading = (format: Format) =>
+    r === null ? (result ? 'Raw correlation undefined: a column never varies' : null) : (
+      <>
+        Raw correlation <b className="tn">{format(r)}</b>
+      </>
+    );
+  return (
+    <Card
+      className="ds-card su-pair"
+      aria-label={led ? 'The outcome against the variable of interest' : 'Scatter plot'}
+      title={
+        <span className="su-pairhead">
+          <Select label="Vertical axis" value={pair.y} options={choose} onChange={(y) => { onChange({ ...pair, y }); }} />
+          <span className="sub">against</span>
+          <Select label="Horizontal axis" value={pair.x} options={choose} onChange={(x) => { onChange({ ...pair, x }); }} />
+        </span>
+      }
+      actions={onClose && <IconButton icon="x" label="Close the scatter plot" onClick={onClose} />}
+      onExpand={() => { setOpen(true); }}
+    >
+      <div className="su-plot">
+        {points && xRange && yRange ? <Scatter x={pair.x} y={pair.y} xs={points.xs} ys={points.ys} xRange={xRange} yRange={yRange} /> : <Skeleton height={140} />}
+      </div>
+      <p className="su-foot small">
+        <span>{reading(formatValue)}</span>
+        <span className="muted">nothing held fixed</span>
+      </p>
+      <ExpandView open={open} onOpenChange={setOpen} title={`${pair.y} against ${pair.x}`}>
+        <p>{reading(formatFull)}</p>
+        <p className="muted small">nothing held fixed · {points ? formatCount(points.xs.length) : ''} rows with both values</p>
+      </ExpandView>
+    </Card>
+  );
+}
+
+const STAT_HEADS = ['Mean', 'SD', 'Min', '25%', 'Median', '75%', 'Max'];
+
+function StatsTable({ columns, format }: { columns: ColumnSummary[]; format: Format }) {
+  const cell = (x: number | null) => (x === null ? '' : format(x));
+  return (
+    <Table>
+      <thead>
+        <tr>
+          <Th>Column</Th>
+          <Th num>Count</Th>
+          <Th num>Missing</Th>
+          {STAT_HEADS.map((head) => (
+            <Th key={head} num>
+              {head}
+            </Th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {columns.map((c) => (
+          <tr key={c.name}>
+            <Td className="nm">{c.name}</Td>
+            <Td num>{formatCount(c.count)}</Td>
+            <Td num>{formatCount(c.missing)}</Td>
+            {c.kind === 'numeric'
+              ? [c.mean, c.sd, c.min, c.q1, c.median, c.q3, c.max].map((x, i) => (
+                  <Td key={i} num>
+                    {cell(x)}
+                  </Td>
+                ))
+              : STAT_HEADS.map((head) => <Td key={head} num />)}
+          </tr>
+        ))}
+      </tbody>
+    </Table>
+  );
+}
+
+function StatsCard({ columns }: { columns: ColumnSummary[] | null }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Card className="ds-card su-stats" title="Summary statistics" onExpand={columns ? () => { setOpen(true); } : undefined}>
+      <div className="ds-scroll">{columns ? <StatsTable columns={columns} format={formatValue} /> : <TableSkeleton />}</div>
+      {columns && (
+        <ExpandView open={open} onOpenChange={setOpen} title="Summary statistics">
+          <StatsTable columns={columns} format={formatFull} />
+        </ExpandView>
+      )}
+    </Card>
+  );
+}
+
+/** A histogram for a number column, a frequency table for a categorical one; past 50 categories it asks first. */
+function DistributionCard({ columns, preferred }: { columns: ColumnSummary[] | null; preferred: string | null }) {
+  const place = usePlaceKey();
+  const [picked, setPicked] = useDraft<string | null>(place, 'distribution', null);
+  const [allowed, setAllowed] = useDraft<string[]>(place, 'many', []);
+  const shown = columns?.filter((c) => c.kind !== 'other') ?? [];
+  const column = shown.find((c) => c.name === (picked ?? preferred)) ?? shown[0];
+  let body: ReactNode = <Skeleton height={140} />;
+  if (columns && !column) body = <p className="pad muted small">No column has numbers or categories to show.</p>;
+  else if (column?.kind === 'numeric') body = <Histogram column={column.name} edges={column.histogram.edges} counts={column.histogram.counts} />;
+  else if (column?.kind === 'categorical') {
+    body =
+      column.frequencies.length > MANY && !allowed.includes(column.name) ? (
+        <div className="pad stack su-many">
+          <p>
+            {column.name} has {formatCount(column.frequencies.length)} categories.
+          </p>
+          <Button onClick={() => { setAllowed([...allowed, column.name]); }}>Show all {formatCount(column.frequencies.length)}</Button>
+        </div>
+      ) : (
+        <div className="ds-scroll">
+          <Table>
+            <thead>
+              <tr>
+                <Th>Value</Th>
+                <Th num>Rows</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {column.frequencies.map((f) => (
+                <tr key={String(f.value)}>
+                  <Td className="nm">{String(f.value)}</Td>
+                  <Td num>{formatCount(f.count)}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
+      );
+  }
+  return (
+    <Card
+      className="ds-card su-dist"
+      title={
+        <span className="su-pairhead">
+          Distribution
+          {column && <Select label="Column to show" value={column.name} options={shown.map((c) => ({ value: c.name, label: c.name }))} onChange={setPicked} />}
+        </span>
+      }
+    >
+      <div className="su-plot">{body}</div>
+    </Card>
+  );
+}
+
+function CorrelationTable({ result, format }: { result: SummaryResult['correlations']; format: Format }) {
+  return (
+    <Table>
+      <thead>
+        <tr>
+          <Th />
+          {result.columns.map((c) => (
+            <Th key={c} num className="nm">
+              {c}
+            </Th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {result.columns.map((row, i) => (
+          <tr key={row}>
+            <Td className="nm">{row}</Td>
+            {result.columns.map((c, j) => {
+              const r = result.matrix[i]?.[j] ?? null;
+              return (
+                <Td key={c} num>
+                  {r === null ? '' : format(r)}
+                </Td>
+              );
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </Table>
+  );
+}
+
+function CorrelationCard({
+  options,
+  chosen,
+  onChoose,
+  result,
+  onScatter,
+}: {
+  options: string[];
+  chosen: string[];
+  onChoose: (columns: string[]) => void;
+  result: SummaryResult['correlations'] | null;
+  onScatter: (() => void) | undefined;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Card
+      className="ds-card su-corr"
+      title="Correlations"
+      actions={
+        <>
+          <ColumnPicker options={options} chosen={chosen} onChange={onChoose} />
+          {onScatter && <IconButton icon="scatter" label="Scatter plot of any pair" onClick={onScatter} />}
+        </>
+      }
+      onExpand={result ? () => { setOpen(true); } : undefined}
+    >
+      <div className="ds-scroll">
+        {chosen.length === 0 ? <p className="pad muted small">Choose columns to correlate.</p> : result ? <CorrelationTable result={result} format={formatValue} /> : <TableSkeleton />}
+      </div>
+      {result && (
+        <ExpandView open={open} onOpenChange={setOpen} title="Correlations">
+          <CorrelationTable result={result} format={formatFull} />
+        </ExpandView>
+      )}
+    </Card>
+  );
+}
+
+/** Which number columns the correlation table holds: a menu of checkboxes that stays open while they are ticked. */
+function ColumnPicker({ options, chosen, onChange }: { options: string[]; chosen: string[]; onChange: (columns: string[]) => void }) {
+  return (
+    <Base.Root>
+      <Base.Trigger className="select" aria-label="Columns to correlate">
+        <span className="tn">
+          {formatCount(chosen.length)} column{chosen.length === 1 ? '' : 's'}
+        </span>
+        <Icon name="chevd" small />
+      </Base.Trigger>
+      <Base.Portal>
+        <Base.Positioner side="bottom" align="end" sideOffset={6} className="menu-positioner">
+          <Base.Popup className="menu su-picker" aria-label="Columns to correlate">
+            {options.map((name) => (
+              <Base.CheckboxItem
+                key={name}
+                className="menu-item"
+                checked={chosen.includes(name)}
+                closeOnClick={false}
+                onCheckedChange={(checked) => {
+                  onChange(checked ? options.filter((o) => o === name || chosen.includes(o)) : chosen.filter((c) => c !== name));
+                }}
+              >
+                <span className="menu-tick">
+                  <Base.CheckboxItemIndicator>
+                    <Icon name="check" small />
+                  </Base.CheckboxItemIndicator>
+                </span>
+                <span className="menu-text nm">{name}</span>
+              </Base.CheckboxItem>
+            ))}
+          </Base.Popup>
+        </Base.Positioner>
+      </Base.Portal>
+    </Base.Root>
+  );
+}
+
+function TableSkeleton() {
+  return (
+    <div className="stack su-sk" aria-hidden="true">
+      {Array.from({ length: 5 }, (_, i) => (
+        <Skeleton key={i} />
+      ))}
+    </div>
+  );
 }

@@ -1,0 +1,47 @@
+// Open engine requests for the Datasets steps (rule 5 hides nothing here): each answer is kept by its payload, so a step
+// that comes back shows its last answer at once while the same request runs again (stale-while-revalidate).
+import type { CleanBlock, FrameKey, TermRecipe } from '@ceteris/contracts';
+import type { OpenRequest } from '@ceteris/engine-bridge';
+import { useEffect, useState } from 'react';
+import { engine, plainMessage } from '../../state';
+
+type Payload<T extends OpenRequest> = Parameters<typeof engine.request<T>>[1];
+type Result<T extends OpenRequest> = Awaited<ReturnType<typeof engine.request<T>>>;
+export type Answer<T> = { data: T | null; error: string | null };
+
+const kept = new Map<string, unknown>();
+
+/** The engine's answer to the request, null while it runs; payload null asks nothing yet. */
+export function useRequest<T extends OpenRequest>(type: T, payload: Payload<T> | null): Answer<Result<T>> {
+  const key = payload === null ? null : `${type}:${JSON.stringify(payload)}`;
+  const [answer, setAnswer] = useState<Answer<Result<T>> & { key: string | null }>(() => ({ key, data: key === null ? null : ((kept.get(key) as Result<T> | undefined) ?? null), error: null }));
+  useEffect(() => {
+    if (key === null || payload === null) return;
+    let live = true;
+    engine.request(type, payload).then(
+      (data) => {
+        kept.set(key, data);
+        if (live) setAnswer({ key, data: data as Result<T>, error: null });
+      },
+      (error: unknown) => {
+        if (live) setAnswer({ key, data: null, error: plainMessage(error) });
+      },
+    );
+    return () => {
+      live = false;
+    };
+    // The key stands for the payload.
+  }, [type, key]);
+  if (answer.key === key) return answer;
+  return { data: key === null ? null : ((kept.get(key) as Result<T> | undefined) ?? null), error: null };
+}
+
+/** The frame a pipeline builds from the dataset: its key for rows, the health check and summaries, and the block effects. */
+export function usePipeline(dataset: string, clean: CleanBlock[], terms: TermRecipe[]): Answer<Result<'applyPipeline'> & { key: FrameKey }> {
+  const { data, error } = useRequest('applyPipeline', { dataset, clean, terms });
+  return { data: data && { ...data, key: { dataset, pipeline: data.pipelineHash, recipes: data.recipeHash } }, error };
+}
+
+const AS_LOADED: never[] = [];
+/** The dataset as loaded, before Clean and built terms. */
+export const useAsLoaded = (dataset: string) => usePipeline(dataset, AS_LOADED, AS_LOADED);

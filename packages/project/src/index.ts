@@ -7,6 +7,7 @@ import {
   type ColumnKind,
   type ColumnMeta,
   type Dataset,
+  type DatasetMeta,
   type DatasetStep,
   type Estimand,
   type EstimandStep,
@@ -201,8 +202,9 @@ export function setColumnType(project: Project, { dataset, column, type }: { dat
 export function setSource(project: Project, { dataset, source }: { dataset: string; source: string }): Project {
   const trimmed = source.trim();
   return updateDataset(project, dataset, (d) => {
-    const { source: _old, ...meta } = d.meta;
-    return { ...d, meta: trimmed ? { ...meta, source: trimmed } : meta };
+    const meta: DatasetMeta = { ...d.meta, source: trimmed };
+    if (!trimmed) delete meta.source;
+    return { ...d, meta };
   });
 }
 
@@ -211,8 +213,9 @@ export function describeColumn(project: Project, { dataset, column, description 
   if (!datasetOf(project, dataset).meta.columns.some((c) => c.name === column)) throw new Error(`The dataset has no column ${column}.`);
   const trimmed = description.trim();
   const described = (c: ColumnMeta): ColumnMeta => {
-    const { description: _old, ...rest } = c;
-    return trimmed ? { ...rest, description: trimmed } : rest;
+    const next: ColumnMeta = { ...c, description: trimmed };
+    if (!trimmed) delete next.description;
+    return next;
   };
   return updateDataset(project, dataset, (d) => ({
     ...d,

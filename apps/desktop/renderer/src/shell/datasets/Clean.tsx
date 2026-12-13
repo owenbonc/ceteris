@@ -1,5 +1,581 @@
-import { StepPlaceholder } from '../Placeholder';
+// Clean (5.2): the data health check, each finding with its one-click block, then the pipeline as a flow of blocks from
+// the original data to the rows used. Every block turns off, moves (drag or keyboard) and deletes; the original data never
+// changes. A change after an estimand's first look says first that the report lists it as a sample change (rule 3).
+import type { Cell, CleanBlock, Dataset } from '@ceteris/contracts';
+import { columnName } from '@ceteris/project';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { actions, plainMessage, useSession } from '../../state';
+import { Button, IconButton, cx } from '../../ui/buttons';
+import { Card, DecisionBar, EmptyState, Skeleton, StepBody } from '../../ui/card';
+import { Teach } from '../../ui/explain';
+import { attempt } from '../../ui/failure';
+import { Select } from '../../ui/fields';
+import { formatCount } from '../../ui/format';
+import { InfoLink } from '../../ui/help';
+import { Icon } from '../../ui/icons';
+import { Menu, MenuItem } from '../../ui/menu';
+import { ConfirmDialog } from '../../ui/overlays';
+import { useDraft, usePlaceKey } from '../../ui/place';
+import { afterLook, blockParams, blockTitle, filtersOutcome, findings, move, parseCell, rowsKept, type BlockEffect, type Finding } from './logic';
+import { useAsLoaded, usePipeline, useRequest } from './requests';
+import { RowsGrid } from './RowsGrid';
+import { datasetLabel } from '../tree';
+import './datasets.css';
 
-export function Clean({ dataset }: { dataset: string }) {
-  return <StepPlaceholder route={`dataset/${dataset}/clean`} owner="E: Data, Clean, Summary" />;
+const newId = () => crypto.randomUUID();
+const NO_TERMS: never[] = [];
+
+/** What the editor on the right holds: a block of the pipeline, or a new one not yet added. */
+type Editing = { id: string } | { fresh: CleanBlock['kind'] } | null;
+
+export function Clean({ dataset: hash }: { dataset: string }) {
+  const session = useSession();
+  const dataset = session?.project.datasets.find((d) => d.meta.hash === hash);
+  const [editing, setEditing] = useDraft<Editing>(usePlaceKey(), 'editing', null);
+  const [pending, setPending] = useState<{ clean: CleanBlock[]; select?: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const loaded = useAsLoaded(hash);
+  const health = useRequest('healthCheck', loaded.data && { key: loaded.data.key });
+  const current = usePipeline(hash, dataset?.clean ?? NO_TERMS, NO_TERMS);
+  if (!session || !dataset) return null;
+  const { clean } = dataset;
+  const looked = afterLook(session.project, session.log, hash);
+
+  const commit = async (next: CleanBlock[], select?: string) => {
+    setError(null);
+    try {
+      await actions.changeClean(hash, next);
+      if (select !== undefined) setEditing({ id: select });
+    } catch (failure) {
+      setError(plainMessage(failure));
+    }
+  };
+  /** Every change goes through here: after a look it asks first (rule 3). */
+  const change = (next: CleanBlock[], select?: string) => {
+    if (looked) setPending({ clean: next, ...(select !== undefined && { select }) });
+    else void commit(next, select);
+  };
+
+  const selected = editing && 'id' in editing ? clean.findIndex((b) => b.id === editing.id) : -1;
+  const effects = current.data?.effects ?? null;
+  return (
+    <>
+      <StepBody className="cl-step">
+        <div className="cl-left">
+          <Teach title="Clean. ">
+            The health check looks only at whether the data is valid, never at how a column relates to the outcome. Each block works on rows, in order from the
+            top, and the original data is never changed: turn a block off to see the data without it.
+          </Teach>
+          <Health dataset={dataset} findings={health.data && findings(health.data, clean, newId)} error={health.error ?? loaded.error} onAdd={(block) => { change([...clean, block], block.id); }} />
+          <Card
+            className="ds-card cl-pipeline"
+            title={
+              <>
+                Pipeline<span className="sub">applied top to bottom · rows kept after each</span>
+              </>
+            }
+          >
+            <Pipeline
+              dataset={dataset}
+              effects={effects}
+              selected={editing && 'id' in editing ? editing.id : null}
+              onSelect={(id) => { setEditing({ id }); }}
+              onChange={change}
+              onAdd={(kind) => { setEditing({ fresh: kind }); }}
+            />
+          </Card>
+        </div>
+        <Editor
+          key={editing === null ? 'none' : 'id' in editing ? editing.id : `fresh-${editing.fresh}`}
+          dataset={dataset}
+          index={selected >= 0 ? selected : editing && 'fresh' in editing ? clean.length : -1}
+          editing={editing}
+          effect={selected >= 0 ? (effects?.find((e) => e.block === clean[selected]?.id) ?? null) : null}
+          error={error}
+          onSave={(block) => {
+            if (selected >= 0) change(clean.map((b) => (b.id === block.id ? block : b)), block.id);
+            else change([...clean, block], block.id);
+          }}
+          onClose={() => { setEditing(null); }}
+        />
+      </StepBody>
+      <DecisionBar back={<Button onClick={() => { actions.navigate({ screen: 'dataset', dataset: hash, step: 'data' }); }}>Back</Button>}>
+        <Button variant="primary" trailingIcon="arrowr" onClick={() => { attempt(actions.reach({ screen: 'dataset', dataset: hash, step: 'summary' })); }}>
+          Next: Summary
+        </Button>
+      </DecisionBar>
+      <ConfirmDialog
+        open={pending !== null}
+        onOpenChange={(open) => { if (!open) setPending(null); }}
+        title="This change is a sample change"
+        description={
+          <>
+            An estimand on this dataset has already been looked at, so the report will list this change as a sample change. <InfoLink entry="sample" />
+          </>
+        }
+        confirm="Apply change"
+        onConfirm={() => {
+          if (pending) void commit(pending.clean, pending.select);
+        }}
+      />
+    </>
+  );
+}
+
+function Health({ dataset, findings: found, error, onAdd }: { dataset: Dataset; findings: Finding[] | null; error: string | null; onAdd: (block: CleanBlock) => void }) {
+  if (error) return <Card className="cl-health" title="Data health"><p className="pad grid-error">{error}</p></Card>;
+  if (!found) {
+    return (
+      <Card className="cl-health" title="Data health" aria-busy="true">
+        <div className="pad stack">
+          <Skeleton width="80%" />
+          <Skeleton width="60%" />
+        </div>
+      </Card>
+    );
+  }
+  if (found.length === 0) {
+    return (
+      <Card className="cl-health">
+        <p className="cl-allclear">
+          <Icon name="check" small />
+          <span>
+            <b>Data health</b> · 0 missing values · no missing codes · 0 duplicate rows · no constant columns
+          </span>
+        </p>
+      </Card>
+    );
+  }
+  return (
+    <Card
+      className="cl-health"
+      aria-label="Data health check"
+      title={
+        <>
+          Data health
+          <span className="sub">
+            {formatCount(found.length)} finding{found.length === 1 ? '' : 's'} · checked on this device
+          </span>
+        </>
+      }
+    >
+      <ul className="cl-findings">
+        {found.map((finding, i) => (
+          <li key={i} className="cl-finding">
+            <Icon name={finding.kind === 'constant' ? 'info' : finding.handled ? 'check' : 'flag'} small />
+            <span className="cl-finding-text">{describe(finding, dataset.meta.rows)}</span>
+            {finding.kind === 'constant' ? (
+              <InfoLink entry="collinear" />
+            ) : finding.handled ? (
+              <span className="small muted cl-added">
+                <Icon name="check" small /> {finding.block && blockTitle(finding.block)} added
+              </span>
+            ) : (
+              finding.block && (
+                <Button icon="plus" className="cl-add" onClick={() => { if (finding.block) onAdd(finding.block); }}>
+                  {blockTitle(finding.block)}
+                </Button>
+              )
+            )}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+const value = (v: Cell) => (typeof v === 'string' ? `“${v}”` : String(v).replace('-', '−'));
+
+function describe(finding: Finding, rows: number): ReactNode {
+  switch (finding.kind) {
+    case 'missing':
+      return (
+        <>
+          <b>
+            {finding.column}: {formatCount(finding.count)} missing value{finding.count === 1 ? '' : 's'}
+          </b>{' '}
+          · of {formatCount(rows)} rows
+        </>
+      );
+    case 'code':
+      return (
+        <>
+          <b>
+            {finding.column}: {value(finding.value)} on {formatCount(finding.count)} row{finding.count === 1 ? '' : 's'}
+          </b>{' '}
+          · likely a missing code
+        </>
+      );
+    case 'duplicates':
+      return (
+        <>
+          <b>
+            {formatCount(finding.count)} duplicate row{finding.count === 1 ? '' : 's'}
+          </b>{' '}
+          · exact repeats
+        </>
+      );
+    case 'constant':
+      return (
+        <>
+          <b>{finding.column} never varies</b> · can’t enter a model
+        </>
+      );
+  }
+}
+
+const KINDS: CleanBlock['kind'][] = ['dropMissing', 'filter', 'markMissing', 'dropDuplicates', 'rename'];
+const KIND_NAMES: Record<CleanBlock['kind'], string> = { dropMissing: 'Drop missing', filter: 'Filter', markMissing: 'Mark as missing', dropDuplicates: 'Drop duplicates', rename: 'Rename' };
+const KIND_HINTS: Record<CleanBlock['kind'], string> = {
+  dropMissing: 'Drops rows missing any chosen column',
+  filter: 'Keeps rows that meet a condition',
+  markMissing: 'Turns codes such as −99 into missing values',
+  dropDuplicates: 'Drops rows that repeat another exactly',
+  rename: 'Gives a column a new name',
+};
+
+function Pipeline({
+  dataset,
+  effects,
+  selected,
+  onSelect,
+  onChange,
+  onAdd,
+}: {
+  dataset: Dataset;
+  effects: BlockEffect[] | null;
+  selected: string | null;
+  onSelect: (id: string) => void;
+  onChange: (clean: CleanBlock[]) => void;
+  onAdd: (kind: CleanBlock['kind']) => void;
+}) {
+  const session = useSession();
+  const [dragged, setDragged] = useState<number | null>(null);
+  const [over, setOver] = useState<number | null>(null);
+  const [moving, setMoving] = useState<string | null>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const { clean, meta } = dataset;
+  // Focus follows a block moved from the keyboard to its new place once the pipeline has taken the move.
+  useEffect(() => {
+    if (moving === null) return;
+    list.current?.querySelector<HTMLElement>(`[data-block="${moving}"] .cl-grip`)?.focus();
+    setMoving(null);
+  }, [clean]);
+  const kept = effects && rowsKept(meta.rows, clean, effects);
+  const used = kept ? (kept.findLast((k) => k !== null) ?? meta.rows) : null;
+  const bar = (rows: number | null, off = false) => (
+    <span className={cx('cl-bar', off && 'cl-bar-off')} aria-hidden="true">
+      {rows !== null && meta.rows > 0 && <span style={{ width: `${String((rows / meta.rows) * 100)}%` }} />}
+    </span>
+  );
+  const count = (rows: number | null) => (rows === null ? <Skeleton width={36} className="ds-inline-sk" /> : formatCount(rows));
+  return (
+    <ol className="cl-flow" ref={list}>
+      <li className="cl-row cl-ends">
+        <Icon name="tbl" small />
+        <span className="cl-row-text">
+          <b>Original data</b>
+          <span className="small muted">{datasetLabel(meta)}, never changed</span>
+        </span>
+        {bar(meta.rows)}
+        <span className="cl-count tn">{formatCount(meta.rows)}</span>
+      </li>
+      {clean.map((block, i) => {
+        const effect = effects?.find((e) => e.block === block.id);
+        const name = blockTitle(block);
+        const outcome = session ? filtersOutcome(session.project, meta.hash, clean, i) : false;
+        return (
+          <li
+            key={block.id}
+            data-block={block.id}
+            className={cx('cl-row', 'cl-block', block.id === selected && 'cl-selected', over === i && dragged !== null && dragged !== i && (dragged < i ? 'cl-drop-after' : 'cl-drop-before'))}
+            draggable
+            onDragStart={(event) => {
+              event.dataTransfer.effectAllowed = 'move';
+              setDragged(i);
+            }}
+            onDragOver={(event) => {
+              if (dragged === null) return;
+              event.preventDefault();
+              setOver(i);
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              if (dragged !== null && dragged !== i) onChange(move(clean, dragged, i));
+              setDragged(null);
+              setOver(null);
+            }}
+            onDragEnd={() => {
+              setDragged(null);
+              setOver(null);
+            }}
+          >
+            <button
+              type="button"
+              className="cl-grip"
+              aria-label={`Move ${name}: up and down arrow keys`}
+              title="Drag to move, or use the up and down arrow keys"
+              onKeyDown={(event) => {
+                const to = event.key === 'ArrowUp' ? i - 1 : event.key === 'ArrowDown' ? i + 1 : null;
+                if (to === null || to < 0 || to >= clean.length) return;
+                event.preventDefault();
+                setMoving(block.id);
+                onChange(move(clean, i, to));
+              }}
+            >
+              <Icon name="grip" small />
+            </button>
+            <button
+              type="button"
+              role="switch"
+              className="cl-switch"
+              aria-checked={block.enabled}
+              aria-label={`${name} on`}
+              onClick={() => { onChange(clean.map((b) => (b.id === block.id ? { ...b, enabled: !b.enabled } : b))); }}
+            >
+              <span />
+            </button>
+            <button type="button" className="cl-row-text cl-open" onClick={() => { onSelect(block.id); }} aria-current={block.id === selected ? 'true' : undefined}>
+              <b>{name}</b>
+              <span className="small muted">
+                {blockParams(block)} · {block.enabled ? effectText(block, effect) : 'off'}
+              </span>
+              {outcome && (
+                <span className="small cl-warn">
+                  <Icon name="alert" small /> On the outcome: selection risk
+                </span>
+              )}
+            </button>
+            {outcome && <InfoLink entry="sample" />}
+            {bar(block.enabled ? (kept?.[i] ?? null) : null, !block.enabled)}
+            <span className="cl-count tn">{block.enabled ? count(kept?.[i] ?? null) : ''}</span>
+            <IconButton icon="trash" size="sm" label={`Delete ${name}`} onClick={() => { onChange(clean.filter((b) => b.id !== block.id)); }} />
+          </li>
+        );
+      })}
+      <li className="cl-row cl-addrow">
+        <Menu label="Add a block" trigger={<IconButton icon="plus" label="Add a block" />}>
+          {KINDS.map((kind) => (
+            <MenuItem key={kind} hint={KIND_HINTS[kind]} onClick={() => { onAdd(kind); }}>
+              {KIND_NAMES[kind]}
+            </MenuItem>
+          ))}
+        </Menu>
+      </li>
+      <li className="cl-row cl-ends">
+        <Icon name="check" small />
+        <span className="cl-row-text">
+          <b>Rows used</b>
+          <span className="small muted">{used === null ? <Skeleton width={80} className="ds-inline-sk" /> : `${formatCount(meta.rows - used)} lost in Clean`}</span>
+        </span>
+        {bar(used)}
+        <span className="cl-count tn cl-used">{count(used)}</span>
+      </li>
+    </ol>
+  );
+}
+
+function effectText(block: CleanBlock, effect: BlockEffect | undefined): string {
+  if (!effect) return '…';
+  if (block.kind === 'rename') return 'a name changes, no row or value does';
+  if (block.kind === 'markMissing') return `${formatCount(effect.changed)} value${effect.changed === 1 ? '' : 's'} changed · drops ${formatCount(effect.dropped)}`;
+  return `drops ${formatCount(effect.dropped)}`;
+}
+
+/** A new block of the kind, with every setting still to choose. */
+function blank(kind: CleanBlock['kind']): Draft {
+  return { id: newId(), enabled: true, kind, columns: [], column: '', op: '==', value: '', values: [], to: '' };
+}
+
+/** A block being edited, with room for settings not yet complete. */
+type Draft = { id: string; enabled: boolean; kind: CleanBlock['kind']; columns: string[]; column: string; op: Extract<CleanBlock, { kind: 'filter' }>['params']['op']; value: string; values: Cell[]; to: string };
+
+function draftOf(block: CleanBlock): Draft {
+  const base = blank(block.kind);
+  const { id, enabled } = block;
+  switch (block.kind) {
+    case 'dropMissing':
+      return { ...base, id, enabled, columns: block.params.columns };
+    case 'filter':
+      return { ...base, id, enabled, column: block.params.column, op: block.params.op, value: String(block.params.value) };
+    case 'markMissing':
+      return { ...base, id, enabled, columns: block.params.columns, values: block.params.values };
+    case 'dropDuplicates':
+      return { ...base, id, enabled };
+    case 'rename':
+      return { ...base, id, enabled, column: block.params.from, to: block.params.to };
+  }
+}
+
+/** The block the draft makes, or null while a setting is missing. */
+function blockOf(draft: Draft): CleanBlock | null {
+  const { id, enabled } = draft;
+  switch (draft.kind) {
+    case 'dropMissing':
+      return draft.columns.length > 0 ? { id, enabled, kind: 'dropMissing', params: { columns: draft.columns } } : null;
+    case 'filter':
+      return draft.column && draft.value.trim() ? { id, enabled, kind: 'filter', params: { column: draft.column, op: draft.op, value: parseCell(draft.value) } } : null;
+    case 'markMissing':
+      return draft.columns.length > 0 && draft.values.length > 0 ? { id, enabled, kind: 'markMissing', params: { columns: draft.columns, values: draft.values } } : null;
+    case 'dropDuplicates':
+      return { id, enabled, kind: 'dropDuplicates', params: {} };
+    case 'rename':
+      return draft.column && draft.to.trim() && draft.to.trim() !== draft.column ? { id, enabled, kind: 'rename', params: { from: draft.column, to: draft.to.trim() } } : null;
+  }
+}
+
+const OPS = [
+  { value: '==', label: '=' },
+  { value: '!=', label: '≠' },
+  { value: '<', label: '<' },
+  { value: '<=', label: '≤' },
+  { value: '>', label: '>' },
+  { value: '>=', label: '≥' },
+] as const;
+
+/** The selected block's settings and the rows it leaves, or a new block's settings until it is added. */
+function Editor({
+  dataset,
+  index,
+  editing,
+  effect,
+  error,
+  onSave,
+  onClose,
+}: {
+  dataset: Dataset;
+  index: number;
+  editing: Editing;
+  effect: BlockEffect | null;
+  error: string | null;
+  onSave: (block: CleanBlock) => void;
+  onClose: () => void;
+}) {
+  const session = useSession();
+  const { clean, meta } = dataset;
+  const block = index >= 0 && index < clean.length ? clean[index] : undefined;
+  const [draft, setDraft] = useState<Draft | null>(() => (block ? draftOf(block) : editing && 'fresh' in editing ? blank(editing.fresh) : null));
+  const upTo = draft ? clean.slice(0, block ? index + 1 : index) : clean;
+  const frame = usePipeline(meta.hash, upTo, NO_TERMS);
+  // A column's name where the block sits: after the Rename blocks above it.
+  const names = meta.columns.map((c) => columnName(c.name, clean.slice(0, index < 0 ? clean.length : index)));
+  const options = names.map((name) => ({ value: name, label: name }));
+
+  if (!draft) {
+    return (
+      <Card className="ds-card cl-editor" title={<>Rows used<span className="sub">after every block</span></>}>
+        {clean.length === 0 && <EmptyState icon="lines" title="No blocks yet">The original data is used as loaded. Add a block with the plus under the pipeline.</EmptyState>}
+        {frame.data && <RowsGrid frame={frame.data.key} columns={frame.data.meta.columns.map((c) => c.name)} total={frame.data.meta.rows} label="Rows used" />}
+      </Card>
+    );
+  }
+  const made = blockOf(draft);
+  const changed = made !== null && (block === undefined || JSON.stringify(made) !== JSON.stringify(block));
+  const set = (change: Partial<Draft>) => { setDraft({ ...draft, ...change }); };
+  const placed = made && session ? filtersOutcome(session.project, meta.hash, [...clean.slice(0, index), made], index) : false;
+  return (
+    <Card
+      className="ds-card cl-editor"
+      title={
+        <>
+          {KIND_NAMES[draft.kind]}
+          <span className="sub">
+            {block ? (block.enabled ? `on · ${effectText(block, effect ?? undefined)}` : 'off') : 'new block'}
+          </span>
+        </>
+      }
+      actions={<IconButton icon="x" label="Close" onClick={onClose} />}
+    >
+      <div className="sec cl-settings">
+        {(draft.kind === 'dropMissing' || draft.kind === 'markMissing') && (
+          <Picks label="Columns" items={draft.columns} options={options.filter((o) => !draft.columns.includes(o.value))} onChange={(columns) => { set({ columns }); }} />
+        )}
+        {draft.kind === 'markMissing' && <Codes values={draft.values} onChange={(values) => { set({ values }); }} />}
+        {draft.kind === 'filter' && (
+          <span className="cl-line">
+            <span>Keep rows where</span>
+            <Select label="Column" value={draft.column || null} placeholder="column" options={options} onChange={(column) => { set({ column }); }} />
+            <Select label="Comparison" value={draft.op} options={[...OPS]} onChange={(op) => { set({ op }); }} />
+            <input className="field-input cl-value" aria-label="Value" placeholder="value" value={draft.value} onChange={(event) => { set({ value: event.target.value }); }} />
+          </span>
+        )}
+        {draft.kind === 'dropDuplicates' && <p className="small muted">Drops each row that repeats an earlier row exactly, in every column.</p>}
+        {draft.kind === 'rename' && (
+          <span className="cl-line">
+            <span>Column</span>
+            <Select label="Column to rename" value={draft.column || null} placeholder="column" options={options} onChange={(column) => { set({ column }); }} />
+            <Icon name="arrowr" small />
+            <input className="field-input cl-value" aria-label="New name" placeholder="new name" value={draft.to} onChange={(event) => { set({ to: event.target.value }); }} />
+          </span>
+        )}
+        {draft.kind === 'rename' && <p className="small muted">A name changes, never a value; the report lists the old and new name.</p>}
+        {placed && (
+          <p className="small cl-warn">
+            <Icon name="alert" small /> This filter is on an estimand’s outcome: cutting the sample on the outcome biases the estimate. <InfoLink entry="sample" />
+          </p>
+        )}
+        {error && <p className="small grid-error" role="alert">{error}</p>}
+        {(block === undefined || changed) && (
+          <span className="cl-save">
+            <Button disabled={!made || !changed} onClick={() => { if (made) onSave(made); }}>
+              {block ? 'Apply change' : 'Add block'}
+            </Button>
+          </span>
+        )}
+      </div>
+      {frame.data ? (
+        <RowsGrid frame={frame.data.key} columns={frame.data.meta.columns.map((c) => c.name)} total={frame.data.meta.rows} label={block ? `Rows after ${KIND_NAMES[draft.kind]}` : 'Rows before the new block'} />
+      ) : (
+        frame.error && <p className="pad grid-error">{frame.error}</p>
+      )}
+    </Card>
+  );
+}
+
+/** Chosen columns as chips, each removable, and a picker to add another. */
+function Picks({ label, items, options, onChange }: { label: string; items: string[]; options: { value: string; label: string }[]; onChange: (items: string[]) => void }) {
+  return (
+    <span className="cl-line">
+      <span className="small cl-label">{label}</span>
+      {items.map((item) => (
+        <span key={item} className="chip">
+          {item}
+          <IconButton icon="x" size="sm" label={`Remove ${item}`} onClick={() => { onChange(items.filter((i) => i !== item)); }} />
+        </span>
+      ))}
+      {options.length > 0 && <Select label={`Add a column to ${label.toLowerCase()}`} value={null} placeholder="Add column" options={options} onChange={(column) => { onChange([...items, column]); }} />}
+    </span>
+  );
+}
+
+/** The codes that stand for missing, as chips, and a field to type another (Enter adds it). */
+function Codes({ values, onChange }: { values: Cell[]; onChange: (values: Cell[]) => void }) {
+  const [text, setText] = useState('');
+  const add = () => {
+    const code = parseCell(text.trim());
+    if (text.trim() && !values.includes(code)) onChange([...values, code]);
+    setText('');
+  };
+  return (
+    <span className="cl-line">
+      <span className="small cl-label">Codes</span>
+      {values.map((code) => (
+        <span key={String(code)} className="chip tn">
+          {value(code)}
+          <IconButton icon="x" size="sm" label={`Remove ${String(code)}`} onClick={() => { onChange(values.filter((v) => v !== code)); }} />
+        </span>
+      ))}
+      <input
+        className="field-input cl-value"
+        aria-label="Add a code that stands for missing"
+        placeholder="−99, None… then Enter"
+        value={text}
+        onChange={(event) => { setText(event.target.value); }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') add();
+        }}
+        onBlur={add}
+      />
+    </span>
+  );
 }

@@ -2,6 +2,7 @@
 // a health finding offers, what each block did, which change rule 3 lists, and which pair Summary leads with.
 import type { Cell, CleanBlock, ColumnKind, ColumnMeta, DatasetMeta, HealthReport, LogEntry, PipelineResult, Project } from '@ceteris/contracts';
 import { columnName, variableName } from '@ceteris/project';
+import { datasetLabel } from '../tree';
 
 const NUMBER_KINDS: ColumnKind[] = ['numeric', 'log', 'binary'];
 
@@ -27,7 +28,7 @@ export function overlapLines(project: Project, hash: string): OverlapLine[] {
   if (!self) return [];
   const names = new Set(self.meta.columns.map((c) => c.name));
   const line = (other: DatasetMeta, share: number | null): OverlapLine => ({
-    name: other.name,
+    name: datasetLabel(other),
     share,
     shared: other.columns.filter((c) => names.has(c.name)).length,
   });
