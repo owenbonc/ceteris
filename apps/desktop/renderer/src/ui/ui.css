@@ -708,6 +708,9 @@ dl.rule dd {
   margin-bottom: 6px;
 }
 .notices {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
   margin: 0;
   font: var(--text-xs) / 1.5 var(--font-code);
   white-space: pre-wrap;

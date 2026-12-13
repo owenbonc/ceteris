@@ -144,8 +144,14 @@ test('Settings switches the explanations, and Help has About with the engine, Ho
   const notices = page.getByRole('dialog', { name: 'Third-party notices' });
   await expect(notices).toContainText('statsmodels 0.14.6');
   await expect(notices).toContainText('Mozilla Public License Version 2.0');
+  await expect(notices).toContainText('openblas (in scipy 1.18.0)');
   await page.waitForTimeout(400);
   await shot('help-notices-1512');
+  const texts = notices.getByRole('region', { name: 'Licence texts' });
+  await page.keyboard.press('Tab');
+  await expect(texts).toBeFocused();
+  await page.keyboard.press('PageDown');
+  await expect.poll(() => texts.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
   await notices.getByRole('button', { name: 'Close' }).click();
   await page.getByRole('button', { name: 'How to use Ceteris' }).click();
   await shot('help-howto-1512');

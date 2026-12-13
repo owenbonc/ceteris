@@ -34,6 +34,30 @@ describe('Help › Licences', () => {
     expect(fetch).toHaveBeenCalledWith('/THIRD-PARTY-NOTICES.txt');
   });
 
+  test('tries again on reopening after a failed read, instead of keeping the failure', async () => {
+    const fetch = vi.fn().mockRejectedValueOnce(new Error('no file')).mockResolvedValue(new Response('react 19.3.1\n\nMIT License'));
+    vi.stubGlobal('fetch', fetch);
+    render(<About version="0.1.0" engine={null} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Read the full licence texts' }));
+    expect(await screen.findByText(/Couldn’t read the licence texts/)).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Read the full licence texts' }));
+    expect(await screen.findByText(/MIT License/)).toBeTruthy();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  test('announces that the texts are loading, then lets the keyboard scroll them', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => { answer = resolve; })));
+    render(<About version="0.1.0" engine={null} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Read the full licence texts' }));
+    expect(screen.getByRole('status', { name: 'Loading the licence texts' }).getAttribute('aria-busy')).toBe('true');
+    answer(new Response('react 19.3.1\n\nMIT License'));
+    const texts = await screen.findByRole('region', { name: 'Licence texts' });
+    expect(texts.tabIndex).toBe(0);
+    expect(texts.textContent).toMatch(/MIT License/);
+  });
+
   test('says where Chromium’s notices are', () => {
     render(<About version="0.1.0" engine={null} />);
     expect(screen.queryByText(/LICENSES\.chromium\.html/)).not.toBeNull();

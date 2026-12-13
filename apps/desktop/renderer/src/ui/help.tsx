@@ -270,7 +270,8 @@ function FullNotices() {
   const [notices, setNotices] = useState<{ text: string } | { error: string } | null>(null);
   const show = () => {
     setOpen(true);
-    if (notices !== null) return;
+    if (notices !== null && 'text' in notices) return;
+    setNotices(null);
     fetch('/THIRD-PARTY-NOTICES.txt')
       .then((response) => (response.ok ? response.text() : Promise.reject(new Error(`the app answered ${String(response.status)}.`))))
       .then(
@@ -282,7 +283,17 @@ function FullNotices() {
     <>
       <Button onClick={show}>Read the full licence texts</Button>
       <SidePeek open={open} onOpenChange={setOpen} title="Third-party notices">
-        {notices === null ? <Skeleton width="60%" /> : 'text' in notices ? <pre className="notices">{notices.text}</pre> : <p>{notices.error}</p>}
+        {notices === null ? (
+          <div role="status" aria-busy="true" aria-label="Loading the licence texts">
+            <Skeleton width="60%" />
+          </div>
+        ) : 'text' in notices ? (
+          <pre className="notices" tabIndex={0} role="region" aria-label="Licence texts">
+            {notices.text}
+          </pre>
+        ) : (
+          <p>{notices.error}</p>
+        )}
       </SidePeek>
     </>
   );
