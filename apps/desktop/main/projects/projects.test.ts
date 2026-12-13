@@ -3,7 +3,7 @@ import type { RunResults } from '@ceteris/contracts/engine';
 import { addDataset, createProject, newEstimand, recordRun } from '@ceteris/project';
 import { unzipSync, zipSync } from 'fflate';
 import { createHash } from 'node:crypto';
-import { appendFile, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -452,9 +452,14 @@ describe('the recent list', () => {
     const thesis = await invoke('groups:create', { name: 'Thesis' });
     const work = await invoke('groups:create', { name: 'Work' });
     const file = await closed(thesis.id);
-    const bytes = await readFile(file);
+    // A rewrite of the same bytes still replaces the file, so its inode or time changes.
+    const untouched = async () => {
+      const { ino, mtimeMs } = await stat(file);
+      return { bytes: await readFile(file), ino, mtimeMs };
+    };
+    const before = await untouched();
     await invoke('project:open', { path: file, groupId: null, versions });
-    expect(await readFile(file)).toEqual(bytes);
+    expect(await untouched()).toEqual(before);
     expect((await invoke('groups:list')).find((g) => g.id === thesis.id)?.projects).toEqual(['p1']);
     await invoke('project:close', { projectId: 'p1', analysis: '', versions, place: null });
     await invoke('project:open', { path: file, groupId: work.id, versions });
