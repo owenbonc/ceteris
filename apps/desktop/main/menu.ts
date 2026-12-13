@@ -29,11 +29,22 @@ export function setExports(now: ChannelInput<'menu:exports'>): void {
   }
 }
 
-export function menuListening(_window: BrowserWindow | null): void {}
+// A command picked before the renderer has subscribed would be dropped, so it waits here for menuListening.
+let listening = false;
+const held: MenuCommand[] = [];
+
+/** The renderer's word that it has subscribed to the menu's commands: those picked before then reach it now, in order. */
+export function menuListening(window: BrowserWindow | null): void {
+  listening = true;
+  for (const command of held.splice(0)) window?.webContents.send('ceteris:app:menu', command);
+}
 
 /** layout: the sidebar's as stored, which the View menu's ticked sort and its move follow; main rebuilds it on each change. */
 export function appMenu(window: () => BrowserWindow | null, layout: SidebarLayout): Menu {
-  const send = (command: MenuCommand) => () => window()?.webContents.send('ceteris:app:menu', command);
+  const send = (command: MenuCommand) => () => {
+    if (listening) window()?.webContents.send('ceteris:app:menu', command);
+    else held.push(command);
+  };
   const file: MenuItemConstructorOptions[] = [
     { label: 'New Project', accelerator: 'CmdOrCtrl+N', click: send({ command: 'new' }) },
     { label: 'Import Project…', accelerator: 'CmdOrCtrl+O', toolTip: 'Open a saved Ceteris file (.ctrs)', click: send({ command: 'import' }) },

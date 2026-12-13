@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pickDataset } from './dataset';
 import { serve } from './ipc';
-import { appMenu, setExports } from './menu';
+import { appMenu, menuListening, setExports } from './menu';
 import { projectFiles } from './projects';
 import { saveFile } from './save';
 import { settingsFile } from './settings';
@@ -135,6 +135,9 @@ void app.whenReady().then(async () => {
     'app:quit': () => {
       quitting = true;
       app.quit();
+    },
+    'app:listening': () => {
+      menuListening(window);
     },
     'settings:get': () => settings.get(),
     'settings:set': (value) => settings.set(value),

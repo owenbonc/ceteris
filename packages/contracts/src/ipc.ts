@@ -80,6 +80,8 @@ export const channels = {
   'app:info': { input: none, output: appInfo },
   // After app:closeRequested, once the open project is closed: the app quits.
   'app:quit': { input: none, output: done },
+  // The renderer has subscribed to app:menu: main delivers the commands picked before then.
+  'app:listening': { input: none, output: done },
   // The update check, the only request that leaves the app in Phase 1 (section 6).
   'app:checkUpdate': { input: none, output: z.strictObject({ version: id, url: z.url() }).nullable() },
   'settings:get': { input: none, output: settings },

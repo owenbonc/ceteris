@@ -89,7 +89,12 @@ export function App() {
 
   const latest = useRef({ session, route });
   latest.current = { session, route };
-  useEffect(() => window.ceteris.on('app:menu', (command) => { onMenu(menuCommand.parse(command), latest.current.session, latest.current.route); }), []);
+  useEffect(() => {
+    const off = window.ceteris.on('app:menu', (command) => { onMenu(menuCommand.parse(command), latest.current.session, latest.current.route); });
+    // The sidebar's subscription, a child's effect, is already on.
+    attempt(window.ceteris.invoke('app:listening'));
+    return off;
+  }, []);
   const estimandOpen = session !== null && route.screen === 'estimand';
   const estimands = (session?.project.threads.length ?? 0) > 0;
   useEffect(() => {
