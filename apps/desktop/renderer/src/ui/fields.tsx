@@ -1,5 +1,6 @@
 // Fields a step asks the user to fill: a picker, a line of text and a set of choices. Base UI's, so arrow keys,
 // typeahead, Escape and focus behave as people expect.
+import { CSPProvider } from '@base-ui/react/csp-provider';
 import { Radio } from '@base-ui/react/radio';
 import { RadioGroup } from '@base-ui/react/radio-group';
 import { Select as Base } from '@base-ui/react/select';
@@ -28,41 +29,44 @@ export function Select<T extends string>({
   placeholder?: string;
   disabled?: boolean;
 }) {
+  // The app's CSP allows no inline <style>: the scrollbar rule Base UI would inject lives in ui.css.
   return (
-    <Base.Root
-      items={options}
-      value={value}
-      disabled={disabled}
-      onValueChange={(next) => {
-        if (next !== null) onChange(next);
-      }}
-    >
-      <Base.Trigger className="select" aria-label={label}>
-        <Base.Value className="nm" placeholder={placeholder} />
-        <Icon name="chevd" small />
-      </Base.Trigger>
-      <Base.Portal>
-        <Base.Positioner sideOffset={6} alignItemWithTrigger={false} className="menu-positioner">
-          <Base.Popup className="menu select-menu">
-            <Base.List>
-              {options.map((option) => (
-                <Base.Item key={option.value} value={option.value} className="menu-item">
-                  <span className="menu-tick">
-                    <Base.ItemIndicator>
-                      <Icon name="check" small />
-                    </Base.ItemIndicator>
-                  </span>
-                  <span className="menu-text">
-                    <Base.ItemText>{option.label}</Base.ItemText>
-                    {option.hint && <span className="menu-hint">{option.hint}</span>}
-                  </span>
-                </Base.Item>
-              ))}
-            </Base.List>
-          </Base.Popup>
-        </Base.Positioner>
-      </Base.Portal>
-    </Base.Root>
+    <CSPProvider disableStyleElements>
+      <Base.Root
+        items={options}
+        value={value}
+        disabled={disabled}
+        onValueChange={(next) => {
+          if (next !== null) onChange(next);
+        }}
+      >
+        <Base.Trigger className="select" aria-label={label}>
+          <Base.Value className="nm" placeholder={placeholder} />
+          <Icon name="chevd" small />
+        </Base.Trigger>
+        <Base.Portal>
+          <Base.Positioner sideOffset={6} alignItemWithTrigger={false} className="menu-positioner">
+            <Base.Popup className="menu select-menu">
+              <Base.List>
+                {options.map((option) => (
+                  <Base.Item key={option.value} value={option.value} className="menu-item">
+                    <span className="menu-tick">
+                      <Base.ItemIndicator>
+                        <Icon name="check" small />
+                      </Base.ItemIndicator>
+                    </span>
+                    <span className="menu-text">
+                      <Base.ItemText>{option.label}</Base.ItemText>
+                      {option.hint && <span className="menu-hint">{option.hint}</span>}
+                    </span>
+                  </Base.Item>
+                ))}
+              </Base.List>
+            </Base.Popup>
+          </Base.Positioner>
+        </Base.Portal>
+      </Base.Root>
+    </CSPProvider>
   );
 }
 
