@@ -353,7 +353,7 @@ describe('starting a project', () => {
     await store.actions.start({ question: 'Another question', dataset: null, groupId: null });
     const other = session();
     resolve(undefined);
-    expect(await adding).toBeNull();
+    await expect(adding).resolves.toBeNull();
     expect(session()).toEqual(other);
     expect(main.sent('project:addData').map((s) => s.projectId)).not.toContain(other.project.id);
   });
