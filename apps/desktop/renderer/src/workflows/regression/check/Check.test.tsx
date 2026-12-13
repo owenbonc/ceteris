@@ -435,6 +435,7 @@ describe('Check', () => {
     await settled();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    expect(lock).not.toHaveBeenCalled();
     const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByRole('heading').textContent).toBe('Lock this model and see the result on educ?');
     expect(dialog.textContent).toContain('First lock in this estimand: Pre-specified if it is the model you report');

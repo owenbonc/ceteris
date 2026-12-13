@@ -412,6 +412,10 @@ describe('the run on screen, which Model and Check share', () => {
     // The review's sequence: relocking A, then unlocking, leaves A on screen, not the latest run.
     await store.actions.lock(threadId, a.id, []);
     expect(shown(threadId)).toBe(a.id);
+    // The run put on screen comes before the locked one.
+    store.actions.showRun(threadId, b.id);
+    expect(shown(threadId)).toBe(b.id);
+    store.actions.showRun(threadId, a.id);
     await store.actions.unlock(threadId);
     expect(shown(threadId)).toBe(a.id);
     store.actions.showRun(threadId, b.id);
