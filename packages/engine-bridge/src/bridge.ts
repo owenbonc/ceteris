@@ -36,7 +36,7 @@ export type BridgeOptions = {
 
 /**
  * A run as the bridge fetches and masks it, from the project as it is now, never from what a caller passes. logs: the
- * columns typed log now, which the helpers read; logHistory: those typed log before.
+ * columns typed log now, which the helpers read.
  */
 type RunContext = {
   run: Run;

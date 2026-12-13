@@ -197,8 +197,8 @@ export const overlap = z.strictObject({ with: sha256, share, reverse: share });
 export type Overlap = z.infer<typeof overlap>;
 
 /**
- * clean and terms: the dataset's current pipeline and recipes, shared by every estimand on it. logHistory: every column
- * once typed as a log of another, in loaded-file names, kept whatever its type says now (rule 5, 5.1).
+ * clean and terms: the dataset's current pipeline and recipes, shared by every estimand on it. logHistory: the logs
+ * each column was typed as before its current type, in loaded-file names (rule 5, 5.1).
  */
 export const dataset = z.strictObject({
   meta: datasetMeta,
