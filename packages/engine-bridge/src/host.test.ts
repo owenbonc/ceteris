@@ -1,7 +1,7 @@
 // The engine inside real Pyodide, in Node: the worker's request loop and the client, without Electron.
 import type { DatasetMeta, Estimand, Project, TermRecipe } from '@ceteris/contracts';
 import { requestEnvelope } from '@ceteris/contracts/engine';
-import { addDataset, changeTerms, createProject, editEstimand, newEstimand, pickDataset, recordRun, setColumnType, threadOf } from '@ceteris/project';
+import { addDataset, changeTerms, createProject, editEstimand, newEstimand, pickDataset, recordRun, setColumnRecipe, setColumnType, threadOf } from '@ceteris/project';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -201,6 +201,72 @@ describe('the engine in Pyodide', () => {
 
     it('is hidden in an estimand on sales when it was retyped on Data before any estimand had a focus', async () => {
       expect(await viewsOfLsales(estimandOn(declaredThenNumeric(loaded()), 't', 'sales'), 't')).toEqual(hidden);
+    });
+  });
+
+  describe('WAGE1 with exper as the variable of interest and loaded columns built from it (rule 5, 5.1)', () => {
+    const at = '2026-12-13T00:00:00.000Z';
+    const regressors = ['educ', 'exper', 'expersq', 'tenure', 'tenursq', 'experbin'];
+    let engineClient: EngineClient;
+    let wage1: DatasetMeta;
+
+    beforeAll(async () => {
+      engineClient = client(noRestore);
+      const { bytes } = await engineClient.request('loadSample', { name: 'wage1' });
+      // experbin: decades of experience, a form the inference doesn't know, so only naming it by hand records it.
+      const [header = '', ...rows] = new TextDecoder().decode(bytes).trimEnd().split('\n');
+      const exper = header.split(',').indexOf('exper');
+      const binned = rows.map((row) => `${row},${String(Math.floor(Number(row.split(',')[exper]) / 10))}`);
+      wage1 = await engineClient.request('loadDataset', { name: 'wage1-bins.csv', format: 'csv', bytes: new TextEncoder().encode([`${header},experbin`, ...binned, ''].join('\n')) });
+    });
+
+    /** WAGE1 loaded, an estimand on exper, and run A on the regressors, as the store records it. */
+    async function estimated(change: (project: Project) => Project = (p) => p): Promise<Project> {
+      let project = createProject({ id: 'p', name: 'Wages', track: 'data-first', now: at });
+      project = change(addDataset(project, { dataset: { meta: wage1, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }).project);
+      project = newEstimand(project, { threadId: 't', text: 'Does experience raise wages?', dataset: wage1.hash, now: at }).project;
+      project = editEstimand(project, { threadId: 't', estimand: { text: 'Does experience raise wages?', outcome: { column: 'lwage' }, focus: { column: 'exper' }, unit: 'worker', reading: 'causal', expected: null } });
+      const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: wage1.hash, clean: [], terms: [] });
+      const run = { id: 'A', threadId: 't', createdAt: at, spec: { outcome: 'lwage', regressors, se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
+      return recordRun(project, { run, clean: [], terms: [], n: wage1.rows, now: at }).project;
+    }
+    const bridgeOn = () => new Bridge({ engine: engineClient, appendLook: () => Promise.resolve(), record: () => Promise.resolve() });
+    const binnedFromExper = (project: Project) => setColumnRecipe(project, { dataset: wage1.hash, column: 'experbin', recipe: { kind: 'other', inputs: ['exper'], params: {} } });
+
+    it('infers expersq as the square of exper and leaves experbin to be named', () => {
+      expect(wage1.columns.find((c) => c.name === 'expersq')?.recipe).toEqual({ kind: 'power', inputs: ['exper'], params: { power: 2 } });
+      expect(wage1.columns.find((c) => c.name === 'experbin')).toEqual({ name: 'experbin', kind: 'numeric' });
+    });
+
+    it('hides the loaded expersq and its conclusion, a joint test on it, its helper and the fit until the lock, and shows tenure’s square', async () => {
+      const project = await estimated();
+      const bridge = bridgeOn();
+      const view = await bridge.estimate(project, 'A');
+      const states = Object.fromEntries(view.coefs.map((c) => [c.term, c.state]));
+      expect(states).toMatchObject({ exper: 'hidden', expersq: 'hidden', tenure: 'shown', tenursq: 'shown', experbin: 'shown' });
+      const expersq = view.coefs.find((c) => c.term === 'expersq');
+      for (const field of ['estimate', 't', 'p', 'ci', 'conclusion']) expect(expersq).not.toHaveProperty(field);
+      expect(view.fit.state).toBe('hidden');
+      expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['expersq'] })).state).toBe('withheld');
+      expect((await bridge.helper(project, 'A', { kind: 'quadratic', term: 'exper', square: 'expersq' })).state).toBe('withheld');
+      expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['tenursq'] })).state).toBe('shown');
+      const revealed = await bridge.reveal('A');
+      expect(revealed.coefs.find((c) => c.term === 'expersq')).toMatchObject({ state: 'shown', conclusion: { significant: expect.any(Boolean) } });
+      expect(revealed.fit.state).toBe('shown');
+      expect((await bridge.helper(project, 'A', { kind: 'quadratic', term: 'exper', square: 'expersq' })).state).toBe('shown');
+    });
+
+    it('hides experbin once named as built from exper, and still once its recipe is cleared', async () => {
+      const named = await estimated(binnedFromExper);
+      const cleared = await estimated((p) => setColumnRecipe(binnedFromExper(p), { dataset: wage1.hash, column: 'experbin', recipe: null }));
+      expect(cleared.datasets[0]?.meta.columns.find((c) => c.name === 'experbin')).not.toHaveProperty('recipe');
+      for (const project of [named, cleared]) {
+        const bridge = bridgeOn();
+        const view = await bridge.estimate(project, 'A');
+        expect(view.coefs.find((c) => c.term === 'experbin')).toEqual(expect.objectContaining({ state: 'hidden' }));
+        expect(view.coefs.find((c) => c.term === 'experbin')).not.toHaveProperty('conclusion');
+        expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['experbin', 'tenure'] })).state).toBe('withheld');
+      }
     });
   });
 

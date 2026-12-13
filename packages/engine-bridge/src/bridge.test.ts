@@ -102,7 +102,7 @@ function makeProject(runs: Run[], { focus = { column: 'educ' }, smallSample = tr
 
 // Numbers rule 5 may hide sit at 1000 and up; standard errors and other terms' numbers stay below, so a walk over a
 // view finds any hidden number that got through.
-const secretTerms = new Set([...builtFromEduc, 'schooling', 'sales', 'lsales', 'lsales_roe', 'lsalessq', 'revenue', 'lrevenue', 'lrevenue_roe']);
+const secretTerms = new Set([...builtFromEduc, 'schooling', 'sales', 'lsales', 'lsales_roe', 'lsalessq', 'revenue', 'lrevenue', 'lrevenue_roe', 'age', 'agesq', 'agebin', 'binsq']);
 let serial = 1000;
 const secret = () => serial++ + 0.5;
 const coef = (term: string, i: number): Coef => {
@@ -520,6 +520,85 @@ describe('a column that is the log of the focus', () => {
     expect(states(await bridge.estimate(project, 'A'))).toMatchObject({ lsales: 'hidden', lsalessq: 'hidden' });
     expect((await bridge.test(project, 'A', joint(['lsalessq']))).state).toBe('withheld');
     expect((await bridge.helper(project, 'A', { kind: 'logs', term: 'lsales' })).state).toBe('withheld');
+  });
+});
+
+// 401KSUBS-like: the focus age, its loaded square agesq, a loaded agebin named by hand as built from age, binsq built
+// from agebin, and the control inc with its loaded square incsq.
+describe('a loaded column built from the focus', () => {
+  const power = (input: string): ColumnRecipe => ({ kind: 'power', inputs: [input], params: { power: 2 } });
+  const other = (input: string): ColumnRecipe => ({ kind: 'other', inputs: [input], params: {} });
+  const column = (name: string, recipe?: ColumnRecipe): ColumnMeta =>
+    recipe?.kind === 'log' ? { name, kind: 'log', recipe } : { name, kind: 'numeric', ...(recipe && { recipe }) };
+  const recorded = { agesq: power('age'), incsq: power('inc'), agebin: other('age'), binsq: other('agebin') };
+  const columnsOf = (recipes: Record<string, ColumnRecipe | undefined>) =>
+    ['pira', 'age', 'inc', 'agesq', 'incsq', 'agebin', 'binsq'].map((name) => column(name, recipes[name]));
+  const ageRun = (id = 'A') => makeRun(id, { spec: { outcome: 'pira', regressors: ['age', 'agesq', 'inc', 'incsq', 'agebin', 'binsq'] } });
+  const ageProject = (columns: ColumnMeta[], recipeHistory: Dataset['recipeHistory'] = [], runs = [ageRun()]) =>
+    makeProject(runs, { focus: { column: 'age' }, columns, recipeHistory, terms: [], recipes: { [hash('c')]: [] } });
+
+  /** Every view of the loaded columns before the look: estimates, a test of each kind, and the square's helper. */
+  async function views(bridge: Bridge, project: Project) {
+    return {
+      estimate: await bridge.estimate(project, 'A'),
+      withheld: [
+        await bridge.test(project, 'A', joint(['agesq'])),
+        await bridge.test(project, 'A', joint(['binsq', 'inc'])),
+        await bridge.test(project, 'A', { kind: 'linear', combination: [{ term: 'agebin', weight: 1 }], value: 0 }),
+        await bridge.helper(project, 'A', { kind: 'quadratic', term: 'age', square: 'agesq' }),
+      ],
+      controls: [await bridge.test(project, 'A', joint(['incsq'])), await bridge.helper(project, 'A', { kind: 'quadratic', term: 'inc', square: 'incsq' })],
+    };
+  }
+  const hiddenAll = { age: 'hidden', agesq: 'hidden', agebin: 'hidden', binsq: 'hidden', inc: 'shown', incsq: 'shown' };
+
+  it('hides it, its conclusion and every column built from it at any depth before the look, and shows a control’s square', async () => {
+    const { bridge } = setup();
+    const project = ageProject(columnsOf(recorded));
+    const { estimate, withheld, controls } = await views(bridge, project);
+    expect(states(estimate)).toEqual({ const: 'shown', ...hiddenAll });
+    expect(estimate.coefs.filter((c) => hiddenAll[c.term as keyof typeof hiddenAll] === 'hidden').some((c) => 'conclusion' in c)).toBe(false);
+    expect(estimate.fit.state).toBe('hidden');
+    expect(leaks(estimate)).toEqual([]);
+    expect(withheld.map((view) => view.state)).toEqual(Array(withheld.length).fill('withheld'));
+    expect(controls.map((view) => view.state)).toEqual(['shown', 'shown']);
+    const revealed = await bridge.reveal('A');
+    expect(revealed.coefs.find((c) => c.term === 'agesq')).toMatchObject({ state: 'shown', conclusion: { significant: true } });
+    expect(revealed.fit.state).toBe('shown');
+    expect((await bridge.helper(project, 'A', { kind: 'quadratic', term: 'age', square: 'agesq' })).state).toBe('shown');
+  });
+
+  it('hides a column the data show is built from the focus row by row, whatever its recorded recipe says', async () => {
+    const { bridge } = setup({ frame: [column('agesq', power('age'))] });
+    const estimate = await bridge.estimate(ageProject(columnsOf({ agesq: other('inc') })), 'A');
+    expect(states(estimate)).toMatchObject({ agesq: 'hidden', inc: 'shown', incsq: 'shown' });
+  });
+
+  it('keeps hiding a column once built from the focus after its recipe is cleared or changed, and so what is built from it', async () => {
+    const cleared = ageProject(columnsOf({ incsq: power('inc') }), [
+      { column: 'agesq', recipe: power('age') },
+      { column: 'agebin', recipe: other('age') },
+      { column: 'binsq', recipe: other('agebin') },
+    ]);
+    const { estimate, withheld } = await views(setup().bridge, cleared);
+    expect(states(estimate)).toMatchObject(hiddenAll);
+    expect(estimate.coefs.find((c) => c.term === 'agebin')).not.toHaveProperty('conclusion');
+    expect(withheld.map((view) => view.state)).toEqual(Array(withheld.length).fill('withheld'));
+  });
+
+  it('shows a column built only from controls, by its recipe now and before', async () => {
+    const project = ageProject(columnsOf({ incsq: power('inc'), agebin: other('inc') }), [{ column: 'binsq', recipe: other('inc') }]);
+    expect(states(await setup().bridge.estimate(project, 'A'))).toMatchObject({ age: 'hidden', agebin: 'shown', binsq: 'shown', incsq: 'shown' });
+  });
+
+  it('sends the engine the loaded columns’ recipes now, under the run’s frame names', async () => {
+    const { bridge, engine } = setup();
+    const toYears: CleanBlock = { id: 'b9', enabled: true, kind: 'rename', params: { from: 'age', to: 'years' } };
+    const run = makeRun('A', { pipelineHash: hash('h'), spec: { outcome: 'pira', regressors: ['years', 'agesq'] } });
+    const project = makeProject([run], { focus: { column: 'age' }, columns: columnsOf({ agesq: power('age') }), terms: [], pipelines: { [hash('h')]: [toYears] }, recipes: { [hash('c')]: [] } });
+    expect(states(await bridge.estimate(project, 'A'))).toMatchObject({ years: 'hidden', agesq: 'hidden' });
+    await bridge.helper(project, 'A', { kind: 'quadratic', term: 'years', square: 'agesq' });
+    expect(engine.helperRecipes).toEqual([{ agesq: power('years') }]);
   });
 });
 
