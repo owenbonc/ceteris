@@ -86,9 +86,12 @@ export const channels = {
   'groups:move': { input: projectId.extend({ groupId: id.nullable() }), output: done },
   // Starts a new project's working copy, filed in a group from the start when groupId is set.
   'project:create': { input: z.strictObject({ project, groupId: id.nullable() }), output: done },
-  // Import project: path null shows the open dialog; null when cancelled. groupId files it there; null keeps its group.
-  'project:open': { input: z.strictObject({ path: id.nullable(), groupId: id.nullable(), versions }), output: openedProject.nullable() },
-  // Renames a project that isn't open in its .ctrs file and the recent list; the open one renames through project:write.
+  // Import project's open dialog for a .ctrs file; null when cancelled.
+  'project:pick': { input: none, output: id.nullable() },
+  // groupId files it there; null keeps its group.
+  'project:open': { input: z.strictObject({ path: id, groupId: id.nullable(), versions }), output: openedProject },
+  // Renames a project in the recent list that isn't open, in its .ctrs file and the list; the open one renames through
+  // project:write.
   'project:rename': { input: z.strictObject({ path: id, name: id }), output: done },
   // Working copies a crash left behind, which the app offers to restore.
   'project:recoverable': { input: none, output: z.array(z.strictObject({ projectId: id, name: id, savedAt: isoTime })) },

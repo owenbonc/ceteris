@@ -116,5 +116,5 @@ test('quitting closes the open project: its file gets the session’s log and th
 
   await launch();
   expect(await invoke('project:recoverable')).toEqual([]);
-  expect((await invoke('project:open', { path: file, groupId: null, versions }))?.warnings).toEqual([]);
+  expect((await invoke('project:open', { path: file, groupId: null, versions })).warnings).toEqual([]);
 });

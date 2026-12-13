@@ -340,13 +340,15 @@ export const actions = {
   },
 
   /**
-   * Import project, or a project from the sidebar or Search: path null asks for the file. groupId files it there, and
-   * without one it keeps its group; place: the step to open it at, instead of where it was left.
+   * Import project, or a project from the sidebar or Search: path null asks for the file first, so a cancelled dialog
+   * leaves the open project open. groupId files it there, and without one it keeps its group; place: the step to open
+   * it at, instead of where it was left.
    */
   async openProject(path: string | null, { groupId = null, place }: { groupId?: string | null; place?: ProjectPlace } = {}): Promise<void> {
-    if (!(await close())) return;
-    const opened = await api().invoke('project:open', { path, groupId, versions: await versions() });
-    if (opened) enter(opened, landing(opened.project, place ?? opened.place));
+    const file = path ?? (await api().invoke('project:pick'));
+    if (file === null || !(await close())) return;
+    const opened = await api().invoke('project:open', { path: file, groupId, versions: await versions() });
+    enter(opened, landing(opened.project, place ?? opened.place));
   },
 
   async restoreProject(projectId: string): Promise<void> {

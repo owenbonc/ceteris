@@ -38,11 +38,29 @@ const opened: OpenedProject = {
 
 describe('an IPC answer', () => {
   it('reaches the renderer when it fits its channel', async () => {
-    await expect(call({ 'project:open': () => opened }, 'project:open', { path: null, groupId: null, versions })).resolves.toEqual(opened);
+    await expect(call({ 'project:open': () => opened }, 'project:open', { path: '/projects/returns.ctrs', groupId: null, versions })).resolves.toEqual(opened);
   });
 
   it('is refused in main when a run carries its results, so no hidden number crosses (rule 5)', async () => {
     const leaking = { ...opened, project: { ...opened.project, runs: [{ ...run, result: { coefs: [{ term: 'educ', estimate: 0.0827 }] } }] } };
-    await expect(call({ 'project:open': () => leaking }, 'project:open', { path: null, groupId: null, versions })).rejects.toThrow('result');
+    await expect(call({ 'project:open': () => leaking }, 'project:open', { path: '/projects/returns.ctrs', groupId: null, versions })).rejects.toThrow('result');
+  });
+});
+
+describe('an IPC message', () => {
+  const handlers = { 'project:rename': vi.fn(), 'project:open': vi.fn() };
+
+  it.each([
+    ['a blank name', { path: '/projects/returns.ctrs', name: '' }],
+    ['no path', { name: 'Wages' }],
+    ['a key it doesn’t know', { path: '/projects/returns.ctrs', name: 'Wages', overwrite: true }],
+  ])('to rename a project is refused before main acts on it with %s', async (_, input) => {
+    await expect(call(handlers, 'project:rename', input)).rejects.toThrow();
+    expect(handlers['project:rename']).not.toHaveBeenCalled();
+  });
+
+  it('to open a project is refused before main acts on it with a blank group', async () => {
+    await expect(call(handlers, 'project:open', { path: '/projects/returns.ctrs', groupId: '', versions })).rejects.toThrow();
+    expect(handlers['project:open']).not.toHaveBeenCalled();
   });
 });

@@ -85,12 +85,12 @@ type Copy = { project: Project; log: LogEntry[]; data: Map<string, Uint8Array>; 
 function fakeMain() {
   const copies = new Map<string, Copy>();
   const files = new Map<string, Copy>();
-  // The step each project closed at, as main keeps it beside the recent list.
   const places = new Map<string, ProjectPlace>();
   const sent: { channel: Channel; input: Record<string, unknown> }[] = [];
   const listeners = new Map<AppEvent, (payload: unknown) => void>();
   let closing: 'closed' | 'cancelled' | Error = 'closed';
   let opensWith: string[] = [];
+  let picked: string | null = null;
   let held: { channel: Channel; when: (input: Record<string, unknown>) => boolean; until: Promise<undefined> } | undefined;
   const copy = (projectId: string) => {
     const found = copies.get(projectId);
@@ -149,9 +149,11 @@ function fakeMain() {
       }
       case 'app:quit':
         return undefined;
+      case 'project:pick':
+        return picked;
       case 'project:open': {
         const saved = files.get(input.path as string);
-        if (!saved) return null;
+        if (!saved) throw new Error(`no file ${input.path as string}`);
         copies.set(saved.project.id, structuredClone(saved));
         return { project: saved.project, path: saved.path, log: saved.log, warnings: opensWith, place: places.get(saved.project.id) ?? null } satisfies OpenedProject;
       }
@@ -185,6 +187,10 @@ function fakeMain() {
     /** The warnings project:open answers with, such as library versions that differ from the file's. */
     warnsOnOpen(warnings: string[]) {
       opensWith = warnings;
+    },
+    /** The file Import project's dialog picks; null cancels it. */
+    picks(path: string | null) {
+      picked = path;
     },
     /** How project:close answers: closed, the user's Cancel, or a failure. */
     closes(answer: 'closed' | 'cancelled' | Error) {
@@ -589,6 +595,23 @@ describe('saving and reopening', () => {
     await store.actions.openProject(path, { groupId: 'g1', place: { screen: 'estimand', threadId, step: 'estimand' } });
     expect(main.sent('project:open').at(-1)).toMatchObject({ path, groupId: 'g1' });
     expect(store.useRoute()).toEqual({ screen: 'estimand', threadId, step: 'estimand' });
+  });
+
+  it('asks for the file before closing the open project, and leaves it open when the dialog is cancelled', async () => {
+    await ready();
+    const { project } = session();
+    main.picks(null);
+    await store.actions.openProject(null);
+    expect(main.calls().map((c) => c.channel)).not.toContain('project:close');
+    expect(session().project.id).toBe(project.id);
+
+    await store.actions.saveProject(false);
+    const { path } = session();
+    main.picks(path);
+    await store.actions.openProject(null, { groupId: 'g1' });
+    const order = main.calls().map((c) => c.channel).filter((c) => ['project:pick', 'project:close', 'project:open'].includes(c));
+    expect(order).toEqual(['project:pick', 'project:pick', 'project:close', 'project:open']);
+    expect(main.sent('project:open').at(-1)).toMatchObject({ path, groupId: 'g1' });
   });
 
   it('keeps the warnings a project opened with dismissed on every step once the user dismisses them', async () => {

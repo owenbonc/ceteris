@@ -7,7 +7,6 @@ import path from 'node:path';
 import { z } from 'zod';
 import { parseJson, readText, serial, writeAtomic } from './files';
 
-// places: the step open when each project last closed, by project id (section 10).
 const library = z.strictObject({ recent: z.array(recentProject), groups: z.array(projectGroup), places: z.record(z.string(), projectPlace) });
 type Library = z.infer<typeof library>;
 
@@ -52,13 +51,12 @@ export function libraryFile(userData: string) {
   return {
     recent: async (): Promise<RecentProject[]> => (await serial(file, read)).recent.toSorted((a, b) => b.openedAt.localeCompare(a.openedAt)),
     groups: async (): Promise<ProjectGroup[]> => (await serial(file, read)).groups,
-    /** A project opened or saved at a path, as it is now: one entry per project, and one per file. */
+    group: async (groupId: string): Promise<ProjectGroup> => groupOf((await serial(file, read)).groups, groupId),
     opened: (project: Project, file: string, openedAt: string) =>
       update((l) => ({
         ...l,
         recent: [entryOf(project, file, openedAt), ...l.recent.filter((r) => r.id !== project.id && r.path !== file)],
       })),
-    /** A project written or renamed: its entry, if it has one, takes its name, stage, datasets and estimands. */
     wrote: (project: Project) =>
       update((l) => {
         const before = l.recent.find((r) => r.id === project.id);
@@ -67,12 +65,10 @@ export function libraryFile(userData: string) {
         return sameValue(before, after) ? l : { ...l, recent: l.recent.map((r) => (r === before ? after : r)) };
       }),
     place: async (projectId: string): Promise<ProjectPlace | null> => (await serial(file, read)).places[projectId] ?? null,
-    /** The step open as the project closed; null keeps the one recorded before. */
     closedAt: (projectId: string, place: ProjectPlace | null) =>
       update((l) => (place === null ? l : { ...l, places: { ...l.places, [projectId]: place } })),
     /** Remove from list: the file stays on disk, and in its group should it be opened again. */
     forget: (file: string) => update((l) => ({ ...l, recent: l.recent.filter((r) => r.path !== file) })),
-    /** A project deleted unsaved leaves the list, its group and its place. */
     discard: (projectId: string) =>
       update((l) => ({
         recent: l.recent.filter((r) => r.id !== projectId),

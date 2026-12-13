@@ -6,7 +6,6 @@ export function appMenu(window: () => BrowserWindow | null): Menu {
   const send = (command: MenuCommand) => () => window()?.webContents.send('ceteris:app:menu', command);
   const file: MenuItemConstructorOptions[] = [
     { label: 'New Project', accelerator: 'CmdOrCtrl+N', click: send({ command: 'new' }) },
-    // Opens a saved .ctrs file where it is; never "Open project" beside New project, nor "Open file", since a dataset is a file too (4.1).
     { label: 'Import Project…', accelerator: 'CmdOrCtrl+O', toolTip: 'Open a saved Ceteris file (.ctrs)', click: send({ command: 'import' }) },
     {
       label: 'Open Sample Dataset',

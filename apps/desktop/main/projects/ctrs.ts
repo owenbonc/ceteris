@@ -1,6 +1,7 @@
 // The .ctrs project file (5.11): a zip of readable files, checked dataset by dataset when it is opened.
 import { project as projectSchema, type LogEntry, type Project } from '@ceteris/contracts';
 import { runResults } from '@ceteris/contracts/engine';
+import { renameProject } from '@ceteris/project';
 import { unzip, zip, type Unzipped } from 'fflate';
 import { z } from 'zod';
 import { parseJson, safeName, sha256 } from './files';
@@ -68,7 +69,6 @@ export async function unpack(bytes: Uint8Array): Promise<Unpacked> {
   };
 }
 
-/** The file's entries as they are, with its project renamed: nothing else in it changes. */
 export async function renamed(bytes: Uint8Array, name: string): Promise<{ project: Project; bytes: Uint8Array }> {
   const files = await new Promise<Unzipped>((resolve, reject) => {
     unzip(bytes, (error, unzipped) => {
@@ -78,7 +78,7 @@ export async function renamed(bytes: Uint8Array, name: string): Promise<{ projec
   });
   const recipe = files['recipe.json'];
   if (recipe === undefined) throw new Error('This isn’t a Ceteris project file: it has no recipe.json.');
-  const project = { ...parseJson(projectSchema, new TextDecoder().decode(recipe), 'Its recipe.json'), name };
+  const project = renameProject(parseJson(projectSchema, new TextDecoder().decode(recipe), 'Its recipe.json'), name);
   return { project, bytes: await pack({ ...files, 'recipe.json': JSON.stringify(project) }) };
 }
 
