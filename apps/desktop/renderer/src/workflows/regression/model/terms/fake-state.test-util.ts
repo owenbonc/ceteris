@@ -1,0 +1,83 @@
+// A stand-in for the renderer store in component tests: the session and its changes go through @ceteris/project's own
+// operations, and the engine answers from a handler each test sets. Tests mock '../state' with this module.
+import type { CleanBlock, Estimand, LogEntry, Project, TermRecipe } from '@ceteris/contracts';
+import * as domain from '@ceteris/project';
+import { useSyncExternalStore } from 'react';
+import { vi } from 'vitest';
+
+type Session = { project: Project; path: string | null; log: LogEntry[]; warnings: string[] };
+type Handler = (type: string, payload: Record<string, unknown>) => unknown;
+
+let session: Session | null = null;
+let handler: Handler = (type) => {
+  throw new Error(`The test engine has no answer for ${type}.`);
+};
+const listeners = new Set<() => void>();
+function update(project: Project, entries: LogEntry[] = []) {
+  if (!session) throw new Error('No project is open.');
+  session = { ...session, project, log: [...session.log, ...entries] };
+  for (const listener of listeners) listener();
+}
+const current = () => {
+  if (!session) throw new Error('No project is open.');
+  return session.project;
+};
+
+/** Opens the project in the fake store, with its log. */
+export function seed(project: Project, log: LogEntry[] = []): void {
+  session = { project, path: null, log, warnings: [] };
+  for (const listener of listeners) listener();
+}
+export const answer = (next: Handler) => {
+  handler = next;
+};
+export const project = (): Project => current();
+
+export const useSession = () =>
+  useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => session,
+  );
+export const useSettings = () => ({ explanations: 'concise' as const, tipsDone: [] });
+export const useTipsDone = () => [];
+export const plainMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
+export const onProjectClosed = () => undefined;
+export const engine = { request: vi.fn((type: string, payload: Record<string, unknown>) => Promise.resolve().then(() => handler(type, payload))) };
+
+export const actions = {
+  navigate: vi.fn(),
+  fail: vi.fn(),
+  retireTip: vi.fn(() => Promise.resolve()),
+  setSettings: vi.fn(() => Promise.resolve()),
+  newEstimand: vi.fn(() => Promise.resolve()),
+  askOnAnotherDataset: vi.fn(() => Promise.resolve()),
+  editEstimand: vi.fn((threadId: string, estimand: Estimand) => {
+    update(domain.editEstimand(current(), { threadId, estimand }));
+    return Promise.resolve();
+  }),
+  pickDataset: vi.fn((threadId: string, dataset: string) => {
+    const change = domain.pickDataset(current(), { threadId, dataset, now: new Date().toISOString() });
+    update(change.project, change.entries);
+    return Promise.resolve();
+  }),
+  changeTerms: vi.fn((dataset: string, terms: TermRecipe[]) => {
+    update(domain.changeTerms(current(), { dataset, terms }));
+    return Promise.resolve();
+  }),
+  changeClean: vi.fn((dataset: string, clean: CleanBlock[]) => {
+    const change = domain.changeClean(current(), { dataset, clean, pipelineHash: 'b'.repeat(64), now: new Date().toISOString() });
+    update(change.project, change.entries);
+    return Promise.resolve();
+  }),
+  describeColumn: vi.fn((dataset: string, column: string, description: string) => {
+    update(domain.describeColumn(current(), { dataset, column, description }));
+    return Promise.resolve();
+  }),
+  reach: vi.fn((route: { threadId: string; step: 'model' }) => {
+    update(domain.reach(current(), { threadId: route.threadId, step: route.step }));
+    return Promise.resolve();
+  }),
+};
