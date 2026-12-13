@@ -115,7 +115,7 @@ describe('EngineClient', () => {
       }
       if (request.type === 'applyPipeline') {
         held.pipeline = held.dataset;
-        return ok(request, { meta: { name: 'wage1.csv', format: 'csv', rows: 3, hash: hash('a'), columns: [] }, pipelineHash: hash('b'), recipeHash: hash('c'), warnings: [] });
+        return ok(request, { meta: { name: 'wage1.csv', format: 'csv', rows: 3, hash: hash('a'), columns: [] }, pipelineHash: hash('b'), recipeHash: hash('c'), effects: [], warnings: [] });
       }
       if (!held.dataset) return fail(request, 'missing-dataset');
       if (!held.pipeline) return fail(request, 'missing-pipeline');

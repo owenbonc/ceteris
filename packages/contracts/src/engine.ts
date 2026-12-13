@@ -38,7 +38,14 @@ export const initResult = z.strictObject({
 });
 export type InitResult = z.infer<typeof initResult>;
 
-export const pipelineResult = z.strictObject({ meta: datasetMeta, pipelineHash: sha256, recipeHash: sha256, warnings: z.array(z.string()) });
+// effects: what each enabled Clean block did, in order (5.2); warnings: plain-English notes on the built terms (5.5).
+export const pipelineResult = z.strictObject({
+  meta: datasetMeta,
+  pipelineHash: sha256,
+  recipeHash: sha256,
+  effects: z.array(z.strictObject({ block: name, dropped: count, changed: count })),
+  warnings: z.array(z.string()),
+});
 export type PipelineResult = z.infer<typeof pipelineResult>;
 
 /** Clean's data health check (5.2): validity only, never relationships with the outcome (rule 4). */
