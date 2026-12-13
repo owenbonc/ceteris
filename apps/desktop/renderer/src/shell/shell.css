@@ -1,0 +1,712 @@
+/* The shell: the window's layout, the sidebar and rail, the start screen, the step frame and Settings. */
+.app {
+  display: flex;
+  height: 100%;
+}
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: auto;
+}
+/* The start screen sits on the aurora's glow: no window edge to protect, so no card. */
+.main-glow {
+  background:
+    radial-gradient(620px 340px at 40% 42%, var(--pink), transparent 70%),
+    radial-gradient(660px 360px at 60% 62%, var(--lav), transparent 72%),
+    var(--surface);
+}
+.frame-notices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5) 0;
+  flex: none;
+}
+.work {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- sidebar ---------- */
+.side-wrap {
+  display: flex;
+  flex: none;
+}
+.side {
+  width: 272px;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  padding: 14px var(--space-3);
+  gap: 2px;
+  min-height: 0;
+}
+.rail {
+  width: 64px;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 14px 0;
+  gap: 10px;
+}
+.rail-end {
+  margin-top: auto;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: 600;
+  font-size: var(--text-lg);
+  padding: 2px 6px 10px;
+}
+.brand-mark {
+  flex: none;
+}
+.brand-end {
+  margin-left: auto;
+}
+/* Only the groups and projects scroll; New and Settings stay put. */
+.sesslist {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  /* Room for the drop outline and focus rings, which would be clipped at the scroll edge. */
+  margin: 0 -4px;
+  padding: 0 var(--space-1) var(--space-1);
+}
+.nav {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 7px var(--space-2);
+  border-radius: var(--r-control);
+  border: 0;
+  background: transparent;
+  text-align: left;
+  width: 100%;
+  min-width: 0;
+  flex: none;
+  transition:
+    background-color var(--dur-hover),
+    scale var(--dur-press) var(--ease-out);
+}
+.nav:hover {
+  background: var(--hover);
+}
+.nav.cur {
+  background: var(--slice);
+  font-weight: 600;
+}
+.nav .end {
+  margin-left: auto;
+  color: var(--ink-2);
+  display: flex;
+}
+.nm {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-row {
+  margin-top: 6px;
+}
+.sessrow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  position: relative;
+}
+.sessrow > .nav {
+  flex: 1;
+}
+.new-row {
+  gap: 6px;
+}
+.new-row > .nav {
+  flex: 1;
+  height: 36px;
+}
+/* New's second, special kind of New: a square as tall as New. On the start screen it wears a soft ring of the primary
+   slice, periwinkle into blue (Owen, December 13); the solid blue focus ring sits 2px outside it. */
+.new-more {
+  width: 36px;
+  height: 36px;
+  border: 2px solid transparent;
+}
+.new-more-cur,
+.new-more-cur:hover:not(:disabled) {
+  background:
+    linear-gradient(var(--surface), var(--surface)) padding-box,
+    var(--deep) border-box;
+}
+.sess {
+  font-weight: 500;
+}
+.sec-head,
+.navh {
+  font-size: var(--text-xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  padding: 14px var(--space-2) var(--space-1);
+  font-weight: 600;
+}
+.navh {
+  padding-top: var(--space-3);
+}
+h2.hf {
+  font-size: var(--text-xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.sech {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  border: 0;
+  background: none;
+  border-radius: 8px;
+  padding: 14px var(--space-2) var(--space-1);
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+}
+.hover-row:hover .sech {
+  color: var(--ink);
+}
+.sechrow,
+.strow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.strow > .stg {
+  flex: 1;
+}
+.psec {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: none;
+}
+.pgrp {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: none;
+  border-radius: var(--r-control);
+  transition:
+    background-color var(--dur-press),
+    box-shadow var(--dur-press);
+}
+/* The drop target: the whole group block, its row and its open projects, outlined in the chart mark's periwinkle with a
+   faint fill, thinner and softer than the focus ring so the two never look alike. */
+.pgrp.drop-target {
+  background: rgb(47 86 176 / 6%);
+  box-shadow: inset 0 0 0 1.5px var(--mark);
+}
+
+/* A folding row's arrow follows its name, so the dots and plus at the right end never cover it (4.1). */
+.tw {
+  color: var(--ink-2);
+  margin-left: -4px;
+  flex: none;
+  transition: rotate var(--dur-panel) var(--ease-turn);
+}
+[aria-expanded='true'] > .tw,
+[aria-expanded='true'] .ql > .tw {
+  rotate: 90deg;
+}
+.gh .cnt {
+  font-size: var(--text-xs);
+  min-width: 46px;
+  justify-content: flex-end;
+}
+/* The dots and plus show on hover or keyboard focus, and the dots stay while their menu is open. Nothing shifts. */
+.gplus,
+.hv {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  margin-top: -12px;
+  z-index: 1;
+  opacity: 0;
+  scale: 0.9;
+  transition:
+    background-color var(--dur-hover),
+    opacity var(--dur-out) ease-out,
+    scale var(--dur-out) ease-out;
+}
+.sechrow > .gplus {
+  top: 11px;
+  margin-top: 0;
+}
+.sessrow:has(> .gplus) > .hv {
+  right: 36px;
+}
+.hover-row:hover > .gplus,
+.hover-row:hover > .hv,
+.hv[data-popup-open] {
+  opacity: 1;
+  scale: 1;
+  transition:
+    background-color var(--dur-hover),
+    opacity var(--dur-hover) var(--ease-out),
+    scale var(--dur-hover) var(--ease-out);
+}
+.hover-row:has(:focus-visible) > .gplus,
+.hover-row:has(:focus-visible) > .hv {
+  opacity: 1;
+  scale: 1;
+  transition: none;
+}
+/* While the dots show, a closed group's count steps aside under them. */
+.hover-row:hover > .nav .cnt,
+.hover-row:has(:focus-visible) > .nav .cnt,
+.hover-row:has(> .hv[data-popup-open]) > .nav .cnt {
+  visibility: hidden;
+}
+/* A long name ends before the dots and plus. */
+.sessrow:has(> .hv) > .nav {
+  padding-right: 34px;
+}
+.sessrow > .nav.gh {
+  padding-right: var(--space-2);
+}
+.gh .cnt {
+  min-width: 56px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .gplus,
+  .hv {
+    scale: 1;
+  }
+}
+/* While a project is dragged its slot closes up, as in the Claude desktop app's Code sidebar: its neighbours slide
+   together over 130ms. The drop lands at once, so only the closing is animated. */
+.drag-source {
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  transition: height var(--dur-slot) var(--ease-out);
+}
+/* The lifted project: a compact flat pill under the pointer. */
+.lift {
+  width: max-content;
+  max-width: 240px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-pop);
+  cursor: grabbing;
+}
+.lift:hover {
+  background: var(--surface);
+}
+.name-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 3px 6px 5px var(--space-2);
+  flex: none;
+}
+.name-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.name-row input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--action);
+  border-radius: 8px;
+  padding: var(--space-1) var(--space-2);
+  background: var(--surface);
+}
+.name-hint {
+  padding-left: 26px;
+}
+/* Folds grow open from nothing; closing is at once, since the rows below should be there when the user looks. */
+.psec,
+.tree,
+.steps {
+  overflow: clip;
+  /* Room for focus rings and the drop outline at the fold's edge. */
+  overflow-clip-margin: 4px;
+  transition: height var(--dur-fold) var(--ease-out);
+}
+@starting-style {
+  .psec,
+  .tree,
+  .steps {
+    height: 0;
+  }
+}
+.steps.gp {
+  margin-left: var(--space-4);
+  padding-left: var(--space-1);
+  border-left: 1px solid var(--line);
+}
+
+/* ---------- the open project's tree ---------- */
+.tree {
+  margin: 2px 0 6px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: none;
+}
+.stg {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  border: 0;
+  background: none;
+  border-radius: var(--r-control);
+  padding: 6px var(--space-2);
+  text-align: left;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  transition:
+    background-color var(--dur-hover),
+    scale var(--dur-press) var(--ease-out);
+}
+.stg:hover,
+.hover-row:hover > .stg {
+  background: var(--hover);
+}
+.stg:active,
+.nav:active {
+  scale: 0.98;
+}
+.stg.cur {
+  background: var(--slice);
+}
+.steps {
+  margin: 1px 0 var(--space-1) var(--space-4);
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.steps > .nav {
+  padding: 5px var(--space-2);
+}
+.sect > .steps {
+  margin-left: 9px;
+  padding-left: 7px;
+}
+.ent > .stg {
+  font-weight: 500;
+}
+.ent > .steps {
+  margin-left: 15px;
+  padding-left: var(--space-2);
+}
+.strow > .stg {
+  padding-right: 36px;
+}
+/* An estimand's row is its page: no icon of its own, the question in up to two lines, then its dataset chip. */
+.qe {
+  align-items: flex-start;
+  font-weight: 500;
+}
+.qt {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.ql {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.ql > .tw {
+  margin-left: var(--space-1);
+  vertical-align: -3px;
+}
+.qm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 400;
+}
+.qm .chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.xpl {
+  color: var(--rz);
+  display: inline-grid;
+  place-items: center;
+}
+/* A new estimand's row while its page is written: a line and a chip, shimmering softly; still under reduced motion. */
+.skq {
+  height: 11px;
+  width: 82%;
+  margin: 3px 0 3.5px;
+}
+.skc {
+  width: 50px;
+  height: 20px;
+  border-radius: 6px;
+}
+.qsk .skeleton {
+  background-image: linear-gradient(90deg, rgb(79 63 99 / 10%) 25%, rgb(79 63 99 / 4%) 50%, rgb(79 63 99 / 10%) 75%);
+}
+
+/* ---------- start screen ---------- */
+.start {
+  flex: 1;
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: var(--space-6) 0;
+}
+.composer {
+  width: 720px;
+  max-width: calc(100% - 48px);
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  align-items: center;
+  text-align: center;
+}
+.composer > .notice {
+  align-self: stretch;
+}
+.start-title {
+  font-size: var(--text-display);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.ingroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 -14px;
+  padding: 3px var(--space-3) 3px 10px;
+  border-radius: 999px;
+  background: var(--slice);
+  font-size: var(--text-sm);
+}
+.ingroup {
+  max-width: 100%;
+}
+.ingroup b {
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ingroup .icon {
+  color: var(--ink-2);
+}
+/* The only box: a pale hairline and a soft shadow so it sits lightly on the glow; its focus ring stays strong. */
+.box {
+  width: 100%;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-card);
+  padding: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  box-shadow:
+    0 1px 2px rgb(79 63 99 / 5%),
+    0 8px 24px -8px rgb(79 63 99 / 14%);
+  text-align: left;
+}
+.box:focus-within {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+.box-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+.box-row > .ib {
+  width: 36px;
+  height: 36px;
+}
+.box textarea {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  max-height: 204px;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: none;
+  font-size: var(--text-composer);
+  line-height: 24px;
+  padding: 6px var(--space-1);
+  /* Hidden until the text passes the cap, so no scrollbar's width adds a blank second line. */
+  overflow-y: hidden;
+  display: block;
+}
+.box textarea::placeholder {
+  color: var(--ink-2);
+}
+.box-row > .go {
+  background: var(--deep);
+  border-color: transparent;
+}
+.box-busy {
+  opacity: 0.8;
+}
+.box-files {
+  padding-left: 42px;
+  display: flex;
+}
+.box-files .chip {
+  max-width: 100%;
+  padding-right: 3px;
+}
+.samples {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+}
+.asked {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+}
+.asked b {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.start-edit {
+  width: 100%;
+  font-size: var(--text-md);
+  padding: var(--space-2) var(--space-3);
+}
+
+/* ---------- step frame ---------- */
+.top {
+  height: 56px;
+  flex: none;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-5);
+  background: var(--surface);
+}
+.crumb {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  max-width: 56ch;
+}
+.top-title {
+  font-size: var(--text-title);
+  flex: none;
+}
+.top-end {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.placeholder {
+  max-width: 640px;
+}
+.placeholder p {
+  padding: var(--space-4) 18px;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- settings ---------- */
+.settings {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 256px minmax(0, 820px);
+  grid-template-rows: minmax(0, 1fr);
+  justify-content: center;
+  align-items: start;
+  gap: var(--space-4);
+  padding: var(--space-5);
+}
+.set-nav {
+  padding: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.set-page {
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+  min-height: 0;
+}
+.set-body {
+  overflow: auto;
+  min-height: 0;
+}
+.set-rows {
+  margin: -16px -18px;
+}
+.set-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.set-row:last-child {
+  border-bottom: 0;
+}
+.set-row > div {
+  flex: 1;
+  min-width: 0;
+}
+.set-name {
+  font-size: var(--text-md);
+}
+.set-value {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.wsec {
+  padding-top: 20px;
+  padding-bottom: 22px;
+  scroll-margin-top: 0;
+}
+.wsec h3 {
+  font-size: var(--text-title);
+  margin-bottom: var(--space-3);
+  outline-offset: 4px;
+}
+.wsec.cur {
+  box-shadow: inset 3px 0 0 var(--action);
+}

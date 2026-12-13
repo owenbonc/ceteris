@@ -39,7 +39,9 @@ test.afterAll(async () => {
 });
 
 test('the built app opens, its engine reports ready, and nothing is requested outside the app', async () => {
-  await expect(page.getByText('Engine ready: Python 3.14.2, pandas 3.0.2, statsmodels 0.14.6')).toBeVisible({ timeout: 60_000 });
+  await page.getByRole('button', { name: 'Settings' }).first().click();
+  await page.getByRole('button', { name: 'About' }).click();
+  await expect(page.getByText('Python 3.14.2, pandas 3.0.2, statsmodels 0.14.6')).toBeVisible({ timeout: 60_000 });
   console.log(`engine ready ${String(Math.round(performance.now() - launched))} ms after launch`);
 
   expect(await page.evaluate(() => (globalThis as PageGlobal).ceteris.invoke('app:info'))).toMatchObject({ electron: '45.7.0' });

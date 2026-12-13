@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { initResult, runResults } from './engine';
 import { logEntry } from './log';
-import { fileFormat, isoTime, project, projectGroup, sha256 } from './model';
+import { fileFormat, isoTime, project, projectGroup, sampleName, sha256 } from './model';
 
 const id = z.string().min(1);
 const none = z.undefined();
@@ -91,8 +91,19 @@ export type Channel = keyof Channels;
 export type ChannelInput<C extends Channel> = z.infer<Channels[C]['input']>;
 export type ChannelOutput<C extends Channel> = z.infer<Channels[C]['output']>;
 
-/** Messages main sends unprompted: a .ctrs opened from the OS or the File menu, and the window closing or the app quitting while a project is open. */
+/** A File menu command, which the renderer carries out as its own buttons do. sample: File › Open sample dataset. */
+export const menuCommand = z.union([
+  z.strictObject({ command: z.enum(['new', 'open', 'save', 'saveAs', 'close']) }),
+  z.strictObject({ command: z.literal('sample'), sample: sampleName }),
+]);
+export type MenuCommand = z.infer<typeof menuCommand>;
+
+/**
+ * Messages main sends unprompted: a .ctrs opened from the OS, a File menu command, and the window closing or the app
+ * quitting while a project is open.
+ */
 export const events = {
+  'app:menu': menuCommand,
   'project:openRequested': z.strictObject({ path: id }),
   // The store closes the project as Close does, then sends app:quit; Cancel keeps the app running (5.11).
   'app:closeRequested': z.undefined(),

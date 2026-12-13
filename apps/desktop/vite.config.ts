@@ -11,5 +11,6 @@ export default defineConfig({
   publicDir: here('../../packages/engine-bridge/public'),
   plugins: [react()],
   worker: { format: 'es' },
-  build: { outDir: here('out/web'), emptyOutDir: true },
+  // Nothing inlined as a data: URL, which the CSP refuses (fonts' small unicode-range subsets would be).
+  build: { outDir: here('out/web'), emptyOutDir: true, assetsInlineLimit: 0 },
 });

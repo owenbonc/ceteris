@@ -1,0 +1,170 @@
+/* DESIGN.md's tokens and the base every screen stands on. */
+@import '@fontsource-variable/google-sans-flex/wght.css';
+@import '@fontsource-variable/google-sans-code/wght.css';
+
+:root {
+  --ink: #4f3f63;
+  --ink-2: #685b7c;
+  --line: #e7e3ee;
+  --line-strong: #ddd7e6;
+  --line-soft: #f1eef5;
+  --surface: #fff;
+  --hover: rgb(79 63 99 / 7%);
+  --pink: #ffe3e8;
+  --lav: #e7d6ff;
+  --peri: #c6cfff;
+  --blue: #8eb7ff;
+  --action: #2f56b0;
+  --ok: #256b55;
+  --bad: #a52c48;
+  --amber: #946000;
+  --rz: #3f4aa8;
+  --nc: #857c93;
+  --mark: #5b6bd0;
+  --aurora: linear-gradient(115deg, var(--pink), var(--lav) 33%, var(--peri) 66%, var(--blue));
+  /* Each lit element shows one stretched section of the aurora, never the full sweep. The selected slice stays light
+     pink for most of the element and turns toward lavender only in its last part (Owen, December 13). */
+  --slice-image: linear-gradient(115deg, var(--pink) 40%, 78%, #ead8fb);
+  --slice: var(--slice-image) no-repeat;
+  --deep: var(--aurora) 100% 0 / 300% 100% no-repeat;
+
+  --r-chip: 8px;
+  --r-control: 10px;
+  --r-card: 16px;
+  --r-dialog: 20px;
+
+  --shadow-pop: 0 14px 34px -12px rgb(79 63 99 / 18%);
+  --shadow-dialog: 0 30px 60px -20px rgb(79 63 99 / 50%);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-turn: cubic-bezier(0.3, 1, 0.4, 1);
+  --ease-flip: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Type scale (DESIGN.md Typography). */
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-composer: 17px;
+  --text-title: 18px;
+  --text-headline: 20px;
+  --text-display: 32px;
+
+  /* Spacing steps; control paddings between them (7, 9, 10, 14, 18px) are optical and stay in their rules. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  /* Durations (DESIGN.md Motion). */
+  --dur-out: 100ms;
+  --dur-press: 120ms;
+  --dur-slot: 130ms;
+  --dur-hover: 150ms;
+  --dur-fold: 180ms;
+  --dur-panel: 200ms;
+  --dur-dialog: 220ms;
+  --dur-expand: 240ms;
+  --dur-drawer: 280ms;
+  --dur-flip: 400ms;
+
+  --font: 'Google Sans Flex Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-code: 'Google Sans Code Variable', ui-monospace, monospace;
+  color-scheme: light;
+  /* Lets a fold grow from nothing to its natural height. */
+  interpolate-size: allow-keywords;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+body {
+  background: var(--surface);
+  color: var(--ink);
+  font: var(--text-md)/1.5 var(--font);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+::selection {
+  background: var(--lav);
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  font-weight: 600;
+  text-wrap: balance;
+}
+p {
+  margin: 0;
+  text-wrap: pretty;
+}
+a {
+  color: var(--action);
+  text-underline-offset: 2px;
+}
+code,
+pre {
+  font-family: var(--font-code);
+}
+table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: rgb(79 63 99 / 18%);
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+.tn {
+  font-variant-numeric: tabular-nums;
+}
+.muted {
+  color: var(--ink-2);
+}
+.small {
+  font-size: var(--text-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-property: opacity, visibility, background-color, border-color, color, filter !important;
+    animation-duration: 0s !important;
+  }
+}

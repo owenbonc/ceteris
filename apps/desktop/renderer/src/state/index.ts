@@ -34,12 +34,16 @@ import { createBridge, type Bridge } from '@ceteris/engine-bridge';
 import * as domain from '@ceteris/project';
 import { useSyncExternalStore } from 'react';
 
-/** Where the main area is. start: the composer for a new project, filed in a group when groupId is set (4.1). */
+/**
+ * Where the main area is. start: the composer for a new project, filed in a group when groupId is set (4.1). settings:
+ * General or one of Help's pages (5.13); entry: the Why page's entry an info link opened.
+ */
 export type Route =
   | { screen: 'start'; groupId: string | null }
   | { screen: 'dataset'; dataset: string; step: DatasetStep }
   | { screen: 'estimand'; threadId: string; step: EstimandStep }
-  | { screen: 'settings' };
+  | { screen: 'settings'; page: SettingsPage; entry?: string };
+export type SettingsPage = 'general' | 'about' | 'howto' | 'why';
 
 /** The open project: its state, file path (null until first saved), log and the warnings it opened with. */
 export type Session = { project: Project; path: string | null; log: LogEntry[]; warnings: string[] };
@@ -59,21 +63,28 @@ export type EngineStatus =
 type State = {
   route: Route;
   session: Session | null;
-  recent: RecentProject[];
+  /** null until main has answered, so nothing that depends on an empty list shows early. */
+  recent: RecentProject[] | null;
   groups: ProjectGroup[];
   recoverable: Recoverable[];
-  settings: Settings;
+  /** null until main has answered, so no how-to hint flashes for a returning user. */
+  settings: Settings | null;
   engine: EngineStatus;
+  /** An action that failed, in main's words, shown until the user dismisses it. */
+  failure: string | null;
 };
+
+const concise: Settings = { explanations: 'concise', tipsDone: [] };
 
 let state: State = {
   route: { screen: 'start', groupId: null },
   session: null,
-  recent: [],
+  recent: null,
   groups: [],
   recoverable: [],
-  settings: { explanations: 'concise', tipsDone: [] },
+  settings: null,
   engine: { state: 'starting' },
+  failure: null,
 };
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
@@ -92,8 +103,20 @@ export const useSession = () => useStore((s) => s.session);
 export const useRecentProjects = () => useStore((s) => s.recent);
 export const useGroups = () => useStore((s) => s.groups);
 export const useRecoverable = () => useStore((s) => s.recoverable);
-export const useSettings = () => useStore((s) => s.settings);
+export const useSettings = () => useStore((s) => s.settings ?? concise);
+export const useTipsDone = () => useStore((s) => s.settings?.tipsDone ?? null);
 export const useEngineStatus = () => useStore((s) => s.engine);
+export const useFailure = () => useStore((s) => s.failure);
+
+/** An error in the user's words: Electron wraps an error from main in its own, and the user needs only main's. */
+export const plainMessage = (error: unknown): string =>
+  (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, '');
+
+const closedListeners = new Set<() => void>();
+/** Calls closed each time the open project closes, before another opens: for what is kept only while one is open. */
+export function onProjectClosed(closed: () => void): void {
+  closedListeners.add(closed);
+}
 
 const api = (): CeterisApi => window.ceteris;
 const now = () => new Date().toISOString();
@@ -114,20 +137,31 @@ function load(): void {
   api().on('app:closeRequested', () => void quit());
   void Promise.all([api().invoke('settings:get'), refreshLibrary(), api().invoke('project:recoverable')]).then(([settings, , recoverable]) => {
     set({ settings, recoverable });
-  });
+  }, actions.fail);
 }
 
+/** The recent list and groups; one main can't read shows as a failure, and the start screen still draws. */
 async function refreshLibrary(): Promise<void> {
-  const [recent, groups] = await Promise.all([api().invoke('project:recent'), api().invoke('groups:list')]);
-  set({ recent, groups });
+  try {
+    const [recent, groups] = await Promise.all([api().invoke('project:recent'), api().invoke('groups:list')]);
+    set({ recent, groups });
+  } catch (error) {
+    set({ recent: state.recent ?? [] });
+    actions.fail(error);
+  }
 }
 
-let writes: Promise<unknown> = Promise.resolve();
-function queued<T>(job: () => Promise<T>): Promise<T> {
-  const next = writes.then(job);
-  writes = next.catch(() => undefined);
-  return next;
+/** Runs each job once every earlier one in its queue is done, whether or not it failed. */
+function queue(): <T>(job: () => Promise<T>) => Promise<T> {
+  let last: Promise<unknown> = Promise.resolve();
+  return (job) => {
+    const next = last.then(job);
+    last = next.catch(() => undefined);
+    return next;
+  };
 }
+const queued = queue();
+const queuedSettings = queue();
 
 /**
  * Makes a change to the open project once every earlier one is done, from the state they left: its entries are
@@ -249,6 +283,7 @@ async function close(): Promise<boolean> {
   const closed = await queued(() => api().invoke('project:close', { projectId: current().project.id, analysis, versions: running }));
   if (closed === 'cancelled') return false;
   set({ session: null, route: { screen: 'start', groupId: null } });
+  for (const listener of closedListeners) listener();
   void refreshLibrary();
   return true;
 }
@@ -314,6 +349,11 @@ export const actions = {
     await refreshLibrary();
   },
 
+  /** The warnings the project opened with stay dismissed while it is open, on every step. */
+  dismissWarnings(): void {
+    set({ session: { ...current(), warnings: [] } });
+  },
+
   async closeProject(): Promise<void> {
     await close();
   },
@@ -346,13 +386,33 @@ export const actions = {
     await refreshLibrary();
   },
 
-  async setSettings(settings: Settings): Promise<void> {
-    await api().invoke('settings:set', settings);
+  /** Takes the change at once onto the settings as they are now, so changes close together all stick, then saves it. */
+  async setSettings(change: Partial<Settings>): Promise<void> {
+    const settings = { ...(state.settings ?? concise), ...change };
     set({ settings });
+    await queuedSettings(() => api().invoke('settings:set', settings));
   },
 
-  /** Loads another dataset, comparing its rows with each of the project's both ways (5.4); the same file twice is the same dataset. */
-  async addDataset(source: DatasetSource): Promise<void> {
+  /** Retires a how-to hint when its action first happens; retiring it again does nothing. */
+  async retireTip(id: string): Promise<void> {
+    const { tipsDone } = state.settings ?? concise;
+    if (!tipsDone.includes(id)) await actions.setSettings({ tipsDone: [...tipsDone, id] });
+  },
+
+  /** Shows a failed action where the user is looking, until dismissed. */
+  fail: (error: unknown): void => {
+    set({ failure: plainMessage(error) });
+  },
+
+  dismissFailure: (): void => {
+    set({ failure: null });
+  },
+
+  /**
+   * Loads another dataset, comparing its rows with each of the project's both ways (5.4); the same file twice is the same
+   * dataset. Answers its hash.
+   */
+  async addDataset(source: DatasetSource): Promise<string> {
     const { meta, bytes, name } = await read(source);
     const { project } = current();
     if (!project.datasets.some((d) => d.meta.hash === meta.hash)) {
@@ -364,6 +424,7 @@ export const actions = {
       await persist((latest) => domain.addDataset(latest, { dataset: { meta, clean: [], terms: [], overlap, logHistory: [] }, now: now() }));
     }
     actions.navigate({ screen: 'dataset', dataset: meta.hash, step: 'data' });
+    return meta.hash;
   },
 
   /** Logs each Clean block that changed as a sample change, and answers what the engine said of the pipeline (5.2). */

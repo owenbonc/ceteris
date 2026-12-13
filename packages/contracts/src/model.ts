@@ -15,6 +15,16 @@ export type FileFormat = z.infer<typeof fileFormat>;
 export const sampleName = z.enum(['wage1', 'wage2', 'gpa1', 'hprice1', 'ceosal1', '401ksubs']);
 export type SampleName = z.infer<typeof sampleName>;
 
+/** Each bundled sample's label and the line saying what it holds, shared by the File menu and the start screen (5.1). */
+export const SAMPLES: Record<SampleName, { label: string; holds: string }> = {
+  wage1: { label: 'WAGE1', holds: '526 workers, 1976: wages, education, experience, tenure' },
+  wage2: { label: 'WAGE2', holds: '935 men, 1980: monthly earnings, education, IQ' },
+  gpa1: { label: 'GPA1', holds: '141 students, 1994: college GPA, high school GPA, ACT score' },
+  hprice1: { label: 'HPRICE1', holds: '88 houses, 1990: price, lot size, floor area, bedrooms' },
+  ceosal1: { label: 'CEOSAL1', holds: '209 CEOs, 1990: salary, firm sales, return on equity' },
+  '401ksubs': { label: '401KSUBS', holds: '9,275 households, 1991: 401(k) eligibility, participation, income' },
+};
+
 export const columnKind = z.enum(['numeric', 'log', 'binary', 'categorical', 'text', 'date']);
 export type ColumnKind = z.infer<typeof columnKind>;
 

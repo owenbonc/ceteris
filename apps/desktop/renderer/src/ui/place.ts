@@ -1,0 +1,70 @@
+// Coming back keeps your place (SPEC section 10): each screen's scroll position, unsubmitted text and folded panels, held
+// in memory while the project is open and never written to the project file. Choices about the work live in the project
+// and the store, not here; menus, dropdowns and popovers keep their state in components, so they come back closed.
+import { createContext, useCallback, useContext, useRef, useState, type RefCallback } from 'react';
+import { onProjectClosed } from '../state';
+
+type Place = { scroll: number; drafts: Map<string, unknown> };
+const places = new Map<string, Place>();
+
+function place(key: string): Place {
+  let found = places.get(key);
+  if (!found) places.set(key, (found = { scroll: 0, drafts: new Map() }));
+  return found;
+}
+
+// Screens inside the open project carry this prefix, whatever file the project is saved to.
+const IN_PROJECT = 'project/';
+
+/** The key of a screen: one inside the open project is forgotten when the project closes; one outside it is kept. */
+export const placeKey = (inProject: boolean, screen: string): string => (inProject ? IN_PROJECT + screen : screen);
+
+/** Forgets every screen inside the project, once it closes. */
+export function forgetProjectPlaces(): void {
+  for (const key of places.keys()) if (key.startsWith(IN_PROJECT)) places.delete(key);
+}
+onProjectClosed(forgetProjectPlaces);
+
+/** The key of the screen being shown, which the shell provides; a screen's drafts and scroll go under it. */
+export const PlaceContext = createContext(placeKey(false, 'start'));
+export const usePlaceKey = (): string => useContext(PlaceContext);
+
+/** Put on a screen's scrolling element: it opens where the user left it and remembers where they scroll to. */
+export function useScrollPlace(key: string): RefCallback<HTMLElement> {
+  return useCallback(
+    (node: HTMLElement | null) => {
+      if (!node) return;
+      node.scrollTop = places.get(key)?.scroll ?? 0;
+      const onScroll = () => {
+        place(key).scroll = node.scrollTop;
+      };
+      node.addEventListener('scroll', onScroll, { passive: true });
+      return () => {
+        node.removeEventListener('scroll', onScroll);
+      };
+    },
+    [key],
+  );
+}
+
+/**
+ * A value typed or set on a screen but not yet submitted, such as a question, a note or a folded panel: it comes back
+ * when the user returns.
+ * clear() once it is submitted. The screen is remounted for each key, so a value never carries over to another screen.
+ */
+export function useDraft<T>(key: string, name: string, initial: T): [T, (value: T) => void, () => void] {
+  const [value, setValue] = useState<T>(() => (places.get(key)?.drafts.get(name) as T | undefined) ?? initial);
+  const empty = useRef(initial);
+  const set = useCallback(
+    (next: T) => {
+      place(key).drafts.set(name, next);
+      setValue(next);
+    },
+    [key, name],
+  );
+  const clear = useCallback(() => {
+    places.get(key)?.drafts.delete(name);
+    setValue(empty.current);
+  }, [key, name]);
+  return [value, set, clear];
+}

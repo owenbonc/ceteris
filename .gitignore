@@ -26,3 +26,6 @@ __pycache__/
 
 # fetched at build time (pnpm fetch-pyodide), never committed
 packages/engine-bridge/public/
+
+# screenshots the shell e2e saves for review
+apps/desktop/e2e/screenshots/

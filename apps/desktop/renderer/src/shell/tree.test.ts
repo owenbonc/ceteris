@@ -1,0 +1,75 @@
+import type { LogEntry, RecentProject } from '@ceteris/contracts';
+import { addDataset, createProject, newEstimand, pickDataset, reach } from '@ceteris/project';
+import { describe, expect, test } from 'vitest';
+import { library, projectTree } from './tree';
+
+const recent = (id: string, minute: number): RecentProject => ({ id, path: `/p/${id}.ctrs`, name: `Project ${id}`, openedAt: `2026-12-13T10:${String(minute).padStart(2, '0')}:00.000Z` });
+const at = '2026-12-13T10:00:00.000Z';
+const hash = 'a'.repeat(64);
+const meta = { name: 'wage1', format: 'sample' as const, rows: 526, hash, columns: [] };
+
+describe('the projects list', () => {
+  test('groups hold their projects, the rest sit under Projects most recent first, and a group keeps no project the list lacks', () => {
+    const list = library([recent('b', 2), recent('a', 1), recent('c', 0)], [{ id: 'g', name: 'Dissertation', projects: ['a', 'gone'] }], null);
+    expect(list.groups[0]?.projects.map((p) => p.id)).toEqual(['a']);
+    expect(list.loose.map((p) => p.id)).toEqual(['b', 'c']);
+    expect(list.empty).toBe(false);
+  });
+
+  test('an unsaved open project shows in its group, or at the top of Projects, under its current name', () => {
+    const open = { id: 'new', name: 'Returns to education', path: null };
+    expect(library([recent('a', 1)], [], open).loose.map((p) => [p.id, p.open])).toEqual([
+      ['new', true],
+      ['a', false],
+    ]);
+    const filed = library([recent('a', 1)], [{ id: 'g', name: 'Dissertation', projects: ['new'] }], open);
+    expect(filed.groups[0]?.projects).toEqual([{ ...open, open: true }]);
+    expect(library([recent('a', 1)], [], { ...open, id: 'a' }).loose[0]?.name).toBe('Returns to education');
+  });
+
+  test('a drop shows at once, before the groups are saved', () => {
+    const groups = [{ id: 'g', name: 'Dissertation', projects: ['a'] }];
+    expect(library([recent('a', 1)], groups, null, { projectId: 'a', groupId: null }).loose.map((p) => p.id)).toEqual(['a']);
+    expect(library([recent('b', 1)], groups, null, { projectId: 'b', groupId: 'g' }).groups[0]?.projects.map((p) => p.id)).toEqual(['b']);
+  });
+
+  test('the first launch has nothing to list', () => {
+    expect(library([], [], null).empty).toBe(true);
+  });
+});
+
+describe("the open project's tree", () => {
+  const added = addDataset(createProject({ id: 'p', name: 'WAGE1', track: 'data-first', now: at }), { dataset: { meta, clean: [], terms: [], overlap: [], logHistory: [] }, now: at });
+
+  test('a dataset shows only the steps reached, in order, and marks the one the user is in', () => {
+    const project = reach(reach(added.project, { dataset: hash, step: 'summary' }), { dataset: hash, step: 'data' });
+    const tree = projectTree(project, added.entries, { screen: 'dataset', dataset: hash, step: 'data' });
+    expect(tree.datasets).toEqual([{ hash, name: 'WAGE1', steps: ['data', 'summary'], here: true }]);
+    expect(tree.inEstimands).toBe(false);
+  });
+
+  test("a new estimand is a skeleton until the user moves on to Model; its steps start at Model", () => {
+    const created = newEstimand(added.project, { threadId: 't', text: 'Does schooling raise wages?', dataset: hash, now: at });
+    const route = { screen: 'estimand', threadId: 't', step: 'estimand' } as const;
+    expect(projectTree(created.project, [...added.entries, ...created.entries], route).estimands[0]).toMatchObject({ writing: true, steps: [], here: true, dataset: 'WAGE1' });
+    const moved = reach(created.project, { threadId: 't', step: 'model' });
+    expect(projectTree(moved, [...added.entries, ...created.entries], route).estimands[0]).toMatchObject({ writing: false, steps: ['model'], exploratory: null });
+  });
+
+  test("on the question-first track, the first estimand's row shows its question once its data is loaded", () => {
+    const asked = newEstimand(createProject({ id: 'q', name: 'Q', track: 'question-first', now: at }), { threadId: 't', text: 'Q?', dataset: null, now: at });
+    const route = { screen: 'start', groupId: null } as const;
+    expect(projectTree(asked.project, asked.entries, route).estimands[0]?.writing).toBe(true);
+    const loaded = addDataset(asked.project, { dataset: { meta, clean: [], terms: [], overlap: [], logHistory: [] }, now: at });
+    const picked = pickDataset(loaded.project, { threadId: 't', dataset: hash, now: at });
+    expect(projectTree(picked.project, [...asked.entries, ...loaded.entries, ...picked.entries], route).estimands[0]?.writing).toBe(false);
+  });
+
+  test('an estimand started after a look on its dataset carries the compass and says why', () => {
+    const first = newEstimand(added.project, { threadId: 't1', text: 'Does schooling raise wages?', dataset: hash, now: at });
+    const look: LogEntry = { type: 'look', at, runId: 'r', threadId: 't1' };
+    const second = newEstimand(first.project, { threadId: 't2', text: 'Is it higher for women?', dataset: hash, now: at });
+    const tree = projectTree(second.project, [...added.entries, ...first.entries, look, ...second.entries], { screen: 'start', groupId: null });
+    expect(tree.estimands[1]?.exploratory).toBe('Exploratory: started after seeing the result of “Does schooling raise wages?”');
+  });
+});

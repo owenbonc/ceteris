@@ -88,6 +88,7 @@ function fakeMain() {
   const sent: { channel: Channel; input: Record<string, unknown> }[] = [];
   const listeners = new Map<AppEvent, (payload: unknown) => void>();
   let closing: 'closed' | 'cancelled' | Error = 'closed';
+  let opensWith: string[] = [];
   let held: { channel: Channel; when: (input: Record<string, unknown>) => boolean; until: Promise<undefined> } | undefined;
   const copy = (projectId: string) => {
     const found = copies.get(projectId);
@@ -98,6 +99,8 @@ function fakeMain() {
     switch (channel) {
       case 'settings:get':
         return { explanations: 'concise', tipsDone: [] };
+      case 'settings:set':
+        return undefined;
       case 'project:recent':
       case 'groups:list':
       case 'project:recoverable':
@@ -147,7 +150,7 @@ function fakeMain() {
         const saved = files.get(input.path as string);
         if (!saved) return null;
         copies.set(saved.project.id, structuredClone(saved));
-        return { project: saved.project, path: saved.path, log: saved.log, warnings: [] } satisfies OpenedProject;
+        return { project: saved.project, path: saved.path, log: saved.log, warnings: opensWith } satisfies OpenedProject;
       }
       default:
         throw new Error(`unexpected ${channel}`);
@@ -174,6 +177,10 @@ function fakeMain() {
     calls: () => [...sent],
     emit(event: AppEvent) {
       listeners.get(event)?.(undefined);
+    },
+    /** The warnings project:open answers with, such as library versions that differ from the file's. */
+    warnsOnOpen(warnings: string[]) {
+      opensWith = warnings;
     },
     /** How project:close answers: closed, the user's Cancel, or a failure. */
     closes(answer: 'closed' | 'cancelled' | Error) {
@@ -474,6 +481,51 @@ describe('quitting', () => {
   });
 });
 
+describe('the library and settings', () => {
+  it('shows a recent list main can’t read as a failure, with the list empty so the samples show', async () => {
+    const fail = main.hold('project:recent', () => true);
+    expect(store.useRecentProjects()).toBeNull();
+    fail(new Error("Error invoking remote method 'project:recent': Error: The recent list is unreadable."));
+    await vi.waitFor(() => {
+      expect(store.useRecentProjects()).toEqual([]);
+    });
+    expect(store.useFailure()).toBe('The recent list is unreadable.');
+  });
+
+  it('keeps every tip retired and the Explanations flip when they come close together, writing each tip once', async () => {
+    expect(store.useTipsDone()).toBeNull();
+    await vi.waitFor(() => {
+      expect(store.useTipsDone()).toEqual([]);
+    });
+    const release = main.hold('settings:set', () => true);
+    const writes = [
+      store.actions.retireTip('drag-variable'),
+      store.actions.setSettings({ explanations: 'detailed' }),
+      store.actions.retireTip('press-plus'),
+      store.actions.retireTip('drag-variable'),
+    ];
+    const both = { explanations: 'detailed', tipsDone: ['drag-variable', 'press-plus'] };
+    expect(store.useSettings()).toEqual(both);
+    release();
+    await Promise.all(writes);
+    expect(main.sent('settings:set')).toHaveLength(3);
+    expect(main.sent('settings:set').at(-1)).toEqual(both);
+  });
+
+  it('tells what is kept only while a project is open when it closes or another opens, not on Save As', async () => {
+    const closed = vi.fn();
+    store.onProjectClosed(closed);
+    await ready();
+    await store.actions.saveProject(false);
+    await store.actions.saveProject(true);
+    expect(closed).not.toHaveBeenCalled();
+    await store.actions.start({ question, dataset: null, groupId: null });
+    expect(closed).toHaveBeenCalledOnce();
+    await store.actions.closeProject();
+    expect(closed).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('saving and reopening', () => {
   it('saves with the script the engine gives, or a note when it can’t, and reopens every run, looked-at runs still shown', async () => {
     const threadId = await ready();
@@ -506,6 +558,19 @@ describe('saving and reopening', () => {
     expect(main.files.get(first.path ?? '')?.project.id).toBe(first.project.id);
     await store.actions.setCard(threadId, { card: 'ovb', status: 'reasoned', answers: {} });
     expect(main.copies.get(session().project.id)?.project).toEqual(session().project);
+  });
+
+  it('keeps the warnings a project opened with dismissed on every step once the user dismisses them', async () => {
+    const threadId = await ready();
+    await store.actions.saveProject(false);
+    const path = session().path;
+    await store.actions.closeProject();
+    main.warnsOnOpen(['This project was saved with pandas 3.1.0.']);
+    await store.actions.openProject(path);
+    expect(session().warnings).toEqual(['This project was saved with pandas 3.1.0.']);
+    store.actions.dismissWarnings();
+    store.actions.navigate({ screen: 'estimand', threadId, step: 'model' });
+    expect(session().warnings).toEqual([]);
   });
 
   it('re-sends a dataset the engine lost from the project’s own bytes, a sample as the CSV it was', async () => {
