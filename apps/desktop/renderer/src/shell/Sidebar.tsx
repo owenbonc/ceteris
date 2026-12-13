@@ -1,5 +1,5 @@
-// The sidebar (4.1): New at the top, the Groups and Projects sections, the open project's tree, Settings pinned at the
-// bottom; and the collapsed rail with the actions only. Rows add things with a plus that shows on hover or focus.
+// The sidebar (4.1): New and Search at the top, the Groups and Projects sections, the open project's tree, Settings pinned
+// at the bottom; and the collapsed rail with the actions only. Rows add things with a plus that shows on hover or focus.
 import {
   DndContext,
   DragOverlay,
@@ -14,6 +14,7 @@ import {
   type DragEndEvent,
 } from '@dnd-kit/core';
 import type { ProjectGroup } from '@ceteris/contracts';
+import { projectSummary } from '@ceteris/project';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { actions, useGroups, useRecentProjects, useRoute, useSession, type Route } from '../state';
 import { IconButton, Tip, cx } from '../ui/buttons';
@@ -23,7 +24,11 @@ import { Menu, MenuChoices, MenuItem, MenuSeparator, SubMenu } from '../ui/menu'
 import { transition } from '../ui/transition';
 import appIcon from '../../../../../docs/design/app-icon.svg';
 import { attempt } from '../ui/failure';
-import { STEP_NAMES, library, projectTree, type EstimandEntry, type ProjectRow } from './tree';
+import { SEARCH_KEY, SearchPalette, isSearchKey, mac } from './SidebarSearch';
+import { STAGES, STEP_NAMES, datasetChip, library, projectTree, type EstimandEntry, type ProjectRow } from './tree';
+
+/** Import project's words (4.1): it opens a saved file where it is, so it never says Open project or Open file. */
+export const IMPORT_TIP = 'Open a saved Ceteris file (.ctrs)';
 
 /** Picks a file in the system chooser and adds it to the open project (5.1). */
 export async function addDatasetFromFile(): Promise<string | null> {
@@ -215,7 +220,7 @@ const belowPointer: Modifier = ({ activatorEvent, draggingNodeRect, transform })
   return { ...transform, x: transform.x + activatorEvent.clientX - draggingNodeRect.left - 24, y: transform.y + activatorEvent.clientY - draggingNodeRect.top + 12 };
 };
 
-type Naming = { kind: 'group'; moveProject?: string } | { kind: 'renameGroup'; groupId: string } | { kind: 'renameProject' };
+type Naming = { kind: 'group'; moveProject?: string } | { kind: 'renameGroup'; groupId: string } | { kind: 'renameProject'; projectId: string };
 
 function ProjectItem({
   row,
@@ -241,20 +246,25 @@ function ProjectItem({
   focusRow: (id: string) => void;
 }) {
   const { setNodeRef, listeners } = useDraggable({ id: row.id, data: { name: row.name, groupId } });
-  if (row.open && naming?.kind === 'renameProject')
+  if (naming?.kind === 'renameProject' && naming.projectId === row.id)
     return (
       <NameField
+        icon={STAGES[row.stage].icon}
         value={row.name}
         label={`Rename the project ${row.name}`}
         hint="Enter saves, Escape cancels"
         onDone={(name, byKey) => {
           setNaming(null);
           if (byKey) focusRow(row.id);
-          if (name && name !== row.name) attempt(actions.renameProject(name));
+          if (!name || name === row.name) return;
+          if (row.open) attempt(actions.renameProject(name));
+          else if (row.path) attempt(actions.renameProjectFile(row.path, name));
         }}
       />
     );
   const move = (target: string) => { attempt(actions.moveToGroup(row.id, target === '' ? null : target)); };
+  const stage = STAGES[row.stage];
+  const chip = row.open ? null : datasetChip(row);
   return (
     <>
       <div className={cx('sessrow', 'hover-row', dragging && 'drag-source')}>
@@ -265,20 +275,25 @@ function ProjectItem({
           data-row={row.id}
           className="nav sess"
           aria-expanded={row.open ? !folded : undefined}
+          aria-description={[`In ${stage.name}`, chip && `on ${chip}`].filter(Boolean).join(', ')}
           onClick={() => {
             if (row.open) onFold();
             else if (row.path) attempt(actions.openProject(row.path));
           }}
         >
+          <Icon name={stage.icon} />
           <span className="nm">{row.name}</span>
           {row.open && <Icon name="chev" small className="tw" />}
+          {chip && (
+            <span className="end small sess-ds" aria-hidden="true">
+              {chip}
+            </span>
+          )}
         </button>
         <Menu label="Project menu" trigger={<IconButton icon="dots" size="sm" label={`${row.name}: project menu`} className="hv ov" />}>
-          {row.open && (
-            <MenuItem icon="pen" onClick={() => { setNaming({ kind: 'renameProject' }); }}>
-              Rename
-            </MenuItem>
-          )}
+          <MenuItem icon="pen" onClick={() => { setNaming({ kind: 'renameProject', projectId: row.id }); }}>
+            Rename
+          </MenuItem>
           <SubMenu icon="folder" label="Move to group">
             <MenuChoices
               value={groupId ?? ''}
@@ -316,7 +331,18 @@ function GroupBlock({ id, label, valid, children }: { id: string; label: string;
   );
 }
 
-function Expanded({ onCollapse, collapseRef }: { onCollapse: () => void; collapseRef: Ref<HTMLButtonElement> }) {
+/** reveal: a group Search opened, which unfolds and takes focus; n tells one opening of the same group from the next. */
+function Expanded({
+  onCollapse,
+  collapseRef,
+  onSearch,
+  reveal,
+}: {
+  onCollapse: () => void;
+  collapseRef: Ref<HTMLButtonElement>;
+  onSearch: () => void;
+  reveal: { groupId: string; n: number } | null;
+}) {
   const session = useSession();
   const recent = useRecentProjects();
   const groups = useGroups();
@@ -328,7 +354,7 @@ function Expanded({ onCollapse, collapseRef }: { onCollapse: () => void; collaps
   const [groupsOpen, setGroupsOpen] = useState(true);
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
   const [folded, setFolded] = useState(false);
-  const open = session && { id: session.project.id, name: session.project.name, path: session.path };
+  const open = session && { id: session.project.id, name: session.project.name, path: session.path, ...projectSummary(session.project) };
   const list = library(recent ?? [], groups, open, moved);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
   const [focusing, focusRow] = useState<string | null>(null);
@@ -344,6 +370,13 @@ function Expanded({ onCollapse, collapseRef }: { onCollapse: () => void; collaps
     if (home) setOpenGroups((ids) => new Set(ids).add(home));
     setFolded(false);
   }, [openId, home]);
+
+  useEffect(() => {
+    if (!reveal) return;
+    setGroupsOpen(true);
+    setOpenGroups((ids) => new Set(ids).add(reveal.groupId));
+    focusRow(reveal.groupId);
+  }, [reveal]);
 
   const toggleGroup = (id: string) => { setOpenGroups((ids) => {
       const next = new Set(ids);
@@ -425,15 +458,23 @@ function Expanded({ onCollapse, collapseRef }: { onCollapse: () => void; collaps
             New
           </button>
         </Tip>
-        <Menu label="Open a project or start a group" trigger={<IconButton icon="folderplus" label="Open a project or start a group" className={cx('new-more', route.screen === 'start' && 'new-more-cur')} />}>
-          <MenuItem icon="folder" shortcut="⌘O" onClick={() => { attempt(actions.openProject(null)); }}>
-            Open project…
+        <Menu label="Import a project or start a group" trigger={<IconButton icon="folderplus" label="Import a project or start a group" className={cx('new-more', route.screen === 'start' && 'new-more-cur')} />}>
+          <MenuItem icon="folder" shortcut={mac ? '⌘O' : 'Ctrl O'} hint={IMPORT_TIP} onClick={() => { attempt(actions.openProject(null)); }}>
+            Import project…
           </MenuItem>
           <MenuItem icon="plus" onClick={() => { newGroup(); }}>
             New group
           </MenuItem>
         </Menu>
       </div>
+      {/* Never selected: the palette opens over the app and is not a page (4.1). */}
+      <button type="button" className="nav search-row" aria-haspopup="dialog" aria-keyshortcuts={mac ? 'Meta+K' : 'Control+K'} onClick={onSearch}>
+        <Icon name="search" />
+        Search
+        <kbd className="kbd end search-key" aria-hidden="true">
+          {SEARCH_KEY}
+        </kbd>
+      </button>
       <DndContext
         sensors={sensors}
         collisionDetection={pointerWithin}
@@ -547,12 +588,25 @@ function Expanded({ onCollapse, collapseRef }: { onCollapse: () => void; collaps
 }
 
 /** The collapsed rail: the actions only, as in ChatGPT; reaching a project means expanding the sidebar. */
-function Rail({ onExpand, expandRef }: { onExpand: () => void; expandRef: Ref<HTMLButtonElement> }) {
+function Rail({ onExpand, expandRef, onSearch }: { onExpand: () => void; expandRef: Ref<HTMLButtonElement>; onSearch: () => void }) {
   return (
     <aside className="rail" aria-label="Sidebar, collapsed">
       <IconButton ref={expandRef} icon="panel" look="circle" side="right" label="Expand sidebar" onClick={onExpand} />
       <IconButton icon="plus" look="circle" side="right" label="New project" onClick={() => { actions.navigate({ screen: 'start', groupId: null }); }} />
-      <IconButton icon="folder" look="circle" side="right" label="Open project" onClick={() => { attempt(actions.openProject(null)); }} />
+      <Tip
+        side="right"
+        label={
+          <>
+            <b>Import project</b>
+            <span className="tip-sub">{IMPORT_TIP}</span>
+          </>
+        }
+      >
+        <button type="button" className="ib ib-md ib-circle" aria-label="Import project" aria-description={IMPORT_TIP} onClick={() => { attempt(actions.openProject(null)); }}>
+          <Icon name="folder" />
+        </button>
+      </Tip>
+      <IconButton icon="search" look="circle" side="right" label="Search" aria-haspopup="dialog" aria-keyshortcuts={mac ? 'Meta+K' : 'Control+K'} onClick={onSearch} />
       <IconButton icon="gear" look="circle" side="right" label="Settings" className="rail-end" onClick={() => { actions.navigate({ screen: 'settings', page: 'general' }); }} />
     </aside>
   );
@@ -561,8 +615,20 @@ function Rail({ onExpand, expandRef }: { onExpand: () => void; expandRef: Ref<HT
 /** Both stay mounted, so folding the sidebar away and back keeps its open groups and sections. */
 export function Sidebar() {
   const [collapsed, setCollapsed] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [reveal, setReveal] = useState<{ groupId: string; n: number } | null>(null);
   const collapse = useRef<HTMLButtonElement>(null);
   const expand = useRef<HTMLButtonElement>(null);
+  // ⌘K (Ctrl+K on Windows) opens Search from anywhere in the app.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!isSearchKey(event)) return;
+      event.preventDefault();
+      setSearching(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('keydown', onKey); };
+  }, []);
   // The button pressed disappears with its side, so focus moves to the one that brings it back.
   const fold = (next: boolean) => {
     transition(
@@ -574,11 +640,19 @@ export function Sidebar() {
   return (
     <>
       <div className="side-wrap" hidden={collapsed}>
-        <Expanded collapseRef={collapse} onCollapse={() => { fold(true); }} />
+        <Expanded collapseRef={collapse} onCollapse={() => { fold(true); }} onSearch={() => { setSearching(true); }} reveal={reveal} />
       </div>
       <div className="side-wrap" hidden={!collapsed}>
-        <Rail expandRef={expand} onExpand={() => { fold(false); }} />
+        <Rail expandRef={expand} onExpand={() => { fold(false); }} onSearch={() => { setSearching(true); }} />
       </div>
+      <SearchPalette
+        open={searching}
+        onOpenChange={setSearching}
+        onGroup={(groupId) => {
+          setCollapsed(false);
+          setReveal((before) => ({ groupId, n: (before?.n ?? 0) + 1 }));
+        }}
+      />
     </>
   );
 }

@@ -38,6 +38,8 @@
   flex: none;
 }
 .side {
+  /* The space added after the block of top actions (New, Search) before the Groups and Projects sections. */
+  --after-actions: var(--space-1);
   width: 272px;
   border-right: 1px solid var(--line);
   display: flex;
@@ -153,6 +155,39 @@
 }
 .sess {
   font-weight: 500;
+}
+.sess > .icon {
+  color: var(--ink-2);
+  flex: none;
+}
+/* An unopened project's dataset chip, at the row's right end, under where the dots show on hover. */
+.sess-ds {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+}
+.sessrow:has(> .hv) > .nav:has(.sess-ds) {
+  padding-right: var(--space-2);
+}
+.hover-row:hover > .nav .sess-ds,
+.hover-row:has(:focus-visible) > .nav .sess-ds,
+.hover-row:has(> .hv[data-popup-open]) > .nav .sess-ds {
+  visibility: hidden;
+}
+/* Search sits under New. The sections start one and a half row pitches below its top, as in the Claude desktop app's
+   sidebar, so the actions read as their own block (Owen, December 13). */
+.search-row {
+  margin-bottom: var(--after-actions);
+}
+.search-key {
+  border-color: var(--line-strong);
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 18px;
+  padding: 0 5px;
 }
 .sec-head,
 .navh {
@@ -503,29 +538,6 @@ h2.hf {
   font-weight: 500;
   letter-spacing: -0.01em;
 }
-.ingroup {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 0 -14px;
-  padding: 3px var(--space-3) 3px 10px;
-  border-radius: 999px;
-  background: var(--slice);
-  font-size: var(--text-sm);
-}
-.ingroup {
-  max-width: 100%;
-}
-.ingroup b {
-  font-weight: 500;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ingroup .icon {
-  color: var(--ink-2);
-}
 /* The only box: a pale hairline and a soft shadow so it sits lightly on the glow; its focus ring stays strong. */
 .box {
   width: 100%;
@@ -587,6 +599,68 @@ h2.hf {
 .box-files .chip {
   max-width: 100%;
   padding-right: 3px;
+}
+/* Under the composer, like the Claude desktop app's: the group picker at the left, Import project at the right, both
+   quiet so the composer stays the only box. */
+.under {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: -14px;
+  padding: 0 var(--space-1);
+}
+.picker,
+.under-import {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  padding: 0 var(--space-3) 0 10px;
+  transition:
+    background-color var(--dur-hover),
+    color var(--dur-hover),
+    scale var(--dur-press) var(--ease-out);
+}
+.picker {
+  max-width: 50%;
+}
+.picker:hover:not(:disabled),
+.picker[data-popup-open],
+.under-import:hover:not(:disabled) {
+  background: rgb(255 255 255 / 70%);
+  color: var(--ink);
+}
+.picker:active:not(:disabled),
+.under-import:active:not(:disabled) {
+  scale: 0.97;
+}
+.picker:disabled,
+.under-import:disabled {
+  opacity: 0.55;
+}
+.picker-chev {
+  flex: none;
+  transition: rotate var(--dur-fold) var(--ease-turn);
+}
+.picker[data-popup-open] .picker-chev {
+  rotate: 180deg;
+}
+.picker-name {
+  width: 220px;
+  max-width: 50%;
+  background: var(--surface);
+  border-color: var(--action);
+  color: var(--ink);
+  padding: 0 var(--space-3);
 }
 .samples {
   display: flex;
@@ -709,4 +783,156 @@ h2.hf {
 }
 .wsec.cur {
   box-shadow: inset 3px 0 0 var(--action);
+}
+
+.tip-sub {
+  display: block;
+  font-weight: 400;
+  opacity: 0.85;
+}
+
+/* ---------- Search ---------- */
+/* Laid out like the Claude desktop app's palette, in Ceteris's light surfaces: the field, the tabs, the results, the keys. */
+.palette {
+  position: fixed;
+  z-index: 31;
+  top: 14vh;
+  left: 50%;
+  translate: -50% 0;
+  width: min(680px, calc(100vw - 64px));
+  max-height: min(560px, calc(100vh - 28vh));
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-dialog);
+  box-shadow: var(--shadow-dialog);
+  overflow: hidden;
+  outline: 0;
+  transform-origin: 50% 0;
+  transition:
+    opacity var(--dur-dialog) var(--ease-out),
+    scale var(--dur-dialog) var(--ease-out);
+}
+.palette[data-starting-style],
+.palette[data-ending-style] {
+  opacity: 0;
+  scale: 0.98;
+}
+.palette[data-ending-style] {
+  transition-duration: var(--dur-hover);
+}
+@media (prefers-reduced-motion: reduce) {
+  .palette[data-starting-style],
+  .palette[data-ending-style] {
+    scale: 1;
+  }
+}
+.pal-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 6px 20px;
+}
+.pal-head > .icon {
+  color: var(--ink-2);
+  flex: none;
+}
+.pal-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  font-size: var(--text-composer);
+  line-height: 24px;
+  padding: 8px 0;
+}
+.pal-input::placeholder {
+  color: var(--ink-2);
+}
+.pal-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px 14px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.pal-tab {
+  border: 0;
+  background: none;
+  border-radius: var(--r-control);
+  padding: 5px 10px;
+  font-size: var(--text-md);
+  color: var(--ink-2);
+  transition:
+    background-color var(--dur-hover),
+    color var(--dur-hover);
+}
+.pal-tab:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.pal-tab.cur {
+  background: var(--slice);
+  color: var(--ink);
+  font-weight: 600;
+}
+.pal-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+}
+.pal-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 44px;
+  padding: 0 var(--space-3) 0 14px;
+  border-radius: var(--r-control);
+  cursor: default;
+  scroll-margin: 6px;
+}
+.pal-row > .icon {
+  color: var(--ink-2);
+  flex: none;
+}
+.pal-row > .nm {
+  flex: 1;
+}
+.pal-row.cur {
+  background: var(--hover);
+}
+.pal-meta {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+.pal-enter {
+  flex: none;
+  background: var(--surface);
+}
+.pal-empty {
+  padding: var(--space-5) 20px;
+  text-align: center;
+}
+.pal-foot {
+  display: flex;
+  gap: 20px;
+  padding: 10px 20px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+.pal-foot .kbd {
+  margin-left: 6px;
+}
+.pal-foot .kbd + .kbd {
+  margin-left: 3px;
 }

@@ -1,7 +1,7 @@
 import type { LogEntry, RecentProject } from '@ceteris/contracts';
 import { addDataset, createProject, newEstimand, pickDataset, reach } from '@ceteris/project';
 import { describe, expect, test } from 'vitest';
-import { library, projectTree } from './tree';
+import { library, projectTree, searchResults } from './tree';
 
 const recent = (id: string, minute: number): RecentProject => ({ id, path: `/p/${id}.ctrs`, name: `Project ${id}`, openedAt: `2026-12-13T10:${String(minute).padStart(2, '0')}:00.000Z`, stage: 'datasets', datasets: [], estimands: [] });
 const at = '2026-12-13T10:00:00.000Z';
@@ -17,7 +17,7 @@ describe('the projects list', () => {
   });
 
   test('an unsaved open project shows in its group, or at the top of Projects, under its current name', () => {
-    const open = { id: 'new', name: 'Returns to education', path: null };
+    const open = { id: 'new', name: 'Returns to education', path: null, stage: 'datasets' as const, datasets: [], estimands: [] };
     expect(library([recent('a', 1)], [], open).loose.map((p) => [p.id, p.open])).toEqual([
       ['new', true],
       ['a', false],
@@ -71,5 +71,59 @@ describe("the open project's tree", () => {
     const second = newEstimand(first.project, { threadId: 't2', text: 'Is it higher for women?', dataset: hash, now: at });
     const tree = projectTree(second.project, [...added.entries, ...first.entries, look, ...second.entries], { screen: 'start', groupId: null });
     expect(tree.estimands[1]?.exploratory).toBe('Exploratory: started after seeing the result of “Does schooling raise wages?”');
+  });
+});
+
+describe('Search', () => {
+  const wages: RecentProject = {
+    ...recent('w', 5),
+    name: 'Returns to education',
+    datasets: [{ hash, name: 'WAGE1' }],
+    estimands: [{ id: 't1', question: 'What is the effect of education on wages?' }],
+  };
+  const houses: RecentProject = { ...recent('h', 9), name: 'House prices', datasets: [{ hash: 'b'.repeat(64), name: 'HPRICE1' }], estimands: [] };
+  const groups = [
+    { id: 'g', name: 'Dissertation', projects: ['w'] },
+    { id: 'e', name: 'Empty', projects: [] },
+  ];
+  const found = (tab: Parameters<typeof searchResults>[3], query: string, open: Parameters<typeof searchResults>[2] = null) =>
+    searchResults([houses, wages], groups, open, tab, query).map((r) => [r.kind, r.name]);
+
+  test('an empty query lists everything in the tab, most recent first, a group beside its most recent project', () => {
+    expect(found('all', '')).toEqual([
+      ['project', 'House prices'],
+      ['dataset', 'HPRICE1'],
+      ['project', 'Returns to education'],
+      ['estimand', 'What is the effect of education on wages?'],
+      ['dataset', 'WAGE1'],
+      ['group', 'Dissertation'],
+      ['group', 'Empty'],
+    ]);
+    expect(found('project', '')).toEqual([
+      ['project', 'House prices'],
+      ['project', 'Returns to education'],
+    ]);
+  });
+
+  test('matches a plain substring in any case: projects and groups by name, estimands by question, datasets by name', () => {
+    expect(found('all', 'EDUC')).toEqual([
+      ['project', 'Returns to education'],
+      ['estimand', 'What is the effect of education on wages?'],
+    ]);
+    expect(found('dataset', 'wage')).toEqual([['dataset', 'WAGE1']]);
+    expect(found('estimand', 'wage1')).toEqual([]);
+    expect(found('group', 'diss')).toEqual([['group', 'Dissertation']]);
+  });
+
+  test('the open project comes first, as it is now, even before its first save', () => {
+    const open = { id: 'new', name: 'Class size', path: null, stage: 'datasets' as const, datasets: [], estimands: [{ id: 't9', question: 'Do smaller classes help?' }] };
+    expect(found('all', 'class', open)).toEqual([
+      ['project', 'Class size'],
+      ['estimand', 'Do smaller classes help?'],
+    ]);
+    expect(found('project', '', { ...open, id: 'w', name: 'Wages renamed' })).toEqual([
+      ['project', 'Wages renamed'],
+      ['project', 'House prices'],
+    ]);
   });
 });
