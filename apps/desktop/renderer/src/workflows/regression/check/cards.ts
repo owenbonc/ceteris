@@ -50,8 +50,9 @@ export const REASONING: { id: ReasoningId; name: string }[] = [
   { id: 'mlr4-bad', name: 'Bad controls' },
 ];
 
+export type Diagnostic = 'reset' | 'breuschPagan' | 'white' | 'jarqueBera';
 /** Every diagnostic Check runs on the current run. */
-export const DIAGNOSTICS: TestKind[] = ['reset', 'breuschPagan', 'white', 'jarqueBera'];
+export const DIAGNOSTICS: Diagnostic[] = ['reset', 'breuschPagan', 'white', 'jarqueBera'];
 
 /** A test's verdict at 5 percent, following HC3 where the run carries it (rule 10); null when it is withheld. */
 export function rejects(view: TestView): boolean | null {

@@ -98,7 +98,7 @@ function CheckStep({ project, thread, dataset, run }: { project: Project; thread
         setView(next);
         await Promise.all(
           DIAGNOSTICS.map(async (kind) => {
-            const test = await actions.runTest(run.id, { kind } as { kind: Exclude<TestKind, 'joint' | 'linear' | 'restrictions' | 'nested'> });
+            const test = await actions.runTest(run.id, { kind });
             if (live) setTests((done) => ({ ...done, [kind]: test }));
           }),
         );
@@ -203,8 +203,8 @@ function CheckStep({ project, thread, dataset, run }: { project: Project; thread
     actions.navigate({ screen: 'estimand', threadId: thread.id, step: 'model' });
   };
 
-  const open_ = openCards(context);
-  const openList: OpenCard[] = open_.map((card) => {
+  const stillOpen = openCards(context);
+  const openList: OpenCard[] = stillOpen.map((card) => {
     const s = status(card) ?? 'not-checked';
     return {
       id: card,
@@ -219,7 +219,7 @@ function CheckStep({ project, thread, dataset, run }: { project: Project; thread
   const lock = (reason?: string) => {
     setBusy(true);
     actions
-      .lock(thread.id, run.id, open_, reason)
+      .lock(thread.id, run.id, stillOpen, reason)
       .then(() => {
         actions.navigate({ screen: 'estimand', threadId: thread.id, step: 'result' });
       })
@@ -357,7 +357,7 @@ function CheckStep({ project, thread, dataset, run }: { project: Project; thread
             aria-haspopup="dialog"
             disabled={busy}
             onClick={() => {
-              if (open_.length === 0 && !whySwitch) lock();
+              if (stillOpen.length === 0 && !whySwitch) lock();
               else setLocking(true);
             }}
           >

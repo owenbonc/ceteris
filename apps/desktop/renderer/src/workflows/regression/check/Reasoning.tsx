@@ -1,7 +1,7 @@
 // The reasoning cards (5.6): MLR.2's sample selection and MLR.4's omitted variables, measurement error, proxy variables
 // and bad controls. Answers are saved with actions.setCard and stay with the estimand; a card is reasoned through only
 // when the user marks it (rule 7).
-import type { CardState, ColumnMeta, RunView } from '@ceteris/contracts';
+import type { CardState, RunView } from '@ceteris/contracts';
 import { useState, type ReactNode } from 'react';
 import { actions } from '../../../state';
 import { Button, IconButton } from '../../../ui/buttons';
@@ -613,6 +613,4 @@ export function BadControls({ saved, focus, outcome, controls }: { saved: Saved;
   );
 }
 
-/** The dataset's columns by their names in the run's frame, for the grouping and proxy pickers. */
-export const columnNames = (columns: ColumnMeta[], rename: (column: string) => string) => columns.map((c) => rename(c.name));
 
