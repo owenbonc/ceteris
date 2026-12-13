@@ -46,7 +46,7 @@ export function Clean({ dataset: hash }: { dataset: string }) {
   const [moved, setMoved] = useState<string | null>(null);
   const loaded = useAsLoaded(hash);
   const current = usePipeline(hash, dataset?.clean ?? NO_TERMS, NO_TERMS);
-  const health = useLatest(useRequest('healthCheck', current.data && { key: current.data.key }));
+  const health = useLatest(hash, useRequest('healthCheck', current.data && { key: current.data.key }));
   if (!session || !dataset) return null;
   const { clean } = dataset;
   const looked = afterLook(session.project, session.log, hash);
@@ -152,11 +152,11 @@ export function Clean({ dataset: hash }: { dataset: string }) {
   );
 }
 
-/** The last answer while the next one runs, so the health check doesn't blink at each pipeline change. */
-function useLatest<T>(answer: Answer<T>): Answer<T> {
-  const last = useRef(answer);
-  if (answer.data !== null || answer.error !== null) last.current = answer;
-  return last.current;
+/** The dataset's last answer while the next one runs, so the health check doesn't blink at each pipeline change. */
+function useLatest<T>(dataset: string, answer: Answer<T>): Answer<T> {
+  const last = useRef({ dataset, answer });
+  if (answer.data !== null || answer.error !== null || last.current.dataset !== dataset) last.current = { dataset, answer };
+  return last.current.answer;
 }
 
 function Health({
