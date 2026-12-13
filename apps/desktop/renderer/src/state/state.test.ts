@@ -341,6 +341,23 @@ describe('starting a project', () => {
     expect(store.useRoute()).toEqual({ screen: 'estimand', threadId: other.project.threads[0]?.id, step: 'estimand' });
   });
 
+  it('drops a dataset whose rows were still being compared when another project opened', async () => {
+    await store.actions.start({ question, dataset: { sample: 'wage1' }, groupId: null });
+    const { promise: compared, resolve } = Promise.withResolvers<undefined>();
+    let comparing = false;
+    engine.intercept((type) => type === 'compareRows' && (comparing = true), () => compared);
+    const adding = store.actions.addDataset(wage1);
+    await vi.waitFor(() => {
+      expect(comparing).toBe(true);
+    });
+    await store.actions.start({ question: 'Another question', dataset: null, groupId: null });
+    const other = session();
+    resolve(undefined);
+    expect(await adding).toBeNull();
+    expect(session()).toEqual(other);
+    expect(main.sent('project:addData').map((s) => s.projectId)).not.toContain(other.project.id);
+  });
+
   it('shows the loading skeleton until every load in flight has landed', async () => {
     await store.actions.start({ question, dataset: { sample: 'wage1' }, groupId: null });
     const { promise: read, resolve } = Promise.withResolvers<undefined>();
