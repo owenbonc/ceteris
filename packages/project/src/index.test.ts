@@ -21,6 +21,8 @@ import {
   runName,
   setCard,
   setColumnType,
+  setSource,
+  describeColumn,
   type ColumnType,
 } from './index';
 
@@ -91,6 +93,20 @@ describe('a column’s type', () => {
     const back = setColumnType(logged, { dataset: hash('a'), column: 'lwage', type: { kind: 'numeric' } });
     expect(back.datasets[0]?.meta.columns).toEqual([{ name: 'lwage', kind: 'numeric', description: 'log(wage)' }]);
     expect(dataset.parse(back.datasets[0])).toEqual(back.datasets[0]);
+  });
+
+  it('sets and clears a source line and a column description, changing no data or run', () => {
+    const { project } = new Story().dataset();
+    const sourced = setSource(project, { dataset: hash('a'), source: ' CPS March 1976 ' });
+    expect(sourced.datasets[0]?.meta.source).toBe('CPS March 1976');
+    expect(setSource(sourced, { dataset: hash('a'), source: ' ' }).datasets[0]?.meta).not.toHaveProperty('source');
+    const column = project.datasets[0]?.meta.columns[0]?.name ?? '';
+    const described = describeColumn(project, { dataset: hash('a'), column, description: 'hourly wage' });
+    expect(described.datasets[0]?.meta.columns[0]?.description).toBe('hourly wage');
+    expect(described.runs).toBe(project.runs);
+    expect(describeColumn(described, { dataset: hash('a'), column, description: '' }).datasets[0]?.meta.columns[0]).not.toHaveProperty('description');
+    expect(dataset.parse(described.datasets[0])).toEqual(described.datasets[0]);
+    expect(() => describeColumn(project, { dataset: hash('a'), column: 'salary', description: 'x' })).toThrow('no column salary');
   });
 
   it('refuses a log that names nothing and a column the dataset lacks', () => {

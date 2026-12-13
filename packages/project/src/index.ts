@@ -197,6 +197,29 @@ export function setColumnType(project: Project, { dataset, column, type }: { dat
   }));
 }
 
+/** Where the dataset came from, shown in every report beside its row count (5.1); blank removes it. */
+export function setSource(project: Project, { dataset, source }: { dataset: string; source: string }): Project {
+  const trimmed = source.trim();
+  return updateDataset(project, dataset, (d) => {
+    const { source: _old, ...meta } = d.meta;
+    return { ...d, meta: trimmed ? { ...meta, source: trimmed } : meta };
+  });
+}
+
+/** A column's plain-English description (5.1); blank removes it. Changes no data and no run. */
+export function describeColumn(project: Project, { dataset, column, description }: { dataset: string; column: string; description: string }): Project {
+  if (!datasetOf(project, dataset).meta.columns.some((c) => c.name === column)) throw new Error(`The dataset has no column ${column}.`);
+  const trimmed = description.trim();
+  const described = (c: ColumnMeta): ColumnMeta => {
+    const { description: _old, ...rest } = c;
+    return trimmed ? { ...rest, description: trimmed } : rest;
+  };
+  return updateDataset(project, dataset, (d) => ({
+    ...d,
+    meta: { ...d.meta, columns: d.meta.columns.map((c) => (c.name === column ? described(c) : c)) },
+  }));
+}
+
 export function newEstimand(
   project: Project,
   { threadId, text, dataset, now }: { threadId: string; text: string; dataset: string | null; now: string },

@@ -1,6 +1,7 @@
 // The renderer's project store and the hooks every screen reads. The rule-5 bridge is private to this module: steps get
 // masked views from the run actions and open results from `engine`, and only lock and promote reveal.
 import {
+  SAMPLES,
   datasetStep,
   estimandStep,
   type CardState,
@@ -72,7 +73,12 @@ type State = {
   engine: EngineStatus;
   /** An action that failed, in main's words, shown until the user dismisses it. */
   failure: string | null;
+  /** The dataset the engine is reading, so the main area shows the Data step's skeleton until it lands (5.1). */
+  loading: LoadingDataset | null;
 };
+
+/** bytes: the file's size, null for a bundled sample. */
+export type LoadingDataset = { name: string; format: DatasetMeta['format']; bytes: number | null };
 
 const concise: Settings = { explanations: 'concise', tipsDone: [] };
 
@@ -85,6 +91,7 @@ let state: State = {
   settings: null,
   engine: { state: 'starting' },
   failure: null,
+  loading: null,
 };
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
@@ -107,6 +114,7 @@ export const useSettings = () => useStore((s) => s.settings ?? concise);
 export const useTipsDone = () => useStore((s) => s.settings?.tipsDone ?? null);
 export const useEngineStatus = () => useStore((s) => s.engine);
 export const useFailure = () => useStore((s) => s.failure);
+export const useLoadingDataset = () => useStore((s) => s.loading);
 
 /** An error in the user's words: Electron wraps an error from main in its own, and the user needs only main's. */
 export const plainMessage = (error: unknown): string =>
@@ -250,6 +258,17 @@ async function read(source: DatasetSource): Promise<{ meta: DatasetMeta; bytes: 
   return { meta, bytes, name: `${source.sample}.csv` };
 }
 
+/** Shows the Data step's skeleton while load runs, until it has landed on the dataset or failed (5.1). */
+async function loadingWhile<T>(source: DatasetSource, load: () => Promise<T>): Promise<T> {
+  const { name, format, bytes } = 'file' in source ? { ...source.file, bytes: source.file.bytes.length } : { name: SAMPLES[source.sample].label, format: 'sample' as const, bytes: null };
+  set({ loading: { name, format, bytes } });
+  try {
+    return await load();
+  } finally {
+    set({ loading: null });
+  }
+}
+
 /** analysis.py, regenerated on every save (5.10); a project still saves when the engine can't write it. */
 async function script(project: Project): Promise<string> {
   try {
@@ -300,33 +319,38 @@ async function reveal(runId: string): Promise<RunView> {
   return theBridge().reveal(runId);
 }
 
+/** A new project from the start screen's composer, on the track its input picks (4.1). */
+async function started({ question, dataset, groupId }: StartInput): Promise<void> {
+  const text = question.trim();
+  if (!text && !dataset) throw new Error('Type a question or attach a dataset to start.');
+  const loaded = dataset && (await read(dataset));
+  if (!(await close())) return;
+  const at = now();
+  // Named after its first dataset or estimand (4.1); with both at once, the question says more.
+  const name = text || (loaded ? loaded.meta.name.replace(/\.(csv|xlsx|dta)$/i, '') : '');
+  const project = domain.createProject({ id: newId(), name, track: loaded ? 'data-first' : 'question-first', now: at });
+  await api().invoke('project:create', { project, groupId });
+  if (loaded) await api().invoke('project:addData', { projectId: project.id, hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes });
+  enter({ project, path: null, log: [], warnings: [] }, state.route);
+  const threadId = newId();
+  await persist((created) => {
+    const added = loaded ? domain.addDataset(created, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [], logHistory: [] }, now: at }) : { project: created, entries: [] };
+    if (!text) return added;
+    const asked = domain.newEstimand(added.project, { threadId, text, dataset: loaded ? loaded.meta.hash : null, now: at });
+    return { project: asked.project, entries: [...added.entries, ...asked.entries] };
+  });
+  actions.navigate(loaded ? { screen: 'dataset', dataset: loaded.meta.hash, step: 'data' } : { screen: 'estimand', threadId, step: 'estimand' });
+}
+
 export const actions = {
   navigate(route: Route): void {
     set({ route });
   },
 
-  async start({ question, dataset, groupId }: StartInput): Promise<void> {
-    const text = question.trim();
-    if (!text && !dataset) throw new Error('Type a question or attach a dataset to start.');
-    const loaded = dataset && (await read(dataset));
-    if (!(await close())) return;
-    const at = now();
-    // Named after its first dataset or estimand (4.1); with both at once, the question says more.
-    const name = text || (loaded ? loaded.meta.name.replace(/\.(csv|xlsx|dta)$/i, '') : '');
-    const project = domain.createProject({ id: newId(), name, track: loaded ? 'data-first' : 'question-first', now: at });
-    await api().invoke('project:create', { project, groupId });
-    if (loaded) await api().invoke('project:addData', { projectId: project.id, hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes });
-    enter({ project, path: null, log: [], warnings: [] }, state.route);
-    const threadId = newId();
-    await persist((created) => {
-      const added = loaded ? domain.addDataset(created, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [], logHistory: [] }, now: at }) : { project: created, entries: [] };
-      if (!text) return added;
-      const asked = domain.newEstimand(added.project, { threadId, text, dataset: loaded ? loaded.meta.hash : null, now: at });
-      return { project: asked.project, entries: [...added.entries, ...asked.entries] };
-    });
-    actions.navigate(loaded ? { screen: 'dataset', dataset: loaded.meta.hash, step: 'data' } : { screen: 'estimand', threadId, step: 'estimand' });
+  async start(input: StartInput): Promise<void> {
+    if (input.dataset) await loadingWhile(input.dataset, () => started(input));
+    else await started(input);
   },
-
   async openProject(path: string | null): Promise<void> {
     if (!(await close())) return;
     const opened = await api().invoke('project:open', { path, versions: await versions() });
@@ -412,20 +436,21 @@ export const actions = {
    * Loads another dataset, comparing its rows with each of the project's both ways (5.4); the same file twice is the same
    * dataset. Answers its hash.
    */
-  async addDataset(source: DatasetSource): Promise<string> {
-    const { meta, bytes, name } = await read(source);
-    const { project } = current();
-    if (!project.datasets.some((d) => d.meta.hash === meta.hash)) {
-      const share = async (a: string, b: string) => (await engine.request('compareRows', { a, b })).share;
-      const overlap = await Promise.all(
-        project.datasets.map(async ({ meta: { hash } }) => ({ with: hash, share: await share(meta.hash, hash), reverse: await share(hash, meta.hash) })),
-      );
-      await api().invoke('project:addData', { projectId: project.id, hash: meta.hash, name, bytes });
-      await persist((latest) => domain.addDataset(latest, { dataset: { meta, clean: [], terms: [], overlap, logHistory: [] }, now: now() }));
-    }
-    actions.navigate({ screen: 'dataset', dataset: meta.hash, step: 'data' });
-    return meta.hash;
-  },
+  addDataset: (source: DatasetSource): Promise<string> =>
+    loadingWhile(source, async () => {
+      const { meta, bytes, name } = await read(source);
+      const { project } = current();
+      if (!project.datasets.some((d) => d.meta.hash === meta.hash)) {
+        const share = async (a: string, b: string) => (await engine.request('compareRows', { a, b })).share;
+        const overlap = await Promise.all(
+          project.datasets.map(async ({ meta: { hash } }) => ({ with: hash, share: await share(meta.hash, hash), reverse: await share(hash, meta.hash) })),
+        );
+        await api().invoke('project:addData', { projectId: project.id, hash: meta.hash, name, bytes });
+        await persist((latest) => domain.addDataset(latest, { dataset: { meta, clean: [], terms: [], overlap, logHistory: [] }, now: now() }));
+      }
+      actions.navigate({ screen: 'dataset', dataset: meta.hash, step: 'data' });
+      return meta.hash;
+    }),
 
   /** Logs each Clean block that changed as a sample change, and answers what the engine said of the pipeline (5.2). */
   async changeClean(dataset: string, clean: CleanBlock[]): Promise<PipelineResult> {
@@ -440,6 +465,13 @@ export const actions = {
   /** A column's type, set on Data (5.1): a log names the variable it is the log of. It changes no data and no run. */
   setColumnType: (dataset: string, column: string, type: domain.ColumnType): Promise<void> =>
     edit((project) => domain.setColumnType(project, { dataset, column, type })),
+
+  /** Where the dataset came from (5.1); blank removes it. */
+  setSource: (dataset: string, source: string): Promise<void> => edit((project) => domain.setSource(project, { dataset, source })),
+
+  /** A column's plain-English description (5.1); blank removes it. */
+  describeColumn: (dataset: string, column: string, description: string): Promise<void> =>
+    edit((project) => domain.describeColumn(project, { dataset, column, description })),
 
   async newEstimand(text: string, dataset: string | null): Promise<void> {
     const threadId = newId();
