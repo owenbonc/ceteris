@@ -1,12 +1,12 @@
 // The app: the sidebar on the left on every screen, the main area built for the current step (4.1).
 import { menuCommand, type MenuCommand } from '@ceteris/contracts';
 import { useEffect, useRef, useState } from 'react';
-import { actions, useEngineStatus, useRoute, useSession, type Route } from '../state';
+import { actions, useEngineStatus, useFailure, useRoute, useSession, type Route } from '../state';
 import { Button, TipProvider } from '../ui/buttons';
 import { Notice } from '../ui/card';
 import { PlaceContext, placeKey } from '../ui/place';
 import { transition } from '../ui/transition';
-import { attempt, dismissFailure, useFailure } from '../ui/failure';
+import { attempt, FailureBoundary } from '../ui/failure';
 import { SettingsScreen } from './Settings';
 import { Sidebar } from './Sidebar';
 import { PickDataset, Start } from './Start';
@@ -57,19 +57,7 @@ function Screen({ route }: { route: Route }) {
   return <StepFrame route={route} />;
 }
 
-export function App() {
-  const route = useRoute();
-  const session = useSession();
-  const engine = useEngineStatus();
-  const failure = useFailure();
-
-  const open = useRef(false);
-  open.current = session !== null;
-  useEffect(() => window.ceteris.on('app:menu', (command) => { onMenu(menuCommand.parse(command), open.current); }), []);
-
-  // The main area follows the route through a cross-fade (section 10); entering another project swaps it at once, so a
-  // step never draws for a frame against a project it doesn't belong to.
-  const projectId = session?.project.id ?? null;
+function useShownRoute(route: Route, projectId: string | null): Route {
   const [shown, setShown] = useState({ route, projectId });
   const target = useRef(shown);
   useEffect(() => {
@@ -80,8 +68,20 @@ export function App() {
     if (sameProject) transition('step', () => { setShown(next); });
     else setShown(next);
   }, [route, projectId]);
-  const screen = shown.projectId === projectId ? shown.route : route;
+  return shown.projectId === projectId ? shown.route : route;
+}
 
+export function App() {
+  const route = useRoute();
+  const session = useSession();
+  const engine = useEngineStatus();
+  const failure = useFailure();
+
+  const open = useRef(false);
+  open.current = session !== null;
+  useEffect(() => window.ceteris.on('app:menu', (command) => { onMenu(menuCommand.parse(command), open.current); }), []);
+
+  const screen = useShownRoute(route, session?.project.id ?? null);
   const key = screen.screen === 'start' ? placeKey(false, 'start') : placeKey(session !== null, screenKey(screen));
   return (
     <TipProvider>
@@ -94,7 +94,7 @@ export function App() {
               {failure && (
                 <Notice
                   actions={
-                    <Button variant="quiet" onClick={dismissFailure}>
+                    <Button variant="quiet" onClick={actions.dismissFailure}>
                       Dismiss
                     </Button>
                   }
@@ -105,7 +105,9 @@ export function App() {
             </div>
           )}
           <PlaceContext value={key}>
-            <Screen key={key} route={screen} />
+            <FailureBoundary key={key}>
+              <Screen route={screen} />
+            </FailureBoundary>
           </PlaceContext>
         </main>
       </div>

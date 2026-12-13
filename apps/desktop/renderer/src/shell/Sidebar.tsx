@@ -331,7 +331,6 @@ function Expanded({ onCollapse, collapseRef }: { onCollapse: () => void; collaps
   const open = session && { id: session.project.id, name: session.project.name, path: session.path };
   const list = library(recent ?? [], groups, open, moved);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
-  // A row to focus once it is drawn: where a naming field that closed from the keyboard hands focus back.
   const [focusing, focusRow] = useState<string | null>(null);
   useEffect(() => {
     if (focusing === null) return;
@@ -339,7 +338,6 @@ function Expanded({ onCollapse, collapseRef }: { onCollapse: () => void; collaps
     focusRow(null);
   }, [focusing]);
 
-  // The group holding the project just opened opens with it.
   const openId = session?.project.id;
   const home = list.groups.find((g) => g.projects.some((p) => p.id === openId))?.group.id;
   useEffect(() => {
@@ -371,7 +369,6 @@ function Expanded({ onCollapse, collapseRef }: { onCollapse: () => void; collaps
     const groupId = over.id === 'projects' ? null : String(over.id).slice('group:'.length);
     const mine = { projectId, groupId };
     setMoved(mine);
-    // A later drop may have replaced this one's optimistic move; only this one's is cleared.
     attempt(actions.moveToGroup(projectId, groupId).finally(() => { setMoved((m) => (m === mine ? undefined : m)); }));
   };
 

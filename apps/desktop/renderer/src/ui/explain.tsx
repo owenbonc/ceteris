@@ -1,6 +1,6 @@
 // The Explanations switch (section 10): Concise by default, Detailed adds the teaching text, in one place and style.
 import { useCallback, type ReactNode } from 'react';
-import { actions, useSettings } from '../state';
+import { actions, useSettings, useTipsDone } from '../state';
 import { Tip } from './buttons';
 import { attempt } from './failure';
 import { Icon } from './icons';
@@ -17,7 +17,7 @@ export function Coin() {
         className="coin"
         aria-label={label}
         aria-pressed={detailed}
-        onClick={() => { attempt(actions.setSettings({ ...settings, explanations: detailed ? 'concise' : 'detailed' })); }}
+        onClick={() => { attempt(actions.setSettings({ explanations: detailed ? 'concise' : 'detailed' })); }}
       >
         <span className="coin-faces">
           <span className="coin-face">
@@ -67,8 +67,8 @@ export function Margin({ children }: { children: ReactNode }) {
  * setting (section 10). Screen readers skip it: the control's own accessible name carries the instruction.
  */
 export function Hint({ id, children }: { id: string; children: ReactNode }) {
-  const { tipsDone } = useSettings();
-  if (tipsDone.includes(id)) return null;
+  const tipsDone = useTipsDone();
+  if (!tipsDone || tipsDone.includes(id)) return null;
   return (
     <p className="hint" aria-hidden="true">
       {children}
@@ -78,8 +78,7 @@ export function Hint({ id, children }: { id: string; children: ReactNode }) {
 
 /** Retires the hint id: call it when its action first happens. Calling it again does nothing. */
 export function useHintDone(id: string): () => void {
-  const settings = useSettings();
   return useCallback(() => {
-    if (!settings.tipsDone.includes(id)) attempt(actions.setSettings({ ...settings, tipsDone: [...settings.tipsDone, id] }));
-  }, [id, settings]);
+    attempt(actions.retireTip(id));
+  }, [id]);
 }

@@ -261,7 +261,6 @@
 .chip-choice:hover {
   border-color: var(--ink-2);
 }
-.chip-choice[aria-pressed='true'],
 .chip-choice[data-checked] {
   border-color: var(--ink-2);
   font-weight: 500;
@@ -789,6 +788,10 @@ dl.rule dd {
 }
 .field-error {
   color: var(--bad);
+}
+/* Kept in the accessibility tree while empty, so an error that appears is announced; this cancels its gap. */
+.field-error:empty {
+  margin-top: calc(-1 * var(--space-1));
 }
 .select {
   display: inline-flex;

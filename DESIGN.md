@@ -275,3 +275,4 @@ View transitions (`ui/transition.ts`) carry the bigger changes: moving between s
 - **Don't** show an always-visible "New …" or "Add …" row in the sidebar; use the hover or focus plus.
 - **Don't** animate keyboard-driven actions, or use `ease-in` or `transition: all`.
 - **Don't** use a tinted chip behind a status symbol.
+- **Don't** let a step throw when its dataset or thread is gone (no `find(...)!`): during a step transition the old route renders for about a frame against the new state, so it renders nothing instead.

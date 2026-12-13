@@ -3,12 +3,12 @@
 import { SAMPLES, sampleName, type PickedFile, type Thread } from '@ceteris/contracts';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { actions, useGroups, useRecentProjects, useRecoverable, useSession, type DatasetSource } from '../state';
+import { actions, plainMessage, useGroups, useRecentProjects, useRecoverable, useSession, type DatasetSource } from '../state';
 import { Button, IconButton, Tip, cx } from '../ui/buttons';
 import { Chip, Notice } from '../ui/card';
 import { Icon } from '../ui/icons';
 import { useDraft, usePlaceKey } from '../ui/place';
-import { attempt, plainMessage } from '../ui/failure';
+import { attempt } from '../ui/failure';
 import { addDatasetFromFile } from './Sidebar';
 
 
@@ -151,7 +151,6 @@ export function Start({ groupId }: { groupId: string | null }) {
 export function PickDataset({ thread }: { thread: Thread }) {
   const [editing, setEditing] = useState(false);
   const edit = useRef<HTMLButtonElement>(null);
-  // Enter or Escape hands focus back to Edit the question; a click elsewhere keeps it where it went.
   const stopEditing = () => {
     flushSync(() => { setEditing(false); });
     edit.current?.focus();

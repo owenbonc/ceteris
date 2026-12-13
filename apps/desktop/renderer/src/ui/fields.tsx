@@ -73,7 +73,7 @@ export function TextField({
   error,
   className,
   ...input
-}: Omit<ComponentProps<'input'>, 'aria-invalid' | 'aria-describedby'> & { label: string; description?: ReactNode; error?: string | null }) {
+}: Omit<ComponentProps<'input'>, 'id' | 'aria-invalid' | 'aria-describedby'> & { label: string; description?: ReactNode; error?: string | null }) {
   const id = useId();
   const described = [description && `${id}-d`, error && `${id}-e`].filter(Boolean).join(' ') || undefined;
   return (
@@ -81,17 +81,15 @@ export function TextField({
       <label className="field-label" htmlFor={id}>
         {label}
       </label>
-      <input id={id} className="field-input" aria-invalid={error ? true : undefined} aria-describedby={described} {...input} />
+      <input className="field-input" {...input} id={id} aria-invalid={error ? true : undefined} aria-describedby={described} />
       {description && (
         <span className="field-note" id={`${id}-d`}>
           {description}
         </span>
       )}
-      {error && (
-        <span className="field-error" id={`${id}-e`}>
-          {error}
-        </span>
-      )}
+      <span className="field-error" id={`${id}-e`} aria-live="polite">
+        {error}
+      </span>
     </div>
   );
 }

@@ -8,7 +8,6 @@
   --line: #e7e3ee;
   --line-strong: #ddd7e6;
   --line-soft: #f1eef5;
-  --wash: #f6f4f9;
   --surface: #fff;
   --hover: rgb(79 63 99 / 7%);
   --pink: #ffe3e8;
@@ -28,7 +27,6 @@
   --slice-image: linear-gradient(115deg, var(--pink) 40%, 78%, #ead8fb);
   --slice: var(--slice-image) no-repeat;
   --deep: var(--aurora) 100% 0 / 300% 100% no-repeat;
-  --viz: linear-gradient(0deg, var(--blue), var(--peri) 40%, var(--lav) 75%, var(--pink));
 
   --r-chip: 8px;
   --r-control: 10px;

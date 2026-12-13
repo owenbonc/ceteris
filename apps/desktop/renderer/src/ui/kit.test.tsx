@@ -56,6 +56,21 @@ describe('TextField', () => {
       'Name the unit to go on.',
     ]);
   });
+
+  test('announces an error that appears, from a region already on the page', () => {
+    const { rerender } = render(<TextField label="Unit" defaultValue="" />);
+    const region = document.querySelector('[aria-live="polite"]');
+    expect(region?.textContent).toBe('');
+    rerender(<TextField label="Unit" error="Name the unit to go on." defaultValue="" />);
+    expect(document.querySelector('[aria-live="polite"]')).toBe(region);
+    expect(region?.textContent).toBe('Name the unit to go on.');
+  });
+
+  test('keeps its own id, so the label and notes always point at the field', () => {
+    // @ts-expect-error: a caller's id would break the label and aria-describedby.
+    render(<TextField id="unit" label="Unit" defaultValue="" />);
+    expect(screen.getByRole('textbox', { name: 'Unit' }).id).not.toBe('unit');
+  });
 });
 
 describe('ChoiceGroup', () => {
@@ -130,7 +145,7 @@ describe('EmptyState', () => {
 });
 
 describe('Panel', () => {
-  test('folds to its header and comes back folded on the same screen, open on another', async () => {
+  test('is named by its title, folds to its header and comes back folded on the same screen, open on another', async () => {
     const user = userEvent.setup();
     const checkScreen = placeKey(true, 'estimand/t1/check');
     const panel = (key: string) => (
@@ -141,6 +156,7 @@ describe('Panel', () => {
       </PlaceContext>
     );
     const first = render(panel(checkScreen));
+    expect(screen.getByRole('region', { name: 'History' })).toBeTruthy();
     expect(screen.getByText('Run 1')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Hide History' }));
     expect(screen.getByRole('button', { name: 'Show History' }).getAttribute('aria-expanded')).toBe('false');
@@ -173,6 +189,19 @@ describe('Hint', () => {
       },
       on: () => () => undefined,
     });
+  });
+
+  test('shows nothing until the settings have loaded, so a retired hint never flashes', async () => {
+    const settings = Promise.withResolvers<unknown>();
+    const invoke = (window as unknown as { ceteris: { invoke: (channel: string, input?: unknown) => Promise<unknown> } }).ceteris.invoke;
+    vi.stubGlobal('ceteris', { invoke: (channel: string, input: unknown) => (channel === 'settings:get' ? settings.promise : invoke(channel, input)), on: () => () => undefined });
+    render(<Hint id="drag-variable">Drag a variable in</Hint>);
+    expect(screen.queryByText('Drag a variable in')).toBeNull();
+    await act(async () => {
+      settings.resolve({ explanations: 'concise', tipsDone: ['press-plus'] });
+      await settings.promise;
+    });
+    expect(screen.getByText('Drag a variable in')).toBeTruthy();
   });
 
   test('shows until its action is first done, hidden from screen readers, and retires for good', async () => {

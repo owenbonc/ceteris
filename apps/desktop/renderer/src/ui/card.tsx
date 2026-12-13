@@ -1,6 +1,6 @@
 // Cards (never nested), collapsible panels, chips, skeletons, empty states and the decision bar.
 import { Collapsible } from '@base-ui/react/collapsible';
-import type { ComponentProps, ReactNode } from 'react';
+import { useId, type ComponentProps, type ReactNode } from 'react';
 import { IconButton, cx } from './buttons';
 import { Icon, type IconName } from './icons';
 import { useDraft, usePlaceKey, useScrollPlace } from './place';
@@ -52,10 +52,13 @@ export function Card({ title, actions, onExpand, className, children, ...rest }:
  */
 export function Panel({ id, title, actions, defaultOpen = true, className, children }: { id: string; title: string; actions?: ReactNode; defaultOpen?: boolean; className?: string; children: ReactNode }) {
   const [open, setOpen] = useDraft(usePlaceKey(), `panel:${id}`, defaultOpen);
+  const titleId = useId();
   return (
-    <Collapsible.Root open={open} onOpenChange={setOpen} render={<section className={cx('card', 'panel', className)} />}>
+    <Collapsible.Root open={open} onOpenChange={setOpen} render={<section className={cx('card', 'panel', className)} aria-labelledby={titleId} />}>
       <header className="card-head">
-        <h3 className="card-title">{title}</h3>
+        <h3 className="card-title" id={titleId}>
+          {title}
+        </h3>
         <div className="card-actions">
           {open && actions}
           <Collapsible.Trigger render={<IconButton icon="chevd" label={open ? `Hide ${title}` : `Show ${title}`} className="panel-fold" />} />
@@ -86,15 +89,6 @@ export function Chip({ icon, size = 'md', className, children, ...rest }: ChipPr
       {icon && <Icon name={icon} small />}
       {children}
     </span>
-  );
-}
-
-/** A chip that is a choice: on shows a soft plum border. */
-export function ChoiceChip({ on, className, children, ...rest }: ComponentProps<'button'> & { on?: boolean }) {
-  return (
-    <button type="button" aria-pressed={on} className={cx('chip', 'chip-choice', className)} {...rest}>
-      {children}
-    </button>
   );
 }
 

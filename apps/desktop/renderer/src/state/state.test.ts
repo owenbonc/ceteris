@@ -99,6 +99,8 @@ function fakeMain() {
     switch (channel) {
       case 'settings:get':
         return { explanations: 'concise', tipsDone: [] };
+      case 'settings:set':
+        return undefined;
       case 'project:recent':
       case 'groups:list':
       case 'project:recoverable':
@@ -203,8 +205,7 @@ let restore: Restore;
 let store: typeof import('./index');
 
 // The hooks read the store as a screen would, outside React.
-vi.mock('react', async (original) => ({
-  ...(await original<typeof import('react')>()),
+vi.mock('react', () => ({
   useSyncExternalStore: <T>(subscribe: (listener: () => void) => unknown, snapshot: () => T): T => {
     subscribe(() => undefined);
     return snapshot();
@@ -477,6 +478,51 @@ describe('quitting', () => {
       expect(main.sent('app:quit')).toHaveLength(1);
     });
     expect(main.copies.size).toBe(1);
+  });
+});
+
+describe('the library and settings', () => {
+  it('shows a recent list main can’t read as a failure, with the list empty so the samples show', async () => {
+    const fail = main.hold('project:recent', () => true);
+    expect(store.useRecentProjects()).toBeNull();
+    fail(new Error("Error invoking remote method 'project:recent': Error: The recent list is unreadable."));
+    await vi.waitFor(() => {
+      expect(store.useRecentProjects()).toEqual([]);
+    });
+    expect(store.useFailure()).toBe('The recent list is unreadable.');
+  });
+
+  it('keeps every tip retired and the Explanations flip when they come close together, writing each tip once', async () => {
+    expect(store.useTipsDone()).toBeNull();
+    await vi.waitFor(() => {
+      expect(store.useTipsDone()).toEqual([]);
+    });
+    const release = main.hold('settings:set', () => true);
+    const writes = [
+      store.actions.retireTip('drag-variable'),
+      store.actions.setSettings({ explanations: 'detailed' }),
+      store.actions.retireTip('press-plus'),
+      store.actions.retireTip('drag-variable'),
+    ];
+    const both = { explanations: 'detailed', tipsDone: ['drag-variable', 'press-plus'] };
+    expect(store.useSettings()).toEqual(both);
+    release();
+    await Promise.all(writes);
+    expect(main.sent('settings:set')).toHaveLength(3);
+    expect(main.sent('settings:set').at(-1)).toEqual(both);
+  });
+
+  it('tells what is kept only while a project is open when it closes or another opens, not on Save As', async () => {
+    const closed = vi.fn();
+    store.onProjectClosed(closed);
+    await ready();
+    await store.actions.saveProject(false);
+    await store.actions.saveProject(true);
+    expect(closed).not.toHaveBeenCalled();
+    await store.actions.start({ question, dataset: null, groupId: null });
+    expect(closed).toHaveBeenCalledOnce();
+    await store.actions.closeProject();
+    expect(closed).toHaveBeenCalledTimes(2);
   });
 });
 

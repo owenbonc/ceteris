@@ -2,6 +2,7 @@
 // in memory while the project is open and never written to the project file. Choices about the work live in the project
 // and the store, not here; menus, dropdowns and popovers keep their state in components, so they come back closed.
 import { createContext, useCallback, useContext, useRef, useState, type RefCallback } from 'react';
+import { onProjectClosed } from '../state';
 
 type Place = { scroll: number; drafts: Map<string, unknown> };
 const places = new Map<string, Place>();
@@ -18,10 +19,11 @@ const IN_PROJECT = 'project/';
 /** The key of a screen: one inside the open project is forgotten when the project closes; one outside it is kept. */
 export const placeKey = (inProject: boolean, screen: string): string => (inProject ? IN_PROJECT + screen : screen);
 
-/** Forgets every screen inside the project: the store calls it once the project closes. */
+/** Forgets every screen inside the project, once it closes. */
 export function forgetProjectPlaces(): void {
   for (const key of places.keys()) if (key.startsWith(IN_PROJECT)) places.delete(key);
 }
+onProjectClosed(forgetProjectPlaces);
 
 /** The key of the screen being shown, which the shell provides; a screen's drafts and scroll go under it. */
 export const PlaceContext = createContext(placeKey(false, 'start'));

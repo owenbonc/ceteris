@@ -1,12 +1,12 @@
 // Settings (5.13): General, then Help's three pages, About, How to use Ceteris, and Why Ceteris works this way.
 import { useEffect, useState } from 'react';
-import { actions, useEngineStatus, useSettings, type SettingsPage } from '../state';
+import { actions, plainMessage, useEngineStatus, useSettings, type SettingsPage } from '../state';
 import { Button, cx } from '../ui/buttons';
 import { Coin } from '../ui/explain';
 import { About, HowTo, RuleEntry, WHY, entryExtra } from '../ui/help';
 import { Menu, MenuItem } from '../ui/menu';
 import { usePlaceKey, useScrollPlace } from '../ui/place';
-import { attempt, plainMessage } from '../ui/failure';
+import { attempt } from '../ui/failure';
 import { TopBar } from './StepFrame';
 
 const PAGES: [SettingsPage, string][] = [
@@ -42,7 +42,7 @@ function General() {
         <Button
           onClick={() => {
             setReset(true);
-            attempt(actions.setSettings({ ...settings, tipsDone: [] }));
+            attempt(actions.setSettings({ tipsDone: [] }));
           }}
         >
           Show tips again
