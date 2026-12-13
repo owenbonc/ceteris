@@ -9,7 +9,13 @@ type Payload<T extends OpenRequest> = Parameters<typeof engine.request<T>>[1];
 type Result<T extends OpenRequest> = Awaited<ReturnType<typeof engine.request<T>>>;
 export type Answer<T> = { data: T | null; error: string | null };
 
+// The last 16 answers, newest last: scatter answers hold up to 100,000 points a pair.
 const kept = new Map<string, unknown>();
+function keep(key: string, data: unknown): void {
+  kept.delete(key);
+  kept.set(key, data);
+  for (const old of kept.keys()) if (kept.size > 16) kept.delete(old);
+}
 
 /** The engine's answer to the request, null while it runs; payload null asks nothing yet. */
 export function useRequest<T extends OpenRequest>(type: T, payload: Payload<T> | null): Answer<Result<T>> {
@@ -20,7 +26,7 @@ export function useRequest<T extends OpenRequest>(type: T, payload: Payload<T> |
     let live = true;
     engine.request(type, payload).then(
       (data) => {
-        kept.set(key, data);
+        keep(key, data);
         if (live) setAnswer({ key, data: data as Result<T>, error: null });
       },
       (error: unknown) => {
