@@ -5,7 +5,7 @@ import type { CardState, RunView, VariableRef } from '@ceteris/contracts';
 import { sameRef } from '@ceteris/project';
 import { useState, type ReactNode } from 'react';
 import { actions } from '../../../state';
-import { Button, IconButton } from '../../../ui/buttons';
+import { Button, IconButton, Tip } from '../../../ui/buttons';
 import { Notice } from '../../../ui/card';
 import { Teach } from '../../../ui/explain';
 import { attempt } from '../../../ui/failure';
@@ -17,7 +17,7 @@ import { Table, Td, Th } from '../../../ui/table';
 import { debatableControls } from './answers';
 import { reasonedStatus, type ReasoningId } from './cards';
 import type { ControlRow } from './controls';
-import { BadControlDiagram, MeasurementDiagram, OmittedDiagram, SelectionDiagram, type Sign } from './diagrams';
+import { BadControlDiagram, MeasurementDiagram, OmittedDiagram, ProxyDiagram, SelectionDiagram, short, type Sign } from './diagrams';
 
 type Answers = Record<string, unknown>;
 export type Saved = { id: string; answers: Answers; reasoned: boolean; note: string; save: (change: { answers?: Answers; reasoned?: boolean; note?: string }) => void };
@@ -47,6 +47,8 @@ export function savedCard(threadId: string, cards: CardState[], id: 'mlr2' | Rea
 }
 
 const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+/** A question label starts with a capital, whatever the name it opens with. */
+const sentence = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 const pick = <T extends string>(value: unknown, options: readonly T[]): T | null => (options.find((o) => o === value) ?? null);
 const SIGNS = ['+', '-', '?'] as const;
 // A picker's "none" choice: column names are never empty (contracts' name schema).
@@ -129,7 +131,7 @@ export function Selection({
       <SelectionDiagram />
       <div className="duo">
         <section className="check-sec">
-          <h4 className="check-lab">Rows</h4>
+          <h3 className="check-lab">Rows</h3>
           <Table>
             <thead>
               <tr>
@@ -318,11 +320,11 @@ export function Omitted({ saved, focus, outcome }: { saved: Saved; focus: string
       </div>
       {candidates.length === 0 && <p className="small muted">Name a variable that affects {outcome} and moves with {focus} but isn't in the model, such as ability in a wage equation.</p>}
       {chosen && (
-        <div className="duo">
+        <>
           <OmittedDiagram candidate={chosen.name} focus={focus} outcome={outcome} effect={chosen.effect} moves={chosen.moves} />
-          <div className="stack">
+          <div className="duo">
             <Question
-              label={`${chosen.name}'s effect on ${outcome}`}
+              label={sentence(`${chosen.name}'s effect on ${outcome}`)}
               value={chosen.effect}
               options={[
                 { value: '+', label: 'Raises it' },
@@ -334,7 +336,7 @@ export function Omitted({ saved, focus, outcome }: { saved: Saved; focus: string
               }}
             />
             <Question
-              label={`${chosen.name} and ${focus} move`}
+              label={sentence(`${chosen.name} and ${focus} move`)}
               value={chosen.moves}
               options={[
                 { value: '+', label: 'Together' },
@@ -346,43 +348,41 @@ export function Omitted({ saved, focus, outcome }: { saved: Saved; focus: string
               }}
             />
           </div>
-        </div>
+        </>
       )}
       <section className="check-sec">
-        <h4 className="check-lab">Bias on {focus}</h4>
-        <div className="duo">
-          <p className="formula">
-            <span>bias on {focus} =</span>
-            <span>
-              effect of {who} on {outcome} × <Fraction top={`Cov(${focus}, ${who})`} bottom={`Var(${focus})`} />
-            </span>
-          </p>
-          <Table className="sign">
-            <thead>
-              <tr>
-                <Th />
-                <Th>moves with {focus}</Th>
-                <Th>moves against {focus}</Th>
+        <h3 className="check-lab">Bias on {focus}</h3>
+        <p className="formula">
+          <span>bias on {focus} =</span>
+          <span>
+            effect of {who} on {outcome} × <Fraction top={`Cov(${focus}, ${who})`} bottom={`Var(${focus})`} />
+          </span>
+        </p>
+        <Table className="sign">
+          <thead>
+            <tr>
+              <Th />
+              <Th>moves with {focus}</Th>
+              <Th>moves against {focus}</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {(['+', '-'] as const).map((effect) => (
+              <tr key={effect}>
+                <Th scope="row">{effect === '+' ? `raises ${outcome}` : `lowers ${outcome}`}</Th>
+                {(['+', '-'] as const).map((moves) => {
+                  const lit = chosen?.effect === effect && chosen.moves === moves;
+                  return (
+                    <Td key={moves} className={lit ? 'sign-on' : undefined}>
+                      {biasOf(effect, moves)} bias
+                    </Td>
+                  );
+                })}
               </tr>
-            </thead>
-            <tbody>
-              {(['+', '-'] as const).map((effect) => (
-                <tr key={effect}>
-                  <Th scope="row">{effect === '+' ? `raises ${outcome}` : `lowers ${outcome}`}</Th>
-                  {(['+', '-'] as const).map((moves) => {
-                    const lit = chosen?.effect === effect && chosen.moves === moves;
-                    return (
-                      <Td key={moves} className={lit ? 'sign-on' : undefined}>
-                        {biasOf(effect, moves)} bias
-                      </Td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        </div>
-        <Teach title="In words">The omitted variable's effect on y, times how it moves with your variable of interest. The sign of Cov equals the sign of the correlation, so a guess about the correlation is enough to sign the bias; its size needs the covariance over the variance.</Teach>
+            ))}
+          </tbody>
+        </Table>
+        <Teach title="In words">The omitted variable's effect on y, times how it moves with your variable of interest.</Teach>
       </section>
       <p className="warn">
         <Icon name="alert" small />
@@ -435,7 +435,7 @@ export function Measurement({ saved, focus, outcome }: { saved: Saved; focus: st
         />
       </div>
       <section className="check-sec">
-        <h4 className="check-lab">Classical error in {focus}</h4>
+        <h3 className="check-lab">Classical error in {focus}</h3>
         <div className="frow">
           <span className="field-label">Simple regression</span>
           <p className="formula">
@@ -515,6 +515,7 @@ export function Proxy({ saved, focus, outcome, columns }: { saved: Saved; focus:
           />
         </div>
       </div>
+      <ProxyDiagram missing={missing} proxy={proxy} focus={focus} outcome={outcome} />
       <div className="duo">
         <Question label="1 · The proxy stays out of the ideal error" value={c1} options={[...CONDITION]} onChange={(next) => { saved.save({ answers: { c1: next } }); }} />
         <Question
@@ -580,35 +581,41 @@ export function BadControls({ saved, cards, focus, outcome, controls }: { saved:
       {controls.length === 0 ? (
         <p className="small muted">The model has no controls yet.</p>
       ) : (
-        <Table className="bad">
-          <thead>
-            <tr>
-              <Th>Control</Th>
-              <Th>A channel?</Th>
-              <Th>Caused by {outcome}?</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {controls.map((row) => (
-              <tr key={row.key}>
-                <Td>{name(row)}</Td>
-                {(['channel', 'caused'] as const).map((question) => (
-                  <Td key={question}>
-                    <Select
-                      label={question === 'channel' ? `Is ${name(row)} a channel of ${focus}?` : `Is ${name(row)} caused by ${outcome}?`}
-                      value={answer(row, question)}
-                      placeholder="Choose"
-                      options={badOptions}
-                      onChange={(value) => {
-                        set(row, question, value);
-                      }}
-                    />
-                  </Td>
-                ))}
+        <div className="scroll">
+          <Table className="bad">
+            <thead>
+              <tr>
+                <Th>Control</Th>
+                <Th>A channel?</Th>
+                <Th>Caused by {short(outcome)}?</Th>
               </tr>
-            ))}
-          </tbody>
-        </Table>
+            </thead>
+            <tbody>
+              {controls.map((row) => (
+                <tr key={row.key}>
+                  <Td>
+                    <Tip label={name(row)}>
+                      <span className="bad-name">{name(row)}</span>
+                    </Tip>
+                  </Td>
+                  {(['channel', 'caused'] as const).map((question) => (
+                    <Td key={question}>
+                      <Select
+                        label={question === 'channel' ? `Is ${name(row)} a channel of ${focus}?` : `Is ${name(row)} caused by ${outcome}?`}
+                        value={answer(row, question)}
+                        placeholder="Choose"
+                        options={badOptions}
+                        onChange={(value) => {
+                          set(row, question, value);
+                        }}
+                      />
+                    </Td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
       )}
       {markable.length > 0 && (
         <div className="row-wrap">

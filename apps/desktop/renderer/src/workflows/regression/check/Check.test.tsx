@@ -324,13 +324,20 @@ describe('Check', () => {
     await settled();
     const user = userEvent.setup();
     await user.click(row('MLR.5 Homo'));
-    expect((await screen.findByRole('dialog')).textContent).toContain('Handled by robust SEs');
+    // Concise leads with a short line in words; the engine's full sentences wait for Detailed.
+    const mlr5 = await screen.findByRole('dialog');
+    expect(within(mlr5).getByText("Breusch-Pagan rejects equal spread; White doesn't.").tagName).toBe('B');
+    expect(mlr5.textContent).toContain('Handled by robust SEs.');
+    expect(mlr5.textContent).not.toContain('at the 5 percent level');
     await user.click(screen.getByRole('button', { name: /^Next card/ }));
     await waitFor(() => {
       expect(peekTitle()).toContain('MLR.6 Normality');
     });
     expect(statusOf('MLR.6 Normality')).toBe('Looks fine');
-    expect(screen.getByRole('dialog').textContent).toContain('inference rests on large-sample results, not on normality');
+    expect(screen.getByRole('dialog').textContent).toContain('No evidence against normal residuals.');
+    expect(screen.getByRole('dialog').textContent).not.toContain('inference rests on large-sample results');
+    await act(() => store.actions.setSettings({ explanations: 'detailed' }));
+    expect(within(screen.getByRole('dialog')).getByRole('complementary', { name: 'Notes' }).textContent).toContain('inference rests on large-sample results, not on normality');
   });
 
   test("5.6: the engine's diagnostics as it sends them: VIF with SE ×, the closest pairs, skewness and kurtosis, and the influential rows at its cut-off", async () => {

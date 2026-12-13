@@ -20,6 +20,8 @@ export function LockDialog({
   firstLook,
   whySwitch,
   label,
+  seen,
+  current,
   onLock,
 }: {
   open: boolean;
@@ -31,6 +33,10 @@ export function LockDialog({
   whySwitch: boolean;
   /** The label the model would carry if it is the one reported (5.10); null says nothing about it. */
   label: ModelLabel | null;
+  /** The run whose result was shown last in this estimand, and when (a clock time); null before the first look. */
+  seen: { run: string; at: string } | null;
+  /** The name of the run this lock would lock, such as "Run 4". */
+  current: string;
   /** Locks; true once it is locked. */
   onLock: (reason?: string) => Promise<boolean>;
 }) {
@@ -84,13 +90,18 @@ export function LockDialog({
                   setReason(event.target.value);
                 }}
               />
-              {label?.kind === 'chosen-after' && (
+              {(seen || label?.kind === 'chosen-after') && (
                 <p className="small">
-                  You have looked at a model in this estimand, so if you report this one its label reads{' '}
-                  <b>
-                    Chosen after looking at {label.looked} of {label.of} {label.of === 1 ? 'model' : 'models'}
-                  </b>
-                  , with your reason beside it, or &ldquo;no reason given&rdquo; <InfoLink entry="label" />
+                  {seen && `You saw ${seen.run}'s result at ${seen.at}. `}
+                  {label?.kind === 'chosen-after' && (
+                    <>
+                      If you report this model, {current}, its label reads{' '}
+                      <b>
+                        Chosen after looking at {label.looked} of {label.of} {label.of === 1 ? 'model' : 'models'}
+                      </b>
+                      , with your reason beside it, or &ldquo;no reason given&rdquo; <InfoLink entry="label" />
+                    </>
+                  )}
                 </p>
               )}
             </div>

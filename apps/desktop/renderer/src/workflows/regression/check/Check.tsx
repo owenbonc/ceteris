@@ -5,9 +5,10 @@ import type { Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TestKind
 import { builtFrom, columnName, frameLogs, variableName } from '@ceteris/project';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { actions, engine, useSession, useSettings, useShownRun } from '../../../state';
-import { Button, IconButton, Tip } from '../../../ui/buttons';
+import { Button, cx, IconButton, Tip } from '../../../ui/buttons';
 import { Card, DecisionBar, EmptyState, Skeleton, StepBody } from '../../../ui/card';
 import { Margin, Teach } from '../../../ui/explain';
+import { formatCount } from '../../../ui/format';
 import { attempt } from '../../../ui/failure';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
@@ -16,11 +17,11 @@ import { useDraft, usePlaceKey } from '../../../ui/place';
 import { STATUS, StatusLegend, StatusSymbol, type Status } from '../../../ui/status';
 import { formats, pText, seName, type Precision } from '../shared';
 import { asksWhySwitch, CARDS, cardStatus, DIAGNOSTICS, firstLook, GROUPS, labelIfLocked, openCards, ORDER, REASONING, reasonedLine, rejects, type CardId, type ReasoningId, type Verdicts } from './cards';
-import { controlRows, type ControlRow } from './controls';
+import { controlRows, pairReason, type ControlRow } from './controls';
 import { LockDialog, type OpenCard } from './LockDialog';
 import { cardNotes, LIST_NOTES } from './notes';
 import { BadControls, MarkReasoned, Measurement, Omitted, Proxy, Selection, savedCard } from './Reasoning';
-import { Influence, Mlr1, Mlr3, Mlr5, Mlr6, type Evidence, type Tests } from './TestCards';
+import { Influence, Mlr1, Mlr3, Mlr5, Mlr6, readings, robustSes, type Evidence, type Tests } from './TestCards';
 import './check.css';
 
 export function Check({ threadId }: { threadId: string }) {
@@ -56,8 +57,14 @@ export function Check({ threadId }: { threadId: string }) {
 function MdeLine({ precision, outcome, focus, digits }: { precision: { mde: number; se: number; label: string }; outcome: string; focus: string; digits: Precision }) {
   const f = formats(digits);
   return (
-    <span className="tn">
-      Smallest effect this model could detect <b>{f.value(precision.mde)}</b> in {outcome} per unit of {focus} · SE of {focus} <b>{f.value(precision.se)}</b> ({precision.label})
+    <span className="tn check-mde-line">
+      <span>
+        Smallest effect this model could detect <b>{f.value(precision.mde)}</b> in {outcome} per unit of {focus}
+      </span>{' '}
+      ·{' '}
+      <span>
+        SE of {focus} <b>{f.value(precision.se)}</b> ({precision.label})
+      </span>
     </span>
   );
 }
@@ -120,16 +127,16 @@ function CheckStep({ project, log, thread, dataset, run }: { project: Project; l
   }
   const context = { cards: thread.cards, verdicts, estimated: view !== null };
   const status = (card: CardId) => cardStatus(card, context);
-  const evidence: Evidence = { view, tests, diagnose, focus, outcome };
   const locked = thread.lockedRunId === run.id;
   const columns = dataset.meta.columns.map((c) => columnName(c.name, clean));
   const logs = frameLogs(dataset, clean);
+  const evidence: Evidence = { view, tests, diagnose, focus, outcome, related: (a, b) => pairReason(a, b, recipes, logs) };
   const built = builtFrom(focus, recipes, logs);
   const controls = controlRows(
     run.spec.regressors.filter((r) => !built.has(r)),
     { columns: dataset.meta.columns, clean, recipes, logs },
   );
-  const robust = view !== null && (view.seType !== 'classical' || view.coefs.some((c) => c.hc3 !== undefined));
+  const robust = view !== null && robustSes(view);
   const reasoned = reasonedLine(thread.cards);
 
   function finding(card: CardId, precision: Precision): string {
@@ -156,7 +163,7 @@ function CheckStep({ project, log, thread, dataset, run }: { project: Project; l
         if (status('mlr5') === 'violated') return robust ? 'Handled by robust SEs' : 'Classical SEs assume equal spread';
         return status('mlr5') === 'looks-fine' ? 'No evidence against equal spread' : '';
       case 'mlr6':
-        if (status('mlr6') === 'violated') return robust ? 'Not needed: robust SEs' : 'Matters for classical SEs in small samples';
+        if (status('mlr6') === 'violated') return robust ? `Not needed: robust SEs, ${formatCount(view.n)} rows` : 'Matters for classical SEs in small samples';
         return status('mlr6') === 'looks-fine' ? `Jarque-Bera ${p('jarqueBera')}` : '';
       case 'influence': {
         if (!diagnose) return '';
@@ -207,6 +214,9 @@ function CheckStep({ project, log, thread, dataset, run }: { project: Project; l
     return { id: card, name: CARDS[card].name, status: s, detail: card === 'mlr4' ? reasoned : s === 'cant-test' ? 'no reasoning yet' : 'still checking' };
   });
   const whySwitch = asksWhySwitch(log, thread.id, run.id);
+  const runs = project.runs.filter((r) => r.threadId === thread.id);
+  const runLabel = (id: string) => `Run ${String(runs.findIndex((r) => r.id === id) + 1)}`;
+  const lastLook = log.findLast((entry): entry is Extract<LogEntry, { type: 'look' }> => entry.type === 'look' && entry.threadId === thread.id);
   const first = firstLook(log, thread.id);
 
   /** Locks the run on screen and opens Result; true once it is locked. */
@@ -266,9 +276,11 @@ function CheckStep({ project, log, thread, dataset, run }: { project: Project; l
                       }}
                     >
                       {s ? (
-                        <span className={`status status-${s}`} role="img" aria-label={STATUS[s].label}>
-                          <Icon name={STATUS[s].icon} />
-                        </span>
+                        <Tip label={STATUS[s].label}>
+                          <span className={`status status-${s}`} role="img" aria-label={STATUS[s].label}>
+                            <Icon name={STATUS[s].icon} />
+                          </span>
+                        </Tip>
                       ) : (
                         <span className="status" aria-hidden="true">
                           <Icon name="pin" />
@@ -360,6 +372,7 @@ function CheckStep({ project, log, thread, dataset, run }: { project: Project; l
       )}
 
       <SidePeek
+        className="check-peek"
         open={open !== null}
         onOpenChange={(next) => {
           if (!next) setOpen(null);
@@ -417,7 +430,7 @@ function CheckStep({ project, log, thread, dataset, run }: { project: Project; l
         }
       >
         {open && (
-          <div className={explanations === 'detailed' ? 'peek-cols' : undefined}>
+          <div className={cx('peek-wrap', explanations === 'detailed' && 'peek-cols')}>
             <div className="peek-main">
               {open === 'mlr4' && <Tabs value={tab} onChange={setTab} />}
               <CardBody
@@ -439,6 +452,9 @@ function CheckStep({ project, log, thread, dataset, run }: { project: Project; l
                   <Icon name="book" small />
                   In detail
                 </h2>
+                {readings(open, tests).map((text) => (
+                  <Teach key={text}>{text}</Teach>
+                ))}
                 {cardNotes(open, tab, { focus, outcome }).map(([title, text]) => (
                   <Teach key={title} title={title}>
                     {text}
@@ -451,6 +467,7 @@ function CheckStep({ project, log, thread, dataset, run }: { project: Project; l
       </SidePeek>
 
       <ExpandView
+        className={cx('check-x', expanded === 'card' && open === 'mlr3' && 'check-x-wide')}
         open={expanded !== null}
         onOpenChange={(next) => {
           if (!next) setExpanded(null);
@@ -458,7 +475,7 @@ function CheckStep({ project, log, thread, dataset, run }: { project: Project; l
         title={expanded === 'list' ? 'Assumptions' : expanded === 'mde' ? 'Minimum detectable effect' : open ? CARDS[open].name : ''}
       >
         {expanded === 'list' && (
-          <ul className="check-full">
+          <ul className="check-full pad">
             {ORDER.map((card) => (
               <li key={card}>
                 <b>{CARDS[card].name}</b> <span className="tn">{finding(card, 'full')}</span>
@@ -467,23 +484,25 @@ function CheckStep({ project, log, thread, dataset, run }: { project: Project; l
           </ul>
         )}
         {expanded === 'mde' && precision && (
-          <p>
+          <p className="pad">
             <MdeLine precision={precision} outcome={outcome} focus={focus} digits="full" />
           </p>
         )}
         {expanded === 'card' && open && (
-          <CardBody
-            card={open}
-            tab={tab}
-            evidence={evidence}
-            precision="full"
-            thread={thread}
-            loaded={dataset.meta.rows}
-            cleaned={cleaned}
-            columns={columns}
-            controls={controls}
-            fixInModel={fixInModel}
-          />
+          <div className="pad stack check-x-body">
+            <CardBody
+              card={open}
+              tab={tab}
+              evidence={evidence}
+              precision="full"
+              thread={thread}
+              loaded={dataset.meta.rows}
+              cleaned={cleaned}
+              columns={columns}
+              controls={controls}
+              fixInModel={fixInModel}
+            />
+          </div>
         )}
       </ExpandView>
 
@@ -495,6 +514,8 @@ function CheckStep({ project, log, thread, dataset, run }: { project: Project; l
         firstLook={first}
         whySwitch={whySwitch}
         label={labelIfLocked(log, thread.id, run.id)}
+        seen={lastLook ? { run: runLabel(lastLook.runId), at: time(lastLook.at) } : null}
+        current={runLabel(run.id)}
         onLock={lock}
       />
     </>
