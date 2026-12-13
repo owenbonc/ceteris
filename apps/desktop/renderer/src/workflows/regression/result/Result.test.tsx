@@ -1,0 +1,132 @@
+// @vitest-environment jsdom
+// Result over the real store and bridge, the engine faked: rule 5 on the page (criterion 7), the expected sign beside
+// the result (criterion 5), the reading under rule 10, and hypothesis tests limited to the estimand.
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { MAIN, fakeBridge, page, ready, secrets, setUp, show, state, type Kit } from './fake';
+
+vi.mock('@ceteris/engine-bridge', (original) => fakeBridge(original as never));
+
+let kit: Kit;
+let Result: typeof import('./Result').Result;
+
+beforeEach(async () => {
+  kit = await setUp();
+  ({ Result } = await import('./Result'));
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+const showResult = (threadId: string) => show(kit, `${threadId}/result`, <Result threadId={threadId} />);
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+async function locked(): Promise<{ threadId: string; runId: string }> {
+  const threadId = await ready(kit);
+  const { run } = await kit.store.actions.estimate(threadId, MAIN);
+  await kit.store.actions.lock(threadId, run.id, []);
+  return { threadId, runId: run.id };
+}
+
+describe('Result', () => {
+  test('criterion 7: with no locked run the page holds no hidden number; after the lock they show', async () => {
+    const threadId = await ready(kit);
+    const { run } = await kit.store.actions.estimate(threadId, MAIN);
+    const before = showResult(threadId);
+    await settle();
+    expect(screen.getByText('No locked model')).toBeTruthy();
+    for (const secret of secrets) expect(page()).not.toContain(secret);
+
+    // Lock and see result is on Check, which opens Result once the look is logged.
+    await act(() => kit.store.actions.lock(threadId, run.id, []));
+    before.unmount();
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('54.05');
+    });
+    expect(secrets.filter((s) => !page().includes(s))).toEqual([]);
+  });
+
+  test('criterion 7: unlocked after a change, it shows nothing of the old or the new model; while locked it shows only the locked run', async () => {
+    const { threadId, runId } = await locked();
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('0.4321');
+    });
+    // A new model estimated while the first stays locked: Result keeps the locked run, and the new one's numbers never show.
+    const { run } = await act(() =>
+      kit.store.actions.estimate(threadId, {
+        ...MAIN,
+        regressors: ['educ', 'exper'],
+      }),
+    );
+    await settle();
+    expect(page()).toContain('0.4321');
+    expect(page()).not.toContain('0.1234');
+    expect(run.id).not.toBe(runId);
+
+    await act(() => kit.store.actions.unlock(threadId));
+    await settle();
+    expect(screen.getByText('No locked model')).toBeTruthy();
+    for (const secret of [...secrets, '0.1234', '0.001234']) expect(page()).not.toContain(secret);
+  });
+
+  test('criterion 5: the reading leads with the size, and the expected sign shows beside the found one', async () => {
+    const { threadId } = await locked();
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('+54.05% wage per one more educ · p = 0.03217');
+    });
+    expect(screen.getByText(/Expected \+, found \+/)).toBeTruthy();
+    expect(page()).not.toContain('borderline');
+  });
+
+  test('rule 10: under the small-sample rule the reading follows HC3, and says borderline when HC1 and HC3 disagree at 5 percent', async () => {
+    state.n = 187;
+    state.mainP = 0.01;
+    state.mainHc3P = 0.03;
+    const first = await locked();
+    showResult(first.threadId);
+    await waitFor(() => {
+      expect(page()).toContain('· p = 0.03000 (HC3)');
+    });
+    expect(page()).not.toContain('Borderline');
+    cleanup();
+
+    kit = await setUp();
+    ({ Result } = await import('./Result'));
+    Object.assign(state, { n: 187, mainP: 0.04243, mainHc3P: 0.0585 });
+    const second = await locked();
+    showResult(second.threadId);
+    await waitFor(() => {
+      expect(page()).toContain('+54.05% wage per one more educ · borderline');
+    });
+    expect(screen.getByText(/Borderline: HC1 and HC3 disagree/)).toBeTruthy();
+  });
+
+  test('hypothesis tests include the variable of interest: one without it is refused, one with it runs and is listed', async () => {
+    const { threadId, runId } = await locked();
+    showResult(threadId);
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole('button', {
+        name: /Does several terms matter together|Do several terms matter together/,
+      }),
+    );
+    const builder = screen.getByRole('dialog', { name: 'New test' });
+    await user.click(within(builder).getByRole('button', { name: 'exper', exact: true }));
+    await user.click(within(builder).getByRole('button', { name: 'Run test' }));
+    expect(await within(builder).findByText(/A test here includes educ/)).toBeTruthy();
+    expect(state.asked.some((a) => a.type === 'runTest')).toBe(false);
+
+    await user.click(within(builder).getByRole('button', { name: 'educ', exact: true }));
+    await user.click(within(builder).getByRole('button', { name: 'Run test' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'New test' })).toBeNull();
+    });
+    expect(screen.getByText('The data reject educ = 0.1 at the 5 percent level.')).toBeTruthy();
+    expect(state.written?.runs.find((r) => r.id === runId)?.tests).toEqual([{ kind: 'joint', terms: ['educ', 'exper'] }]);
+  });
+});

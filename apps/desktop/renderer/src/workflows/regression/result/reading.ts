@@ -34,7 +34,12 @@ export function conclusionOf(coef: ShownCoef): Conclusion {
 
 const signed = (x: number) => (x > 0 ? `+${formatValue(x)}` : formatValue(x));
 
-const SIGN_WORDS: Record<Sign, string> = { '+': '+', '-': '−', '0': 'none', '?': 'unsure' };
+const SIGN_WORDS: Record<Sign, string> = {
+  '+': '+',
+  '-': '−',
+  '0': 'none',
+  '?': 'unsure',
+};
 export const signWord = (sign: Sign) => SIGN_WORDS[sign];
 export const foundSign = (estimate: number) => (estimate > 0 ? '+' : estimate < 0 ? '−' : '0');
 

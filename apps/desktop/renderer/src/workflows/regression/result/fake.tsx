@@ -1,0 +1,270 @@
+// Test support for Result and Robustness: the real store and bridge over a faked engine and main, as Model's tests do.
+// Each hidden number is written so its 4-significant-figure form can be searched for in the page.
+import { channels, type Channel, type ModelSpec, type Project, type TestRequest } from '@ceteris/contracts';
+import { render } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { vi } from 'vitest';
+
+export const hash = 'a'.repeat(64);
+const columns = [
+  { name: 'wage', kind: 'numeric' },
+  { name: 'lwage', kind: 'log', logOf: 'wage' },
+  { name: 'educ', kind: 'numeric' },
+  { name: 'exper', kind: 'numeric' },
+  { name: 'tenure', kind: 'numeric' },
+  { name: 'female', kind: 'binary' },
+];
+
+/** What the main model and each alternative estimate for educ: a sign flip without tenure, insignificant without the influential rows. */
+export function educOf(spec: ModelSpec): {
+  estimate: number;
+  p: number;
+  hc3p: number;
+} {
+  if (spec.excludeRows) return { estimate: 0.2222, p: 0.4111, hc3p: 0.4222 };
+  if (!spec.regressors.includes('tenure')) return { estimate: -0.1234, p: 0.001234, hc3p: 0.002345 };
+  if (spec.se === 'HC0') return { estimate: 0.4321, p: 0.01717, hc3p: 0.01818 };
+  return { estimate: 0.4321, p: state.mainP, hc3p: state.mainHc3P };
+}
+
+export const secrets = ['0.4321', '0.03217', '0.3123', '0.5123', '0.6543', '0.6432', '65.43', '54.05'];
+
+export const state = {
+  n: 526,
+  mainP: 0.03217,
+  mainHc3P: 0.03321,
+  explanations: 'concise' as 'concise' | 'detailed',
+  written: undefined as Project | undefined,
+  asked: [] as { type: string; payload: Record<string, unknown> }[],
+};
+
+export function engine(type: string, payload: Record<string, unknown>): unknown {
+  state.asked.push({ type, payload });
+  switch (type) {
+    case 'init':
+      return {
+        versions: {
+          python: '3.14.2',
+          pyodide: '314.0.8',
+          numpy: '2',
+          scipy: '1',
+          pandas: '3',
+          statsmodels: '0.14.6',
+          patsy: '1',
+        },
+        loadMs: 1,
+      };
+    case 'loadDataset':
+      return { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns };
+    case 'applyPipeline':
+      return {
+        meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns },
+        pipelineHash: 'b'.repeat(64),
+        recipeHash: 'c'.repeat(64),
+        effects: [],
+        warnings: [],
+      };
+    case 'estimate': {
+      const spec = payload.spec as ModelSpec;
+      const small = payload.smallSample === true && spec.se !== 'cluster';
+      const educ = educOf(spec);
+      const coef = (term: string) =>
+        term === 'educ'
+          ? {
+              term,
+              estimate: educ.estimate,
+              se: 0.0074,
+              classicalSe: 0.0072,
+              t: 2.151,
+              p: educ.p,
+              ci: [0.3123, 0.5123],
+              ...(small && {
+                hc3: { se: 0.0081, t: 1.9, p: educ.hc3p, ci: [0.3013, 0.5233] },
+              }),
+            }
+          : {
+              term,
+              estimate: 0.0268,
+              se: 0.0052,
+              classicalSe: 0.0051,
+              t: 5.154,
+              p: 0.0001,
+              ci: [0.0166, 0.037],
+              ...(small && {
+                hc3: { se: 0.0055, t: 4.9, p: 0.0001, ci: [0.016, 0.038] },
+              }),
+            };
+      const coefs = [...spec.regressors, 'const'].map(coef);
+      const n = state.n - (spec.excludeRows?.length ?? 0);
+      return {
+        n,
+        df: n - coefs.length,
+        rowsLost: {},
+        coefs,
+        r2: 0.6543,
+        adjR2: 0.6432,
+        f: {
+          stat: 65.43,
+          p: 0.00001,
+          df: [coefs.length - 1, n - coefs.length],
+          robust: true,
+        },
+        seType: spec.se,
+        ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy }),
+        mde: 0.0207,
+      };
+    }
+    case 'runTest': {
+      const test = payload.test as TestRequest;
+      return {
+        test: test.kind,
+        statistic: 3.456,
+        p: 0.000548,
+        reading: 'The data reject educ = 0.1 at the 5 percent level.',
+        terms: ['educ'],
+        classical: { statistic: 3.5, p: 0.0005 },
+      };
+    }
+    case 'helper':
+      return {
+        kind: 'logs',
+        form: 'log-level',
+        effect: { estimate: 43.21, se: 0.74, ci: [31.23, 51.23] },
+        exact: { estimate: 54.05, se: 1.1, ci: [36.6, 66.9] },
+      };
+    case 'diagnose': {
+      // Cook's distances over 4 / n at rows 7 and 9 only.
+      const rows = Array.from({ length: state.n }, (_, i) => i);
+      return {
+        rows,
+        fitted: rows.map(() => 1),
+        residuals: rows.map(() => 0),
+        leverage: rows.map(() => 0.01),
+        cooks: rows.map((i) => (i === 7 || i === 9 ? 0.5 : 0.001)),
+        qq: { theoretical: [], sample: [] },
+        vif: [],
+      };
+    }
+    default:
+      throw new Error(`not implemented: ${type}`);
+  }
+}
+
+function fakeMain() {
+  const answer = (channel: Channel): unknown => {
+    switch (channel) {
+      case 'settings:get':
+        return { explanations: state.explanations, tipsDone: [] };
+      case 'project:recent':
+      case 'groups:list':
+      case 'project:recoverable':
+        return [];
+      default:
+        return undefined;
+    }
+  };
+  return {
+    invoke(channel: Channel, input?: unknown) {
+      const parsed = channels[channel].input.parse(input);
+      if (channel === 'project:write') state.written = (parsed as { project: Project }).project;
+      return Promise.resolve(channels[channel].output.parse(answer(channel)));
+    },
+    on: () => () => undefined,
+  };
+}
+
+/** The bridge over the fake engine, for vi.mock('@ceteris/engine-bridge', ...) in each test file. */
+export async function fakeBridge(original: () => Promise<typeof import('@ceteris/engine-bridge')>) {
+  const bridge = await original();
+  return {
+    ...bridge,
+    createBridge: (options: Parameters<typeof bridge.createBridge>[0]) =>
+      new bridge.Bridge({
+        ...options,
+        engine: {
+          request: (type: string, payload: Record<string, unknown>) => Promise.resolve(engine(type, payload)),
+          cancel: () => undefined,
+        } as never,
+      }),
+  };
+}
+
+export type Kit = {
+  store: typeof import('../../../state');
+  TipProvider: typeof import('../../../ui/buttons').TipProvider;
+  PlaceContext: typeof import('../../../ui/place').PlaceContext;
+};
+
+/** Fresh store and globals for each test. */
+export async function setUp(): Promise<Kit> {
+  Object.assign(state, {
+    n: 526,
+    mainP: 0.03217,
+    mainHc3P: 0.03321,
+    explanations: 'concise',
+    written: undefined,
+    asked: [],
+  });
+  vi.stubGlobal('ceteris', fakeMain());
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  vi.resetModules();
+  return {
+    store: await import('../../../state'),
+    TipProvider: (await import('../../../ui/buttons')).TipProvider,
+    PlaceContext: (await import('../../../ui/place')).PlaceContext,
+  };
+}
+
+export const MAIN: ModelSpec = {
+  outcome: 'lwage',
+  regressors: ['educ', 'exper', 'tenure'],
+  se: 'HC1',
+};
+
+/** A project on wage1 with its estimand's page done: lwage on educ, expected +. */
+export async function ready({ store }: Kit): Promise<string> {
+  await store.actions.start({
+    question: 'Does schooling raise wages?',
+    dataset: {
+      file: { name: 'wage1.csv', format: 'csv', bytes: new Uint8Array([1]) },
+    },
+    groupId: null,
+  });
+  const threadId = state.written?.threads[0]?.id ?? '';
+  await store.actions.editEstimand(threadId, {
+    text: 'Does schooling raise wages?',
+    outcome: { column: 'lwage' },
+    focus: { column: 'educ' },
+    unit: 'person',
+    reading: 'causal',
+    expected: { sign: '+', at: '2026-12-13T09:00:00.000Z' },
+  });
+  return threadId;
+}
+
+export function show(kit: Kit, step: string, element: ReactElement) {
+  return render(
+    <kit.TipProvider>
+      <kit.PlaceContext value={`project/estimand/${step}`}>{element}</kit.PlaceContext>
+    </kit.TipProvider>,
+  );
+}
+
+/** Everything the page holds: its text, every attribute value and so every accessible name. */
+export function page(): string {
+  const parts = [document.body.textContent];
+  for (const el of document.body.querySelectorAll('*')) for (const attr of el.attributes) parts.push(attr.value);
+  return parts.join('\n');
+}
