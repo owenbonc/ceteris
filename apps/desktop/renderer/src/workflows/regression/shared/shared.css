@@ -1,0 +1,205 @@
+/* The shared regression pieces: the results table, the test builder and list, the helpers. */
+
+/* The table fills its card: the rows scroll under the pinned headings and the variable of interest's row, and the
+   footer stays put, so the card keeps one size whatever the number of terms (5.5). */
+.res {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.res-sample {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px var(--space-2);
+  padding: 9px 18px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.res-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 18px;
+}
+.res-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+.res-table th[scope='row'] {
+  font-weight: 400;
+  font-size: var(--text-md);
+  color: var(--ink);
+  vertical-align: top;
+  padding: 7px 10px 7px 0;
+  border-bottom: 1px solid var(--line-soft);
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.res-table thead th[scope='col'] {
+  white-space: nowrap;
+}
+.res-table thead .res-focus > * {
+  border-bottom: 1px solid var(--line);
+}
+.res-focus th[scope='row'] {
+  font-weight: 600;
+}
+.res-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.res-compare td {
+  vertical-align: top;
+}
+.res-compare td > span {
+  display: block;
+}
+.res-compare tfoot > tr > * {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+.res-se {
+  display: block;
+  font-weight: 400;
+}
+.res-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) 18px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--line);
+  flex: none;
+}
+
+/* The null as written: β with the term as its subscript. */
+.formula {
+  white-space: normal;
+}
+.beta sub,
+.formula > sub {
+  font-size: 0.8em;
+}
+
+/* The test builder floats over its card's corner, as a popover the step stays behind. */
+.tb {
+  position: absolute;
+  right: var(--space-3);
+  top: 52px;
+  z-index: 5;
+  width: min(480px, calc(100% - 2 * var(--space-3)));
+  max-height: calc(100% - 64px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow-pop);
+}
+.tb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.tb-asks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.tb-ask {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-3);
+  text-align: left;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  transition: border-color var(--dur-hover);
+}
+.tb-ask:hover {
+  border-color: var(--ink-2);
+}
+.tb-ask.on {
+  border-color: var(--action);
+  box-shadow: inset 0 0 0 1px var(--action);
+}
+.tb-ask > .small {
+  flex: none;
+}
+.tb-fill {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.tb-part,
+.tb-combo {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tb-terms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip-on {
+  border-color: var(--ink-2);
+  font-weight: 500;
+}
+.tb-num {
+  width: 64px;
+  padding: 4px 8px;
+  border: 1px solid var(--nc);
+  border-radius: var(--r-chip);
+  background: var(--surface);
+  text-align: right;
+}
+.tb-formula {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.tb-formula .formula {
+  font-size: var(--text-lg);
+}
+.tb-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* The tests run: question, reading, null, then the statistics. */
+.tl {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tl-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: var(--text-sm);
+}
+.tl-item:last-child {
+  border-bottom: 0;
+}
+
+.helper-at {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}

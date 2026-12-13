@@ -1,5 +1,745 @@
-import { StepPlaceholder } from '../../../shell/Placeholder';
+// Model (5.5): build the equation from the tray, estimate it, and test what belongs in it. Results come only as masked
+// views (rule 5): before the look the variable of interest's row, its built terms' rows, R² and F are not in the page.
+import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragStartEvent } from '@dnd-kit/core';
+import type { Dataset, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
+import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
+import { builtFrom, columnName, logColumns, runName, termNames, variableName, type LogColumn } from '@ceteris/project';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { actions, useSession } from '../../../state';
+import { Button, IconButton } from '../../../ui/buttons';
+import { Card, DecisionBar, Notice, Skeleton, StepBody } from '../../../ui/card';
+import { Hint, Margin, Teach, useHintDone } from '../../../ui/explain';
+import { attempt } from '../../../ui/failure';
+import { InfoLink } from '../../../ui/help';
+import { Icon } from '../../../ui/icons';
+import { ExpandView } from '../../../ui/overlays';
+import { useDraft, usePlaceKey } from '../../../ui/place';
+import {
+  ASKS,
+  Helpers,
+  ResultsTable,
+  SeChip,
+  TestBuilder,
+  TestList,
+  helperRequests,
+  isRestrictionTest,
+  seChoiceLabel,
+  seName,
+  termsOf,
+  type Ask,
+  type HelperItem,
+  type SeChoice,
+  type TestItem,
+} from '../shared';
+import { move } from './line';
+import { Equation } from './Equation';
+import { TermBuilder, VariableDetails } from './terms';
+import { Tray, type DetailsHandlers, type TrayItem } from './Tray';
+import './model.css';
 
 export function Model({ threadId }: { threadId: string }) {
-  return <StepPlaceholder route={`estimand/${threadId}/model`} owner="F: Estimand and Model" />;
+  const session = useSession();
+  const project = session?.project;
+  const thread = project?.threads.find((t) => t.id === threadId);
+  const dataset = project?.datasets.find((d) => d.meta.hash === thread?.dataset);
+  // During a step transition the old route draws for a frame against the new state: draw nothing then.
+  if (!project || !thread || !dataset || !thread.estimand.outcome || !thread.estimand.focus) return null;
+  const outcome = variableName(thread.estimand.outcome, dataset.clean, dataset.terms);
+  const focus = variableName(thread.estimand.focus, dataset.clean, dataset.terms);
+  if (!outcome || !focus) return null;
+  return <ModelStep key={thread.id} project={project} thread={thread} dataset={dataset} outcome={outcome} focus={focus} />;
+}
+
+const choiceOf = (spec: ModelSpec): SeChoice => (spec.se === 'cluster' ? { se: 'cluster', clusterBy: spec.clusterBy } : { se: spec.se });
+const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
+const sameModel = (terms: string[], se: SeChoice, run: Run) => sameSet(terms, run.spec.regressors) && seChoiceLabel(se) === seChoiceLabel(choiceOf(run.spec));
+const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+// A drag starts after 4px, so a click still opens the details card. Stable, so dnd-kit keeps one sensor per drag.
+const LIFT = { activationConstraint: { distance: 4 } };
+// Moves are announced in the step's own words (5.5), not dnd-kit's ids.
+const QUIET = {
+  announcements: {
+    onDragStart: () => undefined,
+    onDragOver: () => undefined,
+    onDragEnd: () => undefined,
+    onDragCancel: () => undefined,
+  },
+  screenReaderInstructions: { draggable: '' },
+};
+const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** Log columns of a frame (5.1): those typed log now and those typed log before, which rule 5 keeps hiding. */
+const logsOf = (dataset: Dataset, clean: Dataset['clean']): LogColumn[] => [
+  ...logColumns(dataset.meta.columns, clean),
+  ...dataset.logHistory.map((l) => ({
+    name: columnName(l.column, clean),
+    of: columnName(l.of, clean),
+  })),
+];
+
+/** The tray's variables: columns by type, then the built terms, a dummy set as one variable. */
+function trayItems(dataset: Dataset, outcome: string): TrayItem[] {
+  const columns = dataset.meta.columns.flatMap((c): TrayItem[] => {
+    const name = columnName(c.name, dataset.clean);
+    const section = c.kind === 'numeric' || c.kind === 'log' ? 'numeric' : c.kind === 'binary' ? 'binary' : c.kind === 'categorical' ? 'categorical' : null;
+    if (!section || name === outcome) return [];
+    return [
+      {
+        key: `c:${c.name}`,
+        name,
+        section,
+        terms: [name],
+        ref: { column: c.name },
+      },
+    ];
+  });
+  const built = dataset.terms.map((r): TrayItem => ({
+    key: `t:${r.id}`,
+    name: r.name,
+    section: 'built',
+    terms: termNames(r),
+    ref: { term: r.id },
+  }));
+  return [...columns, ...built];
+}
+
+type Props = {
+  project: Project;
+  thread: Thread;
+  dataset: Dataset;
+  outcome: string;
+  focus: string;
+};
+
+function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
+  const key = usePlaceKey();
+  const runs = project.runs.filter((r) => r.threadId === thread.id);
+  const locked = runs.find((r) => r.id === thread.lockedRunId) ?? null;
+  const start = locked ?? runs.at(-1) ?? null;
+  const [runId, setRunId] = useDraft<string | null>(key, 'run', start?.id ?? null);
+  const run = runs.find((r) => r.id === runId) ?? null;
+  const [terms, setTerms] = useDraft(key, 'terms', start ? start.spec.regressors : [focus]);
+  const [se, setSe] = useDraft<SeChoice>(key, 'se', start ? choiceOf(start.spec) : { se: 'HC1' });
+  const [classical, setClassical] = useDraft(key, 'classical', false);
+  const [view, setView] = useState<RunView | null>(null);
+  const [tests, setTests] = useState<TestItem[]>([]);
+  const [helpers, setHelpers] = useState<HelperItem[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<EngineFailure | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const [builder, setBuilder] = useState<Ask | null>(null);
+  const [building, setBuilding] = useState(false);
+  const [expanded, setExpanded] = useState<'results' | 'tests' | null>(null);
+  const [details, setDetails] = useState<{
+    ref: VariableRef;
+    anchor: Element;
+  } | null>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [said, setSaid] = useState('');
+  const [entering, setEntering] = useState(false);
+  const card = useRef<HTMLElement>(null);
+  const top = useRef<number | null>(null);
+  const hover = useRef<number | undefined>(undefined);
+  const dragged = useHintDone('model-drag');
+  const built = useHintDone('model-build');
+  const sensors = useSensors(useSensor(PointerSensor, LIFT));
+
+  const logs = logsOf(dataset, dataset.clean);
+  const focusTerms = builtFrom(focus, dataset.terms, logs);
+  const items = trayItems(dataset, outcome).filter((item) => !item.terms.every((t) => terms.includes(t)));
+  const refs = new Map<string, VariableRef>();
+  for (const item of trayItems(dataset, outcome)) for (const t of item.terms) refs.set(t, item.ref);
+  for (const r of dataset.terms) if (r.kind === 'dummies') for (const d of r.params.dummies) refs.set(d.name, { term: r.id, dummy: d.id });
+  refs.set(outcome, thread.estimand.outcome ?? { column: outcome });
+  refs.set(focus, thread.estimand.focus ?? { column: focus });
+
+  const estimated = runs.length > 0 && run !== null;
+  const stale = run === null || !sameModel(terms, se, run);
+  const shown = view?.runId === runId ? view : null;
+  const looked = runs.some((r) => r.lookedAt !== undefined);
+  const number = (r: Run) => runs.indexOf(r) + 1;
+
+  useEffect(() => {
+    if (runId === null) return;
+    let live = true;
+    actions.runView(runId).then((next) => {
+      if (live) setView(next);
+    }, actions.fail);
+    return () => {
+      live = false;
+    };
+  }, [runId]);
+
+  // The specification tests already run on the shown run: the store answers each from the bridge without rerunning it.
+  useEffect(() => {
+    setTests([]);
+    if (!run) return;
+    let live = true;
+    const asked = run.tests.filter(isRestrictionTest).filter((t) => !termsOf(t).some((term) => focusTerms.has(term)));
+    Promise.all(
+      asked.map(async (request) => ({
+        request,
+        view: await actions.runTest(run.id, request),
+      })),
+    ).then((done) => {
+      if (live) setTests(done);
+    }, actions.fail);
+    return () => {
+      live = false;
+    };
+    // The run's own tests are fixed when it is shown; a test added here joins the list as it runs.
+  }, [run?.id]);
+
+  // The run's interpretation helpers, read from its own recipe snapshot; again once its look reveals the withheld ones.
+  useEffect(() => {
+    setHelpers([]);
+    if (!run || !shown) return;
+    let live = true;
+    const clean = project.pipelines[run.pipelineHash] ?? dataset.clean;
+    const recipes = project.recipes[run.recipeHash] ?? dataset.terms;
+    const runFocus = (thread.estimand.focus && variableName(thread.estimand.focus, clean, recipes)) ?? focus;
+    const requests = helperRequests(run.spec, recipes, logsOf(dataset, clean), runFocus);
+    void Promise.allSettled(
+      requests.map(async (request) => ({
+        request,
+        view: await actions.runHelper(run.id, request),
+      })),
+    ).then((settled) => {
+      if (!live) return;
+      setHelpers(settled.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : [])));
+      for (const s of settled) if (s.status === 'rejected') actions.fail(s.reason);
+    });
+    return () => {
+      live = false;
+    };
+  }, [run?.id, shown?.visibility]);
+
+  // The first estimate slides the equation from the middle to the top (about 300 ms, easing out; instant under reduced motion).
+  useLayoutEffect(() => {
+    const node = card.current;
+    if (top.current === null || !node || !estimated) return;
+    const delta = top.current - node.getBoundingClientRect().top;
+    top.current = null;
+    if (delta !== 0 && !reduced())
+      node.animate([{ transform: `translateY(${String(delta)}px)` }, { transform: 'none' }], { duration: 300, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+  }, [estimated]);
+
+  const announce = (words: string) => {
+    // A repeated message is still read out: the region's text changes each time.
+    setSaid(said === words ? `${words}\u00a0` : words);
+  };
+
+  /** Changing a locked model unlocks it (4.3); reordering keeps the same model. Estimating never unlocks. */
+  const changed = (nextTerms: string[], nextSe: SeChoice) => {
+    if (locked && !sameModel(nextTerms, nextSe, locked)) attempt(actions.unlock(thread.id));
+  };
+  const setModel = (next: string[]) => {
+    setTerms(next);
+    changed(next, se);
+  };
+
+  const add = (item: TrayItem, at = terms.length) => {
+    const fresh = item.terms.filter((t) => !terms.includes(t));
+    if (fresh.length === 0) return;
+    setModel([...terms.slice(0, at), ...fresh, ...terms.slice(at)]);
+    dragged();
+    announce(`Added ${item.name} to the equation.`);
+  };
+  const remove = (term: string) => {
+    if (term === focus) return;
+    setModel(terms.filter((t) => t !== term));
+    announce(`Removed ${term} from the equation.`);
+  };
+  const place = (term: string, to: number) => {
+    const from = terms.indexOf(term);
+    // The variable of interest stays first.
+    const next = move(terms, from, Math.max(1, to));
+    if (next.join() === terms.join()) return;
+    setTerms(next);
+    announce(`Moved ${term} to place ${String(next.indexOf(term) + 1)} of ${String(next.length)}.`);
+  };
+
+  const estimate = async (choice: SeChoice = se) => {
+    const first = runs.length === 0;
+    if (first && card.current) top.current = card.current.getBoundingClientRect().top;
+    setBusy(true);
+    try {
+      const spec: ModelSpec = { outcome, regressors: terms, ...choice };
+      const result = await actions.estimate(thread.id, spec, run?.id);
+      setRunId(result.run.id);
+      setView(result.view);
+      setWarnings(result.warnings);
+      setFailure(null);
+      if (first) setEntering(true);
+    } catch (error) {
+      top.current = null;
+      if (error instanceof EngineError) setFailure(error.failure);
+      else actions.fail(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const changeSe = (next: SeChoice) => {
+    setSe(next);
+    changed(terms, next);
+    void estimate(next);
+  };
+
+  const runTest = async (test: TestRequest) => {
+    if (!run) return;
+    const result = await actions.runTest(run.id, test);
+    setTests((current) => [...current.filter((t) => JSON.stringify(t.request) !== JSON.stringify(test)), { request: test, view: result }]);
+  };
+
+  const detailsHandlers: DetailsHandlers = {
+    open(ref, anchor) {
+      window.clearTimeout(hover.current);
+      setDetails({ ref, anchor });
+    },
+    hover(ref, anchor) {
+      window.clearTimeout(hover.current);
+      if (dragging) return;
+      hover.current = window.setTimeout(() => {
+        setDetails({ ref, anchor });
+      }, 500);
+    },
+    leave() {
+      window.clearTimeout(hover.current);
+    },
+  };
+
+  const onDragStart = ({ active }: DragStartEvent) => {
+    window.clearTimeout(hover.current);
+    setDragging(String(active.id));
+  };
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    setDragging(null);
+    if (!over) return;
+    const from = String(active.id);
+    const to = String(over.id);
+    const target = to.startsWith('eq:') ? terms.indexOf(to.slice(3)) : to === 'eq-line' ? terms.length : null;
+    // shortcut: dnd-kit 6.3.1 blocks clicks on the document until 50 ms after a drop, and unmounting the dragged chip
+    // before then leaves the blocker for good, losing every later click; applied after it, the drop lands 100 ms late.
+    // Upgrade when dnd-kit removes its blocker on unmount.
+    window.setTimeout(() => {
+      if (from.startsWith('tray:')) {
+        const item = items.find((i) => `tray:${i.key}` === from);
+        if (item && target !== null) add(item, Math.max(1, target));
+        return;
+      }
+      const term = from.slice(3);
+      if (to === 'tray') remove(term);
+      else if (target !== null && to !== from) place(term, target);
+    }, 100);
+  };
+
+  const specTerms = (run?.spec.regressors ?? terms).filter((t) => !focusTerms.has(t));
+  const clusterColumns = dataset.meta.columns
+    .filter((c) => c.kind === 'binary' || c.kind === 'categorical' || c.kind === 'numeric')
+    .map((c) => columnName(c.name, dataset.clean));
+  const change = run ? describeChange(terms, run.spec.regressors) : '';
+
+  const equationCard = (
+    <section ref={card} className="card eq-card" aria-label="Equation">
+      <div className="eq-line">
+        <Equation
+          outcome={outcome}
+          focus={focus}
+          terms={terms}
+          recipes={dataset.terms}
+          focusTerms={focusTerms}
+          refOf={(name) => refs.get(name) ?? null}
+          onRemove={remove}
+          onStep={(term, step) => {
+            place(term, terms.indexOf(term) + step);
+          }}
+          details={detailsHandlers}
+        />
+        {terms.length === 1 && <Hint id="model-drag">Drag a variable in</Hint>}
+        {failure && <EngineFailureNotice failure={failure} terms={terms} focus={focus} onRemove={remove} />}
+      </div>
+      <Tray
+        items={items}
+        onAdd={add}
+        onBuild={() => {
+          setBuilding(true);
+        }}
+        details={detailsHandlers}
+      />
+      {!estimated && (
+        <div className="eq-act">
+          <Button variant="primary" disabled={busy} onClick={() => void estimate()}>
+            {busy ? 'Estimating…' : 'Estimate'}
+          </Button>
+        </div>
+      )}
+    </section>
+  );
+
+  let notice: ReactNode = null;
+  if (run && stale)
+    notice = (
+      <Notice tone="info">
+        Equation changed since Run {number(run)}
+        {change && ` (${change})`}. Showing Run {number(run)}.
+      </Notice>
+    );
+  else if (shown?.visibility === 'estimate')
+    notice = (
+      <Notice tone="info" actions={<InfoLink entry="se" />}>
+        Only the SE type differs from a model you have seen: its estimate and R² stay; its t, p, CI and F wait for the lock.
+      </Notice>
+    );
+  else if (shown?.visibility === 'hidden' && looked)
+    notice = (
+      <Notice tone="info" actions={<InfoLink entry="lockrule" />}>
+        New model: its result for {focus} waits for the lock.
+      </Notice>
+    );
+
+  const results = run && (
+    <Card
+      className="res-card"
+      title={
+        <>
+          Results{' '}
+          <span className="res-run muted nm">
+            Run {number(run)}: {runName(project, run)}
+          </span>
+        </>
+      }
+      actions={
+        <>
+          <Button
+            variant="quiet"
+            icon="sigma"
+            aria-haspopup="dialog"
+            onClick={() => {
+              setBuilder('joint');
+            }}
+          >
+            Test
+          </Button>
+          <IconButton
+            icon="cols"
+            label={classical ? 'Hide classical SEs' : 'Show classical SEs for comparison'}
+            aria-pressed={classical}
+            onClick={() => {
+              setClassical(!classical);
+            }}
+          />
+        </>
+      }
+      onExpand={
+        shown
+          ? () => {
+              setExpanded('results');
+            }
+          : undefined
+      }
+    >
+      {notice && <div className="res-notice">{notice}</div>}
+      {warnings.map((w) => (
+        <div key={w} className="res-notice">
+          <Notice tone="info">{w}</Notice>
+        </div>
+      ))}
+      {shown ? (
+        <ResultsTable
+          runs={[shown]}
+          focus={focus}
+          classical={classical}
+          controls={<SeChip value={choiceOf(run.spec)} columns={clusterColumns} onChange={changeSe} />}
+          footer={
+            <>
+              <Helpers
+                helpers={helpers}
+                onAt={(request, at) => {
+                  const next = {
+                    kind: request.kind,
+                    term: request.term,
+                    by: request.by,
+                    interaction: request.interaction,
+                    ...(at !== undefined && { at: [at] }),
+                  };
+                  attempt(
+                    actions.runHelper(run.id, next).then((result) => {
+                      setHelpers((current) => current.map((h) => (h.request === request ? { request: next, view: result } : h)));
+                    }),
+                  );
+                }}
+              />
+              {run.lookedAt && (
+                <span className="muted">
+                  <Icon name="eye" small /> {clock(run.lookedAt)}
+                </span>
+              )}
+            </>
+          }
+        />
+      ) : (
+        <div className="res-loading" aria-label="Loading results">
+          {[70, 90, 80, 60].map((w) => (
+            <Skeleton key={w} width={`${String(w)}%`} height={14} />
+          ))}
+        </div>
+      )}
+      {builder && (
+        <TestBuilder
+          terms={specTerms}
+          ask={builder}
+          seLabel={seName(run.spec.se)}
+          note={
+            <>
+              Tests with {focus} or a term built from it are on Result, once the model is locked <InfoLink entry="lockrule" />
+            </>
+          }
+          onRun={runTest}
+          onClose={() => {
+            setBuilder(null);
+          }}
+        />
+      )}
+    </Card>
+  );
+
+  const shownTests = tests.filter((t) => t.view.state === 'shown');
+  const testsCard = run && (
+    <Card
+      className="spec-card"
+      title="Specification tests"
+      actions={
+        <IconButton
+          icon="plus"
+          label="New test"
+          aria-haspopup="dialog"
+          onClick={() => {
+            setBuilder('joint');
+          }}
+        />
+      }
+      onExpand={
+        shownTests.length > 0
+          ? () => {
+              setExpanded('tests');
+            }
+          : undefined
+      }
+    >
+      {shownTests.length > 0 ? (
+        <div className="spec-scroll">
+          <TestList tests={shownTests} seLabel={seName(run.spec.se)} />
+        </div>
+      ) : (
+        <ul className="spec-asks">
+          <li className="small muted spec-none">No tests run yet. Ask one:</li>
+          {ASKS.map((a) => (
+            <li key={a.ask}>
+              <button
+                type="button"
+                className="spec-ask"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setBuilder(a.ask);
+                }}
+              >
+                <span>
+                  {a.question}
+                  <span className="small muted">{a.test}</span>
+                </span>
+                <Icon name="chev" small />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+
+  return (
+    <>
+      <div className="model">
+        <StepBody className={estimated ? 'model-body model-est' : 'model-body'}>
+          <DndContext
+            sensors={sensors}
+            accessibility={QUIET}
+            onDragStart={onDragStart}
+            onDragEnd={onDragEnd}
+            onDragCancel={() => {
+              setDragging(null);
+            }}
+          >
+            {equationCard}
+            <DragOverlay dropAnimation={null}>{dragging && <span className="chip term var-overlay">{dragLabel(dragging, items)}</span>}</DragOverlay>
+          </DndContext>
+          {estimated && (
+            <div
+              className={entering ? 'model-results model-enter' : 'model-results'}
+              onAnimationEnd={() => {
+                setEntering(false);
+              }}
+            >
+              {results}
+              <div className="model-side">{testsCard}</div>
+            </div>
+          )}
+        </StepBody>
+        <Margin>
+          <Teach title="Build the equation">
+            Drag the variables you need to hold fixed into the equation, then estimate it. Every model you estimate is kept in the history.
+          </Teach>
+          <Teach title="Why some numbers aren't shown yet">
+            The estimate for {focus}, its t statistic, p value and confidence interval, the same for every term built from it, and R², adjusted R² and F appear
+            once you lock the model on Check. Deciding the model before seeing the answer keeps the choice honest.
+          </Teach>
+          <Teach title="Specification tests">
+            Test whether a control belongs, for example whether a square is needed. For a causal question, a confounder belongs in the model whatever its
+            significance, and R² can't tell you which controls belong.
+          </Teach>
+        </Margin>
+      </div>
+      {estimated && (
+        <DecisionBar
+          back={
+            locked && (
+              <Button
+                icon="unlock"
+                onClick={() => {
+                  attempt(actions.unlock(thread.id));
+                }}
+              >
+                Unlock
+              </Button>
+            )
+          }
+          note={
+            locked?.lookedAt && (
+              <span className="muted">
+                <Icon name="lock" small /> Locked {clock(thread.lockLog.findLast((e) => e.runId === locked.id)?.at ?? locked.lookedAt)}
+              </span>
+            )
+          }
+        >
+          {stale ? (
+            <Button variant="primary" disabled={busy} onClick={() => void estimate()}>
+              {busy ? 'Estimating…' : 'Estimate'}
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              trailingIcon="arrowr"
+              onClick={() => {
+                attempt(
+                  actions.reach({
+                    screen: 'estimand',
+                    threadId: thread.id,
+                    step: 'check',
+                  }),
+                );
+              }}
+            >
+              Next: Check
+            </Button>
+          )}
+        </DecisionBar>
+      )}
+      <p className="model-said" aria-live="polite">
+        {said}
+      </p>
+      {details && (
+        <VariableDetails
+          dataset={dataset.meta.hash}
+          variable={details.ref}
+          anchor={details.anchor}
+          onClose={() => {
+            setDetails(null);
+          }}
+        />
+      )}
+      {building && (
+        <TermBuilder
+          dataset={dataset.meta.hash}
+          onDone={() => {
+            built();
+            setBuilding(false);
+          }}
+          onClose={() => {
+            setBuilding(false);
+          }}
+        />
+      )}
+      {shown && run && (
+        <ExpandView
+          open={expanded === 'results'}
+          onOpenChange={(open) => {
+            if (!open) setExpanded(null);
+          }}
+          title={`Results · Run ${String(number(run))}`}
+        >
+          <ResultsTable runs={[shown]} focus={focus} classical={classical} precision="full" footer={<Helpers helpers={helpers} precision="full" />} />
+        </ExpandView>
+      )}
+      {run && (
+        <ExpandView
+          open={expanded === 'tests'}
+          onOpenChange={(open) => {
+            if (!open) setExpanded(null);
+          }}
+          title="Specification tests"
+        >
+          <TestList tests={shownTests} seLabel={seName(run.spec.se)} precision="full" />
+        </ExpandView>
+      )}
+    </>
+  );
+}
+
+/** "+ nonwhite; without tenure": how the equation differs from the run shown. */
+function describeChange(terms: string[], before: string[]): string {
+  const added = terms.filter((t) => !before.includes(t));
+  const removed = before.filter((t) => !terms.includes(t));
+  return [added.length > 0 && `+ ${added.join(', ')}`, removed.length > 0 && `without ${removed.join(', ')}`].filter(Boolean).join('; ');
+}
+
+const dragLabel = (id: string, items: TrayItem[]) => (id.startsWith('tray:') ? (items.find((i) => `tray:${i.key}` === id)?.name ?? '') : id.slice(3));
+
+/**
+ * Why estimation stopped, in the engine's plain words, with its fixes: collinear terms can each be left out here (MLR.3);
+ * a term one row determines names its three fixes (5.5).
+ */
+function EngineFailureNotice({
+  failure,
+  terms,
+  focus,
+  onRemove,
+}: {
+  failure: EngineFailure;
+  terms: string[];
+  focus: string;
+  onRemove: (term: string) => void;
+}) {
+  const removable = failure.kind === 'collinear' ? failure.terms.filter((t) => t !== focus && terms.includes(t)) : [];
+  return (
+    <Notice
+      actions={
+        <>
+          {removable.map((term) => (
+            <Button
+              key={term}
+              variant="quiet"
+              onClick={() => {
+                onRemove(term);
+              }}
+            >
+              Leave {term} out
+            </Button>
+          ))}
+          {failure.kind === 'collinear' && <InfoLink entry="collinear" />}
+        </>
+      }
+    >
+      {failure.message}
+    </Notice>
+  );
 }

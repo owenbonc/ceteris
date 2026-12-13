@@ -1,0 +1,342 @@
+/* Model (5.5): the equation card, then the results beside the specification tests. */
+.model {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.model-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  container-type: inline-size;
+}
+/* Until the first estimate the equation card is the step's one object, in the middle; auto margins centre it and still
+   let a short window scroll to its top. */
+.model-body:not(.model-est) > .eq-card {
+  margin-block: auto;
+}
+.eq-card {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+}
+.eq-line {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: var(--space-4) 18px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.model-body:not(.model-est) .eq-line {
+  padding: 36px 18px 30px;
+}
+.eq-line > .notice {
+  align-self: stretch;
+}
+.eq-wrap {
+  width: 100%;
+  position: relative;
+}
+.eq {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  gap: 0;
+  width: 100%;
+  min-height: 46px;
+  font-size: var(--text-headline);
+  border-radius: var(--r-control);
+  transition: background-color var(--dur-hover);
+}
+.eq-over {
+  background: rgb(91 107 208 / 6%);
+  box-shadow: inset 0 0 0 1.5px var(--mark);
+}
+/* The measuring copy: laid out like the line, out of sight, clipped so it never widens the step. */
+.eq-measure-box {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+.eq-measure {
+  width: max-content;
+}
+.eq-run,
+.eq-item {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+.eq-op {
+  padding: 0 10px;
+  color: var(--ink-2);
+}
+.eq .chip.term,
+.eq .eq-group {
+  font-size: var(--text-headline);
+  padding: 4px 13px;
+  border-radius: var(--r-control);
+}
+.term .nm,
+.eq-group .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 28ch;
+}
+.term-outcome {
+  flex-shrink: 1;
+}
+/* The variable of interest is lit with the selected slice: it is what the estimand is about. */
+.eq .term-focus {
+  background: var(--slice);
+  border-color: transparent;
+}
+.term-over {
+  box-shadow: inset 2px 0 0 var(--mark);
+}
+.eq-group {
+  gap: 6px;
+}
+.eq-panel {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2) var(--space-5);
+}
+.eq-panel-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.eq-panel .chip.term {
+  font-size: var(--text-md);
+}
+.eq-panel-label {
+  font-weight: 600;
+}
+/* A dragged variable lifts flat, without tilting; its place stays dashed. */
+.var-lifted {
+  border-style: dashed;
+  opacity: 0.55;
+}
+.var-overlay {
+  box-shadow: var(--shadow-pop);
+  border-color: var(--line-strong);
+  cursor: grabbing;
+}
+
+/* The tray: sections fold on a click, the search pill at the end of the first row. */
+.tray {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+  max-height: 210px;
+  border-radius: 0 0 var(--r-card) var(--r-card);
+  transition: background-color var(--dur-hover);
+}
+.tray-over {
+  background: rgb(91 107 208 / 6%);
+}
+.tray-secs {
+  flex: 1;
+  min-width: 0;
+  max-height: 186px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tray-sec {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.tray-head {
+  flex: none;
+  width: 118px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--r-chip);
+  background: none;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-align: left;
+}
+.tray-head:hover {
+  background: var(--hover);
+}
+.tray-items {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.var {
+  cursor: grab;
+  touch-action: none;
+}
+.var > .icon {
+  color: var(--ink-2);
+}
+.var .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 22ch;
+}
+.tray-items > .hint {
+  margin-left: var(--space-1);
+}
+.tray-none {
+  padding: 4px 6px;
+}
+.tray-search {
+  flex: none;
+}
+.tray-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--nc);
+  border-radius: 999px;
+  width: 220px;
+}
+.tray-box input {
+  border: 0;
+  outline: 0;
+  background: none;
+  min-width: 0;
+  flex: 1;
+}
+.tray-box:focus-within {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+.eq-act {
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+/* After the first estimate: the results beside the specification tests, one height that fills the step. */
+.model-results {
+  flex: 1;
+  min-height: 360px;
+  display: flex;
+  gap: var(--space-4);
+}
+.model-enter {
+  animation: model-in 300ms var(--ease-out) 60ms both;
+}
+@keyframes model-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .model-enter {
+    animation: none;
+  }
+}
+.res-card {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.res-run {
+  font-weight: 400;
+  margin-left: var(--space-2);
+}
+.res-notice {
+  padding: var(--space-2) 18px 0;
+  flex: none;
+}
+.res-loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) 18px;
+}
+.model-side {
+  width: clamp(264px, 27%, 390px);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.spec-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 100%;
+}
+.spec-scroll {
+  overflow: auto;
+  min-height: 0;
+}
+.spec-asks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+}
+.spec-none {
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.spec-ask {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 10px 12px 10px 18px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  background: none;
+  text-align: left;
+  font-size: var(--text-sm);
+}
+.spec-ask > span {
+  display: flex;
+  flex-direction: column;
+}
+.spec-ask:hover {
+  background: var(--hover);
+}
+.spec-asks li:last-child .spec-ask {
+  border-bottom: 0;
+  border-radius: 0 0 var(--r-card) var(--r-card);
+}
+/* A narrow workbench: the specification tests move under the results. */
+@container (max-width: 860px) {
+  .model-results {
+    flex-direction: column;
+  }
+  .model-side {
+    width: auto;
+  }
+}
+.model-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
