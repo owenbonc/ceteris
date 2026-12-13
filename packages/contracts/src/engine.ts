@@ -93,7 +93,8 @@ export const diagnoseResult = z.strictObject({
   fitted: z.array(z.number()),
   residuals: z.array(z.number()),
   leverage: z.array(z.number()),
-  cooks: z.array(z.number()),
+  // null where a row fits itself exactly (leverage 1), as when a dummy is 1 for that row alone.
+  cooks: z.array(z.number().nullable()),
   qq: z.strictObject({ theoretical: z.array(z.number()), sample: z.array(z.number()) }),
   vif: z.array(z.strictObject({ term: name, value: z.number() })),
 });
