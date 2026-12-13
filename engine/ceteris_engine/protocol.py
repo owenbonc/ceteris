@@ -27,7 +27,7 @@ import statsmodels.api  # noqa: E402  loaded here so init reports what the libra
 _LOAD_MS = (time.perf_counter() - _started) * 1000
 
 from . import EngineError, clean, export, io, summary, terms  # noqa: E402
-from .contracts import Table, TermRecipe  # noqa: E402
+from .contracts import CleanBlock, Table, TermRecipe  # noqa: E402
 from .regression import diagnose, estimate, refine  # noqa: E402
 
 FORMATS = ("csv", "xlsx", "dta")
@@ -48,6 +48,7 @@ class _Dataset(NamedTuple):
 
 class _Frame(NamedTuple):
     frame: pandas.DataFrame
+    blocks: list[CleanBlock]
     recipes: list[TermRecipe]
 
 
@@ -167,7 +168,7 @@ def _apply_pipeline(p: dict[str, Any]) -> dict[str, Any]:
     cleaned, effects = clean.apply_pipeline(dataset.table.frame, blocks)
     built, warnings = terms.build_terms(cleaned, recipes)
     key = (digest, content_hash(blocks), content_hash(recipes))
-    _frames[key] = _Frame(built, recipes)
+    _frames[key] = _Frame(built, blocks, recipes)
     _frames.move_to_end(key)
     while len(_frames) > _FRAMES_KEPT:
         _frames.popitem(last=False)
@@ -182,15 +183,19 @@ def _apply_pipeline(p: dict[str, Any]) -> dict[str, Any]:
 
 def _health_check(p: dict[str, Any]) -> Any:
     held = _frame(p)
-    # Clean runs before the terms are built, so a finding on a built column would offer a block that can't run.
-    return clean.health_check(held.frame.drop(columns=terms.built_columns(held.recipes)))
+    return clean.health_check(_dataset(_hash(_object(p, "key"), "dataset")).table.frame, held.blocks)
 
 
 def _rows(p: dict[str, Any]) -> Any:
     limit = _count(p, "limit")
     if not 1 <= limit <= 1000:
         raise EngineError("bad-request", "A page of rows holds 1 to 1000 rows.")
-    return io.rows(_frame(p).frame, _count(p, "offset"), limit)
+    positions = p.get("positions")
+    if positions is not None and not (
+        isinstance(positions, list) and all(type(n) is int and n >= 0 for n in positions)
+    ):
+        raise _bad("positions", "a list of row positions")
+    return io.rows(_frame(p).frame, _count(p, "offset"), limit, positions)
 
 
 def _summarize(p: dict[str, Any]) -> Any:

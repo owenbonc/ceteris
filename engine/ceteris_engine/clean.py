@@ -2,6 +2,7 @@
 
 import operator
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -16,6 +17,8 @@ _MISSING_CODES = [sign * (10**digits - 1) for digits in range(1, 7) for sign in 
 _CODE_MIN_ROWS = 2
 _CODE_TIMES_NEIGHBOURS = 5
 _NEIGHBOURS_EACH_SIDE = 5
+# A finding's rows sent for the card beside the list; its count says how many more there are.
+_ROWS_SHOWN = 100
 _OPS: dict[str, Callable[[Any, Any], Any]] = {
     "==": operator.eq,
     "!=": operator.ne,
@@ -29,7 +32,8 @@ _OPS: dict[str, Callable[[Any, Any], Any]] = {
 def apply_pipeline(frame: pd.DataFrame, blocks: list[CleanBlock]) -> tuple[pd.DataFrame, list[BlockEffect]]:
     """Applies the enabled blocks in order, keeping the index (original row positions).
 
-    Returns the cleaned frame and each enabled block's effect: the rows it dropped and the values it changed.
+    Returns the cleaned frame and each enabled block's effect: the rows it dropped, the values it changed and the rows
+    left after it.
     Never mutates the frame it is given: the engine caches it.
     """
     effects: list[BlockEffect] = []
@@ -38,7 +42,7 @@ def apply_pipeline(frame: pd.DataFrame, blocks: list[CleanBlock]) -> tuple[pd.Da
             continue
         before = len(frame)
         frame, changed = _BLOCKS[block["kind"]](frame, block["params"])
-        effects.append({"block": block["id"], "dropped": before - len(frame), "changed": changed})
+        effects.append({"block": block["id"], "dropped": before - len(frame), "changed": changed, "kept": len(frame)})
     return frame, effects
 
 
@@ -108,15 +112,68 @@ def numbers(frame: pd.DataFrame, name: str) -> pd.Series:
     return values.astype(float)
 
 
-def health_check(frame: pd.DataFrame) -> HealthReport:
-    """Missing values per column, likely missing codes, duplicate rows and constant columns; validity only (rule 4)."""
-    missing = frame.isna().sum()
+def health_check(frame: pd.DataFrame, blocks: list[CleanBlock]) -> HealthReport:
+    """The data as loaded: missing values per column, likely missing codes, duplicate rows and constant columns, and
+    the missing values the pipeline's blocks create. Each finding carries its rows and whether an enabled block handles
+    it. Validity only, never relationships with the outcome (rule 4)."""
+    done = _handled(frame, blocks)
+    codes = [code for name in frame.columns for code in _likely_codes(frame[name])]
     return {
-        "missing": [{"column": name, "count": int(count)} for name, count in missing.items() if count],
-        "codes": [code for name in frame.columns for code in _likely_codes(frame[name])],
-        "duplicates": int(frame.duplicated().sum()),
+        "missing": [
+            _rows(frame.index[frame[name].isna()]) | {"column": name, "handled": name in done.dropped}
+            for name in frame.columns
+            if frame[name].isna().any()
+        ],
+        "codes": [code | {"handled": (code["column"], code["value"]) in done.marked} for code in codes],
+        "duplicates": _rows(frame.index[frame.duplicated()]) | {"handled": done.deduplicated},
         "constant": [name for name in frame.columns if frame[name].nunique() <= 1],
+        "created": [
+            _rows(rows) | {"column": name, "handled": name in done.dropped_after_mark}
+            for name, rows in done.created.items()
+        ],
     }
+
+
+def _rows(index: pd.Index) -> dict[str, Any]:
+    return {"count": len(index), "rows": [int(position) for position in index[:_ROWS_SHOWN]]}
+
+
+@dataclass
+class _Done:
+    dropped: set[str] = field(default_factory=set)
+    marked: set[tuple[str, Any]] = field(default_factory=set)
+    deduplicated: bool = False
+    # The rows each column's values were marked missing on.
+    created: dict[str, pd.Index] = field(default_factory=dict)
+    dropped_after_mark: set[str] = field(default_factory=set)
+
+
+def _handled(frame: pd.DataFrame, blocks: list[CleanBlock]) -> _Done:
+    """What the enabled blocks do to the data as loaded, each column by its name as loaded."""
+    loaded = {name: name for name in frame.columns}
+    done = _Done()
+    for block in blocks:
+        if not block["enabled"]:
+            continue
+        params = block["params"]
+        names = [loaded[name] for name in params.get("columns", [])]
+        before = frame
+        frame, _ = _BLOCKS[block["kind"]](frame, params)
+        match block["kind"]:
+            case "rename":
+                loaded[params["to"]] = loaded.pop(params["from"])
+            case "dropDuplicates":
+                done.deduplicated = True
+            case "dropMissing":
+                done.dropped.update(names)
+                done.dropped_after_mark.update(name for name in names if name in done.created)
+            case "markMissing":
+                for current, name in zip(params["columns"], names, strict=True):
+                    done.marked.update((name, value) for value in params["values"])
+                    made = frame.index[frame[current].isna() & before[current].notna()]
+                    done.created[name] = done.created.get(name, pd.Index([], dtype=int)).union(made)
+                    done.dropped_after_mark.discard(name)
+    return done
 
 
 def _likely_codes(values: pd.Series) -> list[dict[str, Any]]:
@@ -127,7 +184,19 @@ def _likely_codes(values: pd.Series) -> list[dict[str, Any]]:
         found = [code for code in _MISSING_CODES if code in counts.index and _stands_out(counts, code)]
     else:
         found = [value for value in counts.index if isinstance(value, str) and value.strip().lower() in _MISSING_TEXT]
-    return [{"column": values.name, "value": cell(value), "count": int(counts[value])} for value in found]
+    return [
+        _rows(values.index[values == value])
+        | {"column": values.name, "value": cell(value), "nearest": _nearest(values, value)}
+        for value in found
+    ]
+
+
+def _nearest(values: pd.Series, code: Any) -> float | int | None:
+    """The other value closest to a numeric code, which says how far the code sits from the data; None for text."""
+    if isinstance(code, str):
+        return None
+    others = values[values.notna() & (values != code)]
+    return cell(others.iloc[int((others - code).abs().to_numpy().argmin())]) if len(others) else None
 
 
 def _stands_out(counts: pd.Series, code: int) -> bool:

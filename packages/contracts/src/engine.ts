@@ -38,22 +38,31 @@ export const initResult = z.strictObject({
 });
 export type InitResult = z.infer<typeof initResult>;
 
-// effects: what each enabled Clean block did, in order (5.2); warnings: plain-English notes on the built terms (5.5).
+// effects: what each enabled Clean block did, in order, and the rows left after it (5.2); warnings: plain-English notes
+// on the built terms (5.5).
 export const pipelineResult = z.strictObject({
   meta: datasetMeta,
   pipelineHash: sha256,
   recipeHash: sha256,
-  effects: z.array(z.strictObject({ block: name, dropped: count, changed: count })),
+  effects: z.array(z.strictObject({ block: name, dropped: count, changed: count, kept: count })),
   warnings: z.array(z.string()),
 });
 export type PipelineResult = z.infer<typeof pipelineResult>;
 
-/** Clean's data health check (5.2): validity only, never relationships with the outcome (rule 4). */
+// A finding's rows: how many, the first of them by position in the original file, and whether an enabled block handles it.
+const findingRows = { count, rows: z.array(count).max(100), handled: z.boolean() };
+
+/**
+ * Clean's data health check (5.2) on the data as loaded, columns by their loaded names; created: the missing values the
+ * pipeline's blocks make. Validity only, never relationships with the outcome (rule 4).
+ */
 export const healthReport = z.strictObject({
-  missing: z.array(z.strictObject({ column: name, count })),
-  codes: z.array(z.strictObject({ column: name, value: cell, count })),
-  duplicates: count,
+  missing: z.array(z.strictObject({ column: name, ...findingRows })),
+  // nearest: the other value closest to a numeric code; null for text.
+  codes: z.array(z.strictObject({ column: name, value: cell, nearest: z.number().nullable(), ...findingRows })),
+  duplicates: z.strictObject(findingRows),
   constant: z.array(name),
+  created: z.array(z.strictObject({ column: name, ...findingRows })),
 });
 export type HealthReport = z.infer<typeof healthReport>;
 
@@ -210,8 +219,9 @@ export const requests = {
     result: pipelineResult,
   },
   healthCheck: { payload: z.strictObject({ key: frameKey }), result: healthReport },
+  // positions: only these rows of the frame, in this order, such as a health finding's.
   rows: {
-    payload: z.strictObject({ key: frameKey, offset: count, limit: z.int().min(1).max(1000) }),
+    payload: z.strictObject({ key: frameKey, offset: count, limit: z.int().min(1).max(1000), positions: z.array(count).max(1000).optional() }),
     result: rowsResult,
   },
   summarize: {
