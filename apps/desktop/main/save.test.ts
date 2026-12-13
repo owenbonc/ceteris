@@ -41,6 +41,16 @@ describe('file:save', () => {
     expect(await readdir(dir)).toEqual(['report.html']);
   });
 
+  it('adds the extension the user left off, and only then', async () => {
+    saveTo(path.join(dir, 'report'));
+    expect(await saveFile(null, { name: 'report.html', kind: 'html', content: '' })).toBe(path.join(dir, 'report.html'));
+    saveTo(path.join(dir, 'analysis'));
+    expect(await saveFile(null, { name: 'analysis.py', kind: 'python', content: '' })).toBe(path.join(dir, 'analysis.py'));
+    saveTo(path.join(dir, 'kept.py'));
+    expect(await saveFile(null, { name: 'analysis.py', kind: 'python', content: '' })).toBe(path.join(dir, 'kept.py'));
+    expect((await readdir(dir)).sort()).toEqual(['analysis.py', 'kept.py', 'report.html']);
+  });
+
   it('suggests only a file name, never a folder the renderer chose', async () => {
     dialog.showSaveDialog.mockResolvedValueOnce({ canceled: true, filePath: '' });
     expect(await saveFile(null, { name: '../../Library/LaunchAgents/report.html', kind: 'html', content: '' })).toBeNull();

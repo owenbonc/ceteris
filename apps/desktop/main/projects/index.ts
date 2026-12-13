@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { Handlers } from '../ipc';
 import { pack, readme, renamed, replicationReadme, unpack, versionWarnings, type Versions } from './ctrs';
-import { serial, writeAtomic } from './files';
+import { serial, withExtension, writeAtomic } from './files';
 import { libraryFile } from './library';
 import { workingCopies } from './working';
 
@@ -61,7 +61,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     const owner = window();
     const { canceled, filePath } = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
     if (canceled || !filePath) return null;
-    return filePath.endsWith(`.${extension}`) ? filePath : `${filePath}.${extension}`;
+    return withExtension(filePath, extension);
   }
 
   const plainName = (name: string) => name.replace(/[/\\:*?"<>|]/g, '-');
