@@ -65,6 +65,7 @@ def test_every_number_matches_native_statsmodels_under_each_se_type(wage, se):
     close(result["f"]["p"], reference.f_pvalue)
     close(result["f"]["classical"]["statistic"], classical.fvalue)
     close(result["f"]["classical"]["p"], classical.f_pvalue)
+    assert result["f"]["df"] == [reference.df_model, reference.df_resid]
     assert result["f"]["robust"] is (se != "classical")
     assert "hc3" not in result["f"]
     close(result["mde"], 2.8 * reference.bse["marrfem"])

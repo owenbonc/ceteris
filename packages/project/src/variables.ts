@@ -1,4 +1,4 @@
-import type { CleanBlock, ColumnMeta, TermRecipe, VariableRef } from '@ceteris/contracts';
+import type { CleanBlock, ColumnMeta, Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
 
 /**
  * The name a variable has in a frame built by this Clean pipeline and recipe snapshot: a column after the enabled
@@ -39,6 +39,15 @@ export type LogColumn = { name: string; of: string };
 /** The columns typed log (5.1), under their names after the pipeline's Rename blocks. */
 export const logColumns = (columns: ColumnMeta[], clean: CleanBlock[]): LogColumn[] =>
   columns.flatMap((c) => (c.kind === 'log' ? [{ name: columnName(c.name, clean), of: columnName(c.logOf, clean) }] : []));
+
+/**
+ * A frame's logs that rule 5 hides through: the columns typed log now and those typed log before (the dataset's
+ * logHistory), under their names after this pipeline's Rename blocks.
+ */
+export const frameLogs = (dataset: Pick<Dataset, 'meta' | 'logHistory'>, clean: CleanBlock[]): LogColumn[] => [
+  ...logColumns(dataset.meta.columns, clean),
+  ...dataset.logHistory.map((l) => ({ name: columnName(l.column, clean), of: columnName(l.of, clean) })),
+];
 
 /**
  * The focus and every term built from it, however indirectly: powers, logs (built in Model or columns that are logs,

@@ -16,7 +16,7 @@ import type {
   Visibility,
 } from '@ceteris/contracts';
 import type { EstimateResult, HelperResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
-import { builtFrom, columnName, datasetOf, logColumns, sameValue, variableName, type LogColumn } from '@ceteris/project';
+import { builtFrom, datasetOf, frameLogs, logColumns, sameValue, variableName, type LogColumn } from '@ceteris/project';
 import type { EngineClient } from './client';
 import { helperTerms, helperView, runView, testTerms, testView, visibility } from './mask';
 
@@ -44,8 +44,10 @@ type RunContext = {
   clean: CleanBlock[];
   recipes: TermRecipe[];
   smallSample: boolean;
+  /** The columns typed log now, which the helper reads as logs. */
   logs: LogColumn[];
-  logHistory: LogColumn[];
+  /** Those and the columns typed log before, which rule 5 hides through. */
+  frameLogs: LogColumn[];
 };
 
 function contextOf(project: Project, runId: string): RunContext {
@@ -60,7 +62,7 @@ function contextOf(project: Project, runId: string): RunContext {
   const focus = variableName(thread.estimand.focus, clean, recipes);
   if (!focus) throw new Error(`Run ${runId}'s term recipes lack its variable of interest.`);
   const key = { dataset: thread.dataset, pipeline: run.pipelineHash, recipes: run.recipeHash };
-  const { meta, logHistory } = datasetOf(project, thread.dataset);
+  const dataset = datasetOf(project, thread.dataset);
   return {
     run,
     key,
@@ -68,8 +70,8 @@ function contextOf(project: Project, runId: string): RunContext {
     clean,
     recipes,
     smallSample: thread.smallSample,
-    logs: logColumns(meta.columns, clean),
-    logHistory: logHistory.map((l) => ({ name: columnName(l.column, clean), of: columnName(l.of, clean) })),
+    logs: logColumns(dataset.meta.columns, clean),
+    frameLogs: frameLogs(dataset, clean),
   };
 }
 
@@ -225,7 +227,7 @@ export class Bridge {
   }
 
   #hidden(context: RunContext, held: Held): Set<string> {
-    return builtFrom(context.focus, context.recipes, [...context.logs, ...context.logHistory, ...held.logs]);
+    return builtFrom(context.focus, context.recipes, [...context.frameLogs, ...held.logs]);
   }
 
   #view(context: RunContext, held: Held): RunView {
