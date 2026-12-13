@@ -82,7 +82,6 @@ export function cardStatus(card: CardId, { cards, verdicts, estimated }: { cards
   return found.every((v) => v === false) ? 'looks-fine' : 'not-checked';
 }
 
-/** "2 of 4 reasoned": MLR.4's reasoning cards marked reasoned through. */
 export const reasonedLine = (cards: CardState[]) =>
   `${String(REASONING.filter((r) => reasonedStatus(cards, r.id) === 'reasoned').length)} of ${String(REASONING.length)} reasoned`;
 

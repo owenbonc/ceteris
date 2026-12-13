@@ -10,7 +10,6 @@ const SIGN_WORD: Record<Sign, string> = { '+': 'raises', '-': 'lowers', '?': 'ha
 
 const W = 340;
 const LONGEST = 14;
-/** A name cut to 14 characters, the last an ellipsis. */
 export const short = (name: string) => (name.length > LONGEST ? `${name.slice(0, LONGEST - 1)}…` : name);
 
 // A fixed scatter in the unit square, from a small linear congruential generator, so every render draws the same picture.
@@ -24,7 +23,6 @@ const CLOUD = (() => {
     return [round(x), round(0.15 + 0.65 * x + (next() - 0.5) * 0.32)] as const;
   });
 })();
-/** A pixel position to one decimal. */
 const px = (v: number) => Math.round(v * 10) / 10;
 
 function Frame({ height, label, children }: { height: number; label: string; children: ReactNode }) {
@@ -72,7 +70,6 @@ function Node({ x, y, w = 120, children, sub, lit = false }: { x: number; y: num
   );
 }
 
-/** A small disc on an arrow: a guessed sign, or a condition's number. */
 function Badge({ x, y, children }: { x: number; y: number; children: ReactNode }) {
   return (
     <g>

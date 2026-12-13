@@ -49,7 +49,6 @@ export function Check({ threadId }: { threadId: string }) {
         />
       </StepBody>
     );
-  // Another run, or the small-sample rule switching on, gives the step a fresh view, SEs and tests.
   return <CheckStep key={`${run.id}:${String(thread.smallSample)}`} project={session.project} log={session.log} thread={thread} dataset={dataset} run={run} />;
 }
 
@@ -219,7 +218,6 @@ function CheckStep({ project, log, thread, dataset, run }: { project: Project; l
   const lastLook = log.findLast((entry): entry is Extract<LogEntry, { type: 'look' }> => entry.type === 'look' && entry.threadId === thread.id);
   const first = firstLook(log, thread.id);
 
-  /** Locks the run on screen and opens Result; true once it is locked. */
   const lock = async (reason?: string): Promise<boolean> => {
     setBusy(true);
     try {

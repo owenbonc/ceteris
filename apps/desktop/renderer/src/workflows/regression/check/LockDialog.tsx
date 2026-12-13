@@ -37,7 +37,6 @@ export function LockDialog({
   seen: { run: string; at: string } | null;
   /** The name of the run this lock would lock, such as "Run 4". */
   current: string;
-  /** Locks; true once it is locked. */
   onLock: (reason?: string) => Promise<boolean>;
 }) {
   const back = useRef<HTMLButtonElement>(null);
@@ -113,7 +112,6 @@ export function LockDialog({
               icon="lock"
               onClick={() => {
                 onOpenChange(false);
-                // A lock that fails keeps the reason for the next try.
                 void onLock(whySwitch && reason.trim() ? reason.trim() : undefined).then((locked) => {
                   if (locked) clearReason();
                 });
