@@ -15,6 +15,7 @@ const wages: RecentProject = {
   path: '/p/wages.ctrs',
   name: 'Returns to education',
   openedAt: new Date().toISOString(),
+  createdAt: '2026-12-01T09:00:00.000Z',
   stage: 'specify',
   datasets: [{ hash, name: 'WAGE1' }],
   estimands: [{ id: 't1', question: 'What is the effect of education on wages?' }],
@@ -24,6 +25,7 @@ const houses: RecentProject = {
   path: '/p/houses.ctrs',
   name: 'House prices',
   openedAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+  createdAt: '2026-12-02T09:00:00.000Z',
   stage: 'datasets',
   datasets: [{ hash: 'b'.repeat(64), name: 'HPRICE1' }],
   estimands: [],
@@ -37,6 +39,8 @@ beforeEach(async () => {
     'settings:get': { explanations: 'concise', tipsDone: [] },
     'project:recent': [wages, houses],
     'groups:list': groups,
+    'project:archived': [],
+    'sidebar:get': { first: 'groups', sort: 'recent' },
     'project:recoverable': [],
   };
   vi.stubGlobal('ceteris', { invoke: (channel: string) => Promise.resolve(answers[channel]), on: () => () => undefined });

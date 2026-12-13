@@ -26,6 +26,8 @@ beforeEach(() => {
         'settings:get': { explanations: 'concise', tipsDone: [] },
         'project:recent': [],
         'groups:list': groups,
+        'project:archived': [],
+        'sidebar:get': { first: 'groups', sort: 'recent' },
         'project:recoverable': [],
       };
       return Promise.resolve(answers[channel]);

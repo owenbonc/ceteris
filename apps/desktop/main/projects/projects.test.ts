@@ -421,6 +421,7 @@ describe('the recent list', () => {
         path: file,
         name: 'Returns to education',
         openedAt: expect.any(String) as unknown,
+        createdAt: at(0),
         stage: 'datasets',
         datasets: [{ hash, name: 'wage1.csv' }],
         estimands: [{ id: 't1', question: 'What is the effect of education on wages?' }],
@@ -630,5 +631,85 @@ describe('renaming a project that isn’t open', () => {
     const file = await closed();
     await invoke('project:open', { path: file, groupId: null, versions });
     await expect(invoke('project:rename', { path: file, name: 'Wages' })).rejects.toThrow('That project is open');
+  });
+});
+
+describe('archiving and the sidebar’s layout', () => {
+  /** Two projects saved and closed: p1 in returns.ctrs, p2 in houses.ctrs. */
+  async function two() {
+    const files = [];
+    for (const [id, name] of [['p1', 'returns'], ['p2', 'houses']] as const) {
+      await started(id);
+      const file = path.join(dir, `${name}.ctrs`);
+      saveTo(file);
+      await invoke('project:save', { projectId: id, as: false, analysis: '', versions });
+      await invoke('project:close', { projectId: id, analysis: '', versions, place: null });
+      files.push(file);
+    }
+    return files;
+  }
+  // A rewrite of the same bytes still replaces the file, so its inode or time changes.
+  const untouched = async (file: string) => {
+    const { ino, mtimeMs } = await stat(file);
+    return { bytes: await readFile(file), ino, mtimeMs };
+  };
+
+  it('archives and restores a project without reading or writing its file, and keeps the mark beside the recent list', async () => {
+    const [returns = ''] = await two();
+    const before = await untouched(returns);
+    vi.mocked(readFile).mockClear();
+    await invoke('project:archive', { projectId: 'p1', archived: true });
+    expect(await invoke('project:archived')).toEqual(['p1']);
+    expect(JSON.parse(await readFile(path.join(userData, 'projects.json'), 'utf8'))).toMatchObject({ archived: ['p1'] });
+    await invoke('project:archive', { projectId: 'p1', archived: true });
+    expect(await invoke('project:archived')).toEqual(['p1']);
+    await invoke('project:archive', { projectId: 'p1', archived: false });
+    expect(await invoke('project:archived')).toEqual([]);
+    expect(vi.mocked(readFile).mock.calls.map(([target]) => target)).not.toContain(returns);
+    expect(await untouched(returns)).toEqual(before);
+    expect(await invoke('project:recent')).toHaveLength(2);
+  });
+
+  it('brings an archived project back when it is opened, and drops the mark with Remove from list', async () => {
+    const [returns = '', houses = ''] = await two();
+    await invoke('project:archive', { projectId: 'p1', archived: true });
+    await invoke('project:archive', { projectId: 'p2', archived: true });
+    await invoke('project:open', { path: returns, groupId: null, versions });
+    expect(await invoke('project:archived')).toEqual(['p2']);
+    await invoke('project:forget', { path: houses });
+    expect(await invoke('project:archived')).toEqual([]);
+  });
+
+  it('refuses the open project and a project not in the list', async () => {
+    const [returns = ''] = await two();
+    await invoke('project:open', { path: returns, groupId: null, versions });
+    await expect(invoke('project:archive', { projectId: 'p1', archived: true })).rejects.toThrow('close it before archiving');
+    await expect(invoke('project:archive', { projectId: 'gone', archived: true })).rejects.toThrow('isn’t in the list');
+    expect(await invoke('project:archived')).toEqual([]);
+  });
+
+  it('keeps the section order and sort across a restart, and accepts only the choices the sidebar offers', async () => {
+    expect(await invoke('sidebar:get')).toEqual({ first: 'groups', sort: 'recent' });
+    await invoke('sidebar:set', { first: 'projects', sort: 'name' });
+    main = handlers();
+    expect(await invoke('sidebar:get')).toEqual({ first: 'projects', sort: 'name' });
+    await expect(invoke('sidebar:set', { first: 'projects', sort: 'size' } as never)).rejects.toThrow();
+    await expect(invoke('sidebar:set', { first: 'middle', sort: 'name' } as never)).rejects.toThrow();
+    expect(await invoke('sidebar:get')).toEqual({ first: 'projects', sort: 'name' });
+  });
+
+  it('sets aside a list with a sort it doesn’t know, or without the archived marks and layout, as unreadable', async () => {
+    const settings = path.join(userData, 'projects.json');
+    const aside = async () => (await readdir(userData)).filter((name) => /^projects\.unreadable-.+\.json$/.test(name));
+    const unknownSort = JSON.stringify({ recent: [], archived: [], groups: [], places: {}, sidebar: { first: 'groups', sort: 'size' } });
+    await writeFile(settings, unknownSort);
+    expect(await invoke('sidebar:get')).toEqual({ first: 'groups', sort: 'recent' });
+    expect(await aside()).toHaveLength(1);
+    await rm(path.join(userData, (await aside())[0] ?? ''));
+    const older = JSON.stringify({ recent: [], groups: [{ id: 'g', name: 'Thesis', projects: [] }], places: {} });
+    await writeFile(settings, older);
+    expect(await invoke('groups:list')).toEqual([]);
+    const [kept = ''] = await aside();
+    expect(await readFile(path.join(userData, kept), 'utf8')).toBe(older);
   });
 });

@@ -10,7 +10,7 @@ import { serial, writeAtomic } from './files';
 import { libraryFile } from './library';
 import { workingCopies } from './working';
 
-export type ProjectChannel = Extract<keyof Handlers, `project:${string}` | `groups:${string}`>;
+export type ProjectChannel = Extract<keyof Handlers, `project:${string}` | `groups:${string}` | `sidebar:${string}`>;
 export type ProjectHandlers = Pick<Handlers, ProjectChannel>;
 
 /** userData: the app's settings folder; window: the open window, for dialogs; version: the app's. */
@@ -87,6 +87,14 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
   const handlers: ProjectHandlers = {
     'project:recent': () => library.recent(),
     'project:forget': ({ path: file }) => library.forget(file),
+    'project:archived': () => library.archived(),
+    // Not the open project: it leaves the sidebar only once it is closed, so archiving never has to close it (4.1).
+    'project:archive': async ({ projectId, archived }) => {
+      if (archived && projectId === current) throw new Error('That project is open: close it before archiving it.');
+      await library.archive(projectId, archived);
+    },
+    'sidebar:get': () => library.sidebar(),
+    'sidebar:set': (layout) => library.setSidebar(layout),
     'groups:list': () => library.groups(),
     'groups:create': ({ name }) => library.createGroup(name),
     'groups:rename': ({ groupId, name }) => library.renameGroup(groupId, name),

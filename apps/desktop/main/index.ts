@@ -93,7 +93,7 @@ app.on('window-all-closed', () => {
   app.quit();
 });
 
-void app.whenReady().then(() => {
+void app.whenReady().then(async () => {
   protocol.handle('app', async (request) => {
     const answer = (status: number, body: Uint8Array | string, type = 'text/plain') =>
       new Response(body, { status, headers: { 'content-type': type, 'content-security-policy': CSP } });
@@ -139,8 +139,12 @@ void app.whenReady().then(() => {
     'settings:set': (value) => settings.set(value),
     'dataset:pick': () => (window ? pickDataset(window) : null),
     ...projects.handlers,
+    'sidebar:set': async (layout) => {
+      await projects.handlers['sidebar:set'](layout);
+      Menu.setApplicationMenu(appMenu(() => window, layout));
+    },
   });
-  Menu.setApplicationMenu(appMenu(() => window));
+  Menu.setApplicationMenu(appMenu(() => window, await projects.handlers['sidebar:get'](undefined)));
   const hold = holdFor(projects.isOpen);
   app.on('before-quit', hold);
   openWindow(hold);

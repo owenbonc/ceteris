@@ -28,6 +28,7 @@ import {
   type RunView,
   type SampleName,
   type Settings,
+  type SidebarLayout,
   type TermRecipe,
   type TestRequest,
   type TestView,
@@ -67,7 +68,9 @@ type State = {
   session: Session | null;
   /** null until main has answered, so nothing that depends on an empty list shows early. */
   recent: RecentProject[] | null;
+  archived: string[];
   groups: ProjectGroup[];
+  sidebar: SidebarLayout;
   recoverable: Recoverable[];
   /** null until main has answered, so no how-to hint flashes for a returning user. */
   settings: Settings | null;
@@ -82,7 +85,9 @@ let state: State = {
   route: { screen: 'start', groupId: null },
   session: null,
   recent: null,
+  archived: [],
   groups: [],
+  sidebar: { first: 'groups', sort: 'recent' },
   recoverable: [],
   settings: null,
   engine: { state: 'starting' },
@@ -103,7 +108,9 @@ const useStore = <T>(select: (current: State) => T): T => useSyncExternalStore(s
 export const useRoute = () => useStore((s) => s.route);
 export const useSession = () => useStore((s) => s.session);
 export const useRecentProjects = () => useStore((s) => s.recent);
+export const useArchived = () => useStore((s) => s.archived);
 export const useGroups = () => useStore((s) => s.groups);
+export const useSidebarLayout = () => useStore((s) => s.sidebar);
 export const useRecoverable = () => useStore((s) => s.recoverable);
 export const useSettings = () => useStore((s) => s.settings ?? concise);
 export const useTipsDone = () => useStore((s) => s.settings?.tipsDone ?? null);
@@ -137,16 +144,18 @@ function load(): void {
   loading = true;
   api().on('project:openRequested', ({ path }) => void actions.openProject(path));
   api().on('app:closeRequested', () => void quit());
-  void Promise.all([api().invoke('settings:get'), refreshLibrary(), api().invoke('project:recoverable')]).then(([settings, , recoverable]) => {
-    set({ settings, recoverable });
-  }, actions.fail);
+  void Promise.all([api().invoke('settings:get'), api().invoke('sidebar:get'), refreshLibrary(), api().invoke('project:recoverable')]).then(
+    ([settings, sidebar, , recoverable]) => {
+      set({ settings, sidebar, recoverable });
+    },
+    actions.fail,
+  );
 }
 
-/** The recent list and groups; one main can't read shows as a failure, and the start screen still draws. */
 async function refreshLibrary(): Promise<void> {
   try {
-    const [recent, groups] = await Promise.all([api().invoke('project:recent'), api().invoke('groups:list')]);
-    set({ recent, groups });
+    const [recent, archived, groups] = await Promise.all([api().invoke('project:recent'), api().invoke('project:archived'), api().invoke('groups:list')]);
+    set({ recent, archived, groups });
   } catch (error) {
     set({ recent: state.recent ?? [] });
     actions.fail(error);
@@ -164,6 +173,7 @@ function queue(): <T>(job: () => Promise<T>) => Promise<T> {
 }
 const queued = queue();
 const queuedSettings = queue();
+const queuedSidebar = queue();
 
 /**
  * Makes a change to the open project once every earlier one is done, from the state they left: its entries are
@@ -393,6 +403,23 @@ export const actions = {
   async forgetProject(path: string): Promise<void> {
     await api().invoke('project:forget', { path });
     await refreshLibrary();
+  },
+
+  async archiveProject(projectId: string, archived: boolean): Promise<void> {
+    await api().invoke('project:archive', { projectId, archived });
+    await refreshLibrary();
+  },
+
+  async setSidebarLayout(change: Partial<SidebarLayout>): Promise<void> {
+    const before = state.sidebar;
+    const sidebar = { ...before, ...change };
+    set({ sidebar });
+    try {
+      await queuedSidebar(() => api().invoke('sidebar:set', sidebar));
+    } catch (error) {
+      if (state.sidebar === sidebar) set({ sidebar: before });
+      throw error;
+    }
   },
 
   async createGroup(name: string): Promise<ProjectGroup> {

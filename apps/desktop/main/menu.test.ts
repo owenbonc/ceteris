@@ -1,0 +1,42 @@
+import { menuCommand } from '@ceteris/contracts';
+import type { MenuItemConstructorOptions } from 'electron';
+import { expect, test, vi } from 'vitest';
+import { appMenu } from './menu';
+
+vi.mock('electron', () => ({ Menu: { buildFromTemplate: (template: unknown) => template } }));
+
+type Item = MenuItemConstructorOptions & { submenu?: Item[] };
+
+/** The View menu as built for this layout, and what each of its items sends to the renderer. */
+function view(layout: Parameters<typeof appMenu>[1]) {
+  const sent: unknown[] = [];
+  const window = { webContents: { send: (_channel: string, command: unknown) => sent.push(command) } };
+  const template = appMenu(() => window as never, layout) as unknown as Item[];
+  const items = template.find((m) => m.label === 'View')?.submenu ?? [];
+  const press = (item: Item | undefined) => {
+    (item?.click as (() => void) | undefined)?.();
+    return menuCommand.parse(sent.at(-1));
+  };
+  return { items, press };
+}
+
+test('the View menu holds the sidebar menu’s sort, move, Collapse all and Expand all, each sending its command', () => {
+  const { items, press } = view({ first: 'groups', sort: 'recent' });
+  expect(items.map((i) => i.label ?? i.role ?? i.type)).toEqual(['Sort Sidebar By', 'Move Groups below Projects', 'Collapse All', 'Expand All', 'separator', 'togglefullscreen']);
+  const sorts = items[0]?.submenu ?? [];
+  expect(sorts.map((s) => [s.label, s.type, s.checked])).toEqual([
+    ['Recent', 'radio', true],
+    ['Name', 'radio', false],
+    ['Date created', 'radio', false],
+  ]);
+  expect(press(sorts[1])).toEqual({ command: 'sort', sort: 'name' });
+  expect(press(items[1])).toEqual({ command: 'moveSections' });
+  expect(press(items[2])).toEqual({ command: 'collapseAll' });
+  expect(press(items[3])).toEqual({ command: 'expandAll' });
+});
+
+test('the ticked sort and the move follow the stored layout', () => {
+  const { items } = view({ first: 'projects', sort: 'created' });
+  expect(items[0]?.submenu?.find((s) => s.checked)?.label).toBe('Date created');
+  expect(items[1]?.label).toBe('Move Groups above Projects');
+});

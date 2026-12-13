@@ -103,7 +103,10 @@ function fakeMain() {
         return { explanations: 'concise', tipsDone: [] };
       case 'settings:set':
         return undefined;
+      case 'sidebar:get':
+        return { first: 'groups', sort: 'recent' };
       case 'project:recent':
+      case 'project:archived':
       case 'groups:list':
       case 'project:recoverable':
         return [];
