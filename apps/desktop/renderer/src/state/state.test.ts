@@ -458,13 +458,14 @@ describe('robustness rows', () => {
     await store.actions.unlock(threadId);
     const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
     await store.actions.lock(threadId, b, []);
+    const unseen = (await store.actions.estimate(threadId, spec(['educ', 'tenure']))).run.id;
     const label = modelLabel(session().log, threadId);
     const { log, project } = session();
     release();
     expect(await pending).toBeNull();
     const runs = project.runs.map((r) => r.id);
-    // A promotion asked for A after the relock, of a run B could take, changes nothing either.
-    await store.actions.promote(threadId, a, runs[0] ?? '', true);
+    // A promotion asked for A after the relock, of a run never looked at, changes nothing either: no row, no look.
+    await store.actions.promote(threadId, a, unseen, true);
     expect(session().log).toEqual(log);
     expect(session().project.runs.map((r) => r.id)).toEqual(runs);
     expect(session().project.threads[0]?.robustness).toEqual({});
