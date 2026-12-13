@@ -220,6 +220,8 @@ h2.hf {
 }
 .gh .cnt {
   font-size: 12px;
+  min-width: 46px;
+  justify-content: flex-end;
 }
 /* The dots and plus show on hover or keyboard focus, and the dots stay while their menu is open. Nothing shifts. */
 .gplus,
@@ -269,8 +271,11 @@ h2.hf {
 .sessrow:has(> .hv) > .nav {
   padding-right: 34px;
 }
-.sessrow:has(> .gplus) > .nav {
-  padding-right: 62px;
+.sessrow > .nav.gh {
+  padding-right: 8px;
+}
+.gh .cnt {
+  min-width: 56px;
 }
 @media (prefers-reduced-motion: reduce) {
   .gplus,
@@ -476,8 +481,15 @@ h2.hf {
   background: var(--slice);
   font-size: 13px;
 }
+.ingroup {
+  max-width: 100%;
+}
 .ingroup b {
   font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ingroup .icon {
   color: var(--ink-2);

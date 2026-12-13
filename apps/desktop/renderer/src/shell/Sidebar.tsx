@@ -415,6 +415,14 @@ function Expanded({ onCollapse }: { onCollapse: () => void }) {
             New
           </button>
         </Tip>
+        <Menu label="Open a project or start a group" trigger={<IconButton icon="folderplus" size="sm" label="Open a project or start a group" />}>
+          <MenuItem icon="folder" shortcut="⌘O" onClick={() => attempt(actions.openProject(null))}>
+            Open project…
+          </MenuItem>
+          <MenuItem icon="plus" onClick={newGroup}>
+            New group
+          </MenuItem>
+        </Menu>
       </div>
       <DndContext
         sensors={sensors}
@@ -460,11 +468,10 @@ function Expanded({ onCollapse }: { onCollapse: () => void }) {
                               <Icon name="folder" />
                               <span className="nm">{group.name}</span>
                               <Icon name="chev" small className="tw" />
-                              {!isOpen && (
-                                <span className="end cnt tn" aria-hidden="true">
-                                  {projects.length}
-                                </span>
-                              )}
+                              {/* Holds the room the dots and plus show over, so a long name ends before them. */}
+                              <span className="end cnt tn" aria-hidden="true">
+                                {!isOpen && projects.length}
+                              </span>
                             </button>
                             <Menu label="Group menu" trigger={<IconButton icon="dotsv" size="sm" label={`${group.name}: group menu, rename or delete`} className="hv ov ov-group" />}>
                               <MenuItem icon="pen" onClick={() => { setNaming({ kind: 'renameGroup', groupId: group.id }); }}>

@@ -70,9 +70,9 @@ test('a question with a sample lands on Data with the estimand started, and the 
   await size(1512, 945);
 });
 
-test('a group is created from the Groups heading’s plus, and dragging the project onto it files it there', async () => {
-  await sidebar().getByRole('button', { name: 'Groups' }).hover();
-  await sidebar().getByRole('button', { name: 'New group' }).click();
+test('a group is created from New’s second button, and dragging the project onto it files it there', async () => {
+  await sidebar().getByRole('button', { name: 'Open a project or start a group' }).click();
+  await page.getByRole('menuitem', { name: 'New group' }).click();
   const name = page.getByRole('textbox', { name: 'Name the new group' });
   await expect(name).toBeFocused();
   await name.fill('Dissertation');

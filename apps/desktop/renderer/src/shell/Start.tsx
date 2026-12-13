@@ -45,7 +45,9 @@ function Restore() {
 export function Start({ groupId }: { groupId: string | null }) {
   const key = usePlaceKey();
   // The samples help at the very start only: once there is a project they open from the File menu (4.1).
-  const first = useRecentProjects().length === 0 && useSession() === null;
+  const recent = useRecentProjects();
+  const session = useSession();
+  const first = recent.length === 0 && session === null;
   const group = useGroups().find((g) => g.id === groupId);
   const [question, setQuestion, clearQuestion] = useDraft(key, 'question', '');
   const [file, setFile, clearFile] = useDraft<PickedFile | null>(key, 'file', null);
