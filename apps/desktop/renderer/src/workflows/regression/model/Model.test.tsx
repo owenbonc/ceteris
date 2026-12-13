@@ -256,7 +256,7 @@ async function ready(): Promise<string> {
     groupId: null,
   });
   const threadId = written?.threads[0]?.id ?? '';
-  await store.actions.changeTerms(hash, [
+  await store.actions.changeTerms(hash, () => [
     {
       id: 'sq',
       name: 'educsq',
@@ -394,6 +394,28 @@ describe('Model', () => {
     await user.keyboard('/');
     await user.keyboard('ten{Enter}');
     expect(said()).toBe('Added tenure to the equation.');
+  });
+
+  test('the unsaved equation keeps its terms through a rename in a details card, and a deleted variable takes only its own chip', async () => {
+    show(await ready());
+    await add('educsq');
+    await add('exper');
+    await add('tenure');
+    const user = userEvent.setup();
+    await user.click(within(equation()).getByRole('button', { name: /^exper\./ }));
+    const name = await screen.findByRole('textbox', { name: /^Name of exper/ });
+    await user.clear(name);
+    await user.type(name, 'experience{Enter}');
+    await waitFor(() => {
+      expect(line()).toEqual(['educ', 'educsq', 'experience', 'tenure']);
+    });
+    await user.keyboard('{Escape}');
+    await user.click(within(equation()).getByRole('button', { name: /^educsq\./ }));
+    expect(await screen.findByText('It leaves the equation too.')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => {
+      expect(line()).toEqual(['educ', 'experience', 'tenure']);
+    });
   });
 
   test('the specification test builder never offers the variable of interest or a term built from it', async () => {

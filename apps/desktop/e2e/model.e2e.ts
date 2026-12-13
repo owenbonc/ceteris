@@ -2,7 +2,7 @@
 // test, change the SE type, and fold a long equation. The estimand page is another builder's, so the project is seeded
 // with the domain's own functions and opened as a double-click on its file would.
 import type { Channel, ChannelInput, ColumnMeta, Project, TermRecipe } from '@ceteris/contracts';
-import { addDataset, createProject, editEstimand, newEstimand, reach } from '@ceteris/project';
+import { addDataset, createProject, editEstimand, newEstimand, reach, recordRun } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -42,6 +42,8 @@ const marital: TermRecipe = {
   },
 };
 
+// The variable of interest of a second estimand, already estimated: its recipe is fixed (5.4).
+const educFemale: TermRecipe = { id: 'ef', name: 'educ_female', kind: 'interaction', inputs: ['educ', 'female'], params: {} };
 const invoke = <C extends Channel>(channel: C, input?: ChannelInput<C>) => support.invoke(page, channel, input);
 
 async function seed(): Promise<string> {
@@ -66,7 +68,7 @@ async function seed(): Promise<string> {
     now: at(0),
   });
   const added = addDataset(created, {
-    dataset: { meta, clean: [], terms: [marital], overlap: [], logHistory: [] },
+    dataset: { meta, clean: [], terms: [marital, educFemale], overlap: [], logHistory: [] },
     now: at(1),
   });
   const asked = newEstimand(added.project, {
@@ -83,7 +85,22 @@ async function seed(): Promise<string> {
     reading: 'causal' as const,
     expected: { sign: '+' as const, at: at(3) },
   };
-  const project: Project = reach(editEstimand(asked.project, { threadId: 't1', estimand }), { threadId: 't1', step: 'model' });
+  const women = newEstimand(reach(editEstimand(asked.project, { threadId: 't1', estimand }), { threadId: 't1', step: 'model' }), {
+    threadId: 't2',
+    text: 'Is the return to education higher for women?',
+    dataset: hash,
+    now: at(4),
+  });
+  const run = { id: 'w1', threadId: 't2', createdAt: at(5), spec: { outcome: 'lwage', regressors: ['educ_female', 'educ', 'female'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+  const ran = recordRun(editEstimand(women.project, { threadId: 't2', estimand: { ...estimand, text: 'Is the return to education higher for women?', focus: { term: 'ef' } } }), {
+    run,
+    clean: [],
+    terms: [marital, educFemale],
+    n: 526,
+    now: at(5),
+  });
+  // The project opens on its last estimand, so the one on Model comes last.
+  const project: Project = { ...ran.project, threads: [...ran.project.threads].reverse() };
   await invoke('project:create', { project: created, groupId: null });
   await invoke('project:addData', {
     projectId: created.id,
@@ -93,7 +110,7 @@ async function seed(): Promise<string> {
   });
   await invoke('project:appendLog', {
     projectId: created.id,
-    entries: [...added.entries, ...asked.entries],
+    entries: [...added.entries, ...asked.entries, ...women.entries, ...ran.entries],
   });
   await invoke('project:write', { project });
   const file = path.join(dir, 'wage1.ctrs');
@@ -248,4 +265,49 @@ test('Example 7.6: build by keyboard and drag, estimate, test a control, change 
     .click();
   await expect(page.getByRole('group', { name: 'Terms in the open groups' })).toContainText('nonwhite');
   await shoot('folded');
+});
+
+test('a variable built from the tray plus is dragged in and estimated; its card offers a recipe change, a fixed estimand’s does not', async () => {
+  await page.getByRole('button', { name: 'Build a new variable' }).click();
+  const builder = page.getByRole('dialog', { name: 'New variable' });
+  await builder.getByRole('tab', { name: 'Power' }).click();
+  // WAGE1 already has expersq, which the equation holds: the cube is new.
+  await builder.getByRole('radio', { name: 'Cube' }).click();
+  await builder.getByRole('combobox', { name: 'Variable to raise to the power' }).click();
+  await page.waitForTimeout(300);
+  await page.getByRole('option', { name: /^exper( |$)/ }).click();
+  await expect(builder.getByRole('textbox', { name: 'Name' })).toHaveValue('exper_cu');
+  await builder.getByRole('button', { name: 'Add to tray' }).click();
+  await expect(builder).toHaveCount(0);
+
+  const chip = tray().getByRole('button', { name: /^exper_cu\./ });
+  const target = await equation().boundingBox();
+  const from = await chip.boundingBox();
+  if (!target || !from) throw new Error('The tray or the equation is not on screen.');
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 30, from.y - 20, { steps: 5 });
+  await page.mouse.move(target.x + target.width - 20, target.y + target.height / 2, { steps: 10 });
+  await page.mouse.up();
+  await expect(page.locator('.model-said')).toHaveText('Added exper_cu to the equation.');
+  await page.getByRole('button', { name: 'Estimate', exact: true }).click();
+  await expect(page.locator('.res-table').getByRole('row', { name: /^exper_cu / })).toBeVisible({ timeout: 60_000 });
+
+  // Not what an estimated estimand is about: its recipe can change, and the run that used it keeps it.
+  // The long equation has folded exper_cu into the open controls group.
+  await page.getByRole('button', { name: /^exper_cu\. Delete removes it/ }).click();
+  const card = page.getByRole('dialog', { name: 'exper_cu, details' });
+  await expect(card.getByRole('button', { name: 'Change the recipe' })).toBeVisible();
+  await expect(card.getByText(/^Can’t be deleted: Run “/)).toBeVisible();
+  await shoot('details-built');
+  await page.keyboard.press('Escape');
+  await expect(card).toHaveCount(0);
+
+  // The other estimand's variable of interest was fixed at its first estimate: no recipe change, and the reason.
+  await tray().getByRole('button', { name: /^educ_female\./ }).click();
+  const fixed = page.getByRole('dialog', { name: 'educ_female, details' });
+  await expect(fixed.getByText(/has been estimated, .* so its recipe is fixed/)).toBeVisible();
+  await expect(fixed.getByRole('button', { name: 'Change the recipe' })).toHaveCount(0);
+  await shoot('details-fixed');
+  await page.keyboard.press('Escape');
 });

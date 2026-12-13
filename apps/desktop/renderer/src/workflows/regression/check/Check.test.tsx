@@ -652,7 +652,7 @@ describe('Check', () => {
 
   test('5.6: Bad controls asks once per variable, and a control answered Maybe or Unsure can be marked debatable', async () => {
     const threadId = await ready();
-    await store.actions.changeTerms(hash, [{ id: 'sq', name: 'expersq', kind: 'power', inputs: ['exper'], params: { power: 2 } }]);
+    await store.actions.changeTerms(hash, () => [{ id: 'sq', name: 'expersq', kind: 'power', inputs: ['exper'], params: { power: 2 } }]);
     await store.actions.estimate(threadId, model(['educ', 'exper', 'expersq', 'tenure', 'leduc']));
     show(threadId);
     await settled();

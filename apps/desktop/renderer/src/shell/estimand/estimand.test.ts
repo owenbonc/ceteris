@@ -1,0 +1,70 @@
+import type { Dataset, Estimand, LogEntry, Project } from '@ceteris/contracts';
+import { addDataset, askOnAnotherDataset, createProject, editEstimand, newEstimand, type Change } from '@ceteris/project';
+import { describe, expect, it } from 'vitest';
+import { complete, markingNote } from './estimand';
+
+const at = (minute: number) => `2026-12-13T14:${String(minute).padStart(2, '0')}:00.000Z`;
+const dataset = (name: string, c: string, overlap: Dataset['overlap'] = [], columns = ['lwage', 'educ']): Dataset => ({
+  meta: { name, format: 'csv', rows: 100, hash: c.repeat(64), columns: columns.map((n) => ({ name: n, kind: 'numeric' as const })) },
+  clean: [],
+  terms: [],
+  overlap,
+  logHistory: [],
+});
+const estimand: Estimand = { text: 'What is the effect of education on wages?', outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(0) } };
+
+/** Asked on a second dataset whose rows overlap the first's by share. */
+function copied(share: number | null, columns?: string[]): { project: Project; log: LogEntry[] } {
+  let project = createProject({ id: 'p', name: 'p', track: 'data-first', now: at(0) });
+  const log: LogEntry[] = [];
+  const apply = (change: Change) => {
+    project = change.project;
+    log.push(...change.entries);
+  };
+  apply(addDataset(project, { dataset: dataset('first.csv', 'a'), now: at(1) }));
+  apply(addDataset(project, { dataset: dataset('second.csv', 'b', [{ with: 'a'.repeat(64), share, reverse: share }], columns), now: at(2) }));
+  apply(newEstimand(project, { threadId: 't1', text: estimand.text, dataset: 'a'.repeat(64), now: at(3) }));
+  project = editEstimand(project, { threadId: 't1', estimand });
+  apply(askOnAnotherDataset(project, { from: 't1', threadId: 't2', dataset: 'b'.repeat(64), rename: {}, now: at(4), newId: () => 'copied' }));
+  return { project, log };
+}
+const note = ({ project, log }: { project: Project; log: LogEntry[] }, threadId = 't2') => {
+  const thread = project.threads.find((t) => t.id === threadId);
+  if (!thread) throw new Error('missing');
+  return markingNote(project, log, thread);
+};
+
+describe('the planned-or-exploratory note', () => {
+  it('needs no note for an estimand written before any look on its dataset', () => {
+    expect(note(copied(0), 't1')).toBeNull();
+  });
+
+  it('says a copy onto new data counts as planned, and what matched by name', () => {
+    expect(note(copied(0))).toEqual({
+      exploratory: false,
+      text: 'Copied from “What is the effect of education on wages?” on first.csv. second.csv shares 0.000% of its rows with first.csv, so this estimand counts as planned. lwage and educ matched by name.',
+    });
+  });
+
+  it('says a copy onto data sharing more than 10 percent of its rows is exploratory, and why', () => {
+    expect(note(copied(0.94))).toMatchObject({ exploratory: true, text: expect.stringContaining('shares 94.00% of its rows with first.csv, more than 10 percent') as unknown });
+  });
+
+  it('says rows that couldn’t be compared leave the copy planned', () => {
+    expect(note(copied(null))?.text).toContain("Their rows couldn't be compared, so this estimand counts as planned");
+  });
+
+  it('asks for a variable the new dataset lacks', () => {
+    expect(note(copied(0, ['lwage']))?.text).toContain('lwage matched by name. second.csv has no educ: pick it below.');
+  });
+});
+
+describe('completeness', () => {
+  it('needs the outcome, the variable of interest, the reading and the expected sign; the unit and the why are optional', () => {
+    expect(complete({ ...estimand, unit: null })).toBe(true);
+    expect(complete({ ...estimand, reading: null })).toBe(false);
+    expect(complete({ ...estimand, expected: null })).toBe(false);
+    expect(complete({ ...estimand, focus: null })).toBe(false);
+    expect(complete({ ...estimand, outcome: null })).toBe(false);
+  });
+});
