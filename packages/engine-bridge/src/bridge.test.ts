@@ -1,0 +1,556 @@
+import { termRecipe, type CleanBlock, type LogEntry, type LookEntry, type Project, type Run, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
+import type { Coef, EstimateResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
+import { describe, expect, it } from 'vitest';
+import { Bridge } from './bridge';
+
+const hash = (c: string) => c.repeat(64);
+const at = '2026-12-12T14:31:00.000Z';
+
+// Wooldridge Example 7.6's marital dummies, with married women's dummy under a name a later snapshot can change.
+const marital = (marrfem: string): TermRecipe => ({
+  id: '8',
+  name: 'marital',
+  kind: 'dummies',
+  inputs: ['female', 'married'],
+  params: {
+    dummies: [
+      { id: 'mm', name: 'marrmale', values: [0, 1] },
+      { id: 'mf', name: marrfem, values: [1, 1] },
+      { id: 'sf', name: 'singfem', values: [1, 0] },
+    ],
+    base: [0, 0],
+  },
+});
+
+// WAGE1-like terms built from the focus educ: a power, a log, a rescale of the power, an interaction, an interaction
+// with a built term, and dummies from a built term, listed before the terms they use so the order can't matter.
+// exper's square and the marital dummies are not built from educ.
+const recipes: TermRecipe[] = [
+  { id: '3', name: 'educsq100', kind: 'rescale', inputs: ['educsq'], params: { factor: 0.01 } },
+  {
+    id: '6',
+    name: 'college',
+    kind: 'dummies',
+    inputs: ['educsq'],
+    params: { dummies: [{ id: 'c16', name: 'college16', values: [256] }], base: [144] },
+  },
+  { id: '5', name: 'leduc_exper', kind: 'interaction', inputs: ['leduc', 'exper'], params: {} },
+  { id: '1', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } },
+  { id: '2', name: 'leduc', kind: 'log', inputs: ['educ'], params: { dropNonPositive: true } },
+  { id: '4', name: 'educ_female', kind: 'interaction', inputs: ['educ', 'female'], params: {} },
+  { id: '7', name: 'expersq', kind: 'power', inputs: ['exper'], params: { power: 2 } },
+  marital('marrfem'),
+];
+const builtFromEduc = ['educ', 'educsq', 'leduc', 'educsq100', 'educ_female', 'leduc_exper', 'college16'];
+const others = ['female', 'exper', 'expersq', 'marrfem'];
+const fromSchooling = (list: TermRecipe[]) =>
+  termRecipe.array().parse(list.map((r) => ({ ...r, inputs: r.inputs.map((input) => (input === 'educ' ? 'schooling' : input)) })));
+// The same recipes after a Rename block made educ schooling.
+const schoolingRecipes = fromSchooling(recipes);
+const toSchooling: CleanBlock = { id: 'b1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } };
+const dropMissing: CleanBlock = { id: 'b2', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } };
+
+type SpecChange = { outcome?: string; regressors?: string[]; excludeRows?: number[]; se?: 'HC1' | 'HC3' };
+const makeRun = (id: string, { spec, ...change }: Partial<Omit<Run, 'spec'>> & { spec?: SpecChange } = {}): Run => ({
+  id,
+  threadId: 't1',
+  createdAt: at,
+  spec: { outcome: 'lwage', regressors: [...builtFromEduc, ...others], se: 'HC1', ...spec },
+  pipelineHash: hash('b'),
+  recipeHash: hash('c'),
+  tests: [],
+  ...change,
+});
+
+type ProjectChange = {
+  focus?: VariableRef | null;
+  smallSample?: boolean;
+  pipelines?: Project['pipelines'];
+  recipes?: Project['recipes'];
+  terms?: TermRecipe[];
+};
+/** A project holding the runs, with two estimands on educ (t1, t2); pipelines b, d (rename), g and recipes c, e, f. */
+function makeProject(runs: Run[], { focus = { column: 'educ' }, smallSample = true, ...change }: ProjectChange = {}): Project {
+  const thread = (id: string): Thread => ({
+    id,
+    dataset: hash('a'),
+    estimand: { text: 'What is the effect of education on wages?', outcome: { column: 'lwage' }, focus, unit: 'person', reading: 'causal', expected: null },
+    smallSample,
+    lockedRunId: null,
+    reached: [],
+    lockLog: [],
+    cards: [],
+    robustness: [],
+  });
+  return {
+    id: 'p1',
+    name: 'Returns to education',
+    createdAt: at,
+    track: 'data-first',
+    workflow: 'regression-cross-section',
+    datasets: [{ meta: { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('a'), columns: [] }, clean: [], terms: change.terms ?? recipes, overlap: [] }],
+    pipelines: change.pipelines ?? { [hash('b')]: [], [hash('d')]: [toSchooling], [hash('g')]: [dropMissing] },
+    recipes: change.recipes ?? { [hash('c')]: recipes, [hash('e')]: recipes, [hash('f')]: schoolingRecipes },
+    threads: [thread('t1'), thread('t2')],
+    reached: {},
+    runs,
+  };
+}
+
+// Numbers rule 5 may hide sit at 1000 and up; standard errors and other terms' numbers stay below, so a walk over a
+// view finds any hidden number that got through.
+const secretTerms = new Set([...builtFromEduc, 'schooling']);
+let serial = 1000;
+const secret = () => serial++ + 0.5;
+const coef = (term: string, i: number): Coef => {
+  const n = secretTerms.has(term) ? secret : () => i + 0.5;
+  return {
+    term,
+    estimate: n(),
+    se: 0.01 * (i + 1),
+    classicalSe: 0.02 * (i + 1),
+    t: n(),
+    p: n(),
+    ci: [n(), n()],
+    hc3: { se: 0.03 * (i + 1), t: n(), p: n(), ci: [n(), n()] },
+  };
+};
+const testResult = (test: TestResult['test'], terms?: string[]): TestResult => ({
+  test,
+  statistic: secret(),
+  p: secret(),
+  reading: `reading ${String(secret())}`,
+  ...(terms && { terms }),
+  classical: { statistic: secret(), p: secret() },
+  hc3: { statistic: secret(), p: secret() },
+});
+
+function fakeEngine() {
+  const calls: RequestType[] = [];
+  const focuses: string[] = [];
+  const gates = new Map<RequestType, Promise<undefined>>();
+  const handlers: { [T in RequestType]?: (payload: Payload<T>) => Result<T> } = {
+    estimate: ({ spec, focus, smallSample }): EstimateResult => {
+      focuses.push(focus);
+      return {
+        n: 200,
+        df: 200 - spec.regressors.length - 1,
+        rowsLost: { educ: 3 },
+        coefs: ['const', ...spec.regressors].map(coef),
+        r2: secret(),
+        adjR2: secret(),
+        f: { stat: secret(), p: secret(), robust: true, classical: { statistic: secret(), p: secret() }, hc3: { statistic: secret(), p: secret() } },
+        seType: spec.se,
+        // Marks which small-sample setting the result was estimated under.
+        mde: smallSample ? 0.0123 : 0.0456,
+      };
+    },
+    runTest: ({ test }) => testResult(test.kind, test.kind === 'joint' ? test.terms : undefined),
+    helper: () => ({
+      kind: 'quadratic',
+      at: 12.56,
+      marginal: { estimate: secret(), se: 0.5, ci: [secret(), secret()] },
+      turningPoint: { estimate: secret(), se: 0.6, ci: [secret(), secret()] },
+      sharePast: 0.25,
+    }),
+  };
+  return {
+    calls,
+    focuses,
+    /** Holds the next answers of this type until the returned function is called. */
+    gate(type: RequestType): () => void {
+      const { promise, resolve } = Promise.withResolvers<undefined>();
+      gates.set(type, promise);
+      return () => {
+        gates.delete(type);
+        resolve(undefined);
+      };
+    },
+    cancel: () => undefined,
+    async request<T extends RequestType>(type: T, payload: Payload<T>): Promise<Result<T>> {
+      calls.push(type);
+      await gates.get(type);
+      const handler = handlers[type];
+      if (!handler) throw new Error(`no ${type}`);
+      return handler(payload);
+    },
+  };
+}
+
+function setup({
+  appendLook = () => Promise.resolve(),
+  record = () => Promise.resolve(),
+}: { appendLook?: (entry: LookEntry) => Promise<void>; record?: () => Promise<void> } = {}) {
+  const engine = fakeEngine();
+  const looks: LookEntry[] = [];
+  const records: [string, RunResults][] = [];
+  const bridge = new Bridge({
+    engine,
+    appendLook: async (entry) => {
+      await appendLook(entry);
+      looks.push(entry);
+    },
+    record: async (runId, results) => {
+      await record();
+      records.push([runId, results]);
+    },
+    now: () => at,
+  });
+  return { bridge, engine, looks, records };
+}
+
+/** Every number anywhere in a view, however deep. */
+function numbersIn(value: unknown): number[] {
+  if (typeof value === 'number') return [value];
+  if (typeof value === 'string') return [...value.matchAll(/\d+\.\d+/g)].map((m) => Number(m[0]));
+  if (value && typeof value === 'object') return Object.values(value).flatMap(numbersIn);
+  return [];
+}
+const leaks = (view: unknown) => numbersIn(view).filter((n) => n >= 1000);
+const states = (view: { coefs: { term: string; state: string }[] }) => Object.fromEntries(view.coefs.map((c) => [c.term, c.state]));
+
+const joint = (terms: string[]): TestRequest => ({ kind: 'joint', terms });
+const nested = (against: Run): TestRequest => ({
+  kind: 'nested',
+  against: { runId: against.id, spec: against.spec, pipelineHash: against.pipelineHash, recipeHash: against.recipeHash },
+});
+
+describe('the bridge before a run is revealed', () => {
+  it('shows no hidden number anywhere: estimates, t, p, CI, R², F, tests and helpers on the focus', async () => {
+    const { bridge } = setup();
+    const project = makeProject([makeRun('A')]);
+    const views = [
+      await bridge.estimate(project, 'A'),
+      await bridge.test(project, 'A', joint(['educ', 'exper'])),
+      await bridge.test(project, 'A', { kind: 'linear', combination: [{ term: 'educsq100', weight: 1 }], value: 0, direction: '+' }),
+      await bridge.test(project, 'A', {
+        kind: 'restrictions',
+        restrictions: [{ combination: [{ term: 'leduc_exper', weight: 1 }], value: 0 }],
+      }),
+      await bridge.helper(project, 'A', { kind: 'quadratic', term: 'educ', square: 'educsq' }),
+    ];
+    expect(views.flatMap(leaks)).toEqual([]);
+  });
+
+  it('shows the focus and every term built from it only as standard errors, and every other term in full', async () => {
+    const { bridge, engine } = setup();
+    const view = await bridge.estimate(makeProject([makeRun('A')]), 'A');
+    for (const term of builtFromEduc) expect(states(view)[term]).toBe('hidden');
+    for (const term of ['const', ...others]) expect(states(view)[term]).toBe('shown');
+    expect(view.coefs.find((c) => c.term === 'educ')).toEqual({ state: 'hidden', term: 'educ', se: 0.02, classicalSe: 0.04, hc3: { se: 0.06 } });
+    expect(view.fit).toEqual({ state: 'hidden' });
+    expect(view).toMatchObject({ visibility: 'hidden', n: 200, mde: 0.0123, rowsLost: { educ: 3 } });
+    expect(engine.focuses).toEqual(['educ']);
+  });
+
+  it('shows diagnostics and tests on other terms, and withholds tests that include a term built from the focus', async () => {
+    const { bridge } = setup();
+    const project = makeProject([makeRun('A')]);
+    expect((await bridge.test(project, 'A', { kind: 'reset' })).state).toBe('shown');
+    expect((await bridge.test(project, 'A', joint(['exper', 'expersq']))).state).toBe('shown');
+    expect(await bridge.test(project, 'A', joint(['expersq', 'educ_female']))).toEqual({ state: 'withheld', test: 'joint', terms: ['expersq', 'educ_female'] });
+    expect((await bridge.helper(project, 'A', { kind: 'quadratic', term: 'exper', square: 'expersq' })).state).toBe('shown');
+    expect((await bridge.helper(project, 'A', { kind: 'logs', term: 'leduc' })).state).toBe('withheld');
+  });
+
+  it('withholds a nested test whose runs differ by a term built from the focus, whichever run it is asked on', async () => {
+    const { bridge } = setup();
+    const full = makeRun('A');
+    const smaller = makeRun('S', { spec: { regressors: [...builtFromEduc.filter((t) => t !== 'educsq100'), ...others] } });
+    const withoutControl = makeRun('W', { spec: { regressors: [...builtFromEduc, 'female', 'exper', 'expersq'] } });
+    const project = makeProject([full, smaller, withoutControl]);
+    expect((await bridge.test(project, 'A', nested(smaller))).state).toBe('withheld');
+    expect((await bridge.test(project, 'S', nested(full))).state).toBe('withheld');
+    expect((await bridge.test(project, 'A', nested(withoutControl))).state).toBe('shown');
+    expect((await bridge.test(project, 'W', nested(full))).state).toBe('shown');
+  });
+
+  it('refuses to hand out a masked request unmasked', async () => {
+    const { bridge, engine } = setup();
+    // @ts-expect-error estimate is not an open request
+    await expect(bridge.request('estimate', {})).rejects.toThrow('mask');
+    expect(engine.calls).toEqual([]);
+  });
+});
+
+describe('a rename', () => {
+  it('keeps the focus masked under its new name, in runs before and after a Rename block', async () => {
+    const { bridge, engine } = setup();
+    const before = makeRun('A');
+    const after = makeRun('B', { pipelineHash: hash('d'), recipeHash: hash('f'), spec: { regressors: ['schooling', ...builtFromEduc.slice(1), ...others] } });
+    const project = makeProject([before, after]);
+    const beforeView = await bridge.estimate(project, 'A');
+    const afterView = await bridge.estimate(project, 'B');
+    expect(engine.focuses).toEqual(['educ', 'schooling']);
+    expect([beforeView, afterView].flatMap(leaks)).toEqual([]);
+    expect(states(afterView)).toMatchObject({ schooling: 'hidden', educsq: 'hidden', college16: 'hidden', exper: 'shown' });
+  });
+
+  it('keeps a built focus and the terms built from it masked when the term is renamed', async () => {
+    const { bridge } = setup();
+    const renamed = recipes.map((r) => (r.id === '4' ? { ...r, name: 'educ_x_female' } : r));
+    const squared: TermRecipe = { id: '9', name: 'educ_x_female_sq', kind: 'power', inputs: ['educ_x_female'], params: { power: 2 } };
+    const project = makeProject(
+      [
+        makeRun('A', { spec: { regressors: ['educ', 'educ_female', ...others] } }),
+        makeRun('B', { recipeHash: hash('e'), spec: { regressors: ['educ', 'educ_x_female', 'educ_x_female_sq', ...others] } }),
+      ],
+      { focus: { term: '4' }, recipes: { [hash('c')]: recipes, [hash('e')]: [...renamed, squared] } },
+    );
+    expect(states(await bridge.estimate(project, 'A'))).toMatchObject({ educ_female: 'hidden', educ: 'shown' });
+    expect(states(await bridge.estimate(project, 'B'))).toMatchObject({ educ_x_female: 'hidden', educ_x_female_sq: 'hidden', educ: 'shown' });
+  });
+
+  it('masks by the run’s own snapshots, whatever the dataset’s current recipes say', async () => {
+    const { bridge } = setup();
+    const current = fromSchooling(recipes.filter((r) => r.id !== '1'));
+    const view = await bridge.estimate(makeProject([makeRun('A')], { terms: current }), 'A');
+    for (const term of builtFromEduc) expect(states(view)[term]).toBe('hidden');
+  });
+});
+
+describe('a focus that is one dummy of a set', () => {
+  const focus: VariableRef = { term: '8', dummy: 'mf' };
+  const interacted = (name: string): TermRecipe => ({ id: '9', name: 'marrfem_exper', kind: 'interaction', inputs: [name, 'exper'], params: {} });
+  const regressors = (name: string) => ['marrmale', name, 'singfem', 'marrfem_exper', 'educ', 'exper'];
+
+  it('hides that dummy and the terms built from it, shows the set’s other dummies, and withholds a joint test over the set', async () => {
+    const { bridge, engine } = setup();
+    const project = makeProject([makeRun('A', { spec: { regressors: regressors('marrfem') } })], {
+      focus,
+      recipes: { [hash('c')]: [...recipes, interacted('marrfem')] },
+    });
+    const view = await bridge.estimate(project, 'A');
+    expect(engine.focuses).toEqual(['marrfem']);
+    expect(states(view)).toMatchObject({ marrfem: 'hidden', marrfem_exper: 'hidden', marrmale: 'shown', singfem: 'shown', educ: 'shown' });
+    expect((await bridge.test(project, 'A', joint(['marrmale', 'marrfem', 'singfem']))).state).toBe('withheld');
+    expect((await bridge.test(project, 'A', joint(['marrmale', 'singfem']))).state).toBe('shown');
+  });
+
+  it('keeps hiding the same dummy after a later recipe snapshot renames it', async () => {
+    const { bridge, engine } = setup();
+    const renamed = [...recipes.map((r) => (r.id === '8' ? marital('married_female') : r)), interacted('married_female')];
+    const project = makeProject(
+      [
+        makeRun('A', { spec: { regressors: regressors('marrfem') } }),
+        makeRun('B', { recipeHash: hash('e'), spec: { regressors: regressors('married_female') } }),
+      ],
+      { focus, recipes: { [hash('c')]: [...recipes, interacted('marrfem')], [hash('e')]: renamed } },
+    );
+    await bridge.estimate(project, 'A');
+    const view = await bridge.estimate(project, 'B');
+    expect(engine.focuses).toEqual(['marrfem', 'married_female']);
+    expect(states(view)).toMatchObject({ married_female: 'hidden', marrfem_exper: 'hidden', marrmale: 'shown', singfem: 'shown', educ: 'shown' });
+    expect((await bridge.test(project, 'B', joint(['marrmale', 'married_female', 'singfem']))).state).toBe('withheld');
+  });
+});
+
+describe('a run the project cannot place', () => {
+  const project = makeProject([makeRun('A')]);
+  it.each([
+    ['its Clean pipeline is missing', { ...project, pipelines: {} }],
+    ['its term recipes are missing', { ...project, recipes: {} }],
+    ['the estimand has no variable of interest', makeProject([makeRun('A')], { focus: null })],
+    ['the variable of interest is a term its recipes lack', makeProject([makeRun('A')], { focus: { term: '99' } })],
+    ['the variable of interest is a whole set of dummies', makeProject([makeRun('A')], { focus: { term: '8' } })],
+    ['it is not in the project', { ...project, runs: [] }],
+  ])('is refused before the engine runs when %s', async (_, broken) => {
+    const { bridge, engine } = setup();
+    await expect(bridge.estimate(broken, 'A')).rejects.toThrow(/run A/i);
+    expect(engine.calls).toEqual([]);
+  });
+});
+
+describe('reveal', () => {
+  it('logs the look before returning the full result, once', async () => {
+    const { bridge, looks } = setup();
+    await bridge.estimate(makeProject([makeRun('A')]), 'A');
+    const view = await bridge.reveal('A');
+    expect(looks).toEqual([{ type: 'look', at, runId: 'A', threadId: 't1' }]);
+    expect(view.visibility).toBe('revealed');
+    expect(view.coefs.every((c) => c.state === 'shown')).toBe(true);
+    expect(view.fit.state).toBe('shown');
+    await bridge.reveal('A');
+    expect(looks).toHaveLength(1);
+  });
+
+  it('logs one look when two reveals of a run race', async () => {
+    const { bridge, looks } = setup();
+    await bridge.estimate(makeProject([makeRun('A')]), 'A');
+    await Promise.all([bridge.reveal('A'), bridge.reveal('A')]);
+    expect(looks).toHaveLength(1);
+  });
+
+  it('releases nothing when the log append fails, and works once it succeeds', async () => {
+    let fail = true;
+    const { bridge, looks } = setup({ appendLook: () => (fail ? Promise.reject(new Error('disk full')) : Promise.resolve()) });
+    const project = makeProject([makeRun('A')]);
+    await bridge.estimate(project, 'A');
+    await expect(bridge.reveal('A')).rejects.toThrow('disk full');
+    expect(leaks(await bridge.estimate(project, 'A'))).toEqual([]);
+    expect(leaks(await bridge.test(project, 'A', joint(['educ'])))).toEqual([]);
+    fail = false;
+    expect((await bridge.reveal('A')).visibility).toBe('revealed');
+    expect(looks).toHaveLength(1);
+  });
+
+  it('refuses a run it has not estimated', async () => {
+    const { bridge, looks } = setup();
+    await expect(bridge.reveal('nope')).rejects.toThrow('estimated');
+    expect(looks).toEqual([]);
+  });
+
+  it('releases the run’s tests and helpers on the focus too', async () => {
+    const { bridge } = setup();
+    const project = makeProject([makeRun('A')]);
+    expect((await bridge.test(project, 'A', joint(['educ']))).state).toBe('withheld');
+    await bridge.reveal('A');
+    expect((await bridge.test(project, 'A', joint(['educ']))).state).toBe('shown');
+    expect((await bridge.helper(project, 'A', { kind: 'quadratic', term: 'educ', square: 'educsq' })).state).toBe('shown');
+  });
+
+  it('keeps a revealed run revealed, in this session and after the project reopens', async () => {
+    const { bridge } = setup();
+    const run = makeRun('A');
+    await bridge.estimate(makeProject([run]), 'A');
+    await bridge.reveal('A');
+    expect((await bridge.estimate(makeProject([run]), 'A')).visibility).toBe('revealed');
+
+    const reopened = makeProject([{ ...run, lookedAt: at }, makeRun('B', { spec: { regressors: ['educ'] } })]);
+    bridge.open(reopened, []);
+    expect((await bridge.estimate(reopened, 'A')).visibility).toBe('revealed');
+    expect((await bridge.estimate(reopened, 'B')).visibility).toBe('hidden');
+  });
+
+  it('counts a look the log holds as looked at, even when the project file missed it', async () => {
+    const { bridge, looks } = setup();
+    const project = makeProject([makeRun('A'), makeRun('B', { spec: { se: 'HC3' } })]);
+    const log: LogEntry[] = [{ type: 'look', at, runId: 'A', threadId: 't1' }];
+    bridge.open(project, log);
+    expect((await bridge.estimate(project, 'A')).visibility).toBe('revealed');
+    expect((await bridge.estimate(project, 'B')).visibility).toBe('estimate');
+    await bridge.reveal('A');
+    expect(looks).toEqual([]);
+  });
+});
+
+describe('another project opening', () => {
+  it('drops an estimate that started before it: nothing is held or recorded', async () => {
+    const { bridge, engine, records } = setup();
+    const project = makeProject([makeRun('A')]);
+    const release = engine.gate('estimate');
+    const stale = bridge.estimate(project, 'A');
+    bridge.open(project, []);
+    release();
+    await expect(stale).rejects.toThrow('opened');
+    expect(records).toEqual([]);
+    await expect(bridge.reveal('A')).rejects.toThrow('estimated');
+  });
+
+  it('drops a reveal that started before it: the run stays hidden in the new session', async () => {
+    const appended = Promise.withResolvers<undefined>();
+    const { bridge } = setup({ appendLook: () => appended.promise });
+    const project = makeProject([makeRun('A')]);
+    await bridge.estimate(project, 'A');
+    const stale = bridge.reveal('A');
+    bridge.open(project, []);
+    appended.resolve(undefined);
+    await expect(stale).rejects.toThrow('opened');
+    expect((await bridge.estimate(project, 'A')).visibility).toBe('hidden');
+  });
+
+  it('drops a test that started before it, without recording it', async () => {
+    const { bridge, engine, records } = setup();
+    const project = makeProject([makeRun('A')]);
+    await bridge.estimate(project, 'A');
+    const release = engine.gate('runTest');
+    const stale = bridge.test(project, 'A', joint(['exper']));
+    await Promise.resolve();
+    bridge.open(project, []);
+    release();
+    await expect(stale).rejects.toThrow('opened');
+    expect(records.map(([, results]) => results.tests)).toEqual([[]]);
+  });
+});
+
+describe('a model after a look', () => {
+  it.each<[string, Parameters<typeof makeRun>[1]]>([
+    ['a regressor', { spec: { regressors: [...builtFromEduc, ...others, 'tenure'] } }],
+    ['the sample', { spec: { excludeRows: [4] } }],
+    ['the Clean pipeline', { pipelineHash: hash('g') }],
+    ['the term recipes', { recipeHash: hash('e') }],
+    ['the outcome', { spec: { outcome: 'wage' } }],
+    ['the estimand', { threadId: 't2' }],
+  ])('starts hidden when %s changed, under the same SE type', async (_, change) => {
+    const { bridge } = setup();
+    const project = makeProject([makeRun('A'), makeRun('C', change)]);
+    await bridge.estimate(project, 'A');
+    await bridge.reveal('A');
+    const changed = await bridge.estimate(project, 'C');
+    expect(changed.visibility).toBe('hidden');
+    expect(leaks(changed)).toEqual([]);
+  });
+
+  it('keeps the estimate and R² visible when only the SE type changed, and withholds t, p, CI and F (rule 10)', async () => {
+    const { bridge } = setup();
+    const project = makeProject([makeRun('A'), makeRun('E', { spec: { se: 'HC3' } })]);
+    await bridge.estimate(project, 'A');
+    await bridge.reveal('A');
+    const view = await bridge.estimate(project, 'E');
+    expect(view.visibility).toBe('estimate');
+    const educ = view.coefs.find((c) => c.term === 'educ');
+    expect(educ?.state).toBe('estimate');
+    expect(educ && Object.keys(educ).sort()).toEqual(['classicalSe', 'estimate', 'hc3', 'se', 'state', 'term']);
+    expect(view.fit.state).toBe('estimate');
+    expect(Object.keys(view.fit).sort()).toEqual(['adjR2', 'r2', 'state']);
+    expect((await bridge.test(project, 'E', joint(['educ']))).state).toBe('withheld');
+  });
+});
+
+describe('the project file', () => {
+  it('receives every full result and the tests run on it', async () => {
+    const { bridge, records } = setup();
+    const project = makeProject([makeRun('A')]);
+    await bridge.estimate(project, 'A');
+    await bridge.test(project, 'A', joint(['educ']));
+    const [runId, results] = records.at(-1) ?? [];
+    expect(runId).toBe('A');
+    expect(results?.result.coefs.find((c) => c.term === 'educ')?.estimate).toBeGreaterThan(1000);
+    expect(results?.tests.map((t) => t.test)).toEqual(['joint']);
+  });
+
+  it('re-estimates once the estimand turns small-sample, and not otherwise', async () => {
+    const { bridge, engine } = setup();
+    const runs = [makeRun('A')];
+    await bridge.estimate(makeProject(runs, { smallSample: false }), 'A');
+    await bridge.estimate(makeProject(runs, { smallSample: false }), 'A');
+    await bridge.estimate(makeProject(runs), 'A');
+    await bridge.estimate(makeProject(runs, { smallSample: false }), 'A');
+    expect(engine.calls).toEqual(['estimate', 'estimate']);
+  });
+
+  it('retries a run whose record failed, and holds it only once recorded', async () => {
+    let fail = true;
+    const { bridge, engine, records } = setup({ record: () => (fail ? Promise.reject(new Error('disk full')) : Promise.resolve()) });
+    const project = makeProject([makeRun('A')]);
+    await expect(bridge.estimate(project, 'A')).rejects.toThrow('disk full');
+    await expect(bridge.reveal('A')).rejects.toThrow('estimated');
+    fail = false;
+    await bridge.estimate(project, 'A');
+    expect(engine.calls).toEqual(['estimate', 'estimate']);
+    expect(records.map(([runId]) => runId)).toEqual(['A']);
+  });
+
+  it('keeps the re-estimated results when a test from before the estimand turned small-sample finishes after', async () => {
+    const { bridge, engine, records } = setup();
+    const runs = [makeRun('A')];
+    await bridge.estimate(makeProject(runs, { smallSample: false }), 'A');
+    const release = engine.gate('runTest');
+    const late = bridge.test(makeProject(runs, { smallSample: false }), 'A', joint(['exper']));
+    await bridge.estimate(makeProject(runs), 'A');
+    release();
+    await late;
+    const [, results] = records.at(-1) ?? [];
+    expect(results).toMatchObject({ result: { mde: 0.0123 }, tests: [] });
+  });
+});

@@ -1,0 +1,250 @@
+// The project model (SPEC §9) and the shapes its steps send to the engine.
+import { z } from 'zod';
+
+export const isoTime = z.iso.datetime();
+export const sha256 = z.string().regex(/^[0-9a-f]{64}$/, 'a lowercase hex SHA-256');
+const name = z.string().min(1);
+
+/** A value in a data column, as JSON carries it. */
+export const cell = z.union([z.string(), z.number()]);
+export type Cell = z.infer<typeof cell>;
+
+export const fileFormat = z.enum(['csv', 'xlsx', 'dta']);
+export type FileFormat = z.infer<typeof fileFormat>;
+
+export const sampleName = z.enum(['wage1', 'wage2', 'gpa1', 'hprice1', 'ceosal1', '401ksubs']);
+export type SampleName = z.infer<typeof sampleName>;
+
+export const columnKind = z.enum(['numeric', 'binary', 'categorical', 'text', 'date']);
+export type ColumnKind = z.infer<typeof columnKind>;
+
+export const columnMeta = z.strictObject({ name, kind: columnKind, description: z.string().optional() });
+export type ColumnMeta = z.infer<typeof columnMeta>;
+
+export const datasetMeta = z.strictObject({
+  name,
+  format: z.enum([...fileFormat.options, 'sample']),
+  rows: z.int().nonnegative(),
+  hash: sha256,
+  columns: z.array(columnMeta),
+  source: z.string().optional(),
+});
+export type DatasetMeta = z.infer<typeof datasetMeta>;
+
+const block = { id: name, enabled: z.boolean() };
+const columns = z.array(name).min(1);
+
+export const cleanBlock = z.discriminatedUnion('kind', [
+  z.strictObject({ ...block, kind: z.literal('dropMissing'), params: z.strictObject({ columns }) }),
+  z.strictObject({
+    ...block,
+    kind: z.literal('filter'),
+    params: z.strictObject({ column: name, op: z.enum(['==', '!=', '<', '<=', '>', '>=']), value: cell }),
+  }),
+  z.strictObject({
+    ...block,
+    kind: z.literal('markMissing'),
+    params: z.strictObject({ columns, values: z.array(cell).min(1) }),
+  }),
+  z.strictObject({ ...block, kind: z.literal('dropDuplicates'), params: z.strictObject({}) }),
+  z.strictObject({ ...block, kind: z.literal('rename'), params: z.strictObject({ from: name, to: name }) }),
+]);
+export type CleanBlock = z.infer<typeof cleanBlock>;
+
+// A recipe's name is the column it builds, except dummies, whose name labels the set and whose dummies name their own columns.
+const recipe = { id: name, name, note: z.string().optional() };
+const one = z.tuple([name]);
+
+export const termRecipe = z.discriminatedUnion('kind', [
+  // dropNonPositive: leave out the rows where x <= 0 instead of refusing the log (5.5); there is no log(x + c).
+  z.strictObject({ ...recipe, kind: z.literal('log'), inputs: one, params: z.strictObject({ dropNonPositive: z.boolean() }) }),
+  z.strictObject({
+    ...recipe,
+    kind: z.literal('power'),
+    inputs: one,
+    params: z.strictObject({ power: z.union([z.literal(2), z.literal(3)]) }),
+  }),
+  z.strictObject({ ...recipe, kind: z.literal('interaction'), inputs: z.tuple([name, name]), params: z.strictObject({}) }),
+  // Each dummy is 1 where the inputs equal its values (one per input, in order); base is the combination left out.
+  // A dummy's id stays the same when it is renamed.
+  z.strictObject({
+    ...recipe,
+    kind: z.literal('dummies'),
+    inputs: columns,
+    params: z.strictObject({
+      dummies: z.array(z.strictObject({ id: name, name, values: z.array(cell).min(1) })).min(1),
+      base: z.array(cell).min(1),
+    }),
+  }),
+  z.strictObject({
+    ...recipe,
+    kind: z.literal('rescale'),
+    inputs: one,
+    params: z.strictObject({ factor: z.number().refine((f) => f !== 0, 'a non-zero factor') }),
+  }),
+]);
+export type TermRecipe = z.infer<typeof termRecipe>;
+
+export const seType = z.enum(['classical', 'HC0', 'HC1', 'HC2', 'HC3', 'cluster']);
+export type SeType = z.infer<typeof seType>;
+
+const spec = {
+  outcome: name,
+  regressors: columns,
+  // Row positions in the original file, so Clean changes can't shift them.
+  excludeRows: z.array(z.int().nonnegative()).optional(),
+};
+export const modelSpec = z.discriminatedUnion('se', [
+  z.strictObject({ ...spec, se: seType.exclude(['cluster']) }),
+  z.strictObject({ ...spec, se: z.literal('cluster'), clusterBy: name }),
+]);
+export type ModelSpec = z.infer<typeof modelSpec>;
+
+/** Which slice of a dataset a request works on: the dataset as loaded, with a Clean pipeline and term recipes applied. */
+export const frameKey = z.strictObject({ dataset: sha256, pipeline: sha256, recipes: sha256 });
+export type FrameKey = z.infer<typeof frameKey>;
+
+const combination = z.array(z.strictObject({ term: name, weight: z.number() })).min(1);
+const restriction = z.strictObject({ combination, value: z.number() });
+const direction = z.enum(['+', '-']);
+
+export const testKind = z.enum(['reset', 'breuschPagan', 'white', 'jarqueBera', 'joint', 'linear', 'restrictions', 'nested']);
+export type TestKind = z.infer<typeof testKind>;
+const { reset, breuschPagan, white, jarqueBera, joint, linear, restrictions, nested } = testKind.enum;
+
+/** The tests 5.5 to 5.8 run: Check's diagnostics, joint and linear restrictions, and the nested comparison of two runs. */
+export const testRequest = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal(reset) }),
+  z.strictObject({ kind: z.literal(breuschPagan) }),
+  // White's test in Wooldridge's special form: squared residuals on the fitted values and their square.
+  z.strictObject({ kind: z.literal(white) }),
+  z.strictObject({ kind: z.literal(jarqueBera) }),
+  // Wald F: the terms are all zero.
+  z.strictObject({ kind: z.literal(joint), terms: columns }),
+  // t test: the weighted sum of coefficients equals value; direction adds the one-sided p in the expected sign's direction.
+  z.strictObject({ kind: z.literal(linear), ...restriction.shape, direction: direction.optional() }),
+  // Wald F: several restrictions together.
+  z.strictObject({ kind: z.literal(restrictions), restrictions: z.array(restriction).min(1) }),
+  // F test of this run's extra terms against a run it nests, on this run's sample.
+  z.strictObject({
+    kind: z.literal(nested),
+    against: z.strictObject({ runId: name, spec: modelSpec, pipelineHash: sha256, recipeHash: sha256 }),
+  }),
+]);
+export type TestRequest = z.infer<typeof testRequest>;
+
+export const helperRequest = z.discriminatedUnion('kind', [
+  // Reads the term in the form its recipes give it: log-level, log-log or level-log.
+  z.strictObject({ kind: z.literal('logs'), term: name }),
+  // at: the value of x for the marginal effect; the sample mean when absent.
+  z.strictObject({ kind: z.literal('quadratic'), term: name, square: name, at: z.number().optional() }),
+  // The effect of term at chosen values of by.
+  z.strictObject({ kind: z.literal('interaction'), term: name, by: name, interaction: name, at: z.array(z.number()).min(1) }),
+]);
+export type HelperRequest = z.infer<typeof helperRequest>;
+
+export const sign = z.enum(['+', '-', '0', '?']);
+
+/**
+ * column: its name in the loaded file, before any Rename; term: a built term's recipe id, which survives renaming the
+ * term; dummy: the id of one dummy, given exactly when the recipe makes dummies, because the ref names one coefficient.
+ */
+export const variableRef = z.union([z.strictObject({ column: name }), z.strictObject({ term: name, dummy: name.optional() })]);
+export type VariableRef = z.infer<typeof variableRef>;
+
+export const estimand = z.strictObject({
+  text: z.string(),
+  outcome: variableRef.nullable(),
+  focus: variableRef.nullable(),
+  unit: z.string().nullable(),
+  reading: z.enum(['causal', 'association']).nullable(),
+  expected: z.strictObject({ sign, why: z.string().optional(), at: isoTime }).nullable(),
+});
+export type Estimand = z.infer<typeof estimand>;
+
+export const agentGuess = z.strictObject({
+  candidate: name,
+  betaSign: z.enum(['+', '-', '?']),
+  covSign: z.enum(['+', '-', '?']),
+  reason: z.string(),
+  confidence: z.enum(['low', 'medium', 'high']),
+  overridden: z.boolean().optional(),
+});
+export type AgentGuess = z.infer<typeof agentGuess>;
+
+export const cardState = z.strictObject({
+  card: name,
+  status: z.enum(['not-checked', 'looks-fine', 'violated', 'cant-test', 'reasoned']),
+  answers: z.record(z.string(), z.unknown()),
+  note: z.string().optional(),
+  agent: z.array(agentGuess).optional(),
+});
+export type CardState = z.infer<typeof cardState>;
+
+export const datasetStep = z.enum(['data', 'clean', 'summary']);
+export type DatasetStep = z.infer<typeof datasetStep>;
+export const estimandStep = z.enum(['estimand', 'model', 'check', 'result', 'robustness', 'report']);
+export type EstimandStep = z.infer<typeof estimandStep>;
+
+export const overlap = z.strictObject({ with: sha256, share: z.number().min(0).max(1).nullable() });
+export type Overlap = z.infer<typeof overlap>;
+
+/** clean and terms: the dataset's current pipeline and recipes, shared by every estimand on it. */
+export const dataset = z.strictObject({
+  meta: datasetMeta,
+  clean: z.array(cleanBlock),
+  terms: z.array(termRecipe),
+  overlap: z.array(overlap),
+});
+export type Dataset = z.infer<typeof dataset>;
+
+export const thread = z.strictObject({
+  id: name,
+  dataset: sha256.nullable(),
+  estimand,
+  smallSample: z.boolean(),
+  lockedRunId: name.nullable(),
+  reached: z.array(estimandStep),
+  // runId null: unlocked; reason: the answer to Why switch (4.3).
+  lockLog: z.array(
+    z.strictObject({ at: isoTime, runId: name.nullable(), openCards: z.array(name), reason: z.string().optional() }),
+  ),
+  cards: z.array(cardState),
+  robustness: z.array(name),
+});
+export type Thread = z.infer<typeof thread>;
+
+/** A run as the UI holds it: its results live in the bridge and the project file, never in UI state (rule 5). */
+export const run = z.strictObject({
+  id: name,
+  threadId: name,
+  createdAt: isoTime,
+  parentId: name.optional(),
+  spec: modelSpec,
+  pipelineHash: sha256,
+  recipeHash: sha256,
+  tests: z.array(testRequest),
+  lookedAt: isoTime.optional(),
+  note: z.string().optional(),
+});
+export type Run = z.infer<typeof run>;
+
+/** Kept in the app's settings folder, never in a .ctrs file (§7); projects: project ids. */
+export const projectGroup = z.strictObject({ id: name, name, projects: z.array(name) });
+export type ProjectGroup = z.infer<typeof projectGroup>;
+
+export const project = z.strictObject({
+  id: name,
+  name,
+  createdAt: isoTime,
+  track: z.enum(['data-first', 'question-first']),
+  workflow: z.literal('regression-cross-section'),
+  datasets: z.array(dataset),
+  pipelines: z.record(sha256, z.array(cleanBlock)),
+  recipes: z.record(sha256, z.array(termRecipe)),
+  threads: z.array(thread),
+  // The Datasets steps reached, per dataset hash (4.2).
+  reached: z.record(sha256, z.array(datasetStep)),
+  runs: z.array(run),
+});
+export type Project = z.infer<typeof project>;

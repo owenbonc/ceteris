@@ -1,0 +1,192 @@
+import base64
+import hashlib
+import json
+from io import BytesIO
+
+import pandas as pd
+import pytest
+
+from ceteris_engine import clean, io, protocol, terms
+from ceteris_engine.contracts import Table
+from ceteris_engine.regression import estimate, refine
+
+CSV = b"wage,educ\n3.10,11\n3.24,12\n3.00,11\n"
+SPEC = {"outcome": "wage", "regressors": ["educ"], "se": "HC1"}
+
+
+def ask(type_: str, payload: dict, id_: str = "r1", data: bytes | None = None) -> dict:
+    """Sends one request the way the worker does, a file's bytes beside the JSON, and reads the JSON response."""
+    return json.loads(protocol.respond(json.dumps({"id": id_, "type": type_, "payload": payload}), data))
+
+
+@pytest.fixture
+def data_modules(monkeypatch):
+    """Stand-ins for the reading, cleaning and term modules, so the protocol's caching is tested on its own."""
+    monkeypatch.setattr(io, "read_file", lambda data, fmt: Table(pd.read_csv(BytesIO(data)), {}))
+    monkeypatch.setattr(io, "column_meta", lambda table: [{"name": c, "kind": "numeric"} for c in table.frame])
+    monkeypatch.setattr(clean, "apply_pipeline", lambda frame, blocks: (frame, []))
+    monkeypatch.setattr(terms, "build_terms", lambda frame, recipes: (frame, []))
+
+
+def load() -> str:
+    return ask("loadDataset", {"name": "wage.csv", "format": "csv"}, data=memoryview(CSV))["result"]["hash"]
+
+
+def pipeline(dataset: str, clean_blocks: list | None = None) -> dict:
+    return ask("applyPipeline", {"dataset": dataset, "clean": clean_blocks or [], "terms": []})["result"]
+
+
+def test_init_reports_the_pinned_library_versions():
+    response = ask("init", {})
+    assert response["ok"] is True
+    versions = response["result"]["versions"]
+    assert versions["python"] == "3.14.2"
+    assert (versions["pandas"], versions["statsmodels"], versions["numpy"]) == ("3.0.2", "0.14.6", "2.4.6")
+    assert versions["pyodide"] is None
+    assert response["result"]["loadMs"] > 0
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"type": "init", "payload": {}}',
+        '{"id": "r1", "type": "fit", "payload": {}}',
+        '{"id": "r1", "type": "init"}',
+        "{",
+    ],
+)
+def test_a_malformed_envelope_gets_a_bad_request_answer(text):
+    response = json.loads(protocol.respond(text))
+    assert response["ok"] is False
+    assert response["error"]["kind"] == "bad-request"
+
+
+def test_a_dataset_is_keyed_by_the_sha256_of_its_bytes(data_modules):
+    assert load() == hashlib.sha256(CSV).hexdigest()
+    assert load() == hashlib.sha256(CSV).hexdigest()
+
+
+def test_a_sample_comes_back_with_its_file_bytes_whose_hash_keys_it(monkeypatch):
+    sample = b"wage,educ\n3.10,11\n\xff\x00\n"
+    monkeypatch.setattr(io, "read_sample", lambda name: (sample, Table(pd.DataFrame({"wage": [3.1]}), {})))
+    monkeypatch.setattr(io, "column_meta", lambda table: [])
+    result = ask("loadSample", {"name": "wage1"})["result"]
+    assert base64.b64decode(result["bytes"]) == sample
+    assert result["meta"]["hash"] == hashlib.sha256(sample).hexdigest()
+
+
+def test_a_dataset_without_its_bytes_is_refused():
+    response = ask("loadDataset", {"name": "wage.csv", "format": "csv"})
+    assert response["error"]["kind"] == "bad-request"
+
+
+def test_pipeline_and_recipe_hashes_are_canonical_and_repeatable(data_modules):
+    dataset = load()
+    block = {"id": "b1", "enabled": True, "kind": "dropMissing", "params": {"columns": ["educ"]}}
+    first = pipeline(dataset, [block])
+    reordered = pipeline(dataset, [dict(reversed(block.items()))])
+    assert first["pipelineHash"] == reordered["pipelineHash"] == protocol.content_hash([block])
+    assert first["recipeHash"] == protocol.content_hash([])
+    assert first["pipelineHash"] != pipeline(dataset)["pipelineHash"]
+
+
+def test_a_request_for_data_the_engine_lost_names_what_to_resend(data_modules):
+    dataset = load()
+    held = pipeline(dataset)
+    key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
+
+    missing_pipeline = ask("healthCheck", {"key": key | {"pipeline": "f" * 64}})
+    assert missing_pipeline["error"]["kind"] == "missing-pipeline"
+
+    protocol._datasets.clear()
+    protocol._frames.clear()
+    assert ask("healthCheck", {"key": key})["error"]["kind"] == "missing-dataset"
+    assert ask("applyPipeline", {"dataset": dataset, "clean": [], "terms": []})["error"]["kind"] == "missing-dataset"
+
+
+def test_the_oldest_built_frame_goes_first_and_comes_back_when_resent(data_modules):
+    dataset = load()
+    blocks = [[{"id": f"b{i}", "enabled": True, "kind": "dropDuplicates", "params": {}}] for i in range(9)]
+    keys = [pipeline(dataset, b) for b in blocks]
+    first = {"dataset": dataset, "pipeline": keys[0]["pipelineHash"], "recipes": keys[0]["recipeHash"]}
+    assert ask("healthCheck", {"key": first})["error"]["kind"] == "missing-pipeline"
+    pipeline(dataset, blocks[0])
+    assert ask("healthCheck", {"key": first})["error"]["kind"] != "missing-pipeline"
+
+
+def test_a_malformed_model_spec_is_refused_in_plain_english(data_modules):
+    dataset = load()
+    held = pipeline(dataset)
+    key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
+    response = ask("estimate", {"key": key, "spec": SPEC | {"se": "cluster"}, "focus": "educ", "smallSample": False})
+    assert response["error"]["kind"] == "bad-request"
+    assert response["error"]["message"].startswith("The engine got a malformed request: clusterBy should be")
+
+
+BAD_FILTER = {"id": "b1", "enabled": True, "kind": "filter", "params": {"column": "educ", "op": "=~", "value": 12}}
+NO_POWER = {"id": "r1", "name": "educsq", "kind": "power", "inputs": ["educ"], "params": {}}
+NO_DUMMY_ID = {
+    "id": "r2",
+    "name": "marital",
+    "kind": "dummies",
+    "inputs": ["female", "married"],
+    "params": {"dummies": [{"name": "marrfem", "values": [1, 1]}], "base": [0, 0]},
+}
+ASKED = {"spec": SPEC, "smallSample": False}
+
+
+@pytest.mark.parametrize(
+    ("type_", "payload", "where"),
+    [
+        ("applyPipeline", {"clean": [BAD_FILTER], "terms": []}, "clean[0].params.op"),
+        ("applyPipeline", {"clean": [], "terms": [NO_POWER]}, "terms[0].params.power"),
+        ("applyPipeline", {"clean": [], "terms": [NO_DUMMY_ID]}, "terms[0].params.dummies[0].id"),
+        ("runTest", ASKED | {"test": {"kind": "joint", "terms": "educ"}}, "test.terms"),
+        ("helper", ASKED | {"helper": {"kind": "quadratic", "term": "educ"}}, "helper.square"),
+    ],
+)
+def test_a_malformed_block_recipe_test_or_helper_is_refused_before_any_module_sees_it(
+    data_modules, monkeypatch, type_, payload, where
+):
+    dataset = load()
+    held = pipeline(dataset)
+    key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
+
+    def unreachable(*_, **__):
+        raise AssertionError("a module got a malformed request")
+
+    targets = [(clean, "apply_pipeline"), (terms, "build_terms"), (refine, "restriction_test"), (refine, "helper")]
+    for module, name in targets:
+        monkeypatch.setattr(module, name, unreachable)
+    response = ask(type_, payload | ({"dataset": dataset} if type_ == "applyPipeline" else {"key": key}))
+    assert response["error"]["kind"] == "bad-request"
+    assert response["error"]["message"].startswith(f"The engine got a malformed request: {where} should be")
+
+
+def test_a_result_holding_nan_becomes_an_internal_error_not_invalid_json(data_modules, monkeypatch):
+    monkeypatch.setattr(estimate, "estimate", lambda *_, **__: {"r2": float("nan")})
+    dataset = load()
+    held = pipeline(dataset)
+    key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
+    response = ask("estimate", {"key": key, "spec": SPEC, "focus": "educ", "smallSample": False}, id_="r9")
+    assert response["id"] == "r9"
+    assert response["error"]["kind"] == "internal"
+
+
+def test_an_unexpected_failure_keeps_the_id_and_explains_itself(data_modules, monkeypatch):
+    def broken(*_, **__):
+        raise ZeroDivisionError("division by zero")
+
+    monkeypatch.setattr(estimate, "estimate", broken)
+    dataset = load()
+    held = pipeline(dataset)
+    key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
+    response = ask("estimate", {"key": key, "spec": SPEC, "focus": "educ", "smallSample": False}, id_="r7")
+    assert response == {
+        "id": "r7",
+        "ok": False,
+        "error": {
+            "kind": "internal",
+            "message": "The engine hit an unexpected error (ZeroDivisionError: division by zero).",
+        },
+    }

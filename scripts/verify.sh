@@ -55,15 +55,22 @@ scan_secrets() {
   return 1
 }
 
+engine_checks() (
+  cd engine && uv run --frozen pytest -q && uv run --frozen ruff check && uv run --frozen ruff format --check
+)
+
 if [ "${1:-}" = secrets ]; then
   step secrets scan_secrets
 else
   step typecheck pnpm typecheck
   step lint pnpm lint
+  step engine engine_checks
+  # The build fetches Pyodide, which the bridge's tests load.
+  step build pnpm build
   # Parallel agents share the machine, so uncapped test workers time each other out.
   export VITEST_MAX_WORKERS="${VITEST_MAX_WORKERS:-$(( ($(getconf _NPROCESSORS_ONLN) + 1) / 2 ))}"
   step test pnpm test
-  step build pnpm build
+  step e2e pnpm --filter @ceteris/desktop e2e
   step secrets scan_secrets
 fi
 rm -f "$log"

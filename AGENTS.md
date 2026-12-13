@@ -39,11 +39,13 @@ Install (Claude Code): the plugins come from the marketplaces `DietrichGebert/po
 ## Layout
 
 ```text
-apps/desktop/             Electron: main process (files, keychain, network, updates), preload, packaging
-apps/desktop/renderer/    React + TypeScript + Vite UI (thin adapter over the engine)
-packages/contracts/       zod schemas and types: engine messages and the Project model (SPEC §8, §9)
-packages/engine-bridge/   Web Worker, bundled Pyodide boot, typed request/response client
-engine/                   Python package ceteris_engine (io, clean, summary, terms, estimate, diagnose, refine, export)
+apps/desktop/             Electron: main/ (app:// protocol, CSP, IPC, files, updates), preload/, packaging
+apps/desktop/renderer/    React + TypeScript + Vite UI (thin adapter over the engine); src/state/ is the project store
+apps/desktop/e2e/         Playwright against the production build
+packages/contracts/       zod schemas and types: engine messages, the Project model, log.jsonl, IPC, masked views
+packages/engine-bridge/   Web Worker with Pyodide, EngineClient, and the rule-5 Bridge that masks results until reveal
+packages/project/         pure domain logic over the Project model: operations, run identity, label, marking
+engine/                   Python package ceteris_engine (protocol, io, clean, terms, summary, regression/, export)
 engine/tests/             pytest, against published values and native statsmodels
 scripts/verify.sh         the definition of done
 ```
@@ -51,14 +53,15 @@ scripts/verify.sh         the definition of done
 ## Commands
 
 ```bash
-pnpm install
-pnpm dev                  # Electron app with the engine in a worker
-pnpm build
-pnpm dist                 # installers via electron-builder
+pnpm install              # also unpacks Electron's binary
+pnpm dev                  # watch builds of the production app (app:// and the strict CSP), restarting Electron
+pnpm build                # fetches Pyodide and its wheels (checksummed, cached in ~/.cache/ceteris), then builds out/
+pnpm dist                 # installers for this platform via electron-builder
 pnpm typecheck
 pnpm lint
-pnpm test                 # vitest
-(cd engine && uv run pytest)
+pnpm test                 # vitest, including the engine inside Pyodide in Node (needs pnpm build or fetch-pyodide first)
+pnpm e2e                  # Playwright against the built app
+(cd engine && uv run --frozen pytest)
 scripts/verify.sh         # the definition of done; `secrets` runs only the history scan (the pre-push hook)
 scripts/agent-setup.sh <base-ref>                   # first step in every agent worktree: reset to the base, identity, install
 node scripts/merge-gate.mjs <pr> owenbonc/ceteris   # the only way a PR merges: Review lines filled, CI green

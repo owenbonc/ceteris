@@ -1,0 +1,19 @@
+import type { CleanBlock, TermRecipe, VariableRef } from '@ceteris/contracts';
+
+/**
+ * The name a variable has in a frame built by this Clean pipeline and recipe snapshot: a column after the enabled
+ * Rename blocks, in order; a term under its recipe's name; a dummy under its own. null when the snapshot lacks the
+ * recipe or the dummy, or when the ref names a dummies recipe without a dummy or another recipe with one.
+ */
+export function variableName(ref: VariableRef, clean: CleanBlock[], recipes: TermRecipe[]): string | null {
+  if ('term' in ref) {
+    const recipe = recipes.find((r) => r.id === ref.term);
+    if (recipe?.kind !== 'dummies') return ref.dummy === undefined ? (recipe?.name ?? null) : null;
+    return recipe.params.dummies.find((dummy) => dummy.id === ref.dummy)?.name ?? null;
+  }
+  let name = ref.column;
+  for (const block of clean) {
+    if (block.kind === 'rename' && block.enabled && block.params.from === name) name = block.params.to;
+  }
+  return name;
+}

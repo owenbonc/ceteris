@@ -1,0 +1,32 @@
+// What the UI receives of a run (rule 5): the types have no field for a hidden number until the bridge's reveal(runId).
+import type { Coef, EstimateResult, HelperResult, TestResult } from './engine';
+
+/**
+ * hidden: the focus and every term built from it show only their standard errors; fit and their tests are withheld.
+ * estimate: the model differs from a looked-at one only in SE type, so estimates and R² show while t, p, CI and F wait (rule 10).
+ * revealed: its look is logged; everything shows.
+ */
+export type Visibility = 'hidden' | 'estimate' | 'revealed';
+
+type StandardErrors = Pick<Coef, 'term' | 'se' | 'classicalSe'> & { hc3?: { se: number } };
+
+export type CoefView =
+  | ({ state: 'shown' } & Coef)
+  | ({ state: 'estimate' } & StandardErrors & Pick<Coef, 'estimate'>)
+  | ({ state: 'hidden' } & StandardErrors);
+
+export type FitView =
+  | ({ state: 'shown' } & Pick<EstimateResult, 'r2' | 'adjR2' | 'f'>)
+  | ({ state: 'estimate' } & Pick<EstimateResult, 'r2' | 'adjR2'>)
+  | { state: 'hidden' };
+
+export type RunView = Pick<EstimateResult, 'n' | 'df' | 'rowsLost' | 'seType' | 'clusterBy' | 'mde'> & {
+  runId: string;
+  visibility: Visibility;
+  coefs: CoefView[];
+  fit: FitView;
+};
+
+export type TestView = ({ state: 'shown' } & TestResult) | { state: 'withheld'; test: TestResult['test']; terms: string[] };
+
+export type HelperView = ({ state: 'shown' } & HelperResult) | { state: 'withheld'; kind: HelperResult['kind']; terms: string[] };

@@ -1,0 +1,480 @@
+"""The engine's entry point: a request envelope in, exactly one response envelope out (SPEC §8).
+
+The engine keeps no state that matters. It caches datasets by the SHA-256 of their bytes and built frames by
+(dataset, pipeline, recipe) hashes; a request naming something it no longer holds gets missing-dataset or
+missing-pipeline, and the client re-sends it. Every request is idempotent. Cached frames are shared, so the
+modules this dispatches to never mutate the frames they are given.
+"""
+
+import base64
+import hashlib
+import json
+import platform
+import re
+import time
+from collections import OrderedDict
+from collections.abc import Callable
+from typing import Any, NamedTuple
+
+_started = time.perf_counter()
+import numpy  # noqa: E402
+import pandas  # noqa: E402
+import patsy  # noqa: E402
+import scipy  # noqa: E402
+import statsmodels  # noqa: E402
+import statsmodels.api  # noqa: E402  loaded here so init reports what the libraries cost
+
+_LOAD_MS = (time.perf_counter() - _started) * 1000
+
+from . import EngineError, clean, export, io, summary, terms  # noqa: E402
+from .contracts import Table, TermRecipe  # noqa: E402
+from .regression import diagnose, estimate, refine  # noqa: E402
+
+FORMATS = ("csv", "xlsx", "dta")
+SAMPLES = ("wage1", "wage2", "gpa1", "hprice1", "ceosal1", "401ksubs")
+SE_TYPES = ("classical", "HC0", "HC1", "HC2", "HC3", "cluster")
+DIAGNOSTICS = ("reset", "breuschPagan", "white", "jarqueBera")
+RESTRICTIONS = ("joint", "linear", "restrictions")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+# shortcut: a fixed count of built frames, not a memory budget; measure memory with 100k-row datasets before raising it.
+_FRAMES_KEPT = 8
+
+
+class _Dataset(NamedTuple):
+    table: Table
+    name: str
+    format: str
+
+
+class _Frame(NamedTuple):
+    frame: pandas.DataFrame
+    recipes: list[TermRecipe]
+
+
+# shortcut: datasets are never evicted; a project holds a handful, each re-sendable from its file.
+_datasets: dict[str, _Dataset] = {}
+_frames: OrderedDict[tuple[str, str, str], _Frame] = OrderedDict()
+
+
+def content_hash(value: Any) -> str:
+    """SHA-256 of canonical JSON: the one hashing of pipelines and recipes, so a run's snapshots are found by it."""
+    text = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def respond(text: str, data: Any = None) -> str:
+    """The worker's call: a request envelope as JSON in, its response envelope as JSON out.
+
+    data: a file's bytes for loadDataset, which travel beside the JSON as a buffer.
+    """
+    try:
+        request = json.loads(text)
+    except json.JSONDecodeError:
+        request = None
+    if data is not None and isinstance(request, dict) and isinstance(request.get("payload"), dict):
+        request["payload"]["bytes"] = bytes(data)
+    response = handle(request)
+    try:
+        return _dumps(response)
+    except (TypeError, ValueError) as error:
+        body = {"kind": "internal", "message": f"The engine produced a result it can't send ({error})."}
+        return _dumps({"id": response["id"], "ok": False, "error": body})
+
+
+def handle(request: Any) -> dict[str, Any]:
+    request_id = request.get("id") if isinstance(request, dict) else None
+    request_id = request_id if isinstance(request_id, str) else ""
+    try:
+        if not request_id:
+            raise EngineError("bad-request", "Every request needs an id, a type and a payload.")
+        handler = _HANDLERS.get(request.get("type"))
+        if handler is None:
+            raise EngineError("bad-request", f"The engine has no request called {request.get('type')!r}.")
+        payload = request.get("payload")
+        if not isinstance(payload, dict):
+            raise EngineError("bad-request", "A request's payload must be an object.")
+        return {"id": request_id, "ok": True, "result": handler(payload)}
+    except EngineError as error:
+        return {"id": request_id, "ok": False, "error": error.body()}
+    except NotImplementedError as error:
+        return {"id": request_id, "ok": False, "error": {"kind": "internal", "message": f"not implemented: {error}"}}
+    except Exception as error:
+        message = f"The engine hit an unexpected error ({type(error).__name__}: {error})."
+        return {"id": request_id, "ok": False, "error": {"kind": "internal", "message": message}}
+
+
+def _init(_: dict[str, Any]) -> dict[str, Any]:
+    try:
+        import pyodide  # type: ignore[import-not-found]
+
+        pyodide_version = pyodide.__version__
+    except ImportError:
+        pyodide_version = None
+    versions = {
+        "python": platform.python_version(),
+        "pyodide": pyodide_version,
+        "numpy": numpy.__version__,
+        "scipy": scipy.__version__,
+        "pandas": pandas.__version__,
+        "statsmodels": statsmodels.__version__,
+        "patsy": patsy.__version__,
+    }
+    return {"versions": versions, "loadMs": _LOAD_MS}
+
+
+def _load_dataset(p: dict[str, Any]) -> dict[str, Any]:
+    data = _bytes(p, "bytes")
+    fmt = _choice(p, "format", FORMATS)
+    digest = hashlib.sha256(data).hexdigest()
+    kept = _datasets.get(digest)
+    table = kept.table if kept else io.read_file(data, fmt)
+    return _keep(digest, _Dataset(table, _text(p, "name"), fmt))
+
+
+def _load_sample(p: dict[str, Any]) -> dict[str, Any]:
+    name = _choice(p, "name", SAMPLES)
+    data, table = io.read_sample(name)
+    meta = _keep(hashlib.sha256(data).hexdigest(), _Dataset(table, name.upper(), "sample"))
+    # JSON carries the file's bytes as base64, for the project to keep in data/ like any loaded file.
+    return {"meta": meta, "bytes": base64.b64encode(data).decode("ascii")}
+
+
+def _keep(digest: str, dataset: _Dataset) -> dict[str, Any]:
+    _datasets[digest] = dataset
+    return _meta(digest, dataset, dataset.table)
+
+
+def _meta(digest: str, dataset: _Dataset, table: Table) -> dict[str, Any]:
+    return {
+        "name": dataset.name,
+        "format": dataset.format,
+        "rows": len(table.frame),
+        "hash": digest,
+        "columns": io.column_meta(table),
+    }
+
+
+def _compare_rows(p: dict[str, Any]) -> dict[str, Any]:
+    a, b = _dataset(_hash(p, "a")), _dataset(_hash(p, "b"))
+    return {"share": io.compare_rows(a.table.frame, b.table.frame)}
+
+
+def _apply_pipeline(p: dict[str, Any]) -> dict[str, Any]:
+    blocks = _kinds(p, "clean", _BLOCKS)
+    recipes = _kinds(p, "terms", _RECIPES)
+    digest = _hash(p, "dataset")
+    dataset = _dataset(digest)
+    cleaned, clean_warnings = clean.apply_pipeline(dataset.table.frame, blocks)
+    built, term_warnings = terms.build_terms(cleaned, recipes)
+    key = (digest, content_hash(blocks), content_hash(recipes))
+    _frames[key] = _Frame(built, recipes)
+    _frames.move_to_end(key)
+    while len(_frames) > _FRAMES_KEPT:
+        _frames.popitem(last=False)
+    return {
+        "meta": _meta(digest, dataset, Table(built, dataset.table.descriptions)),
+        "pipelineHash": key[1],
+        "recipeHash": key[2],
+        "warnings": clean_warnings + term_warnings,
+    }
+
+
+def _health_check(p: dict[str, Any]) -> Any:
+    return clean.health_check(_frame(p).frame)
+
+
+def _rows(p: dict[str, Any]) -> Any:
+    limit = _count(p, "limit")
+    if not 1 <= limit <= 1000:
+        raise EngineError("bad-request", "A page of rows holds 1 to 1000 rows.")
+    return io.rows(_frame(p).frame, _count(p, "offset"), limit)
+
+
+def _summarize(p: dict[str, Any]) -> Any:
+    columns = _list(p, "columns")
+    if not all(
+        isinstance(c, dict) and isinstance(c.get("name"), str) and isinstance(c.get("kind"), str) for c in columns
+    ):
+        raise EngineError("bad-request", "Each column to summarize needs a name and a kind.")
+    correlate = _names(p, "correlate")
+    pairs = _list(p, "scatter")
+    if not all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(n, str) for n in pair) for pair in pairs):
+        raise EngineError("bad-request", "Each scatter plot needs two column names.")
+    return summary.summarize(_frame(p).frame, columns, correlate, [(x, y) for x, y in pairs])
+
+
+def _estimate(p: dict[str, Any]) -> Any:
+    return estimate.estimate(
+        _frame(p).frame, _spec(p, "spec"), focus=_text(p, "focus"), small_sample=_flag(p, "smallSample")
+    )
+
+
+def _run_test(p: dict[str, Any]) -> Any:
+    test = _item(p.get("test"), "test", _TESTS)
+    spec, small_sample, held = _spec(p, "spec"), _flag(p, "smallSample"), _frame(p)
+    kind = test["kind"]
+    if kind in DIAGNOSTICS:
+        return diagnose.diagnostic_test(held.frame, spec, kind)
+    if kind in RESTRICTIONS:
+        return refine.restriction_test(held.frame, spec, test, small_sample=small_sample)
+    against = _object(test, "against")
+    smaller_key = {"dataset": _hash(_object(p, "key"), "dataset")}
+    smaller_key |= {"pipeline": _hash(against, "pipelineHash"), "recipes": _hash(against, "recipeHash")}
+    smaller = _frame({"key": smaller_key})
+    return refine.nested_test(
+        held.frame,
+        spec,
+        smaller.frame,
+        _spec(against, "spec"),
+        against=_text(against, "runId"),
+        small_sample=small_sample,
+    )
+
+
+def _helper(p: dict[str, Any]) -> Any:
+    request = _item(p.get("helper"), "helper", _HELPERS)
+    spec, small_sample, held = _spec(p, "spec"), _flag(p, "smallSample"), _frame(p)
+    return refine.helper(held.frame, spec, request, recipes=held.recipes, small_sample=small_sample)
+
+
+def _diagnose(p: dict[str, Any]) -> Any:
+    return diagnose.diagnose(_frame(p).frame, _spec(p, "spec"))
+
+
+def _export_python(p: dict[str, Any]) -> dict[str, Any]:
+    return {"script": export.export_python(_object(p, "project"))}
+
+
+_HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
+    "init": _init,
+    "loadDataset": _load_dataset,
+    "loadSample": _load_sample,
+    "compareRows": _compare_rows,
+    "applyPipeline": _apply_pipeline,
+    "healthCheck": _health_check,
+    "rows": _rows,
+    "summarize": _summarize,
+    "estimate": _estimate,
+    "runTest": _run_test,
+    "helper": _helper,
+    "diagnose": _diagnose,
+    "exportPython": _export_python,
+}
+
+
+def _dataset(digest: str) -> _Dataset:
+    dataset = _datasets.get(digest)
+    if dataset is None:
+        raise EngineError("missing-dataset", "The engine no longer holds this dataset, so the app sends it again.")
+    return dataset
+
+
+def _frame(p: dict[str, Any]) -> _Frame:
+    key = _object(p, "key")
+    cache_key = (_hash(key, "dataset"), _hash(key, "pipeline"), _hash(key, "recipes"))
+    _dataset(cache_key[0])
+    held = _frames.get(cache_key)
+    if held is None:
+        raise EngineError(
+            "missing-pipeline", "The engine no longer holds this cleaned data, so the app sends it again."
+        )
+    _frames.move_to_end(cache_key)
+    return held
+
+
+def _bad(field: str, what: str) -> EngineError:
+    return EngineError("bad-request", f"The engine got a malformed request: {field} should be {what}.")
+
+
+def _object(p: dict[str, Any], field: str) -> dict[str, Any]:
+    value = p.get(field)
+    if not isinstance(value, dict):
+        raise _bad(field, "an object")
+    return value
+
+
+def _list(p: dict[str, Any], field: str) -> list[Any]:
+    value = p.get(field)
+    if not isinstance(value, list):
+        raise _bad(field, "a list")
+    return value
+
+
+def _text(p: dict[str, Any], field: str) -> str:
+    value = p.get(field)
+    if not isinstance(value, str) or not value:
+        raise _bad(field, "a non-empty string")
+    return value
+
+
+def _names(p: dict[str, Any], field: str) -> list[str]:
+    value = _list(p, field)
+    if not all(isinstance(name, str) and name for name in value):
+        raise _bad(field, "a list of names")
+    return value
+
+
+def _flag(p: dict[str, Any], field: str) -> bool:
+    value = p.get(field)
+    if not isinstance(value, bool):
+        raise _bad(field, "true or false")
+    return value
+
+
+def _count(p: dict[str, Any], field: str) -> int:
+    value = p.get(field)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise _bad(field, "a whole number of at least 0")
+    return value
+
+
+def _hash(p: dict[str, Any], field: str) -> str:
+    value = p.get(field)
+    if not isinstance(value, str) or not _SHA256.fullmatch(value):
+        raise _bad(field, "a SHA-256 hash")
+    return value
+
+
+def _choice(p: dict[str, Any], field: str, options: tuple[str, ...]) -> str:
+    value = p.get(field)
+    if value not in options:
+        raise _bad(field, "one of " + ", ".join(options))
+    return value
+
+
+def _bytes(p: dict[str, Any], field: str) -> bytes:
+    value = p.get(field)
+    if not isinstance(value, bytes | bytearray | memoryview):
+        raise _bad(field, "the file's bytes")
+    return bytes(value)
+
+
+class _Is(NamedTuple):
+    """A check on one value, and what the value should be, for the bad-request message."""
+
+    ok: Callable[[Any], bool]
+    what: str
+
+
+class _Each(NamedTuple):
+    """A list of at least one item, each of the shape."""
+
+    shape: _Shape
+
+
+# An object's shape maps each key to its check; a key ending in "?" may be left out.
+type _Shape = _Is | _Each | dict[str, _Shape]
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _one_of(*options: Any) -> _Is:
+    return _Is(lambda value: value in options, "one of " + ", ".join(map(str, options)))
+
+
+def _exactly(count: int) -> _Is:
+    def ok(value: Any) -> bool:
+        return isinstance(value, list) and len(value) == count and all(map(_NAME.ok, value))
+
+    return _Is(ok, f"{count} names")
+
+
+_NAME = _Is(lambda value: isinstance(value, str) and value != "", "a non-empty string")
+_FLAG = _Is(lambda value: isinstance(value, bool), "true or false")
+_NUMBER = _Is(_number, "a number")
+_CELL = _Is(lambda value: isinstance(value, str) or _number(value), "a text or number value")
+_HASH = _Is(lambda value: isinstance(value, str) and _SHA256.fullmatch(value) is not None, "a SHA-256 hash")
+_NONZERO = _Is(lambda value: _number(value) and value != 0, "a non-zero number")
+_COMBINATION = _Each({"term": _NAME, "weight": _NUMBER})
+_DUMMY: dict[str, _Shape] = {"id": _NAME, "name": _NAME, "values": _Each(_CELL)}
+
+# The shapes of model.ts's cleanBlock, termRecipe, testRequest and helperRequest, by kind.
+_BLOCK: dict[str, _Shape] = {"id": _NAME, "enabled": _FLAG}
+_BLOCKS: dict[str, dict[str, _Shape]] = {
+    "dropMissing": _BLOCK | {"params": {"columns": _Each(_NAME)}},
+    "filter": _BLOCK | {"params": {"column": _NAME, "op": _one_of("==", "!=", "<", "<=", ">", ">="), "value": _CELL}},
+    "markMissing": _BLOCK | {"params": {"columns": _Each(_NAME), "values": _Each(_CELL)}},
+    "dropDuplicates": _BLOCK | {"params": {}},
+    "rename": _BLOCK | {"params": {"from": _NAME, "to": _NAME}},
+}
+_RECIPE: dict[str, _Shape] = {"id": _NAME, "name": _NAME, "note?": _Is(lambda value: isinstance(value, str), "text")}
+_RECIPES: dict[str, dict[str, _Shape]] = {
+    "log": _RECIPE | {"inputs": _exactly(1), "params": {"dropNonPositive": _FLAG}},
+    "power": _RECIPE | {"inputs": _exactly(1), "params": {"power": _one_of(2, 3)}},
+    "interaction": _RECIPE | {"inputs": _exactly(2), "params": {}},
+    "dummies": _RECIPE | {"inputs": _Each(_NAME), "params": {"dummies": _Each(_DUMMY), "base": _Each(_CELL)}},
+    "rescale": _RECIPE | {"inputs": _exactly(1), "params": {"factor": _NONZERO}},
+}
+_TESTS: dict[str, dict[str, _Shape]] = {kind: {} for kind in DIAGNOSTICS} | {
+    "joint": {"terms": _Each(_NAME)},
+    "linear": {"combination": _COMBINATION, "value": _NUMBER, "direction?": _one_of("+", "-")},
+    "restrictions": {"restrictions": _Each({"combination": _COMBINATION, "value": _NUMBER})},
+    # The nested run's spec gets _spec's own checks where it is used.
+    "nested": {"against": {"runId": _NAME, "spec": {}, "pipelineHash": _HASH, "recipeHash": _HASH}},
+}
+_HELPERS: dict[str, dict[str, _Shape]] = {
+    "logs": {"term": _NAME},
+    "quadratic": {"term": _NAME, "square": _NAME, "at?": _NUMBER},
+    "interaction": {"term": _NAME, "by": _NAME, "interaction": _NAME, "at": _Each(_NUMBER)},
+}
+
+
+def _check(value: Any, shape: _Shape, where: str) -> None:
+    if isinstance(shape, _Is):
+        if not shape.ok(value):
+            raise _bad(where, shape.what)
+    elif isinstance(shape, _Each):
+        if not isinstance(value, list) or not value:
+            raise _bad(where, "a list of at least one item")
+        for i, item in enumerate(value):
+            _check(item, shape.shape, f"{where}[{i}]")
+    else:
+        if not isinstance(value, dict):
+            raise _bad(where, "an object")
+        for key, expected in shape.items():
+            name = key.removesuffix("?")
+            if name != key and name not in value:
+                continue
+            _check(value.get(name), expected, f"{where}.{name}")
+
+
+def _item(value: Any, where: str, shapes: dict[str, dict[str, _Shape]]) -> dict[str, Any]:
+    """One block, recipe, test or helper: its kind, then the keys and types that kind requires."""
+    _check(value, {"kind": _one_of(*shapes)}, where)
+    _check(value, shapes[value["kind"]], where)
+    return value
+
+
+def _kinds(p: dict[str, Any], field: str, shapes: dict[str, dict[str, _Shape]]) -> list[dict[str, Any]]:
+    items = _list(p, field)
+    for i, item in enumerate(items):
+        _item(item, f"{field}[{i}]", shapes)
+    return items
+
+
+def _spec(p: dict[str, Any], field: str) -> dict[str, Any]:
+    spec = _object(p, field)
+    _text(spec, "outcome")
+    if not _names(spec, "regressors"):
+        raise _bad("regressors", "at least one name")
+    if (_choice(spec, "se", SE_TYPES) == "cluster") != ("clusterBy" in spec):
+        raise _bad("clusterBy", "a column exactly when the SE type is cluster")
+    if "clusterBy" in spec:
+        _text(spec, "clusterBy")
+    if "excludeRows" in spec and not all(
+        isinstance(row, int) and not isinstance(row, bool) and row >= 0 for row in _list(spec, "excludeRows")
+    ):
+        raise _bad("excludeRows", "a list of row positions")
+    return spec
+
+
+def _jsonable(value: Any) -> Any:
+    if isinstance(value, numpy.generic):
+        return value.item()
+    raise TypeError(f"{type(value).__name__} is not a JSON value")
+
+
+def _dumps(value: Any) -> str:
+    return json.dumps(value, allow_nan=False, default=_jsonable, separators=(",", ":"))

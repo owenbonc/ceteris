@@ -1,0 +1,30 @@
+{
+  "name": "@ceteris/desktop",
+  "productName": "Ceteris",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "out/main/index.js",
+  "scripts": {
+    "postinstall": "node node_modules/electron/install.js",
+    "dev": "pnpm --filter @ceteris/engine-bridge fetch-pyodide && node scripts/build.mjs --watch",
+    "build": "pnpm --filter @ceteris/engine-bridge fetch-pyodide && node scripts/build.mjs",
+    "dist": "pnpm build && electron-builder --config electron-builder.yml",
+    "e2e": "playwright test --config e2e/playwright.config.ts"
+  },
+  "devDependencies": {
+    "@ceteris/contracts": "workspace:*",
+    "@ceteris/engine-bridge": "workspace:*",
+    "@ceteris/project": "workspace:*",
+    "@playwright/test": "1.66.0",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vite": "8.4.2",
+    "zod": "4.6.7"
+  }
+}

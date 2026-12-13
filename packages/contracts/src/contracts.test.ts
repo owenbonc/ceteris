@@ -1,0 +1,253 @@
+import { describe, expect, it } from 'vitest';
+import { estimateResult, requests, responseEnvelope } from './engine';
+import { logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
+
+const hash = (c: string) => c.repeat(64);
+const at = '2026-12-12T14:31:00.000Z';
+
+// Wooldridge Examples 7.6 and 8.1 on WAGE1, as the app stores them.
+const wage1Terms = [
+  {
+    id: 'r1',
+    name: 'marital',
+    kind: 'dummies',
+    inputs: ['female', 'married'],
+    params: {
+      dummies: [
+        { id: 'mm', name: 'marrmale', values: [0, 1] },
+        { id: 'mf', name: 'marrfem', values: [1, 1] },
+        { id: 'sf', name: 'singfem', values: [1, 0] },
+      ],
+      base: [0, 0],
+    },
+  },
+  { id: 'r2', name: 'expersq', kind: 'power', inputs: ['exper'], params: { power: 2 } },
+  { id: 'r3', name: 'tenursq', kind: 'power', inputs: ['tenure'], params: { power: 2 } },
+  { id: 'r4', name: 'lwage', kind: 'log', inputs: ['wage'], params: { dropNonPositive: false } },
+];
+const example86 = {
+  outcome: 'lwage',
+  regressors: ['marrmale', 'marrfem', 'singfem', 'educ', 'exper', 'expersq', 'tenure', 'tenursq'],
+  se: 'HC1',
+};
+
+const wage1Project = {
+  id: 'p1',
+  name: 'Returns to education',
+  createdAt: at,
+  track: 'data-first',
+  workflow: 'regression-cross-section',
+  datasets: [
+    {
+      meta: {
+        name: 'WAGE1',
+        format: 'sample',
+        rows: 526,
+        hash: hash('a'),
+        columns: [
+          { name: 'wage', kind: 'numeric', description: 'average hourly earnings' },
+          { name: 'female', kind: 'binary' },
+        ],
+        source: 'CPS 1976',
+      },
+      clean: [{ id: 'b1', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } }],
+      terms: wage1Terms,
+      overlap: [],
+    },
+  ],
+  pipelines: { [hash('b')]: [] },
+  recipes: { [hash('c')]: wage1Terms },
+  threads: [
+    {
+      id: 't1',
+      dataset: hash('a'),
+      estimand: {
+        text: 'What is the effect of education on wages?',
+        outcome: { term: 'r4' },
+        focus: { column: 'educ' },
+        unit: 'person',
+        reading: 'causal',
+        expected: { sign: '+', why: 'Schooling raises productivity', at },
+      },
+      smallSample: false,
+      lockedRunId: 'run1',
+      reached: ['estimand', 'model', 'check', 'result'],
+      lockLog: [{ at, runId: 'run1', openCards: ['mlr4'] }],
+      cards: [{ card: 'mlr4', status: 'reasoned', answers: { omitted: 'ability' } }],
+      robustness: [],
+    },
+  ],
+  reached: { [hash('a')]: ['data', 'clean', 'summary'] },
+  runs: [
+    {
+      id: 'run1',
+      threadId: 't1',
+      createdAt: at,
+      spec: example86,
+      pipelineHash: hash('b'),
+      recipeHash: hash('c'),
+      tests: [{ kind: 'reset' }, { kind: 'joint', terms: ['exper', 'expersq'] }],
+      lookedAt: at,
+    },
+  ],
+};
+
+describe('the project model', () => {
+  it('accepts the WAGE1 project of Examples 7.6 and 8.1', () => {
+    expect(project.parse(wage1Project)).toEqual(wage1Project);
+  });
+
+  it('rejects unknown fields, so a misspelt key fails at the boundary', () => {
+    expect(project.safeParse({ ...wage1Project, colour: 'blue' }).success).toBe(false);
+  });
+
+  it('keeps results out of the runs the UI holds', () => {
+    const withResult = { ...wage1Project, runs: [{ ...wage1Project.runs[0], result: { n: 526 } }] };
+    expect(project.safeParse(withResult).success).toBe(false);
+  });
+
+  it('names an estimand’s variables by column, term recipe or dummy, never by a name a rename can change', () => {
+    const thread = wage1Project.threads[0];
+    const withFocus = (focus: unknown) => ({ ...wage1Project, threads: [{ ...thread, estimand: { ...thread?.estimand, focus } }] });
+    expect(project.safeParse(withFocus({ term: 'r2' })).success).toBe(true);
+    expect(project.safeParse(withFocus({ term: 'r1', dummy: 'mf' })).success).toBe(true);
+    expect(project.safeParse(withFocus('educ')).success).toBe(false);
+    expect(project.safeParse(withFocus({ column: 'educ', term: 'r2' })).success).toBe(false);
+  });
+
+  it('groups projects by id, outside any project file', () => {
+    const group = { id: 'g1', name: 'Dissertation', projects: ['p1'] };
+    expect(projectGroup.parse(group)).toEqual(group);
+    expect(projectGroup.safeParse({ ...group, projects: [''] }).success).toBe(false);
+  });
+
+  it('ties cluster-robust SEs to a grouping column', () => {
+    expect(modelSpec.safeParse({ ...example86, se: 'cluster', clusterBy: 'numdep' }).success).toBe(true);
+    expect(modelSpec.safeParse({ ...example86, se: 'cluster' }).success).toBe(false);
+    expect(modelSpec.safeParse({ ...example86, clusterBy: 'numdep' }).success).toBe(false);
+  });
+
+  it('rejects a model with no regressor and row positions that are not counts', () => {
+    expect(modelSpec.safeParse({ ...example86, regressors: [] }).success).toBe(false);
+    expect(modelSpec.safeParse({ ...example86, excludeRows: [-1] }).success).toBe(false);
+    expect(modelSpec.safeParse({ ...example86, excludeRows: [2.5] }).success).toBe(false);
+  });
+
+  it('refuses term recipes 5.5 does not allow', () => {
+    const base = { id: 'r', name: 'x' };
+    expect(termRecipe.safeParse({ ...base, kind: 'power', inputs: ['exper'], params: { power: 4 } }).success).toBe(false);
+    expect(termRecipe.safeParse({ ...base, kind: 'rescale', inputs: ['wage'], params: { factor: 0 } }).success).toBe(false);
+    expect(termRecipe.safeParse({ ...base, kind: 'log', inputs: ['wage'], params: { shift: 1 } }).success).toBe(false);
+    expect(termRecipe.safeParse({ ...base, kind: 'interaction', inputs: ['educ'], params: {} }).success).toBe(false);
+    const withoutIds = { dummies: [{ name: 'marrfem', values: [1, 1] }], base: [0, 0] };
+    expect(termRecipe.safeParse({ ...base, kind: 'dummies', inputs: ['female', 'married'], params: withoutIds }).success).toBe(false);
+  });
+
+  it('names every test 5.5 to 5.8 runs, each with its options', () => {
+    const tests = [
+      { kind: 'white' },
+      { kind: 'jarqueBera' },
+      { kind: 'breuschPagan' },
+      { kind: 'linear', combination: [{ term: 'educ', weight: 1 }], value: 0, direction: '+' },
+      { kind: 'linear', combination: [{ term: 'marrfem', weight: 1 }, { term: 'singfem', weight: -1 }], value: 0 },
+      {
+        kind: 'restrictions',
+        restrictions: [
+          { combination: [{ term: 'exper', weight: 1 }], value: 0 },
+          { combination: [{ term: 'tenure', weight: 1 }], value: 0 },
+        ],
+      },
+      { kind: 'nested', against: { runId: 'run0', spec: example86, pipelineHash: hash('b'), recipeHash: hash('c') } },
+    ];
+    for (const test of tests) expect(testRequest.parse(test)).toEqual(test);
+    expect(testRequest.safeParse({ kind: 'joint', terms: [] }).success).toBe(false);
+    expect(testRequest.safeParse({ kind: 'linear', combination: [], value: 0 }).success).toBe(false);
+  });
+});
+
+describe('engine messages', () => {
+  const key = { dataset: hash('a'), pipeline: hash('b'), recipes: hash('c') };
+
+  it('accepts each request the steps send', () => {
+    expect(requests.estimate.payload.safeParse({ key, spec: example86, focus: 'educ', smallSample: false }).success).toBe(true);
+    expect(
+      requests.helper.payload.safeParse({
+        key,
+        spec: example86,
+        smallSample: true,
+        helper: { kind: 'quadratic', term: 'exper', square: 'expersq' },
+      }).success,
+    ).toBe(true);
+    expect(requests.loadDataset.payload.safeParse({ name: 'wage1.csv', format: 'csv', bytes: new Uint8Array([97]) }).success).toBe(true);
+    expect(requests.loadSample.payload.safeParse({ name: 'wage1' }).success).toBe(true);
+  });
+
+  it('rejects payloads with the wrong shape', () => {
+    expect(requests.loadSample.payload.safeParse({ name: 'wage3' }).success).toBe(false);
+    expect(requests.loadDataset.payload.safeParse({ name: 'x', format: 'sav', bytes: new Uint8Array() }).success).toBe(false);
+    expect(requests.compareRows.payload.safeParse({ a: 'not-a-hash', b: hash('a') }).success).toBe(false);
+    expect(requests.rows.payload.safeParse({ key, offset: 0, limit: 5000 }).success).toBe(false);
+  });
+
+  it('hands back a sample file’s bytes exactly, from the base64 JSON carries', () => {
+    const bytes = new Uint8Array([0, 255, 128, 10, 44]);
+    const meta = { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('a'), columns: [] };
+    expect(requests.loadSample.result.parse({ meta, bytes: 'AP+ACiw=' })).toEqual({ meta, bytes });
+    expect(requests.loadSample.result.safeParse({ meta, bytes: 'not base64!' }).success).toBe(false);
+  });
+
+  // Example 8.1's educ row under HC1, from the Phase 0 spike (P0.4).
+  const educ = { term: 'educ', estimate: 0.07891, se: 0.00741, classicalSe: 0.00669, t: 10.65, p: 1e-24, ci: [0.0643, 0.0935] };
+  const result = {
+    n: 526,
+    df: 517,
+    rowsLost: {},
+    coefs: [educ],
+    r2: 0.4609,
+    adjR2: 0.4525,
+    f: { stat: 55.25, p: 1e-60, robust: true },
+    seType: 'HC1',
+    mde: 2.8 * 0.00741,
+  };
+
+  it('accepts a full estimate and rejects one with a missing number', () => {
+    expect(estimateResult.parse(result)).toEqual(result);
+    expect(estimateResult.safeParse({ ...result, coefs: [{ ...educ, se: Number.NaN }] }).success).toBe(false);
+    expect(estimateResult.safeParse({ ...result, coefs: [{ ...educ, se: null }] }).success).toBe(false);
+  });
+
+  it('carries a typed error with a plain-English message', () => {
+    const collinear = { id: '7', ok: false, error: { kind: 'collinear', message: 'educ and educ2 move together exactly.', terms: ['educ', 'educ2'] } };
+    expect(responseEnvelope.parse(collinear)).toEqual(collinear);
+    expect(responseEnvelope.safeParse({ id: '7', ok: false, error: { kind: 'collinear', message: 'x' } }).success).toBe(false);
+    expect(responseEnvelope.safeParse({ id: '7', ok: false, error: { kind: 'oops', message: 'x' } }).success).toBe(false);
+  });
+});
+
+describe('log.jsonl entries', () => {
+  it('accepts the entries the 5.10 label is worked out from', () => {
+    const entries = [
+      { at, type: 'estimandCreated', threadId: 't1', dataset: hash('a') },
+      { at, type: 'run', runId: 'A', threadId: 't1', spec: example86, pipelineHash: hash('b'), recipeHash: hash('c') },
+      { at, type: 'lock', threadId: 't1', runId: 'A', openCards: [] },
+      { at, type: 'look', threadId: 't1', runId: 'A' },
+      { at, type: 'unlock', threadId: 't1', runId: 'A' },
+      { at, type: 'lock', threadId: 't1', runId: 'B', openCards: ['mlr4'], reason: 'tenure affects both education and pay' },
+      {
+        at,
+        type: 'sampleChange',
+        dataset: hash('a'),
+        pipelineHash: hash('d'),
+        change: 'added',
+        block: { id: 'b2', enabled: true, kind: 'filter', params: { column: 'age', op: '>=', value: 18 } },
+      },
+    ];
+    for (const entry of entries) expect(logEntry.parse(entry)).toEqual(entry);
+  });
+
+  it('rejects an entry without its time or of an unknown type', () => {
+    expect(logEntry.safeParse({ type: 'look', threadId: 't1', runId: 'A' }).success).toBe(false);
+    expect(logEntry.safeParse({ at, type: 'peek', threadId: 't1', runId: 'A' }).success).toBe(false);
+    expect(logEntry.safeParse({ at: 'yesterday', type: 'look', threadId: 't1', runId: 'A' }).success).toBe(false);
+  });
+});

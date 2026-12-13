@@ -12,3 +12,5 @@ git reset -q --hard "$base"
 [ "$(git config user.name)" = 'Owen Yan' ] || git config user.name 'Owen Yan'
 [ "$(git config user.email)" = '100368790+owenbonc@users.noreply.github.com' ] || git config user.email '100368790+owenbonc@users.noreply.github.com'
 pnpm install --frozen-lockfile --prefer-offline
+pnpm --filter @ceteris/engine-bridge fetch-pyodide
+(cd engine && uv sync --frozen)

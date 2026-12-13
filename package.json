@@ -11,7 +11,10 @@
     "typecheck": "tsc -b",
     "lint": "eslint .",
     "test": "vitest run",
-    "build": "pnpm -r --if-present build"
+    "build": "pnpm -r --if-present build",
+    "dev": "pnpm --filter @ceteris/desktop dev",
+    "dist": "pnpm --filter @ceteris/desktop dist",
+    "e2e": "pnpm --filter @ceteris/desktop e2e"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

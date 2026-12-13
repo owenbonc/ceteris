@@ -1,0 +1,39 @@
+// log.jsonl (5.11): one entry per line, appended and never edited. The 5.10 label and 5.4 marking are worked out from it alone.
+import { z } from 'zod';
+import { cleanBlock, isoTime, modelSpec, overlap, sha256 } from './model';
+
+const id = z.string().min(1);
+const at = { at: isoTime };
+
+export const logEntry = z.discriminatedUnion('type', [
+  z.strictObject({ ...at, type: z.literal('datasetAdded'), dataset: sha256, name: id, overlaps: z.array(overlap) }),
+  // from: the estimand Ask on another dataset copied.
+  z.strictObject({ ...at, type: z.literal('estimandCreated'), threadId: id, dataset: sha256.nullable(), from: id.optional() }),
+  // An estimand picks or changes its dataset on its page, before its first estimate.
+  z.strictObject({ ...at, type: z.literal('datasetPicked'), threadId: id, dataset: sha256 }),
+  z.strictObject({
+    ...at,
+    type: z.literal('run'),
+    runId: id,
+    threadId: id,
+    spec: modelSpec,
+    pipelineHash: sha256,
+    recipeHash: sha256,
+    parentId: id.optional(),
+  }),
+  // The first showing of a run's hidden result, appended by the bridge's reveal before it returns any hidden number.
+  z.strictObject({ ...at, type: z.literal('look'), runId: id, threadId: id }),
+  z.strictObject({ ...at, type: z.literal('lock'), threadId: id, runId: id, openCards: z.array(id), reason: z.string().optional() }),
+  z.strictObject({ ...at, type: z.literal('unlock'), threadId: id, runId: id }),
+  z.strictObject({ ...at, type: z.literal('robustness'), threadId: id, runId: id }),
+  z.strictObject({
+    ...at,
+    type: z.literal('sampleChange'),
+    dataset: sha256,
+    pipelineHash: sha256,
+    change: z.enum(['added', 'removed', 'edited', 'enabled', 'disabled', 'moved']),
+    block: cleanBlock,
+  }),
+]);
+export type LogEntry = z.infer<typeof logEntry>;
+export type LookEntry = Extract<LogEntry, { type: 'look' }>;
