@@ -653,13 +653,10 @@ h2.hf {
 .picker[data-popup-open] .picker-chev {
   rotate: 180deg;
 }
-.picker-name {
-  width: 220px;
+.under .name-field {
+  width: 260px;
   max-width: 50%;
-  background: var(--surface);
-  border-color: var(--action);
-  color: var(--ink);
-  padding: 0 var(--space-3);
+  padding: 0;
 }
 .samples {
   display: flex;

@@ -37,9 +37,8 @@ export async function addDatasetFromFile(): Promise<string | null> {
 }
 
 /** An inline naming field: Enter or leaving it saves, Escape cancels. byKey: it ended from the keyboard, so focus goes back to its row. */
-function NameField({ icon, value, label, hint, onDone }: { icon?: IconName; value: string; label: string; hint: string; onDone: (name: string | null, byKey: boolean) => void }) {
+export function NameField({ icon, value, label, hint, onDone }: { icon?: IconName; value: string; label: string; hint: string; onDone: (name: string | null, byKey: boolean) => void }) {
   const [text, setText] = useState(value);
-  // Enter or Escape ends it, and the blur that follows must not end it again.
   const finished = useRef(false);
   const finish = (name: string | null, byKey: boolean) => {
     if (finished.current) return;
@@ -54,7 +53,6 @@ function NameField({ icon, value, label, hint, onDone }: { icon?: IconName; valu
           value={text}
           aria-label={label}
           aria-describedby="name-hint"
-          // The field opens because the user asked to name something, so it takes focus.
           autoFocus
           onFocus={(event) => { event.currentTarget.select(); }}
           onChange={(event) => { setText(event.target.value); }}
@@ -619,10 +617,10 @@ export function Sidebar() {
   const [reveal, setReveal] = useState<{ groupId: string; n: number } | null>(null);
   const collapse = useRef<HTMLButtonElement>(null);
   const expand = useRef<HTMLButtonElement>(null);
-  // ⌘K (Ctrl+K on Windows) opens Search from anywhere in the app.
+  // ⌘K (Ctrl+K on Windows) opens Search from anywhere in the app, unless a dialog or a name field is open.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!isSearchKey(event)) return;
+      if (!isSearchKey(event) || document.querySelector('[role="dialog"], [role="alertdialog"], .name-field')) return;
       event.preventDefault();
       setSearching(true);
     };

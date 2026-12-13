@@ -23,18 +23,15 @@ export type OpenProject = { id: string; name: string; path: string | null } & Pr
 export type ProjectRow = OpenProject & { open: boolean };
 export type Library = { groups: { group: ProjectGroup; projects: ProjectRow[] }[]; loose: ProjectRow[]; empty: boolean };
 
-/** Each stage's name and the icon a project's row shows for it, as the wireframes draw them. */
 export const STAGES: Record<ProjectStage, { name: string; icon: IconName }> = {
   datasets: { name: 'Datasets', icon: 'tbl' },
   specify: { name: 'Specify', icon: 'eqn' },
   conclude: { name: 'Conclude', icon: 'flag' },
 };
 
-/** The chip on a project's row: its first dataset, and how many more it has. */
 export const datasetChip = ({ datasets }: ProjectSummary): string | null =>
   datasets[0] ? `${datasets[0].name}${datasets.length > 1 ? ` +${String(datasets.length - 1)}` : ''}` : null;
 
-/** The recent list as rows, the open project first and as it is now, the rest most recent first. */
 function rows(recent: RecentProject[], open: OpenProject | null): (ProjectRow & { openedAt: string | null })[] {
   const listed = recent
     .map((r) => (r.id === open?.id ? { ...open, path: r.path, open: true, openedAt: r.openedAt } : { ...r, open: false }))

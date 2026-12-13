@@ -10,7 +10,7 @@ import { Icon } from '../ui/icons';
 import { Menu, MenuChoices, MenuItem, MenuSeparator } from '../ui/menu';
 import { useDraft, usePlaceKey } from '../ui/place';
 import { attempt } from '../ui/failure';
-import { IMPORT_TIP, addDatasetFromFile } from './Sidebar';
+import { IMPORT_TIP, NameField, addDatasetFromFile } from './Sidebar';
 
 /** A crash left a working copy behind: offer it back (5.11). */
 function Restore() {
@@ -44,29 +44,18 @@ function GroupPicker({ value, onChange, disabled }: { value: string | null; onCh
   const [naming, setNaming] = useState(false);
   const pill = useRef<HTMLButtonElement>(null);
   const picked = groups.find((g) => g.id === value);
-  // Enter or Escape ends the naming, and the blur that follows must not end it again.
-  const finished = useRef(false);
-  const done = (name: string | null) => {
-    if (finished.current) return;
-    finished.current = true;
-    flushSync(() => { setNaming(false); });
-    pill.current?.focus();
-    if (name) attempt(actions.createGroup(name).then((group) => { onChange(group.id); }));
-  };
   if (naming)
     return (
-      <input
-        className="picker picker-name"
-        defaultValue="New group"
-        aria-label="Name the new group. Enter creates it, Escape cancels"
-        // The field opens because the user asked to name a group.
-        autoFocus
-        onFocus={(event) => { event.currentTarget.select(); }}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') done(null);
-          if (event.key === 'Enter') done(event.currentTarget.value.trim() || null);
+      <NameField
+        icon="folder"
+        value="New group"
+        label="Name the new group"
+        hint="Enter creates it, Escape cancels"
+        onDone={(name) => {
+          flushSync(() => { setNaming(false); });
+          pill.current?.focus();
+          if (name) attempt(actions.createGroup(name).then((group) => { onChange(group.id); }));
         }}
-        onBlur={(event) => { done(event.currentTarget.value.trim() || null); }}
       />
     );
   return (
@@ -86,13 +75,7 @@ function GroupPicker({ value, onChange, disabled }: { value: string | null; onCh
           <MenuSeparator />
         </>
       )}
-      <MenuItem
-        icon="plus"
-        onClick={() => {
-          finished.current = false;
-          setNaming(true);
-        }}
-      >
+      <MenuItem icon="plus" onClick={() => { setNaming(true); }}>
         New group
       </MenuItem>
       {picked && (
@@ -110,13 +93,7 @@ export function Start({ groupId }: { groupId: string | null }) {
   const recent = useRecentProjects();
   const session = useSession();
   const first = recent?.length === 0 && session === null;
-  // Set from a group's plus; the picker changes it here, and a new group's plus sets it again.
   const [picked, setPicked] = useState(groupId);
-  const [from, setFrom] = useState(groupId);
-  if (from !== groupId) {
-    setFrom(groupId);
-    setPicked(groupId);
-  }
   const group = useGroups().find((g) => g.id === picked)?.id ?? null;
   const [question, setQuestion, clearQuestion] = useDraft(key, 'question', '');
   const [file, setFile, clearFile] = useDraft<PickedFile | null>(key, 'file', null);

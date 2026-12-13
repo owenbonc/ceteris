@@ -121,3 +121,20 @@ test('a group opens in the sidebar from Search and takes focus there', async () 
   expect(group.getAttribute('aria-expanded')).toBe('true');
   expect(screen.getByRole('button', { name: 'House prices' })).toBeTruthy();
 });
+
+test('Ctrl+K does nothing while a dialog or a rename field is open', async () => {
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: /Dissertation: group menu/ }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+  const field = screen.getByRole('textbox', { name: 'Rename the group Dissertation' });
+  await waitFor(() => { expect(document.activeElement).toBe(field); });
+  await user.keyboard('{Control>}k{/Control}');
+  expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull();
+  await user.keyboard('{Escape}');
+
+  await user.click(screen.getByRole('button', { name: /Dissertation: group menu/ }));
+  await user.click(await screen.findByRole('menuitem', { name: /Delete group/ }));
+  expect(await screen.findByRole('alertdialog')).toBeTruthy();
+  await user.keyboard('{Control>}k{/Control}');
+  expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull();
+});

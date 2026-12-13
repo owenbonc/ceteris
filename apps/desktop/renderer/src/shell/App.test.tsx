@@ -50,7 +50,6 @@ test('no label anywhere says Open project, Open file or Open saved work: the con
   );
   const offending: string[] = [];
   for (const file of sources.flat()) {
-    // Comments may say why the words are avoided; only code reaches the screen.
     const code = (await readFile(file, 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     if (/open (project|file|saved work)/i.test(code.replace(/the open project/gi, ''))) offending.push(file);
   }

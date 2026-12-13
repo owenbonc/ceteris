@@ -270,6 +270,25 @@ test('renaming a group hands focus back to its row; collapsing the sidebar focus
   expect(errors).toEqual([]);
 });
 
+test('Import project cancelled leaves the open project open', async () => {
+  const crumb = page.locator('.crumb');
+  await expect(crumb).toBeVisible();
+  const before = await crumb.textContent();
+  await ceteris.evaluate(({ dialog }) => {
+    const shown = globalThis as { picks?: number };
+    shown.picks = 0;
+    Object.assign(dialog, {
+      showOpenDialog: () => {
+        shown.picks = (shown.picks ?? 0) + 1;
+        return Promise.resolve({ canceled: true, filePaths: [] });
+      },
+    });
+  });
+  await file('Import Project…');
+  await expect.poll(() => ceteris.evaluate(() => (globalThis as { picks?: number }).picks)).toBe(1);
+  await expect(crumb).toHaveText(before ?? '');
+});
+
 test('Import project on the start screen files the chosen file in the picked group', async () => {
   const target = path.join(dir, 'class again.ctrs');
   await file('Close Project');

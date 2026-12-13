@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { actions } from '../state';
 import { TipProvider } from '../ui/buttons';
+import { App } from './App';
 import { Start } from './Start';
 
 const groups = [
@@ -94,4 +95,17 @@ test('New group is named in place, then picked', async () => {
 test('the start screen carries no line about data staying on the device', async () => {
   await shown(null);
   expect(screen.queryByText(/never leaves this device/)).toBeNull();
+});
+
+test('a group’s plus sets the picker again after another group’s plus', async () => {
+  render(<App />);
+  await act(() => Promise.resolve());
+  act(() => {
+    actions.navigate({ screen: 'start', groupId: 'g1' });
+  });
+  expect(screen.getByRole('button', { name: 'Group: Dissertation' })).toBeTruthy();
+  act(() => {
+    actions.navigate({ screen: 'start', groupId: 'g2' });
+  });
+  expect(screen.getByRole('button', { name: 'Group: Problem sets' })).toBeTruthy();
 });
