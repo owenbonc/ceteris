@@ -251,7 +251,7 @@ describe('the term builder offers what exists (5.5)', () => {
     const { onDone } = await open();
     await user.click(screen.getByRole('tab', { name: 'Power' }));
     await pick(user, panel('Power'), 'Variable to raise to the power', 'exper');
-    expect(within(panel('Power')).getByRole('status').textContent).toBe('Already exists as expersq');
+    expect(within(panel('Power')).queryByRole('status')?.textContent).toBe('Already exists as expersq');
     expect(within(panel('Power')).queryByRole('textbox', { name: 'Name' })).toBeNull();
     await user.click(within(panel('Power')).getByRole('button', { name: 'Add to tray' }));
     expect(onDone).toHaveBeenCalledWith({ column: 'expersq' });
@@ -265,7 +265,7 @@ describe('the term builder offers what exists (5.5)', () => {
     await user.click(screen.getByRole('tab', { name: 'Interaction' }));
     await pick(user, panel('Interaction'), 'First variable', 'exper');
     await pick(user, panel('Interaction'), 'Second variable', 'educ');
-    expect(within(panel('Interaction')).getByRole('status').textContent).toBe('Already exists as educ_exper');
+    expect(within(panel('Interaction')).queryByRole('status')?.textContent).toBe('Already exists as educ_exper');
     await user.click(within(panel('Interaction')).getByRole('button', { name: 'Add to tray' }));
     expect(onDone).toHaveBeenCalledWith({ term: 'ix' });
     await user.click(screen.getByRole('tab', { name: 'Power' }));
@@ -279,7 +279,7 @@ describe('the term builder offers what exists (5.5)', () => {
     const user = userEvent.setup();
     const { onDone } = await open(true);
     await pick(user, panel('Log'), 'Variable to log', 'wage');
-    expect(within(panel('Log')).getByRole('status').textContent).toBe('Already exists as lwage');
+    expect(within(panel('Log')).queryByRole('status')?.textContent).toBe('Already exists as lwage');
     await user.click(within(panel('Log')).getByRole('button', { name: 'Use as variable of interest' }));
     expect(onDone).toHaveBeenCalledWith({ column: 'lwage' });
   });
