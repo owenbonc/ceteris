@@ -59,5 +59,7 @@ pnpm typecheck
 pnpm lint
 pnpm test                 # vitest
 (cd engine && uv run pytest)
-scripts/verify.sh         # the definition of done; `secrets` runs only the history scan
+scripts/verify.sh         # the definition of done; `secrets` runs only the history scan (the pre-push hook)
+scripts/agent-setup.sh <base-ref>                   # first step in every agent worktree: reset to the base, identity, install
+node scripts/merge-gate.mjs <pr> owenbonc/ceteris   # the only way a PR merges: Review lines filled, CI green
 ```
