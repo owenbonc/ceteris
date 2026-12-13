@@ -308,7 +308,9 @@ describe('Compare', () => {
     render(wrap(threadId, <views.Compare threadId={threadId} runIds={[r1, r2]} onClose={() => undefined} />));
     await screen.findByRole('table');
     await userEvent.setup().click(screen.getByRole('button', { name: "Test Run 2's extra terms" }));
-    expect(await screen.findByText(/It tests the variable of interest’s terms, so it shows once Run 2 is looked at/)).toBeTruthy();
+    await waitFor(() => {
+      expect(page()).toContain('It tests the variable of interest’s terms, so it shows once Run 2 is looked at');
+    });
     expect(page()).not.toContain('24.61');
     expect(page()).not.toContain('tenure and south matter together');
   });
@@ -464,7 +466,7 @@ describe('Report', () => {
     await store.actions.newEstimand('Does experience raise wages?', hash);
     const second = project().threads[1]?.id ?? '';
     await report(second);
-    expect(screen.getByText('Exploratory: started after seeing the result of “Does schooling raise wages?”')).toBeTruthy();
+    expect(page()).toContain('Exploratory: started after seeing the result of “Does schooling raise wages?”');
     expect(screen.getByText('2 estimands: 1 planned, 1 exploratory')).toBeTruthy();
   });
 

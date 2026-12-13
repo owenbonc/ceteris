@@ -9,7 +9,7 @@ import { loadReport, type ReportData } from './load';
 import { ReportBody } from './ReportBody';
 
 /** The report as one HTML file, drawn from the masked views, so it holds hidden numbers only for runs looked at (rule 5). */
-export const reportHtml = (data: ReportData, title: string) =>
+const reportHtml = (data: ReportData, title: string) =>
   reportFile(title, data.version, (precision) => <ReportBody data={data} precision={precision} />);
 
 /** Saves the report where the user picks in main's dialog; the path, or null when cancelled. */
