@@ -1,4 +1,4 @@
-import { termRecipe, type CleanBlock, type LogEntry, type LookEntry, type Project, type Run, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
+import { termRecipe, type CleanBlock, type ColumnMeta, type LogEntry, type LookEntry, type Project, type Run, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
 import type { Coef, EstimateResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
 import { describe, expect, it } from 'vitest';
 import { Bridge } from './bridge';
@@ -68,6 +68,7 @@ type ProjectChange = {
   pipelines?: Project['pipelines'];
   recipes?: Project['recipes'];
   terms?: TermRecipe[];
+  columns?: ColumnMeta[];
 };
 /** A project holding the runs, with two estimands on educ (t1, t2); pipelines b, d (rename), g and recipes c, e, f. */
 function makeProject(runs: Run[], { focus = { column: 'educ' }, smallSample = true, ...change }: ProjectChange = {}): Project {
@@ -88,7 +89,7 @@ function makeProject(runs: Run[], { focus = { column: 'educ' }, smallSample = tr
     createdAt: at,
     track: 'data-first',
     workflow: 'regression-cross-section',
-    datasets: [{ meta: { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('a'), columns: [] }, clean: [], terms: change.terms ?? recipes, overlap: [] }],
+    datasets: [{ meta: { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('a'), columns: change.columns ?? [] }, clean: [], terms: change.terms ?? recipes, overlap: [] }],
     pipelines: change.pipelines ?? { [hash('b')]: [], [hash('d')]: [toSchooling], [hash('g')]: [dropMissing] },
     recipes: change.recipes ?? { [hash('c')]: recipes, [hash('e')]: recipes, [hash('f')]: schoolingRecipes },
     threads: [thread('t1'), thread('t2')],
@@ -99,7 +100,7 @@ function makeProject(runs: Run[], { focus = { column: 'educ' }, smallSample = tr
 
 // Numbers rule 5 may hide sit at 1000 and up; standard errors and other terms' numbers stay below, so a walk over a
 // view finds any hidden number that got through.
-const secretTerms = new Set([...builtFromEduc, 'schooling']);
+const secretTerms = new Set([...builtFromEduc, 'schooling', 'sales', 'lsales', 'lsales_roe', 'lsalessq', 'revenue', 'lrevenue', 'lrevenue_roe']);
 let serial = 1000;
 const secret = () => serial++ + 0.5;
 const coef = (term: string, i: number): Coef => {
@@ -126,11 +127,20 @@ const testResult = (test: TestResult['test'], terms?: string[]): TestResult => (
   hc3: { statistic: secret(), p: secret(), oneSidedP: secret() },
 });
 
-function fakeEngine() {
+/** frame: the columns the engine infers on a run's built frame, under its names there. */
+function fakeEngine(frame: ColumnMeta[]) {
   const calls: RequestType[] = [];
   const focuses: string[] = [];
+  const logs: string[][] = [];
   const gates = new Map<RequestType, Promise<undefined>>();
   const handlers: { [T in RequestType]?: (payload: Payload<T>) => Result<T> } = {
+    applyPipeline: ({ dataset }) => ({
+      meta: { name: 'frame', format: 'sample', rows: 200, hash: dataset, columns: frame },
+      pipelineHash: hash('b'),
+      recipeHash: hash('c'),
+      effects: [],
+      warnings: [],
+    }),
     estimate: ({ spec, focus, smallSample }): EstimateResult => {
       focuses.push(focus);
       return {
@@ -150,17 +160,21 @@ function fakeEngine() {
       const { hc3, ...result } = testResult(test.kind, test.kind === 'joint' ? test.terms : undefined);
       return smallSample ? { ...result, hc3 } : result;
     },
-    helper: () => ({
-      kind: 'quadratic',
-      at: 12.56,
-      marginal: { estimate: secret(), se: 0.5, ci: [secret(), secret()] },
-      turningPoint: { estimate: secret(), se: 0.6, ci: [secret(), secret()] },
-      sharePast: 0.25,
-    }),
+    helper: (payload) => {
+      logs.push(payload.logs);
+      return {
+        kind: 'quadratic',
+        at: 12.56,
+        marginal: { estimate: secret(), se: 0.5, ci: [secret(), secret()] },
+        turningPoint: { estimate: secret(), se: 0.6, ci: [secret(), secret()] },
+        sharePast: 0.25,
+      };
+    },
   };
   return {
     calls,
     focuses,
+    logs,
     /** Holds the next answers of this type until the returned function is called. */
     gate(type: RequestType): () => void {
       const { promise, resolve } = Promise.withResolvers<undefined>();
@@ -184,8 +198,9 @@ function fakeEngine() {
 function setup({
   appendLook = () => Promise.resolve(),
   record = () => Promise.resolve(),
-}: { appendLook?: (entry: LookEntry) => Promise<void>; record?: () => Promise<void> } = {}) {
-  const engine = fakeEngine();
+  frame = [],
+}: { appendLook?: (entry: LookEntry) => Promise<void>; record?: () => Promise<void>; frame?: ColumnMeta[] } = {}) {
+  const engine = fakeEngine(frame);
   const looks: LookEntry[] = [];
   const records: [string, RunResults][] = [];
   const bridge = new Bridge({
@@ -365,6 +380,118 @@ describe('a run the project cannot place', () => {
   });
 });
 
+describe('columns of type log', () => {
+  it('reach the logs helper under the run’s frame names, and a changed type asks the engine again', async () => {
+    const toLogPay: CleanBlock = { id: 'b3', enabled: true, kind: 'rename', params: { from: 'lwage', to: 'logpay' } };
+    const columns: ColumnMeta[] = [
+      { name: 'lwage', kind: 'log', logOf: 'wage' },
+      { name: 'educ', kind: 'numeric' },
+      { name: 'lexper', kind: 'log', logOf: 'exper' },
+    ];
+    const run = makeRun('A', { pipelineHash: hash('h') });
+    const project = makeProject([run], { columns, pipelines: { [hash('h')]: [toLogPay] } });
+    const { bridge, engine } = setup();
+    const logs = { kind: 'logs', term: 'exper' } as const;
+    await bridge.helper(project, 'A', logs);
+    await bridge.helper(project, 'A', logs);
+    const numeric = makeProject([run], { columns: columns.slice(1), pipelines: { [hash('h')]: [toLogPay] } });
+    await bridge.helper(numeric, 'A', logs);
+    expect(engine.logs).toEqual([['logpay', 'lexper'], ['lexper']]);
+  });
+});
+
+// CEOSAL1: the focus sales, its log lsales in the model, and terms built from lsales.
+describe('a column that is the log of the focus', () => {
+  const ceoRecipes: TermRecipe[] = [
+    { id: 'r1', name: 'lsales_roe', kind: 'interaction', inputs: ['lsales', 'roe'], params: {} },
+    { id: 'r2', name: 'lsalessq', kind: 'power', inputs: ['lsales'], params: { power: 2 } },
+  ];
+  const typed = (lsales: ColumnMeta): ColumnMeta[] => [
+    { name: 'salary', kind: 'numeric' },
+    { name: 'lsalary', kind: 'log', logOf: 'salary' },
+    { name: 'sales', kind: 'numeric' },
+    lsales,
+    { name: 'roe', kind: 'numeric' },
+  ];
+  const asLog = typed({ name: 'lsales', kind: 'log', logOf: 'sales' });
+  const asNumber = typed({ name: 'lsales', kind: 'numeric' });
+  const ceoRun = (id: string, regressors = ['sales', 'lsales', 'roe', 'lsales_roe', 'lsalessq']) =>
+    makeRun(id, { spec: { outcome: 'lsalary', regressors } });
+  const ceoProject = (runs: Run[], columns: ColumnMeta[]) => makeProject(runs, { focus: { column: 'sales' }, columns, recipes: { [hash('c')]: ceoRecipes } });
+
+  /** Every view before the look that involves lsales or a term built from it. */
+  async function viewsOfLsales(bridge: Bridge, columns: ColumnMeta[]) {
+    const [full, smaller] = [ceoRun('A'), ceoRun('S', ['sales', 'roe'])];
+    const project = ceoProject([full, smaller], columns);
+    return {
+      estimate: await bridge.estimate(project, 'A'),
+      withheld: [
+        await bridge.test(project, 'A', joint(['lsales', 'roe'])),
+        await bridge.test(project, 'A', { kind: 'linear', combination: [{ term: 'lsales_roe', weight: 1 }], value: 0 }),
+        await bridge.test(project, 'A', { kind: 'restrictions', restrictions: [{ combination: [{ term: 'lsalessq', weight: 1 }], value: 0 }] }),
+        await bridge.test(project, 'A', nested(smaller)),
+        await bridge.test(project, 'S', nested(full)),
+        await bridge.helper(project, 'A', { kind: 'logs', term: 'lsales' }),
+        await bridge.helper(project, 'A', { kind: 'quadratic', term: 'lsales', square: 'lsalessq' }),
+        await bridge.helper(project, 'A', { kind: 'interaction', term: 'lsales', by: 'roe', interaction: 'lsales_roe' }),
+      ],
+      roe: await bridge.test(project, 'A', joint(['roe'])),
+    };
+  }
+
+  it('hides it, and every recipe built from it, in estimates, tests and helpers before the look, when its type says so', async () => {
+    const { estimate, withheld, roe } = await viewsOfLsales(setup().bridge, asLog);
+    expect(states(estimate)).toMatchObject({ sales: 'hidden', lsales: 'hidden', lsales_roe: 'hidden', lsalessq: 'hidden', roe: 'shown' });
+    expect(leaks(estimate)).toEqual([]);
+    expect(withheld.map((view) => view.state)).toEqual(Array(withheld.length).fill('withheld'));
+    expect(roe.state).toBe('shown');
+  });
+
+  it('hides it when the data show it is that log row by row, though its type was changed to numeric', async () => {
+    const { bridge } = setup({ frame: asLog });
+    const { estimate, withheld } = await viewsOfLsales(bridge, asNumber);
+    expect(states(estimate)).toMatchObject({ lsales: 'hidden', lsales_roe: 'hidden', lsalessq: 'hidden', roe: 'shown' });
+    expect(withheld.map((view) => view.state)).toEqual(Array(withheld.length).fill('withheld'));
+  });
+
+  it('hides it under Renames of both the log and the focus, by its type and by the data', async () => {
+    const renames: CleanBlock[] = [
+      { id: 'b1', enabled: true, kind: 'rename', params: { from: 'sales', to: 'revenue' } },
+      { id: 'b2', enabled: true, kind: 'rename', params: { from: 'lsales', to: 'lrevenue' } },
+    ];
+    const run = makeRun('A', { pipelineHash: hash('d'), spec: { outcome: 'lsalary', regressors: ['revenue', 'lrevenue', 'roe', 'lrevenue_roe'] } });
+    const renamed = (columns: ColumnMeta[]) =>
+      makeProject([run], {
+        focus: { column: 'sales' },
+        columns,
+        pipelines: { [hash('d')]: renames },
+        recipes: { [hash('c')]: [{ id: 'r1', name: 'lrevenue_roe', kind: 'interaction', inputs: ['lrevenue', 'roe'], params: {} }] },
+      });
+    const byType = await setup().bridge.estimate(renamed(asLog), 'A');
+    const byData = await setup({ frame: [{ name: 'lrevenue', kind: 'log', logOf: 'revenue' }] }).bridge.estimate(renamed(asNumber), 'A');
+    for (const view of [byType, byData]) {
+      expect(states(view)).toMatchObject({ revenue: 'hidden', lrevenue: 'hidden', lrevenue_roe: 'hidden', roe: 'shown' });
+    }
+  });
+
+  it('asks the engine once for the logs in a frame that several runs use', async () => {
+    const { bridge, engine } = setup();
+    const project = ceoProject([ceoRun('A'), ceoRun('S', ['sales', 'roe'])], asLog);
+    await bridge.estimate(project, 'A');
+    await bridge.estimate(project, 'S');
+    expect(engine.calls).toEqual(['applyPipeline', 'estimate', 'estimate']);
+  });
+
+  it('hides it from the next view on once its type is set after the run was estimated', async () => {
+    const { bridge } = setup();
+    expect(states(await bridge.estimate(ceoProject([ceoRun('A')], asNumber), 'A'))).toMatchObject({ lsales: 'shown', lsalessq: 'shown' });
+    const project = ceoProject([ceoRun('A')], asLog);
+    expect(states(await bridge.estimate(project, 'A'))).toMatchObject({ lsales: 'hidden', lsalessq: 'hidden' });
+    expect((await bridge.test(project, 'A', joint(['lsalessq']))).state).toBe('withheld');
+    expect((await bridge.helper(project, 'A', { kind: 'logs', term: 'lsales' })).state).toBe('withheld');
+  });
+});
+
 describe('reveal', () => {
   it('logs the look before returning the full result, once', async () => {
     const { bridge, looks } = setup();
@@ -530,7 +657,7 @@ describe('the project file', () => {
     await bridge.estimate(makeProject(runs, { smallSample: false }), 'A');
     await bridge.estimate(makeProject(runs), 'A');
     await bridge.estimate(makeProject(runs, { smallSample: false }), 'A');
-    expect(engine.calls).toEqual(['estimate', 'estimate']);
+    expect(engine.calls).toEqual(['applyPipeline', 'estimate', 'estimate']);
   });
 
   it('runs a run’s recorded tests again under the small-sample rule, and records them with its result (rule 10)', async () => {
@@ -546,7 +673,7 @@ describe('the project file', () => {
     await bridge.estimate(makeProject(tested), 'A');
     expect(records.at(-1)).toEqual(['A', underRule]);
     await bridge.test(makeProject(tested), 'A', educ);
-    expect(engine.calls).toEqual(['estimate', 'runTest', 'estimate', 'runTest']);
+    expect(engine.calls).toEqual(['applyPipeline', 'estimate', 'runTest', 'estimate', 'runTest']);
 
     bridge.open(makeProject(tested), []);
     await bridge.estimate(makeProject(tested), 'A');
@@ -570,7 +697,7 @@ describe('the project file', () => {
     await expect(bridge.reveal('A')).rejects.toThrow('estimated');
     fail = false;
     await bridge.estimate(project, 'A');
-    expect(engine.calls).toEqual(['estimate', 'estimate']);
+    expect(engine.calls).toEqual(['applyPipeline', 'estimate', 'estimate']);
     expect(records.map(([runId]) => runId)).toEqual(['A']);
   });
 

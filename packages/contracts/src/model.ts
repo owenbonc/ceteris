@@ -15,10 +15,15 @@ export type FileFormat = z.infer<typeof fileFormat>;
 export const sampleName = z.enum(['wage1', 'wage2', 'gpa1', 'hprice1', 'ceosal1', '401ksubs']);
 export type SampleName = z.infer<typeof sampleName>;
 
-export const columnKind = z.enum(['numeric', 'binary', 'categorical', 'text', 'date']);
+export const columnKind = z.enum(['numeric', 'log', 'binary', 'categorical', 'text', 'date']);
 export type ColumnKind = z.infer<typeof columnKind>;
 
-export const columnMeta = z.strictObject({ name, kind: columnKind, description: z.string().optional() });
+const column = { name, description: z.string().optional() };
+// logOf: the variable a log column is the log of, worded in the readings ("log of wage", 5.1).
+export const columnMeta = z.discriminatedUnion('kind', [
+  z.strictObject({ ...column, kind: columnKind.exclude(['log']) }),
+  z.strictObject({ ...column, kind: z.literal('log'), logOf: name }),
+]);
 export type ColumnMeta = z.infer<typeof columnMeta>;
 
 export const datasetMeta = z.strictObject({

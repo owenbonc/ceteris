@@ -3,14 +3,21 @@ import type { CoefView, FitView, HelperRequest, HelperView, Run, RunView, TermRe
 import type { EstimateResult, HelperResult, TestResult } from '@ceteris/contracts/engine';
 import { sameModel, termNames } from '@ceteris/project';
 
-/** The focus and every term built from it, however indirectly: powers, logs, rescales, interactions, dummies. */
-export function builtFrom(focus: string, recipes: TermRecipe[]): Set<string> {
+/** A column of a run's frame that is the log of another, both under their names in that frame. */
+export type LogColumn = { name: string; of: string };
+
+/**
+ * The focus and every term built from it, however indirectly: powers, logs (built in Model or columns that are logs,
+ * 5.1), rescales, interactions, dummies.
+ */
+export function builtFrom(focus: string, recipes: TermRecipe[], logs: LogColumn[]): Set<string> {
+  const edges = [...recipes.map((r) => ({ inputs: r.inputs, names: termNames(r) })), ...logs.map((l) => ({ inputs: [l.of], names: [l.name] }))];
   const hidden = new Set([focus]);
   for (let grew = true; grew; ) {
     grew = false;
-    for (const recipe of recipes) {
-      if (recipe.inputs.some((input) => hidden.has(input))) {
-        for (const name of termNames(recipe)) {
+    for (const { inputs, names } of edges) {
+      if (inputs.some((input) => hidden.has(input))) {
+        for (const name of names) {
           if (!hidden.has(name)) {
             hidden.add(name);
             grew = true;

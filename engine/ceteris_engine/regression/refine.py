@@ -256,11 +256,17 @@ _LOG_FORMS = {
 
 
 def helper(
-    frame: pd.DataFrame, spec: ModelSpec, request: HelperRequest, *, recipes: list[TermRecipe], small_sample: bool
+    frame: pd.DataFrame,
+    spec: ModelSpec,
+    request: HelperRequest,
+    *,
+    recipes: list[TermRecipe],
+    log_columns: list[str],
+    small_sample: bool,
 ) -> HelperResult:
     """Log readings, a quadratic's marginal effect and turning point (delta method), or an interaction's effect at
     values of by (its sample mean unless values are given), each with its SE and confidence interval under spec's SE
-    type. recipes tell which terms are logs."""
+    type. The log recipes and log_columns, the frame's columns of type log (5.1), tell which terms are logs."""
     f = fit(frame, spec, small_sample=small_sample)
     exog = f.sample.exog
     absent = [request[key] for key in ("term", "square", "interaction") if key in request and request[key] not in exog]
@@ -269,7 +275,7 @@ def helper(
     term = request["term"]
 
     if request["kind"] == "logs":
-        logs = {recipe["name"] for recipe in recipes if recipe["kind"] == "log"}
+        logs = {recipe["name"] for recipe in recipes if recipe["kind"] == "log"}.union(log_columns)
         form = _LOG_FORMS.get((spec["outcome"] in logs, term in logs))
         if form is None:
             raise EngineError("bad-request", f"Neither {term} nor the outcome is a log, so there is no log reading.")

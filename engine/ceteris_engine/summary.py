@@ -32,7 +32,7 @@ def _summary(frame: pd.DataFrame, name: str, kind: str) -> dict[str, Any]:
     if kind == "categorical":
         frequencies = [{"value": cell(value), "count": int(n)} for value, n in values.value_counts().items()]
         return {"kind": "categorical", **counts, "frequencies": frequencies}
-    if kind not in ("numeric", "binary"):
+    if kind not in ("numeric", "log", "binary"):
         return {"kind": "other", **counts}
     x = numbers(frame, name)
     q1, median, q3 = x.quantile([0.25, 0.5, 0.75])
