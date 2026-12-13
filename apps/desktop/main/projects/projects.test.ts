@@ -785,6 +785,24 @@ describe('archiving and the sidebar’s layout', () => {
     expect(await invoke('sidebar:get')).toEqual({ first: 'projects', sort: 'name', folded: { groups: true, projects: false } });
   });
 
+  it('loads a list saved without folds whole, with both sections unfolded, and sets nothing aside', async () => {
+    await two();
+    const group = await invoke('groups:create', { name: 'Thesis' });
+    await invoke('groups:move', { groupId: group.id, projectId: 'p1' });
+    await invoke('project:archive', { projectId: 'p2', archived: true });
+    await invoke('sidebar:set', { first: 'projects', sort: 'name', folded: { groups: false, projects: false } });
+    const settings = path.join(userData, 'projects.json');
+    const saved = JSON.parse(await readFile(settings, 'utf8')) as { sidebar: Record<string, unknown> };
+    delete saved.sidebar.folded;
+    await writeFile(settings, JSON.stringify(saved));
+    main = handlers();
+    expect(await invoke('sidebar:get')).toEqual({ first: 'projects', sort: 'name', folded: { groups: false, projects: false } });
+    expect(await invoke('project:recent')).toHaveLength(2);
+    expect(await invoke('project:archived')).toEqual(['p2']);
+    expect(await invoke('groups:list')).toEqual([{ ...group, projects: ['p1'] }]);
+    expect((await readdir(userData)).filter((name) => name.startsWith('projects.unreadable-'))).toEqual([]);
+  });
+
   it('sets aside a list with a sort it doesn’t know, or without the archived marks and layout, as unreadable', async () => {
     const settings = path.join(userData, 'projects.json');
     const aside = async () => (await readdir(userData)).filter((name) => /^projects\.unreadable-.+\.json$/.test(name));

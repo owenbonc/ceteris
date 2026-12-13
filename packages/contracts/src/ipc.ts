@@ -43,7 +43,7 @@ export type RecentProject = z.infer<typeof recentProject>;
 export const sidebarLayout = z.strictObject({
   first: z.enum(['groups', 'projects']),
   sort: z.enum(['recent', 'name', 'created']),
-  folded: z.strictObject({ groups: z.boolean(), projects: z.boolean() }),
+  folded: z.strictObject({ groups: z.boolean(), projects: z.boolean() }).default({ groups: false, projects: false }),
 });
 export type SidebarLayout = z.infer<typeof sidebarLayout>;
 export type SidebarSort = SidebarLayout['sort'];
