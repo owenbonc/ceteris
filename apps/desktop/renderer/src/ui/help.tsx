@@ -66,6 +66,14 @@ export const WHY: HelpEntry[] = [
     source: "CMA and European Commission guidance on econometric evidence.",
   },
   {
+    id: 'prespecified',
+    title: 'Why lock before looking',
+    rule: 'This is how confirmatory analysis works: you settle the model first, then look at the result.',
+    why: "Seeing the result only once the model is settled puts the decision before the look, so the result can't shape the model.",
+    means: 'Report this model and it is labelled Pre-specified. You can still change the model afterwards; the report then says it was chosen after looking.',
+    source: 'CMA and European Commission guidance on econometric evidence.',
+  },
+  {
     id: 'sample',
     title: "No rows dropped to improve fit",
     rule: "Clean can drop or mark rows for reasons of validity. Unusual points are flagged, never deleted from the main model; the estimate without them is a Robustness row. A filter on the outcome shows a selection warning.",

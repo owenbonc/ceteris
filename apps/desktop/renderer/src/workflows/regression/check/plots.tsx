@@ -1,7 +1,6 @@
 // Check's plots from the engine's diagnose result (5.6): one series each, drawn in the chart mark on white, with a text
-// alternative. Scales come from the points' range only; every number shown comes from the engine.
+// alternative. The points and any level line come from the engine; this module only maps them onto the plot's scale.
 import { useId } from 'react';
-import { formatValue } from '../../../ui/format';
 
 const W = 640;
 const H = 260;
@@ -120,6 +119,3 @@ export function Bar({ value, max }: { value: number; max: number }) {
     </svg>
   );
 }
-
-/** The cut-off for a row's Cook's distance, 4 / n, as its plot labels it. */
-export const cookCut = (n: number) => ({ at: 4 / n, label: `4 / n = ${formatValue(4 / n)}` });

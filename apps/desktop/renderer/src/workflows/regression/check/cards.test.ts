@@ -1,8 +1,8 @@
 // The card rules: criterion 12 (no untestable card ever looks fine), criterion 10's 5 percent rule, the lock's open
 // cards (criterion 8) and when Why switch is asked (4.3).
-import type { CardState, Project, Run, TestKind, TestView, Thread } from '@ceteris/contracts';
+import type { CardState, LogEntry, TestKind, TestView } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
-import { asksWhySwitch, CARDS, cardStatus, currentRun, DIAGNOSTICS, openCards, ORDER, REASONING, rejects, type CardId, type Verdicts } from './cards';
+import { asksWhySwitch, CARDS, cardStatus, DIAGNOSTICS, firstLook, labelIfLocked, openCards, ORDER, REASONING, rejects, type CardId, type Verdicts } from './cards';
 
 const STATES: CardState['status'][] = ['not-checked', 'looks-fine', 'violated', 'cant-test', 'reasoned'];
 const UNTESTABLE: CardId[] = ['mlr2', 'mlr4'];
@@ -43,7 +43,6 @@ describe('criterion 12: an untestable card never shows looks fine', () => {
     expect(cardStatus('mlr2', context([reasoned('mlr2')]))).toBe('reasoned');
     expect(cardStatus('mlr4', context(REASONING.slice(0, 3).map((r) => reasoned(r.id))))).toBe('cant-test');
     expect(cardStatus('mlr4', context(REASONING.map((r) => reasoned(r.id))))).toBe('reasoned');
-    expect(CARDS.mlr2.testable || CARDS.mlr4.testable).toBe(false);
   });
 });
 
@@ -84,43 +83,36 @@ describe('criterion 8: the cards a lock leaves open', () => {
   });
 });
 
-const run = (id: string, lookedAt?: string): Run => ({
-  id,
-  threadId: 't',
-  createdAt: '2026-12-13T10:00:00.000Z',
-  spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC1' },
-  pipelineHash: 'b'.repeat(64),
-  recipeHash: 'c'.repeat(64),
-  tests: [],
-  ...(lookedAt !== undefined && { lookedAt }),
-});
-const thread = (lockedRunId: string | null, lockLog: Thread['lockLog'] = []): Thread => ({
-  id: 't',
-  dataset: 'a'.repeat(64),
-  estimand: { text: 'q', outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: null, reading: 'causal', expected: null },
-  smallSample: false,
-  lockedRunId,
-  reached: [],
-  lockLog,
-  cards: [],
-  robustness: [],
-});
-const project = (runs: Run[]) => ({ runs }) as Project;
 const at = '2026-12-13T11:00:00.000Z';
+const spec = { outcome: 'lwage', regressors: ['educ'], se: 'HC1' as const };
+const ran = (runId: string): LogEntry => ({ type: 'run', at, runId, threadId: 't', spec, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64) });
+const locked = (runId: string): LogEntry[] => [
+  { type: 'lock', at, threadId: 't', runId, openCards: [] },
+  { type: 'look', at, runId, threadId: 't' },
+];
+const unlocked = (runId: string): LogEntry => ({ type: 'unlock', at, threadId: 't', runId });
 
-describe('4.3: Why switch', () => {
-  test('only after the estimand has a look, and only for a model other than the last one locked', () => {
-    expect(asksWhySwitch(project([run('A'), run('B')]), thread(null), 'B')).toBe(false);
-    const looked = project([run('A', at), run('B')]);
-    const lockedA = [{ at, runId: 'A', openCards: [] }];
-    expect(asksWhySwitch(looked, thread('A', lockedA), 'A')).toBe(false);
-    expect(asksWhySwitch(looked, thread(null, [...lockedA, { at, runId: null, openCards: [] }]), 'B')).toBe(true);
-    expect(asksWhySwitch(looked, thread(null, [...lockedA, { at, runId: null, openCards: [] }]), 'A')).toBe(false);
+describe('4.3: Why switch and the first look', () => {
+  test('only after the first look, and only for a model other than the last one locked', () => {
+    const log = [ran('A'), ran('B')];
+    expect(firstLook(log, 't')).toBe(true);
+    expect(asksWhySwitch(log, 't', 'B')).toBe(false);
+    const lookedA = [...log, ...locked('A')];
+    expect(firstLook(lookedA, 't')).toBe(false);
+    expect(asksWhySwitch(lookedA, 't', 'A')).toBe(false);
+    expect(asksWhySwitch([...lookedA, unlocked('A')], 't', 'B')).toBe(true);
+    expect(labelIfLocked([...lookedA, unlocked('A')], 't', 'B')).toEqual({ kind: 'chosen-after', looked: 1, of: 2 });
+    // Another estimand's look is not this one's.
+    expect(firstLook([{ type: 'look', at, runId: 'X', threadId: 'u' }], 't')).toBe(true);
   });
 
-  test("Check works on the locked run, else the estimand's latest", () => {
-    expect(currentRun(project([]), thread(null))).toBeNull();
-    expect(currentRun(project([run('A'), run('B')]), thread(null))?.id).toBe('B');
-    expect(currentRun(project([run('A'), run('B')]), thread('A'))?.id).toBe('A');
+  test("criterion 9: lock A, unlock, lock B, unlock, relock A: A is pre-specified, so relocking it asks nothing", () => {
+    const log = [ran('A'), ...locked('A'), unlocked('A'), ran('B'), ...locked('B'), unlocked('B')];
+    expect(labelIfLocked(log, 't', 'A')).toEqual({ kind: 'pre-specified' });
+    expect(asksWhySwitch(log, 't', 'A')).toBe(false);
+    expect(labelIfLocked(log, 't', 'B')).toEqual({ kind: 'chosen-after', looked: 2, of: 2 });
+    // B was the last one locked: locking it again is no switch either.
+    expect(asksWhySwitch(log, 't', 'B')).toBe(false);
+    expect(asksWhySwitch([...log, ran('C')], 't', 'C')).toBe(true);
   });
 });

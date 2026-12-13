@@ -1,7 +1,8 @@
-// The lock dialog (5.6, 4.3): never a gate. It lists the cards still open and offers Lock anyway, and after the
-// estimand's first look, locking a different model asks Why switch to this model? (optional). Focus starts on Back, so
-// Enter can't lock by accident.
+// The lock dialog (5.6, 4.3): never a gate. It opens on the estimand's first look, with its Pre-specified line, and
+// whenever cards are still open, listing them and offering Lock anyway; after the first look, locking a different model
+// asks Why switch to this model? (optional). Focus starts on Back, so Enter can't lock by accident.
 import { AlertDialog } from '@base-ui/react/alert-dialog';
+import type { ModelLabel } from '@ceteris/project';
 import { useId, useRef } from 'react';
 import { Button } from '../../../ui/buttons';
 import { InfoLink } from '../../../ui/help';
@@ -15,27 +16,35 @@ export function LockDialog({
   open,
   onOpenChange,
   cards,
+  focus,
+  firstLook,
   whySwitch,
-  firstLock,
+  label,
   onLock,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   cards: OpenCard[];
+  /** The variable of interest's name, which a first look's title names. */
+  focus: string;
+  firstLook: boolean;
   whySwitch: boolean;
-  firstLock: boolean;
-  onLock: (reason?: string) => void;
+  /** The label the model would carry if it is the one reported (5.10); null says nothing about it. */
+  label: ModelLabel | null;
+  /** Locks; true once it is locked. */
+  onLock: (reason?: string) => Promise<boolean>;
 }) {
   const back = useRef<HTMLButtonElement>(null);
   const [reason, setReason, clearReason] = useDraft(usePlaceKey(), 'why-switch', '');
   const field = useId();
   const n = cards.length;
+  const title = n > 0 ? `Lock with ${String(n)} ${n === 1 ? 'assumption' : 'assumptions'} open?` : firstLook ? `Lock this model and see the result on ${focus}?` : 'Lock this model?';
   return (
     <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
       <AlertDialog.Portal>
         <AlertDialog.Backdrop className="scrim" />
         <AlertDialog.Popup className="dlg lock-dlg" initialFocus={back}>
-          <AlertDialog.Title className="dlg-title">{n === 0 ? 'Lock this model?' : `Lock with ${String(n)} ${n === 1 ? 'assumption' : 'assumptions'} open?`}</AlertDialog.Title>
+          <AlertDialog.Title className="dlg-title">{title}</AlertDialog.Title>
           <AlertDialog.Description render={<div />} className="stack">
             {n > 0 && (
               <ul className="lock-open">
@@ -51,9 +60,9 @@ export function LockDialog({
                 ))}
               </ul>
             )}
-            {firstLock && !whySwitch && (
+            {firstLook && (
               <p className="small">
-                First lock in this estimand: <b>Pre-specified</b> if it is the model you report <InfoLink entry="label" />
+                First lock in this estimand: <b>Pre-specified</b> if it is the model you report <InfoLink entry="prespecified" />
               </p>
             )}
           </AlertDialog.Description>
@@ -75,21 +84,28 @@ export function LockDialog({
                   setReason(event.target.value);
                 }}
               />
-              <p className="small">
-                You have looked at a model in this estimand, so if you report this one its label reads <b>Chosen after looking</b>, with your reason beside it, or
-                &ldquo;no reason given&rdquo; <InfoLink entry="label" />
-              </p>
+              {label?.kind === 'chosen-after' && (
+                <p className="small">
+                  You have looked at a model in this estimand, so if you report this one its label reads{' '}
+                  <b>
+                    Chosen after looking at {label.looked} of {label.of} {label.of === 1 ? 'model' : 'models'}
+                  </b>
+                  , with your reason beside it, or &ldquo;no reason given&rdquo; <InfoLink entry="label" />
+                </p>
+              )}
             </div>
           )}
           <div className="dlg-actions">
-            <AlertDialog.Close render={<Button ref={back}>Back to the assumptions</Button>} />
+            <AlertDialog.Close render={<Button ref={back}>{n > 0 ? 'Back to the assumptions' : 'Back to Check'}</Button>} />
             <Button
               variant="primary"
               icon="lock"
               onClick={() => {
-                onLock(whySwitch && reason.trim() ? reason.trim() : undefined);
-                clearReason();
                 onOpenChange(false);
+                // A lock that fails keeps the reason for the next try.
+                void onLock(whySwitch && reason.trim() ? reason.trim() : undefined).then((locked) => {
+                  if (locked) clearReason();
+                });
               }}
             >
               {n > 0 ? 'Lock anyway' : 'Lock and see result'}

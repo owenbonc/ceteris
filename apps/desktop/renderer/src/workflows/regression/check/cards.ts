@@ -1,6 +1,7 @@
 // Check's assumption cards (5.6) as plain data and rules: the catalogue, each card's status, the cards a lock leaves open
-// and when a lock asks Why switch (4.3). Statistics come from the engine's tests; this module only reads their verdicts.
-import type { CardState, Project, Run, TestKind, TestView, Thread } from '@ceteris/contracts';
+// and what a lock would say (4.3). Statistics come from the engine; this module compares its p values with 0.05 (rule 10).
+import type { CardState, LogEntry, TestKind, TestView } from '@ceteris/contracts';
+import { modelLabel, type ModelLabel } from '@ceteris/project';
 import type { Status } from '../../../ui/status';
 
 export type CardId = 'mlr1' | 'mlr2' | 'mlr3' | 'mlr4' | 'mlr5' | 'mlr6' | 'influence';
@@ -9,8 +10,6 @@ export type ReasoningId = 'mlr4-omitted' | 'mlr4-measurement' | 'mlr4-proxy' | '
 
 type Card = {
   name: string;
-  /** Untestable cards' best status is reasoned through (rule 7). */
-  testable: boolean;
   /** The diagnostics a testable card's status follows. */
   tests: TestKind[];
   /** What breaks if the assumption fails, in one line (5.6). */
@@ -18,18 +17,18 @@ type Card = {
 };
 
 export const CARDS: Record<CardId, Card> = {
-  mlr1: { name: 'MLR.1 Linear in parameters', testable: true, tests: ['reset'], fails: 'the estimates describe the wrong shape, so they are biased' },
-  mlr3: { name: 'MLR.3 No perfect collinearity', testable: true, tests: [], fails: "the model can't be estimated at all" },
-  mlr2: { name: 'MLR.2 Random sampling', testable: false, tests: [], fails: 'cut on the outcome: biased. Cut on a regressor in the model: fine' },
-  mlr4: { name: 'MLR.4 Zero conditional mean', testable: false, tests: [], fails: "the estimate is biased, and more data doesn't fix it" },
+  mlr1: { name: 'MLR.1 Linear in parameters', tests: ['reset'], fails: 'the estimates describe the wrong shape, so they are biased' },
+  mlr3: { name: 'MLR.3 No perfect collinearity', tests: [], fails: "the model can't be estimated at all" },
+  mlr2: { name: 'MLR.2 Random sampling', tests: [], fails: 'cut on the outcome: biased. Cut on a regressor in the model: fine' },
+  mlr4: { name: 'MLR.4 Zero conditional mean', tests: [], fails: "the estimate is biased, and more data doesn't fix it" },
   mlr5: {
     name: 'MLR.5 Homoskedasticity',
-    testable: true,
+   
     tests: ['breuschPagan', 'white'],
     fails: 'classical SEs and every test built on them are wrong. The estimates stay unbiased',
   },
-  mlr6: { name: 'MLR.6 Normality', testable: true, tests: ['jarqueBera'], fails: 'classical t and F tests are off in small samples' },
-  influence: { name: 'Influential points', testable: false, tests: [], fails: '' },
+  mlr6: { name: 'MLR.6 Normality', tests: ['jarqueBera'], fails: 'classical t and F tests are off in small samples' },
+  influence: { name: 'Influential points', tests: [], fails: '' },
 };
 
 export const GROUPS: { name: string; cards: CardId[] }[] = [
@@ -84,6 +83,10 @@ export function cardStatus(card: CardId, { cards, verdicts, estimated }: { cards
   return found.every((v) => v === false) ? 'looks-fine' : 'not-checked';
 }
 
+/** "2 of 4 reasoned": MLR.4's reasoning cards marked reasoned through. */
+export const reasonedLine = (cards: CardState[]) =>
+  `${String(REASONING.filter((r) => reasonedStatus(cards, r.id) === 'reasoned').length)} of ${String(REASONING.length)} reasoned`;
+
 /** The cards a lock leaves open: testable ones not checked, untestable ones not reasoned through (5.6). */
 export function openCards(context: Parameters<typeof cardStatus>[1]): CardId[] {
   return ORDER.filter((card) => {
@@ -92,15 +95,22 @@ export function openCards(context: Parameters<typeof cardStatus>[1]): CardId[] {
   });
 }
 
-/** The run Check works on: the locked one, else the estimand's latest. */
-export function currentRun(project: Project, thread: Thread): Run | null {
-  const runs = project.runs.filter((r) => r.threadId === thread.id);
-  return runs.find((r) => r.id === thread.lockedRunId) ?? runs.at(-1) ?? null;
+const ofThread = (log: LogEntry[], threadId: string) => log.filter((entry) => 'threadId' in entry && entry.threadId === threadId);
+
+/** No result of the estimand has been shown yet: its next lock is its first look (4.3). */
+export const firstLook = (log: LogEntry[], threadId: string) => !ofThread(log, threadId).some((entry) => entry.type === 'look');
+
+/** The 5.10 label the run would carry if this lock's model is the one reported. */
+export function labelIfLocked(log: LogEntry[], threadId: string, runId: string): ModelLabel | null {
+  // modelLabel reads only the entries' order, so the lock about to happen needs no time.
+  return modelLabel([...log, { type: 'lock', at: '', threadId, runId, openCards: [] }], threadId);
 }
 
-/** Locking a different model from the last one locked, once the estimand has had its first look, asks Why switch (4.3). */
-export function asksWhySwitch(project: Project, thread: Thread, runId: string): boolean {
-  const looked = project.runs.some((r) => r.threadId === thread.id && r.lookedAt !== undefined);
-  const last = thread.lockLog.findLast((entry) => entry.runId !== null)?.runId;
-  return looked && last !== runId;
+/**
+ * Locking a model other than the last one locked, after the estimand's first look, asks Why switch (4.3); relocking the
+ * model locked at the first look is no switch, since it stays pre-specified (5.10).
+ */
+export function asksWhySwitch(log: LogEntry[], threadId: string, runId: string): boolean {
+  const last = ofThread(log, threadId).findLast((entry) => entry.type === 'lock')?.runId;
+  return !firstLook(log, threadId) && last !== runId && labelIfLocked(log, threadId, runId)?.kind !== 'pre-specified';
 }

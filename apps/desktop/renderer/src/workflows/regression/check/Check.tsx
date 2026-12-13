@@ -1,34 +1,35 @@
 // Check (5.6): the assumption cards as rows, each opening in the side peek, and the decision bar with the model's
 // precision beside Lock and see result, the app's one reveal path from a step (rule 5). Nothing here reads a hidden
 // number: the run's view carries none before the lock, and only actions.lock reveals.
-import type { Dataset, DiagnoseResult, Project, Run, RunView, TermRecipe, TestKind, Thread } from '@ceteris/contracts';
-import { columnName, termNames, variableName } from '@ceteris/project';
+import type { Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TestKind, Thread } from '@ceteris/contracts';
+import { builtFrom, columnName, frameLogs, variableName } from '@ceteris/project';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { actions, engine, useSession, useSettings } from '../../../state';
+import { actions, engine, useSession, useSettings, useShownRun } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
 import { Card, DecisionBar, EmptyState, Skeleton, StepBody } from '../../../ui/card';
 import { Margin, Teach } from '../../../ui/explain';
 import { attempt } from '../../../ui/failure';
-import { formatFull, formatP, formatValue } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
 import { ExpandView, SidePeek } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { STATUS, StatusLegend, StatusSymbol, type Status } from '../../../ui/status';
-import { asksWhySwitch, CARDS, cardStatus, currentRun, DIAGNOSTICS, GROUPS, openCards, ORDER, REASONING, reasonedStatus, rejects, type CardId, type ReasoningId, type Verdicts } from './cards';
+import { formats, pText, seName, type Precision } from '../shared';
+import { asksWhySwitch, CARDS, cardStatus, DIAGNOSTICS, firstLook, GROUPS, labelIfLocked, openCards, ORDER, REASONING, reasonedLine, rejects, type CardId, type ReasoningId, type Verdicts } from './cards';
+import { controlRows, type ControlRow } from './controls';
 import { LockDialog, type OpenCard } from './LockDialog';
 import { cardNotes, LIST_NOTES } from './notes';
 import { BadControls, MarkReasoned, Measurement, Omitted, Proxy, Selection, savedCard } from './Reasoning';
-import { flagged, Influence, Mlr1, Mlr3, Mlr5, Mlr6, seLabel, type Evidence, type Precision, type Tests } from './TestCards';
+import { Influence, Mlr1, Mlr3, Mlr5, Mlr6, type Evidence, type Tests } from './TestCards';
 import './check.css';
 
 export function Check({ threadId }: { threadId: string }) {
   const session = useSession();
+  const run = useShownRun(threadId);
   const thread = session?.project.threads.find((t) => t.id === threadId);
   const dataset = session?.project.datasets.find((d) => d.meta.hash === thread?.dataset);
   // During a step transition the old route draws for a frame with its thread gone: draw nothing.
   if (!session || !thread || !dataset) return null;
-  const run = currentRun(session.project, thread);
   if (!run)
     return (
       <StepBody>
@@ -47,28 +48,23 @@ export function Check({ threadId }: { threadId: string }) {
         />
       </StepBody>
     );
-  return <CheckStep key={run.id} project={session.project} thread={thread} dataset={dataset} run={run} />;
+  // Another run, or the small-sample rule switching on, gives the step a fresh view, SEs and tests.
+  return <CheckStep key={`${run.id}:${String(thread.smallSample)}`} project={session.project} log={session.log} thread={thread} dataset={dataset} run={run} />;
 }
 
-/** Terms built from the variable of interest, the variable itself included, through the run's recipes. */
-function builtOn(focus: string, recipes: TermRecipe[]): Set<string> {
-  const built = new Set([focus]);
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const recipe of recipes)
-      if (recipe.inputs.some((input) => built.has(input)))
-        for (const name of termNames(recipe))
-          if (!built.has(name)) {
-            built.add(name);
-            grew = true;
-          }
-  }
-  return built;
+/** "Smallest effect this model could detect …": the minimum detectable effect and the SE it comes from (5.5). */
+function MdeLine({ precision, outcome, focus, digits }: { precision: { mde: number; se: number; label: string }; outcome: string; focus: string; digits: Precision }) {
+  const f = formats(digits);
+  return (
+    <span className="tn">
+      Smallest effect this model could detect <b>{f.value(precision.mde)}</b> in {outcome} per unit of {focus} · SE of {focus} <b>{f.value(precision.se)}</b> ({precision.label})
+    </span>
+  );
 }
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
-function CheckStep({ project, thread, dataset, run }: { project: Project; thread: Thread; dataset: Dataset; run: Run }) {
+function CheckStep({ project, log, thread, dataset, run }: { project: Project; log: LogEntry[]; thread: Thread; dataset: Dataset; run: Run }) {
   const clean = project.pipelines[run.pipelineHash] ?? dataset.clean;
   const recipes = project.recipes[run.recipeHash] ?? dataset.terms;
   const focus = (thread.estimand.focus && variableName(thread.estimand.focus, clean, recipes)) ?? run.spec.regressors[0] ?? '';
@@ -113,7 +109,7 @@ function CheckStep({ project, thread, dataset, run }: { project: Project; thread
     return () => {
       live = false;
     };
-    // A run's spec and snapshots never change; the step remounts for another run.
+    // A run's spec and snapshots never change; the step remounts for another run or the small-sample rule.
   }, []);
 
   const verdicts: Verdicts = {};
@@ -127,19 +123,20 @@ function CheckStep({ project, thread, dataset, run }: { project: Project; thread
   const evidence: Evidence = { view, tests, diagnose, focus, outcome };
   const locked = thread.lockedRunId === run.id;
   const columns = dataset.meta.columns.map((c) => columnName(c.name, clean));
-  const built = builtOn(focus, recipes);
-  const controls = run.spec.regressors.filter((r) => !built.has(r));
+  const logs = frameLogs(dataset, clean);
+  const built = builtFrom(focus, recipes, logs);
+  const controls = controlRows(
+    run.spec.regressors.filter((r) => !built.has(r)),
+    { columns: dataset.meta.columns, clean, recipes, logs },
+  );
   const robust = view !== null && (view.seType !== 'classical' || view.coefs.some((c) => c.hc3 !== undefined));
-  const reasonedCount = REASONING.filter((r) => reasonedStatus(thread.cards, r.id) === 'reasoned').length;
+  const reasoned = reasonedLine(thread.cards);
 
   function finding(card: CardId, precision: Precision): string {
-    const f = precision === 'full' ? { value: formatFull, p: formatFull } : { value: formatValue, p: formatP };
+    const f = formats(precision);
     const p = (kind: TestKind) => {
       const test = tests[kind];
-      if (test?.state !== 'shown') return '';
-      const shown = f.p(test.hc3?.p ?? test.p);
-      // "p < 0.0001" reads as it is; any other value takes an equals sign.
-      return shown.startsWith('<') ? `p ${shown}` : `p = ${shown}`;
+      return test?.state === 'shown' ? `p ${pText(f.p(test.hc3?.p ?? test.p))}` : '';
     };
     switch (card) {
       case 'mlr1':
@@ -154,7 +151,7 @@ function CheckStep({ project, thread, dataset, run }: { project: Project; thread
         return lost.length === 0 ? 'No rows lost to missing values' : `Rows lost to missing ${lost.map(([v]) => v).join(', ')}`;
       }
       case 'mlr4':
-        return `${String(reasonedCount)} of ${String(REASONING.length)} reasoned`;
+        return reasoned;
       case 'mlr5':
         if (status('mlr5') === 'violated') return robust ? 'Handled by robust SEs' : 'Classical SEs assume equal spread';
         return status('mlr5') === 'looks-fine' ? 'No evidence against equal spread' : '';
@@ -163,7 +160,7 @@ function CheckStep({ project, thread, dataset, run }: { project: Project; thread
         return status('mlr6') === 'looks-fine' ? `Jarque-Bera ${p('jarqueBera')}` : '';
       case 'influence': {
         if (!diagnose) return '';
-        const n = flagged(diagnose).length;
+        const n = diagnose.influential.rows.length;
         return n === 0 ? 'None above the cut-off' : `${String(n)} above the cut-off`;
       }
     }
@@ -186,7 +183,7 @@ function CheckStep({ project, thread, dataset, run }: { project: Project; thread
   useEffect(() => {
     if (open === null) return;
     const onKey = (event: KeyboardEvent) => {
-      if ((event.key !== 'ArrowUp' && event.key !== 'ArrowDown') || event.altKey || event.metaKey || event.ctrlKey) return;
+      if ((event.key !== 'ArrowUp' && event.key !== 'ArrowDown') || event.altKey || event.metaKey || event.ctrlKey || expanded !== null) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [role="radio"], [role="listbox"], [role="option"], [role="menu"], [role="menuitem"], [role="combobox"]')) return;
       event.preventDefault();
@@ -203,34 +200,32 @@ function CheckStep({ project, thread, dataset, run }: { project: Project; thread
     actions.navigate({ screen: 'estimand', threadId: thread.id, step: 'model' });
   };
 
+  // The statuses as known now: a testable card whose test hasn't answered is recorded open, as still checking.
   const stillOpen = openCards(context);
   const openList: OpenCard[] = stillOpen.map((card) => {
     const s = status(card) ?? 'not-checked';
-    return {
-      id: card,
-      name: CARDS[card].name,
-      status: s,
-      detail: card === 'mlr4' ? `${String(reasonedCount)} of ${String(REASONING.length)} reasoned` : s === 'cant-test' ? 'no reasoning yet' : 'not checked yet',
-    };
+    return { id: card, name: CARDS[card].name, status: s, detail: card === 'mlr4' ? reasoned : s === 'cant-test' ? 'no reasoning yet' : 'still checking' };
   });
-  const whySwitch = asksWhySwitch(project, thread, run.id);
-  const firstLock = thread.lockLog.every((entry) => entry.runId === null);
+  const whySwitch = asksWhySwitch(log, thread.id, run.id);
+  const first = firstLook(log, thread.id);
 
-  const lock = (reason?: string) => {
+  /** Locks the run on screen and opens Result; true once it is locked. */
+  const lock = async (reason?: string): Promise<boolean> => {
     setBusy(true);
-    actions
-      .lock(thread.id, run.id, stillOpen, reason)
-      .then(() => {
-        actions.navigate({ screen: 'estimand', threadId: thread.id, step: 'result' });
-      })
-      .catch(actions.fail)
-      .finally(() => {
-        setBusy(false);
-      });
+    try {
+      await actions.lock(thread.id, run.id, stillOpen, reason);
+      actions.navigate({ screen: 'estimand', threadId: thread.id, step: 'result' });
+      return true;
+    } catch (error) {
+      actions.fail(error);
+      return false;
+    } finally {
+      setBusy(false);
+    }
   };
 
   const focusCoef = view?.coefs.find((c) => c.term === focus);
-  const precision = focusCoef && view && { se: focusCoef.hc3?.se ?? focusCoef.se, label: focusCoef.hc3 ? 'HC3' : seLabel(view), mde: view.mde };
+  const precision = focusCoef && view && { se: focusCoef.hc3?.se ?? focusCoef.se, label: focusCoef.hc3 ? 'HC3' : seName(view.seType), mde: view.mde };
   const lockedAt = thread.lockLog.findLast((entry) => entry.runId === run.id)?.at;
 
   return (
@@ -331,9 +326,7 @@ function CheckStep({ project, thread, dataset, run }: { project: Project; thread
           note={
             precision ? (
               <span className="check-mde">
-                <span className="tn">
-                  Smallest effect this model could detect <b>{formatValue(precision.mde)}</b> in {outcome} per unit of {focus} · SE of {focus} <b>{formatValue(precision.se)}</b> ({precision.label})
-                </span>
+                <MdeLine precision={precision} outcome={outcome} focus={focus} digits="display" />
                 <InfoLink entry="mde" />
                 <IconButton
                   icon="expand"
@@ -357,7 +350,7 @@ function CheckStep({ project, thread, dataset, run }: { project: Project; thread
             aria-haspopup="dialog"
             disabled={busy}
             onClick={() => {
-              if (stillOpen.length === 0 && !whySwitch) lock();
+              if (stillOpen.length === 0 && !whySwitch && !first) void lock();
               else setLocking(true);
             }}
           >
@@ -474,8 +467,8 @@ function CheckStep({ project, thread, dataset, run }: { project: Project; thread
           </ul>
         )}
         {expanded === 'mde' && precision && (
-          <p className="tn">
-            Smallest effect this model could detect <b>{formatFull(precision.mde)}</b> in {outcome} per unit of {focus} · SE of {focus} <b>{formatFull(precision.se)}</b> ({precision.label})
+          <p>
+            <MdeLine precision={precision} outcome={outcome} focus={focus} digits="full" />
           </p>
         )}
         {expanded === 'card' && open && (
@@ -494,7 +487,16 @@ function CheckStep({ project, thread, dataset, run }: { project: Project; thread
         )}
       </ExpandView>
 
-      <LockDialog open={locking} onOpenChange={setLocking} cards={openList} whySwitch={whySwitch} firstLock={firstLock} onLock={lock} />
+      <LockDialog
+        open={locking}
+        onOpenChange={setLocking}
+        cards={openList}
+        focus={focus}
+        firstLook={first}
+        whySwitch={whySwitch}
+        label={labelIfLocked(log, thread.id, run.id)}
+        onLock={lock}
+      />
     </>
   );
 }
@@ -555,7 +557,7 @@ function CardBody({
   loaded: number;
   cleaned: number | null;
   columns: string[];
-  controls: string[];
+  controls: ControlRow[];
   fixInModel: () => void;
 }) {
   const selection = savedCard(thread.id, thread.cards, 'mlr2');
@@ -580,7 +582,7 @@ function CardBody({
           {tab === 'mlr4-omitted' && <Omitted saved={reasoning} focus={focus} outcome={outcome} />}
           {tab === 'mlr4-measurement' && <Measurement saved={reasoning} focus={focus} outcome={outcome} />}
           {tab === 'mlr4-proxy' && <Proxy saved={reasoning} focus={focus} outcome={outcome} columns={columns} />}
-          {tab === 'mlr4-bad' && <BadControls saved={reasoning} focus={focus} outcome={outcome} controls={controls} />}
+          {tab === 'mlr4-bad' && <BadControls saved={reasoning} cards={thread.cards} focus={focus} outcome={outcome} controls={controls} />}
         </div>
       );
   }

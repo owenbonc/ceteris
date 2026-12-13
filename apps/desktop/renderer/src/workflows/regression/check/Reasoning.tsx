@@ -1,7 +1,8 @@
 // The reasoning cards (5.6): MLR.2's sample selection and MLR.4's omitted variables, measurement error, proxy variables
 // and bad controls. Answers are saved with actions.setCard and stay with the estimand; a card is reasoned through only
 // when the user marks it (rule 7).
-import type { CardState, RunView } from '@ceteris/contracts';
+import type { CardState, RunView, VariableRef } from '@ceteris/contracts';
+import { sameRef } from '@ceteris/project';
 import { useState, type ReactNode } from 'react';
 import { actions } from '../../../state';
 import { Button, IconButton } from '../../../ui/buttons';
@@ -13,7 +14,9 @@ import { formatCount } from '../../../ui/format';
 import { Icon } from '../../../ui/icons';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Table, Td, Th } from '../../../ui/table';
+import { debatableControls } from './answers';
 import { reasonedStatus, type ReasoningId } from './cards';
+import type { ControlRow } from './controls';
 import { BadControlDiagram, MeasurementDiagram, OmittedDiagram, SelectionDiagram, type Sign } from './diagrams';
 
 type Answers = Record<string, unknown>;
@@ -46,8 +49,8 @@ export function savedCard(threadId: string, cards: CardState[], id: 'mlr2' | Rea
 const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 const pick = <T extends string>(value: unknown, options: readonly T[]): T | null => (options.find((o) => o === value) ?? null);
 const SIGNS = ['+', '-', '?'] as const;
-// A picker's "none" choice: a picker needs a value, and no column of a loaded file is named this.
-const NONE = ':none:';
+// A picker's "none" choice: column names are never empty (contracts' name schema).
+const NONE = '';
 
 function Question<T extends string>({ label, value, options, onChange }: { label: string; value: T | null; options: { value: T; label: ReactNode }[]; onChange: (value: T) => void }) {
   return (
@@ -550,20 +553,30 @@ const badOptions = [
   { value: 'unsure', label: 'Unsure' },
 ];
 
-export function BadControls({ saved, focus, outcome, controls }: { saved: Saved; focus: string; outcome: string; controls: string[] }) {
-  const rows = (typeof saved.answers.controls === 'object' && saved.answers.controls !== null ? saved.answers.controls : {}) as Record<string, unknown>;
-  const answer = (control: string, question: 'channel' | 'caused') => {
-    const row = rows[control];
-    return typeof row === 'object' && row !== null ? pick((row as Record<string, unknown>)[question], BAD) : null;
+export function BadControls({ saved, cards, focus, outcome, controls }: { saved: Saved; cards: CardState[]; focus: string; outcome: string; controls: ControlRow[] }) {
+  const answers = (typeof saved.answers.controls === 'object' && saved.answers.controls !== null ? saved.answers.controls : {}) as Record<string, unknown>;
+  const answer = (row: ControlRow, question: 'channel' | 'caused') => {
+    const found = answers[row.key];
+    return typeof found === 'object' && found !== null ? pick((found as Record<string, unknown>)[question], BAD) : null;
   };
-  const set = (control: string, question: 'channel' | 'caused', value: string) => {
-    const row = rows[control];
-    saved.save({ answers: { controls: { ...rows, [control]: { ...(typeof row === 'object' ? row : {}), [question]: value } } } });
+  const set = (row: ControlRow, question: 'channel' | 'caused', value: string) => {
+    const found = answers[row.key];
+    saved.save({ answers: { controls: { ...answers, [row.key]: { ...(typeof found === 'object' ? found : {}), [question]: value } } } });
   };
-  const doubtful = controls.filter((c) => ['maybe', 'yes'].includes(answer(c, 'channel') ?? '') || ['maybe', 'yes'].includes(answer(c, 'caused') ?? ''));
+  const said = (row: ControlRow, options: readonly string[]) =>
+    (['channel', 'caused'] as const).some((question) => {
+      const given = answer(row, question);
+      return given !== null && options.includes(given);
+    });
+  const name = (row: ControlRow) => row.terms.join(', ');
+  const doubtful = controls.filter((row) => said(row, ['maybe', 'yes']));
+  const debatable = debatableControls(cards);
+  const marked = (ref: VariableRef) => debatable.some((d) => sameRef(d, ref));
+  // A control the user is unsure of can be marked debatable, which adds the estimate without it to Robustness (5.8).
+  const markable = controls.flatMap((row) => (row.ref !== null && (said(row, ['maybe', 'unsure']) || marked(row.ref)) ? [{ row, ref: row.ref }] : []));
   return (
     <>
-      <BadControlDiagram focus={focus} outcome={outcome} control={doubtful[0] ?? 'occupation'} />
+      <BadControlDiagram focus={focus} outcome={outcome} control={doubtful[0]?.key ?? 'occupation'} />
       {controls.length === 0 ? (
         <p className="small muted">The model has no controls yet.</p>
       ) : (
@@ -576,18 +589,18 @@ export function BadControls({ saved, focus, outcome, controls }: { saved: Saved;
             </tr>
           </thead>
           <tbody>
-            {controls.map((control) => (
-              <tr key={control}>
-                <Td>{control}</Td>
+            {controls.map((row) => (
+              <tr key={row.key}>
+                <Td>{name(row)}</Td>
                 {(['channel', 'caused'] as const).map((question) => (
                   <Td key={question}>
                     <Select
-                      label={question === 'channel' ? `Is ${control} a channel of ${focus}?` : `Is ${control} caused by ${outcome}?`}
-                      value={answer(control, question)}
+                      label={question === 'channel' ? `Is ${name(row)} a channel of ${focus}?` : `Is ${name(row)} caused by ${outcome}?`}
+                      value={answer(row, question)}
                       placeholder="Choose"
                       options={badOptions}
                       onChange={(value) => {
-                        set(control, question, value);
+                        set(row, question, value);
                       }}
                     />
                   </Td>
@@ -597,20 +610,34 @@ export function BadControls({ saved, focus, outcome, controls }: { saved: Saved;
           </tbody>
         </Table>
       )}
+      {markable.length > 0 && (
+        <div className="row-wrap">
+          {markable.map(({ row, ref }) => (
+            <Button
+              key={row.key}
+              icon="pin"
+              aria-pressed={marked(ref)}
+              onClick={() => {
+                saved.save({ answers: { debatable: marked(ref) ? debatable.filter((d) => !sameRef(d, ref)) : [...debatable, ref] } });
+              }}
+            >
+              Mark {name(row)} as debatable
+            </Button>
+          ))}
+        </div>
+      )}
       <Verdict saved={saved}>
         {doubtful.length > 0 ? (
           <>
             <b>
               {doubtful.length === 1 ? 'One control' : `${formatCount(doubtful.length)} controls`} to think about:
             </b>{' '}
-            {doubtful.join(', ')}.
+            {doubtful.map(name).join('; ')}.
           </>
-        ) : controls.length > 0 && controls.every((c) => answer(c, 'channel') === 'no' && answer(c, 'caused') === 'no') ? (
+        ) : controls.length > 0 && controls.every((row) => answer(row, 'channel') === 'no' && answer(row, 'caused') === 'no') ? (
           <b>No bad controls.</b>
         ) : null}
       </Verdict>
     </>
   );
 }
-
-

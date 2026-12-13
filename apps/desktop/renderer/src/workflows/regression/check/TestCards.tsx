@@ -3,16 +3,14 @@
 // at full precision in the expanded view.
 import type { DiagnoseResult, RunView, TestKind, TestView } from '@ceteris/contracts';
 import { Skeleton } from '../../../ui/card';
-import { formatCount, formatFull, formatP, formatValue } from '../../../ui/format';
+import { formatCount, formatValue } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Table, Td, Th } from '../../../ui/table';
-import { Bar, cookCut, Scatter } from './plots';
+import { formats, seName, type Precision } from '../shared';
+import { Bar, Scatter } from './plots';
 
-export type Precision = 'display' | 'full';
 export type Tests = Partial<Record<TestKind, TestView>>;
 export type Evidence = { view: RunView | null; tests: Tests; diagnose: DiagnoseResult | null; focus: string; outcome: string };
-
-const formats = (precision: Precision) => (precision === 'full' ? { value: formatFull, p: formatFull } : { value: formatValue, p: formatP });
 
 const NAMES: Partial<Record<TestKind, string>> = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White (special form)', jarqueBera: 'Jarque-Bera' };
 
@@ -23,8 +21,6 @@ function written(view: Extract<TestView, { state: 'shown' }>, statistic: number,
   return `${name}${df ? `(${df})` : ''} = ${value(statistic)}`;
 }
 
-export const seLabel = (view: RunView) => (view.seType === 'cluster' ? `cluster by ${view.clusterBy ?? 'group'}` : view.seType);
-
 function Waiting() {
   return (
     <div className="stack" aria-busy="true" aria-label="Running the checks">
@@ -34,8 +30,11 @@ function Waiting() {
   );
 }
 
-/** A diagnostic's reading, then its statistic under the model's SEs, the classical one beside it and HC3 when it applies. */
-function TestTable({ kinds, tests, view, precision }: { kinds: TestKind[]; tests: Tests; view: RunView; precision: Precision }) {
+/**
+ * A diagnostic's reading, then its statistic under the model's SEs, the classical one beside it and HC3 when it applies.
+ * figures: numbers the test is built from, each a row of its own under it.
+ */
+function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: TestKind[]; tests: Tests; view: RunView; precision: Precision; figures?: [name: string, value: number][] }) {
   const f = formats(precision);
   // Only RESET depends on the SE type; the LM tests and Jarque-Bera need no SEs column.
   const variants = kinds.includes('reset');
@@ -64,7 +63,7 @@ function TestTable({ kinds, tests, view, precision }: { kinds: TestKind[]; tests
           <tbody>
             {shown.map((t) => {
               const rows = [
-                { ses: t.test === 'reset' ? seLabel(view) : '', statistic: t.statistic, p: t.p },
+                { ses: t.test === 'reset' ? seName(view.seType) : '', statistic: t.statistic, p: t.p },
                 ...(t.classical ? [{ ses: 'classical', ...t.classical }] : []),
                 ...(t.hc3 ? [{ ses: 'HC3', ...t.hc3 }] : []),
               ];
@@ -77,6 +76,14 @@ function TestTable({ kinds, tests, view, precision }: { kinds: TestKind[]; tests
                 </tr>
               ));
             })}
+            {figures.map(([name, value]) => (
+              <tr key={name}>
+                <Td>{name}</Td>
+                {variants && <Td />}
+                <Td num>{f.value(value)}</Td>
+                <Td num />
+              </tr>
+            ))}
           </tbody>
         </Table>
       </section>
@@ -130,6 +137,9 @@ export function Mlr3({ evidence: { view, diagnose }, precision }: { evidence: Ev
             <tr>
               <Th>Term</Th>
               <Th num>VIF</Th>
+              <Th num>
+                <abbr title="The square root of the VIF: how many times wider the standard error is than with unrelated regressors">SE ×</abbr>
+              </Th>
               {precision === 'display' && <Th>{`0 to ${f.value(scale)}`}</Th>}
             </tr>
           </thead>
@@ -138,6 +148,7 @@ export function Mlr3({ evidence: { view, diagnose }, precision }: { evidence: Ev
               <tr key={v.term}>
                 <Td>{v.term}</Td>
                 <Td num>{f.value(v.value)}</Td>
+                <Td num>{f.value(v.seFactor)}</Td>
                 {precision === 'display' && (
                   <Td>
                     <Bar value={v.value} max={scale} />
@@ -148,6 +159,27 @@ export function Mlr3({ evidence: { view, diagnose }, precision }: { evidence: Ev
           </tbody>
         </Table>
       </section>
+      {diagnose.pairs.length > 0 && (
+        <section className="check-sec">
+          <h4 className="check-lab">Closest pairs</h4>
+          <Table>
+            <thead>
+              <tr>
+                <Th>Pair</Th>
+                <Th num>Correlation</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {diagnose.pairs.map(({ terms, correlation }) => (
+                <tr key={terms.join()}>
+                  <Td>{terms.join(', ')}</Td>
+                  <Td num>{f.value(correlation)}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </section>
+      )}
     </>
   );
 }
@@ -169,7 +201,7 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
             <tr>
               <Th>Term</Th>
               <Th num>Classical</Th>
-              <Th num>{seLabel(view)}</Th>
+              <Th num>{seName(view.seType)}</Th>
               {hc3 && <Th num>HC3</Th>}
             </tr>
           </thead>
@@ -198,7 +230,13 @@ export function Mlr6({ evidence: { view, tests, diagnose }, precision }: { evide
   if (!view || !tests.jarqueBera) return <Waiting />;
   return (
     <>
-      <TestTable kinds={['jarqueBera']} tests={tests} view={view} precision={precision} />
+      <TestTable
+        kinds={['jarqueBera']}
+        tests={tests}
+        view={view}
+        precision={precision}
+        figures={diagnose ? [['Skewness of the residuals', diagnose.skewness], ['Kurtosis of the residuals', diagnose.kurtosis]] : []}
+      />
       {precision === 'display' &&
         (diagnose ? (
           <section className="check-sec">
@@ -219,16 +257,13 @@ export function Mlr6({ evidence: { view, tests, diagnose }, precision }: { evide
   );
 }
 
+
 const MOST_FLAGGED = 10;
 
-/** Rows whose Cook's distance passes 4 / n, largest first; the engine gives each row's distance. */
-export function flagged(diagnose: DiagnoseResult): number[] {
-  const { at } = cookCut(diagnose.cooks.length);
-  return diagnose.cooks
-    .map((d, i) => [d, i] as const)
-    .filter(([d]) => d > at)
-    .sort((a, b) => b[0] - a[0])
-    .map(([, i]) => i);
+/** The rows the engine names above its cut-off, as positions in its arrays, largest Cook's distance first. */
+function flagged(diagnose: DiagnoseResult): number[] {
+  const at = new Map(diagnose.rows.map((row, i) => [row, i]));
+  return diagnose.influential.rows.flatMap((row) => at.get(row) ?? []).sort((a, b) => (diagnose.cooks[b] ?? 0) - (diagnose.cooks[a] ?? 0));
 }
 
 /** A row's place in the original file, counted from 1 as a spreadsheet does. */
@@ -238,7 +273,7 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
   if (!diagnose) return <Waiting />;
   const f = formats(precision);
   const rows = flagged(diagnose);
-  const cut = cookCut(diagnose.cooks.length);
+  const { cutoff } = diagnose.influential;
   return (
     <>
       <p className="read">
@@ -256,7 +291,7 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
             y={diagnose.cooks}
             xLabel="leverage"
             yLabel="Cook's distance"
-            lines={[{ kind: 'level', ...cut }]}
+            lines={[{ kind: 'level', at: cutoff, label: `4 / n = ${formatValue(cutoff)}` }]}
             marked={rows.slice(0, 3).map((i) => ({ index: i, label: rowLabel(diagnose, i) }))}
           />
         </section>
@@ -270,6 +305,7 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
                 <Th>Row</Th>
                 <Th num>Leverage</Th>
                 <Th num>Cook's distance</Th>
+                <Th num>Studentized residual</Th>
               </tr>
             </thead>
             <tbody>
@@ -278,6 +314,7 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
                   <Td>{rowLabel(diagnose, i)}</Td>
                   <Td num>{f.value(diagnose.leverage[i] ?? NaN)}</Td>
                   <Td num>{f.value(diagnose.cooks[i] ?? NaN)}</Td>
+                  <Td num>{f.value(diagnose.studentized[i] ?? NaN)}</Td>
                 </tr>
               ))}
             </tbody>
