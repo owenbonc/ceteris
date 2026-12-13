@@ -1,4 +1,3 @@
-// electron-builder's afterPack, on every platform: a package without the licence texts the app ships with fails.
 import { access } from 'node:fs/promises';
 import path from 'node:path';
 

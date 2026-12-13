@@ -89,10 +89,10 @@ export function versionWarnings(saved: Versions | null, running: Versions): stri
   return [`This project was saved with ${list(saved)}; this copy of Ceteris runs ${list(running)}, so results may differ slightly.`];
 }
 
-/** How to rerun analysis.py, from its own header: the Python version and the pip line its version check pins. */
+const runnable = /^(?!#)./m;
+
 function rerun(analysis: string): string {
-  // Only comments is the fallback note, whose message lines could read like the header.
-  const [, python, pins] = (/^(?!#)./m.test(analysis) && /^# Ceteris ran Python (\S+) with these libraries.*\n#\s+(pip install .+)$/m.exec(analysis)) || [];
+  const [, python, pins] = (runnable.test(analysis) &&/^# Ceteris ran Python (\S+) with these libraries.*\n#\s+(pip install .+)$/m.exec(analysis)) || [];
   if (!python || !pins) return 'Ceteris couldn’t write analysis.py for this project: the file holds only the reason, so the analysis can’t be rerun without Ceteris.\n';
   return `To rerun the analysis without Ceteris, unzip this file, install Python ${python} and the libraries Ceteris ran with:
 
