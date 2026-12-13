@@ -316,12 +316,15 @@ describe('locking', () => {
 
   it('promotes a run to a robustness row of the locked model, once, naming the locked run', () => {
     const story = locked();
-    expect(() => promote(story.project, { threadId: 't1', runId: 'B', now: at(5) })).toThrow('lock a model first');
-    story.lock('t1', 'A', 5).apply(promote(story.project, { threadId: 't1', runId: 'B', now: at(6) }));
+    // A promotion for a model no longer locked (none, or another since) changes nothing.
+    expect(promote(story.project, { threadId: 't1', runId: 'B', lockedRunId: 'A', now: at(5) })).toEqual({ project: story.project, entries: [] });
+    story.lock('t1', 'A', 5);
+    expect(promote(story.project, { threadId: 't1', runId: 'A', lockedRunId: 'B', now: at(6) })).toEqual({ project: story.project, entries: [] });
+    story.apply(promote(story.project, { threadId: 't1', runId: 'B', lockedRunId: 'A', now: at(6) }));
     expect(story.log.at(-1)).toEqual({ type: 'robustness', at: at(6), threadId: 't1', runId: 'B', lockedRunId: 'A' });
-    expect(promote(story.project, { threadId: 't1', runId: 'B', now: at(7) }).entries).toEqual([]);
-    expect(promote(story.project, { threadId: 't1', runId: 'B', now: at(7), standard: true }).entries).toEqual([]);
-    expect(promote(story.project, { threadId: 't1', runId: 'A', now: at(7) }).entries).toEqual([]);
+    expect(promote(story.project, { threadId: 't1', runId: 'B', lockedRunId: 'A', now: at(7) }).entries).toEqual([]);
+    expect(promote(story.project, { threadId: 't1', runId: 'B', lockedRunId: 'A', now: at(7), standard: true }).entries).toEqual([]);
+    expect(promote(story.project, { threadId: 't1', runId: 'A', lockedRunId: 'A', now: at(7) }).entries).toEqual([]);
     expect(story.project.threads[0]?.robustness).toEqual({ A: [{ runId: 'B' }] });
   });
 
@@ -331,7 +334,7 @@ describe('locking', () => {
     expect(story.project.threads[0]?.robustness).toEqual({ A: [{ runId: 'C', standard: true }], B: [{ runId: 'A' }] });
     const entries = story.log.length;
     story.unlock('t1', 11).lock('t1', 'A', 12);
-    expect(promote(story.project, { threadId: 't1', runId: 'C', now: at(13), standard: true }).entries).toEqual([]);
+    expect(promote(story.project, { threadId: 't1', runId: 'C', lockedRunId: 'A', now: at(13), standard: true }).entries).toEqual([]);
     expect(story.log.slice(entries).map((e) => e.type)).toEqual(['unlock', 'lock']);
   });
 
@@ -342,7 +345,7 @@ describe('locking', () => {
       { type: 'robustness', at: at(7), threadId: 't1', runId: 'B', lockedRunId: 'A' },
     ]);
     expect(story.project.threads[0]?.robustness).toEqual({ A: [{ runId: 'B' }] });
-    expect(promote(story.project, { threadId: 't1', runId: 'B', now: at(8), standard: true }).entries).toEqual([]);
+    expect(promote(story.project, { threadId: 't1', runId: 'B', lockedRunId: 'A', now: at(8), standard: true }).entries).toEqual([]);
   });
 
   it('logs a run the app made for a standard row as such; the user estimating it later claims it under rule 10', () => {

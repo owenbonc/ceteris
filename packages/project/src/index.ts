@@ -596,13 +596,16 @@ export function unlock(project: Project, { threadId, now }: { threadId: string; 
 }
 
 /**
- * A robustness row of the locked model, kept under it (5.8). standard: one of the rows the app fills in. The user
- * promoting a row the app filled in makes it theirs.
+ * A robustness row of lockedRunId, kept under it (5.8); nothing once that model is no longer locked. standard: one of
+ * the rows the app fills in. The user promoting a row the app filled in makes it theirs.
  */
-export function promote(project: Project, { threadId, runId, now, standard }: { threadId: string; runId: string; now: string; standard?: true }): Change {
-  const { lockedRunId, robustness } = threadOf(project, threadId);
+export function promote(
+  project: Project,
+  { threadId, runId, lockedRunId, now, standard }: { threadId: string; runId: string; lockedRunId: string; now: string; standard?: true },
+): Change {
+  const { robustness, lockedRunId: locked } = threadOf(project, threadId);
   runOf(project, threadId, runId);
-  if (lockedRunId === null) throw new Error('A run becomes a robustness row of the locked model, so lock a model first (5.8).');
+  if (locked !== lockedRunId) return unchanged(project);
   const rows = robustness[lockedRunId] ?? [];
   const row = rows.find((r) => r.runId === runId);
   if (lockedRunId === runId || (row && (standard || !row.standard))) return unchanged(project);

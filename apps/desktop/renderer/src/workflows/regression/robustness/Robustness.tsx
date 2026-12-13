@@ -54,10 +54,10 @@ function fill(threadId: string, lockedId: string, rows: Alternative[]): Promise<
     filling.get(key) ??
     (async () => {
       for (const { spec, standard } of rows) {
-        const run = await actions.estimateAlternative(threadId, spec, standard || undefined).catch((error: unknown) => {
+        const run = await actions.estimateAlternative(threadId, lockedId, spec, standard || undefined).catch((error: unknown) => {
           refused.set(lockedId, [...(refused.get(lockedId) ?? []), { spec, reason: plainMessage(error) }]);
         });
-        if (run) await actions.promote(threadId, run.id, standard || undefined).catch(actions.fail);
+        if (run) await actions.promote(threadId, lockedId, run.id, standard || undefined).catch(actions.fail);
       }
     })().finally(() => filling.delete(key));
   filling.set(key, running);
@@ -186,7 +186,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                 key={run.id}
                 hint={run.lookedAt ? 'Seen' : 'Counts as a look at it'}
                 onClick={() => {
-                  attempt(adding(actions.promote(thread.id, run.id)));
+                  attempt(adding(actions.promote(thread.id, locked.id, run.id)));
                 }}
               >
                 Run {runs.indexOf(run) + 1}: {runName(project, { ...run, parentId: locked.id })}

@@ -546,14 +546,16 @@ export const actions = {
   },
 
   /**
-   * A robustness alternative to the locked model (5.8): estimated on the locked run's own snapshots under the estimand's
+   * A robustness alternative to lockedId, the locked model (5.8): estimated on its own snapshots under the estimand's
    * small-sample rule as it stands. It never switches the rule on nor refits another run (rule 2, rule 10); an existing
    * run with the same spec and snapshots reopens. standard: the app makes it for a standard row, which the log records.
+   * null, with nothing kept, once lockedId is no longer the locked model.
    */
-  async estimateAlternative(threadId: string, spec: ModelSpec, standard?: true): Promise<Run> {
-    const { lockedRunId } = domain.threadOf(current().project, threadId);
-    const locked = current().project.runs.find((r) => r.id === lockedRunId);
-    if (!locked) throw new Error('A robustness row belongs to the locked model, so lock a model first (5.8).');
+  async estimateAlternative(threadId: string, lockedId: string, spec: ModelSpec, standard?: true): Promise<Run | null> {
+    const stale = (project: Project) => domain.threadOf(project, threadId).lockedRunId !== lockedId;
+    if (stale(current().project)) return null;
+    const locked = current().project.runs.find((r) => r.id === lockedId);
+    if (!locked) throw new Error(`The project has no run ${lockedId}.`);
     const { pipelineHash, recipeHash } = locked;
     const clean = current().project.pipelines[pipelineHash];
     const terms = current().project.recipes[recipeHash];
@@ -564,7 +566,10 @@ export const actions = {
     const fresh: Run = { id: newId(), createdAt: now(), ...key, parentId: locked.id, tests: [] };
     // Fitted before it is recorded, so a model the engine refuses leaves no run behind.
     await theBridge().estimate(domain.addRun(current().project, { run: fresh, clean, terms, now: fresh.createdAt }).project, fresh.id);
-    return (await persist((latest) => domain.addRun(latest, { run: fresh, clean, terms, now: fresh.createdAt, standard }))).run;
+    const added = await persist((latest) =>
+      stale(latest) ? { project: latest, entries: [], run: null } : domain.addRun(latest, { run: fresh, clean, terms, now: fresh.createdAt, standard }),
+    );
+    return added.run;
   },
 
   runView: (runId: string): Promise<RunView> => theBridge().estimate(current().project, runId),
@@ -597,10 +602,13 @@ export const actions = {
     await persist((project) => domain.unlock(project, { threadId, now: now() }));
   },
 
-  /** Adds the run as a robustness row and reveals it through the bridge, which logs the look first. standard: a row the app fills in (5.8). */
-  async promote(threadId: string, runId: string, standard?: true): Promise<void> {
+  /**
+   * Adds the run as a robustness row of lockedId and reveals it through the bridge, which logs the look first; nothing
+   * once lockedId is no longer the locked model. standard: a row the app fills in (5.8).
+   */
+  async promote(threadId: string, lockedId: string, runId: string, standard?: true): Promise<void> {
     await theBridge().estimate(current().project, runId);
-    await persist((project) => domain.promote(project, { threadId, runId, now: now(), standard }));
-    await reveal(runId);
+    const { project } = await persist((latest) => domain.promote(latest, { threadId, runId, lockedRunId: lockedId, now: now(), standard }));
+    if (domain.threadOf(project, threadId).lockedRunId === lockedId) await reveal(runId);
   },
 };

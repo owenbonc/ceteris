@@ -76,7 +76,7 @@ describe('Robustness', () => {
     cleanup();
     kit = await setUp();
     ({ Robustness } = await import('./Robustness'));
-    const { threadId: thread, earlier } = await locked();
+    const { threadId: thread, earlier, main } = await locked();
     const promote = vi.spyOn(kit.store.actions, 'promote');
     await filled(thread, 5);
     // The earlier run is in History, not the table, and its numbers stay hidden.
@@ -90,7 +90,7 @@ describe('Robustness', () => {
     await waitFor(() => {
       expect(rowText(/^Without tenure/)).toContain('−0.1234');
     });
-    expect(promote).toHaveBeenCalledWith(thread, earlier);
+    expect(promote).toHaveBeenCalledWith(thread, main, earlier);
     expect(state.written?.threads[0]?.robustness[state.written.threads[0].lockedRunId ?? '']?.at(-1)).toEqual({ runId: earlier });
     expect(promotions().filter((e) => e.runId === earlier)).toEqual([expect.not.objectContaining({ standard: true })]);
     expect(looks().filter((e) => e.runId === earlier)).toHaveLength(1);

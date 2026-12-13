@@ -61,7 +61,8 @@ export class Story {
   }
   /** A robustness row, as the store adds it: the promotion entry, then the bridge's look for a run not yet looked at. */
   promote(threadId: string, runId: string, minute: number, standard?: true): this {
-    this.apply(promote(this.project, { threadId, runId, now: at(minute), standard }));
+    const lockedRunId = this.project.threads.find((t) => t.id === threadId)?.lockedRunId ?? '';
+    this.apply(promote(this.project, { threadId, runId, lockedRunId, now: at(minute), standard }));
     if (!this.log.some((e) => e.type === 'look' && e.runId === runId)) this.log.push({ type: 'look', at: at(minute), runId, threadId });
     return this;
   }

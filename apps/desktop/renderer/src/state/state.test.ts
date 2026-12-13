@@ -421,17 +421,75 @@ describe('locking', () => {
 
 describe('robustness rows', () => {
   const hc0 = (regressors: string[]): ModelSpec => ({ ...spec(regressors), se: 'HC0' });
+  const alternative = async (threadId: string, lockedId: string, model: ModelSpec) => {
+    const run = await store.actions.estimateAlternative(threadId, lockedId, model, true);
+    if (!run) throw new Error(`no row for ${lockedId}`);
+    return run;
+  };
+  /** Holds the engine's fit of the HC0 row until release, as a slow engine would, and waits until it is asked. */
+  async function holdRow(start: () => Promise<unknown>) {
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept(
+      (type, payload) => {
+        const row = type === 'estimate' && (payload.spec as ModelSpec).se === 'HC0';
+        asked ||= row;
+        return row;
+      },
+      () => promise,
+    );
+    const pending = start();
+    await vi.waitFor(() => {
+      expect(asked).toBe(true);
+    });
+    return { pending, release: () => resolve(undefined) };
+  }
+
+  it('a row of A still being estimated when B is locked is never B’s: no run kept, no look, no promotion, the label as it was', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const { pending, release } = await holdRow(() => store.actions.estimateAlternative(threadId, a, hc0(['educ']), true));
+    await store.actions.unlock(threadId);
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    await store.actions.lock(threadId, b, []);
+    const label = modelLabel(session().log, threadId);
+    const { log, project } = session();
+    release();
+    expect(await pending).toBeNull();
+    const runs = project.runs.map((r) => r.id);
+    // A promotion asked for A after the relock, of a run B could take, changes nothing either.
+    await store.actions.promote(threadId, a, runs[0] ?? '', true);
+    expect(session().log).toEqual(log);
+    expect(session().project.runs.map((r) => r.id)).toEqual(runs);
+    expect(session().project.threads[0]?.robustness).toEqual({});
+    expect(modelLabel(session().log, threadId)).toEqual(label);
+  });
+
+  it('unlocking while a row is being estimated records no refusal and promotes nothing', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const { pending, release } = await holdRow(() => store.actions.estimateAlternative(threadId, a, hc0(['educ']), true));
+    await store.actions.unlock(threadId);
+    const { log } = session();
+    release();
+    await expect(pending).resolves.toBeNull();
+    await store.actions.promote(threadId, a, a, true);
+    expect(session().log).toEqual(log);
+    expect(session().project.threads[0]?.robustness).toEqual({});
+  });
 
   it('keeps each row under the locked run it was added under, and its promotion names that run (5.8)', async () => {
     const threadId = await ready();
     const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
     await store.actions.lock(threadId, a, []);
-    const ofA = await store.actions.estimateAlternative(threadId, hc0(['educ']), true);
-    await store.actions.promote(threadId, ofA.id, true);
+    const ofA = await alternative(threadId, a, hc0(['educ']));
+    await store.actions.promote(threadId, a, ofA.id, true);
     const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
     await store.actions.lock(threadId, b, []);
-    const ofB = await store.actions.estimateAlternative(threadId, hc0(['educ', 'exper']), true);
-    await store.actions.promote(threadId, ofB.id, true);
+    const ofB = await alternative(threadId, b, hc0(['educ', 'exper']));
+    await store.actions.promote(threadId, b, ofB.id, true);
     expect(session().project.threads[0]?.robustness).toEqual({ [a]: [{ runId: ofA.id, standard: true }], [b]: [{ runId: ofB.id, standard: true }] });
     expect(session().log.flatMap((e) => (e.type === 'robustness' ? [[e.runId, e.lockedRunId]] : []))).toEqual([
       [ofA.id, a],
@@ -451,7 +509,7 @@ describe('robustness rows', () => {
     saved.project.pipelines = {};
     await store.actions.openProject(path);
     const fits = engine.of('estimate').length;
-    await expect(store.actions.estimateAlternative(threadId, { ...spec(['educ']), se: 'HC0' }, true)).rejects.toThrow('snapshots');
+    await expect(store.actions.estimateAlternative(threadId, run.id, { ...spec(['educ']), se: 'HC0' }, true)).rejects.toThrow('snapshots');
     expect(engine.of('estimate')).toHaveLength(fits);
     expect(session().project.runs).toHaveLength(1);
   });
@@ -461,8 +519,8 @@ describe('robustness rows', () => {
     const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
     await store.actions.lock(threadId, a, []);
     engine.observations(200);
-    const row = await store.actions.estimateAlternative(threadId, hc0(['educ']), true);
-    await store.actions.promote(threadId, row.id, true);
+    const row = await alternative(threadId, a, hc0(['educ']));
+    await store.actions.promote(threadId, a, row.id, true);
     expect(session().project.threads[0]?.smallSample).toBe(false);
     await store.actions.unlock(threadId);
 
