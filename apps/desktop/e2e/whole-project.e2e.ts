@@ -50,9 +50,6 @@ test.beforeAll(async () => {
   ({ ceteris, page } = await launch(path.join(dir, 'user-data'), { CETERIS_UPDATE_FEED: feed, CETERIS_REQUEST_LOG: path.join(dir, 'requests.log') }));
   page.on('request', (request: Request) => requested.push(request.url()));
   page.on('pageerror', (error) => errors.push(error.message));
-  await ceteris.evaluate(({ dialog }) => {
-    Object.assign(dialog, { showMessageBox: () => Promise.resolve({ response: 1, checkboxChecked: false }) });
-  });
   await page.setViewportSize({ width: 1512, height: 945 });
 });
 

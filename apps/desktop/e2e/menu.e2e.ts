@@ -7,8 +7,7 @@ import { start } from './support';
 test('File › Open Sample Dataset picked the moment the menu exists, before the window has loaded, opens the sample', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'ceteris-menu-'));
   const ceteris = await start(path.join(dir, 'user-data'));
-  const loaded = await ceteris.evaluate(async ({ Menu, BrowserWindow, dialog }) => {
-    Object.assign(dialog, { showMessageBox: () => Promise.resolve({ response: 1, checkboxChecked: false }) });
+  const loaded = await ceteris.evaluate(async ({ Menu, BrowserWindow }) => {
     // Before the app sets its own menu, Electron's default one also has a File item: wait for the sample itself.
     const item = () =>
       Menu.getApplicationMenu()
