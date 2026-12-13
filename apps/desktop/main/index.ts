@@ -1,12 +1,13 @@
 // Electron main: serves the app from app://ceteris/ under a strict CSP, refuses every other request, and answers IPC.
-import { app, BrowserWindow, Menu, protocol, session } from 'electron';
+import { app, BrowserWindow, ClipboardItem, Menu, clipboard, protocol, session } from 'electron';
 import { appendFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pickDataset } from './dataset';
 import { serve } from './ipc';
-import { appMenu } from './menu';
+import { appMenu, setExports } from './menu';
 import { projectFiles } from './projects';
+import { saveFile } from './save';
 import { settingsFile } from './settings';
 import { checkUpdate } from './update';
 
@@ -138,6 +139,11 @@ void app.whenReady().then(async () => {
     'settings:get': () => settings.get(),
     'settings:set': (value) => settings.set(value),
     'dataset:pick': () => (window ? pickDataset(window) : null),
+    'menu:exports': (open) => {
+      setExports(open);
+    },
+    'file:save': (input) => saveFile(window, input),
+    'clipboard:table': ({ html, text }) => clipboard.write([new ClipboardItem({ 'text/html': html, 'text/plain': text })]),
     ...projects.handlers,
     'sidebar:set': async (layout) => {
       await projects.handlers['sidebar:set'](layout);

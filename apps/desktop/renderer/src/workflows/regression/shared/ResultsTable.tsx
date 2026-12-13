@@ -18,8 +18,11 @@ export const formats = (precision: Precision = 'display') => (precision === 'ful
 export type ResultsTableProps = {
   /** One to four runs, side by side when several. */
   runs: RunView[];
-  /** Each run's variable of interest under its name in that run's frame, in the runs' order: its row is pinned under the headings. */
-  focus: string[];
+  /**
+   * Each run's variable of interest under its name in that run's frame, in the runs' order: its row is pinned under the
+   * headings. null for a run whose snapshots name none, which pins no row.
+   */
+  focus: (string | null)[];
   /** Column headings for several runs, such as "Run 2" with its looked-at mark. */
   titles?: ReactNode[];
   /** The classical SEs for comparison. */
@@ -201,7 +204,7 @@ function CompareCell({ run, coef, classical, precision }: { run: RunView; coef: 
 
 function Compared({ runs, focus, titles, classical = false, precision, controls, footer }: ResultsTableProps) {
   const others = constLast([...new Set(runs.flatMap((run, i) => run.coefs.map((c) => c.term).filter((t) => t !== focus[i])))], (t) => t);
-  const focusLabel = [...new Set(focus)].join(' / ');
+  const focusLabel = [...new Set(focus.filter((name) => name !== null))].join(' / ');
   const termRow = (key: string, name: string, coefOf: (run: RunView, i: number) => CoefView | undefined, className?: string) => (
     <tr key={key} className={className}>
       <th scope="row" className="nm" title={name}>
@@ -241,12 +244,13 @@ function Compared({ runs, focus, titles, classical = false, precision, controls,
                 </Th>
               ))}
             </tr>
-            {termRow(
-              'focus',
-              focusLabel,
-              (run, i) => run.coefs.find((c) => c.term === focus[i]),
-              'res-focus',
-            )}
+            {focusLabel &&
+              termRow(
+                'focus',
+                focusLabel,
+                (run, i) => run.coefs.find((c) => c.term === focus[i]),
+                'res-focus',
+              )}
           </thead>
           <tbody>
             {others.map((term) =>

@@ -2,7 +2,7 @@
 // it first opens on a locked model the app fills in the standard rows and the rows without each debatable control; the
 // user adds runs from History. Every row comes in through actions.promote, which logs its look, so it shows at once.
 import type { Dataset, ModelSpec, Project, Run, RunView, Thread, VariableRef } from '@ceteris/contracts';
-import { builtFrom, datasetColumns, runName, termNames, variableName } from '@ceteris/project';
+import { builtFrom, datasetColumns, termNames, variableName } from '@ceteris/project';
 import { useEffect, useState } from 'react';
 import { actions, engine, onProjectClosed, plainMessage, useSession } from '../../../state';
 import { Button } from '../../../ui/buttons';
@@ -15,7 +15,7 @@ import { Icon } from '../../../ui/icons';
 import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
-import { formats, listed, robustnessSummary, type Precision, type ShownCoef } from '../shared';
+import { formats, listed, robustnessSummary, rowName, type Precision, type ShownCoef } from '../shared';
 import { LockedBar, NoLockedModel, focusIn, frameOf, seOf } from '../result/locked';
 import { automaticRows, leftOut, type Alternative } from './alternatives';
 import { debatableControls, groupingColumn } from '../check';
@@ -127,8 +127,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     return { run, label, coef, view };
   };
   const main = rowOf(locked, 'Main result (locked)');
-  // Labelled by what differs from the main model (5.8).
-  const rows = rowRuns.map((run) => rowOf(run, runName(project, { ...run, parentId: locked.id })));
+  const rows = rowRuns.map((run) => rowOf(run, rowName(project, run, locked)));
   const ready = main.coef !== null && rows.every((row) => row.coef !== null);
   const summary = main.coef && ready ? robustnessSummary(main.coef, rows.flatMap((row) => (row.coef ? [row.coef] : []))) : null;
 
@@ -148,7 +147,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     const todo = automaticRows({ ...model, hc3Shown, grouping, influential, debatable }, taken);
     if (todo.length > 0) void adding(fill(thread.id, locked.id, todo));
   }, [locked.id, main.coef !== null, influence.state, grouping, JSON.stringify(debatable), retries]);
-  const refusals = (refused.get(locked.id) ?? []).map(({ spec, reason }) => ({ spec, reason, label: runName(project, { ...locked, id: '', spec, parentId: locked.id }) }));
+  const refusals = (refused.get(locked.id) ?? []).map(({ spec, reason }) => ({ spec, reason, label: rowName(project, { ...locked, id: '', spec }, locked) }));
 
   const earlier = runs.filter((r) => r.id !== locked.id && !rowIds.includes(r.id)).reverse();
   const marked = debatable.filter((terms) => terms.some((term) => locked.spec.regressors.includes(term)));
@@ -189,7 +188,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                   attempt(adding(actions.promote(thread.id, locked.id, run.id)));
                 }}
               >
-                Run {runs.indexOf(run) + 1}: {runName(project, { ...run, parentId: locked.id })}
+                Run {runs.indexOf(run) + 1}: {rowName(project, run, locked)}
               </MenuItem>
             ))}
           </SubMenu>

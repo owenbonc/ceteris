@@ -2,6 +2,7 @@ import type { ChannelInput, ChannelOutput, LogEntry, Project, ProjectGroup, Test
 import type { RunResults } from '@ceteris/contracts/engine';
 import { addDataset, createProject, newEstimand, recordRun } from '@ceteris/project';
 import { unzipSync, zipSync } from 'fflate';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFile, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -184,6 +185,92 @@ describe('saving a project', () => {
     await expect(invoke('project:write', { project })).rejects.toThrow('isn’t open');
     await invoke('project:write', { project: { ...project, id: copy, name: 'Wages, HC3' } });
     expect(await readdir(path.join(userData, 'working'))).toEqual([copy]);
+  });
+});
+
+describe('the replication package', () => {
+  const report = '<!DOCTYPE html><title>Returns to education</title>';
+
+  it('zips the combined report, analysis.py, the data as loaded, the log, the versions and a README, from the working copy', async () => {
+    const { entries } = await started();
+    const file = path.join(dir, 'returns replication.zip');
+    saveTo(file);
+    expect(await invoke('project:exportPackage', { projectId: 'p1', report, analysis: 'import pandas\n', versions })).toBe(file);
+    expect(dialog.showSaveDialog).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('contains its datasets') as unknown }));
+    const files = await unzipped(file);
+    expect(Object.keys(files).sort()).toEqual(['README.txt', 'analysis.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json'].sort());
+    expect(files[`data/${hash}/wage1.csv`]).toEqual(csv);
+    expect(files['log.jsonl']).toEqual(new Uint8Array(await readFile(path.join(userData, 'working', 'p1', 'log.jsonl'))));
+    expect(lines(files['log.jsonl'])).toEqual(entries);
+    expect(text(files['report.html'])).toBe(report);
+    expect(text(files['analysis.py'])).toBe('import pandas\n');
+    expect(JSON.parse(text(files['versions.json']))).toEqual({ app: '0.1.0', ...versions });
+    const readme = text(files['README.txt']);
+    for (const name of ['report.html', 'analysis.py', 'data/', 'log.jsonl', 'versions.json']) expect(readme).toContain(name);
+    expect(readme).toContain('pip install pandas==3.0.2 statsmodels==0.14.6');
+    expect(await readdir(dir)).toEqual(['returns replication.zip', 'user-data']);
+  });
+
+  it('reruns outside the app: unzipped, its analysis.py run by the engine’s own Python reproduces WAGE1’s educ estimate', { timeout: 120_000 }, async () => {
+    const engine = path.resolve(import.meta.dirname, '../../../../engine');
+    const python = (args: string[], options: { cwd?: string; input?: string } = {}) =>
+      execFileSync('uv', ['run', '--frozen', '--project', engine, 'python', ...args], { ...options, encoding: 'utf8' });
+    const wage1 = new Uint8Array(await readFile(path.join(engine, 'ceteris_engine', 'samples', 'wage1.csv')));
+    const data = sha(wage1);
+    const meta = { name: 'WAGE1', format: 'sample' as const, rows: 526, hash: data, columns: [] };
+    const created = createProject({ id: 'p1', name: 'Returns to education', track: 'data-first', now: at(0) });
+    const added = addDataset(created, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
+    const asked = newEstimand(added.project, { threadId: 't1', text: 'What is the effect of education on wages?', dataset: data, now: at(2) });
+    const thread = asked.project.threads[0];
+    if (!thread) throw new Error('No estimand.');
+    const spec = { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], se: 'HC1' as const };
+    const run = { id: 'A', threadId: 't1', createdAt: at(3), spec, pipelineHash, recipeHash, tests: [] };
+    const withFocus = { ...asked.project, threads: [{ ...thread, estimand: { ...thread.estimand, focus: { column: 'educ' } } }] };
+    const { project } = recordRun(withFocus, { run, clean: [], terms: [], n: 526, now: at(3) });
+    await invoke('project:create', { project: created, groupId: null });
+    await invoke('project:addData', { projectId: 'p1', hash: data, name: 'wage1.csv', bytes: wage1 });
+    await invoke('project:write', { project });
+    const analysis = python(['-c', 'import json, sys; from ceteris_engine.export import export_python; sys.stdout.write(export_python(json.load(sys.stdin)))'], {
+      cwd: engine,
+      input: JSON.stringify(project),
+    });
+    const file = path.join(dir, 'replication.zip');
+    saveTo(file);
+    await invoke('project:exportPackage', { projectId: 'p1', report, analysis, versions });
+    const folder = path.join(dir, 'unzipped');
+    for (const [name, bytes] of Object.entries(await unzipped(file))) {
+      await mkdir(path.dirname(path.join(folder, name)), { recursive: true });
+      await writeFile(path.join(folder, name), bytes);
+    }
+    // Wooldridge Example 3.2 (equation 3.19): log(wage) on educ, exper and tenure gives educ .092.
+    expect(python(['-I', 'analysis.py'], { cwd: folder })).toMatch(/\beduc\b.*0\.09203/);
+  });
+
+  it('writes only where the dialog answers, and nothing when it is cancelled', async () => {
+    await started();
+    dialog.showSaveDialog.mockResolvedValueOnce({ canceled: true, filePath: '' });
+    expect(await invoke('project:exportPackage', { projectId: 'p1', report, analysis: '', versions })).toBeNull();
+    expect(await readdir(dir)).toEqual(['user-data']);
+    await expect(call(main as never, 'project:exportPackage', { projectId: 'p1', report, analysis: '', versions, path: path.join(dir, 'chosen.zip') })).rejects.toThrow();
+    expect(dialog.showSaveDialog).toHaveBeenCalledTimes(1);
+    expect(await readdir(dir)).toEqual(['user-data']);
+  });
+
+  it('adds .zip to a name without it', async () => {
+    await started();
+    saveTo(path.join(dir, 'returns'));
+    expect(await invoke('project:exportPackage', { projectId: 'p1', report, analysis: '', versions })).toBe(path.join(dir, 'returns.zip'));
+  });
+
+  it('leaves an existing package as it was, and no temporary file, when the write fails midway', async () => {
+    await started();
+    const file = path.join(dir, 'returns.zip');
+    await writeFile(file, 'the old package');
+    saveTo(file);
+    vi.mocked(rename).mockRejectedValueOnce(new Error('disk full'));
+    await expect(invoke('project:exportPackage', { projectId: 'p1', report, analysis: '', versions })).rejects.toThrow('disk full');
+    expect(await readFile(file, 'utf8')).toBe('the old package');
+    expect(await readdir(dir)).toEqual(['returns.zip', 'user-data']);
   });
 });
 

@@ -1,6 +1,7 @@
 // The robustness table's opening line (5.8), which Robustness and the Report share: how many rows keep the main
 // result's sign and the engine's conclusion on its significance at 5 percent. A count of signs and conclusions, not a statistic.
-import type { CoefView } from '@ceteris/contracts';
+import type { CoefView, Project, Run } from '@ceteris/contracts';
+import { runName } from '@ceteris/project';
 
 export type ShownCoef = Extract<CoefView, { state: 'shown' }>;
 
@@ -17,3 +18,6 @@ export function robustnessSummary(main: ShownCoef, rows: ShownCoef[]): Robustnes
     holds,
   };
 }
+
+/** A robustness row's label: what differs from the locked model (5.8). */
+export const rowName = (project: Project, run: Run, locked: Run): string => runName(project, { ...run, parentId: locked.id });

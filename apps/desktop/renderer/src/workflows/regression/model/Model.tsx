@@ -15,6 +15,8 @@ import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
 import { ExpandView } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
+import { Compare } from '../../../shell/history/Compare';
+import { History } from '../../../shell/history/History';
 import {
   ASKS,
   Helpers,
@@ -119,6 +121,8 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     setSe(run ? choiceOf(run.spec) : { se: 'HC1' });
   }
   const [classical, setClassical] = useDraft(key, 'classical', false);
+  const [compared, setCompared] = useDraft<string[] | null>(key, 'compare', null);
+  const [reopened, setReopened] = useState<string | null>(null);
   const [view, setView] = useState<RunView | null>(null);
   const [tests, setTests] = useState<TestItem[]>([]);
   const [helpers, setHelpers] = useState<HelperItem[]>([]);
@@ -277,6 +281,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     try {
       const spec: ModelSpec = { outcome, regressors, ...choice };
       const result = await actions.estimate(thread.id, spec, run?.id);
+      setReopened(result.reopened ? result.run.id : null);
       setView(result.view);
       setWarnings(result.warnings);
       setFailure(null);
@@ -291,6 +296,17 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     } finally {
       setBusy(false);
     }
+  };
+
+  /** History's "start from this run": its model comes back into the equation, shown, and the next estimate grows from it. */
+  const startFrom = (from: Run) => {
+    actions.showRun(thread.id, from.id);
+    setReopened(null);
+    setTerms(from.spec.regressors.map((t) => columnName(t, dataset.clean)));
+    setSe(choiceOf(from.spec));
+    setWarnings([]);
+    setFailure(null);
+    setCompared(null);
   };
 
   /** A new SE type for the model on screen; a failure leaves the chip and the card on the run shown. */
@@ -596,8 +612,21 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
                 setEntering(false);
               }}
             >
-              {results}
-              <div className="model-side">{testsCard}</div>
+              {compared ? (
+                <Compare
+                  threadId={thread.id}
+                  runIds={compared}
+                  onClose={() => {
+                    setCompared(null);
+                  }}
+                />
+              ) : (
+                results
+              )}
+              <div className="model-side">
+                <History threadId={thread.id} current={run.id} reopened={reopened === run.id} compared={compared} onCompare={setCompared} onStart={startFrom} />
+                {testsCard}
+              </div>
             </div>
           )}
         </StepBody>

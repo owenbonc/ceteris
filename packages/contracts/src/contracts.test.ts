@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { estimateResult, requests, responseEnvelope, testResult } from './engine';
-import { columnMeta, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
+import { channels, columnMeta, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
 
 const hash = (c: string) => c.repeat(64);
 const at = '2026-12-12T14:31:00.000Z';
@@ -293,5 +293,24 @@ describe('log.jsonl entries', () => {
     expect(logEntry.safeParse({ type: 'look', threadId: 't1', runId: 'A' }).success).toBe(false);
     expect(logEntry.safeParse({ at, type: 'peek', threadId: 't1', runId: 'A' }).success).toBe(false);
     expect(logEntry.safeParse({ at: 'yesterday', type: 'look', threadId: 't1', runId: 'A' }).success).toBe(false);
+  });
+});
+
+describe('files main writes', () => {
+  const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2', scipy: '1', pandas: '3', statsmodels: '0.14.6', patsy: '1' };
+  const report = { name: 'report.html', kind: 'html', content: '<!DOCTYPE html>' };
+  const replication = { projectId: 'p1', report: '<!DOCTYPE html>', analysis: 'import pandas\n', versions };
+
+  it('takes what to write and never where: the path comes from main’s save dialog', () => {
+    expect(channels['file:save'].input.parse(report)).toEqual(report);
+    expect(channels['file:save'].input.safeParse({ ...report, path: '/tmp/report.html' }).success).toBe(false);
+    expect(channels['project:exportPackage'].input.parse(replication)).toEqual(replication);
+    expect(channels['project:exportPackage'].input.safeParse({ ...replication, path: '/tmp/package.zip' }).success).toBe(false);
+  });
+
+  it('refuses a document past the size cap', () => {
+    const huge = 'x'.repeat(2 ** 25 + 1);
+    expect(channels['file:save'].input.safeParse({ ...report, content: huge }).success).toBe(false);
+    expect(channels['project:exportPackage'].input.safeParse({ ...replication, report: huge }).success).toBe(false);
   });
 });

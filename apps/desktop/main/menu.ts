@@ -1,5 +1,5 @@
 // The app menu. File's and View's commands go to the renderer, which carries them out as its own buttons do (4.1, 5.1).
-import { SAMPLES, sampleName, type MenuCommand, type SidebarLayout } from '@ceteris/contracts';
+import { SAMPLES, sampleName, type ChannelInput, type ExportKind, type MenuCommand, type SidebarLayout } from '@ceteris/contracts';
 import { Menu, type BrowserWindow, type MenuItemConstructorOptions } from 'electron';
 
 const SORTS = [
@@ -7,6 +7,27 @@ const SORTS = [
   { sort: 'name', label: 'Name' },
   { sort: 'created', label: 'Date created' },
 ] as const;
+
+// File › Export's items (5.10), enabled once a project is open; the combined report once it has an estimand, and this
+// estimand's report only while an estimand is open.
+const EXPORTS: { kind: ExportKind; label: string; needs: keyof ChannelInput<'menu:exports'> }[] = [
+  { kind: 'report', label: 'Report for This Estimand', needs: 'estimand' },
+  { kind: 'projectReport', label: 'Combined Project Report', needs: 'estimands' },
+  { kind: 'python', label: 'Python Script', needs: 'project' },
+  { kind: 'package', label: 'Replication Package…', needs: 'project' },
+];
+const exportId = (kind: ExportKind) => `export:${kind}`;
+
+// What is open, kept so a menu rebuilt for the sidebar's layout enables the same Export items.
+let open: ChannelInput<'menu:exports'> = { project: false, estimands: false, estimand: false };
+
+export function setExports(now: ChannelInput<'menu:exports'>): void {
+  open = now;
+  for (const { kind, needs } of EXPORTS) {
+    const item = Menu.getApplicationMenu()?.getMenuItemById(exportId(kind));
+    if (item) item.enabled = open[needs];
+  }
+}
 
 /** layout: the sidebar's as stored, which the View menu's ticked sort and its move follow; main rebuilds it on each change. */
 export function appMenu(window: () => BrowserWindow | null, layout: SidebarLayout): Menu {
@@ -25,6 +46,11 @@ export function appMenu(window: () => BrowserWindow | null, layout: SidebarLayou
     { label: 'Save', accelerator: 'CmdOrCtrl+S', click: send({ command: 'save' }) },
     { label: 'Save As…', accelerator: 'Shift+CmdOrCtrl+S', click: send({ command: 'saveAs' }) },
     { label: 'Close Project', click: send({ command: 'close' }) },
+    { type: 'separator' },
+    {
+      label: 'Export',
+      submenu: EXPORTS.map(({ kind, label, needs }) => ({ id: exportId(kind), label, enabled: open[needs], click: send({ command: 'export', export: kind }) })),
+    },
   ];
   const mac = process.platform === 'darwin';
   // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment -- Electron types the result as Menu but makes it in native code.

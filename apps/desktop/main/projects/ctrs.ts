@@ -103,3 +103,17 @@ versions.json  The versions of Ceteris, Python, Pyodide and the libraries that s
 To rerun the analysis without Ceteris, unzip this file, install the same libraries
 (pip install pandas==${v.pandas} statsmodels==${v.statsmodels}), and run "python analysis.py" in the unzipped folder.
 `;
+
+export const replicationReadme = (v: Versions) => `A replication package exported by Ceteris ${v.app}: everything needed to rerun the analysis without Ceteris.
+
+report.html    The combined project report: every estimand, its reported model and every model estimated. Opens in any
+               browser and prints to PDF. It shows hidden numbers only for runs looked at in Ceteris.
+analysis.py    A script that rebuilds each run's Clean pipeline and terms and re-estimates every run, looked at or not.
+data/          Every dataset exactly as it was loaded, never modified, in a folder named by its SHA-256 hash.
+log.jsonl      An append-only log of everything done, one JSON entry per line with its time. It records honest
+               work; it can't prove it.
+versions.json  The versions of Ceteris, Python, Pyodide and the libraries the analysis ran with.
+
+To rerun the analysis, unzip this file, install the same libraries
+(pip install pandas==${v.pandas} statsmodels==${v.statsmodels}), and run "python analysis.py" in the unzipped folder.
+`;
