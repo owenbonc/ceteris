@@ -49,7 +49,7 @@ describe('the model label (5.10)', () => {
     const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', educ, 3).lock('t1', 'A', 4);
     story.run('t1', 'S0', educ, 5, 526, 'HC0').promote('t1', 'S0', 5, true).run('t1', 'S3', educ, 6, 526, 'HC3').promote('t1', 'S3', 6, true);
     story.unlock('t1', 7).run('t1', 'B', tenure, 8).lock('t1', 'B', 9);
-    expect(story.log.filter((e) => e.type === 'robustness').map((e) => e.type === 'robustness' && e.standard)).toEqual([true, true]);
+    expect(story.log.flatMap((e) => (e.type === 'robustness' ? [e.standard] : []))).toEqual([true, true]);
     expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 1, of: 2 });
   });
 
