@@ -349,6 +349,10 @@ function furthest(project: Project): Route {
 
 /** Counts each project opened or closed, so work begun in one never lands in the next. */
 let sessions = 0;
+/** The session the last close ended and its project, so a rename queued behind that close still reaches it. */
+let closed: { session: number; projectId: string } | null = null;
+/** Set when a quit couldn't write the project's file, so asking again quits; a close that goes through clears it. */
+let quitFailed = false;
 
 function enter(saved: OpenedProject, route: Route = landing(saved.project, saved.place)): void {
   sessions++;
@@ -375,6 +379,8 @@ async function close(): Promise<void> {
     const { project } = current();
     const [analysis, running] = await Promise.all([script(project), versions()]);
     await api().invoke('project:close', { projectId: project.id, analysis, versions: running, place });
+    closed = { session: closing, projectId: project.id };
+    quitFailed = false;
     sessions++;
     set({ session: null, shown: {}, route: { screen: 'start', groupId: null } });
     for (const listener of closedListeners) listener();
@@ -382,14 +388,14 @@ async function close(): Promise<void> {
   void refreshLibrary();
 }
 
-let quitFailed = false;
-
 /**
  * Quitting closes the open project as Close does. When its file can't be written the app stays open to say so; asked
  * again, it quits, keeping the working copy, which the next launch offers to restore (5.11).
  */
 async function quit(): Promise<void> {
   try {
+    // A project still starting is open once its turn is done, so the close waits for it.
+    await queued(() => Promise.resolve());
     await close();
   } catch (error) {
     if (!quitFailed) {
@@ -416,19 +422,20 @@ async function started({ question, dataset, groupId }: StartInput): Promise<void
   if (!text && !dataset) throw new Error('Type a question or attach a dataset to start.');
   const loaded = dataset && (await read(dataset));
   await close();
-  const at = now();
-  // Named after its first dataset or estimand (4.1); with both at once, the question says more.
-  const name = text || (loaded ? loaded.meta.name.replace(/\.(csv|xlsx|dta)$/i, '') : '');
-  const project = domain.createProject({ id: newId(), name, track: loaded ? 'data-first' : 'question-first', now: at });
-  await api().invoke('project:create', { project, groupId });
-  if (loaded) await api().invoke('project:addData', { projectId: project.id, hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes });
-  enter({ project, path: null, log: [], warnings: [], place: null }, state.route);
   const threadId = newId();
-  await persist((created) => {
-    const added = loaded ? domain.addDataset(created, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [], logHistory: [] }, now: at }) : { project: created, entries: [] };
-    if (!text) return added;
+  // One turn on the write queue from creation to the first change, so a quit in between closes the project whole.
+  await queued(async () => {
+    const at = now();
+    // Named after its first dataset or estimand (4.1); with both at once, the question says more.
+    const name = text || (loaded ? loaded.meta.name.replace(/\.(csv|xlsx|dta)$/i, '') : '');
+    const project = domain.createProject({ id: newId(), name, track: loaded ? 'data-first' : 'question-first', now: at });
+    await api().invoke('project:create', { project, groupId });
+    if (loaded) await api().invoke('project:addData', { projectId: project.id, hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes });
+    enter({ project, path: null, log: [], warnings: [], place: null }, state.route);
+    const added = loaded ? domain.addDataset(project, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [], logHistory: [] }, now: at }) : { project, entries: [] };
+    if (!text) return save(added);
     const asked = domain.newEstimand(added.project, { threadId, text, dataset: loaded ? loaded.meta.hash : null, now: at });
-    return { project: asked.project, entries: [...added.entries, ...asked.entries] };
+    return save({ project: asked.project, entries: [...added.entries, ...asked.entries] });
   });
   actions.navigate(loaded ? { screen: 'dataset', dataset: loaded.meta.hash, step: 'data' } : { screen: 'estimand', threadId, step: 'estimand' });
 }
@@ -499,7 +506,19 @@ export const actions = {
     await close();
   },
 
-  renameProject: (name: string): Promise<void> => edit((project) => domain.renameProject(project, name)),
+  /** Renames the open project; one whose close was queued first is renamed by its id once it is closed. */
+  renameProject(name: string): Promise<void> {
+    const opened = sessions;
+    return queued(async () => {
+      if (sessions === opened) {
+        await save({ project: domain.renameProject(current().project, name), entries: [] });
+        return;
+      }
+      if (closed?.session !== opened) throw new Error('No project is open.');
+      await api().invoke('project:rename', { projectId: closed.projectId, name });
+      await refreshLibrary();
+    });
+  },
 
   async renameListedProject(projectId: string, name: string): Promise<void> {
     await api().invoke('project:rename', { projectId, name });
