@@ -32,7 +32,10 @@ const run = (id: string, regressors: string[], minute: number): Run => ({
   recipeHash: empty,
   tests: [],
 });
-const MODEL = ['educ', 'exper', 'expersq', 'tenure', 'tenursq', 'female', 'married'];
+// The switched project's run A: every WAGE1 regressor but nonwhite, which run B adds, for 21 rows of VIF.
+const MODEL = ['educ', 'exper', 'expersq', 'tenure', 'tenursq', 'female', 'married', 'numdep', 'smsa', 'northcen', 'south', 'west', 'construc', 'ndurman', 'trcommpu', 'trade', 'services', 'profserv', 'profocc', 'clerocc'];
+// Example 7.6's numbers rule 5 hides until the lock: educ's estimate (Wooldridge: .0790) and t, R² and adjusted R².
+const HIDDEN = ['0.0789', '10.64', '0.4609', '0.4525'];
 // Wooldridge Example 7.6's marital groups, built in Model as a dummy set.
 const marital: TermRecipe = {
   id: 'marital',
@@ -242,8 +245,12 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
   await expect(dialog).toContainText('First lock in this estimand: Pre-specified if it is the model you report');
   await expect(dialog.getByRole('button', { name: 'Back to the assumptions' })).toBeFocused();
   await shoot('lock-dialog');
+  // Rule 5: up to the press, no hidden number is anywhere in the page, its text or its attributes.
+  const before = await page.content();
+  for (const hidden of HIDDEN) expect(before).not.toContain(hidden);
   await dialog.getByRole('button', { name: 'Lock anyway' }).click();
   await expect(page.locator('.top-title')).toHaveText('Result', { timeout: 60_000 });
+  await expect(page.locator('.result-numbers')).toContainText('educ 0.07891', { timeout: 60_000 });
 });
 
 test('WAGE1: locking a different model after a look asks Why switch, and the answer goes with the lock', async () => {
@@ -252,6 +259,27 @@ test('WAGE1: locking a different model after a look asks Why switch, and the ans
   await page.locator('.side').getByText('Check', { exact: true }).click();
   await expect(page.locator('.top-title')).toHaveText('Check');
   await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
+  // 21 regressors at 1280 × 800: Closest pairs keeps its three rows and the VIF table gives way and scrolls; no table
+  // heading breaks inside a word.
+  await size(1280, 800);
+  await row('MLR.3 No perfect').click();
+  const scrolls = peek().locator('.check-sec .scroll');
+  await expect(peek().getByRole('heading', { name: 'Closest pairs' })).toBeVisible();
+  await page.waitForTimeout(400);
+  type Box = { scrollHeight: number; clientHeight: number; querySelectorAll: (selector: string) => { length: number } };
+  const [vif, pairs] = await scrolls.evaluateAll((all: Box[]) => all.map((el) => ({ scroll: el.scrollHeight, client: el.clientHeight, rows: el.querySelectorAll('tbody tr').length })));
+  expect(vif?.rows).toBe(21);
+  expect(vif && vif.scroll > vif.client).toBe(true);
+  expect(pairs?.rows).toBe(3);
+  expect(pairs && pairs.scroll <= pairs.client).toBe(true);
+  for (const th of await peek().locator('th').all()) await expect(th).toHaveCSS('overflow-wrap', 'normal');
+  await shoot('mlr3-21');
+  await peek().getByRole('button', { name: 'Expand' }).click();
+  await expect(page.locator('.xcard .check-two svg.bar')).toHaveCount(21);
+  await shoot('mlr3-21-expanded');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(peek()).toHaveCount(0);
   // Detailed adds the notes beside the list and inside each card.
   await page.getByRole('button', { name: 'Detailed explanations' }).click();
   await shoot('list-detailed');
