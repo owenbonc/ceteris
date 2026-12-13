@@ -239,7 +239,8 @@ describe('Robustness', () => {
     await filled(threadId, 3);
     expect(screen.getByRole('alert').textContent).toContain('Couldn’t find the influential points');
     expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: HC0', 'SE: HC3']);
-    expect(fail).toHaveBeenCalledWith(new Error('The engine refuses this model.'));
+    expect(screen.getByText(/Couldn’t estimate SE: HC2/).textContent).toContain('The engine refuses this model.');
+    expect(fail).not.toHaveBeenCalled();
     expect(state.written?.runs).toHaveLength(runs + 3);
     expect(looks()).toHaveLength(4);
     expect(promotions()).toHaveLength(3);
@@ -251,5 +252,23 @@ describe('Robustness', () => {
       expect(rowText(/^Without 2 influential points/)).toContain('0.2222');
     });
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test('m6: a row the engine refused isn’t tried again on reopening; its reason stays with Retry, which tries it once more', async () => {
+    state.refuses = (spec) => spec.se === 'HC2';
+    const { threadId } = await locked();
+    const tried = () => state.asked.filter((a) => a.type === 'estimate' && (a.payload.spec as { se: string }).se === 'HC2').length;
+    const first = await filled(threadId, 4);
+    expect(tried()).toBe(1);
+    first.unmount();
+    await filled(threadId, 4);
+    expect(tried()).toBe(1);
+    expect(screen.getByText(/Couldn’t estimate SE: HC2/).textContent).toContain('The engine refuses this model.');
+
+    state.refuses = () => false;
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry SE: HC2' }));
+    await rowsIn(5);
+    expect(rowNames()).toContain('SE: HC2');
+    expect(screen.queryByText(/Couldn’t estimate/)).toBeNull();
   });
 });

@@ -1,10 +1,10 @@
 // Robustness (5.8): the locked main result, which never changes (rule 2), with its alternatives as rows under it. When
 // it first opens on a locked model the app fills in the standard rows and the rows without each debatable control; the
 // user adds runs from History. Every row comes in through actions.promote, which logs its look, so it shows at once.
-import type { Dataset, Project, Run, RunView, Thread, VariableRef } from '@ceteris/contracts';
+import type { Dataset, ModelSpec, Project, Run, RunView, Thread, VariableRef } from '@ceteris/contracts';
 import { builtFrom, frameLogs, runName, termNames, variableName } from '@ceteris/project';
 import { useEffect, useState } from 'react';
-import { actions, engine, plainMessage, useSession } from '../../../state';
+import { actions, engine, onProjectClosed, plainMessage, useSession } from '../../../state';
 import { Button } from '../../../ui/buttons';
 import { Card, Notice, Skeleton, StepBody } from '../../../ui/card';
 import { Margin, Teach } from '../../../ui/explain';
@@ -38,23 +38,26 @@ type Row = { run: Run; label: string; coef: ShownCoef | null; view: RunView | un
 type Influence = { state: 'finding' } | { state: 'found'; rows: number[] } | { state: 'failed'; message: string };
 
 const filling = new Map<string, Promise<void>>();
+/** The rows the engine refused, by locked run, with its reason: kept while the project is open, so none is retried unasked. */
+const refused = new Map<string, { spec: ModelSpec; reason: string }[]>();
+onProjectClosed(() => {
+  refused.clear();
+});
 
 /**
- * Estimates and promotes each row in turn; one the engine refuses says so and is left out, with no run and no look.
- * The same rows asked for again while they are being filled in (a remount) wait on the same work.
+ * Estimates and promotes each row in turn; one the engine refuses is kept with its reason and left out, with no run
+ * and no look. The same rows asked for again while they are being filled in (a remount) wait on the same work.
  */
-function fill(threadId: string, rows: Alternative[]): Promise<void> {
-  const key = JSON.stringify([threadId, rows]);
+function fill(threadId: string, lockedId: string, rows: Alternative[]): Promise<void> {
+  const key = JSON.stringify([threadId, lockedId, rows]);
   const running =
     filling.get(key) ??
     (async () => {
       for (const { spec, standard } of rows) {
-        try {
-          const run = await actions.estimateAlternative(threadId, spec, standard || undefined);
-          await actions.promote(threadId, run.id, standard || undefined);
-        } catch (error) {
-          actions.fail(error);
-        }
+        const run = await actions.estimateAlternative(threadId, spec, standard || undefined).catch((error: unknown) => {
+          refused.set(lockedId, [...(refused.get(lockedId) ?? []), { spec, reason: plainMessage(error) }]);
+        });
+        if (run) await actions.promote(threadId, run.id, standard || undefined).catch(actions.fail);
       }
     })().finally(() => filling.delete(key));
   filling.set(key, running);
@@ -74,6 +77,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const [pending, setPending] = useState(0);
   const [influence, setInfluence] = useState<Influence>({ state: 'finding' });
   const [tries, setTries] = useState(0);
+  const [retries, setRetries] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const runs = project.runs.filter((r) => r.threadId === thread.id);
   // The locked model's own rows: those added under another locked model stay with it (5.8).
@@ -143,9 +147,11 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     if (!main.coef || influence.state === 'finding') return;
     const hc3Shown = main.coef.hc3 !== undefined;
     const influential = influence.state === 'found' ? influence.rows : [];
-    const todo = automaticRows({ ...model, hc3Shown, grouping, influential, debatable }, [locked, ...rowRuns].map((r) => r.spec));
-    if (todo.length > 0) void adding(fill(thread.id, todo));
-  }, [locked.id, main.coef !== null, influence.state, grouping, JSON.stringify(debatable)]);
+    const taken = [...[locked, ...rowRuns].map((r) => r.spec), ...(refused.get(locked.id) ?? []).map((r) => r.spec)];
+    const todo = automaticRows({ ...model, hc3Shown, grouping, influential, debatable }, taken);
+    if (todo.length > 0) void adding(fill(thread.id, locked.id, todo));
+  }, [locked.id, main.coef !== null, influence.state, grouping, JSON.stringify(debatable), retries]);
+  const refusals = (refused.get(locked.id) ?? []).map(({ spec, reason }) => ({ spec, reason, label: runName(project, { ...locked, id: '', spec, parentId: locked.id }) }));
 
   const earlier = runs.filter((r) => r.id !== locked.id && !rowIds.includes(r.id)).reverse();
   const marked = debatable.filter((terms) => terms.some((term) => locked.spec.regressors.includes(term)));
@@ -236,6 +242,24 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                 Couldn’t find the influential points, so the row without them is missing. {influence.message}
               </Notice>
             )}
+            {refusals.map(({ spec, reason, label }) => (
+              <p key={label} className="rob-refused small muted">
+                Couldn’t estimate {label}: {reason}{' '}
+                <Button
+                  variant="quiet"
+                  aria-label={`Retry ${label}`}
+                  onClick={() => {
+                    refused.set(
+                      locked.id,
+                      (refused.get(locked.id) ?? []).filter((r) => r.spec !== spec),
+                    );
+                    setRetries((n) => n + 1);
+                  }}
+                >
+                  Retry
+                </Button>
+              </p>
+            ))}
             <p className="rob-foot small muted">
               The standard rows are filled in for every locked model; the others are your own choices. Every row is reported and counts as seen.{' '}
               <InfoLink entry="kept" />
