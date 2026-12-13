@@ -115,8 +115,15 @@ function OneRun({ run, focus: [focus], classical = false, precision, controls, f
   ];
   const row = (coef: CoefView) => {
     const shown = coef.state === 'shown' ? coef : null;
-    const cells = [
-      coef.state === 'hidden' ? '' : f.value(coef.estimate),
+    // Before the look the variable of interest's estimate cell says when it shows, with the rule's info link (5.5).
+    const waiting = (
+      <span className="res-waits muted">
+        shows at the lock
+        <InfoLink entry="lockrule" />
+      </span>
+    );
+    const cells: ReactNode[] = [
+      coef.state !== 'hidden' ? f.value(coef.estimate) : coef.term === focus ? waiting : '',
       f.value(coef.se),
       ...(small ? [coef.hc3 ? f.value(coef.hc3.se) : ''] : []),
       ...(showClassical ? [f.value(coef.classicalSe)] : []),

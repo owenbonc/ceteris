@@ -69,6 +69,13 @@
 .res-focus th[scope='row'] {
   font-weight: 600;
 }
+.res-waits {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
 /* The variable of interest is lit with the selected slice, as in the sidebar: where the user's question is. */
 .res-table .res-focus {
   background: var(--slice);

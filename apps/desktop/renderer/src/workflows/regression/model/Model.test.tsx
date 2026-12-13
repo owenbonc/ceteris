@@ -338,7 +338,7 @@ describe('Model', () => {
       within(screen.getByRole('row', { name: new RegExp(`^${term} `) }))
         .getAllByRole('cell')
         .map((c) => c.textContent);
-    expect(cells('educ')).toEqual(['', '0.007400', '', '', '']);
+    expect(cells('educ')).toEqual(['shows at the lock', '0.007400', '', '', '']);
     expect(cells('educsq')).toEqual(['', '0.0004100', '', '', '']);
 
     const runId = written?.runs[0]?.id ?? '';
