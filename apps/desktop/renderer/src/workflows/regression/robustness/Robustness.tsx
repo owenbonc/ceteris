@@ -1,12 +1,12 @@
-// Robustness (5.8): the locked main result, which never changes (rule 2), with the user's alternatives as rows under it.
-// The summary line counts the rows that keep its sign and significance. Every row comes in through actions.promote,
-// which logs its look, so a row shows its result at once.
-import type { Dataset, ModelSpec, Project, Run, RunView, Thread } from '@ceteris/contracts';
-import { builtFrom, frameLogs, runName } from '@ceteris/project';
+// Robustness (5.8): the locked main result, which never changes (rule 2), with its alternatives as rows under it. When
+// it first opens on a locked model the app fills in the standard rows and the rows without each debatable control; the
+// user adds runs from History. Every row comes in through actions.promote, which logs its look, so it shows at once.
+import type { Dataset, Project, Run, RunView, Thread, VariableRef } from '@ceteris/contracts';
+import { builtFrom, frameLogs, runName, termNames, variableName } from '@ceteris/project';
 import { useEffect, useState } from 'react';
-import { actions, engine, useSession } from '../../../state';
+import { actions, engine, plainMessage, useSession } from '../../../state';
 import { Button } from '../../../ui/buttons';
-import { Card, Skeleton, StepBody } from '../../../ui/card';
+import { Card, Notice, Skeleton, StepBody } from '../../../ui/card';
 import { Margin, Teach } from '../../../ui/explain';
 import { attempt } from '../../../ui/failure';
 import { InfoLink } from '../../../ui/help';
@@ -15,10 +15,11 @@ import { Icon } from '../../../ui/icons';
 import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
-import { formats, seChoiceLabel, type Precision } from '../shared';
-import { LockedBar, NoLockedModel, focusIn, frameOf } from '../result/locked';
+import { formats, listed, type Precision } from '../shared';
+import { LockedBar, NoLockedModel, focusIn, frameOf, seOf } from '../result/locked';
 import { conclusionOf, type ShownCoef } from '../result/reading';
-import { influential, seAlternatives, withoutControls, withoutRows, type Alternative } from './alternatives';
+import { automaticRows, leftOut, type Alternative } from './alternatives';
+import { debatableControls, groupingColumn } from './answers';
 import { holds, summaryOf } from './summary';
 import './robustness.css';
 
@@ -36,18 +37,50 @@ export function Robustness({ threadId }: { threadId: string }) {
 
 type Props = { project: Project; thread: Thread; dataset: Dataset; locked: Run };
 type Row = { run: Run; label: string; coef: ShownCoef | null; view: RunView | undefined };
+type Influence = { state: 'finding' } | { state: 'found'; rows: number[] } | { state: 'failed'; message: string };
 
-const seOf = (spec: ModelSpec) => seChoiceLabel(spec.se === 'cluster' ? { se: 'cluster', clusterBy: spec.clusterBy } : { se: spec.se });
+const filling = new Map<string, Promise<void>>();
+
+/**
+ * Estimates and promotes each row in turn; one the engine refuses says so and is left out, with no run and no look.
+ * The same rows asked for again while they are being filled in (a remount) wait on the same work.
+ */
+function fill(threadId: string, rows: Alternative[]): Promise<void> {
+  const key = JSON.stringify([threadId, rows]);
+  const running =
+    filling.get(key) ??
+    (async () => {
+      for (const { spec, standard } of rows) {
+        try {
+          const run = await actions.estimateAlternative(threadId, spec);
+          await actions.promote(threadId, run.id, standard || undefined);
+        } catch (error) {
+          actions.fail(error);
+        }
+      }
+    })().finally(() => filling.delete(key));
+  filling.set(key, running);
+  return running;
+}
+
+/** A debatable control's terms in the run's frame: the variable, or every dummy of a set. */
+function controlTerms(ref: VariableRef, clean: Dataset['clean'], recipes: Dataset['terms']): string[] {
+  const name = variableName(ref, clean, recipes);
+  if (name !== null) return [name];
+  const recipe = 'term' in ref ? recipes.find((r) => r.id === ref.term) : undefined;
+  return recipe ? termNames(recipe) : [];
+}
 
 function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const [views, setViews] = useState<Record<string, RunView>>({});
-  const [adding, setAdding] = useState(false);
-  const [influence, setInfluence] = useState<number[] | null>(null);
+  const [pending, setPending] = useState(0);
+  const [influence, setInfluence] = useState<Influence>({ state: 'finding' });
+  const [tries, setTries] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const runs = project.runs.filter((r) => r.threadId === thread.id);
   const rowRuns = thread.robustness.flatMap((id) => runs.filter((r) => r.id === id));
 
-  /** Reads views, never letting a masked one replace a revealed one read after a promotion. */
+  /** Reads views, never letting a masked one read before a reveal replace a revealed one. */
   const read = (ids: string[]) =>
     Promise.all(ids.map((id) => actions.runView(id))).then((read) => {
       setViews((current) => {
@@ -56,10 +89,34 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
         return next;
       });
     }, actions.fail);
+  const adding = (work: Promise<unknown>) => {
+    setPending((n) => n + 1);
+    return work.finally(() => {
+      setPending((n) => n - 1);
+    });
+  };
 
+  // A run's lookedAt is set once the bridge shows it, so a row promoted anywhere is read again revealed.
+  const looked = [locked, ...rowRuns].map((r) => `${r.id}:${r.lookedAt ?? ''}`).join();
   useEffect(() => {
     void read([locked.id, ...thread.robustness]);
-  }, [locked.id, thread.robustness.join()]);
+  }, [looked]);
+
+  // The influential points of the locked model's own frame, named by the engine (5.6); read once, again only on Retry.
+  useEffect(() => {
+    let live = true;
+    engine.request('diagnose', { key: { dataset: dataset.meta.hash, pipeline: locked.pipelineHash, recipes: locked.recipeHash }, spec: locked.spec }).then(
+      (diagnosed) => {
+        if (live) setInfluence({ state: 'found', rows: diagnosed.influential.rows });
+      },
+      (error: unknown) => {
+        if (live) setInfluence({ state: 'failed', message: plainMessage(error) });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [locked.id, tries]);
 
   const rowOf = (run: Run, label: string): Row => {
     const view = views[run.id];
@@ -82,96 +139,46 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const focus = focusIn(project, thread, dataset, locked) ?? '';
   const { clean, recipes } = frameOf(project, dataset, locked);
   const logs = frameLogs(dataset, clean);
-  const taken = [locked, ...rowRuns].map((r) => r.spec);
-  const named = [...new Set(runs.flatMap((r) => (r.spec.se === 'cluster' ? [r.spec.clusterBy] : [])))];
-  const seRows = seAlternatives(locked.spec, main.view?.coefs.some((c) => c.hc3 !== undefined) ?? false, named, taken);
-  const controlRows = withoutControls(locked.spec, builtFrom(focus, recipes, logs), (control) => builtFrom(control, recipes, logs), taken);
-  const pointsRow = influence && withoutRows(locked.spec, influence, taken);
-  // Found and already a row: the menu doesn't offer it again.
-  const pointsTaken = influence !== null && influence.length > 0 && pointsRow === null;
-  const earlier = runs.filter((r) => r.id !== locked.id && !thread.robustness.includes(r.id)).reverse();
+  const model = { main: locked.spec, focusTerms: builtFrom(focus, recipes, logs), builtFrom: (term: string) => builtFrom(term, recipes, logs) };
+  const debatable = debatableControls(thread.cards).map((ref) => controlTerms(ref, clean, recipes));
+  const grouping = groupingColumn(thread.cards);
 
-  /** Adds the run as a row: the promotion logs its look, then its view is read revealed. */
-  const promote = async (runId: string) => {
-    setAdding(true);
-    try {
-      await actions.promote(thread.id, runId);
-      await read([runId]);
-    } finally {
-      setAdding(false);
-    }
-  };
-  const add = async (alternative: Alternative) => {
-    setAdding(true);
-    try {
-      const { run } = await actions.estimate(thread.id, alternative.spec, locked.id);
-      await promote(run.id);
-    } finally {
-      setAdding(false);
-    }
-  };
-  // Leverage and Cook's distance come from the engine; they are read when the menu first opens.
-  const findInfluence = (open: boolean) => {
-    if (!open || influence) return;
-    engine
-      .request('diagnose', { key: { dataset: dataset.meta.hash, pipeline: locked.pipelineHash, recipes: locked.recipeHash }, spec: locked.spec })
-      .then((diagnosed) => {
-        setInfluence(influential(diagnosed));
-      }, actions.fail);
-  };
+  // The standard rows and the debatable controls' rows, filled in once the main result shows (5.8).
+  useEffect(() => {
+    if (!main.coef || influence.state === 'finding') return;
+    const hc3Shown = main.coef.hc3 !== undefined;
+    const influential = influence.state === 'found' ? influence.rows : [];
+    const todo = automaticRows({ ...model, hc3Shown, grouping, influential, debatable }, [locked, ...rowRuns].map((r) => r.spec));
+    if (todo.length > 0) void adding(fill(thread.id, todo));
+  }, [locked.id, main.coef !== null, influence.state, grouping, JSON.stringify(debatable)]);
+
+  const earlier = runs.filter((r) => r.id !== locked.id && !thread.robustness.includes(r.id)).reverse();
+  const marked = debatable.filter((terms) => terms.some((term) => locked.spec.regressors.includes(term)));
+  const kept = marked.filter((terms) => leftOut(model, terms) === null).map((terms) => terms.join(', '));
 
   const menu = (
     <Menu
       label="Add a robustness row"
       align="end"
-      onOpenChange={findInfluence}
       trigger={
-        <Button variant="quiet" icon="plus" disabled={adding || !main.coef}>
-          {adding ? 'Adding…' : 'Add row'}
+        <Button variant="quiet" icon="plus" disabled={!main.coef}>
+          Add row
         </Button>
       }
     >
-      {seRows.length > 0 && (
-        <SubMenu icon="sigma" label="Another SE type">
-          {seRows.map((alternative) => (
-            <MenuItem
-              key={alternative.label}
-              onClick={() => {
-                attempt(add(alternative));
-              }}
-            >
-              {alternative.label}
-            </MenuItem>
-          ))}
-        </SubMenu>
-      )}
-      {!pointsTaken && (
-        <MenuItem
-          icon="scatter"
-          disabled={!pointsRow}
-          hint={influence === null ? 'Finding influential points…' : (pointsRow?.hint ?? 'No row passes Cook’s distance 4/n')}
-          onClick={() => {
-            if (pointsRow) attempt(add(pointsRow));
-          }}
-        >
-          Without influential points
-        </MenuItem>
-      )}
-      {controlRows.length > 0 && (
-        <SubMenu icon="pin" label="Without a debatable control">
-          {controlRows.map((alternative) => (
-            <MenuItem
-              key={alternative.label}
-              hint={alternative.hint}
-              onClick={() => {
-                attempt(add(alternative));
-              }}
-            >
-              {alternative.label}
-            </MenuItem>
-          ))}
-        </SubMenu>
-      )}
+      <MenuItem
+        icon="pin"
+        hint={
+          marked.length === 0
+            ? 'Mark one in the Bad controls card on Check'
+            : `Marked in the Bad controls card: ${listed(marked.map((terms) => terms.join(', ')))}${kept.length > 0 ? `. ${listed(kept)} stays in: a term built from ${focus} uses it` : ''}`
+        }
+        onClick={() => {
+          actions.navigate({ screen: 'estimand', threadId: thread.id, step: 'check' });
+        }}
+      >
+        With and without a debatable control
+      </MenuItem>
       {earlier.length > 0 && (
         <>
           <MenuSeparator />
@@ -181,7 +188,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                 key={run.id}
                 hint={run.lookedAt ? 'Seen' : 'Counts as a look at it'}
                 onClick={() => {
-                  attempt(promote(run.id));
+                  attempt(adding(actions.promote(thread.id, run.id)));
                 }}
               >
                 Run {runs.indexOf(run) + 1}: {runName(project, { ...run, parentId: locked.id })}
@@ -215,20 +222,40 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
               </p>
             )}
             <div className="rob-scroll">
-              <RowsTable main={main} rows={rows} adding={adding} />
+              <RowsTable main={main} rows={rows} adding={pending > 0} />
             </div>
+            {influence.state === 'failed' && (
+              <Notice
+                actions={
+                  <Button
+                    variant="quiet"
+                    onClick={() => {
+                      setInfluence({ state: 'finding' });
+                      setTries((n) => n + 1);
+                    }}
+                  >
+                    Retry
+                  </Button>
+                }
+              >
+                Couldn’t find the influential points, so the row without them is missing. {influence.message}
+              </Notice>
+            )}
             <p className="rob-foot small muted">
-              Every row is your own choice, is reported, and counts as seen. <InfoLink entry="kept" />
+              The standard rows are filled in for every locked model; the others are your own choices. Every row is reported and counts as seen.{' '}
+              <InfoLink entry="kept" />
             </p>
           </Card>
         </StepBody>
         <Margin>
           <Teach title="The first line">
             It counts the alternatives that keep the main result’s sign and stay significant at 5 percent, or stay not significant, so you see at once whether
-            the result held up or hung on one choice. The rows are your own choices, so the line is no search for significance.
+            the result held up or hung on one choice. The standard rows are the same for every model and the others are your own choices, so the line is no
+            search for significance.
           </Teach>
           <Teach title="The main result stays">
-            A row never replaces the model you locked. Leaving out influential points is shown beside it, never done to it.
+            A row never replaces the model you locked, and never changes it: each is estimated on the locked model’s data under its standard-error rule.
+            Leaving out influential points is shown beside it, never done to it.
           </Teach>
         </Margin>
       </div>
@@ -346,7 +373,7 @@ function RowsTable({ main, rows, adding, precision }: { main: Row; rows: Row[]; 
         {rows.length === 0 && !adding && (
           <tr>
             <td colSpan={9} className="rob-empty small muted">
-              No alternatives yet. Add row adds one: another SE type, without influential points, without a debatable control, or a run from History.
+              No alternatives yet. Add row adds a run from History.
             </td>
           </tr>
         )}

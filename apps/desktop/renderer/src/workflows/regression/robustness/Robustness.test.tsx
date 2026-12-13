@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 // Robustness over the real store and bridge, the engine faked: rows appear only through actions.promote (criterion 7),
-// every alternative of 5.8 can be added, the main result never changes, and the summary counts (criterion 14).
+// the standard rows are filled in when it first opens and only once, no row changes the locked result or its rule
+// (rule 2, rule 10), and the summary counts (criterion 14).
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { MAIN, fakeBridge, page, ready, setUp, show, state, type Kit } from '../result/fake';
+import { MAIN, fakeBridge, hash, page, ready, setUp, show, state, type Kit } from '../result/fake';
 
 vi.mock('@ceteris/engine-bridge', (original) => fakeBridge(original as never));
 
@@ -24,6 +25,13 @@ const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)))
 const showRobustness = (threadId: string) => show(kit, `${threadId}/robustness`, <Robustness threadId={threadId} />);
 const table = () => screen.getByRole('table');
 const rowText = (name: RegExp) => within(table()).getByRole('row', { name }).textContent;
+const rowNames = () =>
+  within(table())
+    .getAllByRole('row')
+    .slice(1)
+    .map((row) => row.querySelector('th')?.textContent);
+const looks = () => state.log.filter((e) => e.type === 'look');
+const promotions = () => state.log.filter((e) => e.type === 'robustness');
 
 /** An earlier run without tenure (never looked at), then the main model, locked. */
 async function locked(): Promise<{ threadId: string; earlier: string; main: string }> {
@@ -34,19 +42,24 @@ async function locked(): Promise<{ threadId: string; earlier: string; main: stri
   return { threadId, earlier, main };
 }
 
-async function addRow(...path: string[]) {
-  const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: 'Add row' }));
-  for (const name of path.slice(0, -1)) await user.click(await screen.findByRole('menuitem', { name: new RegExp(`^${name}`) }));
-  fireEvent.click(await screen.findByRole('menuitem', { name: new RegExp(`^${path.at(-1) ?? ''}`) }));
+/** Waits until the rows Robustness fills in are all there. */
+async function rowsIn(rows: number) {
   await waitFor(() => {
-    expect(screen.getByRole('button', { name: 'Add row' })).toHaveProperty('disabled', false);
+    expect(rowNames()).toHaveLength(rows + 1);
+    expect(screen.queryByRole('row', { name: 'Adding a row' })).toBeNull();
   });
   await settle();
 }
 
+/** Opens Robustness and waits until the rows it fills in are all there. */
+async function filled(threadId: string, rows: number) {
+  const view = showRobustness(threadId);
+  await rowsIn(rows);
+  return view;
+}
+
 describe('Robustness', () => {
-  test('criterion 7: with no locked run there is no table; a run from History becomes a row only through actions.promote, which logs its look', async () => {
+  test('criterion 7: with no locked run there is no table; a run from History becomes a row only through actions.promote, which logs its look once', async () => {
     const threadId = await ready(kit);
     await kit.store.actions.estimate(threadId, MAIN);
     const none = showRobustness(threadId);
@@ -60,60 +73,128 @@ describe('Robustness', () => {
     ({ Robustness } = await import('./Robustness'));
     const { threadId: thread, earlier } = await locked();
     const promote = vi.spyOn(kit.store.actions, 'promote');
-    showRobustness(thread);
-    await waitFor(() => {
-      expect(rowText(/^Main result/)).toContain('0.4321');
-    });
+    await filled(thread, 5);
     // The earlier run is in History, not the table, and its numbers stay hidden.
     expect(within(table()).queryByRole('row', { name: /^Without tenure/ })).toBeNull();
-    expect(screen.getByText(/^No alternatives yet/)).toBeTruthy();
     expect(page()).not.toContain('0.1234');
 
-    await addRow('A run from History', 'Run 1');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Add row' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^A run from History/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^Run 1/ }));
+    await waitFor(() => {
+      expect(rowText(/^Without tenure/)).toContain('−0.1234');
+    });
     expect(promote).toHaveBeenCalledWith(thread, earlier);
-    expect(rowText(/^Without tenure/)).toContain('−0.1234');
-    expect(state.written?.threads[0]?.robustness).toEqual([earlier]);
-    expect(state.written?.runs.find((r) => r.id === earlier)?.lookedAt).toBeDefined();
+    expect(state.written?.threads[0]?.robustness.at(-1)).toBe(earlier);
+    expect(promotions().filter((e) => e.runId === earlier)).toEqual([expect.not.objectContaining({ standard: true })]);
+    expect(looks().filter((e) => e.runId === earlier)).toHaveLength(1);
   });
 
-  test('criterion 14: every alternative is added as a row, the main result never changes, and the summary counts a sign flip and an insignificant row', async () => {
-    const { threadId } = await locked();
-    const promote = vi.spyOn(kit.store.actions, 'promote');
+  test('criterion 14: the standard rows are there when it first opens, the main result never changes, and the summary counts a sign flip and an insignificant row', async () => {
+    const { threadId, main } = await locked();
+    const before = state.log.length;
+    const view = await filled(threadId, 5);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3', 'Without 2 influential points']);
+    expect(rowText(/^Main result/)).toContain('0.4321');
+    expect(rowText(/^SE: HC0/)).toContain('0.01717');
+    expect(rowText(/^Without 2 influential points/)).toContain('0.2222');
+    expect(rowText(/^Without 2 influential points/)).toContain('524');
+    expect(screen.getByText('Holds in 4 of 5 alternatives:')).toBeTruthy();
+    expect(screen.getByText('same sign, significant at 5%')).toBeTruthy();
+    expect(screen.getAllByText('Doesn’t hold')).toHaveLength(1);
+
+    // Each row is promoted as standard and looked at exactly once, in that order; the main model only by its lock.
+    const rows = state.written?.threads[0]?.robustness ?? [];
+    expect(promotions().map((e) => [e.runId, e.standard])).toEqual(rows.map((id) => [id, true]));
+    expect(state.log.slice(before).filter((e) => e.type === 'look').map((e) => e.runId)).toEqual(rows);
+    expect(looks().filter((e) => e.runId === main)).toHaveLength(1);
+    // The influential rows came from the engine, left out beside the main model, never from it.
+    expect(state.written?.runs.find((r) => r.spec.excludeRows)?.spec.excludeRows).toEqual([7, 9]);
+    expect(state.written?.runs.find((r) => r.id === main)?.spec.excludeRows).toBeUndefined();
+    expect(state.written?.threads[0]?.lockedRunId).toBe(main);
+
+    // Reopening the step fills in nothing again.
+    const logged = state.log.length;
+    const runs = state.written?.runs.length;
+    view.unmount();
+    await filled(threadId, 5);
+    expect(state.log.length).toBe(logged);
+    expect(state.written?.runs.length).toBe(runs);
+
+    // The menu offers only a debatable control, which points to the card, and a run from History.
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Add row' }));
+    expect((await screen.findAllByRole('menuitem')).map((item) => item.textContent)).toEqual([
+      expect.stringMatching(/^With and without a debatable controlMark one in the Bad controls card/),
+      expect.stringMatching(/^A run from History/),
+    ]);
+  });
+
+  test('rule 2: a row under 250 observations leaves the main result, its rule and every other run as they were; rows use the locked run’s snapshots', async () => {
+    state.n = 251;
+    const { threadId, main } = await locked();
+    // Clean changes after the lock: the rows still come from the locked model's own frame.
+    await kit.store.actions.changeClean(hash, [{ id: 'b1', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } }]);
+    const asked = state.asked.length;
     showRobustness(threadId);
     await waitFor(() => {
       expect(rowText(/^Main result/)).toContain('0.4321');
     });
-    const before = rowText(/^Main result/);
-    expect(screen.queryByText(/^Holds in/)).toBeNull();
+    const mainRow = rowText(/^Main result/);
+    await rowsIn(5);
+    expect(rowText(/^Without 2 influential points/)).toContain('249');
+    expect(rowText(/^Main result/)).toBe(mainRow);
+    expect(state.written?.threads[0]?.smallSample).toBe(false);
+    // Every row and the main result read under the same rule: none has an HC3 column, and nothing was refit under it.
+    expect(page()).not.toContain('· HC3');
+    const estimates = state.asked.slice(asked).filter((a) => a.type === 'estimate' || a.type === 'diagnose');
+    expect(estimates.every((a) => a.payload.smallSample !== true)).toBe(true);
+    expect(estimates.map((a) => (a.payload.key as { pipeline: string }).pipeline)).toEqual(estimates.map(() => 'b'.repeat(64)));
+    const rows = state.written?.runs.filter((r) => r.id !== main && r.parentId === main) ?? [];
+    expect(rows).toHaveLength(5);
+    expect(rows.every((r) => r.pipelineHash === 'b'.repeat(64))).toBe(true);
+  });
 
-    // The SE types not already shown: never the main model's own HC1.
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Add row' }));
-    await userEvent.setup().click(await screen.findByRole('menuitem', { name: /^Another SE type/ }));
-    expect(screen.queryByRole('menuitem', { name: /^HC1/ })).toBeNull();
-    fireEvent.click(await screen.findByRole('menuitem', { name: /^HC0/ }));
-    await waitFor(() => {
-      expect(rowText(/^SE: HC0/)).toContain('0.01717');
-    });
-    await settle();
-    await addRow('Without influential points');
-    await addRow('Without a debatable control', 'tenure');
+  test('cluster-robust by the grouping column the MLR.2 card names, and without each control marked debatable', async () => {
+    const { threadId } = await locked();
+    const view = await filled(threadId, 5);
+    expect(rowNames().some((name) => name?.includes('clustered'))).toBe(false);
+    view.unmount();
 
-    expect(rowText(/^Without 2 influential points/)).toContain('0.2222');
-    expect(rowText(/^Without 2 influential points/)).toContain('524');
+    await kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: 'female' } });
+    await kit.store.actions.setCard(threadId, { card: 'mlr4-bad', status: 'reasoned', answers: { debatable: [{ column: 'tenure' }] } });
+    await filled(threadId, 7);
+    expect(rowText(/^SE: clustered by female/)).toContain('0.4321');
     expect(rowText(/^Without tenure/)).toContain('−0.1234');
-    expect(rowText(/^Main result/)).toBe(before);
-    expect(screen.getByText('Holds in 1 of 3 alternatives:')).toBeTruthy();
-    expect(screen.getByText('same sign, significant at 5%')).toBeTruthy();
-    expect(screen.getAllByText('Holds', { selector: '.rob-sr' })).toHaveLength(1);
-    expect(screen.getAllByText('Doesn’t hold')).toHaveLength(2);
-    expect(promote).toHaveBeenCalledTimes(3);
-    expect(state.written?.threads[0]?.lockedRunId).toBe(state.written?.runs[1]?.id);
-    // The influential rows came from the engine's Cook's distances, left out beside the main model, never from it.
-    expect(state.written?.runs.find((r) => r.spec.excludeRows)?.spec.excludeRows).toEqual([7, 9]);
-    expect(state.written?.runs[1]?.spec.excludeRows).toBeUndefined();
+    const tenure = state.written?.runs.find((r) => !r.spec.regressors.includes('tenure') && r.parentId !== undefined);
+    expect(promotions().find((e) => e.runId === tenure?.id)).toEqual(expect.not.objectContaining({ standard: true }));
+    expect(screen.getByText('Holds in 5 of 7 alternatives:')).toBeTruthy();
 
-    // A row once added isn't offered again.
     await userEvent.setup().click(screen.getByRole('button', { name: 'Add row' }));
-    expect(screen.queryByRole('menuitem', { name: /^Without influential points/ })).toBeNull();
+    expect((await screen.findByRole('menuitem', { name: /^With and without a debatable control/ })).textContent).toContain('Marked in the Bad controls card: tenure');
+  });
+
+  test('a failed influence lookup says so once and can be retried; a model the engine refuses leaves no row, no run and no look', async () => {
+    state.influential = null;
+    state.refuses = (spec) => spec.se === 'HC2';
+    const fail = vi.spyOn(kit.store.actions, 'fail');
+    const { threadId } = await locked();
+    const runs = state.written?.runs.length ?? 0;
+    await filled(threadId, 3);
+    expect(screen.getByRole('alert').textContent).toContain('Couldn’t find the influential points');
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: HC0', 'SE: HC3']);
+    expect(fail).toHaveBeenCalledWith(new Error('The engine refuses this model.'));
+    expect(state.written?.runs).toHaveLength(runs + 3);
+    expect(looks()).toHaveLength(4);
+    expect(promotions()).toHaveLength(3);
+    expect(state.asked.filter((a) => a.type === 'diagnose')).toHaveLength(1);
+
+    state.influential = [7, 9];
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => {
+      expect(rowText(/^Without 2 influential points/)).toContain('0.2222');
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

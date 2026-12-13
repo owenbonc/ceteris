@@ -1,56 +1,57 @@
-// The alternatives 5.8 offers as robustness rows, each the locked model with one choice changed: another SE type,
-// without influential points, or without a control the user marks as debatable. Rows already in the table aren't offered.
-import type { DiagnoseResult, ModelSpec } from '@ceteris/contracts';
+// The rows the app fills in under the locked model (5.8), each the locked model with one choice changed. The standard
+// rows: the other SE types, cluster-robust once the MLR.2 card names a grouping column, and without the influential
+// points the engine names. Then, the user's own choice, without each control marked debatable in the Bad controls card.
+import type { ModelSpec } from '@ceteris/contracts';
 import { sameValue } from '@ceteris/project';
 
-export type Alternative = { label: string; hint?: string; spec: ModelSpec };
+export type Alternative = { spec: ModelSpec; standard: boolean };
 
-const SE_TYPES = ['HC0', 'HC1', 'HC2', 'HC3', 'classical'] as const;
+const SE_TYPES = ['classical', 'HC0', 'HC1', 'HC2', 'HC3'] as const;
 
-const baseOf = ({ outcome, regressors, excludeRows }: ModelSpec) => ({ outcome, regressors, ...(excludeRows && { excludeRows }) });
-const fresh = (taken: ModelSpec[]) => (alternative: Alternative) => !taken.some((spec) => sameValue(spec, alternative.spec));
+type Inputs = {
+  main: ModelSpec;
+  /** HC3's column already sits beside the main model (rule 10). */
+  hc3Shown: boolean;
+  grouping: string | null;
+  /** The rows the engine's diagnose names as influential. */
+  influential: number[];
+  /** Each debatable control's terms in the model's frame: a control with its powers and logs, or a set of dummies. */
+  debatable: string[][];
+  /** The variable of interest and every term built from it. */
+  focusTerms: Set<string>;
+  /** The terms built from a term, the term included. */
+  builtFrom: (term: string) => Set<string>;
+};
 
-/**
- * The SE types not already shown (5.8): never the main model's own, nor HC3 when its column already sits beside it
- * (rule 10); cluster-robust by each grouping column the user has named in this estimand.
- */
-export function seAlternatives(main: ModelSpec, hc3Shown: boolean, grouping: string[], taken: ModelSpec[]): Alternative[] {
-  const base = baseOf(main);
-  const types = SE_TYPES.filter((se) => se !== main.se && !(se === 'HC3' && hc3Shown)).map((se) => ({
-    label: se === 'classical' ? 'Classical' : se,
-    spec: { ...base, se },
-  }));
-  const clusters = grouping
-    .filter((column) => !(main.se === 'cluster' && main.clusterBy === column))
-    .map((column) => ({ label: `Clustered by ${column}`, spec: { ...base, se: 'cluster' as const, clusterBy: column } }));
-  return [...types, ...clusters].filter(fresh(taken));
+/** The rows to fill in, those already rows (taken) left out. */
+export function automaticRows(inputs: Inputs, taken: ModelSpec[]): Alternative[] {
+  return [...standardRows(inputs), ...debatableRows(inputs)].filter((row) => !taken.some((spec) => sameValue(spec, row.spec)));
 }
 
-/** Rows whose Cook's distance passes the usual cut-off, 4 divided by the number of rows: a threshold, not a statistic. */
-export const influential = ({ rows, cooks }: Pick<DiagnoseResult, 'rows' | 'cooks'>): number[] => rows.filter((_, i) => (cooks[i] ?? 0) > 4 / rows.length);
-
-/** The main model without its influential rows (rule 3: compared beside it, never deleted from it). */
-export function withoutRows(main: ModelSpec, rows: number[], taken: ModelSpec[]): Alternative | null {
-  if (rows.length === 0) return null;
-  const excludeRows = [...new Set([...(main.excludeRows ?? []), ...rows])].sort((a, b) => a - b);
-  const alternative = {
-    label: 'Without influential points',
-    hint: `${String(rows.length)} row${rows.length === 1 ? '' : 's'} past Cook’s distance 4/n`,
-    spec: { ...main, excludeRows },
-  };
-  return fresh(taken)(alternative) ? alternative : null;
+function standardRows({ main, hc3Shown, grouping, influential }: Inputs): Alternative[] {
+  const { outcome, regressors, excludeRows: excluded } = main;
+  const base = { outcome, regressors, ...(excluded && { excludeRows: excluded }) };
+  const types: ModelSpec[] = SE_TYPES.filter((se) => se !== main.se && !(se === 'HC3' && hc3Shown)).map((se) => ({ ...base, se }));
+  if (grouping !== null && !(main.se === 'cluster' && main.clusterBy === grouping)) types.push({ ...base, se: 'cluster', clusterBy: grouping });
+  const excludeRows = [...new Set([...(main.excludeRows ?? []), ...influential])].sort((a, b) => a - b);
+  const points = influential.length > 0 ? [{ ...main, excludeRows }] : [];
+  return [...types, ...points].map((spec) => ({ spec, standard: true }));
 }
 
 /**
- * Without each control the user might mark as debatable, and the terms built from it with it (tenure takes tenursq):
- * never the variable of interest or a term built from it. builtFrom: the model's terms built from a control.
+ * The terms a row without the control leaves out: the control and the terms built from it (tenure takes tenursq). null
+ * when a term built from the variable of interest uses it (educ × exper keeps exper), since leaving it out would change
+ * the estimand, or when the model doesn't have it.
  */
-export function withoutControls(main: ModelSpec, focusTerms: Set<string>, builtFrom: (control: string) => Set<string>, taken: ModelSpec[]): Alternative[] {
-  return main.regressors
-    .filter((control) => !focusTerms.has(control))
-    .map((control) => {
-      const gone = main.regressors.filter((term) => builtFrom(control).has(term) && !focusTerms.has(term));
-      return { label: control, hint: `Without ${gone.join(', ')}`, spec: { ...main, regressors: main.regressors.filter((term) => !gone.includes(term)) } };
-    })
-    .filter(fresh(taken));
+export function leftOut({ main, focusTerms, builtFrom }: Pick<Inputs, 'main' | 'focusTerms' | 'builtFrom'>, control: string[]): string[] | null {
+  const gone = main.regressors.filter((term) => control.some((name) => builtFrom(name).has(term)));
+  return gone.length === 0 || gone.some((term) => focusTerms.has(term)) ? null : gone;
+}
+
+function debatableRows(inputs: Inputs): Alternative[] {
+  const { main } = inputs;
+  return inputs.debatable.flatMap((control) => {
+    const gone = leftOut(inputs, control);
+    return gone ? [{ spec: { ...main, regressors: main.regressors.filter((term) => !gone.includes(term)) }, standard: false }] : [];
+  });
 }

@@ -1,32 +1,46 @@
 import type { ModelSpec } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
-import { influential, seAlternatives, withoutControls, withoutRows } from './alternatives';
+import { automaticRows } from './alternatives';
 
 const main: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'educsq', 'exper', 'tenure', 'tenursq'], se: 'HC1' };
-const labels = (alternatives: { label: string }[]) => alternatives.map((a) => a.label);
+const built = (term: string) => new Set(term === 'tenure' ? ['tenure', 'tenursq'] : term === 'exper' ? ['exper', 'educXexper'] : [term]);
+const inputs = { main, hc3Shown: false, grouping: null, influential: [], debatable: [], focusTerms: new Set(['educ', 'educsq']), builtFrom: built };
+const labelOf = ({ spec }: { spec: ModelSpec }) =>
+  spec.se !== main.se ? (spec.se === 'cluster' ? `cluster ${spec.clusterBy}` : spec.se) : spec.excludeRows ? `rows ${spec.excludeRows.join()}` : `- ${main.regressors.filter((r) => !spec.regressors.includes(r)).join()}`;
 
-describe('the robustness alternatives (5.8)', () => {
-  test('the other SE types, except those already shown or already rows, and cluster-robust by a named grouping column', () => {
-    expect(labels(seAlternatives(main, false, [], [main]))).toEqual(['HC0', 'HC2', 'HC3', 'Classical']);
-    // Under the small-sample rule HC3 already sits beside the main model.
-    expect(labels(seAlternatives(main, true, ['school'], [main, { ...main, se: 'HC0' }]))).toEqual(['HC2', 'Classical', 'Clustered by school']);
+describe('the rows the app fills in (5.8)', () => {
+  test('the standard rows: every other SE type, except HC3 when its column is already shown, and without the influential points', () => {
+    expect(automaticRows({ ...inputs, influential: [9, 3] }, [main]).map(labelOf)).toEqual(['classical', 'HC0', 'HC2', 'HC3', 'rows 3,9']);
+    expect(automaticRows({ ...inputs, influential: [9, 3] }, [main]).every((row) => row.standard)).toBe(true);
+    // Under the small-sample rule HC3 already sits beside the main model; with no influential rows that row is skipped.
+    expect(automaticRows({ ...inputs, hc3Shown: true }, [main]).map(labelOf)).toEqual(['classical', 'HC0', 'HC2']);
+  });
+
+  test('influential rows are left out beside any rows the model already leaves out', () => {
+    const excluding: ModelSpec = { ...main, excludeRows: [5] };
+    expect(automaticRows({ ...inputs, main: excluding, influential: [8, 3] }, [excluding]).at(-1)?.spec).toEqual({ ...main, excludeRows: [3, 5, 8] });
+  });
+
+  test('cluster-robust by the grouping column the MLR.2 card names; a clustered main model gets HC1 and not its own clustering', () => {
+    expect(automaticRows({ ...inputs, grouping: 'school' }, [main]).map(labelOf)).toContain('cluster school');
     const clustered: ModelSpec = { ...main, se: 'cluster', clusterBy: 'school' };
-    expect(seAlternatives(clustered, false, ['school'], [clustered]).map((a) => a.spec)).toContainEqual({ ...main, se: 'HC1' });
-    expect(labels(seAlternatives(clustered, false, ['school'], [clustered]))).not.toContain('Clustered by school');
+    const rows = automaticRows({ ...inputs, main: clustered, grouping: 'school' }, [clustered]);
+    expect(rows.map((r) => r.spec)).toContainEqual({ ...main, se: 'HC1' });
+    expect(rows.map((r) => r.spec)).not.toContainEqual(clustered);
   });
 
-  test('influential points pass Cook’s distance 4/n; the row leaves them out beside any rows the model already leaves out', () => {
-    expect(influential({ rows: [0, 3, 5, 8], cooks: [0.1, 1.2, 0.99, 1.01] })).toEqual([3, 8]);
-    expect(withoutRows({ ...main, excludeRows: [5] }, [8, 3], [main])?.spec.excludeRows).toEqual([3, 5, 8]);
-    expect(withoutRows(main, [], [main])).toBeNull();
-    expect(withoutRows(main, [3], [main, { ...main, excludeRows: [3] }])).toBeNull();
+  test('without each debatable control and its terms, not standard; never a control a term built from the variable of interest uses', () => {
+    const rows = automaticRows({ ...inputs, debatable: [['tenure']] }, [main]).filter((row) => !row.standard);
+    expect(rows.map((r) => r.spec)).toEqual([{ ...main, regressors: ['educ', 'educsq', 'exper'] }]);
+    const interacted: ModelSpec = { ...main, regressors: [...main.regressors, 'educXexper'] };
+    const focusTerms = new Set(['educ', 'educsq', 'educXexper']);
+    expect(automaticRows({ ...inputs, main: interacted, focusTerms, debatable: [['exper'], ['tenure']] }, [interacted]).filter((row) => !row.standard).map(labelOf)).toEqual([
+      '- tenure,tenursq',
+    ]);
   });
 
-  test('without a control drops the terms built from it, never the variable of interest or its terms', () => {
-    const built = (control: string) => new Set(control === 'tenure' ? ['tenure', 'tenursq'] : [control]);
-    const offered = withoutControls(main, new Set(['educ', 'educsq']), built, [main]);
-    expect(labels(offered)).toEqual(['exper', 'tenure', 'tenursq']);
-    expect(offered[1]).toEqual({ label: 'tenure', hint: 'Without tenure, tenursq', spec: { ...main, regressors: ['educ', 'educsq', 'exper'] } });
-    expect(labels(withoutControls(main, new Set(['educ', 'educsq']), built, [main, offered[0]?.spec ?? main]))).toEqual(['tenure', 'tenursq']);
+  test('rows already in the table are not filled in again', () => {
+    const all = automaticRows({ ...inputs, influential: [3], debatable: [['tenure']] }, [main]);
+    expect(automaticRows({ ...inputs, influential: [3], debatable: [['tenure']] }, [main, ...all.map((r) => r.spec)])).toEqual([]);
   });
 });
