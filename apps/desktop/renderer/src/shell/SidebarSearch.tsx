@@ -201,7 +201,7 @@ export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; 
           </ul>
           {results.length === 0 && (
             <p className="pal-empty muted" role="status">
-              {query.trim() ? `Nothing matches “${query.trim()}”.` : 'Nothing here yet.'}
+              {query.trim() ? `Nothing matches “${query.trim()}”.` : 'No projects, groups, estimands or data yet.'}
             </p>
           )}
           <footer className="pal-foot" id={`${id}-keys`}>

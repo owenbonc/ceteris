@@ -185,7 +185,6 @@
 .search-key {
   border-color: var(--line-strong);
   color: var(--ink-2);
-  font-size: 11px;
   line-height: 18px;
   padding: 0 5px;
 }
@@ -921,6 +920,7 @@ h2.hf {
 .pal-empty {
   padding: var(--space-5) 20px;
   text-align: center;
+  overflow-wrap: anywhere;
 }
 .pal-foot {
   display: flex;

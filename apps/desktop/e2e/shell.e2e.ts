@@ -86,7 +86,7 @@ test('a question with a sample lands on Data with the estimand started, and the 
 });
 
 test('a group is created from New’s second button, and dragging the project onto it files it there', async () => {
-  await sidebar().getByRole('button', { name: 'Open a project or start a group' }).click();
+  await sidebar().getByRole('button', { name: 'Import a project or start a group' }).click();
   await page.getByRole('menuitem', { name: 'New group' }).click();
   const name = page.getByRole('textbox', { name: 'Name the new group' });
   await expect(name).toBeFocused();
@@ -121,7 +121,7 @@ test('a group is created from New’s second button, and dragging the project on
 test('the sidebar collapses to the rail of actions and comes back as it was', async () => {
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
   const rail = page.getByRole('complementary', { name: 'Sidebar, collapsed' });
-  for (const label of ['Expand sidebar', 'New project', 'Open project', 'Settings']) await expect(rail.getByRole('button', { name: label })).toBeVisible();
+  for (const label of ['Expand sidebar', 'New project', 'Import project', 'Search', 'Settings']) await expect(rail.getByRole('button', { name: label })).toBeVisible();
   await shot('rail-1512');
   await rail.getByRole('button', { name: 'Expand sidebar' }).click();
   await expect(sidebar().getByRole('button', { name: 'Dissertation', exact: true })).toBeVisible();
@@ -169,12 +169,23 @@ test('coming back to the start screen keeps the typed question; a question alone
   await shot('pick-dataset-1512');
 });
 
-test('a group’s plus starts a project filed in it, and the start screen says so', async () => {
+test('a group’s plus starts a project filed in it: the start screen’s picker names it, and its menu offers No group', async () => {
   const row = sidebar().getByRole('button', { name: 'Dissertation', exact: true });
   await row.hover();
   await sidebar().getByRole('button', { name: 'New project in Dissertation' }).click();
-  await expect(page.getByText('In Dissertation')).toBeVisible();
+  const picker = page.getByRole('button', { name: 'Group: Dissertation' });
+  await expect(picker).toBeVisible();
+  await expect(page.getByText('Your data never leaves this device')).toHaveCount(0);
   await shot('start-in-group-1512');
+  await picker.click();
+  await expect(page.getByRole('menuitem', { name: 'No group' })).toBeVisible();
+  await page.waitForTimeout(250);
+  await shot('start-picker-menu-1512');
+  await size(1280, 800);
+  await shot('start-picker-menu-1280');
+  await size(1512, 945);
+  await page.keyboard.press('Escape');
+  await expect(picker).toBeFocused();
 });
 
 test('File › Open sample dataset adds the sample to the open project', async () => {
@@ -216,7 +227,7 @@ test('Save As to a new file keeps the screen where it was; closing the project f
   await ceteris.evaluate(({ dialog }, target) => {
     Object.assign(dialog, { showOpenDialog: () => Promise.resolve({ canceled: false, filePaths: [target] }) });
   }, second);
-  await file('Open Project…');
+  await file('Import Project…');
   await expect(page.locator('.crumb')).toBeVisible({ timeout: 60_000 });
   await sidebar().getByRole('button', { name: 'Settings' }).click();
   await page.getByRole('button', { name: 'Why Ceteris works this way' }).click();
@@ -256,5 +267,83 @@ test('renaming a group hands focus back to its row; collapsing the sidebar focus
   await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeFocused();
   await page.getByRole('button', { name: 'Expand sidebar' }).click();
   await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
+test('Import project on the start screen files the chosen file in the picked group', async () => {
+  const target = path.join(dir, 'class again.ctrs');
+  await file('Close Project');
+  const picker = page.getByRole('button', { name: 'Group: No group' });
+  await picker.click();
+  await page.getByRole('menuitemradio', { name: 'Dissertation' }).click();
+  await expect(page.getByRole('button', { name: 'Group: Dissertation' })).toBeVisible();
+  await ceteris.evaluate(({ dialog }, chosen) => {
+    Object.assign(dialog, { showOpenDialog: () => Promise.resolve({ canceled: false, filePaths: [chosen] }) });
+  }, target);
+  await page.getByRole('button', { name: 'Import project' }).click();
+  await expect(page.locator('.crumb')).toBeVisible({ timeout: 60_000 });
+  const opened = (await invoke(page, 'project:recent')).find((r) => r.path === target);
+  await expect.poll(async () => (await invoke(page, 'groups:list')).find((g) => g.name === 'Dissertation')?.projects).toContain(opened?.id);
+});
+
+test('⌘K opens Search over the app; typing, the arrows and Enter open an estimand in its project; Escape hands focus back', async () => {
+  await file('Close Project');
+  await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible();
+  const settings = sidebar().getByRole('button', { name: 'Settings' });
+  await settings.focus();
+  await page.keyboard.press('Meta+k');
+  const palette = page.getByRole('dialog', { name: 'Search' });
+  await expect(palette).toBeVisible();
+  await expect(palette.getByRole('combobox', { name: 'Search' })).toBeFocused();
+  await page.waitForTimeout(300);
+  await shot('search-1512');
+  await page.keyboard.press('Escape');
+  await expect(palette).toHaveCount(0);
+  await expect(settings).toBeFocused();
+
+  const search = sidebar().getByRole('button', { name: /^Search/ });
+  await search.click();
+  await expect(palette.getByRole('combobox', { name: 'Search' })).toBeFocused();
+  await page.keyboard.type('smaller class');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect(palette.getByRole('tab', { selected: true })).toHaveText('Estimands');
+  await expect(palette.getByRole('option').first()).toContainText('Does a smaller class raise test scores?');
+  await page.waitForTimeout(200);
+  await shot('search-estimands-1512');
+  // The palette is modal, so the sidebar is out of the accessibility tree while it is open.
+  await expect(page.locator('.search-row')).not.toHaveClass(/cur/);
+  await page.keyboard.press('Enter');
+  await expect(palette).toHaveCount(0);
+  // The estimand opens in its project, on its page.
+  await expect(sidebar().getByRole('button', { name: /^Does a smaller class raise test scores\? On HPRICE1/ })).toHaveAttribute('aria-current', 'page', { timeout: 60_000 });
+  expect(errors).toEqual([]);
+});
+
+test('an unopened project shows its stage and dataset, and renames from its row without opening', async () => {
+  // HPRICE1's project, saved and closed, is a project that isn't open.
+  await file('Close Project');
+  await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible();
+  await openSample({ ceteris, page }, 'hprice1');
+  const first = path.join(dir, 'houses.ctrs');
+  await saveTo(ceteris, first);
+  await file('Save');
+  await expect.poll(async () => (await invoke(page, 'project:recent')).map((r) => r.path)).toContain(first);
+  await file('Close Project');
+  await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible();
+  const name = (await invoke(page, 'project:recent')).find((r) => r.path === first)?.name ?? '';
+  const row = sidebar().getByRole('button', { name, exact: true });
+  await expect(row).toHaveAttribute('aria-description', 'In Datasets, on HPRICE1');
+  await page.locator('.side').screenshot({ path: path.join(shots, 'sidebar-unopened-1512.png') });
+  await row.hover();
+  await row.locator('xpath=..').getByRole('button', { name: `${name}: project menu` }).click();
+  await page.getByRole('menuitem', { name: 'Rename' }).click();
+  const field = page.getByRole('textbox', { name: `Rename the project ${name}` });
+  await field.fill('House prices');
+  await field.press('Enter');
+  await expect(sidebar().getByRole('button', { name: 'House prices', exact: true })).toBeFocused();
+  expect((await invoke(page, 'project:recent')).find((r) => r.path === first)?.name).toBe('House prices');
+  await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible();
   expect(errors).toEqual([]);
 });
