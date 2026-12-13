@@ -1,6 +1,7 @@
 // The engine inside real Pyodide, in Node: the worker's request loop and the client, without Electron.
-import type { Project, TermRecipe } from '@ceteris/contracts';
+import type { DatasetMeta, Estimand, Project, TermRecipe } from '@ceteris/contracts';
 import { requestEnvelope } from '@ceteris/contracts/engine';
+import { addDataset, changeTerms, createProject, editEstimand, newEstimand, pickDataset, recordRun, setColumnType, threadOf } from '@ceteris/project';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -43,6 +44,38 @@ beforeAll(async () => {
 
 const client = (restore: Restore) => new EngineClient({ restore, spawn: () => new InProcessWorker(engine) });
 const noRestore: Restore = { dataset: () => Promise.reject(new Error('unused')), pipeline: () => Promise.reject(new Error('unused')) };
+
+/** A CEOSAL1 project on the loaded dataset: one estimand on sales, run A with lsales and its square, built by the engine. */
+async function ceoProject(engineClient: EngineClient, meta: DatasetMeta): Promise<Project> {
+  const terms: TermRecipe[] = [{ id: 'r1', name: 'lsalessq', kind: 'power', inputs: ['lsales'], params: { power: 2 } }];
+  const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms });
+  const at = '2026-12-13T00:00:00.000Z';
+  return {
+    id: 'p',
+    name: 'CEO pay',
+    createdAt: at,
+    track: 'data-first',
+    workflow: 'regression-cross-section',
+    datasets: [{ meta, clean: [], terms, overlap: [], logHistory: [] }],
+    pipelines: { [pipelineHash]: [] },
+    recipes: { [recipeHash]: terms },
+    threads: [
+      {
+        id: 't',
+        dataset: meta.hash,
+        estimand: { text: 'Do sales raise CEO pay?', outcome: { column: 'lsalary' }, focus: { column: 'sales' }, unit: 'firm', reading: 'causal', expected: null },
+        smallSample: false,
+        lockedRunId: null,
+        reached: [],
+        lockLog: [],
+        cards: [],
+        robustness: [],
+      },
+    ],
+    reached: {},
+    runs: [{ id: 'A', threadId: 't', createdAt: at, spec: { outcome: 'lsalary', regressors: ['sales', 'lsales', 'lsalessq', 'roe'], se: 'HC1' }, pipelineHash, recipeHash, tests: [] }],
+  };
+}
 
 describe('the engine in Pyodide', () => {
   it('boots with the pinned versions and reports them through init', async () => {
@@ -93,48 +126,82 @@ describe('the engine in Pyodide', () => {
   it('hides CEOSAL1’s lsales before the look when the focus is sales, though its type was changed to numeric (rule 5)', async () => {
     const engineClient = client(noRestore);
     const { meta } = await engineClient.request('loadSample', { name: 'ceosal1' });
-    const terms: TermRecipe[] = [{ id: 'r1', name: 'lsalessq', kind: 'power', inputs: ['lsales'], params: { power: 2 } }];
-    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms });
     const columns = meta.columns.map((c) => (c.name === 'lsales' ? { name: c.name, kind: 'numeric' as const } : c));
-    const project: Project = {
-      id: 'p',
-      name: 'CEO pay',
-      createdAt: '2026-12-13T00:00:00.000Z',
-      track: 'data-first',
-      workflow: 'regression-cross-section',
-      datasets: [{ meta: { ...meta, columns }, clean: [], terms, overlap: [] }],
-      pipelines: { [pipelineHash]: [] },
-      recipes: { [recipeHash]: terms },
-      threads: [
-        {
-          id: 't',
-          dataset: meta.hash,
-          estimand: { text: 'Do sales raise CEO pay?', outcome: { column: 'lsalary' }, focus: { column: 'sales' }, unit: 'firm', reading: 'causal', expected: null },
-          smallSample: false,
-          lockedRunId: null,
-          reached: [],
-          lockLog: [],
-          cards: [],
-          robustness: [],
-        },
-      ],
-      reached: {},
-      runs: [
-        {
-          id: 'A',
-          threadId: 't',
-          createdAt: '2026-12-13T00:00:00.000Z',
-          spec: { outcome: 'lsalary', regressors: ['sales', 'lsales', 'lsalessq', 'roe'], se: 'HC1' },
-          pipelineHash,
-          recipeHash,
-          tests: [],
-        },
-      ],
-    };
+    const project = await ceoProject(engineClient, { ...meta, columns });
     const bridge = new Bridge({ engine: engineClient, appendLook: () => Promise.resolve(), record: () => Promise.resolve() });
     const view = await bridge.estimate(project, 'A');
     expect(Object.fromEntries(view.coefs.map((c) => [c.term, c.state]))).toEqual({ const: 'shown', sales: 'hidden', lsales: 'hidden', lsalessq: 'hidden', roe: 'shown' });
     expect((await bridge.helper(project, 'A', { kind: 'logs', term: 'lsales' })).state).toBe('withheld');
+  });
+
+  describe('a declared log of sales the data can’t confirm, retyped to numeric before the lock (rule 5, 5.1)', () => {
+    const at = '2026-12-13T00:00:00.000Z';
+    const terms: TermRecipe[] = [{ id: 'r1', name: 'lsalessq', kind: 'power', inputs: ['lsales'], params: { power: 2 } }];
+    const about = (column: string): Estimand => ({ text: 'Do sales raise CEO pay?', outcome: { column: 'lsalary' }, focus: { column }, unit: 'firm', reading: 'causal', expected: null });
+    let engineClient: EngineClient;
+    let cut: DatasetMeta;
+    let other: DatasetMeta;
+
+    beforeAll(async () => {
+      engineClient = client(noRestore);
+      const { bytes } = await engineClient.request('loadSample', { name: 'ceosal1' });
+      const [header = '', ...rows] = new TextDecoder().decode(bytes).trimEnd().split('\n');
+      const cutRows = rows.map((row) => row.replace(/[^,]+$/, (lsales) => (Math.floor(Number(lsales) * 100) / 100).toFixed(2)));
+      cut = await engineClient.request('loadDataset', { name: 'ceosal1-cut.csv', format: 'csv', bytes: new TextEncoder().encode([header, ...cutRows, ''].join('\n')) });
+      expect(cut.columns.find((c) => c.name === 'lsales')).toEqual({ name: 'lsales', kind: 'numeric' });
+      ({ meta: other } = await engineClient.request('loadSample', { name: 'wage1' }));
+    });
+
+    /** CEOSAL1 (cut) and WAGE1 loaded, CEOSAL1's recipes set; no estimand yet. */
+    function loaded(): Project {
+      let project = createProject({ id: 'p', name: 'CEO pay', track: 'data-first', now: at });
+      for (const meta of [cut, other]) project = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], logHistory: [] }, now: at }).project;
+      return changeTerms(project, { dataset: cut.hash, terms });
+    }
+    const estimandOn = (project: Project, threadId: string, focus: string) =>
+      editEstimand(newEstimand(project, { threadId, text: 'Do sales raise CEO pay?', dataset: cut.hash, now: at }).project, { threadId, estimand: about(focus) });
+    const declaredThenNumeric = (project: Project) => {
+      const declared = setColumnType(project, { dataset: cut.hash, column: 'lsales', type: { kind: 'log', logOf: 'sales' } });
+      return setColumnType(declared, { dataset: cut.hash, column: 'lsales', type: { kind: 'numeric' } });
+    };
+
+    /** Estimates the estimand on lsales and its square, as the store does, and reads every view of lsales before the look. */
+    async function viewsOfLsales(project: Project, threadId: string) {
+      const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: cut.hash, clean: [], terms });
+      const run = { id: `${threadId}-A`, threadId, createdAt: at, spec: { outcome: 'lsalary', regressors: ['sales', 'lsales', 'lsalessq', 'roe'], se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
+      const estimated = recordRun(project, { run, clean: [], terms, n: cut.rows, now: at }).project;
+      const bridge = new Bridge({ engine: engineClient, appendLook: () => Promise.resolve(), record: () => Promise.resolve() });
+      const view = await bridge.estimate(estimated, run.id);
+      return {
+        coefs: Object.fromEntries(view.coefs.map((c) => [c.term, c.state])),
+        joint: (await bridge.test(estimated, run.id, { kind: 'joint', terms: ['lsales', 'roe'] })).state,
+        helper: (await bridge.helper(estimated, run.id, { kind: 'quadratic', term: 'lsales', square: 'lsalessq' })).state,
+      };
+    }
+    const hidden = { coefs: { const: 'shown', sales: 'hidden', lsales: 'hidden', lsalessq: 'hidden', roe: 'shown' }, joint: 'withheld', helper: 'withheld' };
+
+    it('stays hidden after the focus moves to roe and back to sales', async () => {
+      const project = declaredThenNumeric(estimandOn(loaded(), 't', 'sales'));
+      const back = editEstimand(editEstimand(project, { threadId: 't', estimand: about('roe') }), { threadId: 't', estimand: about('sales') });
+      expect(await viewsOfLsales(back, 't')).toEqual(hidden);
+    });
+
+    it('stays hidden after another dataset is picked and then this one again', async () => {
+      const project = declaredThenNumeric(estimandOn(loaded(), 't', 'sales'));
+      const away = pickDataset(project, { threadId: 't', dataset: other.hash, now: at }).project;
+      const back = pickDataset(away, { threadId: 't', dataset: cut.hash, now: at }).project;
+      expect(threadOf(back, 't').dataset).toBe(cut.hash);
+      expect(await viewsOfLsales(back, 't')).toEqual(hidden);
+    });
+
+    it('is hidden in a new estimand on sales on the same dataset', async () => {
+      const project = estimandOn(declaredThenNumeric(estimandOn(loaded(), 't1', 'sales')), 't2', 'sales');
+      expect(await viewsOfLsales(project, 't2')).toEqual(hidden);
+    });
+
+    it('is hidden in an estimand on sales when it was retyped on Data before any estimand had a focus', async () => {
+      expect(await viewsOfLsales(estimandOn(declaredThenNumeric(loaded()), 't', 'sales'), 't')).toEqual(hidden);
+    });
   });
 
   it('answers a request the engine can’t take with a typed error', async () => {

@@ -34,8 +34,20 @@ export type BridgeOptions = {
   now?: () => string;
 };
 
-/** A run as the bridge fetches and masks it, from the project as it is now, never from what a caller passes. */
-type RunContext = { run: Run; key: FrameKey; focus: string; clean: CleanBlock[]; recipes: TermRecipe[]; smallSample: boolean; logs: LogColumn[] };
+/**
+ * A run as the bridge fetches and masks it, from the project as it is now, never from what a caller passes. logs: the
+ * columns typed log now, which the helpers read.
+ */
+type RunContext = {
+  run: Run;
+  key: FrameKey;
+  focus: string;
+  clean: CleanBlock[];
+  recipes: TermRecipe[];
+  smallSample: boolean;
+  logs: LogColumn[];
+  logHistory: LogColumn[];
+};
 
 const logColumns = (columns: ColumnMeta[], clean: CleanBlock[]): LogColumn[] =>
   columns.flatMap((c) => (c.kind === 'log' ? [{ name: columnName(c.name, clean), of: columnName(c.logOf, clean) }] : []));
@@ -52,8 +64,17 @@ function contextOf(project: Project, runId: string): RunContext {
   const focus = variableName(thread.estimand.focus, clean, recipes);
   if (!focus) throw new Error(`Run ${runId}'s term recipes lack its variable of interest.`);
   const key = { dataset: thread.dataset, pipeline: run.pipelineHash, recipes: run.recipeHash };
-  const { columns } = datasetOf(project, thread.dataset).meta;
-  return { run, key, focus, clean, recipes, smallSample: thread.smallSample, logs: logColumns(columns, clean) };
+  const { meta, logHistory } = datasetOf(project, thread.dataset);
+  return {
+    run,
+    key,
+    focus,
+    clean,
+    recipes,
+    smallSample: thread.smallSample,
+    logs: logColumns(meta.columns, clean),
+    logHistory: logHistory.map((l) => ({ name: columnName(l.column, clean), of: columnName(l.of, clean) })),
+  };
 }
 
 type Held = {
@@ -208,7 +229,7 @@ export class Bridge {
   }
 
   #hidden(context: RunContext, held: Held): Set<string> {
-    return builtFrom(context.focus, context.recipes, [...context.logs, ...held.logs]);
+    return builtFrom(context.focus, context.recipes, [...context.logs, ...context.logHistory, ...held.logs]);
   }
 
   #view(context: RunContext, held: Held): RunView {

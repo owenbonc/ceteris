@@ -178,13 +178,23 @@ export function changeTerms(project: Project, { dataset, terms }: { dataset: str
 /** A column's type as the user sets it on Data (5.1): a log names the variable it is the log of. */
 export type ColumnType = { kind: 'log'; logOf: string } | { kind: Exclude<ColumnKind, 'log'> };
 
-/** Changes no data and no run: a run's frame comes from its snapshots, and the helpers read the type as it is now. */
+/**
+ * Changes no data and no run: a run's frame comes from its snapshots, and the helpers read the type as it is now. A log
+ * column retyped stays in logHistory, so rule 5 keeps hiding it while what it is the log of is hidden (5.1).
+ */
 export function setColumnType(project: Project, { dataset, column, type }: { dataset: string; column: string; type: ColumnType }): Project {
-  if (!datasetOf(project, dataset).meta.columns.some((c) => c.name === column)) throw new Error(`The dataset has no column ${column}.`);
+  const before = datasetOf(project, dataset).meta.columns.find((c) => c.name === column);
+  if (!before) throw new Error(`The dataset has no column ${column}.`);
   if (type.kind === 'log' && !type.logOf.trim()) throw new Error('A log column names the variable it is the log of.');
   const typed: ColumnType = type.kind === 'log' ? { kind: 'log', logOf: type.logOf.trim() } : { kind: type.kind };
   const retyped = (c: ColumnMeta): ColumnMeta => ({ name: c.name, ...typed, ...(c.description !== undefined && { description: c.description }) });
-  return updateDataset(project, dataset, (d) => ({ ...d, meta: { ...d.meta, columns: d.meta.columns.map((c) => (c.name === column ? retyped(c) : c)) } }));
+  const edge = before.kind === 'log' && !(typed.kind === 'log' && typed.logOf === before.logOf) ? { column, of: before.logOf } : null;
+  return updateDataset(project, dataset, (d) => ({
+    ...d,
+    meta: { ...d.meta, columns: d.meta.columns.map((c) => (c.name === column ? retyped(c) : c)) },
+    logHistory:
+      !edge || d.logHistory.some((l) => l.column === edge.column && l.of === edge.of) ? d.logHistory : [...d.logHistory, edge],
+  }));
 }
 
 export function newEstimand(

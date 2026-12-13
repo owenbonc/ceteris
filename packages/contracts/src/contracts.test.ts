@@ -54,6 +54,7 @@ const wage1Project = {
       clean: [{ id: 'b1', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } }],
       terms: wage1Terms,
       overlap: [],
+      logHistory: [],
     },
   ],
   pipelines: { [hash('b')]: [] },
