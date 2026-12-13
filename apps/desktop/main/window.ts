@@ -7,15 +7,11 @@ export const MODE = 'light';
 // The shell's surface (tokens.css --surface) in each mode: painted before the page loads, so no other colour flashes.
 const SURFACE = { light: '#fff' };
 
-// The top strip's height (shell.css .top) and the traffic lights' own.
-const STRIP = 56;
-const LIGHTS = 14;
-
 export function windowOptions(platform: NodeJS.Platform): BrowserWindowConstructorOptions {
   const backgroundColor = SURFACE[MODE];
   // Windows and Linux keep the native frame: the File and View menus live in it there.
   if (platform !== 'darwin') return { backgroundColor };
-  const inset = (STRIP - LIGHTS) / 2;
-  // titleBarOverlay gives the page the traffic lights' area as CSS env(titlebar-area-*), empty in full screen.
-  return { backgroundColor, titleBarStyle: 'hiddenInset', trafficLightPosition: { x: inset, y: inset }, titleBarOverlay: true };
+  // macOS can't colour its own title bar, so the page draws one in its place (tokens.css .title-strip).
+  // titleBarOverlay gives the page the native bar's height as CSS env(titlebar-area-height), nothing in full screen.
+  return { backgroundColor, titleBarStyle: 'hidden', titleBarOverlay: true };
 }
