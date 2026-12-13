@@ -201,8 +201,6 @@ function fakeMain() {
         return [];
       case 'project:open':
         return state.opens;
-      case 'project:close':
-        return 'closed';
       default:
         return undefined;
     }

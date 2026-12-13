@@ -31,8 +31,9 @@ export const projectSummary = z.strictObject({
 });
 export type ProjectSummary = z.infer<typeof projectSummary>;
 
-// id: the project's id, which project groups and archived marks hold; createdAt: for Sort by Date created.
-export const recentProject = z.strictObject({ id, path: id, name: id, openedAt: isoTime, createdAt: isoTime, ...projectSummary.shape });
+// id: the project's id, which keys the list, groups and archived marks; path: its .ctrs file, null for a project with no
+// file, which lives as its working copy (5.11); createdAt: for Sort by Date created.
+export const recentProject = z.strictObject({ id, path: id.nullable(), name: id, openedAt: isoTime, createdAt: isoTime, ...projectSummary.shape });
 export type RecentProject = z.infer<typeof recentProject>;
 
 /**
@@ -99,8 +100,11 @@ export const channels = {
   // Saves a report (HTML) or the Python script where the user picks in main's dialog; the path, or null when cancelled.
   'file:save': { input: z.strictObject({ name: id, kind: z.enum(['html', 'python']), content: document }), output: id.nullable() },
   'project:recent': { input: none, output: z.array(recentProject) },
-  // Remove from list: the file stays on disk.
-  'project:forget': { input: z.strictObject({ path: id }), output: done },
+  // Remove from list, for a project with a file: the file and any working copy stay on disk.
+  'project:forget': { input: projectId, output: done },
+  // Delete project…, for a project with no file that isn't open: asks first in main, then removes its working copy and
+  // its entry; false when the user cancelled.
+  'project:delete': { input: projectId, output: z.boolean() },
   // The ids of archived projects, which the sidebar leaves out and Search lists under Archived (4.1).
   'project:archived': { input: none, output: z.array(id) },
   // Archives a project in the recent list that isn't open, or brings it back; its file is never read or written.
@@ -121,11 +125,12 @@ export const channels = {
   'project:pick': { input: none, output: id.nullable() },
   // groupId files it there; null keeps its group.
   'project:open': { input: z.strictObject({ path: id, groupId: id.nullable(), versions }), output: openedProject },
-  // Renames a project in the recent list that isn't open, in its .ctrs file and the list; the open one renames through
-  // project:write.
-  'project:rename': { input: z.strictObject({ path: id, name: id }), output: done },
-  // Working copies a crash left behind, which the app offers to restore.
+  // Renames a project in the list that isn't open, in its .ctrs file (if it has one), its working copy and the list; the
+  // open one renames through project:write.
+  'project:rename': { input: projectId.extend({ name: id }), output: done },
+  // Working copies a crash left ahead of their project's file, and any the list doesn't know, which the app offers back.
   'project:recoverable': { input: none, output: z.array(z.strictObject({ projectId: id, name: id, savedAt: isoTime })) },
+  // Opens a project from its working copy: one with no file, or one a crash left behind.
   'project:restore': { input: projectId, output: openedProject },
   // Autosaves the project to its working copy.
   'project:write': { input: z.strictObject({ project }), output: done },
@@ -146,13 +151,10 @@ export const channels = {
   // The replication package (5.10): a .zip of the working copy's data and log, with this report (masked as the app
   // shows it), analysis.py and the versions, written where the user picks in main's dialog; null when cancelled.
   'project:exportPackage': { input: projectId.extend({ report: document, analysis: z.string(), versions }), output: id.nullable() },
-  // Writes a saved project's .ctrs file; asks Save, Don't save or Cancel for a project never saved, where Don't save
-  // deletes the working copy.
+  // Never asks: a project with a file has it written, then its working copy goes; one with no file keeps its working
+  // copy. A failed write keeps the project open. Closing a project that isn't open does nothing.
   // place: the step open as it closes, which reopening returns to; null keeps the one recorded before.
-  'project:close': {
-    input: projectId.extend({ analysis: z.string(), versions, place: projectPlace.nullable() }),
-    output: z.enum(['closed', 'cancelled']),
-  },
+  'project:close': { input: projectId.extend({ analysis: z.string(), versions, place: projectPlace.nullable() }), output: done },
 } satisfies Record<string, { input: z.ZodType; output: z.ZodType }>;
 
 export type Channels = typeof channels;
@@ -183,7 +185,7 @@ export type MenuCommand = z.infer<typeof menuCommand>;
 export const events = {
   'app:menu': menuCommand,
   'project:openRequested': z.strictObject({ path: id }),
-  // The store closes the project as Close does, then sends app:quit; Cancel keeps the app running (5.11).
+  // The store closes the project as Close does, once every change is written, then sends app:quit (5.11).
   'app:closeRequested': z.undefined(),
 } satisfies Record<string, z.ZodType>;
 export type AppEvent = keyof typeof events;

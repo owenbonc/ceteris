@@ -111,7 +111,7 @@ function fakeMain() {
         packaged.push(input as (typeof packaged)[number]);
         return '/tmp/package.zip';
       case 'project:close':
-        return 'closed';
+        return undefined;
       case 'clipboard:table':
         copied.push(input as (typeof copied)[number]);
         return undefined;

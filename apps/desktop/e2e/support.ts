@@ -50,6 +50,8 @@ export const saveTo = (ceteris: ElectronApplication, file: string) =>
  */
 export async function openSample({ ceteris, page }: Launched, name: SampleName): Promise<void> {
   const label = name.toUpperCase();
+  // The menu's command reaches only a shell already on screen, which listens for it.
+  await expect(page.getByRole('main')).toBeVisible({ timeout: 60_000 });
   await ceteris.evaluate(({ Menu }, item) => {
     const file = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu;
     const samples = file?.items.find((m) => m.label === 'Open Sample Dataset')?.submenu;
