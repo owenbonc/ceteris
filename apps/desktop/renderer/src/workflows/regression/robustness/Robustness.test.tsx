@@ -30,6 +30,11 @@ const rowNames = () =>
     .getAllByRole('row')
     .slice(1)
     .map((row) => row.querySelector('th')?.textContent);
+/** A row's cell under a column heading. */
+const cell = (name: RegExp, heading: string) => {
+  const headings = within(table()).getAllByRole('columnheader').map((h) => h.textContent);
+  return within(within(table()).getByRole('row', { name })).getAllByRole('cell')[headings.indexOf(heading) - 1]?.textContent;
+};
 const looks = () => state.log.filter((e) => e.type === 'look');
 const promotions = () => state.log.filter((e) => e.type === 'robustness');
 
@@ -147,13 +152,27 @@ describe('Robustness', () => {
     expect(rowText(/^Main result/)).toBe(mainRow);
     expect(state.written?.threads[0]?.smallSample).toBe(false);
     // Every row and the main result read under the same rule: none has an HC3 column, and nothing was refit under it.
-    expect(page()).not.toContain('· HC3');
+    expect(within(table()).queryByRole('columnheader', { name: 'HC3 SE' })).toBeNull();
     const estimates = state.asked.slice(asked).filter((a) => a.type === 'estimate' || a.type === 'diagnose');
     expect(estimates.every((a) => a.payload.smallSample !== true)).toBe(true);
     expect(estimates.map((a) => (a.payload.key as { pipeline: string }).pipeline)).toEqual(estimates.map(() => 'b'.repeat(64)));
     const rows = state.written?.runs.filter((r) => r.id !== main && r.parentId === main) ?? [];
     expect(rows).toHaveLength(5);
     expect(rows.every((r) => r.pipelineHash === 'b'.repeat(64))).toBe(true);
+  });
+
+  test('finding 1: in a small-sample estimand each row prints its own SE, p and interval, with HC3 only in its own columns', async () => {
+    state.n = 187;
+    await filled((await locked()).threadId, 4);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: HC0', 'SE: HC2', 'Without 2 influential points']);
+    const own = (name: RegExp) => [cell(name, 'SE'), cell(name, 'p'), cell(name, '95% CI')];
+    expect(own(/^Main result/)).toEqual(['0.007400', '0.03217', '0.3123 to 0.5123']);
+    expect(own(/^SE: classical/)).toEqual(['0.007200', '0.02929', '0.3171 to 0.5471']);
+    expect(own(/^SE: HC0/)).toEqual(['0.007300', '0.01717', '0.3181 to 0.5461']);
+    expect(own(/^SE: HC2/)).toEqual(['0.007500', '0.03131', '0.3191 to 0.5451']);
+    // Rule 10 puts the HC3 column beside every unclustered model: the main row's is HC3's own.
+    expect([cell(/^Main result/, 'HC3 SE'), cell(/^Main result/, 'HC3 p')]).toEqual(['0.008100', '0.03321']);
+    expect(page()).not.toContain('0.3013');
   });
 
   test('cluster-robust by the grouping column the MLR.2 card names, and without each control marked debatable', async () => {

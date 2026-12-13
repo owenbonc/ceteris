@@ -17,7 +17,6 @@ import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
 import { formats, listed, robustnessSummary, type Precision, type ShownCoef } from '../shared';
 import { LockedBar, NoLockedModel, focusIn, frameOf, seOf } from '../result/locked';
-import { conclusionOf } from '../result/reading';
 import { automaticRows, leftOut, type Alternative } from './alternatives';
 import { debatableControls, groupingColumn } from './answers';
 import './robustness.css';
@@ -289,12 +288,16 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   );
 }
 
-/** The main result first, then each row: what differs, its SE type, the estimate, SE, p and interval the conclusion follows. */
+/**
+ * The main result first, then each row: what differs, its SE type, then the estimate, SE, p and interval under that
+ * type, and HC3's SE and p in their own columns wherever rule 10 puts them.
+ */
 function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: Row[]; holds: boolean[] | undefined; adding: boolean; precision?: Precision }) {
   const f = formats(precision);
   const coefs = [main, ...rows].flatMap((row) => (row.coef ? [row.coef] : []));
-  const ciOf = (coef: ShownCoef) => coef.hc3?.ci ?? coef.ci;
-  const domain: [number, number] = [Math.min(...coefs.map((c) => ciOf(c)[0])), Math.max(...coefs.map((c) => ciOf(c)[1]))];
+  const domain: [number, number] = [Math.min(...coefs.map((c) => c.ci[0])), Math.max(...coefs.map((c) => c.ci[1]))];
+  const hc3 = coefs.some((c) => c.hc3 !== undefined);
+  const columns = hc3 ? 11 : 9;
   const line = (row: Row, kept: boolean | undefined) => {
     const isMain = row === main;
     const { coef, view } = row;
@@ -308,14 +311,17 @@ function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: 
             </span>
           </span>
         </th>
-        <Td>
-          {seOf(row.run.spec)}
-          {coef?.hc3 && <span className="muted"> · HC3</span>}
-        </Td>
+        <Td>{seOf(row.run.spec)}</Td>
         <Td num>{coef && f.value(coef.estimate)}</Td>
-        <Td num>{coef && f.value(coef.hc3?.se ?? coef.se)}</Td>
-        <Td num>{coef && f.p(conclusionOf(coef).p)}</Td>
-        <Td num>{coef && `${f.value(ciOf(coef)[0])} to ${f.value(ciOf(coef)[1])}`}</Td>
+        <Td num>{coef && f.value(coef.se)}</Td>
+        <Td num>{coef && f.p(coef.p)}</Td>
+        <Td num>{coef && `${f.value(coef.ci[0])} to ${f.value(coef.ci[1])}`}</Td>
+        {hc3 && (
+          <>
+            <Td num>{coef?.hc3 && f.value(coef.hc3.se)}</Td>
+            <Td num>{coef?.hc3 && f.p(coef.hc3.p)}</Td>
+          </>
+        )}
         <Td num>{view && coef && formatCount(view.n)}</Td>
         <Td className="rob-holds">
           {kept !== undefined && (
@@ -325,7 +331,7 @@ function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: 
             </span>
           )}
         </Td>
-        <Td className="rob-plot">{coef && main.coef && <Interval coef={coef} main={main.coef} domain={domain} ci={ciOf(coef)} />}</Td>
+        <Td className="rob-plot">{coef && main.coef && <Interval coef={coef} main={main.coef} domain={domain} />}</Td>
       </tr>
     );
   };
@@ -347,6 +353,16 @@ function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: 
           <Th scope="col" num>
             95% CI
           </Th>
+          {hc3 && (
+            <>
+              <Th scope="col" num>
+                HC3 SE
+              </Th>
+              <Th scope="col" num>
+                HC3 p
+              </Th>
+            </>
+          )}
           <Th scope="col" num>
             n
           </Th>
@@ -359,14 +375,14 @@ function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: 
         {rows.map((row, i) => line(row, holds?.[i]))}
         {adding && (
           <tr aria-label="Adding a row">
-            <td colSpan={9}>
+            <td colSpan={columns}>
               <Skeleton width="60%" height={14} />
             </td>
           </tr>
         )}
         {rows.length === 0 && !adding && (
           <tr>
-            <td colSpan={9} className="rob-empty small muted">
+            <td colSpan={columns} className="rob-empty small muted">
               No alternatives yet. Add row adds a run from History.
             </td>
           </tr>
@@ -377,8 +393,9 @@ function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: 
 }
 
 /** Each row's interval against the main estimate's dashed line, on one scale; the numbers are in the row's cells. */
-function Interval({ coef, main, domain, ci }: { coef: ShownCoef; main: ShownCoef; domain: [number, number]; ci: [number, number] }) {
+function Interval({ coef, main, domain }: { coef: ShownCoef; main: ShownCoef; domain: [number, number] }) {
   const [lo, hi] = domain;
+  const { ci } = coef;
   const x = (v: number) => 4 + ((v - lo) / (hi - lo || 1)) * 112;
   return (
     <svg className="rob-interval" viewBox="0 0 120 16" aria-hidden="true">

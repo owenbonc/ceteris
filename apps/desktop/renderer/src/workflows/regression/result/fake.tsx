@@ -23,10 +23,23 @@ export function educOf(spec: ModelSpec): { estimate: number; p: number; hc3p: nu
   if (spec.excludeRows) return { estimate: 0.2222, p: 0.4111, hc3p: 0.4222, rejects: [false, false] };
   if (!spec.regressors.includes('tenure')) return { estimate: -0.1234, p: 0.001234, hc3p: 0.002345, rejects: [true, true] };
   if (spec.se === 'HC0') return { estimate: 0.4321, p: 0.01717, hc3p: 0.01818, rejects: [true, true] };
+  if (spec.se === 'classical') return { estimate: 0.4321, p: 0.02929, hc3p: state.mainHc3P, rejects: [true, state.mainRejects[1]] };
+  if (spec.se === 'HC3') return { estimate: 0.4321, p: state.mainHc3P, hc3p: state.mainHc3P, rejects: [state.mainRejects[1], state.mainRejects[1]] };
+  if (spec.se === 'HC2') return { estimate: 0.4321, p: 0.03131, hc3p: state.mainHc3P, rejects: [true, state.mainRejects[1]] };
   return { estimate: 0.4321, p: state.mainP, hc3p: state.mainHc3P, rejects: state.mainRejects };
 }
 
 /** The engine's conclusion (rule 10): with the HC3 column it follows HC3, borderline where the two disagree. */
+/** educ's SE and interval under each SE type, so each row's own numbers can be told apart. */
+const ERRORS: Record<ModelSpec['se'], { se: number; ci: [number, number] }> = {
+  classical: { se: 0.0072, ci: [0.3171, 0.5471] },
+  HC0: { se: 0.0073, ci: [0.3181, 0.5461] },
+  HC1: { se: 0.0074, ci: [0.3123, 0.5123] },
+  HC2: { se: 0.0075, ci: [0.3191, 0.5451] },
+  HC3: { se: 0.0081, ci: [0.3013, 0.5233] },
+  cluster: { se: 0.0091, ci: [0.3001, 0.5641] },
+};
+
 const concluded = (small: boolean, [model, hc3]: [boolean, boolean]) =>
   small ? { significant: hc3, borderline: model !== hc3 } : { significant: model, borderline: false };
 
@@ -87,11 +100,11 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
           ? {
               term,
               estimate: educ.estimate,
-              se: 0.0074,
+              se: ERRORS[spec.se].se,
               classicalSe: 0.0072,
               t: 2.151,
               p: educ.p,
-              ci: [0.3123, 0.5123],
+              ci: ERRORS[spec.se].ci,
               conclusion: concluded(small, educ.rejects),
               ...(small && {
                 hc3: { se: 0.0081, t: 1.9, p: educ.hc3p, ci: [0.3013, 0.5233] },
