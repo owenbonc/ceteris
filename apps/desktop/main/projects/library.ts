@@ -95,7 +95,6 @@ export function libraryFile(userData: string) {
         const recent = l.recent.filter((r) => r.id !== projectId);
         return { ...l, recent, archived: l.archived.filter((id) => recent.some((r) => r.id === id)) };
       }),
-    /** Delete project: the project leaves the list, its group and its place. */
     discard: (projectId: string) =>
       update((l) => ({
         ...l,

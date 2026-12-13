@@ -17,8 +17,9 @@ vi.mock('electron', () => ({ ipcMain: {}, dialog }));
 // hold a read to interleave two jobs.
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>();
-  return { ...fs, rename: vi.fn(fs.rename), readFile: vi.fn(fs.readFile) };
+  return { ...fs, rename: vi.fn(fs.rename), readFile: vi.fn(fs.readFile), rm: vi.fn(fs.rm) };
 });
+const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
 
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const at = (minute: number) => `2026-12-12T14:${String(minute).padStart(2, '0')}:00.000Z`;
@@ -185,6 +186,19 @@ describe('saving a project', () => {
     await expect(invoke('project:write', { project })).rejects.toThrow('isn’t open');
     await invoke('project:write', { project: { ...project, id: copy, name: 'Wages, HC3' } });
     expect(await readdir(path.join(userData, 'working'))).toEqual([copy]);
+  });
+
+  it('leaves no copy behind when Save As to another file can’t write it, and the first project as it was', async () => {
+    await started();
+    const first = path.join(dir, 'returns.ctrs');
+    saveTo(first);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    saveTo(path.join(dir, 'gone', 'returns-hc3.ctrs'));
+    await expect(invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions })).rejects.toThrow('its folder is gone');
+    expect(await readdir(path.join(userData, 'working'))).toEqual(['p1']);
+    expect(await invoke('project:recoverable')).toEqual([]);
+    expect(await invoke('project:recent')).toMatchObject([{ id: 'p1', path: first }]);
+    await invoke('project:write', { project: story().project });
   });
 });
 
@@ -387,6 +401,18 @@ describe('the working copy', () => {
     await expect(invoke('project:addData', { projectId: 'p1', hash, name: '../x.csv', bytes: csv })).rejects.toThrow('plain file name');
     await expect(invoke('project:create', { project: { ...other, id: '../escape' }, groupId: null })).rejects.toThrow('project id');
   });
+
+  it('is never started over: creating a project whose id has a working copy is refused and changes nothing', async () => {
+    const { project, entries } = await started();
+    const group = await invoke('groups:create', { name: 'Dissertation' });
+    main = handlers();
+    const again = createProject({ id: 'p1', name: 'Untitled', track: 'question-first', now: at(5) });
+    await expect(invoke('project:create', { project: again, groupId: group.id })).rejects.toThrow('already has a working copy');
+    expect(projects.isOpen()).toBe(false);
+    expect(await invoke('groups:list')).toEqual([group]);
+    expect(await invoke('project:recent')).toMatchObject([{ id: 'p1', name: 'Returns to education' }]);
+    expect(await invoke('project:restore', { projectId: 'p1' })).toEqual({ project, path: null, log: entries, warnings: [], place: null });
+  });
 });
 
 describe('closing and quitting', () => {
@@ -447,6 +473,27 @@ describe('closing and quitting', () => {
     expect(JSON.parse(text(files['recipe.json']))).toMatchObject({ name: 'Wages' });
     expect(text(files['analysis.py'])).toBe('closed\n');
     expect(await readdir(path.join(userData, 'working'))).toEqual([]);
+  });
+
+  it('never offers or restores a working copy whose removal stopped midway: its file opens as written', async () => {
+    const { project, entries } = await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    const copy = path.join(userData, 'working', 'p1');
+    // A kill part-way through removing the copy: its data is gone, the rest is not.
+    vi.mocked(rm).mockImplementation(async (target, options) => {
+      if (target !== copy) return fs.rm(target, options);
+      await fs.rm(path.join(copy, 'data'), { recursive: true });
+      throw new Error('killed');
+    });
+    await expect(invoke('project:close', { projectId: 'p1', analysis: '', versions, place: null })).rejects.toThrow('killed');
+    vi.mocked(rm).mockReset();
+
+    main = handlers();
+    expect(await invoke('project:recoverable')).toEqual([]);
+    expect(await invoke('project:open', { path: file, groupId: null, versions })).toEqual({ project, path: file, log: entries, warnings: [], place: null });
+    expect(new Uint8Array(await invoke('project:readData', { projectId: 'p1', hash }))).toEqual(csv);
   });
 
   it('keeps the project open with its working copy when the file can’t be written, and says to use Save As', async () => {
@@ -590,6 +637,35 @@ describe('the recent list', () => {
     await invoke('project:close', { projectId: 'p1', analysis: '', versions, place: null });
     return file;
   }
+
+  it('loads whole a list written before projects could have no file: entries with files, groups, archived marks, places', async () => {
+    const entry = (id: string, name: string) => ({
+      id,
+      path: path.join(dir, `${name}.ctrs`),
+      name,
+      openedAt: at(1),
+      createdAt: at(0),
+      stage: 'specify',
+      datasets: [{ hash, name: 'wage1.csv' }],
+      estimands: [{ id: 't1', question: 'What is the effect of education on wages?' }],
+    });
+    const before = {
+      recent: [entry('p1', 'returns'), entry('p2', 'houses')],
+      archived: ['p2'],
+      groups: [{ id: 'g1', name: 'Dissertation', projects: ['p1'] }],
+      places: { p1: { screen: 'estimand', threadId: 't1', step: 'model' } },
+      sidebar: { first: 'projects', sort: 'name' },
+    };
+    const settings = path.join(userData, 'projects.json');
+    await writeFile(settings, JSON.stringify(before));
+    expect(await invoke('project:recent')).toEqual(before.recent);
+    expect(await invoke('project:archived')).toEqual(['p2']);
+    expect(await invoke('groups:list')).toEqual(before.groups);
+    expect(await invoke('sidebar:get')).toEqual(before.sidebar);
+    await invoke('project:archive', { projectId: 'p2', archived: false });
+    expect(JSON.parse(await readFile(settings, 'utf8'))).toEqual({ ...before, archived: [] });
+    expect(await readdir(userData)).toEqual(['projects.json']);
+  });
 
   it('records each project’s stage, datasets by name and estimands by question when it is written and closed', async () => {
     const { project } = await started();

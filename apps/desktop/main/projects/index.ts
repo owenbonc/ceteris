@@ -19,7 +19,6 @@ export type ProjectContext = { userData: string; window: () => BrowserWindow | n
 
 type EngineVersions = ChannelInput<'project:save'>['versions'];
 
-/** A failed write in the user's words, by the system's error code. */
 const WRITE_FAILURES: Record<string, string> = {
   ENOENT: 'its folder is gone',
   ENOSPC: 'the disk is full',
@@ -154,8 +153,11 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     'groups:move': ({ projectId, groupId }) => library.move(projectId, groupId),
 
     async 'project:create'({ project, groupId }) {
-      if (groupId !== null) await library.move(project.id, groupId);
-      await inCopy(project.id, () => working.create(project));
+      await inCopy(project.id, async () => {
+        if (await working.exists(project.id)) throw new Error('That project already has a working copy, so Ceteris won’t start it over.');
+        if (groupId !== null) await library.move(project.id, groupId);
+        await working.create(project);
+      });
       current = project.id;
       await library.opened(project, null, now());
     },
@@ -250,7 +252,13 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         // Saved as another file, it becomes a new project, so two files never share a working copy or a recent entry.
         const id = before === null || target === before ? projectId : randomUUID();
         if (id !== projectId) await working.copy(projectId, { ...project, id });
-        await writeLinked(id, target, analysis, versions);
+        try {
+          await writeLinked(id, target, analysis, versions);
+        } catch (error) {
+          // The write's failure is what the user must read; a copy a failed removal leaves is only offered back.
+          if (id !== projectId) await working.remove(id).catch(() => undefined);
+          throw error;
+        }
         await working.setPath(id, target);
         if (id !== projectId) {
           await working.remove(projectId);

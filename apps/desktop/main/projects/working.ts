@@ -131,9 +131,12 @@ export function workingCopies(userData: string) {
       await writeAtomic(file(projectId, 'results.json'), JSON.stringify({ ...all, [runId]: { result: value.result, tests: [...kept, ...value.tests] } }));
     },
 
-    remove: (projectId: string) => rm(dir(projectId), { recursive: true, force: true }),
+    /** recipe.json goes first, so a removal stopped midway leaves no copy that could be offered or restored. */
+    async remove(projectId: string): Promise<void> {
+      await rm(file(projectId, 'recipe.json'), { force: true });
+      await rm(dir(projectId), { recursive: true, force: true });
+    },
 
-    /** Every finished working copy, with its name, when it was last saved and its project's file, null for none. */
     async list(): Promise<{ projectId: string; name: string; savedAt: string; path: string | null }[]> {
       const ids = await readdir(root).catch(() => []);
       const copies = await Promise.all(
