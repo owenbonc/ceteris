@@ -191,7 +191,7 @@ export function suggestName(draft: Exclude<Draft, { kind: 'dummies' }>, taken: R
         return draft.inputs[0] && draft.inputs[1] && `${draft.inputs[0]}_${draft.inputs[1]}`;
       case 'rescale': {
         const factor = factorOf(draft.factor);
-        return draft.input && factor !== null && `${draft.input}_x${String(factor)}`;
+        return draft.input && factor !== null ? `${draft.input}_x${String(factor)}` : null;
       }
     }
   })();
