@@ -477,13 +477,14 @@ export const actions = {
   },
 
   /**
-   * After the first estimate, a new outcome or variable of interest starts a new estimand with its own expected sign,
-   * history and lock, and opens its page (5.4); the expected sign itself can't change.
+   * After the first estimate, a new outcome, variable of interest or reading starts a new estimand with its own expected
+   * sign, history and lock, and opens its page (5.4); the expected sign itself can't change.
    */
   async editEstimand(threadId: string, estimand: Estimand): Promise<void> {
     const { project } = current();
     const { estimand: before, dataset } = domain.threadOf(project, threadId);
-    if (!domain.estimated(project, threadId) || (domain.sameRef(before.outcome, estimand.outcome) && domain.sameRef(before.focus, estimand.focus))) {
+    const same = domain.sameRef(before.outcome, estimand.outcome) && domain.sameRef(before.focus, estimand.focus) && before.reading === estimand.reading;
+    if (!domain.estimated(project, threadId) || same) {
       await edit((latest) => domain.editEstimand(latest, { threadId, estimand }));
       return;
     }

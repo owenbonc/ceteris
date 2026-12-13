@@ -375,6 +375,17 @@ describe('runs', () => {
     expect(store.useRoute()).toEqual({ screen: 'estimand', threadId: second?.id, step: 'estimand' });
     await expect(store.actions.editEstimand(threadId, { ...estimand, expected: { sign: '-', at: estimand.expected?.at ?? '' } })).rejects.toThrow('fixed');
   });
+
+  it('starts a new estimand when the reading changes after the first estimate (5.4)', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, spec(['educ']));
+    const { estimand } = session().project.threads[0] ?? {};
+    if (!estimand) throw new Error('no estimand');
+    await store.actions.editEstimand(threadId, { ...estimand, reading: 'association' });
+    const [first, second] = session().project.threads;
+    expect(first?.estimand.reading).toBe('causal');
+    expect(second?.estimand).toMatchObject({ reading: 'association', focus: { column: 'educ' }, expected: null });
+  });
 });
 
 describe('locking', () => {
