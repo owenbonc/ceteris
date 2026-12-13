@@ -21,7 +21,7 @@ function view(layout: Parameters<typeof appMenu>[1]) {
 }
 
 test('the View menu holds the sidebar menu’s sort, move, Collapse all and Expand all, each sending its command', () => {
-  const { items, press } = view({ first: 'groups', sort: 'recent' });
+  const { items, press } = view({ first: 'groups', sort: 'recent', folded: { groups: false, projects: false } });
   expect(items.map((i) => i.label ?? i.role ?? i.type)).toEqual(['Sort Sidebar By', 'Move Groups below Projects', 'Collapse All', 'Expand All', 'separator', 'togglefullscreen']);
   const sorts = items[0]?.submenu ?? [];
   expect(sorts.map((s) => [s.label, s.type, s.checked])).toEqual([
@@ -36,7 +36,7 @@ test('the View menu holds the sidebar menu’s sort, move, Collapse all and Expa
 });
 
 test('the ticked sort and the move follow the stored layout', () => {
-  const { items } = view({ first: 'projects', sort: 'created' });
+  const { items } = view({ first: 'projects', sort: 'created', folded: { groups: false, projects: false } });
   expect(items[0]?.submenu?.find((s) => s.checked)?.label).toBe('Date created');
   expect(items[1]?.label).toBe('Move Groups above Projects');
 });
@@ -62,7 +62,7 @@ test('the combined report stays disabled while the project has no estimand, as i
 });
 
 function exportsEnabled() {
-  const template = appMenu(() => null, { first: 'groups', sort: 'name' }) as unknown as Item[];
+  const template = appMenu(() => null, { first: 'groups', sort: 'name', folded: { groups: false, projects: false } }) as unknown as Item[];
   const file = template.find((m) => m.label === 'File')?.submenu ?? [];
   const exports = (file.find((i) => i.label === 'Export')?.submenu ?? []) as Item[];
   return exports.map((i) => [i.label, i.enabled]);

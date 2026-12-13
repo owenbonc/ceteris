@@ -664,6 +664,6 @@ test('the section order and sort survive a restart', async () => {
   ({ ceteris, page } = await launch(path.join(dir, 'user-data')));
   await size(1512, 945);
   await expect(sidebar().locator('[data-section]').first()).toHaveAttribute('data-section', 'projects');
-  expect(await invoke(page, 'sidebar:get')).toEqual({ first: 'projects', sort: 'name' });
+  expect(await invoke(page, 'sidebar:get')).toEqual({ first: 'projects', sort: 'name', folded: { groups: false, projects: false } });
   await page.locator('.side').screenshot({ path: path.join(shots, 'sidebar-after-restart-1512.png') });
 });

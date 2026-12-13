@@ -32,7 +32,7 @@ beforeEach(async () => {
   Element.prototype.scrollIntoView = () => undefined;
   Object.assign(answers, {
     'settings:get': { explanations: 'concise', tipsDone: [] },
-    'sidebar:get': { first: 'groups', sort: 'recent' },
+    'sidebar:get': { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } },
     'project:recent': [wages, crime, houses],
     'project:archived': [],
     'groups:list': groups,
@@ -57,7 +57,7 @@ beforeEach(async () => {
 afterEach(async () => {
   cleanup();
   // The store outlives each render: put the layout back as main would have kept it.
-  await act(() => actions.setSidebarLayout({ first: 'groups', sort: 'recent' }));
+  await act(() => actions.setSidebarLayout({ first: 'groups', sort: 'recent', folded: { groups: false, projects: false } }));
   invoke.mockClear();
   vi.restoreAllMocks();
 });
@@ -118,7 +118,7 @@ test('Sort by shows the current choice and orders each group and Projects, kept 
   // jsdom lays nothing out, so the pointer's path to the submenu can't be followed: the choice is clicked where it is.
   fireEvent.click(screen.getByRole('menuitemradio', { name: 'Name' }));
   expect(loose()).toEqual(['Crime and police', 'Returns to education']);
-  await waitFor(() => { expect(invoke).toHaveBeenCalledWith('sidebar:set', { first: 'groups', sort: 'name' }); });
+  await waitFor(() => { expect(invoke).toHaveBeenCalledWith('sidebar:set', { first: 'groups', sort: 'name', folded: { groups: false, projects: false } }); });
 });
 
 test('Move Groups below Projects swaps the sections, and the menu then offers the way back', async () => {
@@ -127,7 +127,7 @@ test('Move Groups below Projects swaps the sections, and the menu then offers th
   fireEvent.contextMenu(screen.getByRole('navigation', { name: 'Projects' }));
   await user.click(await screen.findByRole('menuitem', { name: 'Move Groups below Projects' }));
   expect(sections()).toEqual(['projects', 'groups']);
-  await waitFor(() => { expect(invoke).toHaveBeenCalledWith('sidebar:set', { first: 'projects', sort: 'recent' }); });
+  await waitFor(() => { expect(invoke).toHaveBeenCalledWith('sidebar:set', { first: 'projects', sort: 'recent', folded: { groups: false, projects: false } }); });
   fireEvent.contextMenu(screen.getByRole('navigation', { name: 'Projects' }));
   expect(await screen.findByRole('menuitem', { name: 'Move Groups above Projects' })).toBeTruthy();
 });
@@ -153,12 +153,10 @@ test('Alt with the arrows on a focused heading swaps the sections, keeps the foc
   expect(side().querySelector('.sr-said')?.textContent).toBe('Groups moved above Projects.');
 });
 
-test('Collapse all folds every group; Expand all opens the Groups section and every group', async () => {
+test('Collapse all folds every group; Expand all opens every group', async () => {
   const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: 'Groups' }));
   fireEvent.contextMenu(screen.getByRole('navigation', { name: 'Projects' }));
   await user.click(await screen.findByRole('menuitem', { name: 'Expand all' }));
-  expect(screen.getByRole('button', { name: 'Groups' }).getAttribute('aria-expanded')).toBe('true');
   expect(screen.getByRole('button', { name: 'Dissertation' }).getAttribute('aria-expanded')).toBe('true');
   expect(screen.getByRole('button', { name: 'House prices' })).toBeTruthy();
   fireEvent.contextMenu(screen.getByRole('navigation', { name: 'Projects' }));
@@ -170,7 +168,7 @@ test('Collapse all folds every group; Expand all opens the Groups section and ev
 test('the View menu’s commands do what the sidebar’s menu does: sort, move the sections, collapse and expand all', async () => {
   fromMenu({ command: 'sort', sort: 'created' });
   expect(loose()).toEqual(['Crime and police', 'Returns to education']);
-  await waitFor(() => { expect(invoke).toHaveBeenCalledWith('sidebar:set', { first: 'groups', sort: 'created' }); });
+  await waitFor(() => { expect(invoke).toHaveBeenCalledWith('sidebar:set', { first: 'groups', sort: 'created', folded: { groups: false, projects: false } }); });
   fromMenu({ command: 'moveSections' });
   expect(sections()).toEqual(['projects', 'groups']);
   expect(side().querySelector('.sr-said')?.textContent).toBe('Groups moved below Projects.');

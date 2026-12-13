@@ -47,7 +47,7 @@ function groupOf(groups: ProjectGroup[], groupId: string): ProjectGroup {
 
 export function libraryFile(userData: string) {
   const file = path.join(userData, 'projects.json');
-  const fresh: Library = { recent: [], archived: [], groups: [], places: {}, sidebar: { first: 'groups', sort: 'recent' } };
+  const fresh: Library = { recent: [], archived: [], groups: [], places: {}, sidebar: { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } } };
   /** A list Ceteris can't read is set aside under a dated name, never overwritten, and the app starts a fresh one. */
   const read = async (): Promise<Library> => {
     const text = await readText(file);

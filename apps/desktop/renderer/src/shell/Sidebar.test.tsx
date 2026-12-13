@@ -40,7 +40,7 @@ beforeEach(async () => {
     'project:recent': [wages, houses],
     'groups:list': groups,
     'project:archived': [],
-    'sidebar:get': { first: 'groups', sort: 'recent' },
+    'sidebar:get': { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } },
     'project:recoverable': [],
   };
   vi.stubGlobal('ceteris', { invoke: (channel: string) => Promise.resolve(answers[channel]), on: () => () => undefined });
