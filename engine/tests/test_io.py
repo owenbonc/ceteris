@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import zipfile
+from datetime import date, timedelta
 from io import BytesIO
 
 import numpy as np
@@ -18,7 +19,8 @@ def ask(type_: str, payload: dict, data: bytes | None = None) -> dict:
 
 
 def xlsx(rows: list[list]) -> bytes:
-    """A minimal one-sheet workbook: numbers as values, text as inline strings, None as an empty cell."""
+    """A minimal one-sheet workbook: numbers as values, dates as day numbers styled as dates, text as inline strings,
+    None as an empty cell."""
 
     def ref(row: int, col: int) -> str:
         letters, col = "", col + 1
@@ -32,6 +34,8 @@ def xlsx(rows: list[list]) -> bytes:
             return ""
         if isinstance(value, str):
             return f'<c r="{ref(row, col)}" t="inlineStr"><is><t>{value}</t></is></c>'
+        if isinstance(value, date):
+            return f'<c r="{ref(row, col)}" s="1"><v>{(value - date(1899, 12, 30)).days}</v></c>'
         return f'<c r="{ref(row, col)}"><v>{value}</v></c>'
 
     main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -48,6 +52,8 @@ def xlsx(rows: list[list]) -> bytes:
             '<Default Extension="xml" ContentType="application/xml"/>'
             '<Override PartName="/xl/workbook.xml" '
             'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            '<Override PartName="/xl/styles.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
             '<Override PartName="/xl/worksheets/sheet1.xml" '
             'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'
         ),
@@ -56,7 +62,10 @@ def xlsx(rows: list[list]) -> bytes:
         "xl/workbook.xml": f'<workbook xmlns="{main}" xmlns:r="{doc}"><sheets>'
         '<sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>',
         "xl/_rels/workbook.xml.rels": f'<Relationships xmlns="{rels}"><Relationship Id="rId1" '
-        f'Type="{doc}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+        f'Type="{doc}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="{doc}/styles" '
+        'Target="styles.xml"/></Relationships>',
+        "xl/styles.xml": f'<styleSheet xmlns="{main}"><cellXfs count="2"><xf numFmtId="0"/>'
+        '<xf numFmtId="14" applyNumberFormat="1"/></cellXfs></styleSheet>',
         "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{main}"><sheetData>{data}</sheetData></worksheet>',
     }
     buffer = BytesIO()
@@ -66,9 +75,9 @@ def xlsx(rows: list[list]) -> bytes:
     return buffer.getvalue()
 
 
-def dta(frame: pd.DataFrame, labels: dict[str, str]) -> bytes:
+def dta(frame: pd.DataFrame, labels: dict[str, str], **options) -> bytes:
     buffer = BytesIO()
-    frame.to_stata(buffer, write_index=False, variable_labels=labels)
+    frame.to_stata(buffer, write_index=False, variable_labels=labels, **options)
     return buffer.getvalue()
 
 
@@ -150,6 +159,14 @@ def test_a_dta_file_gives_its_variable_labels_as_descriptions_and_its_value_labe
     ]
 
 
+def test_a_dta_whose_value_labels_repeat_loads_its_codes_as_numbers():
+    source = pd.DataFrame({"answer": [1, 2, 1, 3], "wage": [3.0, 4.0, 5.0, 6.0]})
+    data = dta(source, {"answer": "the answer"}, value_labels={"answer": {1: "agree", 2: "agree", 3: "disagree"}})
+    table = io.read_file(data, "dta")
+    assert table.frame["answer"].tolist() == [1, 2, 1, 3]
+    assert table.descriptions == {"answer": "the answer"}
+
+
 @pytest.mark.parametrize("name", protocol.SAMPLES)
 def test_each_sample_is_the_wooldridge_dataset_as_bundled_bytes(name):
     data, table = io.read_sample(name)
@@ -186,6 +203,26 @@ def test_a_copy_resaved_with_less_precision_counts_as_the_same_rows(wage1):
     assert io.compare_rows(wage1, as_stata_floats) == 1.0
     resaved = pd.read_csv(BytesIO(wage1.to_csv(index=False, float_format="%.8g").encode()))
     assert io.compare_rows(resaved, wage1) == 1.0
+
+
+def test_a_copy_resaved_with_na_for_missing_counts_as_the_same_rows():
+    _, wage2 = io.read_sample("wage2")
+    as_r_writes_it = io.read_file(wage2.frame.to_csv(index=False, na_rep="NA").encode(), "csv").frame
+    assert not pd.api.types.is_numeric_dtype(as_r_writes_it["feduc"])
+    assert io.compare_rows(as_r_writes_it, wage2.frame) == 1.0
+
+
+def test_an_xlsx_date_column_matches_its_csv_copy():
+    days = [[date(2020, 1, 1) + timedelta(days=i), 3 + i / 10] for i in range(30)]
+    workbook = io.read_file(xlsx([["hired", "wage"], *days]), "xlsx").frame
+    copy = io.read_file(workbook.to_csv(index=False).encode(), "csv").frame
+    assert pd.api.types.is_datetime64_any_dtype(workbook["hired"])
+    assert io.compare_rows(copy, workbook) == 1.0
+
+
+def test_whole_numbers_keep_every_digit_so_long_ids_tell_rows_apart():
+    ids = frame(id=range(1_000_000, 1_000_500))
+    assert io.compare_rows(ids, ids) == 1.0
 
 
 def test_the_share_counts_the_first_datasets_rows_found_in_the_second():

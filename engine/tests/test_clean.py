@@ -57,6 +57,54 @@ def test_a_textbook_sample_passes_the_health_check(wage1):
     assert clean.health_check(wage1) == {"missing": [], "codes": [], "duplicates": 0, "constant": []}
 
 
+def test_question_marks_and_dashes_are_missing_like_text():
+    report = clean.health_check(pd.DataFrame({"answer": ["yes", "?", "no", "-", "?"]}))
+    assert report["codes"] == [
+        {"column": "answer", "value": "?", "count": 2},
+        {"column": "answer", "value": "-", "count": 1},
+    ]
+
+
+def recipe(kind: str, name: str, inputs: list[str], params: dict) -> dict:
+    return {"id": name, "name": name, "kind": kind, "inputs": inputs, "params": params}
+
+
+def test_the_health_check_leaves_out_built_terms_so_each_finding_runs_as_its_block():
+    ltenure = recipe("log", "ltenure", ["tenure"], {"dropNonPositive": True})
+    wage1 = ask("loadSample", {"name": "wage1"})["meta"]["hash"]
+    with_ltenure = ask("applyPipeline", {"dataset": wage1, "clean": [], "terms": [ltenure]})
+    assert ask("healthCheck", {"key": key(wage1, with_ltenure)}) == {
+        "missing": [],
+        "codes": [],
+        "duplicates": 0,
+        "constant": [],
+    }
+
+    firstborn = {"dummies": [{"id": "f", "name": "firstborn", "values": [1]}], "base": [2]}
+    recipes = [
+        ltenure,
+        recipe("power", "feducsq", ["feduc"], {"power": 2}),
+        recipe("dummies", "birth", ["brthord"], firstborn),
+    ]
+    wage2 = ask("loadSample", {"name": "wage2"})["meta"]["hash"]
+    report = ask(
+        "healthCheck", {"key": key(wage2, ask("applyPipeline", {"dataset": wage2, "clean": [], "terms": recipes}))}
+    )
+    assert report == {
+        "missing": [
+            {"column": "brthord", "count": 83},
+            {"column": "meduc", "count": 78},
+            {"column": "feduc", "count": 194},
+        ],
+        "codes": [],
+        "duplicates": 0,
+        "constant": [],
+    }
+    for finding in report["missing"]:
+        fix = block("dropMissing", {"columns": [finding["column"]]})
+        assert "pipelineHash" in ask("applyPipeline", {"dataset": wage2, "clean": [fix], "terms": recipes})
+
+
 def test_a_code_shows_only_when_it_is_far_more_common_than_the_whole_numbers_near_it():
     rng = np.random.default_rng(7)
     ages = pd.Series(np.r_[rng.integers(18, 90, 3000), [99] * 40], name="age")
@@ -82,7 +130,6 @@ def test_each_finding_is_fixed_by_its_block_and_the_effect_is_reported():
         {"block": "drop", "dropped": 8, "changed": 0},
     ]
     assert result["meta"]["rows"] == 49 - 1 - 8
-    # With "NA" marked, hours holds only numbers, so it can enter a model.
     assert {"name": "hours", "kind": "numeric"} in result["meta"]["columns"]
     report = ask("healthCheck", {"key": key(dataset, result)})
     assert (report["missing"], report["duplicates"]) == ([], 0)
@@ -109,7 +156,6 @@ def test_a_block_turned_off_does_nothing_and_blocks_apply_in_order():
     ]
     cleaned, effects = clean.apply_pipeline(frame, blocks)
     assert effects == [{"block": "name", "dropped": 0, "changed": 0}, {"block": "keep", "dropped": 2, "changed": 0}]
-    # A missing value meets no condition, not even "not 12".
     assert cleaned.to_dict("list") == {"schooling": [16.0], "wage": [5.0]}
     assert frame.columns.tolist() == ["educ", "wage"]
 

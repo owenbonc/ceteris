@@ -181,7 +181,9 @@ def _apply_pipeline(p: dict[str, Any]) -> dict[str, Any]:
 
 
 def _health_check(p: dict[str, Any]) -> Any:
-    return clean.health_check(_frame(p).frame)
+    held = _frame(p)
+    # Clean runs before the terms are built, so a finding on a built column would offer a block that can't run.
+    return clean.health_check(held.frame.drop(columns=terms.built_columns(held.recipes)))
 
 
 def _rows(p: dict[str, Any]) -> Any:

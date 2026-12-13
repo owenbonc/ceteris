@@ -11,10 +11,11 @@ from . import EngineError
 from .contracts import BlockEffect, CleanBlock, HealthReport
 from .io import cell
 
-# Text that often stands for a missing value, compared after trimming and lower-casing.
-_MISSING_TEXT = {"", "na", "n/a", "#n/a", "none", "null", "nan", ".", "missing"}
-# Numbers often used as missing codes: 9, 99, ... 999999 and their negatives.
-_CODES = [sign * (10**digits - 1) for digits in range(1, 7) for sign in (1, -1)]
+_MISSING_TEXT = {"", "na", "n/a", "#n/a", "none", "null", "nan", ".", "?", "-", "missing"}
+_MISSING_CODES = [sign * (10**digits - 1) for digits in range(1, 7) for sign in (1, -1)]
+_CODE_MIN_ROWS = 2
+_CODE_TIMES_NEIGHBOURS = 5
+_NEIGHBOURS_EACH_SIDE = 5
 _OPS: dict[str, Callable[[Any, Any], Any]] = {
     "==": operator.eq,
     "!=": operator.ne,
@@ -66,11 +67,10 @@ def _mark_missing(frame: pd.DataFrame, params: dict[str, Any]) -> tuple[pd.DataF
 
 
 def _numbers_if_all(values: pd.Series) -> pd.Series:
-    """A text column holding only numbers once its missing codes are gone (such as "NA" among numbers) is numeric."""
     if pd.api.types.is_numeric_dtype(values) or pd.api.types.is_datetime64_any_dtype(values):
         return values
-    numbers = pd.to_numeric(values, errors="coerce")
-    return numbers if numbers.notna().sum() == values.notna().sum() else values
+    parsed = pd.to_numeric(values, errors="coerce")
+    return parsed if parsed.notna().sum() == values.notna().sum() else values
 
 
 def _drop_duplicates(frame: pd.DataFrame, _: dict[str, Any]) -> tuple[pd.DataFrame, int]:
@@ -100,6 +100,14 @@ def column(frame: pd.DataFrame, name: str) -> pd.Series:
     return frame[name]
 
 
+def numbers(frame: pd.DataFrame, name: str) -> pd.Series:
+    """A numeric column as floats, refused in plain English when it holds text."""
+    values = column(frame, name)
+    if not pd.api.types.is_numeric_dtype(values):
+        raise EngineError("bad-request", f"{name} holds text, so it can't be used as a number.")
+    return values.astype(float)
+
+
 def health_check(frame: pd.DataFrame) -> HealthReport:
     """Missing values per column, likely missing codes, duplicate rows and constant columns; validity only (rule 4)."""
     missing = frame.isna().sum()
@@ -116,18 +124,18 @@ def _likely_codes(values: pd.Series) -> list[dict[str, Any]]:
         return []
     counts = values.value_counts()
     if pd.api.types.is_numeric_dtype(values):
-        found = [code for code in _CODES if code in counts.index and _stands_out(counts, code)]
+        found = [code for code in _MISSING_CODES if code in counts.index and _stands_out(counts, code)]
     else:
         found = [value for value in counts.index if isinstance(value, str) and value.strip().lower() in _MISSING_TEXT]
     return [{"column": values.name, "value": cell(value), "count": int(counts[value])} for value in found]
 
 
 def _stands_out(counts: pd.Series, code: int) -> bool:
-    """A code on at least 2 rows and 5 times the median count of the 5 nearest whole numbers either side of it.
-
-    Whole numbers only, because measured data heap on them (a wage of exactly 9.00) as much as a code does.
-    """
     values = counts.index.to_numpy(dtype=float)
+    # Only whole numbers are neighbours: measured data heap on them (a wage of exactly 9.00) as much as a code does.
     whole = counts[(values == np.round(values)) & (values != code)].sort_index()
-    near = pd.concat([whole[whole.index < code].tail(5), whole[whole.index > code].head(5)])
-    return bool(counts[code] >= max(2, 5 * (near.median() if len(near) else 0)))
+    near = pd.concat(
+        [whole[whole.index < code].tail(_NEIGHBOURS_EACH_SIDE), whole[whole.index > code].head(_NEIGHBOURS_EACH_SIDE)]
+    )
+    typical = near.median() if len(near) else 0
+    return bool(counts[code] >= max(_CODE_MIN_ROWS, _CODE_TIMES_NEIGHBOURS * typical))

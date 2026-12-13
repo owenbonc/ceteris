@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from . import EngineError
-from .clean import column
+from .clean import column, numbers
 from .contracts import TermRecipe
 
 type Built = tuple[dict[str, pd.Series], list[str]]
@@ -29,16 +29,18 @@ def build_terms(frame: pd.DataFrame, recipes: list[TermRecipe]) -> tuple[pd.Data
     return frame, warnings
 
 
-def _numbers(frame: pd.DataFrame, name: str) -> pd.Series:
-    values = column(frame, name)
-    if not pd.api.types.is_numeric_dtype(values):
-        raise EngineError("bad-request", f"{name} holds text, so it can't be built into a numeric term.")
-    return values.astype(float)
+def built_columns(recipes: list[TermRecipe]) -> list[str]:
+    """The columns the recipes add: each dummy by its name, any other recipe by its own."""
+    return [
+        built["name"]
+        for recipe in recipes
+        for built in (recipe["params"]["dummies"] if recipe["kind"] == "dummies" else [recipe])
+    ]
 
 
 def _log(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
     name, built = recipe["inputs"][0], recipe["name"]
-    x = _numbers(frame, name)
+    x = numbers(frame, name)
     nonpositive = int((x <= 0).sum())
     if not nonpositive:
         return {built: np.log(x)}, []
@@ -57,16 +59,15 @@ def _log(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
 
 
 def _power(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
-    return {recipe["name"]: _numbers(frame, recipe["inputs"][0]) ** recipe["params"]["power"]}, []
+    return {recipe["name"]: numbers(frame, recipe["inputs"][0]) ** recipe["params"]["power"]}, []
 
 
 def _interaction(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
     first, second = recipe["inputs"]
-    return {recipe["name"]: _numbers(frame, first) * _numbers(frame, second)}, []
+    return {recipe["name"]: numbers(frame, first) * numbers(frame, second)}, []
 
 
 def _dummies(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
-    """One 0/1 column per dummy, by its name; rows missing any input are missing on every dummy."""
     inputs = [column(frame, name) for name in recipe["inputs"]]
     dummies, base = recipe["params"]["dummies"], recipe["params"]["base"]
     groups = [tuple(dummy["values"]) for dummy in dummies] + [tuple(base)]
@@ -101,7 +102,7 @@ def _rescale(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
         f"{built} is {name} times {factor:g}: its coefficient is the coefficient on {name} divided by {factor:g}, "
         f"and as the outcome it multiplies every coefficient by {factor:g}."
     )
-    return {built: _numbers(frame, name) * factor}, [note]
+    return {built: numbers(frame, name) * factor}, [note]
 
 
 _BUILDS: dict[str, Callable[[pd.DataFrame, TermRecipe], Built]] = {
