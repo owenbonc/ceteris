@@ -543,6 +543,8 @@ describe('Check', () => {
     await settled();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    // Cards are open, so the dialog comes first, even on a later lock that asks no Why switch.
+    expect(lock).not.toHaveBeenCalled();
     await user.click(await screen.findByRole('button', { name: 'Lock anyway' }));
     await waitFor(() => {
       expect(lock).toHaveBeenCalledTimes(1);
@@ -561,6 +563,8 @@ describe('Check', () => {
     const lock = vi.spyOn(store.actions, 'lock');
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    // Cards are open, so the dialog comes first, even on a later lock that asks no Why switch.
+    expect(lock).not.toHaveBeenCalled();
     await user.click(await screen.findByRole('button', { name: 'Lock anyway' }));
     await waitFor(() => {
       expect(lock).toHaveBeenCalledTimes(1);
