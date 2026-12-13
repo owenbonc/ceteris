@@ -71,7 +71,7 @@ A project is one investigation: the datasets it uses and the estimands it studie
 | Section | Steps | What happens |
 | --- | --- | --- |
 | Datasets | For each dataset: Data, Clean, Summary | Load, fix and look at a dataset, once for every estimand that uses it. The plus on the Datasets heading loads another; joining datasets comes in a later phase (section 11). |
-| Estimands | For each estimand: Estimand, then Specify (Model, Check) and Conclude (Result, Robustness, Report) | Each estimand has its own page, where its question is written and its dataset picked (5.4), and its own steps: build the equation, check it is fit for purpose, then **lock** it, which shows the result; read it, test hypotheses on it, show what changes under other reasonable choices, and report it. Every model tried for an estimand, with its tests and comparisons, stays inside that estimand. Lock and see result sits at the bottom right of Check; Model ends with Next to Check. |
+| Estimands | For each estimand: its page (the estimand's own row, 4.1), then Specify (Model, Check) and Conclude (Result, Robustness, Report) | Each estimand has its own page, where its question is written and its dataset picked (5.4), and its own steps: build the equation, check it is fit for purpose, then **lock** it, which shows the result; read it, test hypotheses on it, show what changes under other reasonable choices, and report it. Every model tried for an estimand, with its tests and comparisons, stays inside that estimand. Lock and see result sits at the bottom right of Check; Model ends with Next to Check. |
 
 The whole project also exports as one combined report from the project's menu (5.10).
 
