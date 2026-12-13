@@ -138,6 +138,9 @@ export const coef = z.strictObject({
   p: z.number(),
   ci: interval,
   hc3: z.strictObject({ se: z.number(), t: z.number(), p: z.number(), ci: interval }).optional(),
+  // The engine's reading under rule 10: significant at 5 percent under the SE the conclusion follows, borderline when
+  // the model's SEs and HC3 disagree. It gives the significance away, so rule 5 hides it with t and p.
+  conclusion: z.strictObject({ significant: z.boolean(), borderline: z.boolean() }),
 });
 export type Coef = z.infer<typeof coef>;
 

@@ -20,7 +20,7 @@ function onMenu(command: MenuCommand, open: boolean): void {
     case 'new':
       actions.navigate({ screen: 'start', groupId: null });
       return;
-    case 'open':
+    case 'import':
       attempt(actions.openProject(null));
       return;
     case 'sample':
@@ -51,7 +51,10 @@ const screenKey = (route: Route): string => {
 function Screen({ route }: { route: Route }) {
   const session = useSession();
   if (route.screen === 'settings') return <SettingsScreen page={route.page} entry={route.entry} />;
-  if (route.screen === 'start' || !session) return <Start groupId={route.screen === 'start' ? route.groupId : null} />;
+  if (route.screen === 'start' || !session) {
+    const groupId = route.screen === 'start' ? route.groupId : null;
+    return <Start key={groupId} groupId={groupId} />;
+  }
   if (route.screen === 'estimand' && route.step === 'estimand' && session.project.datasets.length === 0) {
     const thread = session.project.threads.find((t) => t.id === route.threadId);
     if (thread) return <PickDataset thread={thread} />;

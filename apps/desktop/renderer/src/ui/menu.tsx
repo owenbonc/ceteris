@@ -1,6 +1,7 @@
 // Menus: base-ui's, so arrow keys, typeahead, Escape and focus return work as people expect. Each grows from its trigger.
+import { ContextMenu as BaseContext } from '@base-ui/react/context-menu';
 import { Menu as Base } from '@base-ui/react/menu';
-import type { ReactElement, ReactNode } from 'react';
+import { useRef, type ReactElement, type ReactNode } from 'react';
 import { Icon, type IconName } from './icons';
 
 type Side = 'top' | 'bottom' | 'left' | 'right';
@@ -11,12 +12,16 @@ const returnFocus = () => {
   return focused === null || focused === document.body || focused.closest('.menu') !== null;
 };
 
-/** trigger: the element that opens it, usually an IconButton; its own props reach the trigger through render. */
+/**
+ * trigger: the element that opens it, usually an IconButton; its own props reach the trigger through render. open: set
+ * it to open the menu from elsewhere, such as a right-click on the trigger's row.
+ */
 export function Menu({
   trigger,
   label,
   side = 'bottom',
   align = 'start',
+  open,
   onOpenChange,
   children,
 }: {
@@ -24,11 +29,12 @@ export function Menu({
   label: string;
   side?: Side;
   align?: 'start' | 'end';
+  open?: boolean;
   onOpenChange?: (open: boolean) => void;
   children: ReactNode;
 }) {
   return (
-    <Base.Root onOpenChange={onOpenChange}>
+    <Base.Root open={open} onOpenChange={onOpenChange}>
       <Base.Trigger render={trigger} />
       <Base.Portal>
         <Base.Positioner side={side} align={align} sideOffset={6} className="menu-positioner">
@@ -38,6 +44,42 @@ export function Menu({
         </Base.Positioner>
       </Base.Portal>
     </Base.Root>
+  );
+}
+
+/**
+ * A menu that a right-click or Control-click on an area opens at the pointer; area: the area's element, which keeps its
+ * own props. Closing hands focus back to what had it, unless an item took it.
+ */
+export function ContextMenu({ label, area, items, children }: { label: string; area: ReactElement; items: ReactNode; children: ReactNode }) {
+  const before = useRef<Element | null>(null);
+  return (
+    <BaseContext.Root
+      onOpenChange={(open) => {
+        if (open) before.current = document.activeElement;
+      }}
+    >
+      <BaseContext.Trigger
+        render={area}
+        onContextMenu={(event) => {
+          // React bubbles events out of portals: a menu or dialog the area opened, or a name being edited, keeps its own.
+          if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target) || event.target.closest('[data-editing]')) event.preventBaseUIHandler();
+        }}
+      >
+        {children}
+      </BaseContext.Trigger>
+      <BaseContext.Portal>
+        <BaseContext.Positioner className="menu-positioner">
+          <BaseContext.Popup
+            className="menu"
+            aria-label={label}
+            finalFocus={() => (returnFocus() && before.current instanceof HTMLElement && before.current !== document.body ? before.current : false)}
+          >
+            {items}
+          </BaseContext.Popup>
+        </BaseContext.Positioner>
+      </BaseContext.Portal>
+    </BaseContext.Root>
   );
 }
 

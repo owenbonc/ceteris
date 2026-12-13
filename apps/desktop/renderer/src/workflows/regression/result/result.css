@@ -1,0 +1,135 @@
+/* Result (5.7) and Robustness (5.8): the locked model's result, its reading first, then what changes under other choices. */
+.conclude-step {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.conclude {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  container-type: inline-size;
+}
+.conclude-none {
+  align-self: flex-start;
+  width: min(520px, 100%);
+}
+
+/* The reading: the size and significance as one line, the numbers it rests on, then rule 10's effect and the signs. */
+.result-reading {
+  flex: none;
+}
+.result-spec {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-weight: 400;
+  font-size: var(--text-sm);
+}
+.result-spec > .nm {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.result-spec > .chip {
+  flex: none;
+}
+.result-read {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) 18px var(--space-4);
+}
+.result-headline {
+  font-size: var(--text-headline);
+  font-weight: 600;
+  text-wrap: balance;
+  font-variant-numeric: tabular-nums;
+}
+.result-flags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+}
+.result-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.result-warn > .icon {
+  color: var(--amber);
+}
+.result-wait {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) 18px;
+}
+
+/* The tests above the full table; the test builder opens over both. */
+.result-lower {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.result-sub {
+  font-weight: 400;
+  margin-left: var(--space-2);
+}
+.result-tests {
+  flex: none;
+  max-height: 38%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.result-tests-scroll {
+  overflow: auto;
+  min-height: 0;
+}
+.result-table {
+  flex: 1;
+  min-height: 300px;
+  display: flex;
+  flex-direction: column;
+}
+.result-asks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+}
+.result-asks > li:first-child {
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.result-ask {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 10px 12px 10px 18px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  background: none;
+  text-align: left;
+  font-size: var(--text-sm);
+}
+.result-ask > span {
+  display: flex;
+  flex-direction: column;
+}
+.result-ask:hover {
+  background: var(--hover);
+}
+.result-asks li:last-child .result-ask {
+  border-bottom: 0;
+  border-radius: 0 0 var(--r-card) var(--r-card);
+}

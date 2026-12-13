@@ -116,7 +116,7 @@ const thread = (outcome: string, focus: string): Thread => ({
   reached: ['estimand'],
   lockLog: [],
   cards: [],
-  robustness: [],
+  robustness: {},
 });
 
 beforeEach(() => {

@@ -20,7 +20,7 @@ const thread = (id: string, data: string, outcome: string | null, focus: string 
   reached: ['estimand'],
   lockLog: [],
   cards: [],
-  robustness: [],
+  robustness: {},
 });
 const project = (datasets: Dataset[], threads: Thread[] = []): Project => ({
   ...createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-12-13T00:00:00.000Z' }),

@@ -157,10 +157,10 @@ const fileMenu = (label: string) =>
 
 /** The saved project as main reads it, opened and closed again without the window seeing it. */
 async function saved(file: string, change?: (opened: OpenedProject) => Promise<void>): Promise<OpenedProject> {
-  const opened = await invoke(page, 'project:open', { path: file, versions });
+  const opened = await invoke(page, 'project:open', { path: file, groupId: null, versions });
   if (!opened) throw new Error(`${file} didn't open.`);
   await change?.(opened);
-  await invoke(page, 'project:close', { projectId: opened.project.id, analysis: '', versions });
+  await invoke(page, 'project:close', { projectId: opened.project.id, analysis: '', versions, place: null });
   return opened;
 }
 

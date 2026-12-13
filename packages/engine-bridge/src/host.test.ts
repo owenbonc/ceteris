@@ -69,7 +69,7 @@ async function ceoProject(engineClient: EngineClient, meta: DatasetMeta): Promis
         reached: [],
         lockLog: [],
         cards: [],
-        robustness: [],
+        robustness: {},
       },
     ],
     reached: {},
