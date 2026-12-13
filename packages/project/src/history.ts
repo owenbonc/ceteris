@@ -1,0 +1,108 @@
+// What log.jsonl alone says about an estimand (5.4, 5.10): its model's label, whether it was planned, and the report's
+// count, chance and sample-change lines.
+import type { LogEntry } from '@ceteris/contracts';
+
+/** The reported model's label (5.10). */
+export type ModelLabel = { kind: 'pre-specified' } | { kind: 'chosen-after'; looked: number; of: number };
+
+/** 5.4: planned, or exploratory because it started after another's look, or was copied onto data sharing rows with its source's. */
+export type EstimandMarking =
+  | { kind: 'planned' }
+  | { kind: 'exploratory'; after: string }
+  | { kind: 'exploratory'; overlap: { from: string; share: number } };
+
+type SampleChange = Extract<LogEntry, { type: 'sampleChange' }>;
+
+/** The dataset each estimand uses: the one it was created on, or the last it picked. */
+function datasets(log: LogEntry[]): Map<string, string | null> {
+  const uses = new Map<string, string | null>();
+  for (const entry of log) {
+    if (entry.type === 'estimandCreated' || entry.type === 'datasetPicked') uses.set(entry.threadId, entry.dataset);
+  }
+  return uses;
+}
+
+/** null until the estimand has a locked model. */
+export function modelLabel(log: LogEntry[], threadId: string): ModelLabel | null {
+  let locked: string | null = null;
+  let lockedAt = -1;
+  let atFirstLook: string | null | undefined;
+  for (const [index, entry] of log.entries()) {
+    if (!('threadId' in entry) || entry.threadId !== threadId) continue;
+    if (entry.type === 'lock') [locked, lockedAt] = [entry.runId, index];
+    if (entry.type === 'unlock') locked = null;
+    if (entry.type === 'look' && atFirstLook === undefined) atFirstLook = locked;
+  }
+  if (locked === null) return null;
+  // No look yet: the locked model is the one the first look will show.
+  if (atFirstLook === undefined || atFirstLook === locked) return { kind: 'pre-specified' };
+  const before = log.slice(0, lockedAt).filter((entry) => 'threadId' in entry && entry.threadId === threadId);
+  const looked = new Set(before.flatMap((entry) => (entry.type === 'look' ? [entry.runId] : [])));
+  return { kind: 'chosen-after', looked: looked.size, of: before.filter((entry) => entry.type === 'run').length };
+}
+
+export function estimandMarking(log: LogEntry[], threadId: string): EstimandMarking {
+  const createdAt = log.findIndex((entry) => entry.type === 'estimandCreated' && entry.threadId === threadId);
+  const created = log[createdAt];
+  if (created?.type !== 'estimandCreated') return { kind: 'planned' };
+  const uses = datasets(log);
+  const dataset = uses.get(threadId) ?? null;
+  const seen = log
+    .slice(0, createdAt)
+    .findLast((entry) => entry.type === 'look' && entry.threadId !== threadId && dataset !== null && uses.get(entry.threadId) === dataset);
+  if (seen?.type === 'look') return { kind: 'exploratory', after: seen.threadId };
+  const source = created.from === undefined ? null : (uses.get(created.from) ?? null);
+  const share = dataset === null || source === null ? null : overlap(log, dataset, source);
+  // Over 10 percent of rows shared: the copy is no fresh test of the lead; null means the rows couldn't be compared.
+  if (created.from !== undefined && share !== null && share > 0.1) return { kind: 'exploratory', overlap: { from: created.from, share } };
+  return { kind: 'planned' };
+}
+
+/** Recorded once per pair, by whichever dataset was added later: the share of its rows found in the other. */
+function overlap(log: LogEntry[], a: string, b: string): number | null {
+  for (const entry of log) {
+    if (entry.type !== 'datasetAdded' || (entry.dataset !== a && entry.dataset !== b)) continue;
+    const found = entry.overlaps.find((o) => o.with === (entry.dataset === a ? b : a));
+    if (found) return found.share;
+  }
+  return null;
+}
+
+/** The report's opening count, for example "5 estimands: 2 planned, 3 exploratory" (5.10). */
+export function countLine(log: LogEntry[]): string {
+  const threads = new Set(log.flatMap((entry) => (entry.type === 'estimandCreated' ? [entry.threadId] : [])));
+  const exploratory = [...threads].filter((id) => estimandMarking(log, id).kind === 'exploratory').length;
+  return `${String(threads.size)} estimand${threads.size === 1 ? '' : 's'}: ${String(threads.size - exploratory)} planned, ${String(exploratory)} exploratory`;
+}
+
+/** One reported result: its outcome and variable of interest by name, and whether it is significant at 5 percent. */
+export type ReportedResult = { threadId: string; outcome: string; focus: string; significant: boolean };
+
+/**
+ * 5.10's chance line, for each outcome and variable of interest that several exploratory estimands test: how many were
+ * significant beside how many chance alone would give, for example "1 of 12 significant; about 0.6 expected by chance".
+ */
+export function chanceLines(log: LogEntry[], results: ReportedResult[]): { outcome: string; focus: string; line: string }[] {
+  const groups = new Map<string, { outcome: string; focus: string; significant: number; of: number }>();
+  for (const { threadId, outcome, focus, significant } of results) {
+    if (estimandMarking(log, threadId).kind !== 'exploratory') continue;
+    const key = JSON.stringify([outcome, focus]);
+    const group = groups.get(key) ?? { outcome, focus, significant: 0, of: 0 };
+    groups.set(key, { ...group, significant: group.significant + (significant ? 1 : 0), of: group.of + 1 });
+  }
+  return [...groups.values()]
+    .filter((group) => group.of > 1)
+    .map(({ outcome, focus, significant, of }) => ({
+      outcome,
+      focus,
+      line: `${String(significant)} of ${String(of)} significant; about ${String(Number((of * 0.05).toPrecision(2)))} expected by chance`,
+    }));
+}
+
+/** The Clean changes on the estimand's dataset after its first look, which its report lists (rule 3). */
+export function sampleChanges(log: LogEntry[], threadId: string): SampleChange[] {
+  const dataset = datasets(log).get(threadId);
+  const firstLook = log.findIndex((entry) => entry.type === 'look' && entry.threadId === threadId);
+  if (firstLook < 0) return [];
+  return log.slice(firstLook).filter((entry): entry is SampleChange => entry.type === 'sampleChange' && entry.dataset === dataset);
+}

@@ -71,9 +71,11 @@ export const channels = {
   // A run's full results for the project file; write-only, so hidden numbers never travel back to the renderer.
   'project:recordResults': { input: projectId.extend({ runId: id, results: runResults }), output: done },
   // Writes the .ctrs file (temporary file, then rename); as: always ask where. null when the dialog is cancelled.
-  'project:save': { input: projectId.extend({ as: z.boolean() }), output: z.strictObject({ path: id }).nullable() },
-  // Asks Save, Don't save or Cancel for a project never saved; Don't save deletes the working copy.
-  'project:close': { input: projectId, output: z.enum(['closed', 'cancelled']) },
+  // analysis: analysis.py, from the engine's exportPython, which main can't run.
+  'project:save': { input: projectId.extend({ as: z.boolean(), analysis: z.string() }), output: z.strictObject({ path: id }).nullable() },
+  // Writes a saved project's .ctrs file; asks Save, Don't save or Cancel for a project never saved, where Don't save
+  // deletes the working copy.
+  'project:close': { input: projectId.extend({ analysis: z.string() }), output: z.enum(['closed', 'cancelled']) },
 } satisfies Record<string, { input: z.ZodType; output: z.ZodType }>;
 
 export type Channels = typeof channels;

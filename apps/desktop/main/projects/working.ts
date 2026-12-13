@@ -1,0 +1,141 @@
+// A project's working copy (5.11): the .ctrs layout unpacked in the app's data folder, where the open project autosaves.
+// where.json, beside it, holds the path of its .ctrs file, null until the first save.
+import { logEntry, project as projectSchema, type LogEntry, type Project } from '@ceteris/contracts';
+import { runResults, type RunResults } from '@ceteris/contracts/engine';
+import { mkdir, open, readdir, readFile, rm, stat, truncate } from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import { parseJson, readText, safeName, sha256, writeAtomic } from './files';
+
+const results = z.record(z.string(), runResults);
+const where = z.strictObject({ path: z.string().min(1).nullable() });
+const isTemporary = (name: string) => name.startsWith('.') && name.endsWith('.tmp');
+
+/** A dataset's file in data/<hash>/. */
+export type DataFile = { hash: string; name: string; bytes: Uint8Array };
+
+export type WorkingCopy = { project: Project; path: string | null; log: LogEntry[] };
+
+/** One entry per line, every line checked against the contracts. */
+export function parseLog(text: string): LogEntry[] {
+  return text
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line, index) => parseJson(logEntry, line, `Line ${String(index + 1)} of log.jsonl`));
+}
+
+export function workingCopies(userData: string) {
+  const root = path.join(userData, 'working');
+  const dir = (projectId: string) => {
+    // A project id names a folder, so only the plain ids Ceteris makes are taken.
+    if (!/^[\w-]{1,100}$/.test(projectId)) throw new Error(`“${projectId}” isn’t a project id Ceteris makes.`);
+    return path.join(root, projectId);
+  };
+  const file = (projectId: string, name: string) => path.join(dir(projectId), name);
+  const dataName = async (projectId: string, hash: string) =>
+    (await readdir(path.join(dir(projectId), 'data', hash)).catch(() => [])).find((name) => !isTemporary(name));
+  const project = async (projectId: string) => {
+    const text = await readText(file(projectId, 'recipe.json'));
+    if (text === null) throw new Error('This project has no working copy.');
+    return parseJson(projectSchema, text, 'The working copy’s recipe.json');
+  };
+  const log = async (projectId: string): Promise<LogEntry[]> => {
+    const text = (await readText(file(projectId, 'log.jsonl'))) ?? '';
+    const end = text.lastIndexOf('\n') + 1;
+    // A crash mid-append leaves part of a line that was never acknowledged; it goes, so the next entry starts clean.
+    if (end < text.length) await truncate(file(projectId, 'log.jsonl'), Buffer.byteLength(text.slice(0, end)));
+    return parseLog(text.slice(0, end));
+  };
+
+  return {
+    dir,
+    project,
+    /** recipe.json goes last, so a working copy without it was never finished and is ignored. */
+    exists: (projectId: string) => stat(file(projectId, 'recipe.json')).then(() => true, () => false),
+
+    async create(created: Project): Promise<void> {
+      await mkdir(path.join(dir(created.id), 'data'), { recursive: true });
+      await writeAtomic(file(created.id, 'recipe.json'), JSON.stringify(created));
+    },
+
+    /** Unpacks a .ctrs file's contents, keeping the log's bytes as they were so it only ever grows. */
+    async unpack({ project: opened, log, results: kept, data }: { project: Project; log: Uint8Array; results: Uint8Array; data: DataFile[] }, saved: string) {
+      const id = opened.id;
+      for (const { hash, name, bytes } of data) {
+        await mkdir(path.join(dir(id), 'data', hash), { recursive: true });
+        await writeAtomic(path.join(dir(id), 'data', hash, name), bytes);
+      }
+      const ends = log.length === 0 || log.at(-1) === 0x0a;
+      await writeAtomic(file(id, 'log.jsonl'), ends ? log : Buffer.concat([log, Buffer.from('\n')]));
+      await writeAtomic(file(id, 'results.json'), kept);
+      await writeAtomic(file(id, 'where.json'), JSON.stringify({ path: saved }));
+      await writeAtomic(file(id, 'recipe.json'), JSON.stringify(opened));
+    },
+
+    async read(projectId: string): Promise<WorkingCopy> {
+      const text = (await readText(file(projectId, 'where.json'))) ?? '{"path":null}';
+      return { project: await project(projectId), path: parseJson(where, text, 'where.json').path, log: await log(projectId) };
+    },
+
+    /** The bytes a .ctrs file carries as they are: recipe.json, log.jsonl and results.json. */
+    raw: (projectId: string, name: 'recipe.json' | 'log.jsonl' | 'results.json') =>
+      readFile(file(projectId, name)).catch(() => Buffer.from(name === 'results.json' ? '{}' : '')),
+
+    write: (changed: Project) => writeAtomic(file(changed.id, 'recipe.json'), JSON.stringify(changed)),
+
+    setPath: (projectId: string, saved: string) => writeAtomic(file(projectId, 'where.json'), JSON.stringify({ path: saved })),
+
+    /** Appends, then fsyncs before resolving: the bridge's reveal waits on it (rule 5). */
+    async appendLog(projectId: string, entries: LogEntry[]): Promise<void> {
+      const handle = await open(file(projectId, 'log.jsonl'), 'a');
+      try {
+        await handle.writeFile(entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''));
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+    },
+
+    /** Keeps a dataset's bytes exactly as loaded, under data/<hash>/<its file name>. */
+    async addData(projectId: string, hash: string, name: string, bytes: Uint8Array): Promise<void> {
+      const file = safeName(name);
+      if (sha256(bytes) !== hash) throw new Error(`The bytes of ${name} don’t match its SHA-256 hash.`);
+      if (await dataName(projectId, hash)) return;
+      await mkdir(path.join(dir(projectId), 'data', hash), { recursive: true });
+      await writeAtomic(path.join(dir(projectId), 'data', hash, file), bytes);
+    },
+
+    async readData(projectId: string, hash: string): Promise<DataFile & { bytes: Uint8Array<ArrayBuffer> }> {
+      const name = await dataName(projectId, hash);
+      if (!name) throw new Error(`The project has no data file for dataset ${hash}.`);
+      const bytes = await readFile(path.join(dir(projectId), 'data', hash, name));
+      if (sha256(bytes) !== hash) throw new Error(`${name} no longer matches its SHA-256 hash, so it was changed outside Ceteris.`);
+      return { hash, name, bytes };
+    },
+
+    async recordResults(projectId: string, runId: string, value: RunResults): Promise<void> {
+      const text = await readText(file(projectId, 'results.json'));
+      const all = text === null ? {} : parseJson(results, text, 'results.json');
+      await writeAtomic(file(projectId, 'results.json'), JSON.stringify({ ...all, [runId]: value }));
+    },
+
+    remove: (projectId: string) => rm(dir(projectId), { recursive: true, force: true }),
+
+    /** Every finished working copy, with its name and when it was last saved. */
+    async list(): Promise<{ projectId: string; name: string; savedAt: string }[]> {
+      const ids = await readdir(root).catch(() => []);
+      const copies = await Promise.all(
+        ids.map(async (projectId) => {
+          try {
+            const [{ name }, { mtime }] = await Promise.all([project(projectId), stat(file(projectId, 'recipe.json'))]);
+            return [{ projectId, name, savedAt: mtime.toISOString() }];
+          } catch {
+            return [];
+          }
+        }),
+      );
+      return copies.flat();
+    },
+  };
+}
+

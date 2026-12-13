@@ -1,0 +1,144 @@
+import type { Dataset } from '@ceteris/contracts';
+import { describe, expect, it } from 'vitest';
+import { at, hash, Story, wage1 } from './fixtures.test-util';
+import { askOnAnotherDataset, chanceLines, changeClean, countLine, estimandMarking, modelLabel, pickDataset, sampleChanges } from './index';
+
+const educ = ['educ', 'exper'];
+const tenure = ['educ', 'exper', 'tenure'];
+const female = ['educ', 'exper', 'tenure', 'female'];
+
+/** One estimand t1 with runs A, B and C, none locked. */
+const threeRuns = () => new Story().dataset().estimand('t1', 2).run('t1', 'A', educ, 3).run('t1', 'B', tenure, 4).run('t1', 'C', female, 5);
+
+describe('the model label (5.10)', () => {
+  it('is null until the estimand has a locked model, and again once it is unlocked', () => {
+    const story = threeRuns();
+    expect(modelLabel(story.log, 't1')).toBeNull();
+    story.lock('t1', 'A', 6).unlock('t1', 7);
+    expect(modelLabel(story.log, 't1')).toBeNull();
+  });
+
+  it('calls the first model locked pre-specified', () => {
+    expect(modelLabel(threeRuns().lock('t1', 'A', 6).log, 't1')).toEqual({ kind: 'pre-specified' });
+  });
+
+  it('calls relocking the first model pre-specified after looking at another (criterion 9)', () => {
+    const story = threeRuns().lock('t1', 'A', 6).unlock('t1', 7).lock('t1', 'B', 8).unlock('t1', 9).lock('t1', 'A', 10);
+    expect(story.log.filter((e) => e.type === 'look').map((e) => e.runId)).toEqual(['A', 'B']);
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'pre-specified' });
+  });
+
+  it('counts the runs looked at and created before the reported model was last locked', () => {
+    // A looked at, B looked at, then C, created after B's look, is locked: looked at 2 of 3.
+    const story = threeRuns().lock('t1', 'A', 6).unlock('t1', 7).lock('t1', 'B', 8).unlock('t1', 9).lock('t1', 'C', 10);
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 2, of: 3 });
+  });
+
+  it('counts only runs created before that lock, the reported model included', () => {
+    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', educ, 3).lock('t1', 'A', 4).unlock('t1', 5);
+    story.run('t1', 'B', tenure, 6).lock('t1', 'B', 7).run('t1', 'C', female, 8);
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 1, of: 2 });
+  });
+
+  it('switching straight from one locked model to another is the same as unlocking first', () => {
+    const story = threeRuns().lock('t1', 'A', 6).lock('t1', 'B', 7);
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 1, of: 3 });
+  });
+
+  it('reads only its own estimand', () => {
+    const story = threeRuns().estimand('t2', 6).run('t2', 'D', educ, 7).lock('t2', 'D', 8).unlock('t2', 9);
+    story.lock('t1', 'B', 10);
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'pre-specified' });
+  });
+});
+
+const wage2: Dataset = { ...wage1, meta: { ...wage1.meta, name: 'wage2.csv', hash: hash('d') }, overlap: [{ with: hash('a'), share: 0.94 }] };
+const fresh: Dataset = { ...wage1, meta: { ...wage1.meta, name: 'cps.csv', hash: hash('e') }, overlap: [{ with: hash('a'), share: 0.02 }] };
+const uncomparable: Dataset = { ...wage1, meta: { ...wage1.meta, name: 'nls.csv', hash: hash('f') }, overlap: [{ with: hash('a'), share: null }] };
+
+describe('planned or exploratory (5.4)', () => {
+  it('counts every estimand created before the first look as planned, however many there are', () => {
+    const story = new Story().dataset().estimand('t1', 2).estimand('t2', 3).estimand('t3', 4).run('t1', 'A', educ, 5).lock('t1', 'A', 6);
+    for (const id of ['t1', 't2', 't3']) expect(estimandMarking(story.log, id)).toEqual({ kind: 'planned' });
+  });
+
+  it('marks an estimand started after another estimand’s first look exploratory, after that estimand', () => {
+    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', educ, 3).lock('t1', 'A', 4).estimand('t2', 5);
+    expect(estimandMarking(story.log, 't2')).toEqual({ kind: 'exploratory', after: 't1' });
+  });
+
+  it('marks a question-first estimand exploratory once it picks the dataset another was looked at on', () => {
+    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', educ, 3).lock('t1', 'A', 4).estimand('t2', 5, null);
+    expect(estimandMarking(story.log, 't2')).toEqual({ kind: 'planned' });
+    story.apply(pickDataset(story.project, { threadId: 't2', dataset: hash('a'), now: at(6) }));
+    expect(estimandMarking(story.log, 't2')).toEqual({ kind: 'exploratory', after: 't1' });
+  });
+
+  it('ignores looks on other datasets for a new estimand', () => {
+    const story = new Story().dataset().dataset(fresh, 2).estimand('t1', 3).run('t1', 'A', educ, 4).lock('t1', 'A', 5);
+    story.estimand('t2', 6, hash('e'));
+    expect(estimandMarking(story.log, 't2')).toEqual({ kind: 'planned' });
+  });
+
+  const copied = (dataset: Dataset) => {
+    const story = new Story().dataset().dataset(dataset, 2).estimand('t1', 3).run('t1', 'A', educ, 4).lock('t1', 'A', 5);
+    return story.apply(askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: dataset.meta.hash, rename: {}, now: at(6) }));
+  };
+
+  it('marks a copy onto data sharing over 10 percent of its rows with the source’s exploratory, and says the share', () => {
+    expect(estimandMarking(copied(wage2).log, 't2')).toEqual({ kind: 'exploratory', overlap: { from: 't1', share: 0.94 } });
+  });
+
+  it('counts a copy onto really new data as planned, even after the look that prompted it', () => {
+    expect(estimandMarking(copied(fresh).log, 't2')).toEqual({ kind: 'planned' });
+  });
+
+  it('doesn’t guess when the rows couldn’t be compared', () => {
+    expect(estimandMarking(copied(uncomparable).log, 't2')).toEqual({ kind: 'planned' });
+  });
+
+  it('reads the overlap from whichever dataset was added later', () => {
+    // WAGE1 added after the CPS copy's dataset: WAGE1's entry holds the pair's share.
+    const cps: Dataset = { ...fresh, overlap: [] };
+    const story = new Story().dataset(cps, 1).dataset({ ...wage1, overlap: [{ with: hash('e'), share: 0.5 }] }, 2);
+    story.estimand('t1', 3).apply(askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('e'), rename: {}, now: at(4) }));
+    expect(estimandMarking(story.log, 't2')).toEqual({ kind: 'exploratory', overlap: { from: 't1', share: 0.5 } });
+  });
+});
+
+describe('the report’s lines (5.10)', () => {
+  it('counts the estimands, planned and exploratory', () => {
+    const story = new Story().dataset().dataset(wage2, 2).estimand('t1', 3).estimand('t2', 4).run('t1', 'A', educ, 5).lock('t1', 'A', 6);
+    story.estimand('t3', 7).estimand('t4', 8);
+    story.apply(askOnAnotherDataset(story.project, { from: 't1', threadId: 't5', dataset: hash('d'), rename: {}, now: at(9) }));
+    expect(countLine(story.log)).toBe('5 estimands: 2 planned, 3 exploratory');
+    expect(countLine(new Story().dataset().estimand('t1', 2).log)).toBe('1 estimand: 1 planned, 0 exploratory');
+  });
+
+  it('sets the significant exploratory estimands of one question beside what chance alone gives', () => {
+    const story = new Story().dataset().estimand('t0', 2).run('t0', 'A', educ, 3).lock('t0', 'A', 4);
+    const subgroups = Array.from({ length: 12 }, (_, i) => `s${String(i)}`);
+    subgroups.forEach((id, i) => story.estimand(id, 5 + i));
+    const results = [
+      { threadId: 't0', outcome: 'lwage', focus: 'educ', significant: true },
+      ...subgroups.map((threadId, i) => ({ threadId, outcome: 'lwage', focus: 'educ', significant: i === 0 })),
+      { threadId: 's0', outcome: 'wage', focus: 'tenure', significant: true },
+    ];
+    expect(chanceLines(story.log, results)).toEqual([
+      { outcome: 'lwage', focus: 'educ', line: '1 of 12 significant; about 0.6 expected by chance' },
+    ]);
+  });
+
+  it('lists the Clean changes on the estimand’s dataset made after its first look', () => {
+    const dropMissing = { id: 'b1', enabled: true, kind: 'dropMissing' as const, params: { columns: ['educ'] } };
+    const filter = { id: 'b2', enabled: true, kind: 'filter' as const, params: { column: 'exper', op: '<' as const, value: 40 } };
+    const story = new Story().dataset().estimand('t1', 2);
+    story.apply(changeClean(story.project, { dataset: hash('a'), clean: [dropMissing], pipelineHash: hash('b'), now: at(3) }));
+    story.run('t1', 'A', educ, 4).lock('t1', 'A', 5);
+    story.apply(changeClean(story.project, { dataset: hash('a'), clean: [dropMissing, filter], pipelineHash: hash('9'), now: at(6) }));
+    expect(sampleChanges(story.log, 't1')).toEqual([
+      { type: 'sampleChange', at: at(6), dataset: hash('a'), pipelineHash: hash('9'), change: 'added', block: filter },
+    ]);
+    expect(sampleChanges(new Story().dataset().estimand('t1', 2).log, 't1')).toEqual([]);
+  });
+});

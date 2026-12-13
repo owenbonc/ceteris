@@ -120,7 +120,7 @@ void app.whenReady().then(() => {
     'settings:get': () => settings.get(),
     'settings:set': (value) => settings.set(value),
     'dataset:pick': () => (window ? pickDataset(window) : null),
-    ...projectHandlers({ userData, window: () => window }),
+    ...projectHandlers({ userData, window: () => window, version: app.getVersion(), web: ROOT }),
   });
   openWindow();
 });

@@ -17,3 +17,10 @@ export function variableName(ref: VariableRef, clean: CleanBlock[], recipes: Ter
   }
   return name;
 }
+
+/** Whether two refs name the same variable, whatever it is called now. */
+export function sameRef(a: VariableRef | null, b: VariableRef | null): boolean {
+  if (a === null || b === null) return a === b;
+  if ('column' in a) return 'column' in b && a.column === b.column;
+  return 'term' in b && a.term === b.term && a.dummy === b.dummy;
+}

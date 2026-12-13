@@ -1,91 +1,258 @@
 // Pure domain logic over the Project model, no Electron or DOM. Each operation returns the next state and the
-// log.jsonl entries that record it; the 5.10 label and 5.4 marking are worked out from the log alone.
-import type {
-  CleanBlock,
-  Dataset,
-  DatasetStep,
-  Estimand,
-  EstimandStep,
-  LogEntry,
-  ModelSpec,
-  Project,
-  Run,
-  TermRecipe,
+// log.jsonl entries that record it; the 5.10 label and 5.4 marking are worked out from the log alone (./history).
+import {
+  termRecipe,
+  type CardState,
+  type CleanBlock,
+  type Dataset,
+  type DatasetStep,
+  type Estimand,
+  type EstimandStep,
+  type LogEntry,
+  type ModelSpec,
+  type Project,
+  type Run,
+  type TermRecipe,
+  type TestRequest,
+  type Thread,
+  type VariableRef,
 } from '@ceteris/contracts';
+import { sameRef, variableName } from './variables';
 
-export { variableName } from './variables';
+export { sameRef, variableName } from './variables';
+export {
+  chanceLines,
+  countLine,
+  estimandMarking,
+  modelLabel,
+  sampleChanges,
+  type EstimandMarking,
+  type ModelLabel,
+  type ReportedResult,
+} from './history';
 
 /** An operation's result: the project's next state and the log entries to append for it. */
 export type Change = { project: Project; entries: LogEntry[] };
 
-/** The reported model's label (5.10). */
-export type ModelLabel = { kind: 'pre-specified' } | { kind: 'chosen-after'; looked: number; of: number };
+const unchanged = (project: Project): Change => ({ project, entries: [] });
+const withStep = <T extends string>(steps: T[], step: T): T[] => (steps.includes(step) ? steps : [...steps, step]);
 
-/** 5.4: planned, or exploratory because it started after another estimand's look, or on data sharing rows with its source's. */
-export type EstimandMarking =
-  | { kind: 'planned' }
-  | { kind: 'exploratory'; after: string }
-  | { kind: 'exploratory'; overlap: { from: string; share: number } };
-
-const notYet = (name: string): never => {
-  throw new Error(`not implemented: ${name}`);
-};
-
-export function createProject(_input: { id: string; name: string; track: Project['track']; now: string }): Project {
-  return notYet('createProject');
+function threadOf(project: Project, threadId: string): Thread {
+  const thread = project.threads.find((t) => t.id === threadId);
+  if (!thread) throw new Error(`The project has no estimand ${threadId}.`);
+  return thread;
 }
 
-export function renameProject(_project: Project, _name: string): Project {
-  return notYet('renameProject');
+function datasetOf(project: Project, hash: string): Dataset {
+  const dataset = project.datasets.find((d) => d.meta.hash === hash);
+  if (!dataset) throw new Error(`The project has no dataset ${hash}.`);
+  return dataset;
 }
 
-/** dataset.overlap comes from the engine's compareRows against each earlier dataset. */
-export function addDataset(_project: Project, _input: { dataset: Dataset; now: string }): Change {
-  return notYet('addDataset');
+function runOf(project: Project, threadId: string, runId: string): Run {
+  const run = project.runs.find((r) => r.id === runId && r.threadId === threadId);
+  if (!run) throw new Error(`The estimand has no run ${runId}.`);
+  return run;
+}
+
+const updateThread = (project: Project, threadId: string, update: (thread: Thread) => Thread): Project => ({
+  ...project,
+  threads: project.threads.map((t) => (t.id === threadId ? update(t) : t)),
+});
+
+const updateRun = (project: Project, runId: string, update: (run: Run) => Run): Project => ({
+  ...project,
+  runs: project.runs.map((r) => (r.id === runId ? update(r) : r)),
+});
+
+const updateDataset = (project: Project, hash: string, update: (dataset: Dataset) => Dataset): Project => ({
+  ...project,
+  datasets: project.datasets.map((d) => (d.meta.hash === hash ? update(d) : d)),
+});
+
+const estimated = (project: Project, threadId: string) => project.runs.some((r) => r.threadId === threadId);
+
+const blankEstimand: Estimand = { text: '', outcome: null, focus: null, unit: null, reading: null, expected: null };
+
+function freshThread(id: string, dataset: string | null, estimand: Estimand): Thread {
+  return { id, dataset, estimand, smallSample: false, lockedRunId: null, reached: ['estimand'], lockLog: [], cards: [], robustness: [] };
+}
+
+export function createProject({ id, name, track, now }: { id: string; name: string; track: Project['track']; now: string }): Project {
+  return {
+    id,
+    name,
+    createdAt: now,
+    track,
+    workflow: 'regression-cross-section',
+    datasets: [],
+    pipelines: {},
+    recipes: {},
+    threads: [],
+    reached: {},
+    runs: [],
+  };
+}
+
+export function renameProject(project: Project, name: string): Project {
+  const trimmed = name.trim();
+  if (!trimmed) throw new Error('A project needs a name.');
+  return { ...project, name: trimmed };
+}
+
+/**
+ * dataset.overlap comes from the engine's compareRows against each earlier dataset. The same file twice is the same
+ * dataset (5.1). The project's first dataset is picked for every estimand still waiting for data (5.4).
+ */
+export function addDataset(project: Project, { dataset, now }: { dataset: Dataset; now: string }): Change {
+  const { hash, name } = dataset.meta;
+  if (project.datasets.some((d) => d.meta.hash === hash)) return unchanged(project);
+  const entries: LogEntry[] = [{ type: 'datasetAdded', at: now, dataset: hash, name, overlaps: dataset.overlap }];
+  let next: Project = { ...project, datasets: [...project.datasets, dataset], reached: { ...project.reached, [hash]: ['data'] } };
+  if (project.datasets.length === 0) {
+    for (const thread of project.threads.filter((t) => t.dataset === null)) {
+      next = updateThread(next, thread.id, (t) => ({ ...t, dataset: hash }));
+      entries.push({ type: 'datasetPicked', at: now, threadId: thread.id, dataset: hash });
+    }
+  }
+  return { project: next, entries };
 }
 
 /** pipelineHash: the engine's hash of the new pipeline; logs a sampleChange per block that changed (5.10). */
 export function changeClean(
-  _project: Project,
-  _input: { dataset: string; clean: CleanBlock[]; pipelineHash: string; now: string },
+  project: Project,
+  { dataset, clean, pipelineHash, now }: { dataset: string; clean: CleanBlock[]; pipelineHash: string; now: string },
 ): Change {
-  return notYet('changeClean');
+  const entries = blockChanges(datasetOf(project, dataset).clean, clean).map(
+    ({ change, block }): LogEntry => ({ type: 'sampleChange', at: now, dataset, pipelineHash, change, block }),
+  );
+  return { project: updateDataset(project, dataset, (d) => ({ ...d, clean })), entries };
 }
 
-export function changeTerms(_project: Project, _input: { dataset: string; terms: TermRecipe[] }): Project {
-  return notYet('changeTerms');
+type BlockChange = { change: Extract<LogEntry, { type: 'sampleChange' }>['change']; block: CleanBlock };
+
+function blockChanges(before: CleanBlock[], after: CleanBlock[]): BlockChange[] {
+  const old = new Map(before.map((block, index) => [block.id, { block, index }]));
+  const kept = after.filter((block) => old.has(block.id));
+  const moved = outOfOrder(kept.map((block) => old.get(block.id)?.index ?? 0));
+  const changes: BlockChange[] = [];
+  for (const block of after) {
+    const was = old.get(block.id)?.block;
+    if (!was) changes.push({ change: 'added', block });
+    else {
+      if (was.enabled !== block.enabled) changes.push({ change: block.enabled ? 'enabled' : 'disabled', block });
+      if (JSON.stringify(was.params) !== JSON.stringify(block.params) || was.kind !== block.kind) changes.push({ change: 'edited', block });
+      if (moved.has(kept.indexOf(block))) changes.push({ change: 'moved', block });
+    }
+  }
+  const ids = new Set(after.map((block) => block.id));
+  for (const block of before) if (!ids.has(block.id)) changes.push({ change: 'removed', block });
+  return changes;
+}
+
+/** Positions outside a longest increasing run of the old indices: the blocks a reorder moved, not those it shifted. */
+function outOfOrder(indices: number[]): Set<number> {
+  const longest = (chains: number[][]) => chains.reduce((a, b) => (b.length > a.length ? b : a), []);
+  // chains[i]: the longest increasing run of old indices that ends at position i.
+  const chains: number[][] = [];
+  for (const [i, index] of indices.entries()) chains.push([...longest(chains.filter((_, j) => (indices[j] ?? index) < index)), i]);
+  const stays = new Set(longest(chains));
+  return new Set([...indices.keys()].filter((i) => !stays.has(i)));
+}
+
+export function changeTerms(project: Project, { dataset, terms }: { dataset: string; terms: TermRecipe[] }): Project {
+  return updateDataset(project, dataset, (d) => ({ ...d, terms }));
 }
 
 export function newEstimand(
-  _project: Project,
-  _input: { threadId: string; text: string; dataset: string | null; now: string },
+  project: Project,
+  { threadId, text, dataset, now }: { threadId: string; text: string; dataset: string | null; now: string },
 ): Change {
-  return notYet('newEstimand');
+  return {
+    project: { ...project, threads: [...project.threads, freshThread(threadId, dataset, { ...blankEstimand, text })] },
+    entries: [{ type: 'estimandCreated', at: now, threadId, dataset }],
+  };
 }
 
-/** Copies the estimand onto another dataset; rename maps its variables to the new dataset's names where they differ. */
+/**
+ * Copies the estimand onto another dataset (5.4); rename maps its variables to the new dataset's names where they differ.
+ * A variable the new dataset lacks is left blank, so the estimand's page asks for it. A built term comes with its recipe
+ * when the new dataset has every input.
+ */
 export function askOnAnotherDataset(
-  _project: Project,
-  _input: { from: string; threadId: string; dataset: string; rename: Record<string, string>; now: string },
+  project: Project,
+  { from, threadId, dataset, rename, now }: { from: string; threadId: string; dataset: string; rename: Record<string, string>; now: string },
 ): Change {
-  return notYet('askOnAnotherDataset');
+  const source = threadOf(project, from);
+  if (source.dataset === dataset) throw new Error('Ask on another dataset needs a dataset other than the estimand’s own.');
+  const target = datasetOf(project, dataset);
+  const recipes = source.dataset === null ? [] : datasetOf(project, source.dataset).terms;
+  const names = new Set([
+    ...target.meta.columns.map((c) => variableName({ column: c.name }, target.clean, []) ?? c.name),
+    ...target.terms.flatMap((r) => (r.kind === 'dummies' ? r.params.dummies.map((d) => d.name) : [r.name])),
+  ]);
+  const copied: TermRecipe[] = [];
+  const copy = (ref: VariableRef | null): VariableRef | null => {
+    if (ref === null) return null;
+    if ('column' in ref) {
+      const column = rename[ref.column] ?? ref.column;
+      return target.meta.columns.some((c) => c.name === column) ? { column } : null;
+    }
+    if ([...target.terms, ...copied].some((r) => r.id === ref.term)) return ref;
+    const recipe = recipes.find((r) => r.id === ref.term);
+    const inputs = recipe?.inputs.map((input) => rename[input] ?? input) ?? [];
+    if (!recipe || !inputs.every((input) => names.has(input))) return null;
+    copied.push(termRecipe.parse({ ...recipe, inputs }));
+    return ref;
+  };
+  const { text, outcome, focus, unit, reading, expected } = source.estimand;
+  const estimand: Estimand = { text, outcome: copy(outcome), focus: copy(focus), unit, reading, expected };
+  const next = updateDataset(project, dataset, (d) => ({ ...d, terms: [...d.terms, ...copied] }));
+  return {
+    project: { ...next, threads: [...next.threads, freshThread(threadId, dataset, estimand)] },
+    entries: [{ type: 'estimandCreated', at: now, threadId, dataset, from }],
+  };
 }
 
-export function pickDataset(_project: Project, _input: { threadId: string; dataset: string; now: string }): Change {
-  return notYet('pickDataset');
+/** An estimand picks or changes its dataset on its page, before its first estimate. */
+export function pickDataset(project: Project, { threadId, dataset, now }: { threadId: string; dataset: string; now: string }): Change {
+  if (threadOf(project, threadId).dataset === dataset) return unchanged(project);
+  if (estimated(project, threadId)) throw new Error('An estimand keeps its dataset once it has been estimated (5.4).');
+  datasetOf(project, dataset);
+  return {
+    project: updateThread(project, threadId, (t) => ({ ...t, dataset })),
+    entries: [{ type: 'datasetPicked', at: now, threadId, dataset }],
+  };
 }
 
 /** Outcome, variable of interest and expected sign are fixed once the estimand has a run (5.4). */
-export function editEstimand(_project: Project, _input: { threadId: string; estimand: Estimand }): Project {
-  return notYet('editEstimand');
+export function editEstimand(project: Project, { threadId, estimand }: { threadId: string; estimand: Estimand }): Project {
+  const before = threadOf(project, threadId).estimand;
+  const fixed =
+    !sameRef(before.outcome, estimand.outcome) ||
+    !sameRef(before.focus, estimand.focus) ||
+    JSON.stringify(before.expected) !== JSON.stringify(estimand.expected);
+  if (fixed && estimated(project, threadId)) {
+    throw new Error('The outcome, variable of interest and expected sign are fixed at the estimand’s first estimate (5.4).');
+  }
+  return updateThread(project, threadId, (t) => ({ ...t, estimand }));
 }
+
+const sortedRows = (spec: ModelSpec) => [...(spec.excludeRows ?? [])].sort((a, b) => a - b);
+
+/** A model's identity: its terms as a set, so reordering them in the equation is the same model. */
+const specKey = (spec: ModelSpec) =>
+  JSON.stringify([spec.outcome, [...spec.regressors].sort(), spec.se, spec.se === 'cluster' ? spec.clusterBy : null, sortedRows(spec)]);
 
 /** Run identity (5.10): an existing run with the same spec and hashes. */
 export function findRun(
-  _project: Project,
-  _key: { threadId: string; spec: ModelSpec; pipelineHash: string; recipeHash: string },
+  project: Project,
+  { threadId, spec, pipelineHash, recipeHash }: { threadId: string; spec: ModelSpec; pipelineHash: string; recipeHash: string },
 ): Run | undefined {
-  return notYet('findRun');
+  const key = specKey(spec);
+  return project.runs.find(
+    (r) => r.threadId === threadId && r.pipelineHash === pipelineHash && r.recipeHash === recipeHash && specKey(r.spec) === key,
+  );
 }
 
 /**
@@ -94,59 +261,134 @@ export function findRun(
  * on and never clears (rule 10).
  */
 export function recordRun(
-  _project: Project,
-  _input: { run: Run; clean: CleanBlock[]; terms: TermRecipe[]; n: number; now: string },
+  project: Project,
+  { run, clean, terms, n, now }: { run: Run; clean: CleanBlock[]; terms: TermRecipe[]; n: number; now: string },
 ): Change & { run: Run } {
-  return notYet('recordRun');
+  const existing = findRun(project, run);
+  if (existing) return { ...unchanged(project), run: existing };
+  const next = updateThread(
+    {
+      ...project,
+      runs: [...project.runs, run],
+      pipelines: { ...project.pipelines, [run.pipelineHash]: project.pipelines[run.pipelineHash] ?? clean },
+      recipes: { ...project.recipes, [run.recipeHash]: project.recipes[run.recipeHash] ?? terms },
+    },
+    run.threadId,
+    (t) => (n < 250 ? { ...t, smallSample: true } : t),
+  );
+  const { id: runId, threadId, spec, pipelineHash, recipeHash, parentId } = run;
+  const entry: LogEntry = { type: 'run', at: now, runId, threadId, spec, pipelineHash, recipeHash, ...(parentId !== undefined && { parentId }) };
+  return { project: next, entries: [entry], run };
 }
 
-/** Named by what changed from its parent, for example "+ tenure, tenursq" or "SE: HC3" (5.10). */
-export function runName(_project: Project, _run: Run): string {
-  return notYet('runName');
+const outputs = (recipe: TermRecipe) => (recipe.kind === 'dummies' ? recipe.params.dummies.map((d) => d.name) : [recipe.name]);
+const recipeFor = (recipes: TermRecipe[] | undefined, name: string) => JSON.stringify(recipes?.find((r) => outputs(r).includes(name)) ?? null);
+const plural = (count: number, word: string) => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
+const seLabel = (spec: ModelSpec) => (spec.se === 'cluster' ? `clustered by ${spec.clusterBy}` : spec.se);
+
+/** Named by what changed from its parent, for example "+ tenure, tenursq" or "SE: HC3" (5.10); a first run by its terms. */
+export function runName(project: Project, run: Run): string {
+  const parent = project.runs.find((r) => r.id === run.parentId);
+  const terms = run.spec.regressors.join(', ');
+  if (!parent) return terms;
+  const [now, then] = [run.spec, parent.spec];
+  const added = now.regressors.filter((r) => !then.regressors.includes(r));
+  const removed = then.regressors.filter((r) => !now.regressors.includes(r));
+  const dropped = sortedRows(now).filter((row) => !sortedRows(then).includes(row));
+  const restored = sortedRows(then).filter((row) => !sortedRows(now).includes(row));
+  const recipes = now.regressors.filter(
+    (r) => then.regressors.includes(r) && recipeFor(project.recipes[run.recipeHash], r) !== recipeFor(project.recipes[parent.recipeHash], r),
+  );
+  const changes = [
+    added.length > 0 && `+ ${added.join(', ')}`,
+    removed.length > 0 && `Without ${removed.join(', ')}`,
+    dropped.length > 0 && `Without ${plural(dropped.length, 'influential point')}`,
+    restored.length > 0 && `With ${plural(restored.length, 'point')} back`,
+    seLabel(now) !== seLabel(then) && `SE: ${seLabel(now)}`,
+    run.pipelineHash !== parent.pipelineHash && 'Clean changed',
+    recipes.length > 0 && `Recipe changed: ${recipes.join(', ')}`,
+  ].filter((change) => change !== false);
+  return changes.join('; ') || terms;
 }
 
-export function noteRun(_project: Project, _input: { runId: string; note: string }): Project {
-  return notYet('noteRun');
+export function noteRun(project: Project, { runId, note }: { runId: string; note: string }): Project {
+  const trimmed = note.trim();
+  return updateRun(project, runId, ({ note: _old, ...run }) => (trimmed ? { ...run, note: trimmed } : run));
+}
+
+/** Keeps the tests run on a run, so they rerun after a reopen. */
+export function addTest(project: Project, { runId, test }: { runId: string; test: TestRequest }): Project {
+  const key = JSON.stringify(test);
+  return updateRun(project, runId, (run) => (run.tests.some((t) => JSON.stringify(t) === key) ? run : { ...run, tests: [...run.tests, test] }));
 }
 
 /** Whether smaller's regressors are a subset of larger's, on the same outcome and sample, for the nested F test. */
-export function nests(_smaller: ModelSpec, _larger: ModelSpec): boolean {
-  return notYet('nests');
+export function nests(smaller: ModelSpec, larger: ModelSpec): boolean {
+  const extra = new Set(larger.regressors);
+  return (
+    smaller.outcome === larger.outcome &&
+    JSON.stringify(sortedRows(smaller)) === JSON.stringify(sortedRows(larger)) &&
+    smaller.regressors.every((r) => extra.delete(r)) &&
+    extra.size > 0
+  );
 }
 
+/** Lock and see result; it reaches Result and Robustness (4.2). */
 export function lock(
-  _project: Project,
-  _input: { threadId: string; runId: string; openCards: string[]; reason?: string; now: string },
+  project: Project,
+  { threadId, runId, openCards, reason, now }: { threadId: string; runId: string; openCards: string[]; reason?: string; now: string },
 ): Change {
-  return notYet('lock');
+  const thread = threadOf(project, threadId);
+  runOf(project, threadId, runId);
+  if (thread.lockedRunId === runId) return unchanged(project);
+  const why = reason?.trim() ? { reason: reason.trim() } : {};
+  return {
+    project: updateThread(project, threadId, (t) => ({
+      ...t,
+      lockedRunId: runId,
+      lockLog: [...t.lockLog, { at: now, runId, openCards, ...why }],
+      reached: withStep(withStep(t.reached, 'result'), 'robustness'),
+    })),
+    entries: [{ type: 'lock', at: now, threadId, runId, openCards, ...why }],
+  };
 }
 
-export function unlock(_project: Project, _input: { threadId: string; now: string }): Change {
-  return notYet('unlock');
+export function unlock(project: Project, { threadId, now }: { threadId: string; now: string }): Change {
+  const { lockedRunId } = threadOf(project, threadId);
+  if (lockedRunId === null) return unchanged(project);
+  return {
+    project: updateThread(project, threadId, (t) => ({ ...t, lockedRunId: null, lockLog: [...t.lockLog, { at: now, runId: null, openCards: [] }] })),
+    entries: [{ type: 'unlock', at: now, threadId, runId: lockedRunId }],
+  };
 }
 
-export function promote(_project: Project, _input: { threadId: string; runId: string; now: string }): Change {
-  return notYet('promote');
+/** A robustness row of the locked model (5.8). */
+export function promote(project: Project, { threadId, runId, now }: { threadId: string; runId: string; now: string }): Change {
+  const thread = threadOf(project, threadId);
+  runOf(project, threadId, runId);
+  if (thread.lockedRunId === null) throw new Error('A run becomes a robustness row of the locked model, so lock a model first (5.8).');
+  if (thread.lockedRunId === runId || thread.robustness.includes(runId)) return unchanged(project);
+  return {
+    project: updateThread(project, threadId, (t) => ({ ...t, robustness: [...t.robustness, runId] })),
+    entries: [{ type: 'robustness', at: now, threadId, runId }],
+  };
 }
 
 /** Records a run's first look, once the bridge's reveal has logged it. */
-export function markLooked(_project: Project, _input: { runId: string; at: string }): Project {
-  return notYet('markLooked');
+export function markLooked(project: Project, { runId, at }: { runId: string; at: string }): Project {
+  return updateRun(project, runId, (run) => (run.lookedAt === undefined ? { ...run, lookedAt: at } : run));
+}
+
+/** Keeps a reasoning card's answers, replacing the card's earlier state. */
+export function setCard(project: Project, { threadId, card }: { threadId: string; card: CardState }): Project {
+  return updateThread(project, threadId, (t) => ({ ...t, cards: [...t.cards.filter((c) => c.card !== card.card), card] }));
 }
 
 /** Adds a step to the sidebar's reached steps (4.2). */
 export function reach(
-  _project: Project,
-  _target: { dataset: string; step: DatasetStep } | { threadId: string; step: EstimandStep },
+  project: Project,
+  target: { dataset: string; step: DatasetStep } | { threadId: string; step: EstimandStep },
 ): Project {
-  return notYet('reach');
-}
-
-/** null until the estimand has been locked. */
-export function modelLabel(_log: LogEntry[], _threadId: string): ModelLabel | null {
-  return notYet('modelLabel');
-}
-
-export function estimandMarking(_log: LogEntry[], _threadId: string): EstimandMarking {
-  return notYet('estimandMarking');
+  if ('threadId' in target) return updateThread(project, target.threadId, (t) => ({ ...t, reached: withStep(t.reached, target.step) }));
+  return { ...project, reached: { ...project.reached, [target.dataset]: withStep(project.reached[target.dataset] ?? [], target.step) } };
 }
