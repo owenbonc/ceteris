@@ -5,9 +5,10 @@ import type { TestRequest, TestView } from '@ceteris/contracts';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { plainMessage } from '../../../state';
 import { Button, IconButton, cx } from '../../../ui/buttons';
+import { Teach } from '../../../ui/explain';
 import { Select } from '../../../ui/fields';
 import { formatCount } from '../../../ui/format';
-import { ASKS, blankDraft, formulaOf, questionOf, requestOf, type Ask, type Draft, type Line, type TestOf } from './hypothesis';
+import { ASKS, blankDraft, formulaOf, nullOf, questionOf, requestOf, statOf, wordsOf, type Ask, type Draft, type Line, type TestOf } from './hypothesis';
 import { formats, pText, type Precision } from './ResultsTable';
 import './shared.css';
 
@@ -18,6 +19,7 @@ const Beta = ({ term }: { term: string }) => (
 );
 
 function FormulaLine({ line }: { line: Line }) {
+  if (line.kind === 'text') return line.text;
   if (line.kind === 'chain') {
     return (
       <>
@@ -45,9 +47,8 @@ function FormulaLine({ line }: { line: Line }) {
   );
 }
 
-/** A test's null hypothesis, written with its coefficients (5.12): H₀: β_exper = β_expersq = 0. */
-export function Formula({ test }: { test: TestOf }) {
-  const lines = formulaOf(test);
+/** A test's null hypothesis, written with its components (5.12): H₀: β_exper = β_expersq = 0. */
+export function Formula({ lines }: { lines: Line[] }) {
   return (
     <span className="formula tn">
       H<sub>0</sub>:{' '}
@@ -319,7 +320,7 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, on
             </div>
           )}
           <div className="tb-formula">
-            {typeof request === 'string' ? <span className="small muted">H₀ appears once the test is filled in</span> : <Formula test={request} />}
+            {typeof request === 'string' ? <span className="small muted">H₀ appears once the test is filled in</span> : <Formula lines={formulaOf(request)} />}
             <span className="small muted">{seLabel} · classical alongside</span>
           </div>
         </div>
@@ -342,26 +343,30 @@ export type TestItem = { request: TestRequest; view: TestView };
 export type TestListProps = {
   /** Tests run on the run, each with its masked view; a withheld one shows nothing (rule 5). */
   tests: TestItem[];
+  /** The run's SE type, named before the statistics of a test that follows it. */
   seLabel: string;
   precision?: Precision;
 };
 
-/** Each test led by its question and reading, then its null and statistics. */
+/** Each test led by its question and reading, then its null, in words in Detailed, and its statistics. */
 export function TestList({ tests, seLabel, precision }: TestListProps) {
   const f = formats(precision);
   return (
     <ul className="tl">
       {tests.map(({ request, view }) => {
-        if (view.state !== 'shown' || (request.kind !== 'joint' && request.kind !== 'linear' && request.kind !== 'restrictions')) return null;
-        const stat = view.test === 'linear' ? 't' : 'F';
+        if (view.state !== 'shown') return null;
+        const terms = view.terms ?? [];
+        const stat = statOf(request);
         const df = view.df?.map((d) => formatCount(d)).join(', ');
         return (
           <li key={JSON.stringify(request)} className="tl-item">
-            <b>{questionOf(request)}</b>
+            <b>{questionOf(request, terms)}</b>
             <span>{view.reading}</span>
-            <Formula test={request} />
+            <Formula lines={nullOf(request, terms)} />
+            <Teach>{wordsOf(request, terms)}</Teach>
             <span className="tn">
-              {seLabel} {stat}
+              {view.classical && `${seLabel} `}
+              {stat}
               {df && `(${df})`} = {f.value(view.statistic)} · p {pText(f.p(view.p))}
               {view.oneSidedP !== undefined && ` · one-sided p ${pText(f.p(view.oneSidedP))}`}
               {view.hc3 && (

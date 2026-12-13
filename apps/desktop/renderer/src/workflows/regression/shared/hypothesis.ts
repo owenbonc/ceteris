@@ -60,8 +60,45 @@ function pair({ combination: [a, b, ...rest], value }: Restriction): [string, st
   return [a.term, b.term];
 }
 
-/** The plain question a test answers, worded from its request. */
-export function questionOf(test: TestOf): string {
+type Diagnostic = Extract<TestRequest['kind'], 'reset' | 'breuschPagan' | 'white' | 'jarqueBera'>;
+
+/** Check's diagnostics (5.6): the question, the statistic, the null with its components (5.12) and that null in words. */
+const DIAGNOSTICS: Record<Diagnostic, { question: string; stat: string; null: Line; words: string }> = {
+  reset: {
+    question: 'Is the functional form right? (RESET)',
+    stat: 'F',
+    null: { kind: 'chain', terms: ['ŷ²', 'ŷ³'], zero: true },
+    words: 'Adding the squares and cubes of the fitted values would explain nothing more.',
+  },
+  breuschPagan: {
+    question: 'Is the error variance the same in every row? (Breusch-Pagan)',
+    stat: 'LM',
+    null: { kind: 'text', text: 'Var(u | x₁, …, xₖ) = Var(u)' },
+    words: 'The spread of the errors doesn’t change with the regressors.',
+  },
+  white: {
+    question: 'Is the error variance the same in every row? (White)',
+    stat: 'LM',
+    null: { kind: 'text', text: 'Var(u | ŷ, ŷ²) = Var(u)' },
+    words: 'The spread of the errors doesn’t change with the fitted values.',
+  },
+  jarqueBera: {
+    question: 'Are the errors normal? (Jarque-Bera)',
+    stat: 'JB',
+    null: { kind: 'text', text: 'skewness of u = 0, kurtosis of u = 3' },
+    words: 'The errors are as symmetric and as heavy-tailed as a normal distribution.',
+  },
+};
+
+const isDiagnostic = (test: TestRequest): test is Extract<TestRequest, { kind: Diagnostic }> => test.kind in DIAGNOSTICS;
+
+/** The statistic a test reports: t for one restriction, F for several, the diagnostics' own. */
+export const statOf = (test: TestRequest): string => (isDiagnostic(test) ? DIAGNOSTICS[test.kind].stat : test.kind === 'linear' ? 't' : 'F');
+
+/** The plain question a test answers, worded from its request; terms: a nested test's extra terms, from its result. */
+export function questionOf(test: TestRequest, terms: string[] = []): string {
+  if (isDiagnostic(test)) return DIAGNOSTICS[test.kind].question;
+  if (test.kind === 'nested') return `Test the difference: ${terms.length === 1 ? `does ${terms[0] ?? ''} matter?` : `do ${listed(terms)} matter together?`}`;
   if (test.kind === 'joint') return test.terms.length === 1 ? `Does ${test.terms[0] ?? ''} matter?` : `Do ${listed(test.terms)} matter together?`;
   if (test.kind === 'restrictions')
     return test.restrictions.length === 1 ? 'Does this restriction hold?' : `Do these ${String(test.restrictions.length)} restrictions hold together?`;
@@ -78,8 +115,37 @@ export type Part = {
   weight: number | null;
   term: string;
 };
-/** A formula's line: parts = value, or a chain of equal coefficients, β_a = β_b, that ends in "= 0" when zero. */
-export type Line = { kind: 'sum'; parts: Part[]; value: number } | { kind: 'chain'; terms: string[]; zero: boolean };
+/** A formula's line: parts = value, a chain of equal coefficients, β_a = β_b, that ends in "= 0" when zero, or written out. */
+export type Line = { kind: 'sum'; parts: Part[]; value: number } | { kind: 'chain'; terms: string[]; zero: boolean } | { kind: 'text'; text: string };
+
+/** Any test's null as formula lines; terms: a nested test's extra terms, from its result. */
+export function nullOf(test: TestRequest, terms: string[] = []): Line[] {
+  if (isDiagnostic(test)) return [DIAGNOSTICS[test.kind].null];
+  if (test.kind === 'nested') return [{ kind: 'chain', terms, zero: true }];
+  return formulaOf(test);
+}
+
+/** The null in words, the line Detailed shows after each H₀ (5.12). */
+export function wordsOf(test: TestRequest, terms: string[] = []): string {
+  if (isDiagnostic(test)) return DIAGNOSTICS[test.kind].words;
+  switch (test.kind) {
+    case 'nested':
+      return `The terms the bigger run adds, ${listed(terms)}, explain nothing once the others are held fixed.`;
+    case 'joint':
+      return test.terms.length === 1
+        ? `${test.terms[0] ?? ''} has no effect once the other terms are held fixed.`
+        : `None of ${listed(test.terms)} has an effect once the other terms are held fixed.`;
+    case 'restrictions':
+      return 'Every one of these restrictions holds at the same time.';
+    case 'linear': {
+      const [only, ...more] = test.combination;
+      if (only && more.length === 0 && only.weight === 1) return `The effect of one more unit of ${only.term} is exactly ${number(test.value)}.`;
+      const equal = pair(test);
+      if (equal) return `${equal[0]} and ${equal[1]} have the same effect, each with the others held fixed.`;
+      return `This weighted sum of effects equals ${number(test.value)}.`;
+    }
+  }
+}
 
 export function formulaOf(test: TestOf): Line[] {
   if (test.kind === 'joint') return [{ kind: 'chain', terms: test.terms, zero: true }];

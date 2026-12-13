@@ -5,4 +5,4 @@ export { SeChip, seChoiceLabel, type SeChoice } from './SeChip';
 export { Formula, TestBuilder, TestList, type TestBuilderProps, type TestItem, type TestListProps } from './tests';
 export { Helpers, type HelperItem, type HelpersProps } from './helpers';
 export { helperRequests } from './helperRequests';
-export { ASKS, isRestrictionTest, questionOf, seName, termsOf, type Ask, type TestOf } from './hypothesis';
+export { ASKS, isRestrictionTest, nullOf, questionOf, seName, statOf, termsOf, wordsOf, type Ask, type Line, type TestOf } from './hypothesis';

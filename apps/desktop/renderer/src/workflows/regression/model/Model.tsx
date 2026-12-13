@@ -473,7 +473,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
       {shown ? (
         <ResultsTable
           runs={[shown]}
-          focus={focus}
+          focus={[focus]}
           classical={classical}
           controls={<SeChip value={choiceOf(run.spec)} columns={clusterColumns} disabled={busy} onChange={(next) => void changeSe(next)} />}
           footer={
@@ -702,7 +702,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           }}
           title={`Results · Run ${String(number(run))}`}
         >
-          <ResultsTable runs={[shown]} focus={focus} classical={classical} precision="full" footer={<Helpers helpers={helpers} precision="full" />} />
+          <ResultsTable runs={[shown]} focus={[focus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} precision="full" />} />
         </ExpandView>
       )}
       {run && (
