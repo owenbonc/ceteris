@@ -1,15 +1,43 @@
-// The recent projects list and the project groups, kept in the app's settings folder and never in a .ctrs file (§7).
-import { projectGroup, recentProject, type ProjectGroup, type RecentProject } from '@ceteris/contracts';
+// The recent projects list with its archived marks, the project groups and the sidebar's layout, kept in the app's
+// settings folder and never in a .ctrs file (§7).
+import {
+  projectGroup,
+  projectPlace,
+  recentProject,
+  sidebarLayout,
+  type Project,
+  type ProjectGroup,
+  type ProjectPlace,
+  type RecentProject,
+  type SidebarLayout,
+} from '@ceteris/contracts';
+import { projectSummary, sameValue } from '@ceteris/project';
 import { randomUUID } from 'node:crypto';
 import { rename } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { parseJson, readText, serial, writeAtomic } from './files';
 
-const library = z.strictObject({ recent: z.array(recentProject), groups: z.array(projectGroup) });
+// archived: project ids; a mark without a recent entry is dropped with it.
+const library = z.strictObject({
+  recent: z.array(recentProject),
+  archived: z.array(z.string().min(1)),
+  groups: z.array(projectGroup),
+  places: z.record(z.string(), projectPlace),
+  sidebar: sidebarLayout,
+});
 type Library = z.infer<typeof library>;
 
 const ungroup = (groups: ProjectGroup[], projectId: string) => groups.map((g) => ({ ...g, projects: g.projects.filter((p) => p !== projectId) }));
+
+const entryOf = (project: Project, file: string, openedAt: string): RecentProject => ({
+  id: project.id,
+  path: file,
+  name: project.name,
+  openedAt,
+  createdAt: project.createdAt,
+  ...projectSummary(project),
+});
 
 function groupOf(groups: ProjectGroup[], groupId: string): ProjectGroup {
   const group = groups.find((g) => g.id === groupId);
@@ -19,7 +47,7 @@ function groupOf(groups: ProjectGroup[], groupId: string): ProjectGroup {
 
 export function libraryFile(userData: string) {
   const file = path.join(userData, 'projects.json');
-  const fresh: Library = { recent: [], groups: [] };
+  const fresh: Library = { recent: [], archived: [], groups: [], places: {}, sidebar: { first: 'groups', sort: 'recent' } };
   /** A list Ceteris can't read is set aside under a dated name, never overwritten, and the app starts a fresh one. */
   const read = async (): Promise<Library> => {
     const text = await readText(file);
@@ -42,15 +70,47 @@ export function libraryFile(userData: string) {
   return {
     recent: async (): Promise<RecentProject[]> => (await serial(file, read)).recent.toSorted((a, b) => b.openedAt.localeCompare(a.openedAt)),
     groups: async (): Promise<ProjectGroup[]> => (await serial(file, read)).groups,
-    /** A project opened or saved at a path: one entry per project, and one per file. */
-    opened: (entry: RecentProject) =>
-      update((l) => ({ ...l, recent: [entry, ...l.recent.filter((r) => r.id !== entry.id && r.path !== entry.path)] })),
-    renamed: (projectId: string, name: string) =>
-      update((l) => (l.recent.some((r) => r.id === projectId && r.name !== name) ? { ...l, recent: l.recent.map((r) => (r.id === projectId ? { ...r, name } : r)) } : l)),
+    group: async (groupId: string): Promise<ProjectGroup> => groupOf((await serial(file, read)).groups, groupId),
+    /** Opening an archived project brings it back (4.1). */
+    opened: (project: Project, file: string, openedAt: string) =>
+      update((l) => {
+        const recent = [entryOf(project, file, openedAt), ...l.recent.filter((r) => r.id !== project.id && r.path !== file)];
+        return { ...l, recent, archived: l.archived.filter((id) => id !== project.id && recent.some((r) => r.id === id)) };
+      }),
+    wrote: (project: Project) =>
+      update((l) => {
+        const before = l.recent.find((r) => r.id === project.id);
+        if (!before) return l;
+        const after = entryOf(project, before.path, before.openedAt);
+        return sameValue(before, after) ? l : { ...l, recent: l.recent.map((r) => (r === before ? after : r)) };
+      }),
+    place: async (projectId: string): Promise<ProjectPlace | null> => (await serial(file, read)).places[projectId] ?? null,
+    closedAt: (projectId: string, place: ProjectPlace | null) =>
+      update((l) => (place === null ? l : { ...l, places: { ...l.places, [projectId]: place } })),
     /** Remove from list: the file stays on disk, and in its group should it be opened again. */
-    forget: (file: string) => update((l) => ({ ...l, recent: l.recent.filter((r) => r.path !== file) })),
-    /** A project deleted unsaved leaves the list and its group. */
-    discard: (projectId: string) => update((l) => ({ recent: l.recent.filter((r) => r.id !== projectId), groups: ungroup(l.groups, projectId) })),
+    forget: (file: string) =>
+      update((l) => {
+        const recent = l.recent.filter((r) => r.path !== file);
+        return { ...l, recent, archived: l.archived.filter((id) => recent.some((r) => r.id === id)) };
+      }),
+    discard: (projectId: string) =>
+      update((l) => ({
+        ...l,
+        recent: l.recent.filter((r) => r.id !== projectId),
+        archived: l.archived.filter((id) => id !== projectId),
+        groups: ungroup(l.groups, projectId),
+        places: Object.fromEntries(Object.entries(l.places).filter(([id]) => id !== projectId)),
+      })),
+    archived: async (): Promise<string[]> => (await serial(file, read)).archived,
+    /** Archive or bring back a project in the recent list; only the mark changes, never its file. */
+    archive: (projectId: string, archived: boolean) =>
+      update((l) => {
+        if (!l.recent.some((r) => r.id === projectId)) throw new Error('That project isn’t in the list.');
+        const others = l.archived.filter((id) => id !== projectId);
+        return { ...l, archived: archived ? [...others, projectId] : others };
+      }),
+    sidebar: async (): Promise<SidebarLayout> => (await serial(file, read)).sidebar,
+    setSidebar: (sidebar: SidebarLayout) => update((l) => (sameValue(l.sidebar, sidebar) ? l : { ...l, sidebar })),
     /** Files a project in the group its original is in: Save As keeps the copy beside it. */
     fileWith: (projectId: string, original: string) =>
       update((l) => ({ ...l, groups: l.groups.map((g) => (g.projects.includes(original) ? { ...g, projects: [...g.projects, projectId] } : g)) })),

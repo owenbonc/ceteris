@@ -332,7 +332,7 @@ def test_a_log_level_term_reads_100b_beside_the_exact_percentage_change(wage, lo
 def test_a_small_sample_log_level_reading_carries_hc3_for_both_percentages(wooldridge_data, logs):
     ceo = wooldridge_data("ceosal1")
     model = spec("HC1", ["roe", "lsales"], "lsalary")
-    result = helper(ceo, model, {"kind": "logs", "term": "roe"}, **logs, small_sample=False)
+    result = helper(ceo, model, {"kind": "logs", "term": "roe"}, **logs, small_sample=True)
     hc3 = native(ceo, "lsalary", ["roe", "lsales"], "HC3")
     b, se, ci = hc3.params["roe"], hc3.bse["roe"], hc3.conf_int().loc["roe"].to_numpy()
     assert (len(ceo), result["form"]) == (209, "log-level")

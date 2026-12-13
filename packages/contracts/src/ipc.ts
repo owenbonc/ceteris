@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { initResult, runResults } from './engine';
 import { logEntry } from './log';
-import { fileFormat, isoTime, project, projectGroup, sampleName, sha256 } from './model';
+import { datasetStep, estimandStep, fileFormat, isoTime, project, projectGroup, sampleName, sha256 } from './model';
 
 const id = z.string().min(1);
 const none = z.undefined();
@@ -14,16 +14,53 @@ const versions = initResult.shape.versions;
 export const pickedFile = z.strictObject({ name: id, format: fileFormat, bytes: z.instanceof(Uint8Array) });
 export type PickedFile = z.infer<typeof pickedFile>;
 
-// id: the project's id, which project groups hold.
-export const recentProject = z.strictObject({ id, path: id, name: id, openedAt: isoTime });
+/** How far a project has got, by its furthest reached step (4.2): its sidebar row shows the stage's icon. */
+export const projectStage = z.enum(['datasets', 'specify', 'conclude']);
+export type ProjectStage = z.infer<typeof projectStage>;
+
+/**
+ * What the sidebar and Search show of a project that isn't open, recorded whenever it is written or closed: its stage,
+ * its datasets by name and its estimands by question (4.1). Never a dataset's contents (rule 1).
+ */
+export const projectSummary = z.strictObject({
+  stage: projectStage,
+  datasets: z.array(z.strictObject({ hash: sha256, name: id })),
+  estimands: z.array(z.strictObject({ id, question: id })),
+});
+export type ProjectSummary = z.infer<typeof projectSummary>;
+
+// id: the project's id, which project groups and archived marks hold; createdAt: for Sort by Date created.
+export const recentProject = z.strictObject({ id, path: id, name: id, openedAt: isoTime, createdAt: isoTime, ...projectSummary.shape });
 export type RecentProject = z.infer<typeof recentProject>;
 
-/** warnings: plain-English notes for the user, such as library versions that differ from the file's (5.11). */
+/**
+ * The sidebar's own choices, kept beside the recent list (§7): which section comes first and the order inside each
+ * group and in Projects (4.1). Recent, the default, puts the most recently opened first.
+ */
+export const sidebarLayout = z.strictObject({
+  first: z.enum(['groups', 'projects']),
+  sort: z.enum(['recent', 'name', 'created']),
+});
+export type SidebarLayout = z.infer<typeof sidebarLayout>;
+export type SidebarSort = SidebarLayout['sort'];
+
+/** A step inside a project, which reopening it returns to (section 10); kept beside the recent list, never in the file. */
+export const projectPlace = z.discriminatedUnion('screen', [
+  z.strictObject({ screen: z.literal('dataset'), dataset: sha256, step: datasetStep }),
+  z.strictObject({ screen: z.literal('estimand'), threadId: id, step: estimandStep }),
+]);
+export type ProjectPlace = z.infer<typeof projectPlace>;
+
+/**
+ * warnings: plain-English notes for the user, such as library versions that differ from the file's (5.11); place: the
+ * step that was open when it last closed.
+ */
 export const openedProject = z.strictObject({
   project,
   path: id.nullable(),
   log: z.array(logEntry),
   warnings: z.array(z.string()),
+  place: projectPlace.nullable(),
 });
 export type OpenedProject = z.infer<typeof openedProject>;
 
@@ -50,6 +87,12 @@ export const channels = {
   'project:recent': { input: none, output: z.array(recentProject) },
   // Remove from list: the file stays on disk.
   'project:forget': { input: z.strictObject({ path: id }), output: done },
+  // The ids of archived projects, which the sidebar leaves out and Search lists under Archived (4.1).
+  'project:archived': { input: none, output: z.array(id) },
+  // Archives a project in the recent list that isn't open, or brings it back; its file is never read or written.
+  'project:archive': { input: projectId.extend({ archived: z.boolean() }), output: done },
+  'sidebar:get': { input: none, output: sidebarLayout },
+  'sidebar:set': { input: sidebarLayout, output: done },
   // Project groups live beside the recent projects list, never in a .ctrs file (§7).
   'groups:list': { input: none, output: z.array(projectGroup) },
   'groups:create': { input: z.strictObject({ name: id }), output: projectGroup },
@@ -60,8 +103,13 @@ export const channels = {
   'groups:move': { input: projectId.extend({ groupId: id.nullable() }), output: done },
   // Starts a new project's working copy, filed in a group from the start when groupId is set.
   'project:create': { input: z.strictObject({ project, groupId: id.nullable() }), output: done },
-  // path null: show the open dialog; null when cancelled.
-  'project:open': { input: z.strictObject({ path: id.nullable(), versions }), output: openedProject.nullable() },
+  // Import project's open dialog for a .ctrs file; null when cancelled.
+  'project:pick': { input: none, output: id.nullable() },
+  // groupId files it there; null keeps its group.
+  'project:open': { input: z.strictObject({ path: id, groupId: id.nullable(), versions }), output: openedProject },
+  // Renames a project in the recent list that isn't open, in its .ctrs file and the list; the open one renames through
+  // project:write.
+  'project:rename': { input: z.strictObject({ path: id, name: id }), output: done },
   // Working copies a crash left behind, which the app offers to restore.
   'project:recoverable': { input: none, output: z.array(z.strictObject({ projectId: id, name: id, savedAt: isoTime })) },
   'project:restore': { input: projectId, output: openedProject },
@@ -83,7 +131,11 @@ export const channels = {
   },
   // Writes a saved project's .ctrs file; asks Save, Don't save or Cancel for a project never saved, where Don't save
   // deletes the working copy.
-  'project:close': { input: projectId.extend({ analysis: z.string(), versions }), output: z.enum(['closed', 'cancelled']) },
+  // place: the step open as it closes, which reopening returns to; null keeps the one recorded before.
+  'project:close': {
+    input: projectId.extend({ analysis: z.string(), versions, place: projectPlace.nullable() }),
+    output: z.enum(['closed', 'cancelled']),
+  },
 } satisfies Record<string, { input: z.ZodType; output: z.ZodType }>;
 
 export type Channels = typeof channels;
@@ -91,10 +143,14 @@ export type Channel = keyof Channels;
 export type ChannelInput<C extends Channel> = z.infer<Channels[C]['input']>;
 export type ChannelOutput<C extends Channel> = z.infer<Channels[C]['output']>;
 
-/** A File menu command, which the renderer carries out as its own buttons do. sample: File › Open sample dataset. */
+/**
+ * A File or View menu command, which the renderer carries out as its own buttons do. sample: File › Open sample dataset.
+ * The View menu's are the sidebar's menu's second route (4.1): moveSections swaps Groups and Projects.
+ */
 export const menuCommand = z.union([
-  z.strictObject({ command: z.enum(['new', 'open', 'save', 'saveAs', 'close']) }),
+  z.strictObject({ command: z.enum(['new', 'import', 'save', 'saveAs', 'close', 'moveSections', 'collapseAll', 'expandAll']) }),
   z.strictObject({ command: z.literal('sample'), sample: sampleName }),
+  z.strictObject({ command: z.literal('sort'), sort: sidebarLayout.shape.sort }),
 ]);
 export type MenuCommand = z.infer<typeof menuCommand>;
 

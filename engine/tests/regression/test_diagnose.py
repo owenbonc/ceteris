@@ -46,7 +46,7 @@ def test_reset_matches_native_statsmodels_under_the_models_se_type_with_the_clas
 def test_a_small_sample_reset_carries_hc3_and_its_reading_follows_it(wooldridge_data):
     gpa = wooldridge_data("gpa1")
     result = diagnostic_test(
-        gpa, {"outcome": "colGPA", "regressors": ["ACT", "alcohol"], "se": "HC1"}, "reset", small_sample=False
+        gpa, {"outcome": "colGPA", "regressors": ["ACT", "alcohol"], "se": "HC1"}, "reset", small_sample=True
     )
     yhat = native(gpa, "colGPA", ["ACT", "alcohol"], "classical").fittedvalues
     # Fitted values this alike make raw powers nearly collinear, which linear_reset can't resolve to 1e-8.
@@ -212,7 +212,7 @@ def test_jarque_bera_says_inference_rests_on_large_sample_results_with_robust_se
 def test_in_a_small_sample_jarque_bera_speaks_of_the_hc3_ses_the_conclusion_follows(wooldridge_data):
     house = wooldridge_data("hprice1")
     result = diagnostic_test(
-        house, {"outcome": "price", "regressors": HPRICE, "se": "classical"}, "jarqueBera", small_sample=False
+        house, {"outcome": "price", "regressors": HPRICE, "se": "classical"}, "jarqueBera", small_sample=True
     )
     assert result["p"] < 0.05
     assert result["reading"].endswith(

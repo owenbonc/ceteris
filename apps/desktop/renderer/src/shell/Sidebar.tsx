@@ -1,5 +1,3 @@
-// The sidebar (4.1): New at the top, the Groups and Projects sections, the open project's tree, Settings pinned at the
-// bottom; and the collapsed rail with the actions only. Rows add things with a plus that shows on hover or focus.
 import {
   DndContext,
   DragOverlay,
@@ -13,17 +11,22 @@ import {
   type Modifier,
   type DragEndEvent,
 } from '@dnd-kit/core';
-import type { ProjectGroup } from '@ceteris/contracts';
-import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
-import { actions, useGroups, useRecentProjects, useRoute, useSession, type Route } from '../state';
+import { menuCommand, type ProjectGroup, type SidebarLayout, type SidebarSort } from '@ceteris/contracts';
+import { projectSummary } from '@ceteris/project';
+import { cloneElement, useEffect, useId, useMemo, useRef, useState, type ReactElement, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type Ref } from 'react';
+import { actions, useArchived, useGroups, useRecentProjects, useRoute, useSession, useSidebarLayout, type Route } from '../state';
 import { IconButton, Tip, cx } from '../ui/buttons';
 import { ConfirmDialog } from '../ui/overlays';
 import { Icon, type IconName } from '../ui/icons';
-import { Menu, MenuChoices, MenuItem, MenuSeparator, SubMenu } from '../ui/menu';
+import { ContextMenu, Menu, MenuChoices, MenuItem, MenuSeparator, SubMenu } from '../ui/menu';
 import { transition } from '../ui/transition';
 import appIcon from '../../../../../docs/design/app-icon.svg';
 import { attempt } from '../ui/failure';
-import { STEP_NAMES, library, projectTree, type EstimandEntry, type ProjectRow } from './tree';
+import { SEARCH_KEY, SearchPalette, isSearchKey, mac } from './SidebarSearch';
+import { STAGES, STEP_NAMES, datasetChip, library, projectTree, type EstimandEntry, type ProjectRow } from './tree';
+
+/** Import project's words (4.1): it opens a saved file where it is, so it never says Open project or Open file. */
+export const IMPORT_TIP = 'Open a saved Ceteris file (.ctrs)';
 
 /** Picks a file in the system chooser and adds it to the open project (5.1). */
 export async function addDatasetFromFile(): Promise<string | null> {
@@ -32,9 +35,8 @@ export async function addDatasetFromFile(): Promise<string | null> {
 }
 
 /** An inline naming field: Enter or leaving it saves, Escape cancels. byKey: it ended from the keyboard, so focus goes back to its row. */
-function NameField({ icon, value, label, hint, onDone }: { icon?: IconName; value: string; label: string; hint: string; onDone: (name: string | null, byKey: boolean) => void }) {
+export function NameField({ icon, value, label, hint, onDone }: { icon?: IconName; value: string; label: string; hint: string; onDone: (name: string | null, byKey: boolean) => void }) {
   const [text, setText] = useState(value);
-  // Enter or Escape ends it, and the blur that follows must not end it again.
   const finished = useRef(false);
   const finish = (name: string | null, byKey: boolean) => {
     if (finished.current) return;
@@ -47,15 +49,17 @@ function NameField({ icon, value, label, hint, onDone }: { icon?: IconName; valu
         {icon && <Icon name={icon} />}
         <input
           value={text}
+          data-editing
           aria-label={label}
           aria-describedby="name-hint"
-          // The field opens because the user asked to name something, so it takes focus.
           autoFocus
           onFocus={(event) => { event.currentTarget.select(); }}
           onChange={(event) => { setText(event.target.value); }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') finish(text, true);
-            if (event.key === 'Escape') finish(null, true);
+            if (event.key !== 'Enter' && event.key !== 'Escape') return;
+            // Consumed, so the same key press can't activate the row that takes the focus next.
+            event.preventDefault();
+            finish(event.key === 'Enter' ? text : null, true);
           }}
           onBlur={() => { finish(text, false); }}
         />
@@ -215,7 +219,7 @@ const belowPointer: Modifier = ({ activatorEvent, draggingNodeRect, transform })
   return { ...transform, x: transform.x + activatorEvent.clientX - draggingNodeRect.left - 24, y: transform.y + activatorEvent.clientY - draggingNodeRect.top + 12 };
 };
 
-type Naming = { kind: 'group'; moveProject?: string } | { kind: 'renameGroup'; groupId: string } | { kind: 'renameProject' };
+type Naming = { kind: 'group'; moveProject?: string } | { kind: 'renameGroup'; groupId: string } | { kind: 'renameProject'; projectId: string };
 
 function ProjectItem({
   row,
@@ -240,24 +244,30 @@ function ProjectItem({
   onNewGroup: () => void;
   focusRow: (id: string) => void;
 }) {
-  const { setNodeRef, listeners } = useDraggable({ id: row.id, data: { name: row.name, groupId } });
-  if (row.open && naming?.kind === 'renameProject')
+  const { setNodeRef, listeners } = useDraggable({ id: row.id, data: { kind: 'project', name: row.name, groupId } });
+  const [menu, setMenu] = useState(false);
+  if (naming?.kind === 'renameProject' && naming.projectId === row.id)
     return (
       <NameField
+        icon={STAGES[row.stage].icon}
         value={row.name}
         label={`Rename the project ${row.name}`}
         hint="Enter saves, Escape cancels"
         onDone={(name, byKey) => {
           setNaming(null);
           if (byKey) focusRow(row.id);
-          if (name && name !== row.name) attempt(actions.renameProject(name));
+          if (!name || name === row.name) return;
+          if (row.open) attempt(actions.renameProject(name));
+          else if (row.path) attempt(actions.renameProjectFile(row.path, name));
         }}
       />
     );
   const move = (target: string) => { attempt(actions.moveToGroup(row.id, target === '' ? null : target)); };
+  const stage = STAGES[row.stage];
+  const chip = row.open ? null : datasetChip(row);
   return (
     <>
-      <div className={cx('sessrow', 'hover-row', dragging && 'drag-source')}>
+      <div className={cx('sessrow', 'hover-row', dragging && 'drag-source')} onContextMenu={rowMenu(() => { setMenu(true); })}>
         <button
           type="button"
           ref={setNodeRef}
@@ -265,20 +275,25 @@ function ProjectItem({
           data-row={row.id}
           className="nav sess"
           aria-expanded={row.open ? !folded : undefined}
+          aria-description={[`In ${stage.name}`, chip && `on ${chip}`].filter(Boolean).join(', ')}
           onClick={() => {
             if (row.open) onFold();
             else if (row.path) attempt(actions.openProject(row.path));
           }}
         >
+          <Icon name={stage.icon} />
           <span className="nm">{row.name}</span>
           {row.open && <Icon name="chev" small className="tw" />}
-        </button>
-        <Menu label="Project menu" trigger={<IconButton icon="dots" size="sm" label={`${row.name}: project menu`} className="hv ov" />}>
-          {row.open && (
-            <MenuItem icon="pen" onClick={() => { setNaming({ kind: 'renameProject' }); }}>
-              Rename
-            </MenuItem>
+          {chip && (
+            <span className="end small sess-ds" aria-hidden="true">
+              {chip}
+            </span>
           )}
+        </button>
+        <Menu label="Project menu" open={menu} onOpenChange={setMenu} trigger={<IconButton icon="dots" size="sm" label={`${row.name}: project menu`} className="hv ov" />}>
+          <MenuItem icon="pen" onClick={() => { setNaming({ kind: 'renameProject', projectId: row.id }); }}>
+            Rename
+          </MenuItem>
           <SubMenu icon="folder" label="Move to group">
             <MenuChoices
               value={groupId ?? ''}
@@ -293,6 +308,9 @@ function ProjectItem({
           {!row.open && row.path && (
             <>
               <MenuSeparator />
+              <MenuItem icon="archive" hint="Find it in Search, under Archived" onClick={() => { attempt(actions.archiveProject(row.id, true)); }}>
+                Archive
+              </MenuItem>
               <MenuItem icon="x" hint="Keeps the project file" onClick={() => {
                   if (row.path) attempt(actions.forgetProject(row.path));
                 }}>
@@ -307,6 +325,22 @@ function ProjectItem({
   );
 }
 
+/** A right-click or Control-click on a group's or project's row opens that row's own menu, not the sidebar's (4.1). */
+const rowMenu = (open: () => void) => (event: ReactMouseEvent) => {
+  event.preventDefault();
+  event.stopPropagation();
+  open();
+};
+
+/** Shift+F10 and the context-menu key open the menu of what has focus, as a right-click on it would. */
+function menuKey(event: ReactKeyboardEvent<HTMLElement>) {
+  if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return;
+  if (!(event.target instanceof HTMLElement) || event.target.closest('[data-editing]')) return;
+  event.preventDefault();
+  const box = event.target.getBoundingClientRect();
+  event.target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: box.left + 12, clientY: box.bottom }));
+}
+
 function GroupBlock({ id, label, valid, children }: { id: string; label: string; valid: boolean; children: ReactNode }) {
   const { setNodeRef, isOver } = useDroppable({ id, data: { name: label }, disabled: !valid });
   return (
@@ -316,20 +350,71 @@ function GroupBlock({ id, label, valid, children }: { id: string; label: string;
   );
 }
 
-function Expanded({ onCollapse, collapseRef }: { onCollapse: () => void; collapseRef: Ref<HTMLButtonElement> }) {
+type Section = SidebarLayout['first'];
+const SECTION_NAMES: Record<Section, string> = { groups: 'Groups', projects: 'Projects' };
+const other = (section: Section): Section => (section === 'groups' ? 'projects' : 'groups');
+
+/** A section of the sidebar: a drop target only while the other section's heading is dragged. */
+function SectionZone({ section, dragged, children }: { section: Section; dragged: Section | null; children: ReactNode }) {
+  const valid = dragged === other(section);
+  const { setNodeRef, isOver } = useDroppable({ id: `zone:${section}`, data: { name: SECTION_NAMES[section] }, disabled: !valid });
+  return (
+    <div ref={setNodeRef} className={cx('side-sec', isOver && valid && 'drop-target')} data-section={section}>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * Makes a section's heading its handle (4.1): it drags to swap the two sections and moves with Alt and the up or down
+ * arrow. Inside the DndContext, which a hook in the sidebar itself would sit outside of.
+ */
+function SectionHandle({ section, keysId, onMove, children }: { section: Section; keysId: string; onMove: (section: Section, up: boolean) => void; children: ReactElement<Record<string, unknown>> }) {
+  const { setNodeRef, listeners } = useDraggable({ id: `section:${section}`, data: { kind: 'section', name: SECTION_NAMES[section] } });
+  return cloneElement(children, {
+    ref: setNodeRef,
+    ...listeners,
+    'data-row': section,
+    'aria-describedby': keysId,
+    'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown',
+    onKeyDown: (event: ReactKeyboardEvent) => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+      event.preventDefault();
+      onMove(section, event.key === 'ArrowUp');
+    },
+  });
+}
+
+/** reveal: a group Search opened, which unfolds and takes focus; n tells one opening of the same group from the next. */
+function Expanded({
+  onCollapse,
+  collapseRef,
+  onSearch,
+  reveal,
+}: {
+  onCollapse: () => void;
+  collapseRef: Ref<HTMLButtonElement>;
+  onSearch: () => void;
+  reveal: { groupId: string; n: number } | null;
+}) {
   const session = useSession();
   const recent = useRecentProjects();
   const groups = useGroups();
+  const archived = useArchived();
+  const layout = useSidebarLayout();
   const route = useRoute();
   const [moved, setMoved] = useState<{ projectId: string; groupId: string | null }>();
-  const [active, setActive] = useState<{ id: string; name: string; groupId: string | null } | null>(null);
+  const [active, setActive] = useState<{ kind: 'project'; id: string; name: string; groupId: string | null } | { kind: 'section'; section: Section } | null>(null);
   const [naming, setNaming] = useState<Naming | null>(null);
   const [deleting, setDeleting] = useState<ProjectGroup | null>(null);
   const [groupsOpen, setGroupsOpen] = useState(true);
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
   const [folded, setFolded] = useState(false);
-  const open = session && { id: session.project.id, name: session.project.name, path: session.path };
-  const list = library(recent ?? [], groups, open, moved);
+  const [groupMenu, setGroupMenu] = useState<string | null>(null);
+  const [said, say] = useState('');
+  const keysId = useId();
+  const open = session && { id: session.project.id, name: session.project.name, path: session.path, createdAt: session.project.createdAt, ...projectSummary(session.project) };
+  const list = library(recent ?? [], groups, open, { sort: layout.sort, archived, moved });
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
   const [focusing, focusRow] = useState<string | null>(null);
   useEffect(() => {
@@ -345,26 +430,59 @@ function Expanded({ onCollapse, collapseRef }: { onCollapse: () => void; collaps
     setFolded(false);
   }, [openId, home]);
 
+  useEffect(() => {
+    if (!reveal) return;
+    setGroupsOpen(true);
+    setOpenGroups((ids) => new Set(ids).add(reveal.groupId));
+    focusRow(reveal.groupId);
+  }, [reveal]);
+
   const toggleGroup = (id: string) => { setOpenGroups((ids) => {
       const next = new Set(ids);
       if (!next.delete(id)) next.add(id);
       return next;
     }); };
 
+  const order: Section[] = layout.first === 'groups' ? ['groups', 'projects'] : ['projects', 'groups'];
+  const movedWords = (first: Section) => `Groups moved ${first === 'groups' ? 'above' : 'below'} Projects.`;
+  /** Puts first at the top: from the keyboard or the menu the sections slide past each other; a drop lands at once. */
+  const putFirst = (first: Section, slide: boolean) => {
+    if (first === layout.first) return;
+    const change = () => { attempt(actions.setSidebarLayout({ first })); };
+    // A drop is announced by the drag's own words.
+    if (!slide) {
+      change();
+      return;
+    }
+    transition('swap', change);
+    say(movedWords(first));
+  };
+  const moveSection = (section: Section, up: boolean) => { putFirst(up ? section : other(section), true); };
+
   const names = useMemo(() => new Map(list.groups.map((g) => [`group:${g.group.id}`, g.group.name])), [list.groups]);
+  const place = (id: string | number) => (id === 'projects' ? 'Projects' : (names.get(String(id)) ?? ''));
   const announcements: Announcements = {
     onDragStart: ({ active: a }) => `Picked up ${String(a.data.current?.name)}.`,
-    onDragOver: ({ active: a, over }) =>
-      over
-        ? `${String(a.data.current?.name)} is over ${over.id === 'projects' ? 'Projects. Release to take it out of its group.' : `${names.get(String(over.id)) ?? ''}. Release to file it there.`}`
-        : undefined,
-    onDragEnd: ({ active: a, over }) => (over ? `${String(a.data.current?.name)} moved to ${over.id === 'projects' ? 'Projects' : (names.get(String(over.id)) ?? '')}.` : `${String(a.data.current?.name)} put back.`),
+    onDragOver: ({ active: a, over }) => {
+      if (!over) return undefined;
+      if (a.data.current?.kind === 'section') return `${String(a.data.current.name)} is over ${String(over.data.current?.name)}. Release to swap the two sections.`;
+      return `${String(a.data.current?.name)} is over ${over.id === 'projects' ? 'Projects. Release to take it out of its group.' : `${place(over.id)}. Release to file it there.`}`;
+    },
+    onDragEnd: ({ active: a, over }) => {
+      if (!over) return `${String(a.data.current?.name)} put back.`;
+      if (a.data.current?.kind === 'section') return movedWords(a.id === 'section:groups' ? 'projects' : 'groups');
+      return `${String(a.data.current?.name)} moved to ${place(over.id)}.`;
+    },
     onDragCancel: ({ active: a }) => `${String(a.data.current?.name)} put back.`,
   };
 
   const onDragEnd = ({ active: a, over }: DragEndEvent) => {
     setActive(null);
     if (!over) return;
+    if (a.data.current?.kind === 'section') {
+      putFirst(other(layout.first), false);
+      return;
+    }
     const projectId = String(a.id);
     const groupId = over.id === 'projects' ? null : String(over.id).slice('group:'.length);
     const mine = { projectId, groupId };
@@ -392,6 +510,32 @@ function Expanded({ onCollapse, collapseRef }: { onCollapse: () => void; collaps
     setGroupsOpen(true);
     setNaming(moveProject === undefined ? { kind: 'group' } : { kind: 'group', moveProject });
   };
+  const newProject = () => { actions.navigate({ screen: 'start', groupId: null }); };
+  // The sidebar's menu and the View menu share these, so the two routes do the same thing (4.1).
+  const sort = (next: SidebarSort) => { attempt(actions.setSidebarLayout({ sort: next })); };
+  const swap = () => { putFirst(other(layout.first), true); };
+  const collapseAll = () => {
+    setOpenGroups(new Set());
+    setFolded(true);
+  };
+  const expandAll = () => {
+    setGroupsOpen(true);
+    setOpenGroups(new Set(groups.map((g) => g.id)));
+    setFolded(false);
+  };
+  const view = useRef({ sort, swap, collapseAll, expandAll });
+  view.current = { sort, swap, collapseAll, expandAll };
+  useEffect(
+    () =>
+      window.ceteris.on('app:menu', (payload) => {
+        const command = menuCommand.parse(payload);
+        if (command.command === 'sort') view.current.sort(command.sort);
+        else if (command.command === 'moveSections') view.current.swap();
+        else if (command.command === 'collapseAll') view.current.collapseAll();
+        else if (command.command === 'expandAll') view.current.expandAll();
+      }),
+    [],
+  );
 
   const row = (r: ProjectRow, groupId: string | null) => (
     <ProjectItem
@@ -399,7 +543,7 @@ function Expanded({ onCollapse, collapseRef }: { onCollapse: () => void; collaps
       row={r}
       groups={groups}
       groupId={groupId}
-      dragging={active?.id === r.id}
+      dragging={active?.kind === 'project' && active.id === r.id}
       naming={naming}
       setNaming={setNaming}
       folded={folded}
@@ -408,123 +552,188 @@ function Expanded({ onCollapse, collapseRef }: { onCollapse: () => void; collaps
       focusRow={focusRow}
     />
   );
-  const showGroups = !list.empty || naming?.kind === 'group';
-  const showProjects = list.loose.length > 0 || active?.groupId != null;
+  const dragged = active?.kind === 'section' ? active.section : null;
+
+  const sections: Record<Section, ReactNode> = {
+    groups: (
+      <SectionZone key="groups" section="groups" dragged={dragged}>
+        <div className="sechrow hover-row">
+          <h2 className="hf">
+            <SectionHandle section="groups" keysId={keysId} onMove={moveSection}>
+              <button type="button" className="sech" aria-expanded={groupsOpen} onClick={() => { setGroupsOpen(!groupsOpen); }}>
+                Groups
+                <Icon name="chev" small className="tw" />
+              </button>
+            </SectionHandle>
+          </h2>
+          <IconButton icon="plus" size="sm" label="New group" className="gplus" onClick={() => { newGroup(); }} />
+        </div>
+        {groupsOpen && (
+          <div className="psec">
+            {naming?.kind === 'group' && <NameField icon="folder" value="New group" label="Name the new group" hint="Enter creates it, Escape cancels" onDone={finishGroup} />}
+            {list.groups.map(({ group, projects }) => {
+              const isOpen = openGroups.has(group.id);
+              return (
+                <GroupBlock key={group.id} id={`group:${group.id}`} label={group.name} valid={active?.kind === 'project' && active.groupId !== group.id}>
+                  {naming?.kind === 'renameGroup' && naming.groupId === group.id ? (
+                    <NameField
+                      icon="folder"
+                      value={group.name}
+                      label={`Rename the group ${group.name}`}
+                      hint="Enter saves, Escape cancels"
+                      onDone={(name, byKey) => {
+                        setNaming(null);
+                        if (byKey) focusRow(group.id);
+                        if (name && name !== group.name) attempt(actions.renameGroup(group.id, name));
+                      }}
+                    />
+                  ) : (
+                    <div className="sessrow hover-row" onContextMenu={rowMenu(() => { setGroupMenu(group.id); })}>
+                      <button type="button" className="nav gh" data-row={group.id} aria-expanded={isOpen} onClick={() => { toggleGroup(group.id); }}>
+                        <Icon name="folder" />
+                        <span className="nm">{group.name}</span>
+                        <Icon name="chev" small className="tw" />
+                        {/* Holds the room the dots and plus show over, so a long name ends before them. */}
+                        <span className="end cnt tn" aria-hidden="true">
+                          {!isOpen && projects.length}
+                        </span>
+                      </button>
+                      <Menu
+                        label="Group menu"
+                        open={groupMenu === group.id}
+                        onOpenChange={(next) => { setGroupMenu(next ? group.id : null); }}
+                        trigger={<IconButton icon="dotsv" size="sm" label={`${group.name}: group menu, rename or delete`} className="hv ov ov-group" />}
+                      >
+                        <MenuItem icon="pen" onClick={() => { setNaming({ kind: 'renameGroup', groupId: group.id }); }}>
+                          Rename
+                        </MenuItem>
+                        <MenuSeparator />
+                        <MenuItem icon="trash" hint="Its projects move to Projects" onClick={() => { setDeleting(group); }}>
+                          Delete group…
+                        </MenuItem>
+                      </Menu>
+                      <IconButton
+                        icon="plus"
+                        size="sm"
+                        label={`New project in ${group.name}`}
+                        className="gplus"
+                        onClick={() => { actions.navigate({ screen: 'start', groupId: group.id }); }}
+                      />
+                    </div>
+                  )}
+                  {isOpen && projects.length > 0 && <div className="steps gp">{projects.map((p) => row(p, group.id))}</div>}
+                </GroupBlock>
+              );
+            })}
+          </div>
+        )}
+      </SectionZone>
+    ),
+    projects: (
+      <SectionZone key="projects" section="projects" dragged={dragged}>
+        <GroupBlock id="projects" label="Projects" valid={active?.kind === 'project' && active.groupId !== null}>
+          <div className="sechrow">
+            <h2 className="hf">
+              <SectionHandle section="projects" keysId={keysId} onMove={moveSection}>
+                <button type="button" className="sech">
+                  Projects
+                </button>
+              </SectionHandle>
+            </h2>
+          </div>
+          {list.loose.map((p) => row(p, null))}
+        </GroupBlock>
+      </SectionZone>
+    ),
+  };
 
   return (
-    <aside className="side" aria-label="Sidebar">
+    <ContextMenu
+      label="Sidebar menu"
+      area={<aside className="side" aria-label="Sidebar" onKeyDown={menuKey} />}
+      items={
+        <>
+          <MenuItem icon="plus" onClick={newProject}>
+            New project
+          </MenuItem>
+          <MenuItem icon="folderplus" onClick={() => { newGroup(); }}>
+            New group
+          </MenuItem>
+          <MenuSeparator />
+          <SubMenu icon="lines" label="Sort by">
+            <MenuChoices
+              value={layout.sort}
+              onChange={sort}
+              options={[
+                { value: 'recent', label: 'Recent' },
+                { value: 'name', label: 'Name' },
+                { value: 'created', label: 'Date created' },
+              ]}
+            />
+          </SubMenu>
+          <MenuItem icon={layout.first === 'groups' ? 'chevd' : 'chevu'} onClick={swap}>
+            {layout.first === 'groups' ? 'Move Groups below Projects' : 'Move Groups above Projects'}
+          </MenuItem>
+          <MenuItem icon="minus" onClick={collapseAll}>
+            Collapse all
+          </MenuItem>
+          <MenuItem icon="expand" onClick={expandAll}>
+            Expand all
+          </MenuItem>
+        </>
+      }
+    >
       <div className="brand">
         <img className="brand-mark" src={appIcon} alt="" width={22} height={22} />
         Ceteris
         <IconButton ref={collapseRef} icon="panel" label="Collapse sidebar" className="brand-end" onClick={onCollapse} />
       </div>
-      <div className="sessrow new-row">
-        <Tip label="New project">
-          <button type="button" className={cx('nav', route.screen === 'start' && 'cur')} aria-label="New project" onClick={() => { actions.navigate({ screen: 'start', groupId: null }); }}>
-            <Icon name="plus" />
-            New
-          </button>
-        </Tip>
-        <Menu label="Open a project or start a group" trigger={<IconButton icon="folderplus" label="Open a project or start a group" className={cx('new-more', route.screen === 'start' && 'new-more-cur')} />}>
-          <MenuItem icon="folder" shortcut="⌘O" onClick={() => { attempt(actions.openProject(null)); }}>
-            Open project…
-          </MenuItem>
-          <MenuItem icon="plus" onClick={() => { newGroup(); }}>
-            New group
-          </MenuItem>
-        </Menu>
-      </div>
+      <Tip label="New project">
+        <button type="button" className={cx('nav', 'new-row', route.screen === 'start' && 'cur')} aria-label="New project" onClick={newProject}>
+          <Icon name="plus" />
+          New
+        </button>
+      </Tip>
+      {/* Never selected: the palette opens over the app and is not a page (4.1). */}
+      <button type="button" className="nav search-row" aria-haspopup="dialog" aria-keyshortcuts={mac ? 'Meta+K' : 'Control+K'} onClick={onSearch}>
+        <Icon name="search" />
+        Search
+        <kbd className="kbd search-key" aria-hidden="true">
+          {SEARCH_KEY}
+        </kbd>
+      </button>
       <DndContext
         sensors={sensors}
         collisionDetection={pointerWithin}
         accessibility={{ announcements }}
-        onDragStart={({ active: a }) => { setActive({ id: String(a.id), name: String(a.data.current?.name), groupId: (a.data.current?.groupId as string | null) ?? null }); }}
+        onDragStart={({ active: a }) => {
+          const data = a.data.current;
+          setActive(
+            data?.kind === 'section'
+              ? { kind: 'section', section: String(a.id).slice('section:'.length) as Section }
+              : { kind: 'project', id: String(a.id), name: String(data?.name), groupId: (data?.groupId as string | null) ?? null },
+          );
+        }}
         onDragCancel={() => { setActive(null); }}
         onDragEnd={onDragEnd}
       >
         <nav className="sesslist" aria-label="Projects">
-          {showGroups && (
-            <>
-              <div className="sechrow hover-row">
-                <h2 className="hf">
-                  <button type="button" className="sech" data-row="groups" aria-expanded={groupsOpen} onClick={() => { setGroupsOpen(!groupsOpen); }}>
-                    Groups
-                    <Icon name="chev" small className="tw" />
-                  </button>
-                </h2>
-                <IconButton icon="plus" size="sm" label="New group" className="gplus" onClick={() => { newGroup(); }} />
-              </div>
-              {groupsOpen && (
-                <div className="psec">
-                  {naming?.kind === 'group' && <NameField icon="folder" value="New group" label="Name the new group" hint="Enter creates it, Escape cancels" onDone={finishGroup} />}
-                  {list.groups.map(({ group, projects }) => {
-                    const isOpen = openGroups.has(group.id);
-                    return (
-                      <GroupBlock key={group.id} id={`group:${group.id}`} label={group.name} valid={active !== null && active.groupId !== group.id}>
-                        {naming?.kind === 'renameGroup' && naming.groupId === group.id ? (
-                          <NameField
-                            icon="folder"
-                            value={group.name}
-                            label={`Rename the group ${group.name}`}
-                            hint="Enter saves, Escape cancels"
-                            onDone={(name, byKey) => {
-                              setNaming(null);
-                              if (byKey) focusRow(group.id);
-                              if (name && name !== group.name) attempt(actions.renameGroup(group.id, name));
-                            }}
-                          />
-                        ) : (
-                          <div className="sessrow hover-row">
-                            <button type="button" className="nav gh" data-row={group.id} aria-expanded={isOpen} onClick={() => { toggleGroup(group.id); }}>
-                              <Icon name="folder" />
-                              <span className="nm">{group.name}</span>
-                              <Icon name="chev" small className="tw" />
-                              {/* Holds the room the dots and plus show over, so a long name ends before them. */}
-                              <span className="end cnt tn" aria-hidden="true">
-                                {!isOpen && projects.length}
-                              </span>
-                            </button>
-                            <Menu label="Group menu" trigger={<IconButton icon="dotsv" size="sm" label={`${group.name}: group menu, rename or delete`} className="hv ov ov-group" />}>
-                              <MenuItem icon="pen" onClick={() => { setNaming({ kind: 'renameGroup', groupId: group.id }); }}>
-                                Rename
-                              </MenuItem>
-                              <MenuSeparator />
-                              <MenuItem icon="trash" hint="Its projects move to Projects" onClick={() => { setDeleting(group); }}>
-                                Delete group…
-                              </MenuItem>
-                            </Menu>
-                            <IconButton
-                              icon="plus"
-                              size="sm"
-                              label={`New project in ${group.name}`}
-                              className="gplus"
-                              onClick={() => { actions.navigate({ screen: 'start', groupId: group.id }); }}
-                            />
-                          </div>
-                        )}
-                        {isOpen && projects.length > 0 && <div className="steps gp">{projects.map((p) => row(p, group.id))}</div>}
-                      </GroupBlock>
-                    );
-                  })}
-                </div>
-              )}
-            </>
-          )}
-          {showProjects && (
-            <GroupBlock id="projects" label="Projects" valid={active?.groupId != null}>
-              <h2 className="sec-head">Projects</h2>
-              {list.loose.map((p) => row(p, null))}
-            </GroupBlock>
-          )}
+          {order.map((section) => sections[section])}
         </nav>
         <DragOverlay dropAnimation={null} modifiers={[belowPointer]}>
           {active && (
             <span className="nav sess lift">
-              <span className="nm">{active.name}</span>
+              <span className="nm">{active.kind === 'section' ? SECTION_NAMES[active.section] : active.name}</span>
             </span>
           )}
         </DragOverlay>
       </DndContext>
+      <span hidden id={keysId}>
+        Alt with the up or down arrow moves this section. Shift F10 opens the sidebar’s menu.
+      </span>
+      <p className="sr-said" role="status">
+        {said}
+      </p>
       <button type="button" className={cx('nav', 'settings-row', route.screen === 'settings' && 'cur')} onClick={() => { actions.navigate({ screen: 'settings', page: 'general' }); }}>
         <Icon name="gear" />
         Settings
@@ -542,17 +751,30 @@ function Expanded({ onCollapse, collapseRef }: { onCollapse: () => void; collaps
           if (deleting) attempt(actions.deleteGroup(deleting.id));
         }}
       />
-    </aside>
+    </ContextMenu>
   );
 }
 
 /** The collapsed rail: the actions only, as in ChatGPT; reaching a project means expanding the sidebar. */
-function Rail({ onExpand, expandRef }: { onExpand: () => void; expandRef: Ref<HTMLButtonElement> }) {
+function Rail({ onExpand, expandRef, onSearch }: { onExpand: () => void; expandRef: Ref<HTMLButtonElement>; onSearch: () => void }) {
   return (
     <aside className="rail" aria-label="Sidebar, collapsed">
       <IconButton ref={expandRef} icon="panel" look="circle" side="right" label="Expand sidebar" onClick={onExpand} />
       <IconButton icon="plus" look="circle" side="right" label="New project" onClick={() => { actions.navigate({ screen: 'start', groupId: null }); }} />
-      <IconButton icon="folder" look="circle" side="right" label="Open project" onClick={() => { attempt(actions.openProject(null)); }} />
+      <Tip
+        side="right"
+        label={
+          <>
+            <b>Import project</b>
+            <span className="tip-sub">{IMPORT_TIP}</span>
+          </>
+        }
+      >
+        <button type="button" className="ib ib-md ib-circle" aria-label="Import project" aria-description={IMPORT_TIP} onClick={() => { attempt(actions.openProject(null)); }}>
+          <Icon name="folder" />
+        </button>
+      </Tip>
+      <IconButton icon="search" look="circle" side="right" label="Search" aria-haspopup="dialog" aria-keyshortcuts={mac ? 'Meta+K' : 'Control+K'} onClick={onSearch} />
       <IconButton icon="gear" look="circle" side="right" label="Settings" className="rail-end" onClick={() => { actions.navigate({ screen: 'settings', page: 'general' }); }} />
     </aside>
   );
@@ -561,8 +783,19 @@ function Rail({ onExpand, expandRef }: { onExpand: () => void; expandRef: Ref<HT
 /** Both stay mounted, so folding the sidebar away and back keeps its open groups and sections. */
 export function Sidebar() {
   const [collapsed, setCollapsed] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [reveal, setReveal] = useState<{ groupId: string; n: number } | null>(null);
   const collapse = useRef<HTMLButtonElement>(null);
   const expand = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!isSearchKey(event) || document.querySelector('[role="dialog"], [role="alertdialog"], [data-editing]')) return;
+      event.preventDefault();
+      setSearching(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('keydown', onKey); };
+  }, []);
   // The button pressed disappears with its side, so focus moves to the one that brings it back.
   const fold = (next: boolean) => {
     transition(
@@ -574,11 +807,19 @@ export function Sidebar() {
   return (
     <>
       <div className="side-wrap" hidden={collapsed}>
-        <Expanded collapseRef={collapse} onCollapse={() => { fold(true); }} />
+        <Expanded collapseRef={collapse} onCollapse={() => { fold(true); }} onSearch={() => { setSearching(true); }} reveal={reveal} />
       </div>
       <div className="side-wrap" hidden={!collapsed}>
-        <Rail expandRef={expand} onExpand={() => { fold(false); }} />
+        <Rail expandRef={expand} onExpand={() => { fold(false); }} onSearch={() => { setSearching(true); }} />
       </div>
+      <SearchPalette
+        open={searching}
+        onOpenChange={setSearching}
+        onGroup={(groupId) => {
+          setCollapsed(false);
+          setReveal((before) => ({ groupId, n: (before?.n ?? 0) + 1 }));
+        }}
+      />
     </>
   );
 }

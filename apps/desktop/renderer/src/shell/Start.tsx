@@ -7,17 +7,20 @@ import { actions, plainMessage, useGroups, useRecentProjects, useRecoverable, us
 import { Button, IconButton, Tip, cx } from '../ui/buttons';
 import { Chip, Notice } from '../ui/card';
 import { Icon } from '../ui/icons';
+import { Menu, MenuChoices, MenuItem, MenuSeparator } from '../ui/menu';
 import { useDraft, usePlaceKey } from '../ui/place';
 import { attempt } from '../ui/failure';
-import { addDatasetFromFile } from './Sidebar';
-
+import { IMPORT_TIP, NameField, addDatasetFromFile } from './Sidebar';
 
 /** A crash left a working copy behind: offer it back (5.11). */
 function Restore() {
   const recoverable = useRecoverable();
   const [hidden, setHidden] = useState<string[]>([]);
   const shown = recoverable.filter((r) => !hidden.includes(r.projectId));
-  return shown.map((r) => (
+  if (shown.length === 0) return null;
+  return (
+    <div className="restore">
+      {shown.map((r) => (
     <Notice
       key={r.projectId}
       tone="info"
@@ -32,7 +35,61 @@ function Restore() {
     >
       Ceteris closed before <b>{r.name}</b> was saved. Its work up to {new Date(r.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} can be restored.
     </Notice>
-  ));
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The group this screen files into, like the Claude desktop app's "Project or folder" control (4.1): a quiet pill whose
+ * menu lists the groups, then New group, named in place, and No group once one is picked.
+ */
+function GroupPicker({ value, onChange, disabled }: { value: string | null; onChange: (groupId: string | null) => void; disabled: boolean }) {
+  const groups = useGroups();
+  const [naming, setNaming] = useState(false);
+  const pill = useRef<HTMLButtonElement>(null);
+  const picked = groups.find((g) => g.id === value);
+  if (naming)
+    return (
+      <NameField
+        icon="folder"
+        value="New group"
+        label="Name the new group"
+        hint="Enter creates it, Escape cancels"
+        onDone={(name, byKey) => {
+          flushSync(() => { setNaming(false); });
+          if (byKey) pill.current?.focus();
+          if (name) attempt(actions.createGroup(name).then((group) => { onChange(group.id); }));
+        }}
+      />
+    );
+  return (
+    <Menu
+      label="Group"
+      trigger={
+        <button ref={pill} type="button" className="picker" disabled={disabled} aria-label={`Group: ${picked?.name ?? 'No group'}`}>
+          <Icon name="folder" small />
+          <span className="nm">{picked?.name ?? 'No group'}</span>
+          <Icon name="chevd" small className="picker-chev" />
+        </button>
+      }
+    >
+      {groups.length > 0 && (
+        <>
+          <MenuChoices value={picked?.id ?? ''} onChange={(id) => { onChange(id); }} options={groups.map((g) => ({ value: g.id, label: g.name }))} />
+          <MenuSeparator />
+        </>
+      )}
+      <MenuItem icon="plus" onClick={() => { setNaming(true); }}>
+        New group
+      </MenuItem>
+      {picked && (
+        <MenuItem icon="x" onClick={() => { onChange(null); }}>
+          No group
+        </MenuItem>
+      )}
+    </Menu>
+  );
 }
 
 export function Start({ groupId }: { groupId: string | null }) {
@@ -41,7 +98,8 @@ export function Start({ groupId }: { groupId: string | null }) {
   const recent = useRecentProjects();
   const session = useSession();
   const first = recent?.length === 0 && session === null;
-  const group = useGroups().find((g) => g.id === groupId);
+  const [picked, setPicked] = useState(groupId);
+  const group = useGroups().find((g) => g.id === picked)?.id ?? null;
   const [question, setQuestion, clearQuestion] = useDraft(key, 'question', '');
   const [file, setFile, clearFile] = useDraft<PickedFile | null>(key, 'file', null);
   const [busy, setBusy] = useState(false);
@@ -62,7 +120,7 @@ export function Start({ groupId }: { groupId: string | null }) {
     setBusy(true);
     setError(null);
     try {
-      await actions.start({ question, dataset, groupId });
+      await actions.start({ question, dataset, groupId: group });
       clearQuestion();
       clearFile();
     } catch (failure) {
@@ -85,14 +143,7 @@ export function Start({ groupId }: { groupId: string | null }) {
   return (
     <div className="start">
       <div className="composer">
-        <Restore />
         <h1 className="start-title">What do you want to find out?</h1>
-        {group && (
-          <p className="ingroup">
-            <Icon name="folder" small />
-            In <b>{group.name}</b>
-          </p>
-        )}
         <div className={cx('box', busy && 'box-busy')} aria-busy={busy}>
           <div className="box-row">
             <IconButton icon="clip" label="Attach a dataset: CSV, XLSX or Stata .dta" onClick={() => void attach()} disabled={busy} />
@@ -123,6 +174,15 @@ export function Start({ groupId }: { groupId: string | null }) {
             </div>
           )}
         </div>
+        <div className="under">
+          <GroupPicker value={group} onChange={setPicked} disabled={busy} />
+          <Tip label={IMPORT_TIP}>
+            <button type="button" className="under-import" disabled={busy} onClick={() => { attempt(actions.openProject(null, { groupId: group })); }}>
+              <Icon name="folder" small />
+              Import project
+            </button>
+          </Tip>
+        </div>
         {error && <Notice>{error}</Notice>}
         {busy && (
           <p className="small muted" role="status">
@@ -141,8 +201,8 @@ export function Start({ groupId }: { groupId: string | null }) {
             ))}
           </div>
         )}
-        <p className="muted small">Your data never leaves this device.</p>
       </div>
+      <Restore />
     </div>
   );
 }
@@ -178,10 +238,12 @@ export function PickDataset({ thread }: { thread: Thread }) {
         {editing ? (
           <input
             className="field-input start-edit"
+            data-editing
             defaultValue={thread.estimand.text}
             aria-label="Your question. Enter saves, Escape cancels"
             autoFocus
             onKeyDown={(event) => {
+              if (event.key === 'Escape' || event.key === 'Enter') event.preventDefault();
               if (event.key === 'Escape') stopEditing();
               if (event.key === 'Enter' && event.currentTarget.value.trim()) {
                 const text = event.currentTarget.value.trim();
@@ -209,7 +271,6 @@ export function PickDataset({ thread }: { thread: Thread }) {
             Reading the file…
           </p>
         )}
-        <p className="muted small">Your data never leaves this device.</p>
       </div>
     </div>
   );

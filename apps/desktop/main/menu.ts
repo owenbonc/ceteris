@@ -1,12 +1,19 @@
-// The app menu. File's commands go to the renderer, which carries them out as its own buttons do (4.1, 5.1).
-import { SAMPLES, sampleName, type MenuCommand } from '@ceteris/contracts';
+// The app menu. File's and View's commands go to the renderer, which carries them out as its own buttons do (4.1, 5.1).
+import { SAMPLES, sampleName, type MenuCommand, type SidebarLayout } from '@ceteris/contracts';
 import { Menu, type BrowserWindow, type MenuItemConstructorOptions } from 'electron';
 
-export function appMenu(window: () => BrowserWindow | null): Menu {
+const SORTS = [
+  { sort: 'recent', label: 'Recent' },
+  { sort: 'name', label: 'Name' },
+  { sort: 'created', label: 'Date created' },
+] as const;
+
+/** layout: the sidebar's as stored, which the View menu's ticked sort and its move follow; main rebuilds it on each change. */
+export function appMenu(window: () => BrowserWindow | null, layout: SidebarLayout): Menu {
   const send = (command: MenuCommand) => () => window()?.webContents.send('ceteris:app:menu', command);
   const file: MenuItemConstructorOptions[] = [
     { label: 'New Project', accelerator: 'CmdOrCtrl+N', click: send({ command: 'new' }) },
-    { label: 'Open Project…', accelerator: 'CmdOrCtrl+O', click: send({ command: 'open' }) },
+    { label: 'Import Project…', accelerator: 'CmdOrCtrl+O', toolTip: 'Open a saved Ceteris file (.ctrs)', click: send({ command: 'import' }) },
     {
       label: 'Open Sample Dataset',
       submenu: sampleName.options.map((sample) => {
@@ -25,7 +32,17 @@ export function appMenu(window: () => BrowserWindow | null): Menu {
     ...(mac ? [{ role: 'appMenu' } as const] : []),
     { label: 'File', submenu: mac ? file : [...file, { type: 'separator' }, { role: 'quit' }] },
     { role: 'editMenu' },
-    { label: 'View', submenu: [{ role: 'togglefullscreen' }] },
+    {
+      label: 'View',
+      submenu: [
+        { label: 'Sort Sidebar By', submenu: SORTS.map(({ sort, label }) => ({ label, type: 'radio', checked: layout.sort === sort, click: send({ command: 'sort', sort }) })) },
+        { label: layout.first === 'groups' ? 'Move Groups below Projects' : 'Move Groups above Projects', click: send({ command: 'moveSections' }) },
+        { label: 'Collapse All', click: send({ command: 'collapseAll' }) },
+        { label: 'Expand All', click: send({ command: 'expandAll' }) },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
     { role: 'windowMenu' },
   ]);
 }

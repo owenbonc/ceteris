@@ -125,6 +125,7 @@ async function seed(): Promise<string> {
     projectId: created.id,
     analysis: '',
     versions,
+    place: null,
   });
   return file;
 }

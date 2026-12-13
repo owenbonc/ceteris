@@ -11,8 +11,6 @@ from statsmodels.regression.linear_model import RegressionResultsWrapper
 from .. import EngineError
 from ..contracts import EstimateResult, ModelSpec
 
-# Rule 10: once an estimand has a model under this many observations, its unclustered models carry the HC3 column.
-SMALL_SAMPLE = 250
 # A row with leverage this close to 1 alone identifies a term, so robust SEs for that term mean nothing.
 SELF_FIT = 1 - 1e-8
 # A residual sum of squares this small a share of the total is a perfect fit, within rounding.
@@ -150,15 +148,15 @@ def fit(frame: pd.DataFrame, spec: ModelSpec, *, small_sample: bool) -> Fit:
     se = spec["se"]
     model = ols(s.endog, s.exog, se, s.groups)
     classical = model if se == "classical" else ols(s.endog, s.exog, "classical", None)
-    hc3 = ols(s.endog, s.exog, "HC3", None) if follows_hc3(se, small_sample, s) else None
+    hc3 = ols(s.endog, s.exog, "HC3", None) if follows_hc3(se, small_sample) else None
     return Fit(s, model, classical, hc3)
 
 
-def follows_hc3(se: str, small_sample: bool, s: Sample) -> bool:
-    """Rule 10: once the estimand has a model under 250 observations, an unclustered model carries the HC3 column
-    and its conclusion follows HC3. A clustered model's conclusion follows its cluster-robust SE, since HC3 ignores
-    the grouping."""
-    return se != "cluster" and (small_sample or len(s.endog) < SMALL_SAMPLE)
+def follows_hc3(se: str, small_sample: bool) -> bool:
+    """Rule 10: in a small-sample estimand, as the request names it, an unclustered model carries the HC3 column and
+    its conclusion follows HC3. A clustered model's conclusion follows its cluster-robust SE, since HC3 ignores the
+    grouping. A model's own row count never decides it: a robustness row never switches the rule on (5.8)."""
+    return se != "cluster" and small_sample
 
 
 def inference_df(results: RegressionResultsWrapper) -> int:
@@ -199,8 +197,9 @@ def estimate(frame: pd.DataFrame, spec: ModelSpec, *, focus: str, small_sample: 
     """OLS of spec's outcome on its regressors and a constant, leaving out rows missing any of them and spec's
     excludeRows (original row positions, the frame's index).
 
-    Every number under spec's SE type, classical SEs beside it, and the hc3 column when follows_hc3. mde: 2.8 times
-    focus's SE under the SE the conclusion follows.
+    Every number under spec's SE type, classical SEs beside it, and the hc3 column when follows_hc3. Each coefficient's
+    conclusion: significant at 5 percent and borderline under rule 10. mde: 2.8 times focus's SE under the SE the
+    conclusion follows.
     Raises EngineError("collinear", terms=[...]) on perfect collinearity (MLR.3).
     """
     if focus not in spec["regressors"]:
@@ -214,6 +213,8 @@ def estimate(frame: pd.DataFrame, spec: ModelSpec, *, focus: str, small_sample: 
         coef["classicalSe"] = float(f.classical.bse[term])
         if f.hc3 is not None:
             coef["hc3"] = _column(f.hc3, term)
+        verdict = conclusion(coef["p"], coef.get("hc3"), spec["se"])
+        coef["conclusion"] = {"significant": verdict.rejects, "borderline": bool(verdict.borderline)}
         coefs.append(coef)
     overall = wald(f.model, slopes)
     return {
