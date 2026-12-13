@@ -138,8 +138,10 @@ describe('the term builder', () => {
     await pick(user, panel('Log'), 'Variable to log', 'tenure');
     expect((await within(panel('Log')).findByRole('alert')).textContent).toContain('68 rows have tenure of zero or less: no log.');
     expect(within(panel('Log')).queryByRole('button', { name: 'Add to tray' })).toBeNull();
-    const options = panel('Log').querySelector('.log-options');
-    expect(options && within(options as HTMLElement).getAllByRole('button').map((b) => b.textContent)).toEqual([
+    const refusal = panel('Log').querySelector('.log-refused') as HTMLElement;
+    const options = within(refusal).getAllByRole('button').filter((b) => !b.getAttribute('aria-label')?.startsWith('Why:'));
+    expect(options).toHaveLength(2);
+    expect(options.map((b) => b.textContent)).toEqual([
       expect.stringMatching(/^Leave those 68 rows out/),
       expect.stringMatching(/^Keep tenure in levels/),
     ]);
