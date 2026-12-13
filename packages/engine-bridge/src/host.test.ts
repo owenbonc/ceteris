@@ -375,6 +375,13 @@ describe('the engine in Pyodide', () => {
       expect(await byRegion.builtFrom(['south'])).toEqual([]);
     });
 
+    it('hides the focus’s square at a tenth rounded to whole numbers, and shows a control’s', async () => {
+      const csv = wage1((r) => ({ ...r, esq10: Math.round(num(r.expersq) / 10), tsq10: Math.round(num(r.tenursq) / 10) }));
+      const { states, view } = await estimated(csv, 'exper', 'lwage', ['exper', 'esq10', 'tenure', 'tsq10', 'educ']);
+      expect(states).toEqual({ const: 'shown', exper: 'hidden', esq10: 'hidden', tenure: 'shown', tsq10: 'shown', educ: 'shown' });
+      expect(view.coefs.find((c) => c.term === 'esq10')).not.toHaveProperty('estimate');
+    });
+
     it('hides a product with the 65th of 70 number columns', async () => {
       let seed = 7;
       const draw = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648).toFixed(3);

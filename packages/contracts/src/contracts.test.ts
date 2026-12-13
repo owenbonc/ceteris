@@ -220,6 +220,8 @@ describe('engine messages', () => {
 
   it('asks which columns are built from the focus without the model, so the outcome can’t take part (rule 4)', () => {
     expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ'], spec: example86 }).success).toBe(false);
+    expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ'], outcome: 'lwage' }).success).toBe(false);
+    expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ'], unknown: true }).success).toBe(false);
     expect(requests.builtFromFocus.payload.safeParse({ key, focus: [''] }).success).toBe(false);
   });
 

@@ -1,6 +1,6 @@
 import { termRecipe, type CleanBlock, type ColumnMeta, type ColumnRecipe, type Dataset, type LogEntry, type LookEntry, type Project, type Run, type RunView, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
 import type { Coef, EstimateResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Bridge } from './bridge';
 
 const hash = (c: string) => c.repeat(64);
@@ -715,6 +715,17 @@ describe('another project opening', () => {
     appended.resolve(undefined);
     await expect(stale).rejects.toThrow('opened');
     expect((await bridge.estimate(project, 'A')).visibility).toBe('hidden');
+  });
+
+  it('refuses the old project’s view when it opens while the hidden set is asked for', async () => {
+    const { bridge, engine } = setup();
+    const project = makeProject([makeRun('A')]);
+    const release = engine.gate('builtFromFocus');
+    const stale = bridge.estimate(project, 'A');
+    await vi.waitFor(() => expect(engine.calls).toContain('builtFromFocus'));
+    bridge.open(project, []);
+    release();
+    await expect(stale).rejects.toThrow('opened');
   });
 
   it('drops a test that started before it, without recording it', async () => {
