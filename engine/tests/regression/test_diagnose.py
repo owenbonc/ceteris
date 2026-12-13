@@ -216,7 +216,8 @@ def test_in_a_small_sample_jarque_bera_speaks_of_the_hc3_ses_the_conclusion_foll
     )
     assert result["p"] < 0.05
     assert result["reading"].endswith(
-        "With the HC3 SEs the conclusion follows and 88 rows, inference rests on large-sample results, not on normality."
+        "With the HC3 SEs the conclusion follows and 88 rows, inference rests on large-sample results, "
+        "not on normality."
     )
     assert "classical" not in result["reading"]
 

@@ -68,7 +68,8 @@ def _reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: str, hc3: bo
             reading += " Handled by robust SEs, which this model uses."
     if kind == "jarqueBera":
         if hc3:
-            reading += f" With the HC3 SEs the conclusion follows and {n:,} rows, inference rests on large-sample results"
+            reading += f" With the HC3 SEs the conclusion follows and {n:,} rows,"
+            reading += " inference rests on large-sample results"
         elif se != "classical":
             reading += f" With robust SEs and {n:,} rows, inference rests on large-sample results"
         else:
