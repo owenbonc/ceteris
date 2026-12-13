@@ -1,8 +1,9 @@
-// Cards (never nested), chips, skeletons and the decision bar.
+// Cards (never nested), collapsible panels, chips, skeletons, empty states and the decision bar.
+import { Collapsible } from '@base-ui/react/collapsible';
 import type { ComponentProps, ReactNode } from 'react';
 import { IconButton, cx } from './buttons';
 import { Icon, type IconName } from './icons';
-import { usePlaceKey, useScrollPlace } from './place';
+import { useDraft, usePlaceKey, useScrollPlace } from './place';
 
 type CardProps = Omit<ComponentProps<'section'>, 'title'> & {
   title?: ReactNode;
@@ -27,6 +28,38 @@ export function Card({ title, actions, onExpand, className, children, ...rest }:
       )}
       {children}
     </section>
+  );
+}
+
+/**
+ * A card the user can fold to its header, such as the assumption cards, History and Robustness (section 10, "Panels
+ * hide too"). id: unique on its screen; open or folded is remembered per screen while the project is open.
+ */
+export function Panel({ id, title, actions, defaultOpen = true, className, children }: { id: string; title: string; actions?: ReactNode; defaultOpen?: boolean; className?: string; children: ReactNode }) {
+  const [open, setOpen] = useDraft(usePlaceKey(), `panel:${id}`, defaultOpen);
+  return (
+    <Collapsible.Root open={open} onOpenChange={setOpen} render={<section className={cx('card', 'panel', className)} />}>
+      <header className="card-head">
+        <h3 className="card-title">{title}</h3>
+        <div className="card-actions">
+          {open && actions}
+          <Collapsible.Trigger render={<IconButton icon="chevd" label={open ? `Hide ${title}` : `Show ${title}`} className="panel-fold" />} />
+        </div>
+      </header>
+      <Collapsible.Panel className="panel-body">{children}</Collapsible.Panel>
+    </Collapsible.Root>
+  );
+}
+
+/** What goes in an empty place, in a line, and the one action that fills it. */
+export function EmptyState({ icon, title, action, children }: { icon?: IconName; title: string; action?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="empty">
+      {icon && <Icon name={icon} />}
+      <p className="empty-title">{title}</p>
+      {children && <p className="small muted">{children}</p>}
+      {action}
+    </div>
   );
 }
 

@@ -1,0 +1,208 @@
+// @vitest-environment jsdom
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { Button } from './buttons';
+import { EmptyState, Panel } from './card';
+import { Hint, useHintDone } from './explain';
+import { ChoiceGroup, Select, TextField } from './fields';
+import { forgetProjectPlaces, PlaceContext, placeKey } from './place';
+import { Table, Td, Th } from './table';
+
+afterEach(() => {
+  cleanup();
+  forgetProjectPlaces();
+});
+
+const variables = [
+  { value: 'lwage', label: 'lwage', hint: 'log of hourly wage' },
+  { value: 'educ', label: 'educ' },
+  { value: 'exper', label: 'exper' },
+];
+
+function Outcome() {
+  const [value, setValue] = useState<string | null>('lwage');
+  return <Select label="Outcome" value={value} onChange={setValue} options={variables} />;
+}
+
+describe('Select', () => {
+  test('shows the choice, opens from the keyboard, and takes another by typing its first letters', async () => {
+    const user = userEvent.setup();
+    render(<Outcome />);
+    const trigger = screen.getByRole('combobox', { name: 'Outcome' });
+    expect(trigger.textContent).toContain('lwage');
+    trigger.focus();
+    await user.keyboard('{ArrowDown}');
+    expect(await screen.findByRole('listbox')).toBeTruthy();
+    await user.keyboard('ex');
+    await waitFor(() => {
+      expect(screen.getByRole('option', { name: 'exper' }).hasAttribute('data-highlighted')).toBe(true);
+    });
+    await user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(trigger.textContent).toContain('exper');
+    });
+  });
+});
+
+describe('TextField', () => {
+  test('is named by its label and described by its note and its error', () => {
+    render(<TextField label="Unit" description="Who one row describes" error="Name the unit to go on." defaultValue="" />);
+    const field = screen.getByRole('textbox', { name: 'Unit' });
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(field.getAttribute('aria-describedby')?.split(' ').map((id) => document.getElementById(id)?.textContent)).toEqual([
+      'Who one row describes',
+      'Name the unit to go on.',
+    ]);
+  });
+});
+
+describe('ChoiceGroup', () => {
+  test('is one labelled set of radios: arrow keys move the choice, and Tab leaves the set', async () => {
+    const user = userEvent.setup();
+    function Sign() {
+      const [sign, setSign] = useState<string | null>(null);
+      return (
+        <>
+          <ChoiceGroup
+            label="Expected sign"
+            value={sign}
+            onChange={setSign}
+            options={[
+              { value: '+', label: 'Positive' },
+              { value: '-', label: 'Negative' },
+              { value: 'none', label: 'None' },
+            ]}
+          />
+          <Button>After</Button>
+        </>
+      );
+    }
+    render(<Sign />);
+    expect(screen.getByRole('radiogroup', { name: 'Expected sign' })).toBeTruthy();
+    await user.click(screen.getByRole('radio', { name: 'Positive' }));
+    expect(screen.getByRole('radio', { name: 'Positive' }).getAttribute('aria-checked')).toBe('true');
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('radio', { name: 'Negative' }).getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Negative' }));
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'After' }));
+  });
+});
+
+describe('Table', () => {
+  test('marks numeric cells for the right edge and tabular figures, and leaves text cells alone', () => {
+    render(
+      <Table>
+        <thead>
+          <tr>
+            <Th>Term</Th>
+            <Th num>Estimate</Th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <Td>Years of education</Td>
+            <Td num>0.07891</Td>
+          </tr>
+        </tbody>
+      </Table>,
+    );
+    expect(screen.getByRole('columnheader', { name: 'Estimate' }).className).toBe('num');
+    expect(screen.getByRole('cell', { name: '0.07891' }).className).toBe('num');
+    expect(screen.getByRole('cell', { name: 'Years of education' }).className).toBe('');
+  });
+});
+
+describe('EmptyState', () => {
+  test('says what goes here and offers the one action that fills it', () => {
+    const add = vi.fn();
+    render(
+      <EmptyState icon="tbl" title="No blocks yet" action={<Button onClick={add}>Add a block</Button>}>
+        Blocks drop or mark rows; the original data never changes.
+      </EmptyState>,
+    );
+    expect(screen.getByText('No blocks yet')).toBeTruthy();
+    screen.getByRole('button', { name: 'Add a block' }).click();
+    expect(add).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Panel', () => {
+  test('folds to its header and comes back folded on the same screen, open on another', async () => {
+    const user = userEvent.setup();
+    const checkScreen = placeKey(true, 'estimand/t1/check');
+    const panel = (key: string) => (
+      <PlaceContext value={key}>
+        <Panel id="history" title="History">
+          <p>Run 1</p>
+        </Panel>
+      </PlaceContext>
+    );
+    const first = render(panel(checkScreen));
+    expect(screen.getByText('Run 1')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Hide History' }));
+    expect(screen.getByRole('button', { name: 'Show History' }).getAttribute('aria-expanded')).toBe('false');
+    await waitFor(() => {
+      expect(screen.queryByText('Run 1')).toBeNull();
+    });
+    first.unmount();
+    render(panel(checkScreen));
+    expect(screen.queryByText('Run 1')).toBeNull();
+    cleanup();
+    render(panel(placeKey(true, 'estimand/t1/model')));
+    expect(screen.getByText('Run 1')).toBeTruthy();
+  });
+});
+
+describe('Hint', () => {
+  let saved: { explanations: string; tipsDone: string[] }[];
+  beforeEach(() => {
+    saved = [];
+    vi.stubGlobal('ceteris', {
+      invoke: (channel: string, input: unknown) => {
+        if (channel === 'settings:set') saved.push(input as (typeof saved)[number]);
+        const answers: Record<string, unknown> = {
+          'settings:get': { explanations: 'concise', tipsDone: ['press-plus'] },
+          'project:recent': [],
+          'groups:list': [],
+          'project:recoverable': [],
+        };
+        return Promise.resolve(answers[channel]);
+      },
+      on: () => () => undefined,
+    });
+  });
+
+  test('shows until its action is first done, hidden from screen readers, and retires for good', async () => {
+    function Equation() {
+      const done = useHintDone('drag-variable');
+      return (
+        <>
+          <Hint id="drag-variable">Drag a variable in</Hint>
+          <Hint id="press-plus">Press + to build a new variable</Hint>
+          <button aria-label="Add lwage to the equation" onClick={done}>
+            lwage
+          </button>
+        </>
+      );
+    }
+    render(<Equation />);
+    await act(() => Promise.resolve());
+    expect(screen.getByText('Drag a variable in').getAttribute('aria-hidden')).toBe('true');
+    expect(screen.queryByText('Press + to build a new variable')).toBeNull();
+    const add = screen.getByRole('button', { name: 'Add lwage to the equation' });
+    await act(async () => {
+      add.click();
+      await Promise.resolve();
+    });
+    expect(saved).toEqual([{ explanations: 'concise', tipsDone: ['press-plus', 'drag-variable'] }]);
+    expect(screen.queryByText('Drag a variable in')).toBeNull();
+    await act(async () => {
+      add.click();
+      await Promise.resolve();
+    });
+    expect(saved).toHaveLength(1);
+  });
+});

@@ -6,6 +6,7 @@ colors:
   plum-ink-soft: "#685B7C"
   hairline: "#E7E3EE"
   hairline-strong: "#DDD7E6"
+  hairline-soft: "#F1EEF5"
   wash: "#F6F4F9"
   surface: "#FFFFFF"
   aurora-pink: "#FFE3E8"
@@ -145,7 +146,7 @@ A restrained palette: one plum ink, one hairline, white, and the aurora used onl
 - **Soft plum ink** (#685B7C): secondary text, labels, captions and section headings. 6.22:1 on white, 5.16:1 on pink, 4.58:1 on lavender. The wireframes' #6F6283 is darkened here so secondary text stays above 4.5:1 on the selected step's slice too.
 - **Surface** (#FFFFFF): every card, panel, sidebar and dialog.
 - **Wash** (#F6F4F9): the quiet fill of a ghost placeholder and a pressed row. Plum ink is 8.65:1 on it.
-- **Hairline** (#E7E3EE): card borders and dividers. **Hairline strong** (#DDD7E6): the composer's outline on the glow. Both are decorative edges. Each control is identified by its label, never by its border alone.
+- **Hairline** (#E7E3EE): card borders and dividers. **Hairline strong** (#DDD7E6): the composer's outline on the glow. **Hairline soft** (#F1EEF5, `--line-soft`): the rules between a table's rows. Both are decorative edges. Each control is identified by its label, never by its border alone.
 
 ### The aurora (fills only)
 - **Pink** (#FFE3E8), **Lavender** (#E7D6FF), **Periwinkle** (#C6CFFF), **Blue** (#8EB7FF). On white they reach only 1.21:1 to 2.03:1, so they never carry text or a boundary that matters.
@@ -170,7 +171,7 @@ Marks that fill (bars, areas, bands) take a gradient from the primary button's b
 **Interface font:** Google Sans Flex (variable, weights 400 to 600), bundled from `@fontsource-variable/google-sans-flex` under the SIL Open Font Licence 1.1, with `system-ui` as the fallback.
 **Code font:** Google Sans Code (variable), bundled from `@fontsource-variable/google-sans-code`, for the exported script and code views only. It is never used as a "technical" costume.
 
-One family carries the whole interface on a tight scale (about 1.15 per step). Every number uses tabular figures (`font-variant-numeric: tabular-nums`), and headings balance their lines (`text-wrap: balance`).
+One family carries the whole interface on a tight scale (about 1.15 per step), set in `tokens.css` as `--text-xs` 12, `--text-sm` 13, `--text-md` 14, `--text-lg` 16, `--text-composer` 17, `--text-title` 18, `--text-headline` 20 and `--text-display` 32px; no rule sets a size outside it. Every number uses tabular figures (`.tn`, or a table's numeric cell), and prose never does: tabular figures widen this font's spaces and punctuation, so a table of sentences stays proportional. Headings balance their lines (`text-wrap: balance`).
 
 ### Hierarchy
 - **Display** (500, 32px, 1.2, -0.01em): the start screen's question only.
@@ -185,7 +186,7 @@ One family carries the whole interface on a tight scale (about 1.15 per step). E
 
 - **Window:** the sidebar (272px) or the collapsed rail (64px) on the left, and the main area on the right. The main area is a top bar (56px; navigation and the Explanations coin only), the step's body (24px padding) and, on steps with a decision, the decision bar pinned to the bottom (at least 68px; primary action at the right, going back on its left).
 - **Fit:** at 1512 by 945 every step fits with no page scroll; long content (the data grid, long tables, the report) scrolls inside its own card. Down to 1280 by 800 the body may scroll while the top bar and decision bar stay pinned.
-- **Spacing rhythm:** 4, 8, 12, 16, 24 and 32px. Cards sit 16px apart; a card's content has 16px by 18px padding; card headers are at least 48px tall. More space above a heading than below it.
+- **Spacing rhythm:** 4, 8, 12, 16, 24 and 32px, as `--space-1` to `--space-6`. Control paddings between the steps (7, 9, 10, 14 and 18px) are optical, set so text sits centred in a 32 to 36px control, and stay in their component's rule. Cards sit 16px apart; a card's content has 16px by 18px padding; card headers are at least 48px tall. More space above a heading than below it.
 - **Detailed:** one margin of notes (248px; 212px below 1400px wide) at the right of the body. The workbench keeps its layout beside it.
 - **Overlays:** the side peek is half the window wide (at least 600px), from the right, over a step blurred by 2.5px. The expanded card and dialogs are centred over a step blurred by 7px and dimmed with plum at 20 percent.
 
@@ -210,7 +211,7 @@ Corners are concentric and never go below half their container's radius: cards a
 - **Secondary:** white with a hairline border, plum text (500). Hover darkens the border to soft plum ink.
 - **Icon button:** 32px, transparent; hover fills with plum at 8 percent. Always a tooltip and an accessible name. A text label appears only when it carries information an icon can't ("Lock and see result", a count).
 - **Focus:** a 2px action-blue outline 2px outside every focusable element.
-- **Disabled:** not drawn. A control appears once it can be used (Show it when it's needed).
+- **Disabled:** a control that can't be used yet is not drawn; it appears once it can be used (Show it when it's needed). A control that is busy for a moment, such as Start while the file is read, stays in place at 55 percent opacity.
 
 ### Chips
 White, hairline border, 8px corners, 13px text. A chip that is a choice shows a soft plum border when on. Extra-small chips (12px text, 6px corners) name a dataset on an estimand's row.
@@ -223,6 +224,21 @@ White, hairline border, 16px corners, no shadow, never nested. A header row (tit
 
 **New and its square** (Owen, December 13): New is a 36px-tall row with a plus and "New"; on the start screen it takes the selected slice as its fill, like any current row. Beside it, 6px apart, sits a 36px square with 10px corners and a folder-with-plus icon ("Open a project or start a group"), a second, special kind of New whose menu holds Open project and New group. It rests transparent and fills with plum at 8 percent on hover. On the start screen it wears a 2px ring of the same selected slice (pink into lavender) around a white face, so the filled New and the ringed square read as a pair. The blue focus ring sits 2px outside it, so focus and the ring never look alike.
 
+### Fields
+- **Select** (`Select`): a compact picker, as the wireframes' "lwage ⌄": the chosen label at 500 and a small chevron in a 10px-cornered white control with a hairline border, 5px by 10px padding. Hover and open darken the border to soft plum; the chevron turns over 180ms. Its list is the menu surface with a tick on the current choice and an optional hint per option; arrow keys, typeahead, Enter and Escape behave as the operating system's. Its accessible name is its label, for when the words beside it say what it picks.
+- **Text field** (`TextField`): the label above (12px, 600, soft plum, not uppercase), one line in a 10px-cornered field with a Not-checked (#857C93) border, an optional note below in small soft plum, and the error below in Violated red, which also turns the border red. The note and error are the field's description.
+- **Choice group** (`ChoiceGroup`): a labelled row of choice chips, 8px apart, with radio semantics: the arrow keys move the choice, Tab leaves the set, and the chosen chip shows the soft plum border at 500.
+
+### Tables
+`Table`, `Th` and `Td`: text cells read left, wrap and align to the top; a numeric cell (`num`) sits at the right edge in tabular figures and never wraps. Headers are 12px at 600 in soft plum over a hairline; rows are divided by the soft hairline (#F1EEF5); the first column has no left padding, so it lines up with the card's text.
+
+### Panels
+`Panel`: a card whose header ends in a chevron button (Hide or Show and its title, as tooltip and name) that folds it to its header, for the assumption cards, History and Robustness. The body's height eases out over 180ms (`--dur-fold`); under reduced motion it folds at once. Folded or open is remembered per screen while the project is open, and its header actions show only while it is open.
+
+### Empty states and how-to hints
+- **Empty state** (`EmptyState`): centred in the empty place, 32px by 24px padding: an optional 24px soft plum icon, a line at 600 saying what goes here, a small soft plum sentence if needed, and the one action that fills it.
+- **How-to hint** (`Hint`, `useHintDone`): a small soft plum line ("Drag a variable in") where something is empty, shown until the user first does its action, in either explanation setting; the step calls `done()` when the action happens, and Settings › Show tips again brings every hint back. Screen readers skip the hint, because the control's own accessible name carries the instruction.
+
 ### Status symbols
 A symbol in its status colour, 20px with a 2 stroke: a ticked circle (looks fine), a triangle (violated), a question circle (can't be tested), a pen (reasoned through) and a dashed ring (not checked). The words are in the tooltip and accessible name, and a legend sits on Check and in Help.
 
@@ -234,7 +250,7 @@ A 32px round button at the right of every top bar that flips on its vertical axi
 
 ## Motion
 
-Motion reports a change of state and nothing else. Hover and press feedback take 100 to 150ms; menus and tooltips 125 to 180ms; panels and dialogs 200 to 280ms. Entrances ease out with `cubic-bezier(.23,1,.32,1)`; the side peek uses the drawer curve `cubic-bezier(.32,.72,0,1)`. Everything is a transition, so it can be reversed mid-way. Under reduced motion, movement and scaling stop and only opacity and colour change.
+Motion reports a change of state and nothing else. Durations are tokens: `--dur-out` 100ms (exits and the hover plus fading out), `--dur-press` 120ms (press and tooltips), `--dur-hover` 150ms (hover, menus and the step cross-fade), `--dur-fold` 180ms (folds, the sidebar's collapse, the dragged project's slot), `--dur-panel` 200ms (scrims, turning chevrons), `--dur-dialog` 220ms, `--dur-expand` 240ms (a card growing into the expanded view), `--dur-drawer` 280ms (the side peek) and `--dur-flip` 400ms (the coin). Entrances ease out with `cubic-bezier(.23,1,.32,1)`; the side peek uses the drawer curve `cubic-bezier(.32,.72,0,1)`. Everything is a transition, so it can be reversed mid-way. Under reduced motion, movement and scaling stop and only opacity and colour change.
 
 ## Do's and Don'ts
 

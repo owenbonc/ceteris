@@ -1,6 +1,6 @@
-// Coming back keeps your place (SPEC section 10): each screen's scroll position and unsubmitted text, held in memory
-// while the app runs and never written to the project file. Choices live in the project and the store, not here, and
-// menus, dropdowns and expandable sections keep their state in components, so they come back closed.
+// Coming back keeps your place (SPEC section 10): each screen's scroll position, unsubmitted text and folded panels, held
+// in memory while the project is open and never written to the project file. Choices about the work live in the project
+// and the store, not here; menus, dropdowns and popovers keep their state in components, so they come back closed.
 import { createContext, useCallback, useContext, useRef, useState, type RefCallback } from 'react';
 
 type Place = { scroll: number; drafts: Map<string, unknown> };
@@ -46,7 +46,8 @@ export function useScrollPlace(key: string): RefCallback<HTMLElement> {
 }
 
 /**
- * A value typed on a screen but not yet submitted, such as a question or a note: it comes back when the user returns.
+ * A value typed or set on a screen but not yet submitted, such as a question, a note or a folded panel: it comes back
+ * when the user returns.
  * clear() once it is submitted. The screen is remounted for each key, so a value never carries over to another screen.
  */
 export function useDraft<T>(key: string, name: string, initial: T): [T, (value: T) => void, () => void] {

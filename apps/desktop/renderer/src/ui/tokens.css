@@ -7,6 +7,7 @@
   --ink-2: #685b7c;
   --line: #e7e3ee;
   --line-strong: #ddd7e6;
+  --line-soft: #f1eef5;
   --wash: #f6f4f9;
   --surface: #fff;
   --hover: rgb(79 63 99 / 7%);
@@ -38,6 +39,37 @@
   --shadow-dialog: 0 30px 60px -20px rgb(79 63 99 / 50%);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-turn: cubic-bezier(0.3, 1, 0.4, 1);
+  --ease-flip: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Type scale (DESIGN.md Typography). */
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-composer: 17px;
+  --text-title: 18px;
+  --text-headline: 20px;
+  --text-display: 32px;
+
+  /* Spacing steps; control paddings between them (7, 9, 10, 14, 18px) are optical and stay in their rules. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  /* Durations (DESIGN.md Motion). */
+  --dur-out: 100ms;
+  --dur-press: 120ms;
+  --dur-hover: 150ms;
+  --dur-fold: 180ms;
+  --dur-panel: 200ms;
+  --dur-dialog: 220ms;
+  --dur-expand: 240ms;
+  --dur-drawer: 280ms;
+  --dur-flip: 400ms;
 
   --font: 'Google Sans Flex Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-code: 'Google Sans Code Variable', ui-monospace, monospace;
@@ -61,7 +93,7 @@ body,
 body {
   background: var(--surface);
   color: var(--ink);
-  font: 14px/1.5 var(--font);
+  font: var(--text-md)/1.5 var(--font);
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
@@ -106,7 +138,6 @@ table {
   border-collapse: separate;
   border-spacing: 0;
   width: 100%;
-  font-variant-numeric: tabular-nums;
 }
 ::-webkit-scrollbar {
   width: 10px;
@@ -125,7 +156,7 @@ table {
   color: var(--ink-2);
 }
 .small {
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 @media (prefers-reduced-motion: reduce) {

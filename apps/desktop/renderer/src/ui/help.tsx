@@ -3,6 +3,7 @@ import { actions } from '../state';
 import { Icon } from './icons';
 import { Tip } from './buttons';
 import { StatusLegend } from './status';
+import { Table, Td, Th } from './table';
 
 /** Every entry has the same shape: the rule in one line, why it exists, what it means for the user's work, its source. */
 export type HelpEntry = { id: string; title: string; rule: string; why: string; means: string; source: string };
@@ -166,26 +167,26 @@ export function HowTo() {
         “What is the effect of education on wages?”. The sidebar shows the project in two sections, Datasets with one entry per dataset and Estimands with
         one entry per estimand. Each step ends at a decision at the bottom right; a step joins the sidebar when you reach it, and stays there.
       </p>
-      <table className="wrap">
+      <Table>
         <thead>
           <tr>
-            <th className="l">Section</th>
-            <th className="l">Step</th>
-            <th className="l">What you do</th>
+            <Th>Section</Th>
+            <Th>Step</Th>
+            <Th>What you do</Th>
           </tr>
         </thead>
         <tbody>
           {STEPS.map(([section, step, what]) => (
             <tr key={step}>
-              <td>
+              <Td>
                 <b>{section}</b>
-              </td>
-              <td className="l">{step}</td>
-              <td className="l">{what}</td>
+              </Td>
+              <Td>{step}</Td>
+              <Td>{what}</Td>
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
       <div>
         <h3>Keyboard</h3>
         <dl className="keys">
@@ -261,26 +262,26 @@ export function About({ version, engine }: { version: string | null; engine: str
         <dd>Each under its own licence, listed below.</dd>
       </dl>
       <h3>Third-party notices</h3>
-      <table className="wrap">
+      <Table>
         <thead>
           <tr>
-            <th className="l">Library</th>
-            <th className="l">Used for</th>
-            <th className="l">Licence</th>
+            <Th>Library</Th>
+            <Th>Used for</Th>
+            <Th>Licence</Th>
           </tr>
         </thead>
         <tbody>
           {NOTICES.map(([library, use, licence]) => (
             <tr key={library}>
-              <td>
+              <Td>
                 <b>{library}</b>
-              </td>
-              <td className="l">{use}</td>
-              <td className="l">{licence}</td>
+              </Td>
+              <Td>{use}</Td>
+              <Td>{licence}</Td>
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
     </div>
   );
 }
