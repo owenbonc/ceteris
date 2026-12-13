@@ -15,7 +15,12 @@ const errors: string[] = [];
 // The viewport, not the window: a window this tall doesn't fit a screen with a title bar and menu bar.
 const size = (width: number, height: number) => page.setViewportSize({ width, height });
 
-const shot = (name: string) => page.screenshot({ path: path.join(shots, `${name}.png`) });
+type Root = { document: { documentElement: { matches: (selector: string) => boolean } } };
+// A screenshot waits for the step's cross-fade to end, so it shows one screen.
+async function shot(name: string) {
+  await page.waitForFunction(() => !(globalThis as unknown as Root).document.documentElement.matches(':active-view-transition'));
+  await page.screenshot({ path: path.join(shots, `${name}.png`) });
+}
 /** Clicks File › label in the app menu, as the user does. */
 const file = (label: string) =>
   ceteris.evaluate(({ Menu }, item) => {
@@ -184,6 +189,7 @@ test('Save As to a new file keeps the screen where it was; closing the project f
   await page.getByRole('button', { name: 'Why Ceteris works this way' }).click();
   // The e2e build has no DOM types: the page's own scroll and event are reached through globalThis.
   type Scroller = { scrollTop: number; dispatchEvent: (event: unknown) => void };
+  await expect(page.getByRole('heading', { name: 'Standard errors' })).toBeAttached();
   const body = page.locator('.set-body');
   const scrolled = () => body.evaluate((node) => (node as unknown as Scroller).scrollTop);
   await body.evaluate((node) => {
@@ -200,10 +206,10 @@ test('Save As to a new file keeps the screen where it was; closing the project f
   await saveTo(ceteris, second);
   await file('Save As…');
   await expect.poll(recent).toContain(second);
-  expect(await scrolled()).toBe(600);
+  await expect.poll(scrolled).toBe(600);
   await page.getByRole('button', { name: 'General' }).click();
   await page.getByRole('button', { name: 'Why Ceteris works this way' }).click();
-  expect(await scrolled()).toBe(600);
+  await expect.poll(scrolled).toBe(600);
 
   await file('Close Project');
   await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible();
@@ -214,6 +220,7 @@ test('Save As to a new file keeps the screen where it was; closing the project f
   await expect(page.locator('.crumb')).toBeVisible({ timeout: 60_000 });
   await sidebar().getByRole('button', { name: 'Settings' }).click();
   await page.getByRole('button', { name: 'Why Ceteris works this way' }).click();
+  await expect(page.getByRole('heading', { name: 'Standard errors' })).toBeAttached();
   expect(await scrolled()).toBe(0);
 });
 

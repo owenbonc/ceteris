@@ -1,24 +1,16 @@
 // The start screen (4.1): one composer for a question, a dataset or both, from which the app picks the track; and, on
 // the question-first track, the screen that asks for the estimand's dataset.
-import type { PickedFile, SampleName, Thread } from '@ceteris/contracts';
+import { SAMPLES, sampleName, type PickedFile, type Thread } from '@ceteris/contracts';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { actions, useGroups, useRecentProjects, useRecoverable, useSession, type DatasetSource } from '../state';
-import { Button, IconButton, cx } from '../ui/buttons';
+import { Button, IconButton, Tip, cx } from '../ui/buttons';
 import { Chip, Notice } from '../ui/card';
 import { Icon } from '../ui/icons';
 import { useDraft, usePlaceKey } from '../ui/place';
 import { attempt, plainMessage } from '../ui/failure';
 import { addDatasetFromFile } from './Sidebar';
 
-const SAMPLES: [SampleName, string][] = [
-  ['wage1', 'WAGE1'],
-  ['wage2', 'WAGE2'],
-  ['gpa1', 'GPA1'],
-  ['hprice1', 'HPRICE1'],
-  ['ceosal1', 'CEOSAL1'],
-  ['401ksubs', '401KSUBS'],
-];
 
 /** A crash left a working copy behind: offer it back (5.11). */
 function Restore() {
@@ -62,6 +54,7 @@ export function Start({ groupId }: { groupId: string | null }) {
     if (!area) return;
     area.style.height = '0px';
     area.style.height = `${String(Math.min(area.scrollHeight, 204))}px`;
+    area.style.overflowY = area.scrollHeight > 204 ? 'auto' : 'hidden';
   }, [question]);
 
   async function start(dataset: DatasetSource | null) {
@@ -139,10 +132,12 @@ export function Start({ groupId }: { groupId: string | null }) {
         {first && (
           <div className="samples">
             <span className="muted small">Samples</span>
-            {SAMPLES.map(([sample, label]) => (
-              <button key={sample} type="button" className="chip chip-button" disabled={busy} onClick={() => void start({ sample })}>
-                {label}
-              </button>
+            {sampleName.options.map((sample) => (
+              <Tip key={sample} label={SAMPLES[sample].holds}>
+                <button type="button" className="chip chip-button" disabled={busy} onClick={() => void start({ sample })}>
+                  {SAMPLES[sample].label}
+                </button>
+              </Tip>
             ))}
           </div>
         )}

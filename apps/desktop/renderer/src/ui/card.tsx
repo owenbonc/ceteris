@@ -4,6 +4,7 @@ import type { ComponentProps, ReactNode } from 'react';
 import { IconButton, cx } from './buttons';
 import { Icon, type IconName } from './icons';
 import { useDraft, usePlaceKey, useScrollPlace } from './place';
+import { transition } from './transition';
 
 type CardProps = Omit<ComponentProps<'section'>, 'title'> & {
   title?: ReactNode;
@@ -22,7 +23,21 @@ export function Card({ title, actions, onExpand, className, children, ...rest }:
           {title !== undefined && <h3 className="card-title">{title}</h3>}
           <div className="card-actions">
             {actions}
-            {onExpand && <IconButton icon="expand" label="Expand" onClick={onExpand} />}
+            {onExpand && (
+              <IconButton
+                icon="expand"
+                label="Expand"
+                onClick={(event) => {
+                  // The card and the expanded view share one view-transition name, so the view grows out of the card.
+                  const card = event.currentTarget.closest<HTMLElement>('.card');
+                  if (card) card.style.viewTransitionName = 'expand';
+                  transition('expand', () => {
+                    if (card) card.style.viewTransitionName = '';
+                    onExpand();
+                  });
+                }}
+              />
+            )}
           </div>
         </header>
       )}

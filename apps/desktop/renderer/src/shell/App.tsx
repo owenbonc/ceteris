@@ -1,10 +1,11 @@
 // The app: the sidebar on the left on every screen, the main area built for the current step (4.1).
 import { menuCommand, type MenuCommand } from '@ceteris/contracts';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { actions, useEngineStatus, useRoute, useSession, type Route } from '../state';
 import { Button, TipProvider } from '../ui/buttons';
 import { Notice } from '../ui/card';
 import { PlaceContext, placeKey } from '../ui/place';
+import { transition } from '../ui/transition';
 import { attempt, dismissFailure, useFailure } from '../ui/failure';
 import { SettingsScreen } from './Settings';
 import { Sidebar } from './Sidebar';
@@ -66,12 +67,27 @@ export function App() {
   open.current = session !== null;
   useEffect(() => window.ceteris.on('app:menu', (command) => { onMenu(menuCommand.parse(command), open.current); }), []);
 
-  const key = route.screen === 'start' ? placeKey(false, 'start') : placeKey(session !== null, screenKey(route));
+  // The main area follows the route through a cross-fade (section 10); entering another project swaps it at once, so a
+  // step never draws for a frame against a project it doesn't belong to.
+  const projectId = session?.project.id ?? null;
+  const [shown, setShown] = useState({ route, projectId });
+  const target = useRef(shown);
+  useEffect(() => {
+    if (target.current.route === route && target.current.projectId === projectId) return;
+    const next = { route, projectId };
+    const sameProject = target.current.projectId === projectId;
+    target.current = next;
+    if (sameProject) transition('step', () => { setShown(next); });
+    else setShown(next);
+  }, [route, projectId]);
+  const screen = shown.projectId === projectId ? shown.route : route;
+
+  const key = screen.screen === 'start' ? placeKey(false, 'start') : placeKey(session !== null, screenKey(screen));
   return (
     <TipProvider>
       <div className="app">
         <Sidebar />
-        <main className={route.screen === 'start' || (route.screen === 'estimand' && session?.project.datasets.length === 0) ? 'main main-glow' : 'main'}>
+        <main className={screen.screen === 'start' || (screen.screen === 'estimand' && session?.project.datasets.length === 0) ? 'main main-glow' : 'main'}>
           {(failure || engine.state === 'failed') && (
             <div className="frame-notices">
               {engine.state === 'failed' && <Notice>The engine couldn't start: {engine.message}</Notice>}
@@ -89,7 +105,7 @@ export function App() {
             </div>
           )}
           <PlaceContext value={key}>
-            <Screen key={key} route={route} />
+            <Screen key={key} route={screen} />
           </PlaceContext>
         </main>
       </div>

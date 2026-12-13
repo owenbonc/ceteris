@@ -14,6 +14,8 @@
 .icon-sm {
   width: 15px;
   height: 15px;
+  /* Drawn smaller, a 1.75 stroke looks thinner; 2.1 keeps the line the same weight as the 18px icons'. */
+  stroke-width: 2.1;
 }
 
 /* ---------- buttons ---------- */
@@ -872,6 +874,38 @@ dl.rule dd {
 .hint {
   font-size: var(--text-sm);
   color: var(--ink-2);
+}
+
+/* ---------- view transitions (ui/transition.ts): the step cross-fades, the sidebar folds, a card grows ---------- */
+.main {
+  view-transition-name: main;
+}
+.side-wrap:not([hidden]) {
+  view-transition-name: side;
+}
+.xcard {
+  view-transition-name: expand;
+}
+::view-transition-group(*),
+::view-transition-old(*),
+::view-transition-new(*) {
+  animation-duration: var(--dur-hover);
+  animation-timing-function: var(--ease-out);
+}
+:active-view-transition-type(fold)::view-transition-group(*),
+:active-view-transition-type(fold)::view-transition-old(*),
+:active-view-transition-type(fold)::view-transition-new(*) {
+  animation-duration: var(--dur-fold);
+}
+:active-view-transition-type(expand)::view-transition-group(*),
+:active-view-transition-type(expand)::view-transition-old(*),
+:active-view-transition-type(expand)::view-transition-new(*) {
+  animation-duration: var(--dur-expand);
+}
+/* Growing out of its card, the expanded view skips its own fade in. */
+:active-view-transition-type(expand) .xcard[data-starting-style] {
+  opacity: 1;
+  transform: none;
 }
 
 /* ---------- a screen that failed to draw ---------- */

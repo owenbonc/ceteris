@@ -15,12 +15,13 @@ import {
 } from '@dnd-kit/core';
 import type { ProjectGroup } from '@ceteris/contracts';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
-import { flushSync } from 'react-dom';
 import { actions, useGroups, useRecentProjects, useRoute, useSession, type Route } from '../state';
 import { IconButton, Tip, cx } from '../ui/buttons';
 import { ConfirmDialog } from '../ui/overlays';
 import { Icon, type IconName } from '../ui/icons';
 import { Menu, MenuChoices, MenuItem, MenuSeparator, SubMenu } from '../ui/menu';
+import { transition } from '../ui/transition';
+import appIcon from '../../../../../docs/design/app-icon.svg';
 import { attempt } from '../ui/failure';
 import { STEP_NAMES, library, projectTree, type EstimandEntry, type ProjectRow } from './tree';
 
@@ -416,7 +417,7 @@ function Expanded({ onCollapse, collapseRef }: { onCollapse: () => void; collaps
   return (
     <aside className="side" aria-label="Sidebar">
       <div className="brand">
-        <span className="brand-dot" aria-hidden="true" />
+        <img className="brand-mark" src={appIcon} alt="" width={22} height={22} />
         Ceteris
         <IconButton ref={collapseRef} icon="panel" label="Collapse sidebar" className="brand-end" onClick={onCollapse} />
       </div>
@@ -567,8 +568,11 @@ export function Sidebar() {
   const expand = useRef<HTMLButtonElement>(null);
   // The button pressed disappears with its side, so focus moves to the one that brings it back.
   const fold = (next: boolean) => {
-    flushSync(() => { setCollapsed(next); });
-    (next ? expand : collapse).current?.focus();
+    transition(
+      'fold',
+      () => { setCollapsed(next); },
+      () => { (next ? expand : collapse).current?.focus(); },
+    );
   };
   return (
     <>

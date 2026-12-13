@@ -66,11 +66,8 @@
   font-size: var(--text-lg);
   padding: 2px 6px 10px;
 }
-.brand-dot {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--slice);
+.brand-mark {
+  flex: none;
 }
 .brand-end {
   margin-left: auto;
@@ -108,7 +105,7 @@
 }
 .nav.cur {
   background: var(--slice);
-  font-weight: 500;
+  font-weight: 600;
 }
 .nav .end {
   margin-left: auto;
@@ -141,8 +138,8 @@
   flex: 1;
   height: 36px;
 }
-/* New's second, special kind of New: a square as tall as New. On the start screen it wears a ring of New's own slice,
-   so the two read as a pair (Owen, December 13); the blue focus ring sits outside it. */
+/* New's second, special kind of New: a square as tall as New. On the start screen it wears a soft ring of the primary
+   slice, periwinkle into blue (Owen, December 13); the solid blue focus ring sits 2px outside it. */
 .new-more {
   width: 36px;
   height: 36px;
@@ -152,7 +149,7 @@
 .new-more-cur:hover:not(:disabled) {
   background:
     linear-gradient(var(--surface), var(--surface)) padding-box,
-    var(--slice-image) border-box;
+    var(--deep) border-box;
 }
 .sess {
   font-weight: 500;
@@ -218,10 +215,11 @@ h2.hf {
     background-color var(--dur-press),
     box-shadow var(--dur-press);
 }
-/* The drop target: the whole group block, its row and its open projects, outlined in blue with a faint fill. */
+/* The drop target: the whole group block, its row and its open projects, outlined in the chart mark's periwinkle with a
+   faint fill, thinner and softer than the focus ring so the two never look alike. */
 .pgrp.drop-target {
   background: rgb(47 86 176 / 6%);
-  box-shadow: inset 0 0 0 2px var(--action);
+  box-shadow: inset 0 0 0 1.5px var(--mark);
 }
 
 /* A folding row's arrow follows its name, so the dots and plus at the right end never cover it (4.1). */
@@ -300,18 +298,20 @@ h2.hf {
     scale: 1;
   }
 }
-/* While a project is dragged its slot closes up, as in the Claude desktop app's Code sidebar. */
+/* While a project is dragged its slot closes up, as in the Claude desktop app's Code sidebar: its neighbours slide
+   together over 130ms. The drop lands at once, so only the closing is animated. */
 .drag-source {
   height: 0;
   overflow: hidden;
   visibility: hidden;
+  transition: height var(--dur-slot) var(--ease-out);
 }
 /* The lifted project: a compact flat pill under the pointer. */
 .lift {
   width: max-content;
   max-width: 240px;
   background: var(--surface);
-  border: 1px solid var(--action);
+  border: 1px solid var(--line-strong);
   box-shadow: var(--shadow-pop);
   cursor: grabbing;
 }
@@ -340,6 +340,22 @@ h2.hf {
 }
 .name-hint {
   padding-left: 26px;
+}
+/* Folds grow open from nothing; closing is at once, since the rows below should be there when the user looks. */
+.psec,
+.tree,
+.steps {
+  overflow: clip;
+  /* Room for focus rings and the drop outline at the fold's edge. */
+  overflow-clip-margin: 4px;
+  transition: height var(--dur-fold) var(--ease-out);
+}
+@starting-style {
+  .psec,
+  .tree,
+  .steps {
+    height: 0;
+  }
 }
 .steps.gp {
   margin-left: var(--space-4);
@@ -550,7 +566,8 @@ h2.hf {
   font-size: var(--text-composer);
   line-height: 24px;
   padding: 6px var(--space-1);
-  overflow: auto;
+  /* Hidden until the text passes the cap, so no scrollbar's width adds a blank second line. */
+  overflow-y: hidden;
   display: block;
 }
 .box textarea::placeholder {

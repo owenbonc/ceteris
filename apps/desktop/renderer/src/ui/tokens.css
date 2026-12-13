@@ -63,6 +63,7 @@
   /* Durations (DESIGN.md Motion). */
   --dur-out: 100ms;
   --dur-press: 120ms;
+  --dur-slot: 130ms;
   --dur-hover: 150ms;
   --dur-fold: 180ms;
   --dur-panel: 200ms;
@@ -74,6 +75,8 @@
   --font: 'Google Sans Flex Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-code: 'Google Sans Code Variable', ui-monospace, monospace;
   color-scheme: light;
+  /* Lets a fold grow from nothing to its natural height. */
+  interpolate-size: allow-keywords;
 }
 
 *,

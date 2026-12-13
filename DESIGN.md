@@ -135,7 +135,7 @@ Everything else follows software people already know. The sidebar works like a c
 - Plum text in two weights of ink. Colour is never used for text except the action blue and the status colours.
 - The aurora slice is used for selection and primary action only.
 - Icons drawn in one 1.75 stroke on a 24 grid; a text label only when it carries information.
-- Tabular figures for every number.
+- Tabular figures for every number, and never for prose.
 
 ## Colors
 
@@ -202,7 +202,7 @@ Flat by default. Cards are separated by a hairline and white space, never by a s
 
 ## Shapes
 
-Corners are concentric and never go below half their container's radius: cards at 16px hold controls at 10px and chips at 8px, and dialogs at 20px hold controls at 10px. Small icon buttons are 32px (24px for row pluses and dots) and carry an invisible hit slop of 6px around them. Round things are only the Explanations coin, the rail's action circles, the brand mark and the group pill on the start screen.
+Corners are concentric and never go below half their container's radius: cards at 16px hold controls at 10px and chips at 8px, and dialogs at 20px hold controls at 10px. Icons drawn at 15px take a 2.1 stroke, so their line matches the 18px icons' 1.75. Small icon buttons are 32px (24px for row pluses and dots) and carry an invisible hit slop of 6px around them. Round things are only the Explanations coin, the rail's action circles, the brand mark and the group pill on the start screen.
 
 ## Components
 
@@ -220,9 +220,9 @@ White, hairline border, 8px corners, 13px text. A chip that is a choice shows a 
 White, hairline border, 16px corners, no shadow, never nested. A header row (title at 600, end actions) sits above a hairline divider; dividers and space separate the content. Every card that reports numbers carries the expand button in its header.
 
 ### Sidebar rows
-8px by 7px padding, 10px corners. Hover fills with plum at 7 percent. The selected step takes the selected slice. A folding row's arrow sits right after its name. A row's three dots and its plus show only on hover or keyboard focus, fading in over 140ms while growing from 0.9, over the count, so nothing moves.
+8px by 7px padding, 10px corners. Hover fills with plum at 7 percent. The selected row takes the selected slice and weight 600, so where you are never rests on the slice's 1.21:1 tint alone. A folding row's arrow sits right after its name. A row's three dots and its plus show only on hover or keyboard focus, fading in over 140ms while growing from 0.9, over the count, so nothing moves.
 
-**New and its square** (Owen, December 13): New is a 36px-tall row with a plus and "New"; on the start screen it takes the selected slice as its fill, like any current row. Beside it, 6px apart, sits a 36px square with 10px corners and a folder-with-plus icon ("Open a project or start a group"), a second, special kind of New whose menu holds Open project and New group. It rests transparent and fills with plum at 8 percent on hover. On the start screen it wears a 2px ring of the same selected slice (pink into lavender) around a white face, so the filled New and the ringed square read as a pair. The blue focus ring sits 2px outside it, so focus and the ring never look alike.
+**New and its square** (Owen, December 13): New is a 36px-tall row with a plus and "New"; on the start screen it takes the selected slice as its fill, like any current row. Beside it, 6px apart, sits a 36px square with 10px corners and a folder-with-plus icon ("Open a project or start a group"), a second, special kind of New whose menu holds Open project and New group. It rests transparent and fills with plum at 8 percent on hover. On the start screen it wears a soft 2px ring of the primary slice (periwinkle into blue, `--deep`) around a white face, while New keeps its pink-into-lavender fill (Owen, December 13). The ring is the pale gradient, the focus ring a solid action blue drawn 2px outside it, so focus and the ring never look alike.
 
 ### Fields
 - **Select** (`Select`): a compact picker, as the wireframes' "lwage ⌄": the chosen label at 500 and a small chevron in a 10px-cornered white control with a hairline border, 5px by 10px padding. Hover and open darken the border to soft plum; the chevron turns over 180ms. Its list is the menu surface with a tick on the current choice and an optional hint per option; arrow keys, typeahead, Enter and Escape behave as the operating system's. Its accessible name is its label, for when the words beside it say what it picks.
@@ -239,6 +239,12 @@ White, hairline border, 16px corners, no shadow, never nested. A header row (tit
 - **Empty state** (`EmptyState`): centred in the empty place, 32px by 24px padding: an optional 24px soft plum icon, a line at 600 saying what goes here, a small soft plum sentence if needed, and the one action that fills it.
 - **How-to hint** (`Hint`, `useHintDone`): a small soft plum line ("Drag a variable in") where something is empty, shown until the user first does its action, in either explanation setting; the step calls `done()` when the action happens, and Settings › Show tips again brings every hint back. Screen readers skip the hint, because the control's own accessible name carries the instruction.
 
+### Dragging a project into a group
+The project lifts after 4px into a flat pill under the pointer: white, a hairline-strong border and the popover shadow, so it never reads as focused. Its slot closes as its neighbours slide together over 130ms (`--dur-slot`, ease-out). A group's whole block is the drop target, open or closed, empty or not: a 1.5px chart-mark (#5B6BD0) inset outline with a 6 percent blue fill, thinner and softer than the 2px focus ring. The drop lands at once.
+
+### Brand mark
+The approved app icon (`docs/design/app-icon.svg`, bundled) at 22px beside the name at the top of the sidebar.
+
 ### Status symbols
 A symbol in its status colour, 20px with a 2 stroke: a ticked circle (looks fine), a triangle (violated), a question circle (can't be tested), a pen (reasoned through) and a dashed ring (not checked). The words are in the tooltip and accessible name, and a legend sits on Check and in Help.
 
@@ -250,7 +256,9 @@ A 32px round button at the right of every top bar that flips on its vertical axi
 
 ## Motion
 
-Motion reports a change of state and nothing else. Durations are tokens: `--dur-out` 100ms (exits and the hover plus fading out), `--dur-press` 120ms (press and tooltips), `--dur-hover` 150ms (hover, menus and the step cross-fade), `--dur-fold` 180ms (folds, the sidebar's collapse, the dragged project's slot), `--dur-panel` 200ms (scrims, turning chevrons), `--dur-dialog` 220ms, `--dur-expand` 240ms (a card growing into the expanded view), `--dur-drawer` 280ms (the side peek) and `--dur-flip` 400ms (the coin). Entrances ease out with `cubic-bezier(.23,1,.32,1)`; the side peek uses the drawer curve `cubic-bezier(.32,.72,0,1)`. Everything is a transition, so it can be reversed mid-way. Under reduced motion, movement and scaling stop and only opacity and colour change.
+Motion reports a change of state and nothing else. Durations are tokens: `--dur-out` 100ms (exits and the hover plus fading out), `--dur-press` 120ms (press and tooltips), `--dur-hover` 150ms (hover, menus and the step cross-fade), `--dur-fold` 180ms (folds, the sidebar's collapse, the dragged project's slot), `--dur-panel` 200ms (scrims, turning chevrons), `--dur-dialog` 220ms, `--dur-expand` 240ms (a card growing into the expanded view), `--dur-drawer` 280ms (the side peek) and `--dur-flip` 400ms (the coin). Entrances ease out with `cubic-bezier(.23,1,.32,1)`; the side peek uses the drawer curve `cubic-bezier(.32,.72,0,1)`.
+
+View transitions (`ui/transition.ts`) carry the bigger changes: moving between steps cross-fades the main area over 150ms; folding the sidebar to its rail and back morphs over 180ms; an expanded card grows out of its card over 240ms, sharing one `view-transition-name`. A new transition interrupts the one running. Folds in the sidebar grow open from nothing over 180ms and close at once. Everything is a transition, so it can be reversed mid-way. Under reduced motion, movement and scaling stop and only opacity and colour change.
 
 ## Do's and Don'ts
 

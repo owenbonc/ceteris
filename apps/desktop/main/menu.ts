@@ -1,16 +1,6 @@
 // The app menu. File's commands go to the renderer, which carries them out as its own buttons do (4.1, 5.1).
-import type { MenuCommand, SampleName } from '@ceteris/contracts';
+import { SAMPLES, sampleName, type MenuCommand } from '@ceteris/contracts';
 import { Menu, type BrowserWindow, type MenuItemConstructorOptions } from 'electron';
-
-// Each sample with a line saying what it holds (5.1).
-const SAMPLES: [SampleName, string, string][] = [
-  ['wage1', 'WAGE1', '526 workers, 1976: wages, education, experience, tenure'],
-  ['wage2', 'WAGE2', '935 men, 1980: monthly earnings, education, IQ'],
-  ['gpa1', 'GPA1', '141 students, 1994: college GPA, high school GPA, ACT score'],
-  ['hprice1', 'HPRICE1', '88 houses, 1990: price, lot size, floor area, bedrooms'],
-  ['ceosal1', 'CEOSAL1', '209 CEOs, 1990: salary, firm sales, return on equity'],
-  ['401ksubs', '401KSUBS', '9,275 households, 1991: 401(k) eligibility, participation, income'],
-];
 
 export function appMenu(window: () => BrowserWindow | null): Menu {
   const send = (command: MenuCommand) => () => window()?.webContents.send('ceteris:app:menu', command);
@@ -19,7 +9,10 @@ export function appMenu(window: () => BrowserWindow | null): Menu {
     { label: 'Open Project…', accelerator: 'CmdOrCtrl+O', click: send({ command: 'open' }) },
     {
       label: 'Open Sample Dataset',
-      submenu: SAMPLES.map(([sample, label, sublabel]) => ({ label, sublabel, toolTip: sublabel, click: send({ command: 'sample', sample }) })),
+      submenu: sampleName.options.map((sample) => {
+        const { label, holds } = SAMPLES[sample];
+        return { label, sublabel: holds, toolTip: holds, click: send({ command: 'sample', sample }) };
+      }),
     },
     { type: 'separator' },
     { label: 'Save', accelerator: 'CmdOrCtrl+S', click: send({ command: 'save' }) },
