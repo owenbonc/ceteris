@@ -1,4 +1,4 @@
-import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectPlace, type TermRecipe, type TestRequest } from '@ceteris/contracts';
+import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectPlace, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import { EngineError, type Bridge, type Restore } from '@ceteris/engine-bridge';
 import { modelLabel } from '@ceteris/project';
 import { createHash } from 'node:crypto';
@@ -440,7 +440,7 @@ describe('a column’s type', () => {
     await ready();
     const { runs } = session().project;
     const entries = session().log.length;
-    const square = { kind: 'power', inputs: ['wage'], params: { power: 2 } } as const;
+    const square: ColumnRecipe = { kind: 'power', inputs: ['wage'], params: { power: 2 } };
     await store.actions.setColumnRecipe(file, 'lwage', square);
     await store.actions.setColumnRecipe(file, 'lwage', null);
     expect(session().project.datasets[0]?.meta.columns[0]).toEqual({ name: 'lwage', kind: 'numeric' });
