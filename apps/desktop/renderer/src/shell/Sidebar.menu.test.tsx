@@ -1,0 +1,186 @@
+// @vitest-environment jsdom
+import type { ProjectGroup, RecentProject } from '@ceteris/contracts';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { actions } from '../state';
+import { TipProvider } from '../ui/buttons';
+import { Sidebar } from './Sidebar';
+
+const project = (id: string, name: string, daysAgo: number, created: string): RecentProject => ({
+  id,
+  path: `/p/${id}.ctrs`,
+  name,
+  openedAt: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
+  createdAt: created,
+  stage: 'datasets',
+  datasets: [],
+  estimands: [],
+});
+const wages = project('w', 'Returns to education', 0, '2026-12-01T09:00:00.000Z');
+const crime = project('c', 'Crime and police', 1, '2026-12-03T09:00:00.000Z');
+const houses = project('h', 'House prices', 2, '2026-12-02T09:00:00.000Z');
+const groups: ProjectGroup[] = [{ id: 'g', name: 'Dissertation', projects: ['h'] }];
+
+const answers: Record<string, unknown> = {};
+const invoke = vi.fn((channel: string, _input?: unknown) => Promise.resolve(answers[channel]));
+
+beforeEach(async () => {
+  Element.prototype.scrollIntoView = () => undefined;
+  Object.assign(answers, {
+    'settings:get': { explanations: 'concise', tipsDone: [] },
+    'sidebar:get': { first: 'groups', sort: 'recent' },
+    'project:recent': [wages, crime, houses],
+    'project:archived': [],
+    'groups:list': groups,
+    'project:recoverable': [],
+  });
+  vi.stubGlobal('ceteris', { invoke, on: () => () => undefined });
+  render(
+    <TipProvider>
+      <Sidebar />
+    </TipProvider>,
+  );
+  await act(() => Promise.resolve());
+});
+
+afterEach(async () => {
+  cleanup();
+  // The store outlives each render: put the layout back as main would have kept it.
+  await act(() => actions.setSidebarLayout({ first: 'groups', sort: 'recent' }));
+  invoke.mockClear();
+  vi.restoreAllMocks();
+});
+
+const side = () => screen.getByRole('complementary', { name: 'Sidebar' });
+const sections = () => [...side().querySelectorAll('[data-section]')].map((s) => s.getAttribute('data-section'));
+const loose = () => [...side().querySelectorAll('[data-section="projects"] .sess')].map((b) => b.textContent);
+const menuItems = (name: string) => within(screen.getByRole('menu', { name })).getAllByRole('menuitem').map((i) => i.textContent);
+
+test('right-clicking the sidebar’s empty area opens its menu: New project, New group, Sort by, the move, Collapse all, Expand all', async () => {
+  fireEvent.contextMenu(screen.getByRole('navigation', { name: 'Projects' }));
+  expect(await screen.findByRole('menu', { name: 'Sidebar menu' })).toBeTruthy();
+  expect(menuItems('Sidebar menu')).toEqual(['New project', 'New group', 'Sort by', 'Move Groups below Projects', 'Collapse all', 'Expand all']);
+  expect(within(screen.getByRole('menu', { name: 'Sidebar menu' })).getByRole('separator')).toBeTruthy();
+});
+
+test('right-clicking a section heading opens the sidebar’s menu too, and New group names a group in place', async () => {
+  const user = userEvent.setup();
+  fireEvent.contextMenu(screen.getByText('Projects'));
+  await user.click(await screen.findByRole('menuitem', { name: 'New group' }));
+  await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Name the new group' })); });
+});
+
+test('on a project’s or a group’s row the same gesture opens that row’s own menu', async () => {
+  fireEvent.contextMenu(screen.getByRole('button', { name: 'Crime and police' }));
+  expect(await screen.findByRole('menu', { name: 'Project menu' })).toBeTruthy();
+  expect(screen.queryByRole('menu', { name: 'Sidebar menu' })).toBeNull();
+  expect(within(screen.getByRole('menu', { name: 'Project menu' })).getByRole('menuitem', { name: /^Archive/ })).toBeTruthy();
+  await userEvent.setup().keyboard('{Escape}');
+  await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
+
+  fireEvent.contextMenu(screen.getByRole('button', { name: 'Dissertation' }));
+  expect(await screen.findByRole('menu', { name: 'Group menu' })).toBeTruthy();
+  expect(screen.queryByRole('menu', { name: 'Sidebar menu' })).toBeNull();
+});
+
+test('Shift+F10 opens the menu of what has focus: a row’s own, or the sidebar’s on a heading', async () => {
+  const user = userEvent.setup();
+  screen.getByRole('button', { name: 'Crime and police' }).focus();
+  await user.keyboard('{Shift>}{F10}{/Shift}');
+  expect(await screen.findByRole('menu', { name: 'Project menu' })).toBeTruthy();
+  await user.keyboard('{Escape}');
+  await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
+
+  screen.getByRole('button', { name: 'Groups' }).focus();
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'ContextMenu' });
+  expect(await screen.findByRole('menu', { name: 'Sidebar menu' })).toBeTruthy();
+});
+
+test('Sort by shows the current choice and orders each group and Projects, kept in the app’s settings', async () => {
+  const user = userEvent.setup();
+  expect(loose()).toEqual(['Returns to education', 'Crime and police']);
+  fireEvent.contextMenu(screen.getByRole('navigation', { name: 'Projects' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Sort by' }));
+  expect((await screen.findByRole('menuitemradio', { name: 'Recent' })).getAttribute('aria-checked')).toBe('true');
+  // jsdom lays nothing out, so the pointer's path to the submenu can't be followed: the choice is clicked where it is.
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Name' }));
+  expect(loose()).toEqual(['Crime and police', 'Returns to education']);
+  await waitFor(() => { expect(invoke).toHaveBeenCalledWith('sidebar:set', { first: 'groups', sort: 'name' }); });
+});
+
+test('Move Groups below Projects swaps the sections, and the menu then offers the way back', async () => {
+  const user = userEvent.setup();
+  expect(sections()).toEqual(['groups', 'projects']);
+  fireEvent.contextMenu(screen.getByRole('navigation', { name: 'Projects' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Move Groups below Projects' }));
+  expect(sections()).toEqual(['projects', 'groups']);
+  await waitFor(() => { expect(invoke).toHaveBeenCalledWith('sidebar:set', { first: 'projects', sort: 'recent' }); });
+  fireEvent.contextMenu(screen.getByRole('navigation', { name: 'Projects' }));
+  expect(await screen.findByRole('menuitem', { name: 'Move Groups above Projects' })).toBeTruthy();
+});
+
+test('Alt with the arrows on a focused heading swaps the sections, keeps the focus there and says so', async () => {
+  const user = userEvent.setup();
+  const heading = screen.getByRole('button', { name: 'Groups' });
+  expect(heading.getAttribute('aria-keyshortcuts')).toBe('Alt+ArrowUp Alt+ArrowDown');
+  heading.focus();
+  await user.keyboard('{Alt>}{ArrowUp}{/Alt}');
+  expect(sections()).toEqual(['groups', 'projects']);
+  await user.keyboard('{Alt>}{ArrowDown}{/Alt}');
+  expect(sections()).toEqual(['projects', 'groups']);
+  expect(document.activeElement).toBe(heading);
+  expect(side().querySelector('.sr-said')?.textContent).toBe('Groups moved below Projects.');
+  screen.getByText('Projects').focus();
+  await user.keyboard('{Alt>}{ArrowDown}{/Alt}');
+  expect(sections()).toEqual(['groups', 'projects']);
+  expect(side().querySelector('.sr-said')?.textContent).toBe('Groups moved above Projects.');
+});
+
+test('Collapse all folds every group; Expand all opens the Groups section and every group', async () => {
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Groups' }));
+  fireEvent.contextMenu(screen.getByRole('navigation', { name: 'Projects' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Expand all' }));
+  expect(screen.getByRole('button', { name: 'Groups' }).getAttribute('aria-expanded')).toBe('true');
+  expect(screen.getByRole('button', { name: 'Dissertation' }).getAttribute('aria-expanded')).toBe('true');
+  expect(screen.getByRole('button', { name: 'House prices' })).toBeTruthy();
+  fireEvent.contextMenu(screen.getByRole('navigation', { name: 'Projects' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Collapse all' }));
+  expect(screen.getByRole('button', { name: 'Dissertation' }).getAttribute('aria-expanded')).toBe('false');
+  expect(screen.queryByRole('button', { name: 'House prices' })).toBeNull();
+});
+
+test('Archive leaves the sidebar; Search lists the project under Archived, where Shift+Enter restores it and Enter opens it', async () => {
+  const user = userEvent.setup();
+  const open = vi.spyOn(actions, 'openProject').mockResolvedValue();
+  fireEvent.contextMenu(screen.getByRole('button', { name: 'Crime and police' }));
+  answers['project:archived'] = ['c'];
+  await user.click(await screen.findByRole('menuitem', { name: /Archive/ }));
+  expect(invoke).toHaveBeenCalledWith('project:archive', { projectId: 'c', archived: true });
+  await waitFor(() => { expect(screen.queryByRole('button', { name: 'Crime and police' })).toBeNull(); });
+
+  await user.keyboard('{Control>}k{/Control}');
+  const palette = screen.getByRole('dialog', { name: 'Search' });
+  await waitFor(() => { expect(document.activeElement?.getAttribute('role')).toBe('combobox'); });
+  expect(within(palette).queryByText('Crime and police')).toBeNull();
+  await user.keyboard('{ArrowLeft}');
+  expect(within(palette).getByRole('tab', { selected: true }).textContent).toBe('Archived');
+  expect(within(palette).getAllByRole('option').map((o) => o.textContent)).toEqual([expect.stringContaining('Crime and police')]);
+  expect(within(palette).getByText('Restore')).toBeTruthy();
+
+  answers['project:archived'] = [];
+  await user.keyboard('{Shift>}{Enter}{/Shift}');
+  expect(invoke).toHaveBeenCalledWith('project:archive', { projectId: 'c', archived: false });
+  await waitFor(() => { expect(within(palette).queryAllByRole('option')).toEqual([]); });
+  expect(open).not.toHaveBeenCalled();
+  await user.keyboard('{Escape}');
+  await waitFor(() => { expect(screen.getByRole('button', { name: 'Crime and police' })).toBeTruthy(); });
+
+  answers['project:archived'] = ['c'];
+  await act(() => actions.archiveProject('c', true));
+  await user.keyboard('{Control>}k{/Control}');
+  await waitFor(() => { expect(document.activeElement?.getAttribute('role')).toBe('combobox'); });
+  await user.keyboard('{ArrowLeft}{Enter}');
+  expect(open).toHaveBeenCalledWith('/p/c.ctrs', undefined);
+});

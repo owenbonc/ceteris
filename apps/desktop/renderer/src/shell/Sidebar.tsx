@@ -16,7 +16,7 @@ import {
 } from '@dnd-kit/core';
 import type { ProjectGroup, SidebarLayout } from '@ceteris/contracts';
 import { projectSummary } from '@ceteris/project';
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type Ref } from 'react';
+import { cloneElement, useEffect, useId, useMemo, useRef, useState, type ReactElement, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type Ref } from 'react';
 import { actions, useArchived, useGroups, useRecentProjects, useRoute, useSession, useSidebarLayout, type Route } from '../state';
 import { IconButton, Tip, cx } from '../ui/buttons';
 import { ConfirmDialog } from '../ui/overlays';
@@ -369,10 +369,13 @@ function SectionZone({ section, dragged, children }: { section: Section; dragged
   );
 }
 
-/** What makes a section's heading its handle: it drags to swap the two sections and moves with Alt and the up or down arrow (4.1). */
-function useSectionHandle(section: Section, keysId: string, onMove: (section: Section, up: boolean) => void) {
+/**
+ * Makes a section's heading its handle (4.1): it drags to swap the two sections and moves with Alt and the up or down
+ * arrow. Inside the DndContext, which a hook in the sidebar itself would sit outside of.
+ */
+function SectionHandle({ section, keysId, onMove, children }: { section: Section; keysId: string; onMove: (section: Section, up: boolean) => void; children: ReactElement<Record<string, unknown>> }) {
   const { setNodeRef, listeners } = useDraggable({ id: `section:${section}`, data: { kind: 'section', name: SECTION_NAMES[section] } });
-  return {
+  return cloneElement(children, {
     ref: setNodeRef,
     ...listeners,
     'data-row': section,
@@ -383,7 +386,7 @@ function useSectionHandle(section: Section, keysId: string, onMove: (section: Se
       event.preventDefault();
       onMove(section, event.key === 'ArrowUp');
     },
-  };
+  });
 }
 
 /** reveal: a group Search opened, which unfolds and takes focus; n tells one opening of the same group from the next. */
@@ -455,8 +458,6 @@ function Expanded({
     say(movedWords(first));
   };
   const moveSection = (section: Section, up: boolean) => { putFirst(up ? section : other(section), true); };
-  const groupsHandle = useSectionHandle('groups', keysId, moveSection);
-  const projectsHandle = useSectionHandle('projects', keysId, moveSection);
 
   const names = useMemo(() => new Map(list.groups.map((g) => [`group:${g.group.id}`, g.group.name])), [list.groups]);
   const place = (id: string | number) => (id === 'projects' ? 'Projects' : (names.get(String(id)) ?? ''));
@@ -534,10 +535,12 @@ function Expanded({
       <SectionZone key="groups" section="groups" dragged={dragged}>
         <div className="sechrow hover-row">
           <h2 className="hf">
-            <button type="button" className="sech" aria-expanded={groupsOpen} onClick={() => { setGroupsOpen(!groupsOpen); }} {...groupsHandle}>
-              Groups
-              <Icon name="chev" small className="tw" />
-            </button>
+            <SectionHandle section="groups" keysId={keysId} onMove={moveSection}>
+              <button type="button" className="sech" aria-expanded={groupsOpen} onClick={() => { setGroupsOpen(!groupsOpen); }}>
+                Groups
+                <Icon name="chev" small className="tw" />
+              </button>
+            </SectionHandle>
           </h2>
           <IconButton icon="plus" size="sm" label="New group" className="gplus" onClick={() => { newGroup(); }} />
         </div>
@@ -607,9 +610,11 @@ function Expanded({
         <GroupBlock id="projects" label="Projects" valid={active?.kind === 'project' && active.groupId !== null}>
           <div className="sechrow">
             <h2 className="hf">
-              <span className="sech" tabIndex={0} {...projectsHandle}>
-                Projects
-              </span>
+              <SectionHandle section="projects" keysId={keysId} onMove={moveSection}>
+                <span className="sech" tabIndex={0}>
+                  Projects
+                </span>
+              </SectionHandle>
             </h2>
           </div>
           {list.loose.map((p) => row(p, null))}

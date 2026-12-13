@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
@@ -37,6 +37,15 @@ test('a step that throws keeps the sidebar and the File menu, and going to anoth
   });
   expect(screen.getByRole('heading', { name: 'What do you want to find out?' })).toBeTruthy();
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('both sections show before anything exists: the Groups heading open with nothing under it, its plus within reach', () => {
+  render(<App />);
+  const side = within(screen.getAllByRole('complementary', { name: 'Sidebar' }).at(-1) ?? document.body);
+  expect(side.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Groups', 'Projects']);
+  expect(side.getByRole('button', { name: 'Groups' }).getAttribute('aria-expanded')).toBe('true');
+  expect(side.getByRole('button', { name: 'New group' })).toBeTruthy();
+  expect(side.queryAllByRole('button', { name: /project menu|group menu/ })).toEqual([]);
 });
 
 test('no label anywhere says Open project, Open file or Open saved work: the control is Import project (4.1)', async () => {
