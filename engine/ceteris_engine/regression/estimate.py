@@ -11,7 +11,7 @@ from statsmodels.regression.linear_model import RegressionResultsWrapper
 from .. import EngineError
 from ..contracts import EstimateResult, ModelSpec
 
-# Rule 10: a model under this many observations carries the HC3 column, and its conclusion follows HC3.
+# Rule 10: once an estimand has a model under this many observations, its unclustered models carry the HC3 column.
 SMALL_SAMPLE = 250
 # A row with leverage this close to 1 alone identifies a term, so robust SEs for that term mean nothing.
 SELF_FIT = 1 - 1e-8
@@ -150,8 +150,15 @@ def fit(frame: pd.DataFrame, spec: ModelSpec, *, small_sample: bool) -> Fit:
     se = spec["se"]
     model = ols(s.endog, s.exog, se, s.groups)
     classical = model if se == "classical" else ols(s.endog, s.exog, "classical", None)
-    small = small_sample or len(s.endog) < SMALL_SAMPLE
-    return Fit(s, model, classical, ols(s.endog, s.exog, "HC3", None) if small else None)
+    hc3 = ols(s.endog, s.exog, "HC3", None) if follows_hc3(se, small_sample, s) else None
+    return Fit(s, model, classical, hc3)
+
+
+def follows_hc3(se: str, small_sample: bool, s: Sample) -> bool:
+    """Rule 10: once the estimand has a model under 250 observations, an unclustered model carries the HC3 column
+    and its conclusion follows HC3. A clustered model's conclusion follows its cluster-robust SE, since HC3 ignores
+    the grouping."""
+    return se != "cluster" and (small_sample or len(s.endog) < SMALL_SAMPLE)
 
 
 def inference_df(results: RegressionResultsWrapper) -> int:
@@ -166,11 +173,11 @@ def conclusion(p: float, hc3: dict | None, se: str) -> Conclusion:
     rejects = hc3["p"] < 0.05
     if (p < 0.05) == rejects:
         return Conclusion(rejects, "")
-    label = {"classical": "classical SEs", "cluster": "cluster-robust SEs"}.get(se, se)
+    label = "classical SEs" if se == "classical" else se
     return Conclusion(
         rejects,
-        f" Borderline: {label} and HC3 disagree at the 5 percent level, and the conclusion follows HC3, as it does "
-        "for every estimand with a model under 250 observations.",
+        f" Borderline: {label} and HC3 disagree at the 5 percent level, and the conclusion follows HC3, since the "
+        "estimand has a model under 250 observations.",
     )
 
 
@@ -192,8 +199,8 @@ def estimate(frame: pd.DataFrame, spec: ModelSpec, *, focus: str, small_sample: 
     """OLS of spec's outcome on its regressors and a constant, leaving out rows missing any of them and spec's
     excludeRows (original row positions, the frame's index).
 
-    Every number under spec's SE type, classical SEs beside it, and the hc3 column when small_sample is set or the
-    model has under 250 observations. mde: 2.8 times focus's SE under the SE the conclusion follows.
+    Every number under spec's SE type, classical SEs beside it, and the hc3 column when follows_hc3. mde: 2.8 times
+    focus's SE under the SE the conclusion follows.
     Raises EngineError("collinear", terms=[...]) on perfect collinearity (MLR.3).
     """
     if focus not in spec["regressors"]:

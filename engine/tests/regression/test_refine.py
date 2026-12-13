@@ -2,7 +2,7 @@ import json
 
 import numpy as np
 import pytest
-from reference import EXAMPLE_76, close, example76, native, printed
+from reference import EXAMPLE_76, PANEL, close, example76, native, printed, workers
 from scipy import stats
 
 from ceteris_engine import EngineError
@@ -184,6 +184,48 @@ def test_when_hc1_and_hc3_disagree_at_5_percent_the_reading_is_borderline_and_fo
     assert result["p"] < 0.05 <= result["hc3"]["p"]
     assert result["reading"].startswith("No evidence at the 5 percent level against PC = ")
     assert "Borderline: HC1 and HC3 disagree at the 5 percent level" in result["reading"]
+
+
+CLUSTERED = {"outcome": "lwage", "regressors": PANEL, "se": "cluster", "clusterBy": "nr"}
+CONFOUNDER = " For a causal question, a confounder belongs in the model whatever its significance."
+
+
+def test_in_a_small_sample_estimand_a_clustered_t_test_follows_its_cluster_p_with_no_hc3_column(wooldridge_data):
+    panel = workers(wooldridge_data)
+    test = {"kind": "linear", "combination": combination(("educ", 1)), "value": 0, "direction": "+"}
+    result = restriction_test(panel, CLUSTERED, test, small_sample=True)
+    fit = native(panel, "lwage", PANEL, "cluster", groups=panel["nr"].to_numpy())
+    assert result["df"] == [29]
+    close(result["statistic"], fit.tvalues["educ"])
+    close(result["p"], fit.pvalues["educ"])
+    close(result["oneSidedP"], stats.t.sf(fit.tvalues["educ"], 29))
+    assert "hc3" not in result
+    assert result["reading"] == "No evidence at the 5 percent level against educ = 0." + CONFOUNDER
+
+
+def test_in_the_same_small_sample_estimand_an_unclustered_t_test_carries_hc3_and_follows_it(wooldridge_data):
+    panel = workers(wooldridge_data)
+    test = {"kind": "linear", "combination": combination(("educ", 1)), "value": 0}
+    result = restriction_test(panel, spec("HC1", PANEL), test, small_sample=True)
+    hc3 = native(panel, "lwage", PANEL, "HC3")
+    close(result["hc3"]["statistic"], hc3.tvalues["educ"])
+    close(result["hc3"]["p"], hc3.pvalues["educ"])
+    assert result["reading"] == "The data reject educ = 0 at the 5 percent level."
+
+
+def test_in_a_small_sample_estimand_a_clustered_joint_test_follows_its_cluster_p_with_no_hc3_column(wooldridge_data):
+    panel = workers(wooldridge_data)
+    result = restriction_test(panel, CLUSTERED, {"kind": "joint", "terms": ["educ", "union"]}, small_sample=True)
+    reference, hc3 = (
+        native(panel, "lwage", PANEL, se, groups=panel["nr"].to_numpy()).f_test("educ = 0, union = 0")
+        for se in ("cluster", "HC3")
+    )
+    assert hc3.pvalue < 0.05 <= reference.pvalue
+    assert result["df"] == [2, 29]
+    close(result["statistic"], float(np.squeeze(reference.fvalue)))
+    close(result["p"], float(reference.pvalue))
+    assert "hc3" not in result
+    assert result["reading"] == "No evidence at the 5 percent level that educ and union matter together." + CONFOUNDER
 
 
 def test_a_test_on_a_term_outside_the_model_or_with_repeated_restrictions_is_refused(wage):
@@ -394,3 +436,23 @@ def test_an_interaction_reads_at_the_sample_mean_by_default_and_carries_hc3_in_a
     at_mean = hc3.t_test(f"educ + {mean!r} * femeduc = 0")
     close(effect["hc3"]["se"], float(np.squeeze(at_mean.sd)))
     close(effect["hc3"]["ci"], np.squeeze(at_mean.conf_int()).tolist())
+
+
+def test_in_a_small_sample_estimand_a_clustered_helper_follows_its_cluster_se_with_no_hc3_column(wooldridge_data):
+    panel = workers(wooldridge_data)
+    regressors = ["educ", "exper", "expersq", "union", "married"]
+    model = {"outcome": "lwage", "regressors": regressors, "se": "cluster", "clusterBy": "nr"}
+    request = {"kind": "quadratic", "term": "exper", "square": "expersq"}
+    result = helper(panel, model, request, recipes=[], small_sample=True)
+    fit = native(panel, "lwage", regressors, "cluster", groups=panel["nr"].to_numpy())
+    marginal = fit.t_test(f"exper + {2 * float(panel.exper.mean())!r} * expersq = 0")
+    close(result["marginal"]["estimate"], float(np.squeeze(marginal.effect)))
+    close(result["marginal"]["se"], float(np.squeeze(marginal.sd)))
+    close(result["marginal"]["ci"], np.squeeze(marginal.conf_int()).tolist())
+    b1, b2 = fit.params["exper"], fit.params["expersq"]
+    gradient = np.array([-1 / (2 * b2), b1 / (2 * b2**2)])
+    se = np.sqrt(gradient @ fit.cov_params().loc[["exper", "expersq"], ["exper", "expersq"]] @ gradient)
+    half = stats.t.ppf(0.975, 29) * se
+    close(result["turningPoint"]["se"], se)
+    close(result["turningPoint"]["ci"], [-b1 / (2 * b2) - half, -b1 / (2 * b2) + half])
+    assert "hc3" not in result["marginal"] and "hc3" not in result["turningPoint"]

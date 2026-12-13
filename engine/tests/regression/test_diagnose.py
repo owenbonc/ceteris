@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import statsmodels.formula.api as smf
-from reference import EXAMPLE_76, SE_TYPES, close, example76, native, printed
+from reference import EXAMPLE_76, SE_TYPES, close, example76, native, printed, workers
 from scipy import stats
 from statsmodels.graphics.gofplots import ProbPlot
 from statsmodels.stats.diagnostic import het_breuschpagan, linear_reset
@@ -81,6 +81,46 @@ def test_reset_under_cluster_ses_is_the_cluster_robust_f_on_the_powers_of_the_fi
     assert result["df"] == [2, 544]
     close(result["statistic"], float(np.squeeze(reference.fvalue)))
     close(result["p"], float(reference.pvalue))
+
+
+def test_in_a_small_sample_estimand_a_clustered_reset_follows_its_cluster_f_with_no_hc3_column(wooldridge_data):
+    panel = workers(wooldridge_data)
+    regressors = ["educ", "exper", "union"]
+    model = {"outcome": "lwage", "regressors": regressors, "se": "cluster", "clusterBy": "nr"}
+    result = diagnostic_test(panel, model, "reset", small_sample=True)
+    yhat = native(panel, "lwage", regressors, "classical").fittedvalues
+    augmented = panel.assign(z=(yhat - yhat.mean()) / yhat.std())
+    reference, hc3 = (
+        native(augmented, "lwage", [*regressors, "I(z**2)", "I(z**3)"], se, groups=panel["nr"].to_numpy()).f_test(
+            "I(z ** 2) = 0, I(z ** 3) = 0"
+        )
+        for se in ("cluster", "HC3")
+    )
+    assert reference.pvalue < 0.05 <= hc3.pvalue
+    assert result["df"] == [2, 29]
+    close(result["statistic"], float(np.squeeze(reference.fvalue)))
+    close(result["p"], float(reference.pvalue))
+    assert "hc3" not in result
+    assert result["reading"].startswith("RESET rejects at the 5 percent level")
+    assert "HC3" not in result["reading"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "ending"),
+    [
+        ("breuschPagan", "Handled by robust SEs, which this model uses."),
+        ("jarqueBera", "With robust SEs, inference relies on asymptotics, not normality."),
+    ],
+)
+def test_in_a_small_sample_estimand_clustered_readings_speak_of_the_cluster_ses_the_model_uses(
+    wooldridge_data, kind, ending
+):
+    house = wooldridge_data("hprice1")
+    blocks = house.assign(block=np.arange(len(house)) // 4)
+    model = {"outcome": "price", "regressors": HPRICE, "se": "cluster", "clusterBy": "block"}
+    result = diagnostic_test(blocks, model, kind, small_sample=True)
+    assert result["p"] < 0.05
+    assert result["reading"].endswith(ending)
 
 
 def test_breusch_pagan_matches_native_statsmodels_and_wooldridge_example_84(wooldridge_data):

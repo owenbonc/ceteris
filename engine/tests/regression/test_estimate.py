@@ -2,7 +2,7 @@ import json
 
 import numpy as np
 import pytest
-from reference import EXAMPLE_76, SE_TYPES, close, example76, native, printed, term
+from reference import EXAMPLE_76, PANEL, SE_TYPES, close, example76, native, printed, term, workers
 from scipy import stats
 
 from ceteris_engine import EngineError
@@ -124,6 +124,34 @@ def test_a_small_sample_estimand_keeps_the_hc3_column_on_a_large_model(wage):
     hc3 = native(wage, "lwage", EXAMPLE_76, "HC3")
     close(coefs(result)["marrfem"]["hc3"]["se"], hc3.bse["marrfem"])
     close(result["mde"], 2.8 * hc3.bse["marrfem"])
+
+
+def test_a_clustered_model_in_a_small_sample_estimand_has_no_hc3_column_and_its_mde_follows_the_cluster_se(
+    wooldridge_data,
+):
+    panel = workers(wooldridge_data)
+    model = {"outcome": "lwage", "regressors": PANEL, "se": "cluster", "clusterBy": "nr"}
+    result = estimate(panel, model, focus="educ", small_sample=True)
+    reference = native(panel, "lwage", PANEL, "cluster", groups=panel["nr"].to_numpy())
+    assert (result["n"], result["df"]) == (240, 29)
+    for name, coef in coefs(result).items():
+        assert "hc3" not in coef
+        close(coef["se"], reference.bse[term(name)])
+        close(coef["p"], reference.pvalues[term(name)])
+    assert "hc3" not in result["f"]
+    close(result["f"]["stat"], reference.fvalue)
+    close(result["mde"], 2.8 * reference.bse["educ"])
+
+
+def test_an_unclustered_model_in_the_same_small_sample_estimand_keeps_the_hc3_column_and_its_mde(wooldridge_data):
+    panel = workers(wooldridge_data)
+    result = estimate(panel, {"outcome": "lwage", "regressors": PANEL, "se": "HC1"}, focus="educ", small_sample=True)
+    hc3 = native(panel, "lwage", PANEL, "HC3")
+    for name, coef in coefs(result).items():
+        close(coef["hc3"]["se"], hc3.bse[term(name)])
+        close(coef["hc3"]["p"], hc3.pvalues[term(name)])
+    close(result["f"]["hc3"]["statistic"], hc3.fvalue)
+    close(result["mde"], 2.8 * hc3.bse["educ"])
 
 
 def test_rows_missing_a_variable_are_counted_and_left_out_and_excluded_rows_are_not_counted(wage):

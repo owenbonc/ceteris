@@ -129,7 +129,7 @@ def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None) ->
 
 def restriction_test(frame: pd.DataFrame, spec: ModelSpec, test: TestRequest, *, small_sample: bool) -> TestResult:
     """A joint Wald F, a t test of a linear combination (with the one-sided p in test's direction) or several
-    restrictions together, under spec's SE type with the classical version beside it and HC3 when small_sample."""
+    restrictions together, under spec's SE type with the classical version beside it and HC3 when follows_hc3."""
     f = fit(frame, spec, small_sample=small_sample)
     se = spec["se"]
     if test["kind"] == "linear":

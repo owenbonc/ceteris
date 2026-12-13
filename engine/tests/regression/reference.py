@@ -8,6 +8,7 @@ import statsmodels.formula.api as smf
 # Wooldridge Examples 7.6 and 8.1 (SPEC Phase 1 criterion 6).
 EXAMPLE_76 = ["marrmale", "marrfem", "singfem", "educ", "exper", "expersq", "tenure", "tenursq"]
 SE_TYPES = ["classical", "HC0", "HC1", "HC2", "HC3"]
+PANEL = ["educ", "exper", "union", "married"]
 
 
 def example76(wage1: pd.DataFrame) -> pd.DataFrame:
@@ -17,6 +18,12 @@ def example76(wage1: pd.DataFrame) -> pd.DataFrame:
         marrfem=wage1.female * wage1.married,
         singfem=wage1.female * (1 - wage1.married),
     )
+
+
+def workers(wooldridge_data) -> pd.DataFrame:
+    """WAGEPAN's first 30 workers over its 8 years: 240 rows, so a small-sample estimand (rule 10). On PANEL, HC3
+    rejects educ = 0 (p .009) and the cluster-robust SE by nr doesn't (p .183)."""
+    return wooldridge_data("wagepan").head(240)
 
 
 def native(frame: pd.DataFrame, outcome: str, regressors: list[str], se: str, groups=None):

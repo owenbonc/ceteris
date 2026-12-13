@@ -10,7 +10,7 @@ from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.stats.stattools import jarque_bera
 
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
-from .estimate import SMALL_SAMPLE, Conclusion, Sample, conclusion, inference_df, ols, sample, wald
+from .estimate import Conclusion, Sample, conclusion, follows_hc3, inference_df, ols, sample, wald
 
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
 LARGE = 10_000
@@ -49,13 +49,13 @@ _SAYS = {
 }
 
 
-def _reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: str, small: bool) -> str:
-    """small: the conclusion follows HC3 (rule 10), so the SEs it rests on are robust whatever the model's type."""
+def _reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: str, hc3: bool) -> str:
+    """hc3: the conclusion follows HC3 (rule 10), so the SEs it rests on are robust whatever the model's type."""
     says, rejects = _SAYS[kind], verdict.rejects
     reading = f"{says.name} {'rejects' if rejects else "doesn't reject"} at the 5 percent level: "
     reading += f"{says.rejected if rejects else says.passed}.{verdict.borderline}"
     if kind in ("breuschPagan", "white") and rejects:
-        if small:
+        if hc3:
             reading += (
                 " Handled by robust SEs: the conclusion follows HC3, since the estimand has a model under 250 "
                 "observations."
@@ -65,7 +65,7 @@ def _reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: str, small: 
         else:
             reading += " Handled by robust SEs, which this model uses."
     if kind == "jarqueBera":
-        if small:
+        if hc3:
             reading += " With the HC3 SEs the conclusion follows, inference relies on asymptotics, not normality."
         elif se != "classical":
             reading += " With robust SEs, inference relies on asymptotics, not normality."
@@ -78,7 +78,7 @@ def _reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: str, small: 
     return reading
 
 
-def _reset(s: Sample, se: str, fitted: pd.Series, small: bool) -> dict:
+def _reset(s: Sample, se: str, fitted: pd.Series, hc3: bool) -> dict:
     # Standardized, the powers span the same columns with far less collinearity, so every platform gets the same F.
     z = (fitted - fitted.mean()) / fitted.std()
     exog = np.column_stack([s.exog, z**2, z**3])
@@ -88,21 +88,20 @@ def _reset(s: Sample, se: str, fitted: pd.Series, small: bool) -> dict:
         **wald(model, powers),
         "df": [2, inference_df(model)],
         "classical": wald(ols(s.endog, exog, "classical", None), powers),
-        **({"hc3": wald(ols(s.endog, exog, "HC3", None), powers)} if small else {}),
+        **({"hc3": wald(ols(s.endog, exog, "HC3", None), powers)} if hc3 else {}),
     }
 
 
 def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, *, small_sample: bool) -> TestResult:
     """RESET (powers 2 and 3 of the fitted values, F form, under spec's SE type with the classical F beside it and
-    HC3 when small_sample is set or the model has under 250 rows), Breusch-Pagan and White's special form (LM, n
-    times the auxiliary R-squared) or Jarque-Bera, with a plain-English reading that accounts for sample size and the
-    SEs the conclusion follows."""
+    HC3 when follows_hc3), Breusch-Pagan and White's special form (LM, n times the auxiliary R-squared) or
+    Jarque-Bera, with a plain-English reading that accounts for sample size and the SEs the conclusion follows."""
     s = sample(frame, spec)
-    small = small_sample or len(s.endog) < SMALL_SAMPLE
+    hc3 = follows_hc3(spec["se"], small_sample, s)
     fit = ols(s.endog, s.exog, "classical", None)
     fitted, resid = fit.fittedvalues, fit.resid
     if kind == "reset":
-        result = _reset(s, spec["se"], fitted, small)
+        result = _reset(s, spec["se"], fitted, hc3)
     elif kind == "jarqueBera":
         statistic, p, _, _ = jarque_bera(resid)
         result = {"statistic": float(statistic), "df": [2], "p": float(p)}
@@ -112,7 +111,7 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
         statistic, p, _, _ = het_breuschpagan(resid, regressors)
         result = {"statistic": float(statistic), "df": [regressors.shape[1] - 1], "p": float(p)}
     verdict = conclusion(result["p"], result.get("hc3"), spec["se"])
-    return {"test": kind, **result, "reading": _reading(kind, verdict, len(s.endog), spec["se"], small)}
+    return {"test": kind, **result, "reading": _reading(kind, verdict, len(s.endog), spec["se"], hc3)}
 
 
 def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
