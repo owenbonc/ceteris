@@ -9,7 +9,7 @@ test('a project to restore is offered after the question box, which keeps the fi
     'project:recent': [],
     'groups:list': [],
     'project:archived': [],
-    'sidebar:get': { first: 'groups', sort: 'recent' },
+    'sidebar:get': { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } },
     'project:recoverable': [{ projectId: 'p1', name: 'Returns to education', savedAt: '2026-12-13T14:31:00.000Z' }],
   };
   vi.stubGlobal('ceteris', { invoke: (channel: string) => Promise.resolve(answers[channel]), on: () => () => undefined });

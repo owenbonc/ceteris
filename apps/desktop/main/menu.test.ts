@@ -27,7 +27,7 @@ test('a command picked before the renderer listens waits for it, then arrives on
   const fresh = await import('./menu');
   const sent: unknown[] = [];
   const window = { webContents: { send: (_channel: string, command: unknown) => sent.push(command) } };
-  const template = fresh.appMenu(() => window as never, { first: 'groups', sort: 'recent' }) as unknown as Item[];
+  const template = fresh.appMenu(() => window as never, { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } }) as unknown as Item[];
   const file = template.find((m) => m.label === 'File')?.submenu ?? [];
   const pick = (item: Item | undefined) => {
     (item?.click as (() => void) | undefined)?.();
@@ -49,7 +49,7 @@ test.each(['did-start-loading', 'render-process-gone'])('after %s, commands wait
   const contents = Object.assign(new EventEmitter(), { send: (_channel: string, command: unknown) => sent.push(command) });
   const window = { webContents: contents };
   fresh.holdMenuWhileReloading(contents as never);
-  const template = fresh.appMenu(() => window as never, { first: 'groups', sort: 'recent' }) as unknown as Item[];
+  const template = fresh.appMenu(() => window as never, { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } }) as unknown as Item[];
   const file = template.find((m) => m.label === 'File')?.submenu ?? [];
   const pick = (label: string) => {
     (file.find((i) => i.label === label)?.click as (() => void) | undefined)?.();
@@ -66,7 +66,7 @@ test.each(['did-start-loading', 'render-process-gone'])('after %s, commands wait
 });
 
 test('the View menu holds the sidebar menu’s sort, move, Collapse all and Expand all, each sending its command', () => {
-  const { items, press } = view({ first: 'groups', sort: 'recent' });
+  const { items, press } = view({ first: 'groups', sort: 'recent', folded: { groups: false, projects: false } });
   expect(items.map((i) => i.label ?? i.role ?? i.type)).toEqual(['Sort Sidebar By', 'Move Groups below Projects', 'Collapse All', 'Expand All', 'separator', 'togglefullscreen']);
   const sorts = items[0]?.submenu ?? [];
   expect(sorts.map((s) => [s.label, s.type, s.checked])).toEqual([
@@ -81,7 +81,7 @@ test('the View menu holds the sidebar menu’s sort, move, Collapse all and Expa
 });
 
 test('the ticked sort and the move follow the stored layout', () => {
-  const { items } = view({ first: 'projects', sort: 'created' });
+  const { items } = view({ first: 'projects', sort: 'created', folded: { groups: false, projects: false } });
   expect(items[0]?.submenu?.find((s) => s.checked)?.label).toBe('Date created');
   expect(items[1]?.label).toBe('Move Groups above Projects');
 });
@@ -107,7 +107,7 @@ test('the combined report stays disabled while the project has no estimand, as i
 });
 
 function exportsEnabled() {
-  const template = appMenu(() => null, { first: 'groups', sort: 'name' }) as unknown as Item[];
+  const template = appMenu(() => null, { first: 'groups', sort: 'name', folded: { groups: false, projects: false } }) as unknown as Item[];
   const file = template.find((m) => m.label === 'File')?.submenu ?? [];
   const exports = file.find((i) => i.label === 'Export')?.submenu ?? [];
   return exports.map((i) => [i.label, i.enabled]);

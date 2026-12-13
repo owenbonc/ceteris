@@ -184,7 +184,7 @@ describe('Hint', () => {
           'project:recent': [],
           'groups:list': [],
           'project:archived': [],
-          'sidebar:get': { first: 'groups', sort: 'recent' },
+          'sidebar:get': { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } },
           'project:recoverable': [],
         };
         return Promise.resolve(answers[channel]);

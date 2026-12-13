@@ -73,6 +73,9 @@
   --font: 'Google Sans Flex Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-code: 'Google Sans Code Variable', ui-monospace, monospace;
   color-scheme: light;
+  /* The native title bar's height on macOS, where the page draws it (SPEC §6): nothing in full screen, or on Windows
+     and Linux, which keep their own. */
+  --title-strip: env(titlebar-area-height, 0px);
   /* Lets a fold grow from nothing to its natural height. */
   interpolate-size: allow-keywords;
 }
@@ -86,10 +89,23 @@
   display: none !important;
 }
 html,
-body,
-#root {
+body {
   height: 100%;
   margin: 0;
+}
+#root {
+  height: calc(100% - var(--title-strip));
+}
+.title-strip {
+  height: var(--title-strip);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  user-select: none;
+  -webkit-app-region: drag;
 }
 body {
   background: var(--surface);

@@ -4,7 +4,7 @@
 .builder {
   position: fixed;
   z-index: 31;
-  top: 18vh;
+  top: calc(var(--title-strip) + 18vh);
   left: 50%;
   translate: -50% 0;
   width: min(600px, calc(100vw - 64px));
@@ -158,6 +158,8 @@
   z-index: 35;
 }
 .vcard {
+  /* A card pushed up over the title strip still takes its clicks. */
+  -webkit-app-region: no-drag;
   width: 312px;
   max-height: var(--available-height);
   overflow: auto;
