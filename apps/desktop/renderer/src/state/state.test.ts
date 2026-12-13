@@ -439,6 +439,23 @@ describe('robustness rows', () => {
     ]);
   });
 
+  it('refuses an alternative when the locked run’s snapshots are missing, rather than estimating on an empty pipeline', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.lock(threadId, run.id, []);
+    await store.actions.saveProject(false);
+    const { path } = session();
+    await store.actions.closeProject();
+    const saved = main.files.get(path ?? '');
+    if (!saved) throw new Error('not saved');
+    saved.project.pipelines = {};
+    await store.actions.openProject(path);
+    const fits = engine.of('estimate').length;
+    await expect(store.actions.estimateAlternative(threadId, { ...spec(['educ']), se: 'HC0' }, true)).rejects.toThrow('snapshots');
+    expect(engine.of('estimate')).toHaveLength(fits);
+    expect(session().project.runs).toHaveLength(1);
+  });
+
   it('a model the user estimates that so far is only an app-made row becomes theirs: logged, under rule 10 as a new run, counted', async () => {
     const threadId = await ready();
     const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;

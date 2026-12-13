@@ -556,8 +556,9 @@ export const actions = {
     const locked = current().project.runs.find((r) => r.id === lockedRunId);
     if (!locked) throw new Error('A robustness row belongs to the locked model, so lock a model first (5.8).');
     const { pipelineHash, recipeHash } = locked;
-    const clean = current().project.pipelines[pipelineHash] ?? [];
-    const terms = current().project.recipes[recipeHash] ?? [];
+    const clean = current().project.pipelines[pipelineHash];
+    const terms = current().project.recipes[recipeHash];
+    if (!clean || !terms) throw new Error('The project has lost the snapshots of the locked model’s Clean pipeline or term recipes, so no row can be estimated on its data.');
     const key = { threadId, spec, pipelineHash, recipeHash };
     const existing = domain.findRun(current().project, key);
     if (existing) return existing;
