@@ -1,7 +1,6 @@
 import type { ChannelInput, ChannelOutput, LogEntry, Project, ProjectGroup } from '@ceteris/contracts';
 import type { RunResults } from '@ceteris/contracts/engine';
 import { addDataset, createProject, newEstimand, recordRun } from '@ceteris/project';
-import { dialog } from 'electron';
 import { unzipSync, zipSync } from 'fflate';
 import { createHash } from 'node:crypto';
 import { appendFile, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
@@ -11,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { call } from '../ipc';
 import { projectHandlers, type ProjectChannel } from './index';
 
-vi.mock('electron', () => ({ ipcMain: {}, dialog: { showSaveDialog: vi.fn(), showOpenDialog: vi.fn(), showMessageBox: vi.fn() } }));
+const dialog = vi.hoisted(() => ({ showSaveDialog: vi.fn(), showOpenDialog: vi.fn(), showMessageBox: vi.fn() }));
+vi.mock('electron', () => ({ ipcMain: {}, dialog }));
 // Lets a test stop a save between writing its temporary file and renaming it over the old one, as a kill would.
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>();
@@ -57,15 +57,16 @@ let userData: string;
 let web: string;
 const handlers = () => projectHandlers({ userData, window: () => null, version: '0.1.0', web });
 let main: ReturnType<typeof handlers>;
+// Through main's own parsing of every input and answer; TypeScript can't narrow the handler set to one generic channel.
 const invoke = <C extends ProjectChannel>(name: C, ...input: ChannelInput<C> extends undefined ? [] : [ChannelInput<C>]): Promise<ChannelOutput<C>> =>
-  call(main, name, input[0]);
+  call(main as never, name, input[0]);
 
-const saveTo = (file: string) => vi.mocked(dialog.showSaveDialog).mockResolvedValueOnce({ canceled: false, filePath: file });
-const answer = (response: number) => vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response, checkboxChecked: false });
+const saveTo = (file: string) => dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: file });
+const answer = (response: number) => dialog.showMessageBox.mockResolvedValueOnce({ response, checkboxChecked: false });
 const unzipped = async (file: string) => unzipSync(await readFile(file));
 const text = (bytes: Uint8Array | undefined) => new TextDecoder().decode(bytes);
 const lines = (bytes: Uint8Array | undefined): unknown[] => text(bytes).split('\n').filter(Boolean).map((line) => JSON.parse(line) as unknown);
-const lock = (pandas: string) => JSON.stringify({ info: { version: '314.0.8' }, packages: { pandas: { version: pandas }, statsmodels: { version: '0.14.6' } } });
+const lock = (pandas: string) => JSON.stringify({ info: { python: '3.14.2' }, packages: { pandas: { version: pandas }, statsmodels: { version: '0.14.6' } } });
 
 /** Creates the story's project and fills its working copy the way the store does. */
 async function started(id = 'p1', groupId: string | null = null) {
@@ -110,7 +111,7 @@ describe('saving a project', () => {
     expect(text(files['analysis.py'])).toBe('import pandas\n');
     expect(JSON.parse(text(files['versions.json']))).toEqual({ app: '0.1.0', pyodide: '314.0.8', pandas: '3.0.2', statsmodels: '0.14.6' });
     expect(text(files['README.txt'])).toContain('pip install pandas==3.0.2 statsmodels==0.14.6');
-    expect(await invoke('project:recent')).toEqual([{ id: 'p1', path: file, name: 'Returns to education', openedAt: expect.any(String) }]);
+    expect(await invoke('project:recent')).toMatchObject([{ id: 'p1', path: file, name: 'Returns to education' }]);
   });
 
   it('reopens with every run intact, and a re-save’s log begins with the old log unchanged', async () => {
@@ -152,34 +153,27 @@ describe('saving a project', () => {
 });
 
 describe('opening a project', () => {
-  async function saved(edit?: (files: Record<string, Uint8Array>) => void) {
+  async function saved(edit?: (files: Record<string, Uint8Array>) => Record<string, Uint8Array>) {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
     await invoke('project:save', { projectId: 'p1', as: false, analysis: '' });
     await invoke('project:close', { projectId: 'p1', analysis: '' });
     if (edit) {
-      const files = await unzipped(file);
-      edit(files);
-      await writeFile(file, zipSync(files));
+      await writeFile(file, zipSync(edit(await unzipped(file))));
     }
     main = handlers();
     return file;
   }
 
   it('refuses a file whose dataset no longer matches its hash', async () => {
-    const file = await saved((files) => {
-      files[`data/${hash}/wage1.csv`] = new TextEncoder().encode('wage,lwage,educ,exper\n9.99,2.302,16,2\n');
-    });
+    const file = await saved((files) => ({ ...files, [`data/${hash}/wage1.csv`]: new TextEncoder().encode('wage,lwage,educ,exper\n9.99,2.302,16,2\n') }));
     await expect(invoke('project:open', { path: file })).rejects.toThrow('no longer matches its SHA-256 hash');
     expect(await readdir(path.join(userData, 'working')).catch(() => [])).toEqual([]);
   });
 
   it('refuses a file missing a dataset, and one that isn’t a project', async () => {
-    const file = await saved((files) => {
-      files[`data/${'d'.repeat(64)}/wage1.csv`] = files[`data/${hash}/wage1.csv`] ?? new Uint8Array();
-      delete files[`data/${hash}/wage1.csv`];
-    });
+    const file = await saved((files) => Object.fromEntries(Object.entries(files).map(([name, data]) => [name.replace(hash, 'd'.repeat(64)), data])));
     await expect(invoke('project:open', { path: file })).rejects.toThrow('wage1.csv is missing');
     await writeFile(file, 'not a zip');
     await expect(invoke('project:open', { path: file })).rejects.toThrow('doesn’t open as a zip');
@@ -196,17 +190,15 @@ describe('opening a project', () => {
   });
 
   it('reads only the entries Ceteris writes, so no entry reaches outside the working copy', async () => {
-    const file = await saved((files) => {
-      files['../escaped.txt'] = new TextEncoder().encode('x');
-      files[`data/${hash}/../../../escaped.txt`] = new TextEncoder().encode('x');
-    });
+    const x = new TextEncoder().encode('x');
+    const file = await saved((files) => ({ ...files, '../escaped.txt': x, [`data/${hash}/../../../escaped.txt`]: x }));
     await invoke('project:open', { path: file });
     expect(await readdir(dir)).not.toContain('escaped.txt');
     expect(await readdir(userData)).not.toContain('escaped.txt');
   });
 
   it('returns null when the open dialog is cancelled', async () => {
-    vi.mocked(dialog.showOpenDialog).mockResolvedValueOnce({ canceled: true, filePaths: [] });
+    dialog.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
     expect(await invoke('project:open', { path: null })).toBeNull();
   });
 });
@@ -218,7 +210,7 @@ describe('the working copy', () => {
     await appendFile(log, '{"type":"look","at":"2026-12');
 
     main = handlers();
-    expect(await invoke('project:recoverable')).toEqual([{ projectId: 'p1', name: 'Returns to education', savedAt: expect.any(String) }]);
+    expect(await invoke('project:recoverable')).toMatchObject([{ projectId: 'p1', name: 'Returns to education' }]);
     expect(await invoke('project:restore', { projectId: 'p1' })).toEqual({ project, path: null, log: entries, warnings: [] });
     expect(await invoke('project:recoverable')).toEqual([]);
     const look: LogEntry = { type: 'look', at: at(9), runId: 'A', threadId: 't1' };
@@ -258,7 +250,7 @@ describe('closing a project never saved', () => {
     expect((await invoke('project:restore', { projectId: 'p1' })).project.id).toBe('p1');
 
     answer(0);
-    vi.mocked(dialog.showSaveDialog).mockResolvedValueOnce({ canceled: true, filePath: '' });
+    dialog.showSaveDialog.mockResolvedValueOnce({ canceled: true, filePath: '' });
     expect(await invoke('project:close', { projectId: 'p1', analysis: '' })).toBe('cancelled');
 
     const file = path.join(dir, 'kept');

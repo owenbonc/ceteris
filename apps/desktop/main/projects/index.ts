@@ -2,6 +2,7 @@
 import { dialog, type BrowserWindow, type MessageBoxOptions, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import pyodide from 'pyodide/package.json';
 import { z } from 'zod';
 import type { Handlers } from '../ipc';
 import { pack, readme, unpack, versionWarnings, type Versions } from './ctrs';
@@ -16,11 +17,10 @@ export type ProjectHandlers = Pick<Handlers, ProjectChannel>;
  * userData: the app's settings folder; window: the open window, for dialogs; version: the app's; web: the folder the
  * renderer and Pyodide are served from.
  */
-export type ProjectContext = { userData: string; window(): BrowserWindow | null; version: string; web: string };
+export type ProjectContext = { userData: string; window: () => BrowserWindow | null; version: string; web: string };
 
-// The engine runs exactly the packages in the Pyodide lock the app ships (engine/tests/test_pins.py).
+// The engine runs exactly the Pyodide build and the packages in the lock the app ships (engine/tests/test_pins.py).
 const pyodideLock = z.object({
-  info: z.object({ version: z.string() }),
   packages: z.object({ pandas: z.object({ version: z.string() }), statsmodels: z.object({ version: z.string() }) }),
 });
 
@@ -40,8 +40,8 @@ export function projectHandlers({ userData, window, version, web }: ProjectConte
   let libraries: Promise<Versions> | undefined;
   const versions = () =>
     (libraries ??= readFile(path.join(web, 'pyodide', 'pyodide-lock.json'), 'utf8').then((text) => {
-      const { info, packages } = parseJson(pyodideLock, text, 'Pyodide’s lock file');
-      return { app: version, pyodide: info.version, pandas: packages.pandas.version, statsmodels: packages.statsmodels.version };
+      const { packages } = parseJson(pyodideLock, text, 'Pyodide’s lock file');
+      return { app: version, pyodide: pyodide.version, pandas: packages.pandas.version, statsmodels: packages.statsmodels.version };
     }));
 
   async function writeCtrs(projectId: string, target: string, analysis: string): Promise<void> {

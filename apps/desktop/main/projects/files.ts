@@ -23,7 +23,7 @@ const queues = new Map<string, Promise<unknown>>();
 
 /** Runs the jobs on one key in order, so a read-modify-write never interleaves with another on the same files. */
 export function serial<T>(key: string, job: () => Promise<T>): Promise<T> {
-  const next = (queues.get(key) ?? Promise.resolve()).then(job, job);
+  const next = (queues.get(key) ?? Promise.resolve()).then(job);
   queues.set(key, next.catch(() => undefined));
   return next;
 }
