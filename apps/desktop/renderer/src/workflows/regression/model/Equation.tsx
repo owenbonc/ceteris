@@ -154,7 +154,9 @@ export function Equation(props: EquationProps) {
         role="list"
         aria-label="Equation. Drop a variable here to add it"
       >
-        {head}
+        <span role="listitem" className="eq-item">
+          {head}
+        </span>
         {pinned.map((term, i) => (
           <span key={term} role="listitem" className="eq-item">
             {i > 0 && <Plus />}
