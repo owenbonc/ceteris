@@ -19,10 +19,11 @@ function heading(session: Session, route: StepRoute): { title: string | null; pl
   const question = session.project.threads.find((t) => t.id === route.threadId)?.estimand.text;
   return {
     title: route.step === 'estimand' ? null : STEP_NAMES[route.step],
-    // A question can outgrow the bar, so its tooltip carries the whole of it.
     place: question && (
       <Tip label={question}>
-        <span className="crumb nm">{question}</span>
+        <span className="crumb nm" tabIndex={0}>
+          {question}
+        </span>
       </Tip>
     ),
   };

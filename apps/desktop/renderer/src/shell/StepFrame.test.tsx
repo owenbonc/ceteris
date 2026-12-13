@@ -2,7 +2,8 @@
 // The step's top bar (4.1): the step's name first, then where it is, with no stage word.
 import type { Dataset, Project, Thread } from '@ceteris/contracts';
 import { createProject } from '@ceteris/project';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 
 const store = vi.hoisted(() => ({ session: null as { project: Project; log: []; path: null; warnings: string[] } | null }));
@@ -78,4 +79,11 @@ test('a long question keeps its full text for screen readers and may shrink, whi
   expect(screen.getByText(LONG).className).toContain('nm');
   expect(words(bar)).toEqual(['Check', LONG]);
   expect(screen.getByRole('heading', { level: 1 }).className).not.toContain('nm');
+});
+
+test('a long question’s full text is reachable from the keyboard: Tab lands on it and its tooltip shows the whole', async () => {
+  show({ screen: 'estimand', threadId: 't1', step: 'check' }, LONG);
+  await userEvent.setup().tab();
+  expect(document.activeElement).toBe(document.querySelector('.crumb'));
+  await waitFor(() => { expect(document.querySelector('.tip')?.textContent).toBe(LONG); });
 });
