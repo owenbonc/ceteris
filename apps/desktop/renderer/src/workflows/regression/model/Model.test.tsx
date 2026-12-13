@@ -140,6 +140,8 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
         mde: 0.0207,
       };
     }
+    case 'builtFromFocus':
+      return { columns: [] };
     case 'runTest': {
       const test = payload.test as TestRequest;
       return {

@@ -68,6 +68,8 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
         mde: payload.smallSample ? 0.03108 : 0.02072,
       };
     }
+    case 'builtFromFocus':
+      return { columns: [] };
     case 'runTest': {
       const test = payload.test as TestRequest;
       if (checking) await checking;

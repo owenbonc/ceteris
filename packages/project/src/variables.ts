@@ -55,16 +55,12 @@ export const columnRecipes = (columns: readonly ColumnMeta[], clean: CleanBlock[
 /** A frame's column built from others, both under their names in that frame. */
 export type BuiltColumn = { name: string; inputs: readonly string[] };
 
-/** A record of recipes by column, as the columns built from their inputs. */
-export const builtColumns = (recipes: Record<string, ColumnRecipe>): BuiltColumn[] =>
-  Object.entries(recipes).map(([name, { inputs }]) => ({ name, inputs }));
-
 /**
  * The loaded columns rule 5 hides through: each column's current recipe and every recipe it had before (the dataset's
  * recipeHistory), under their names after this pipeline's Rename blocks.
  */
 export const datasetColumns = (dataset: Pick<Dataset, 'meta' | 'recipeHistory'>, clean: CleanBlock[]): BuiltColumn[] => [
-  ...builtColumns(columnRecipes(dataset.meta.columns, clean)),
+  ...Object.entries(columnRecipes(dataset.meta.columns, clean)).map(([name, { inputs }]) => ({ name, inputs })),
   ...dataset.recipeHistory.map((h) => ({ name: columnName(h.column, clean), inputs: recipeIn(h.recipe, clean).inputs })),
 ];
 

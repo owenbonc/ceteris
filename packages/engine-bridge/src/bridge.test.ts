@@ -131,20 +131,22 @@ const testResult = (test: TestResult['test'], terms?: string[]): TestResult => (
   conclusion: { significant: true, borderline: false },
 });
 
-/** frame: the columns the engine infers on a run's built frame, under its names there. */
-function fakeEngine(frame: ColumnMeta[]) {
+/**
+ * built: the columns the data show are built from others in a run's frame, each with its inputs, under its names
+ * there. The fake answers one step from the focus it is sent, so depth comes from the bridge asking again.
+ */
+function fakeEngine(built: Record<string, string[]>) {
   const calls: RequestType[] = [];
   const focuses: string[] = [];
+  const hiddenSets: string[][] = [];
   const helperRecipes: Record<string, ColumnRecipe>[] = [];
   const gates = new Map<RequestType, Promise<undefined>>();
   const handlers: { [T in RequestType]?: (payload: Payload<T>) => Result<T> } = {
-    applyPipeline: ({ dataset }) => ({
-      meta: { name: 'frame', format: 'sample', rows: 200, hash: dataset, columns: frame },
-      pipelineHash: hash('b'),
-      recipeHash: hash('c'),
-      effects: [],
-      warnings: [],
-    }),
+    builtFromFocus: ({ focus }) => {
+      hiddenSets.push(focus);
+      const columns = Object.entries(built).filter(([name, inputs]) => !focus.includes(name) && inputs.some((input) => focus.includes(input)));
+      return { columns: columns.map(([name]) => name) };
+    },
     estimate: ({ spec, focus, smallSample }): EstimateResult => {
       focuses.push(focus);
       return {
@@ -178,6 +180,7 @@ function fakeEngine(frame: ColumnMeta[]) {
   return {
     calls,
     focuses,
+    hiddenSets,
     helperRecipes,
     /** Holds the next answers of this type until the returned function is called. */
     gate(type: RequestType): () => void {
@@ -202,9 +205,9 @@ function fakeEngine(frame: ColumnMeta[]) {
 function setup({
   appendLook = () => Promise.resolve(),
   record = () => Promise.resolve(),
-  frame = [],
-}: { appendLook?: (entry: LookEntry) => Promise<void>; record?: () => Promise<void>; frame?: ColumnMeta[] } = {}) {
-  const engine = fakeEngine(frame);
+  built = {},
+}: { appendLook?: (entry: LookEntry) => Promise<void>; record?: () => Promise<void>; built?: Record<string, string[]> } = {}) {
+  const engine = fakeEngine(built);
   const looks: LookEntry[] = [];
   const records: [string, RunResults][] = [];
   const bridge = new Bridge({
@@ -453,7 +456,7 @@ describe('a column that is the log of the focus', () => {
   });
 
   it('hides it when the data show it is that log row by row, though its type was changed to numeric', async () => {
-    const { bridge } = setup({ frame: asLog });
+    const { bridge } = setup({ built: { lsales: ['sales'] } });
     const { estimate, withheld } = await viewsOfLsales(bridge, asNumber);
     expect(states(estimate)).toMatchObject({ lsales: 'hidden', lsales_roe: 'hidden', lsalessq: 'hidden', roe: 'shown' });
     expect(withheld.map((view) => view.state)).toEqual(Array(withheld.length).fill('withheld'));
@@ -498,7 +501,7 @@ describe('a column that is the log of the focus', () => {
         recipes: { [hash('c')]: [{ id: 'r1', name: 'lrevenue_roe', kind: 'interaction', inputs: ['lrevenue', 'roe'], params: {} }] },
       });
     const byType = await setup().bridge.estimate(renamed(asLog), 'A');
-    const byData = await setup({ frame: [{ name: 'lrevenue', kind: 'log', recipe: logOf('revenue') }] }).bridge.estimate(renamed(asNumber), 'A');
+    const byData = await setup({ built: { lrevenue: ['revenue'] } }).bridge.estimate(renamed(asNumber), 'A');
     const before = await setup().bridge.estimate(renamed(asNumber, [{ column: 'lsales', recipe: logOf('sales') }]), 'A');
     for (const view of [byType, byData, before]) {
       expect(states(view)).toMatchObject({ revenue: 'hidden', lrevenue: 'hidden', lrevenue_roe: 'hidden', roe: 'shown' });
@@ -510,7 +513,7 @@ describe('a column that is the log of the focus', () => {
     const project = ceoProject([ceoRun('A'), ceoRun('S', ['sales', 'roe'])], asLog);
     await bridge.estimate(project, 'A');
     await bridge.estimate(project, 'S');
-    expect(engine.calls).toEqual(['applyPipeline', 'estimate', 'estimate']);
+    expect(engine.calls).toEqual(['estimate', 'builtFromFocus', 'estimate']);
   });
 
   it('hides it from the next view on once its type is set after the run was estimated', async () => {
@@ -569,9 +572,23 @@ describe('a loaded column built from the focus', () => {
   });
 
   it('hides a column the data show is built from the focus row by row, whatever its recorded recipe says', async () => {
-    const { bridge } = setup({ frame: [column('agesq', power('age'))] });
+    const { bridge } = setup({ built: { agesq: ['age'] } });
     const estimate = await bridge.estimate(ageProject(columnsOf({ agesq: other('inc') })), 'A');
     expect(states(estimate)).toMatchObject({ agesq: 'hidden', inc: 'shown', incsq: 'shown' });
+  });
+
+  it('asks the data again with each hidden set until they show nothing new, hiding the Model terms built along the way', async () => {
+    // agesq is built from age by the data alone; the term sq_inc from agesq; the loaded binsq from sq_inc by the data.
+    const sqInc: TermRecipe = { id: 't1', name: 'sq_inc', kind: 'interaction', inputs: ['agesq', 'inc'], params: {} };
+    const run = makeRun('A', { spec: { outcome: 'pira', regressors: ['age', 'agesq', 'inc', 'sq_inc', 'binsq', 'incsq'] } });
+    const project = makeProject([run], { focus: { column: 'age' }, columns: columnsOf({}), terms: [], recipes: { [hash('c')]: [sqInc] } });
+    const { bridge, engine } = setup({ built: { agesq: ['age'], binsq: ['sq_inc'], incsq: ['inc'] } });
+    const estimate = await bridge.estimate(project, 'A');
+    expect(states(estimate)).toMatchObject({ age: 'hidden', agesq: 'hidden', sq_inc: 'hidden', binsq: 'hidden', inc: 'shown', incsq: 'shown' });
+    expect(leaks(estimate)).toEqual([]);
+    expect(engine.hiddenSets).toEqual([['age'], ['age', 'agesq', 'sq_inc'], ['age', 'agesq', 'binsq', 'sq_inc']]);
+    expect((await bridge.test(project, 'A', joint(['binsq']))).state).toBe('withheld');
+    expect(engine.hiddenSets).toHaveLength(3);
   });
 
   it('keeps hiding a column once built from the focus after its recipe is cleared or changed, and so what is built from it', async () => {
@@ -797,7 +814,7 @@ describe('the project file', () => {
     await bridge.estimate(makeProject(runs, { smallSample: false }), 'A');
     await bridge.estimate(makeProject(runs), 'A');
     await bridge.estimate(makeProject(runs, { smallSample: false }), 'A');
-    expect(engine.calls).toEqual(['applyPipeline', 'estimate', 'estimate']);
+    expect(engine.calls).toEqual(['estimate', 'builtFromFocus', 'estimate']);
   });
 
   it('runs a run’s recorded tests again under the small-sample rule, and records them with its result (rule 10)', async () => {
@@ -813,7 +830,7 @@ describe('the project file', () => {
     await bridge.estimate(makeProject(tested), 'A');
     expect(records.at(-1)).toEqual(['A', underRule]);
     await bridge.test(makeProject(tested), 'A', educ);
-    expect(engine.calls).toEqual(['applyPipeline', 'estimate', 'runTest', 'estimate', 'runTest']);
+    expect(engine.calls).toEqual(['estimate', 'builtFromFocus', 'runTest', 'estimate', 'runTest']);
 
     bridge.open(makeProject(tested), []);
     await bridge.estimate(makeProject(tested), 'A');
@@ -837,7 +854,7 @@ describe('the project file', () => {
     await expect(bridge.reveal('A')).rejects.toThrow('estimated');
     fail = false;
     await bridge.estimate(project, 'A');
-    expect(engine.calls).toEqual(['applyPipeline', 'estimate', 'estimate']);
+    expect(engine.calls).toEqual(['estimate', 'estimate', 'builtFromFocus']);
     expect(records.map(([runId]) => runId)).toEqual(['A']);
   });
 

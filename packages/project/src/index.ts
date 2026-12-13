@@ -24,7 +24,7 @@ import {
 } from '@ceteris/contracts';
 import { columnName, refOf, sameRef, termNames } from './variables';
 
-export { builtColumns, builtFrom, columnName, columnRecipes, datasetColumns, refOf, sameRef, termNames, variableName, type BuiltColumn } from './variables';
+export { builtFrom, columnName, columnRecipes, datasetColumns, refOf, sameRef, termNames, variableName, type BuiltColumn } from './variables';
 export { datasetLabel, projectStage, projectSummary } from './summary';
 export {
   appMade,
