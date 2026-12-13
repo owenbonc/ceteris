@@ -130,8 +130,10 @@ describe('ResultsTable, one run', () => {
   });
 
   test('after an SE-type-only change the estimate and R² show, and t, p, CI and F are absent', () => {
-    table({ runs: [seOnly('r1')], focus: ['educ'] });
+    const run = seOnly('r1');
+    table({ runs: [{ ...run, coefs: [{ ...smuggled, ...run.coefs[0] } as CoefView, ...run.coefs.slice(1)] }], focus: ['educ'] });
     expect(cellsOf('educ')).toEqual(['0.08270', '0.008100', '', '', '']);
+    for (const number of ['43.21', '0.03217', '0.3123', '0.5123']) expect(page()).not.toContain(number);
     expect(waits('educ')).toBe('shown when you lock the model');
     expect(page()).toContain('R² = 0.3157');
     expect(page()).not.toMatch(/F\(/);
