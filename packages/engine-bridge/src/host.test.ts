@@ -272,7 +272,7 @@ describe('the engine in Pyodide', () => {
 
   describe('loaded columns the data show are built from the variable of interest, with no recipe recorded (rule 5, 5.1)', () => {
     const at = '2026-12-13T00:00:00.000Z';
-    type Row = Record<string, number | ''>;
+    type Row = Record<string, number | string>;
     let engineClient: EngineClient;
     let wage1Rows: Row[];
 
@@ -288,7 +288,7 @@ describe('the engine in Pyodide', () => {
     });
 
     const csvOf = (rows: Row[]) => [Object.keys(rows[0] ?? {}).join(','), ...rows.map((row) => Object.values(row).join(',')), ''].join('\n');
-    const num = (value: number | '' | undefined) => Number(value);
+    const num = (value: number | string | undefined) => Number(value);
     /** WAGE1 with each row remade, its columns in the order the row's keys give. */
     const wage1 = (remake: (row: Row, i: number) => Row) => csvOf(wage1Rows.map(remake));
 
@@ -338,7 +338,7 @@ describe('the engine in Pyodide', () => {
       expect(copied.states).toMatchObject({ exper: 'hidden', expersq: 'hidden', educ: 'shown' });
       expect(await copied.builtFrom(['exper'])).toEqual(['years', 'expersq']);
       const status = (r: Row) => `${num(r.female) ? 'fem' : 'male'}-${num(r.married) ? 'married' : 'single'}`;
-      const csv = wage1((r) => ({ ...r, status: status(r) as unknown as number, marrfem: num(r.female) * num(r.married) }));
+      const csv = wage1((r) => ({ ...r, status: status(r), marrfem: num(r.female) * num(r.married) }));
       const { states } = await estimated(csv, 'female', 'lwage', ['female', 'married', 'marrfem', 'educ']);
       expect(states).toMatchObject({ female: 'hidden', marrfem: 'hidden', married: 'shown', educ: 'shown' });
     });
