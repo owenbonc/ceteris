@@ -7,16 +7,17 @@ import pytest
 from ceteris_engine.built_from import built_from
 
 ROWS = 2000
+# A row the first pass on a few rows doesn't read, so only the check on every row sees it.
+OFF = ROWS - 2
 
 
 def rng(seed: int) -> np.random.Generator:
     return np.random.default_rng(seed)
 
 
-def last_row_off(column: pd.Series, by: float = 1) -> pd.Series:
-    """The column with only its last row moved, so a check that skips any row lets it through."""
+def one_row_off(column: pd.Series, by: float = 1) -> pd.Series:
     off = column.astype(float).copy()
-    off.iloc[-1] += by
+    off[OFF] += by
     return off
 
 
@@ -108,34 +109,34 @@ def test_a_rounded_column_still_counts_and_rows_with_a_missing_input_dont():
     assert built_from(frame, ["x"]) == ["xsq", "xz", "xk"]
 
 
-def flip_last(dummy: pd.Series) -> pd.Series:
+def flipped(dummy: pd.Series) -> pd.Series:
     off = dummy.copy()
-    off.iloc[-1] = 1 - off.iloc[-1]
+    off[OFF] = 1 - off[OFF]
     return off
 
 
 NEAR_MISSES = {
-    "square": lambda x, z, d: last_row_off(x**2),
-    "cube": lambda x, z, d: last_row_off(x**3),
-    "affine": lambda x, z, d: last_row_off(3 * x + 2, by=0.5),
-    "log": lambda x, z, d: last_row_off(np.log(x), by=0.2),
-    "square root": lambda x, z, d: last_row_off(np.sqrt(x), by=0.1),
-    "product": lambda x, z, d: last_row_off(x * z),
-    "dummy": lambda x, z, d: flip_last((x == 10).astype(int)),
-    "combination": lambda x, z, d: flip_last(((x == 10) & (d == 1)).astype(int)),
+    "square": lambda x, z, d: one_row_off(x**2),
+    "cube": lambda x, z, d: one_row_off(x**3),
+    "affine": lambda x, z, d: one_row_off(3 * x + 2, by=0.5),
+    "log": lambda x, z, d: one_row_off(np.log(x), by=0.2),
+    "square root": lambda x, z, d: one_row_off(np.sqrt(x), by=0.1),
+    "product": lambda x, z, d: one_row_off(x * z),
+    "dummy": lambda x, z, d: flipped((x == 10).astype(int)),
+    "combination": lambda x, z, d: flipped(((x == 10) & (d == 1)).astype(int)),
 }
 
 
 @pytest.mark.parametrize("kind", NEAR_MISSES)
-def test_a_near_miss_of_each_kind_off_on_its_last_row_only_is_not_built_from_the_focus(kind):
+def test_a_near_miss_of_each_kind_off_on_one_row_only_is_not_built_from_the_focus(kind):
     x = pd.Series(rng(9).integers(5, 16, ROWS))
     z = pd.Series(rng(10).normal(size=ROWS)).round(2)
     d = pd.Series(rng(11).integers(0, 2, ROWS))
-    x.iloc[-1], d.iloc[-1] = 10, 1
+    x[OFF], d[OFF] = 10, 1
     near = NEAR_MISSES[kind](x, z, d)
     frame = pd.DataFrame({"x": x, "z": z, "d": d, "near": near})
     assert built_from(frame, ["x"]) == []
-    assert built_from(frame.assign(near=near.iloc[:-1]), ["x"]) == ["near"]
+    assert built_from(frame.assign(near=near.drop(OFF)), ["x"]) == ["near"]
 
 
 def test_controls_their_squares_products_copies_and_correlates_are_not_built_from_the_focus(wage1):
