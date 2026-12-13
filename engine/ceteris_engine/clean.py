@@ -166,7 +166,7 @@ def _handled(frame: pd.DataFrame, blocks: list[CleanBlock]) -> _Done:
                 done.deduplicated = True
             case "dropMissing":
                 done.dropped.update(names)
-                done.dropped_after_mark.update(name for name in names if name in done.created)
+                done.dropped_after_mark.update(names)
             case "markMissing":
                 for current, name in zip(params["columns"], names, strict=True):
                     done.marked.update((name, value) for value in params["values"])
@@ -192,10 +192,10 @@ def _likely_codes(values: pd.Series) -> list[dict[str, Any]]:
 
 
 def _nearest(values: pd.Series, code: Any) -> float | int | None:
-    """The other value closest to a numeric code, which says how far the code sits from the data; None for text."""
+    """The nearest other finite value to a numeric code: how far the code sits from the data; None for text."""
     if isinstance(code, str):
         return None
-    others = values[values.notna() & (values != code)]
+    others = values[np.isfinite(values) & (values != code)]
     return cell(others.iloc[int((others - code).abs().to_numpy().argmin())]) if len(others) else None
 
 

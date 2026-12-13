@@ -80,6 +80,15 @@ def test_a_code_s_nearest_value_is_the_closest_other_value_in_its_column():
     assert nearest == incomes.iloc[(incomes + 99).abs().argmin()] == 1000
 
 
+def test_a_code_s_nearest_value_skips_infinities_and_stays_a_number():
+    incomes = pd.Series([-99.0] * 6 + [-np.inf], name="income")
+    assert clean.health_check(pd.DataFrame({"income": incomes}), [])["codes"][0]["nearest"] is None
+    beside = pd.concat([incomes, pd.Series([np.inf, 1000.0, 1037.0], name="income")], ignore_index=True)
+    finite = beside[np.isfinite(beside) & (beside != -99)]
+    nearest = clean.health_check(pd.DataFrame({"income": beside}), [])["codes"][0]["nearest"]
+    assert nearest == finite.iloc[(finite + 99).abs().argmin()] == 1000
+
+
 def test_a_finding_is_handled_only_by_an_enabled_block_that_does_it_under_a_renamed_name():
     dataset = load()
     blocks = [
@@ -113,7 +122,6 @@ def test_the_missing_values_a_block_creates_get_their_drop_missing_offer():
     assert report["created"] == [{"column": "income", "count": 6, "rows": positions(marked), "handled": False}]
     drop = block("dropMissing", {"columns": ["income"]}, "drop")
     assert ask("healthCheck", {"key": key(dataset, built(dataset, [mark, drop]))})["created"][0]["handled"] is True
-    # A Drop missing before the mark leaves the values it makes.
     assert ask("healthCheck", {"key": key(dataset, built(dataset, [drop, mark]))})["created"][0]["handled"] is False
 
 
