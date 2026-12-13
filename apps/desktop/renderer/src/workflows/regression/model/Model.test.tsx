@@ -593,6 +593,17 @@ describe('Model', () => {
     expect(new Set(heads).size).toBe(heads.length);
   });
 
+  test('Model shows the run on screen the store holds: after relocking an earlier run and unlocking, that run', async () => {
+    const threadId = await ready();
+    const spec = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, se: 'HC1' });
+    const a = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    await store.actions.estimate(threadId, spec(['educ', 'exper', 'tenure']));
+    await store.actions.lock(threadId, a, []);
+    await store.actions.unlock(threadId);
+    show(threadId);
+    expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 1:/);
+  });
+
   test('switching back to a run reads its stored tests without writing the project', async () => {
     const threadId = await ready();
     const first = show(threadId);

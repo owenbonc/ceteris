@@ -396,6 +396,63 @@ describe('locking', () => {
   });
 });
 
+describe('the run on screen, which Model and Check share', () => {
+  const shown = (threadId: string) => store.shownRun(threadId)?.id;
+
+  it('is the run last estimated, reopened or locked, and stays on the locked run through an unlock', async () => {
+    const threadId = await ready();
+    expect(store.shownRun(threadId)).toBeNull();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run;
+    expect(shown(threadId)).toBe(b.id);
+    // Reopening an older model shows it.
+    await store.actions.estimate(threadId, spec(['educ']));
+    expect(shown(threadId)).toBe(a.id);
+    await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    // The review's sequence: relocking A, then unlocking, leaves A on screen, not the latest run.
+    await store.actions.lock(threadId, a.id, []);
+    expect(shown(threadId)).toBe(a.id);
+    await store.actions.unlock(threadId);
+    expect(shown(threadId)).toBe(a.id);
+    store.actions.showRun(threadId, b.id);
+    expect(shown(threadId)).toBe(b.id);
+  });
+
+  it("falls back to the locked run, else the latest, when the run shown isn't in the estimand", async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run;
+    store.actions.showRun(threadId, 'gone');
+    expect(shown(threadId)).toBe(b.id);
+    await store.actions.lock(threadId, a.id, []);
+    store.actions.showRun(threadId, 'gone');
+    expect(shown(threadId)).toBe(a.id);
+    // A run of another estimand is never this one's.
+    await store.actions.newEstimand(question, session().project.datasets[0]?.meta.hash ?? null);
+    const other = session().project.threads[1]?.id ?? '';
+    store.actions.showRun(other, a.id);
+    expect(store.shownRun(other)).toBeNull();
+  });
+
+  it('is forgotten when the project closes: reopened, it starts from the locked run, else the latest', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run;
+    store.actions.showRun(threadId, a.id);
+    await store.actions.saveProject(false);
+    const { path } = session();
+    await store.actions.closeProject();
+    await store.actions.openProject(path);
+    expect(shown(threadId)).toBe(b.id);
+    await store.actions.lock(threadId, a.id, []);
+    store.actions.showRun(threadId, b.id);
+    await store.actions.saveProject(false);
+    await store.actions.closeProject();
+    await store.actions.openProject(path);
+    expect(shown(threadId)).toBe(a.id);
+  });
+});
+
 describe('log first', () => {
   const isLock = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'lock');
 

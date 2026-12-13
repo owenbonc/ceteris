@@ -6,7 +6,7 @@ import type { Dataset, ModelSpec, Project, Run, RunView, TestRequest, Thread, Va
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
 import { builtFrom, columnName, frameLogs, logColumns, runName, termNames, variableName } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { actions, useSession } from '../../../state';
+import { actions, useSession, useShownRun } from '../../../state';
 import { Button, IconButton, Tip, cx } from '../../../ui/buttons';
 import { Card, DecisionBar, Skeleton, StepBody } from '../../../ui/card';
 import { Hint, Margin, Teach, useHintDone } from '../../../ui/explain';
@@ -109,21 +109,18 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const key = usePlaceKey();
   const runs = project.runs.filter((r) => r.threadId === thread.id);
   const locked = runs.find((r) => r.id === thread.lockedRunId) ?? null;
-  const start = locked ?? runs.at(-1) ?? null;
+  const run = useShownRun(thread.id);
   const variables = new Set(trayItems(dataset, outcome).flatMap((item) => item.terms));
   // A line from before the estimand's outcome or variable of interest changed, or naming a variable since deleted, starts again.
   const current = (line: string[]) => line[0] === focus && line.every((t) => t !== outcome && (t === focus || variables.has(t)));
-  // The starting run's columns under the names a Rename added since gives them.
-  const named = start?.spec.regressors.map((t) => columnName(t, dataset.clean)) ?? [focus];
+  // The shown run's columns under the names a Rename added since gives them.
+  const named = run?.spec.regressors.map((t) => columnName(t, dataset.clean)) ?? [focus];
   const fresh = current(named) ? named : [focus];
-  const [runId, setRunId] = useDraft<string | null>(key, 'run', start?.id ?? null);
-  const run = runs.find((r) => r.id === runId) ?? null;
   const [terms, setTerms] = useDraft(key, 'terms', fresh);
-  const [se, setSe] = useDraft<SeChoice>(key, 'se', start ? choiceOf(start.spec) : { se: 'HC1' });
+  const [se, setSe] = useDraft<SeChoice>(key, 'se', run ? choiceOf(run.spec) : { se: 'HC1' });
   if (!current(terms) && terms.join('\u0000') !== fresh.join('\u0000')) {
     setTerms(fresh);
-    setSe(start ? choiceOf(start.spec) : { se: 'HC1' });
-    setRunId(start?.id ?? null);
+    setSe(run ? choiceOf(run.spec) : { se: 'HC1' });
   }
   const [classical, setClassical] = useDraft(key, 'classical', false);
   const [view, setView] = useState<RunView | null>(null);
@@ -165,20 +162,20 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
 
   const estimated = runs.length > 0 && run !== null;
   const stale = run === null || !matches(terms, se, run);
-  const shown = view?.runId === runId ? view : null;
+  const shown = view?.runId === run?.id ? view : null;
   const looked = runs.some((r) => r.lookedAt !== undefined);
   const number = (r: Run) => runs.indexOf(r) + 1;
 
   useEffect(() => {
-    if (runId === null) return;
+    if (!run) return;
     let live = true;
-    actions.runView(runId).then((next) => {
+    actions.runView(run.id).then((next) => {
       if (live) setView(next);
     }, actions.fail);
     return () => {
       live = false;
     };
-  }, [runId]);
+  }, [run?.id]);
 
   // The specification tests already run on the shown run: the bridge answers each from what it holds.
   useEffect(() => {
@@ -292,7 +289,6 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     try {
       const spec: ModelSpec = { outcome, regressors, ...choice };
       const result = await actions.estimate(thread.id, spec, run?.id);
-      setRunId(result.run.id);
       setView(result.view);
       setWarnings(result.warnings);
       setFailure(null);
