@@ -65,6 +65,8 @@ describe('what the cards store, read for other steps', () => {
     expect(groupingColumn([])).toBeNull();
     expect(groupingColumn([card('mlr2', { groups: 'firm' })])).toBe('firm');
     expect(groupingColumn([card('mlr2', { groups: null })])).toBeNull();
+    // '' is the MLR.2 card's "None".
+    expect(groupingColumn([card('mlr2', { groups: '' })])).toBeNull();
   });
 
   test("the cards' ids and names, for the report", () => {
