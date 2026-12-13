@@ -139,10 +139,15 @@ export function frameKinds(columns: ColumnMeta[], built: ColumnMeta[], clean: Cl
   return built.map((c) => ({ name: c.name, kind: typed.get(c.name) ?? c.kind }));
 }
 
-/** A block in a few words, as its row in the pipeline names it. */
-export function blockTitle(block: CleanBlock): string {
-  return { dropMissing: 'Drop missing', filter: 'Filter', markMissing: 'Mark as missing', dropDuplicates: 'Drop duplicates', rename: 'Rename' }[block.kind];
-}
+/** Each kind of block in a few words, as its row in the pipeline names it. */
+export const KIND_NAMES: Record<CleanBlock['kind'], string> = {
+  dropMissing: 'Drop missing',
+  filter: 'Filter',
+  markMissing: 'Mark as missing',
+  dropDuplicates: 'Drop duplicates',
+  rename: 'Rename',
+};
+export const blockTitle = (block: CleanBlock): string => KIND_NAMES[block.kind];
 
 const shown = (value: Cell) => (typeof value === 'string' ? `"${value}"` : String(value));
 

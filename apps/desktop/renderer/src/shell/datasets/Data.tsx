@@ -31,6 +31,7 @@ export function Data({ dataset: hash }: { dataset: string }) {
   const counts = new Map(missing.data?.columns.map((c) => [c.name, c.missing]));
   const loadedKinds = new Map(loaded.data?.meta.columns.map((c) => [c.name, c.kind]));
   const { meta } = dataset;
+  const overlaps = overlapLines(session.project, hash);
   return (
     <>
       <StepBody className="ds-fit">
@@ -55,8 +56,14 @@ export function Data({ dataset: hash }: { dataset: string }) {
               </span>
             </>
           }
-          actions={<Overlaps lines={overlapLines(session.project, hash)} />}
+          actions={overlaps.length === 1 && <Overlaps lines={overlaps} />}
         >
+          {/* Beside the title while there is one comparison; under it once several would crowd the header. */}
+          {overlaps.length > 1 && (
+            <div className="sec">
+              <Overlaps lines={overlaps} />
+            </div>
+          )}
           <SourceLine hash={hash} source={meta.source ?? ''} />
           <Variables dataset={dataset} counts={counts} loadedKinds={loaded.data ? loadedKinds : null} />
         </Card>
@@ -172,8 +179,10 @@ function Variables({ dataset, counts, loadedKinds }: { dataset: Dataset; counts:
         <tbody>
           {columns.map((column) => (
             <tr key={column.name}>
-              <Td className="ds-name nm" title={column.name}>
-                {column.name}
+              <Td className="ds-name">
+                <span className="nm" title={column.name}>
+                  {column.name}
+                </span>
               </Td>
               <Td>
                 <TypePicker dataset={dataset} column={column} loadedKind={loadedKinds?.get(column.name) ?? null} />

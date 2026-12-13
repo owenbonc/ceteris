@@ -16,7 +16,7 @@ import { Icon } from '../../ui/icons';
 import { Menu, MenuItem } from '../../ui/menu';
 import { ConfirmDialog } from '../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../ui/place';
-import { afterLook, blockParams, blockTitle, filtersOutcome, findings, move, parseCell, rowsKept, type BlockEffect, type Finding } from './logic';
+import { KIND_NAMES, afterLook, blockParams, blockTitle, filtersOutcome, findings, move, parseCell, rowsKept, type BlockEffect, type Finding } from './logic';
 import { useAsLoaded, usePipeline, useRequest } from './requests';
 import { RowsGrid } from './RowsGrid';
 import { datasetLabel } from '../tree';
@@ -225,7 +225,6 @@ function describe(finding: Finding, rows: number): ReactNode {
 }
 
 const KINDS: CleanBlock['kind'][] = ['dropMissing', 'filter', 'markMissing', 'dropDuplicates', 'rename'];
-const KIND_NAMES: Record<CleanBlock['kind'], string> = { dropMissing: 'Drop missing', filter: 'Filter', markMissing: 'Mark as missing', dropDuplicates: 'Drop duplicates', rename: 'Rename' };
 const KIND_HINTS: Record<CleanBlock['kind'], string> = {
   dropMissing: 'Drops rows missing any chosen column',
   filter: 'Keeps rows that meet a condition',

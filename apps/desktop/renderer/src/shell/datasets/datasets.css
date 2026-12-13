@@ -89,6 +89,9 @@
 }
 .ds-name {
   font-weight: 600;
+}
+.ds-name .nm {
+  display: block;
   max-width: 220px;
 }
 .ds-type {
