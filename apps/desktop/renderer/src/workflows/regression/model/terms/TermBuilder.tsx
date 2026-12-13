@@ -60,6 +60,7 @@ export function TermBuilder({ dataset: hash, onDone, onClose, asFocus = false }:
                   submitLabel={asFocus ? 'Use as variable of interest' : 'Add to tray'}
                   asFocus={asFocus}
                   onLevels={onClose}
+                  onExisting={onDone}
                   onSubmit={async (recipe, dummy) => {
                     await actions.changeTerms(hash, (terms) => [...terms, recipe]);
                     onDone(dummy === undefined ? { term: recipe.id } : { term: recipe.id, dummy });
