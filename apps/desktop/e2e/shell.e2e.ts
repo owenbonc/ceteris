@@ -140,6 +140,13 @@ test('Settings switches the explanations, and Help has About with the engine, Ho
   await page.getByRole('button', { name: 'About' }).click();
   await expect(page.getByText('Python 3.14.2, pandas 3.0.2, statsmodels 0.14.6')).toBeVisible({ timeout: 60_000 });
   await shot('help-about-1512');
+  await page.getByRole('button', { name: 'Read the full licence texts' }).click();
+  const notices = page.getByRole('dialog', { name: 'Third-party notices' });
+  await expect(notices).toContainText('statsmodels 0.14.6');
+  await expect(notices).toContainText('Mozilla Public License Version 2.0');
+  await page.waitForTimeout(400);
+  await shot('help-notices-1512');
+  await notices.getByRole('button', { name: 'Close' }).click();
   await page.getByRole('button', { name: 'How to use Ceteris' }).click();
   await shot('help-howto-1512');
   await page.getByRole('button', { name: 'Why Ceteris works this way' }).click();

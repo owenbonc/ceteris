@@ -707,6 +707,12 @@ dl.rule dd {
   font-size: var(--text-title);
   margin-bottom: 6px;
 }
+.notices {
+  margin: 0;
+  font: var(--text-xs) / 1.5 var(--font-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .keys {
   display: grid;
   grid-template-columns: 1fr 1fr;

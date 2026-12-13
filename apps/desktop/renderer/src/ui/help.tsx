@@ -1,7 +1,10 @@
 // Help's entries (SPEC 5.13), written once and shared by Help and the info links beside each rule, so the two can't drift.
-import { actions } from '../state';
+import { useState } from 'react';
+import { actions, plainMessage } from '../state';
+import { Button, Tip } from './buttons';
+import { Skeleton } from './card';
 import { Icon } from './icons';
-import { Tip } from './buttons';
+import { SidePeek } from './overlays';
 import { StatusLegend } from './status';
 import { Table, Td, Th } from './table';
 
@@ -216,18 +219,60 @@ export function HowTo() {
   );
 }
 
-const NOTICES: [string, string, string][] = [
-  ['Pyodide', 'running Python on this device', 'Mozilla Public Licence 2.0'],
-  ['pandas', 'data tables', 'BSD 3-Clause'],
-  ['NumPy', 'arrays', 'BSD 3-Clause'],
-  ['SciPy', 'distributions', 'BSD 3-Clause'],
-  ['statsmodels', 'estimation and tests', 'BSD 3-Clause'],
-  ['Electron', 'the desktop shell', 'MIT'],
-  ['React', 'the interface', 'MIT'],
-  ['Base UI', 'menus, dialogs and tooltips', 'MIT'],
-  ['dnd-kit', 'dragging projects into groups', 'MIT'],
-  ['Google Sans Flex, Google Sans Code', 'typefaces', 'SIL Open Font Licence 1.1'],
+/** Help's third-party table; packages: the names THIRD-PARTY-NOTICES.txt gives what each row covers. */
+export const NOTICES: { library: string; use: string; licence: string; packages: string[] }[] = [
+  { library: 'Pyodide', use: 'running Python on this device', licence: 'Mozilla Public Licence 2.0', packages: ['pyodide'] },
+  { library: 'Python', use: 'the standard library', licence: 'Python Software Foundation Licence 2.0', packages: ['python'] },
+  { library: 'pandas', use: 'data tables', licence: 'BSD 3-Clause', packages: ['pandas'] },
+  { library: 'NumPy', use: 'arrays', licence: 'BSD 3-Clause, with parts under 0BSD, MIT, zlib and CC0 1.0', packages: ['numpy'] },
+  { library: 'SciPy', use: 'distributions', licence: 'BSD 3-Clause', packages: ['scipy'] },
+  { library: 'statsmodels', use: 'estimation and tests', licence: 'BSD 3-Clause', packages: ['statsmodels'] },
+  { library: 'patsy', use: 'model formulas', licence: 'BSD 2-Clause', packages: ['patsy'] },
+  { library: 'python-calamine', use: 'reading Excel files', licence: 'MIT', packages: ['python-calamine'] },
+  { library: 'python-dateutil', use: 'dates, for pandas', licence: 'Apache 2.0 and BSD 3-Clause', packages: ['python-dateutil'] },
+  { library: 'pytz', use: 'time zones, for pandas', licence: 'MIT', packages: ['pytz'] },
+  { library: 'six', use: 'compatibility code, for python-dateutil', licence: 'MIT', packages: ['six'] },
+  { library: 'packaging', use: 'version numbers, for statsmodels', licence: 'Apache 2.0 or BSD 2-Clause', packages: ['packaging'] },
+  { library: 'Electron', use: 'the desktop shell', licence: 'MIT', packages: ['electron'] },
+  { library: 'Chromium', use: 'the browser engine inside Electron', licence: 'BSD 3-Clause and others', packages: ['chromium'] },
+  { library: 'React', use: 'the interface', licence: 'MIT', packages: ['react', 'react-dom', 'scheduler', 'use-sync-external-store'] },
+  { library: 'Base UI', use: 'menus, dialogs and tooltips', licence: 'MIT', packages: ['@base-ui/react', '@base-ui/utils'] },
+  { library: 'Floating UI', use: 'placing menus and tooltips', licence: 'MIT', packages: ['@floating-ui/core', '@floating-ui/dom', '@floating-ui/react-dom', '@floating-ui/utils'] },
+  { library: 'dnd-kit', use: 'dragging projects into groups', licence: 'MIT', packages: ['@dnd-kit/core', '@dnd-kit/accessibility', '@dnd-kit/utilities'] },
+  { library: 'zod', use: 'checking data where it enters the app', licence: 'MIT', packages: ['zod'] },
+  { library: 'fflate', use: 'reading and writing project files', licence: 'MIT', packages: ['fflate'] },
+  {
+    library: 'Google Sans Flex, Google Sans Code',
+    use: 'typefaces',
+    licence: 'SIL Open Font Licence 1.1',
+    packages: ['@fontsource-variable/google-sans-flex', '@fontsource-variable/google-sans-code'],
+  },
+  { library: 'wooldridge', use: 'the sample datasets', licence: 'MIT', packages: ['wooldridge'] },
 ];
+
+/** THIRD-PARTY-NOTICES.txt, written by the build beside the app and read from the app's own origin, never the network. */
+function FullNotices() {
+  const [open, setOpen] = useState(false);
+  const [notices, setNotices] = useState<{ text: string } | { error: string } | null>(null);
+  const show = () => {
+    setOpen(true);
+    if (notices !== null) return;
+    fetch('/THIRD-PARTY-NOTICES.txt')
+      .then((response) => (response.ok ? response.text() : Promise.reject(new Error(`the app answered ${String(response.status)}.`))))
+      .then(
+        (text) => { setNotices({ text }); },
+        (error: unknown) => { setNotices({ error: `Couldn’t read the licence texts: ${plainMessage(error)}` }); },
+      );
+  };
+  return (
+    <>
+      <Button onClick={show}>Read the full licence texts</Button>
+      <SidePeek open={open} onOpenChange={setOpen} title="Third-party notices">
+        {notices === null ? <Skeleton width="60%" /> : 'text' in notices ? <pre className="notices">{notices.text}</pre> : <p>{notices.error}</p>}
+      </SidePeek>
+    </>
+  );
+}
 
 /** version: the app's; engine: the library versions the engine reported, once it is ready. */
 export function About({ version, engine }: { version: string | null; engine: string | null }) {
@@ -279,7 +324,7 @@ export function About({ version, engine }: { version: string | null; engine: str
           </tr>
         </thead>
         <tbody>
-          {NOTICES.map(([library, use, licence]) => (
+          {NOTICES.map(({ library, use, licence }) => (
             <tr key={library}>
               <Td>
                 <b>{library}</b>
@@ -290,6 +335,13 @@ export function About({ version, engine }: { version: string | null; engine: str
           ))}
         </tbody>
       </Table>
+      <p className="measure">
+        Chromium’s notices are too long to show here. They ship with the app as LICENSES.chromium.html: on macOS in Ceteris.app/Contents/Resources, on
+        Windows and Linux beside the Ceteris program file.
+      </p>
+      <div>
+        <FullNotices />
+      </div>
     </div>
   );
 }
