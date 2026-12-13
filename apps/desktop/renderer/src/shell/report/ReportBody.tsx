@@ -252,7 +252,7 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
   );
 }
 
-function Models({ data, estimand }: { data: ReportData; estimand: EstimandData }) {
+function Models({ data, estimand, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
   const { thread, runs } = estimand;
   const number = (runId: string) => runs.find((r) => r.run.id === runId)?.number ?? 0;
   return (
@@ -296,6 +296,18 @@ function Models({ data, estimand }: { data: ReportData; estimand: EstimandData }
           ))}
         </tbody>
       </Table>
+      {runs.map((row) => (
+        <div key={row.run.id} className="rep-run" data-copy>
+          <div className="rep-head">
+            <h4>
+              Run {row.number}: {runName(data.project, row.run)}
+            </h4>
+            <CopyTableButton />
+          </div>
+          <ResultsTable runs={[row.view]} focus={[focusName(data.project, thread, row.run)]} precision={precision} />
+          {row.tests.length > 0 && <TestList tests={row.tests} seLabel={seName(row.run.spec.se)} precision={precision} />}
+        </div>
+      ))}
     </section>
   );
 }
@@ -312,7 +324,7 @@ export function EstimandReport({ data, estimand, precision, context }: { data: R
         <Robustness data={data} estimand={estimand} precision={precision} />
         <Changes data={data} estimand={estimand} />
       </div>
-      <Models data={data} estimand={estimand} />
+      <Models data={data} estimand={estimand} precision={precision} />
     </div>
   );
 }

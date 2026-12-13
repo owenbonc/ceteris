@@ -162,7 +162,7 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   await page.getByRole('button', { name: 'Report', exact: true }).click();
   await expect(page.locator('.top-title')).toHaveText('Report');
   const models = page.locator('.rep-models');
-  await expect(models.getByRole('row')).toHaveCount(3, { timeout: 60_000 });
+  await expect(models.getByRole('table').first().getByRole('row')).toHaveCount(3, { timeout: 60_000 });
   await expect(page.getByText('Run 2: Pre-specified')).toBeVisible();
   await expect(models).toContainText('Not looked at');
   await expect(models).toContainText('difference from Run 1');

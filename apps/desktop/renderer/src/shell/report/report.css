@@ -80,6 +80,18 @@
 .rep-models td.tn {
   white-space: nowrap;
 }
+.rep-run {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.rep-run h4 {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
 .rep-table {
   overflow-x: auto;
 }

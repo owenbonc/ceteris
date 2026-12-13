@@ -297,7 +297,7 @@ describe('Report', () => {
     expect(screen.queryByText(/Why switch/)).toBeNull();
     expect(screen.getByText(/The label covers this project only/)).toBeTruthy();
     const models = within(screen.getByRole('heading', { name: 'Every model estimated' }).closest('section') as HTMLElement);
-    expect(models.getAllByRole('row')).toHaveLength(4);
+    expect(within(models.getAllByRole('table')[0] as HTMLElement).getAllByRole('row')).toHaveLength(4);
     expect(models.getByText('Not looked at')).toBeTruthy();
     expect(models.getByText('Reported, locked ' + new Date(project().threads[0]?.lockLog.at(-1)?.at ?? '').toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))).toBeTruthy();
     expect(models.getByText(/^Locked .*, then changed$/)).toBeTruthy();
