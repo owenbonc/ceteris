@@ -225,3 +225,14 @@ def test_a_hundred_thousand_rows_by_fifty_columns_are_checked_in_seconds():
     started = time.perf_counter()
     assert built_from(frame, ["x0"]) == ["x0sq", "x0d0"]
     assert time.perf_counter() - started < 2
+
+
+def test_ten_hidden_dummies_beside_forty_eight_very_sparse_ones_on_a_hundred_thousand_rows_are_checked_in_seconds():
+    generator = rng(23)
+    frame = pd.DataFrame({f"h{i}": generator.integers(0, 2, 100_000) for i in range(10)})
+    for i in range(48):
+        frame[f"s{i}"] = 0
+        frame.loc[generator.choice(100_000, 3, replace=False), f"s{i}"] = 1
+    started = time.perf_counter()
+    assert built_from(frame, [f"h{i}" for i in range(10)]) == []
+    assert time.perf_counter() - started < 2

@@ -94,6 +94,7 @@ class _Columns:
         # An infinity is no value a recipe could have made, so it counts as missing.
         self.values = np.where(np.isfinite(values), values, np.nan)
         self.places = _decimal_places(self.values)
+        self.errors = _error(self.values, self.places)
         self.probe = _screen(len(frame))
         present = {name: self.values[:, i][np.isfinite(self.values[:, i])] for name, i in self.index.items()}
         whole = {name: bool((values % 1 == 0).all()) for name, values in present.items()}
@@ -104,6 +105,7 @@ class _Columns:
             if name not in self.index or (whole[name] and counts[name] <= _FEW_CATEGORIES)
         ]
         self.codes: dict[str, np.ndarray] = {}
+        self.support: dict[str, np.ndarray] = {}
 
     def built(self, c: str, h: str) -> bool:
         if c in self.index and h in self.index and (self._one_input(c, h) or self._product(c, h)):
@@ -112,8 +114,7 @@ class _Columns:
 
     def _column(self, name: str, rows: _Rows) -> tuple[np.ndarray, np.ndarray]:
         i = self.index[name]
-        x = self.values[rows, i]
-        return x, _error(x, self.places[i])
+        return self.values[rows, i], self.errors[rows, i]
 
     def _one_input(self, c: str, h: str) -> bool:
         """c is an affine function of h, or of h's log, square or cube; or h is one of c's log, square or cube."""
@@ -131,11 +132,10 @@ class _Columns:
     def _product(self, c: str, h: str) -> bool:
         """c is h times another column, and isn't only equal to that column (as when h is 1 wherever it isn't 0)."""
         others = np.array([i for i in self.index.values() if i != self.index[c]], dtype=int)
-        for rows in (self.probe, _ALL):
+        for rows in (self.probe, self._support(c), _ALL):
             whole = rows is _ALL
             y, (x, x_error) = self.values[rows, self.index[c]][:, None], self._column(h, rows)
-            z = self.values[rows][:, others]
-            z_error = _error(z, self.places[others])
+            z, z_error = self.values[rows][:, others], self.errors[rows][:, others]
             spread = (np.abs(x) + x_error)[:, None] * (np.abs(z) + z_error) - np.abs(x)[:, None] * np.abs(z)
             fits = _matches(y, self.places[[self.index[c]]], x[:, None] * z, spread, evidence=whole)
             if whole:
@@ -144,6 +144,14 @@ class _Columns:
             if not others.size:
                 return False
         return True
+
+    def _support(self, c: str) -> np.ndarray:
+        """Some of the rows where c isn't 0, the only rows that tell its product's other column apart."""
+        if c not in self.support:
+            y, y_error = self._column(c, _ALL)
+            rows = np.flatnonzero(np.abs(y) > y_error)
+            self.support[c] = rows[_screen(rows.size)]
+        return self.support[c]
 
     def _dummy(self, c: str, h: str) -> bool:
         """c is 1 exactly where h takes one category, or where it and a category of another group column meet, when that
