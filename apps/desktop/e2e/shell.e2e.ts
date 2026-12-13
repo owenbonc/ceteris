@@ -243,8 +243,9 @@ test('Move to group › New group opens the folded Groups section, and the field
   const row = sidebar().getByRole('button', { name, exact: true, expanded: true });
   await row.hover();
   await row.locator('xpath=..').getByRole('button', { name: `${name}: project menu` }).click();
-  await page.getByRole('menuitem', { name: 'Move to group' }).click();
-  await page.getByRole('menuitem', { name: 'New group' }).click();
+  // By key: under load the pointer's path to the submenu can close it on the way.
+  await page.getByRole('menuitem', { name: 'Move to group' }).press('ArrowRight');
+  await page.getByRole('menuitem', { name: 'New group' }).press('Enter');
   const field = page.getByRole('textbox', { name: 'Name the new group' });
   await expect(field).toBeFocused();
   await field.fill('Chapter 2');
