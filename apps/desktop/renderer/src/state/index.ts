@@ -129,7 +129,6 @@ function shownOf({ session, shown }: State, threadId: string): Run | null {
 export const useShownRun = (threadId: string) => useStore((s) => shownOf(s, threadId));
 export const shownRun = (threadId: string): Run | null => shownOf(state, threadId);
 
-/** Puts a run of the estimand on screen, for Model and Check alike. */
 function show(threadId: string, runId: string): void {
   set({ shown: { ...state.shown, [threadId]: runId } });
 }
@@ -673,10 +672,10 @@ export const actions = {
     return reveal(runId);
   },
 
-  /** Pins the run on screen first: with no lock to fall back to, it would move to the latest run. */
+  /** Pins the locked run on screen first: with no lock to fall back to, the screen would move to the latest run. */
   async unlock(threadId: string): Promise<void> {
-    const locked = shownRun(threadId);
-    if (locked) show(threadId, locked.id);
+    const { lockedRunId } = domain.threadOf(current().project, threadId);
+    if (lockedRunId) show(threadId, lockedRunId);
     await persist((project) => domain.unlock(project, { threadId, now: now() }));
   },
 

@@ -457,6 +457,16 @@ describe('the run on screen, which Model and Check share', () => {
     expect(shown(threadId)).toBe(b.id);
   });
 
+  it('an unlock with another run on screen puts the locked run back, so the next lock locks it', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
+    await store.actions.lock(threadId, a.id, []);
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run;
+    expect(shown(threadId)).toBe(b.id);
+    await store.actions.unlock(threadId);
+    expect(shown(threadId)).toBe(a.id);
+  });
+
   it("falls back to the locked run, else the latest, when the run shown isn't in the estimand", async () => {
     const threadId = await ready();
     const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
