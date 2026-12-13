@@ -5,7 +5,7 @@ import { EngineClient, EngineError, type Restore, type WorkerLike } from './clie
 const hash = (c: string) => c.repeat(64);
 const key = { dataset: hash('a'), pipeline: hash('b'), recipes: hash('c') };
 const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
-const health = { missing: [], codes: [], duplicates: 0, constant: [] };
+const health = { missing: [], codes: [], duplicates: { count: 0, rows: [], handled: false }, constant: [], created: [] };
 
 type Answer = (request: RequestEnvelope) => unknown;
 

@@ -1,4 +1,5 @@
 // The app: the sidebar on the left on every screen, the main area built for the current step (4.1).
+import { CSPProvider } from '@base-ui/react/csp-provider';
 import { menuCommand, type MenuCommand } from '@ceteris/contracts';
 import { useEffect, useRef, useState } from 'react';
 import { actions, useEngineStatus, useFailure, useRoute, useSession, type Route } from '../state';
@@ -11,6 +12,7 @@ import { SettingsScreen } from './Settings';
 import { Sidebar } from './Sidebar';
 import { PickDataset, Start } from './Start';
 import { StepFrame } from './StepFrame';
+import { DatasetLoading } from './datasets/Data';
 
 /** Carries out a File menu command as the matching button would. */
 function onMenu(command: MenuCommand, open: boolean): void {
@@ -87,33 +89,37 @@ export function App() {
   const screen = useShownRoute(route, session?.project.id ?? null);
   const key = screen.screen === 'start' ? placeKey(false, 'start') : placeKey(session !== null, screenKey(screen));
   return (
-    <TipProvider>
-      <div className="app">
-        <Sidebar />
-        <main className={screen.screen === 'start' || (screen.screen === 'estimand' && session?.project.datasets.length === 0) ? 'main main-glow' : 'main'}>
-          {(failure || engine.state === 'failed') && (
-            <div className="frame-notices">
-              {engine.state === 'failed' && <Notice>The engine couldn't start: {engine.message}</Notice>}
-              {failure && (
-                <Notice
-                  actions={
-                    <Button variant="quiet" onClick={actions.dismissFailure}>
-                      Dismiss
-                    </Button>
-                  }
-                >
-                  {failure}
-                </Notice>
-              )}
-            </div>
-          )}
-          <PlaceContext value={key}>
-            <FailureBoundary key={key}>
-              <Screen route={screen} />
-            </FailureBoundary>
-          </PlaceContext>
-        </main>
-      </div>
-    </TipProvider>
+    // The CSP refuses style elements, so Base UI's scrollbar rule lives in ui.css instead.
+    <CSPProvider disableStyleElements>
+      <TipProvider>
+        <div className="app">
+          <Sidebar />
+          <main className={screen.screen === 'start' || (screen.screen === 'estimand' && session?.project.datasets.length === 0) ? 'main main-glow' : 'main'}>
+            {(failure || engine.state === 'failed') && (
+              <div className="frame-notices">
+                {engine.state === 'failed' && <Notice>The engine couldn't start: {engine.message}</Notice>}
+                {failure && (
+                  <Notice
+                    actions={
+                      <Button variant="quiet" onClick={actions.dismissFailure}>
+                        Dismiss
+                      </Button>
+                    }
+                  >
+                    {failure}
+                  </Notice>
+                )}
+              </div>
+            )}
+            <PlaceContext value={key}>
+              <FailureBoundary key={key}>
+                <Screen route={screen} />
+              </FailureBoundary>
+            </PlaceContext>
+            <DatasetLoading />
+          </main>
+        </div>
+      </TipProvider>
+    </CSPProvider>
   );
 }
