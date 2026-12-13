@@ -26,8 +26,8 @@ import statsmodels.api  # noqa: E402  loaded here so init reports what the libra
 
 _LOAD_MS = (time.perf_counter() - _started) * 1000
 
-from . import EngineError, clean, export, io, summary, terms  # noqa: E402
-from .contracts import CleanBlock, ColumnRecipe, Table, TermRecipe  # noqa: E402
+from . import EngineError, built_from, clean, export, io, summary, terms  # noqa: E402
+from .contracts import BuiltFromFocusResult, CleanBlock, ColumnRecipe, Table, TermRecipe  # noqa: E402
 from .regression import diagnose, estimate, refine  # noqa: E402
 
 FORMATS = ("csv", "xlsx", "dta")
@@ -211,6 +211,10 @@ def _summarize(p: dict[str, Any]) -> Any:
     return summary.summarize(_frame(p).frame, columns, correlate, [(x, y) for x, y in pairs])
 
 
+def _built_from_focus(p: dict[str, Any]) -> BuiltFromFocusResult:
+    return {"columns": built_from.built_from(_frame(p).frame, _names(p, "focus"))}
+
+
 def _estimate(p: dict[str, Any]) -> Any:
     _column_recipes(p)
     return estimate.estimate(
@@ -263,6 +267,7 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "healthCheck": _health_check,
     "rows": _rows,
     "summarize": _summarize,
+    "builtFromFocus": _built_from_focus,
     "estimate": _estimate,
     "runTest": _run_test,
     "helper": _helper,

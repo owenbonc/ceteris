@@ -207,6 +207,8 @@ describe('engine messages', () => {
     ).toBe(true);
     expect(requests.loadDataset.payload.safeParse({ name: 'wage1.csv', format: 'csv', bytes: new Uint8Array([97]) }).success).toBe(true);
     expect(requests.loadSample.payload.safeParse({ name: 'wage1' }).success).toBe(true);
+    expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ', 'educsq'] }).success).toBe(true);
+    expect(requests.builtFromFocus.result.safeParse({ columns: ['educ_nonwhite'] }).success).toBe(true);
   });
 
   it('rejects payloads with the wrong shape', () => {
@@ -214,6 +216,11 @@ describe('engine messages', () => {
     expect(requests.loadDataset.payload.safeParse({ name: 'x', format: 'sav', bytes: new Uint8Array() }).success).toBe(false);
     expect(requests.compareRows.payload.safeParse({ a: 'not-a-hash', b: hash('a') }).success).toBe(false);
     expect(requests.rows.payload.safeParse({ key, offset: 0, limit: 5000 }).success).toBe(false);
+  });
+
+  it('asks which columns are built from the focus without the model, so the outcome can’t take part (rule 4)', () => {
+    expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ'], spec: example86 }).success).toBe(false);
+    expect(requests.builtFromFocus.payload.safeParse({ key, focus: [''] }).success).toBe(false);
   });
 
   it('hands back a sample file’s bytes exactly, from the base64 JSON carries', () => {

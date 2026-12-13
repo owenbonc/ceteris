@@ -6,7 +6,7 @@ from io import BytesIO
 import pandas as pd
 import pytest
 
-from ceteris_engine import clean, io, protocol, terms
+from ceteris_engine import built_from, clean, io, protocol, terms
 from ceteris_engine.contracts import Table
 from ceteris_engine.regression import estimate, refine
 
@@ -155,6 +155,8 @@ ASKED = {"spec": SPEC, "smallSample": False}
             },
             "recipes.lwage.inputs",
         ),
+        ("builtFromFocus", {"focus": "educ"}, "focus"),
+        ("builtFromFocus", {"focus": ["educ", ""]}, "focus"),
         (
             "estimate",
             ASKED | {"focus": "educ", "recipes": {"expersq": {"kind": "power", "inputs": ["exper"], "params": {}}}},
@@ -173,6 +175,7 @@ def test_a_malformed_block_recipe_test_or_helper_is_refused_before_any_module_se
         raise AssertionError("a module got a malformed request")
 
     targets = [(clean, "apply_pipeline"), (terms, "build_terms"), (refine, "restriction_test"), (refine, "helper")]
+    targets += [(built_from, "built_from")]
     for module, name in targets:
         monkeypatch.setattr(module, name, unreachable)
     response = ask(type_, payload | ({"dataset": dataset} if type_ == "applyPipeline" else {"key": key}))
