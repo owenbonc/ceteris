@@ -722,7 +722,9 @@ describe('another project opening', () => {
     const project = makeProject([makeRun('A')]);
     const release = engine.gate('builtFromFocus');
     const stale = bridge.estimate(project, 'A');
-    await vi.waitFor(() => expect(engine.calls).toContain('builtFromFocus'));
+    await vi.waitFor(() => {
+      expect(engine.calls).toContain('builtFromFocus');
+    });
     bridge.open(project, []);
     release();
     await expect(stale).rejects.toThrow('opened');
