@@ -34,6 +34,7 @@ const HC3 = { se: 0.0099, t: 3.3, p: 0.0444, ci: [0.0511, 0.0611] as [number, nu
 let small = false;
 let written: Project | undefined;
 let saved: { name: string; kind: string; content: string }[] = [];
+let copied: { html: string; text: string }[] = [];
 let tested: unknown[] = [];
 
 function engine(type: string, payload: Record<string, unknown>): unknown {
@@ -99,6 +100,9 @@ function fakeMain() {
       case 'file:save':
         saved.push(input as (typeof saved)[number]);
         return '/tmp/report.html';
+      case 'clipboard:table':
+        copied.push(input as (typeof copied)[number]);
+        return undefined;
       default:
         return undefined;
     }
@@ -132,6 +136,7 @@ let views: { Report: typeof import('./Report').Report; History: typeof import('.
 beforeEach(async () => {
   small = false;
   saved = [];
+  copied = [];
   tested = [];
   vi.stubGlobal('ceteris', fakeMain());
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -217,7 +222,7 @@ describe('History', () => {
     const r1 = await run(threadId, ['educ']);
     const r2 = await run(threadId, ['educ', 'exper'], r1);
     const view = render(<History threadId={threadId} current={r2} />);
-    expect(screen.queryByRole('button', { name: /as a robustness row/ })).toBeNull();
+    expect(screen.queryAllByRole('button', { name: /as a robustness row/ })).toHaveLength(0);
     expect(page()).not.toContain(shown(2)[0]);
     await store.actions.lock(threadId, r2, []);
     view.rerender(<History threadId={threadId} current={r2} />);
@@ -287,6 +292,18 @@ describe('Compare', () => {
     await screen.findByText('tenure and south matter together at the 5 percent level.');
     expect(tested).toMatchObject([{ kind: 'nested', against: { runId: r1 } }]);
     expect(project().runs.find((r) => r.id === r2)?.tests).toHaveLength(1);
+  });
+
+  test('rule 5: a difference whose extra terms include the variable of interest is withheld until the bigger run is looked at', async () => {
+    const threadId = await ready();
+    const r1 = await run(threadId, ['exper']);
+    const r2 = await run(threadId, ['educ', 'exper'], r1);
+    render(wrap(threadId, <views.Compare threadId={threadId} runIds={[r1, r2]} onClose={() => undefined} />));
+    await screen.findByRole('table');
+    await userEvent.setup().click(screen.getByRole('button', { name: "Test Run 2's extra terms" }));
+    expect(await screen.findByText(/It tests the variable of interest’s terms, so it shows once Run 2 is looked at/)).toBeTruthy();
+    expect(page()).not.toContain('24.61');
+    expect(page()).not.toContain('tenure and south matter together');
   });
 
   test('runs that do not nest say why no F test applies', async () => {
@@ -409,6 +426,39 @@ describe('Report', () => {
       expect(row(se)).toContain(`${own.ci[0].toPrecision(4)} to ${own.ci[1].toPrecision(4)}`);
       expect(row(se)).not.toContain(HC3.se.toPrecision(4));
     }
+  });
+
+  test('rule 5: Copy table carries no hidden number of a run not looked at in either clipboard form, and a looked-at run’s', async () => {
+    const threadId = await ready();
+    const a = await run(threadId, ['educ', 'exper']);
+    const b = await run(threadId, ['educ', 'exper', 'tenure'], a);
+    await store.actions.lock(threadId, b, []);
+    await report(threadId);
+    const copy = async (n: number) => {
+      const card = screen.getByRole('heading', { name: new RegExp(`^Run ${String(n)}:`) }).closest('.rep-run') as HTMLElement;
+      await userEvent.setup().click(within(card).getByRole('button', { name: 'Copy table' }));
+      await waitFor(() => {
+        expect(copied).toHaveLength(1);
+      });
+      return copied.pop() ?? { html: '', text: '' };
+    };
+    const unlooked = await copy(1);
+    for (const form of [unlooked.html, unlooked.text]) {
+      expect(form).toContain('educ');
+      for (const secret of shown(2)) expect(form).not.toContain(secret);
+    }
+    const looked = await copy(2);
+    for (const form of [looked.html, looked.text]) expect(form).toContain(shown(3)[0]);
+  });
+
+  test('an estimand created after a look reads exploratory, naming the result seen', async () => {
+    const threadId = await ready();
+    await store.actions.lock(threadId, await run(threadId, ['educ', 'exper']), []);
+    await store.actions.newEstimand('Does experience raise wages?', hash);
+    const second = project().threads[1]?.id ?? '';
+    await report(second);
+    expect(screen.getByText('Exploratory: started after seeing the result of “Does schooling raise wages?”')).toBeTruthy();
+    expect(screen.getByText('2 estimands: 1 planned, 1 exploratory')).toBeTruthy();
   });
 
   test('the report opens with the project context and the estimand’s expected sign and reading', async () => {
