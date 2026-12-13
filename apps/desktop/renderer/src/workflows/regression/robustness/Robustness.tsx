@@ -141,7 +141,8 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const logs = frameLogs(dataset, clean);
   const model = { main: locked.spec, focusTerms: builtFrom(focus, recipes, logs), builtFrom: (term: string) => builtFrom(term, recipes, logs) };
   const debatable = debatableControls(thread.cards).map((ref) => controlTerms(ref, clean, recipes));
-  const grouping = groupingColumn(thread.cards);
+  // An emptied answer names no column.
+  const grouping = groupingColumn(thread.cards) || null;
 
   // The standard rows and the debatable controls' rows, filled in once the main result shows (5.8).
   useEffect(() => {

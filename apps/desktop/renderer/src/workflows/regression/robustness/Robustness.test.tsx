@@ -161,6 +161,18 @@ describe('Robustness', () => {
     const view = await filled(threadId, 5);
     expect(rowNames().some((name) => name?.includes('clustered'))).toBe(false);
     view.unmount();
+    // An emptied grouping answer names no column.
+    const fail = vi.spyOn(kit.store.actions, 'fail');
+    await kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: '' } });
+    const emptied = await filled(threadId, 5);
+    await waitFor(() => {
+      expect(screen.getByText('Holds in 4 of 5 alternatives:')).toBeTruthy();
+    });
+    await settle();
+    expect(rowNames()).toHaveLength(6);
+    expect(state.written?.runs.some((r) => r.spec.se === 'cluster')).toBe(false);
+    expect(fail).not.toHaveBeenCalled();
+    emptied.unmount();
 
     await kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: 'female' } });
     await kit.store.actions.setCard(threadId, { card: 'mlr4-bad', status: 'reasoned', answers: { debatable: [{ column: 'tenure' }] } });
