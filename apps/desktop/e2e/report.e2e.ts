@@ -78,8 +78,6 @@ async function shoot(name: string) {
   await size(1512, 945);
 }
 
-const step = (name: string) => page.locator('.steps').getByRole('button', { name, exact: true });
-
 const addByKeyboard = async (name: string) => {
   await page.getByRole('group', { name: 'Variables not in the equation' }).getByRole('button', { name: `${name}. Enter adds it to the equation` }).focus();
   await page.keyboard.press('Enter');
@@ -152,7 +150,7 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   await expect(page.locator('.top-title')).toHaveText('Result', { timeout: 60_000 });
   await page.getByRole('button', { name: /Next: Robustness/ }).click();
   await expect(page.locator('.rob-summary')).toContainText(/^Holds in \d of 5 alternatives/, { timeout: 120_000 });
-  await step('Report').click();
+  await page.getByRole('button', { name: 'Next: Report' }).click();
   await expect(page.locator('.top-title')).toHaveText('Report');
   const models = page.locator('.rep-models');
   await expect(models.getByRole('table').first()).toContainText('Not looked at', { timeout: 60_000 });
