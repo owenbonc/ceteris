@@ -370,8 +370,8 @@ describe('Check', () => {
     await settled();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
-    const dialog = await screen.findByRole('alertdialog');
     expect(lock).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByRole('heading').textContent).toBe('Lock with 2 assumptions open?');
     expect(dialog.textContent).toContain('MLR.2 Random sampling');
     expect(dialog.textContent).toContain('MLR.4 Zero conditional mean');
