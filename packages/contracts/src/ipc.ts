@@ -10,6 +10,8 @@ const done = z.void();
 const projectId = z.strictObject({ projectId: id });
 // The library versions the engine reported: a .ctrs file records them, and opening one compares them (5.11).
 const versions = initResult.shape.versions;
+// A report or script the renderer hands main to write; capped so one message can't exhaust main's memory.
+const document = z.string().max(2 ** 25);
 
 export const pickedFile = z.strictObject({ name: id, format: fileFormat, bytes: z.instanceof(Uint8Array) });
 export type PickedFile = z.infer<typeof pickedFile>;
@@ -47,11 +49,10 @@ export const channels = {
   'settings:set': { input: settings, output: done },
   // Opens the file dialog for CSV, XLSX or .dta and reads the chosen file; null when cancelled.
   'dataset:pick': { input: none, output: pickedFile.nullable() },
-  // Saves a report (HTML) or the Python script where the user picks; the path, or null when cancelled. A report holds
-  // hidden numbers only for runs already looked at (rule 5).
   // A copied table in the two forms Word, Excel and Google Docs paste (5.10).
   'clipboard:table': { input: z.strictObject({ html: z.string(), text: z.string() }), output: done },
-  'file:save': { input: z.strictObject({ name: id, kind: z.enum(['html', 'python']), content: z.string() }), output: id.nullable() },
+  // Saves a report (HTML) or the Python script where the user picks in main's dialog; the path, or null when cancelled.
+  'file:save': { input: z.strictObject({ name: id, kind: z.enum(['html', 'python']), content: document }), output: id.nullable() },
   'project:recent': { input: none, output: z.array(recentProject) },
   // Remove from list: the file stays on disk.
   'project:forget': { input: z.strictObject({ path: id }), output: done },
@@ -86,6 +87,9 @@ export const channels = {
     input: projectId.extend({ as: z.boolean(), analysis: z.string(), versions }),
     output: z.strictObject({ path: id, projectId: id }).nullable(),
   },
+  // The replication package (5.10): a .zip of the working copy's data and log, with this report (masked as the app
+  // shows it), analysis.py and the versions, written where the user picks in main's dialog; null when cancelled.
+  'project:exportPackage': { input: projectId.extend({ report: document, analysis: z.string(), versions }), output: id.nullable() },
   // Writes a saved project's .ctrs file; asks Save, Don't save or Cancel for a project never saved, where Don't save
   // deletes the working copy.
   'project:close': { input: projectId.extend({ analysis: z.string(), versions }), output: z.enum(['closed', 'cancelled']) },

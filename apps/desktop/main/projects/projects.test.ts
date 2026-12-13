@@ -186,6 +186,56 @@ describe('saving a project', () => {
   });
 });
 
+describe('the replication package', () => {
+  const report = '<!DOCTYPE html><title>Returns to education</title>';
+
+  it('zips the combined report, analysis.py, the data as loaded, the log, the versions and a README, from the working copy', async () => {
+    const { entries } = await started();
+    const file = path.join(dir, 'returns replication.zip');
+    saveTo(file);
+    expect(await invoke('project:exportPackage', { projectId: 'p1', report, analysis: 'import pandas\n', versions })).toBe(file);
+    expect(dialog.showSaveDialog).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('contains its datasets') as unknown }));
+    const files = await unzipped(file);
+    expect(Object.keys(files).sort()).toEqual(['README.txt', 'analysis.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json'].sort());
+    expect(files[`data/${hash}/wage1.csv`]).toEqual(csv);
+    expect(files['log.jsonl']).toEqual(new Uint8Array(await readFile(path.join(userData, 'working', 'p1', 'log.jsonl'))));
+    expect(lines(files['log.jsonl'])).toEqual(entries);
+    expect(text(files['report.html'])).toBe(report);
+    expect(text(files['analysis.py'])).toBe('import pandas\n');
+    expect(JSON.parse(text(files['versions.json']))).toEqual({ app: '0.1.0', ...versions });
+    const readme = text(files['README.txt']);
+    for (const name of ['report.html', 'analysis.py', 'data/', 'log.jsonl', 'versions.json']) expect(readme).toContain(name);
+    expect(readme).toContain('pip install pandas==3.0.2 statsmodels==0.14.6');
+    expect(await readdir(dir)).toEqual(['returns replication.zip', 'user-data']);
+  });
+
+  it('writes only where the dialog answers, and nothing when it is cancelled', async () => {
+    await started();
+    dialog.showSaveDialog.mockResolvedValueOnce({ canceled: true, filePath: '' });
+    expect(await invoke('project:exportPackage', { projectId: 'p1', report, analysis: '', versions })).toBeNull();
+    expect(await readdir(dir)).toEqual(['user-data']);
+    await expect(call(main as never, 'project:exportPackage', { projectId: 'p1', report, analysis: '', versions, path: path.join(dir, 'chosen.zip') })).rejects.toThrow();
+    expect(await readdir(dir)).toEqual(['user-data']);
+  });
+
+  it('adds .zip to a name without it', async () => {
+    await started();
+    saveTo(path.join(dir, 'returns'));
+    expect(await invoke('project:exportPackage', { projectId: 'p1', report, analysis: '', versions })).toBe(path.join(dir, 'returns.zip'));
+  });
+
+  it('leaves an existing package as it was, and no temporary file, when the write fails midway', async () => {
+    await started();
+    const file = path.join(dir, 'returns.zip');
+    await writeFile(file, 'the old package');
+    saveTo(file);
+    vi.mocked(rename).mockRejectedValueOnce(new Error('disk full'));
+    await expect(invoke('project:exportPackage', { projectId: 'p1', report, analysis: '', versions })).rejects.toThrow('disk full');
+    expect(await readFile(file, 'utf8')).toBe('the old package');
+    expect(await readdir(dir)).toEqual(['returns.zip', 'user-data']);
+  });
+});
+
 describe('results.json', () => {
   it('keeps a run’s test results when it is refit or tested again, one result per request', async () => {
     await started();
