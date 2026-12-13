@@ -153,3 +153,17 @@ test('Ctrl+K does nothing while the question-first screen’s question is being 
   await user.keyboard('{Control>}k{/Control}');
   expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull();
 });
+
+test('Enter that renames an unopened project hands focus to its row without opening it', async () => {
+  const user = userEvent.setup();
+  const open = vi.spyOn(actions, 'openProject').mockResolvedValue();
+  const rename = vi.spyOn(actions, 'renameProjectFile').mockResolvedValue();
+  await user.click(screen.getByRole('button', { name: 'Returns to education: project menu' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+  const field = screen.getByRole('textbox', { name: 'Rename the project Returns to education' });
+  await user.clear(field);
+  await user.type(field, 'Wages{Enter}');
+  expect(rename).toHaveBeenCalledWith('/p/wages.ctrs', 'Wages');
+  await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Returns to education' })); });
+  expect(open).not.toHaveBeenCalled();
+});

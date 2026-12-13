@@ -272,10 +272,10 @@ test('renaming a group hands focus back to its row; collapsing the sidebar focus
 });
 
 test('Import project cancelled leaves the open project open', async () => {
-  await sidebar().getByRole('button', { name: 'Does a smaller class raise test scores?', exact: true }).click();
-  const crumb = page.locator('.crumb');
-  await expect(crumb).toBeVisible({ timeout: 60_000 });
-  const before = await crumb.textContent();
+  // Only the open project's row folds its tree, so only it carries aria-expanded.
+  const open = sidebar().locator('.sess[aria-expanded]');
+  await expect(open).toHaveCount(1);
+  const before = await open.getAttribute('data-row');
   await ceteris.evaluate(({ dialog }) => {
     const shown = globalThis as { picks?: number };
     shown.picks = 0;
@@ -288,7 +288,7 @@ test('Import project cancelled leaves the open project open', async () => {
   });
   await file('Import Project…');
   await expect.poll(() => ceteris.evaluate(() => (globalThis as { picks?: number }).picks)).toBe(1);
-  await expect(crumb).toHaveText(before ?? '');
+  await expect(open).toHaveAttribute('data-row', before ?? '');
 });
 
 test('Import project on the start screen files the chosen file in the picked group', async () => {
@@ -312,7 +312,7 @@ test('⌘K opens Search over the app; typing, the arrows and Enter open an estim
   await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible();
   const settings = sidebar().getByRole('button', { name: 'Settings' });
   await settings.focus();
-  await page.keyboard.press('Meta+k');
+  await page.keyboard.press('ControlOrMeta+k');
   const palette = page.getByRole('dialog', { name: 'Search' });
   await expect(palette).toBeVisible();
   await expect(palette.getByRole('combobox', { name: 'Search' })).toBeFocused();
