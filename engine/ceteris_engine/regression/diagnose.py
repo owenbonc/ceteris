@@ -115,19 +115,23 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
 
 
 def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
-    """Residuals against fitted values, Q-Q points of the studentized residuals, VIF per term, and leverage and
-    Cook's distance per row."""
+    """Residuals against fitted values, Q-Q points of the studentized residuals, VIF per term, leverage and Cook's
+    distance per row, and the rows whose Cook's distance is above 4/n (5.6)."""
     s = sample(frame, spec)
     fit = ols(s.endog, s.exog, "classical", None)
     influence = fit.get_influence()
     qq = ProbPlot(influence.resid_studentized_internal)
     exog = s.exog.to_numpy()
+    rows = s.exog.index.tolist()
+    cooks = influence.cooks_distance[0]
+    cutoff = 4 / len(cooks)
     return {
-        "rows": s.exog.index.tolist(),
+        "rows": rows,
         "fitted": fit.fittedvalues.tolist(),
         "residuals": fit.resid.tolist(),
         "leverage": influence.hat_matrix_diag.tolist(),
-        "cooks": influence.cooks_distance[0].tolist(),
+        "cooks": cooks.tolist(),
+        "influential": {"cutoff": cutoff, "rows": [row for row, d in zip(rows, cooks, strict=True) if d > cutoff]},
         "qq": {"theoretical": qq.theoretical_quantiles.tolist(), "sample": qq.sample_quantiles.tolist()},
         "vif": [
             {"term": term, "value": float(variance_inflation_factor(exog, i))}

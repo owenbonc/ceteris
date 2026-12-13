@@ -234,6 +234,10 @@ def test_diagnose_gives_check_the_plots_and_vifs_of_native_statsmodels(wage):
     close(result["residuals"], fit.resid.tolist())
     close(result["leverage"], influence.hat_matrix_diag.tolist())
     close(result["cooks"], influence.cooks_distance[0].tolist())
+    cutoff = 4 / len(used)
+    close([result["influential"]["cutoff"]], [cutoff])
+    assert result["influential"]["rows"] == used.index[influence.cooks_distance[0] > cutoff].tolist()
+    assert 0 < len(result["influential"]["rows"]) < len(used)
     close(result["qq"]["theoretical"], qq.theoretical_quantiles.tolist())
     close(result["qq"]["sample"], qq.sample_quantiles.tolist())
     exog = fit.model.exog
