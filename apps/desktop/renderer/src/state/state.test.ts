@@ -534,7 +534,6 @@ describe('robustness rows', () => {
     expect(session().log.flatMap((e) => (e.type === 'run' && e.runId === row.id ? [e.standard] : []))).toEqual([true, undefined]);
     expect(session().project.threads[0]?.smallSample).toBe(true);
     expect(view.mde).toBe(0.03);
-    // Estimating it again reopens it, with nothing new in the log.
     const logged = session().log.length;
     await store.actions.estimate(threadId, hc0(['educ']));
     expect(session().log).toHaveLength(logged);

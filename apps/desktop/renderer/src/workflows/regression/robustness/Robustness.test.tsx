@@ -30,7 +30,6 @@ const rowNames = () =>
     .getAllByRole('row')
     .slice(1)
     .map((row) => row.querySelector('th')?.textContent);
-/** A row's cell under a column heading. */
 const cell = (name: RegExp, heading: string) => {
   const headings = within(table()).getAllByRole('columnheader').map((h) => h.textContent);
   return within(within(table()).getByRole('row', { name })).getAllByRole('cell')[headings.indexOf(heading) - 1]?.textContent;

@@ -4,7 +4,6 @@ import type { CoefView } from '@ceteris/contracts';
 
 export type ShownCoef = Extract<CoefView, { state: 'shown' }>;
 
-/** lead: "Holds in 7 of 8 alternatives:"; rest: "same sign, significant at 5%"; holds: each row's verdict, in order. */
 export type RobustnessSummary = { lead: string; rest: string; holds: boolean[] };
 
 /** The summary of the main result's variable of interest against each row's, or null with no rows yet. */

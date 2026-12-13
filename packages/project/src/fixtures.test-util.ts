@@ -49,7 +49,6 @@ export class Story {
     const run: Run = { id: runId, threadId, createdAt: at(minute), spec, pipelineHash: hash('b'), recipeHash: hash('c'), tests: [], ...(parentId && { parentId }) };
     return this.apply(addRun(this.project, { run, clean: [], terms: [], now: at(minute), standard: true }));
   }
-  /** The user estimating on Model a run the app made. */
   claim(runId: string, minute: number, n = 526): this {
     return this.apply(claimRun(this.project, { runId, n, now: at(minute) }));
   }
