@@ -71,7 +71,9 @@ export const actions = {
       update(change.project, change.entries);
     }),
   ),
-  changeTerms: vi.fn((dataset: string, terms: TermRecipe[]) => run(() => { update(domain.changeTerms(current(), { dataset, terms })); })),
+  changeTerms: vi.fn((dataset: string, change: (terms: TermRecipe[]) => TermRecipe[]) =>
+    run(() => { update(domain.changeTerms(current(), { dataset, terms: change(domain.datasetOf(current(), dataset).terms) })); }),
+  ),
   changeRecipe: vi.fn((dataset: string, from: string, recipe: TermRecipe) => run(() => { update(domain.changeRecipe(current(), { dataset, from, recipe })); })),
   renameColumn: vi.fn((dataset: string, column: string, to: string) =>
     run(() => {

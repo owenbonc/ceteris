@@ -435,7 +435,9 @@ export const actions = {
     return applied;
   },
 
-  changeTerms: (dataset: string, terms: TermRecipe[]): Promise<void> => edit((project) => domain.changeTerms(project, { dataset, terms })),
+  /** change runs on the dataset's terms as the queue reaches it, so an edit queued earlier is never undone. */
+  changeTerms: (dataset: string, change: (terms: TermRecipe[]) => TermRecipe[]): Promise<void> =>
+    edit((project) => domain.changeTerms(project, { dataset, terms: change(domain.datasetOf(project, dataset).terms) })),
 
   /** A built variable's recipe changed: saved as a new recipe, so earlier runs keep theirs (5.5). */
   changeRecipe: (dataset: string, from: string, recipe: TermRecipe): Promise<void> => edit((project) => domain.changeRecipe(project, { dataset, from, recipe })),

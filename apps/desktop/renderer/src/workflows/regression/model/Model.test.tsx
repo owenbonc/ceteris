@@ -256,7 +256,7 @@ async function ready(): Promise<string> {
     groupId: null,
   });
   const threadId = written?.threads[0]?.id ?? '';
-  await store.actions.changeTerms(hash, [
+  await store.actions.changeTerms(hash, () => [
     {
       id: 'sq',
       name: 'educsq',

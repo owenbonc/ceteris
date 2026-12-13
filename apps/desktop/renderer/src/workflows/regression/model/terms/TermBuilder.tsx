@@ -61,7 +61,7 @@ export function TermBuilder({ dataset: hash, onDone, onClose, asFocus = false }:
                   asFocus={asFocus}
                   onLevels={onClose}
                   onSubmit={async (recipe, dummy) => {
-                    await actions.changeTerms(hash, [...dataset.terms, recipe]);
+                    await actions.changeTerms(hash, (terms) => [...terms, recipe]);
                     onDone(dummy === undefined ? { term: recipe.id } : { term: recipe.id, dummy });
                   }}
                 />

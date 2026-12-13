@@ -149,8 +149,10 @@ function Details({ dataset, variable, inEquation, onClose }: { dataset: Dataset;
     action().catch((error: unknown) => { setFailure(plainMessage(error)); });
   };
 
-  const rename = () =>
-    'term' in variable.ref ? actions.changeTerms(hash, renameTerm(dataset.terms, variable.ref, name)) : actions.renameColumn(hash, variable.ref.column, name);
+  const rename = () => {
+    const { ref } = variable;
+    return 'term' in ref ? actions.changeTerms(hash, (terms) => renameTerm(terms, ref, name)) : actions.renameColumn(hash, ref.column, name);
+  };
 
   function describe(text: string) {
     if (text.trim() === (variable.description ?? '')) return;
@@ -161,10 +163,7 @@ function Details({ dataset, variable, inEquation, onClose }: { dataset: Dataset;
     const id = variable.ref.term;
     const note = text.trim();
     attempt(
-      actions.changeTerms(
-        hash,
-        dataset.terms.map((r): TermRecipe => (r.id !== id ? r : note ? { ...r, note } : withoutNote(r))),
-      ),
+      actions.changeTerms(hash, (terms) => terms.map((r): TermRecipe => (r.id !== id ? r : note ? { ...r, note } : withoutNote(r)))),
     );
   }
 
@@ -277,7 +276,7 @@ function Details({ dataset, variable, inEquation, onClose }: { dataset: Dataset;
             variant="quiet"
             icon="trash"
             onClick={() => {
-              act(() => actions.changeTerms(hash, dataset.terms.filter((r) => r.id !== recipe.id)).then(onClose));
+              act(() => actions.changeTerms(hash, (terms) => terms.filter((r) => r.id !== recipe.id)).then(onClose));
             }}
           >
             Delete

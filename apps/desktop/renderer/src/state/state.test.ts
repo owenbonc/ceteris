@@ -1,4 +1,4 @@
-import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TestRequest } from '@ceteris/contracts';
+import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import type { Bridge, Restore } from '@ceteris/engine-bridge';
 import { modelLabel } from '@ceteris/project';
 import { createHash } from 'node:crypto';
@@ -313,6 +313,16 @@ describe('what the engine said', () => {
     const block: CleanBlock = { id: 'b1', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } };
     expect(await store.actions.changeClean(file, [block])).toMatchObject({ ...said, meta: { rows: 1 } });
     expect((await store.actions.estimate(threadId, spec(['educ']))).warnings).toEqual(said.warnings);
+  });
+});
+
+describe('built variables', () => {
+  it('each change to the terms runs on the latest list, so two queued from the same render both land (5.5)', async () => {
+    await ready();
+    const square: TermRecipe = { id: 'sq', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
+    const cube: TermRecipe = { id: 'cu', name: 'educcu', kind: 'power', inputs: ['educ'], params: { power: 3 } };
+    await Promise.all([store.actions.changeTerms(file, (terms) => [...terms, square]), store.actions.changeTerms(file, (terms) => [...terms, cube])]);
+    expect(session().project.datasets[0]?.terms.map((r) => r.id)).toEqual(['sq', 'cu']);
   });
 });
 
