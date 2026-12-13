@@ -1,4 +1,4 @@
-import { termRecipe, type CleanBlock, type ColumnMeta, type Dataset, type LogEntry, type LookEntry, type Project, type Run, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
+import { termRecipe, type CleanBlock, type ColumnMeta, type Dataset, type LogEntry, type LookEntry, type Project, type Run, type RunView, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
 import type { Coef, EstimateResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
 import { describe, expect, it } from 'vitest';
 import { Bridge } from './bridge';
@@ -664,6 +664,23 @@ describe('a model after a look', () => {
     expect(view.fit.state).toBe('estimate');
     expect(Object.keys(view.fit).sort()).toEqual(['adjR2', 'r2', 'state']);
     expect((await bridge.test(project, 'E', joint(['educ']))).state).toBe('withheld');
+  });
+});
+
+describe('a coefficient’s conclusion, which gives its significance away', () => {
+  const concluded = (view: RunView) => view.coefs.flatMap((c) => ('conclusion' in c ? [c.term] : [])).sort();
+  const shownOnly = ['const', ...others].sort();
+
+  it('is withheld with t and p: before the look, and where only the estimate shows after an SE change; shown once revealed', async () => {
+    const { bridge } = setup();
+    const project = makeProject([makeRun('A'), makeRun('E', { spec: { se: 'HC3' } })]);
+    const hidden = await bridge.estimate(project, 'A');
+    expect(concluded(hidden)).toEqual(shownOnly);
+    await bridge.reveal('A');
+    const estimateOnly = await bridge.estimate(project, 'E');
+    expect(estimateOnly.visibility).toBe('estimate');
+    expect(concluded(estimateOnly)).toEqual(shownOnly);
+    expect(concluded(await bridge.estimate(project, 'A'))).toEqual(['const', ...builtFromEduc, ...others].sort());
   });
 });
 
