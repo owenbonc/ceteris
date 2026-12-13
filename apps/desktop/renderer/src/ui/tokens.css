@@ -96,7 +96,6 @@ body {
 #root {
   height: calc(100% - var(--title-strip));
 }
-/* The window's title bar on macOS: the app's surface, the window's name, and a place to drag the window by. */
 .title-strip {
   height: var(--title-strip);
   overflow: hidden;

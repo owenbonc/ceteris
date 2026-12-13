@@ -158,6 +158,8 @@
   z-index: 35;
 }
 .vcard {
+  /* A card pushed up over the title strip still takes its clicks. */
+  -webkit-app-region: no-drag;
   width: 312px;
   max-height: var(--available-height);
   overflow: auto;

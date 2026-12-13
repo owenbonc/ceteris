@@ -219,7 +219,6 @@ test('on macOS a strip of the native title bar’s height drags the window and h
   expect(nativeBar).toBeGreaterThanOrEqual(28);
   expect(windowed).toMatchObject({ strip: nativeBar, nativeBar, region: 'drag', title: 'Ceteris', sidebarTop: nativeBar, topBarTop: nativeBar, markLeft: 18, inStrip: [] });
 
-  // The top bar's button and the sidebar's first rows take clicks, and an overlay starts below the strip too.
   const coin = page.getByRole('button', { name: 'Detailed explanations' });
   await coin.click();
   await expect(coin).toHaveAttribute('aria-pressed', 'true');
@@ -247,4 +246,26 @@ test('on macOS a strip of the native title bar’s height drags the window and h
   expect(await frame()).toMatchObject({ sidebarTop: 0, markLeft: 18 });
   await fullScreen(false);
   await expect.poll(async () => (await frame()).strip, { timeout: 15_000 }).toBe(nativeBar);
+});
+
+test('on macOS a variable’s details card pushed up over the strip still takes its clicks there', async () => {
+  test.skip(!mac, 'only macOS draws the strip');
+  await open('wages');
+  await sidebar().getByRole('button', { name: 'Model' }).click();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole('group', { name: 'Variables not in the equation' }).getByRole('button', { name: /^female\./ }).click();
+  const card = page.getByRole('dialog', { name: 'female, details' });
+  await expect(card).toBeVisible();
+  // Too short for the card beside its chip, so it shifts up to the window's edge.
+  await page.setViewportSize({ width: 1280, height: 280 });
+  const placed = () =>
+    page.evaluate(() => {
+      const window = globalThis as unknown as Window;
+      const [strip, popup] = ['.title-strip', '.vcard'].map((selector) => window.document.querySelector(selector));
+      if (!strip || !popup) throw new Error('The strip or the card is missing.');
+      return { over: popup.getBoundingClientRect().top < strip.getBoundingClientRect().height, region: window.getComputedStyle(popup).getPropertyValue('app-region') };
+    });
+  await expect.poll(placed).toEqual({ over: true, region: 'no-drag' });
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1512, height: 945 });
 });
