@@ -1,6 +1,6 @@
 // The Estimand page (5.4): the estimand defined in one place, what is asked on the left and how it is read on the
 // right. Pickers store VariableRefs, never names. Model opens once the page is complete; the outcome, the variable of
-// interest and the expected sign are fixed at the first estimate.
+// interest, the reading and the expected sign are fixed at the first estimate.
 import type { Dataset, Estimand, Project, Thread, VariableRef } from '@ceteris/contracts';
 import { estimated, sameRef } from '@ceteris/project';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -26,6 +26,10 @@ const SIGNS: { value: NonNullable<Estimand['expected']>['sign']; label: string; 
   { value: '-', label: 'Negative', icon: 'minus' },
   { value: '0', label: 'None', icon: 'dashc' },
   { value: '?', label: 'Unsure', icon: 'help' },
+];
+const READINGS: { value: NonNullable<Estimand['reading']>; label: string }[] = [
+  { value: 'causal', label: 'Causal effect' },
+  { value: 'association', label: 'Descriptive association' },
 ];
 const UNITS = ['person', 'household', 'firm', 'country', 'country-year'];
 
@@ -226,16 +230,16 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
               </div>
               <div className="est-col">
                 <div className="field">
-                  <span className="field-label">Reading</span>
-                  <ChoiceGroup
-                    label="Reading"
-                    value={estimand.reading}
-                    options={[
-                      { value: 'causal', label: 'Causal effect' },
-                      { value: 'association', label: 'Descriptive association' },
-                    ]}
-                    onChange={(reading) => { attempt(save({ reading, ...drafts() })); }}
-                  />
+                  <span className="field-label est-label">
+                    <span id={`${thread.id}-reading`}>Reading</span> <InfoLink entry="question" />
+                  </span>
+                  {fixed && estimand.reading ? (
+                    <Fixed lock labelledBy={`${thread.id}-reading`}>
+                      {READINGS.find((r) => r.value === estimand.reading)?.label}
+                    </Fixed>
+                  ) : (
+                    <ChoiceGroup label="Reading" value={estimand.reading} options={READINGS} onChange={(reading) => { attempt(save({ reading, ...drafts() })); }} />
+                  )}
                 </div>
                 <div className="field">
                   <span className="field-label est-label">
@@ -290,7 +294,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
               : 'is the quantity you set out to estimate: the coefficient on your variable of interest, for a given outcome, unit and reading.'}
           </Teach>
           <Teach title="Ask first">
-            Say what you are asking before you build anything. The outcome, the variable of interest and the sign you expect are fixed at your first estimate, so the test you run later is a test of what you set out to ask.
+            Say what you are asking before you build anything. The outcome, the variable of interest, the reading and the sign you expect are fixed at your first estimate, so the test you run later is a test of what you set out to ask.
           </Teach>
           <Teach title="A built term as the variable of interest">
             A question about a difference between groups, such as whether the return to education is higher for women, is about an interaction. Build educ × female here, so the expected sign belongs to that coefficient from the start.
@@ -316,8 +320,8 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
             <span className="est-fixed small muted">
               <Icon name="lock" small />
               {fixed && firstRun
-                ? `Outcome, variable of interest and sign were fixed at the first estimate, ${new Date(firstRun.createdAt).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}`
-                : 'Outcome, variable of interest and sign are fixed at the first estimate'}
+                ? `Outcome, variable of interest, reading and sign were fixed at the first estimate, ${new Date(firstRun.createdAt).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}`
+                : 'Outcome, variable of interest, reading and sign are fixed at the first estimate'}
               <InfoLink entry="question" />
             </span>
             {fixed && (

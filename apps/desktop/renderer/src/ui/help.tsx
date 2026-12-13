@@ -20,8 +20,8 @@ export const WHY: HelpEntry[] = [
   {
     id: 'question',
     title: "The estimand comes first",
-    rule: "The outcome, the variable of interest and the sign you expect are set on the Estimand page, before the first estimate. At the first estimate all three are fixed: the sign can't be edited, and changing the outcome or the variable of interest starts a new estimand in the same project, with its own expected sign, history and lock.",
-    why: "A sign picked after seeing the estimate is not a prediction, and switching the outcome or the variable of interest after a look is a search across results. Fixing them first makes the test you run later a test of what you set out to ask.",
+    rule: "The outcome, the variable of interest, the reading (causal effect or descriptive association) and the sign you expect are set on the Estimand page, before the first estimate. At the first estimate all four are fixed: the sign can't be edited, and changing the outcome, the variable of interest or the reading starts a new estimand in the same project, with its own expected sign, history and lock.",
+    why: "A sign picked after seeing the estimate is not a prediction, and switching the outcome, the variable of interest or the reading after a look is a search across results. Fixing them first makes the test you run later a test of what you set out to ask.",
     means: "Pick the sign in one tap; None and Unsure are honest answers. It shows beside the result on Result and in the report, so you and a reader see whether theory and data agreed. The report lists every estimand.",
     source: "Gelman and Loken, the garden of forking paths.",
   },

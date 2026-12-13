@@ -77,7 +77,7 @@ describe('the Estimand page', () => {
     expect(store.project().threads[0]?.estimand).toMatchObject({ reading: 'causal', expected: { sign: '+' } });
   });
 
-  test('after the first estimate, the outcome, variable of interest and expected sign are shown, not picked', async () => {
+  test('after the first estimate, the outcome, variable of interest, reading and expected sign are shown, not picked', async () => {
     const { project, log } = story((apply, current) => {
       apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
       apply(unchanged(editEstimand(current(), { threadId: 't1', estimand: { ...filled, reading: 'causal', expected: { sign: '+', at: at(3) } } })));
@@ -90,7 +90,11 @@ describe('the Estimand page', () => {
     expect(screen.queryByRole('button', { name: /^Outcome:/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Variable of interest:/ })).toBeNull();
     expect(screen.queryByRole('radio', { name: 'Positive' })).toBeNull();
+    expect(screen.queryByRole('radio', { name: 'Descriptive association' })).toBeNull();
     expect(within(screen.getByRole('group', { name: 'Variable of interest' })).getByText('educ')).toBeTruthy();
+    const reading = screen.getByRole('group', { name: /^Reading/ });
+    expect(reading.textContent).toContain('Causal effect');
+    expect(within(reading.closest('.field') as HTMLElement).getByRole('button', { name: 'Why: The estimand comes first' })).toBeTruthy();
     expect(screen.getByText(/were fixed at the first estimate, .*2026.*\d\d:\d\d$/)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'New estimand to change them' }));
     expect(store.actions.newEstimand).toHaveBeenCalledWith(question, hash);

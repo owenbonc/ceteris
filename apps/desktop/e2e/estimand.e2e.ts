@@ -229,13 +229,15 @@ test('an estimand started after another’s look says it is exploratory while it
   await page.getByRole('button', { name: 'Detailed explanations' }).click();
 });
 
-test('after the first estimate the outcome, the variable of interest and the sign are fixed, and Ask on another dataset copies it', async () => {
+test('after the first estimate the outcome, the variable of interest, the reading and the sign are fixed, and Ask on another dataset copies them', async () => {
   await sidebar().getByRole('button', { name: 'What is the effect of education on wages? On first.csv.' }).click();
   await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue('What is the effect of education on wages?');
   await expect(page.getByRole('button', { name: /^Outcome:/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^Variable of interest:/ })).toHaveCount(0);
   await expect(page.getByRole('group', { name: 'Variable of interest' })).toContainText('educ');
   await expect(page.getByRole('radio', { name: 'Positive' })).toHaveCount(0);
+  await expect(page.getByRole('radio', { name: 'Descriptive association' })).toHaveCount(0);
+  await expect(page.getByRole('group', { name: 'Reading' })).toContainText('Causal effect');
   await expect(page.getByText(/were fixed at the first estimate/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'New estimand to change them' })).toBeVisible();
   await expect(page.getByRole('note')).toHaveCount(0);
@@ -245,6 +247,7 @@ test('after the first estimate the outcome, the variable of interest and the sig
     'Copied from “What is the effect of education on wages?” on first.csv. second.csv shares 0.000% of its rows with first.csv, so this estimand counts as planned.',
   );
   await expect(page.getByRole('button', { name: 'Variable of interest: educ' })).toBeVisible();
+  await expect(page.getByRole('radio', { name: 'Causal effect' })).toBeChecked();
   await expect(next()).toBeVisible();
   await shot('asked');
   expect(errors).toEqual([]);
