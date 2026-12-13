@@ -228,6 +228,7 @@ describe('moving a block from the keyboard after a look', () => {
     const grip = await screen.findByRole('button', { name: /^Move Rename/ });
     grip.focus();
     await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('alertdialog').textContent).toContain('sample change');
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(store.actions.changeClean).not.toHaveBeenCalled();
     await user.click(screen.getByRole('switch', { name: 'Filter on' }));
@@ -256,6 +257,21 @@ describe('the block editor', () => {
     });
     expect(store.actions.changeClean).not.toHaveBeenCalled();
     expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  test('after a look, Apply asks rule 3’s question first, and Cancel commits nothing', async () => {
+    const user = userEvent.setup();
+    open([rename, filter], [thread('educ', 'lwage')], [look]);
+    show(<Clean dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: /^Filter/ }));
+    const value = await screen.findByRole('textbox', { name: 'Value' });
+    await user.clear(value);
+    await user.type(value, '15');
+    await user.click(screen.getByRole('button', { name: 'Apply change' }));
+    expect(screen.getByRole('alertdialog').textContent).toContain('sample change');
+    expect(store.actions.changeClean).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(store.actions.changeClean).not.toHaveBeenCalled();
   });
 
   test('a new filter on the outcome shows the selection warning before it is added', async () => {
