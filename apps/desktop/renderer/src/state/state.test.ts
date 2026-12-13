@@ -42,7 +42,7 @@ function fakeEngine() {
         const spec = payload.spec as ModelSpec;
         const hc3 = payload.smallSample ? { hc3: { se: 0.03, t: 1000, p: 1000, ci: [1000, 1001] } } : {};
         const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001], ...hc3 }));
-        return { n, df: n - coefs.length, rowsLost: {}, coefs, r2: 1000, adjR2: 1000, f: { stat: 1000, p: 1000, robust: true }, seType: spec.se, mde: payload.smallSample ? 0.03 : 0.02 };
+        return { n, df: n - coefs.length, rowsLost: {}, coefs, r2: 1000, adjR2: 1000, f: { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length], robust: true }, seType: spec.se, mde: payload.smallSample ? 0.03 : 0.02 };
       }
       case 'runTest': {
         const test = payload.test as TestRequest;

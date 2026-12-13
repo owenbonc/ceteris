@@ -543,7 +543,9 @@ export const actions = {
 
   async runTest(runId: string, test: TestRequest): Promise<TestView> {
     const view = await theBridge().test(current().project, runId, test);
-    await edit((project) => domain.addTest(project, { runId, test }));
+    // A test the run already holds is read, not written again.
+    const stored = current().project.runs.find((r) => r.id === runId)?.tests.some((t) => domain.sameValue(t, test)) ?? false;
+    if (!stored) await edit((project) => domain.addTest(project, { runId, test }));
     return view;
   },
 

@@ -215,7 +215,7 @@ describe('engine messages', () => {
     coefs: [educ],
     r2: 0.4609,
     adjR2: 0.4525,
-    f: { stat: 55.25, p: 1e-60, robust: true },
+    f: { stat: 55.25, p: 1e-60, df: [5, 520], robust: true },
     seType: 'HC1',
     mde: 2.8 * 0.00741,
   };

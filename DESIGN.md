@@ -254,6 +254,15 @@ Under the composer, at its left, a quiet 32px pill (folder icon, the group's nam
 ### Dragging a project into a group
 The project lifts after 4px into a flat pill under the pointer: white, a hairline-strong border and the popover shadow, so it never reads as focused. Its slot closes as its neighbours slide together over 130ms (`--dur-slot`, ease-out). A group's whole block is the drop target, open or closed, empty or not: a 1.5px chart-mark (#5B6BD0) inset outline with a 6 percent blue fill, thinner and softer than the 2px focus ring. The drop lands at once.
 
+### Model's equation and tray
+- **The line** is one row whose text steps down from 20px (`--text-headline`) to 14px (`--text-md`) before any term folds into a group chip; chips and separators are sized in em so the whole line scales together.
+- **Dragging a variable** lifts it flat; where it will land, its neighbours part around a dashed slot (1.5px action blue, 10px corners). The tray, as a drop target for a term dragged out, takes a 2px dashed action-blue outline inside its edge.
+- **Search** is a 28px pill with a magnifier that opens into a box in place on a click, Tab or "/" (width over 200ms, `--ease-turn`), and closes once empty and left.
+- **Step tokens** in `model.css`: `--tray-label` 118px (the section labels' column), `--tray-height` 210px (the tray before it scrolls), `--tray-search` 224px (the open search box).
+
+### Notes inside a card
+A card never holds a box. What the user should know about a card's content (the equation changed since the run shown, an engine's reason with its fixes) is a 13px line at the card's top over the soft hairline, its icon in action blue (amber for a stopped estimate), its actions at its end or, when there are fixes, wrapping under the words. A long variable name in an action shortens with an ellipsis and the full words in its tooltip.
+
 ### Brand mark
 The approved app icon (`docs/design/app-icon.svg`, bundled) at 22px beside the name at the top of the sidebar.
 
