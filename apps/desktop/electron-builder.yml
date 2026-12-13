@@ -1,5 +1,5 @@
-# Installers for the host platform from the production build in out/. Main and preload are bundled, so the app ships
-# no node_modules; the renderer, Pyodide and its wheels go beside it as resources/web.
+# Installers from the production build in out/. Main and preload are bundled, so the app ships no node_modules; the
+# renderer, Pyodide and its wheels go beside it as resources/web. Nothing is native, so either Mac builds both archs.
 appId: app.ceteris
 productName: Ceteris
 directories:
@@ -11,8 +11,14 @@ files:
 extraResources:
   - from: out/web
     to: web
+# The 1024 px master of SPEC §10's icon, which electron-builder converts to .icns and .ico.
+icon: ../../docs/design/app-icon.png
 mac:
-  target: [dmg, zip]
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
   category: public.app-category.education
   # Ad-hoc signature: builds carry no Apple certificate (SPEC §6).
   identity: '-'

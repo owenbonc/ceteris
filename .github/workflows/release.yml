@@ -1,0 +1,87 @@
+name: Release
+
+# On a version tag, builds the installers and publishes them to that tag's GitHub Release (SPEC §6, criterion 18).
+# Run by hand with publish off, the default, it only builds them, as workflow artifacts to check.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the installers to a GitHub Release (only when run on a v* tag)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          # Nothing in the app is native, so the Apple Silicon runner builds the Intel app too (electron-builder.yml).
+          - os: macos-15
+            name: macos
+          - os: windows-2025
+            name: windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      # Pyodide's wheels, fetched by the build and checked against pyodide-lock.json.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ceteris
+          key: pyodide-${{ hashFiles('pnpm-lock.yaml') }}
+      # pnpm runs package scripts with cmd.exe on Windows, and the repo's are POSIX shell.
+      - if: runner.os == 'Windows'
+        run: pnpm config set script-shell "C:\Program Files\Git\bin\bash.exe"
+      - run: pnpm install --frozen-lockfile
+      # electron-builder.yml signs the macOS app ad hoc; publishing is the publish job's alone.
+      - run: pnpm dist --publish never
+      - if: runner.os == 'macOS'
+        name: Check the ad-hoc signatures
+        run: |
+          for app in apps/desktop/release/mac*/Ceteris.app; do
+            codesign --verify --deep --strict "$app"
+            codesign -dv "$app" 2>&1 | grep -q 'Signature=adhoc'
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installers-${{ matrix.name }}
+          path: |
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.exe
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: installers-*
+          merge-multiple: true
+          path: installers
+      - run: gh release create "$TAG" installers/* --repo "$REPO" --title "Ceteris ${TAG#v}" --generate-notes --verify-tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
