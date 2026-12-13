@@ -19,7 +19,7 @@ const wage1: Dataset = {
     hash,
     columns: [
       { name: 'wage', kind: 'numeric', description: 'average hourly earnings' },
-      { name: 'lwage', kind: 'log', logOf: 'wage' },
+      { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },
       { name: 'educ', kind: 'numeric', description: 'years of education' },
       { name: 'exper', kind: 'numeric' },
       { name: 'tenure', kind: 'numeric' },
@@ -31,7 +31,7 @@ const wage1: Dataset = {
   clean: [],
   terms: [],
   overlap: [],
-  logHistory: [],
+  recipeHistory: [],
 };
 
 const terms = () => store.project().datasets[0]?.terms ?? [];

@@ -28,11 +28,29 @@ export const SAMPLES: Record<SampleName, { label: string; holds: string }> = {
 export const columnKind = z.enum(['numeric', 'log', 'binary', 'categorical', 'text', 'date']);
 export type ColumnKind = z.infer<typeof columnKind>;
 
+const one = z.tuple([name]);
+const columns = z.array(name).min(1);
+
+// What a loaded column is built from (5.1), its inputs in loaded-file names: one column of a recipe Model builds (a
+// dummies recipe's values: the category of each input it is 1 for), or "other", a form the builder doesn't make.
+const logRecipe = z.strictObject({ kind: z.literal('log'), inputs: one, params: z.strictObject({}) });
+const builtRecipe = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('power'), inputs: one, params: z.strictObject({ power: z.union([z.literal(2), z.literal(3)]) }) }),
+  z.strictObject({ kind: z.literal('interaction'), inputs: z.tuple([name, name]), params: z.strictObject({}) }),
+  z
+    .strictObject({ kind: z.literal('dummies'), inputs: columns, params: z.strictObject({ values: z.array(cell).min(1) }) })
+    .refine((r) => r.params.values.length === r.inputs.length, 'one value for each input'),
+  z.strictObject({ kind: z.literal('rescale'), inputs: one, params: z.strictObject({ factor: z.number().refine((f) => f !== 0, 'a non-zero factor') }) }),
+  z.strictObject({ kind: z.literal('other'), inputs: columns, params: z.strictObject({}) }),
+]);
+export const columnRecipe = z.union([logRecipe, builtRecipe]);
+export type ColumnRecipe = z.infer<typeof columnRecipe>;
+
 const column = { name, description: z.string().optional() };
-// logOf: the variable a log column is the log of, worded in the readings ("log of wage", 5.1).
+// A log column always carries its log recipe, and only a log column carries one.
 export const columnMeta = z.discriminatedUnion('kind', [
-  z.strictObject({ ...column, kind: columnKind.exclude(['log']) }),
-  z.strictObject({ ...column, kind: z.literal('log'), logOf: name }),
+  z.strictObject({ ...column, kind: columnKind.exclude(['log']), recipe: builtRecipe.optional() }),
+  z.strictObject({ ...column, kind: z.literal('log'), recipe: logRecipe }),
 ]);
 export type ColumnMeta = z.infer<typeof columnMeta>;
 
@@ -47,7 +65,6 @@ export const datasetMeta = z.strictObject({
 export type DatasetMeta = z.infer<typeof datasetMeta>;
 
 const block = { id: name, enabled: z.boolean() };
-const columns = z.array(name).min(1);
 
 export const cleanBlock = z.discriminatedUnion('kind', [
   z.strictObject({ ...block, kind: z.literal('dropMissing'), params: z.strictObject({ columns }) }),
@@ -68,7 +85,6 @@ export type CleanBlock = z.infer<typeof cleanBlock>;
 
 // A recipe's name is the column it builds, except dummies, whose name labels the set and whose dummies name their own columns.
 const recipe = { id: name, name, note: z.string().optional() };
-const one = z.tuple([name]);
 
 export const termRecipe = z.discriminatedUnion('kind', [
   // dropNonPositive: leave out the rows where x <= 0 instead of refusing the log (5.5); there is no log(x + c).
@@ -207,15 +223,15 @@ export const overlap = z.strictObject({ with: sha256, share, reverse: share });
 export type Overlap = z.infer<typeof overlap>;
 
 /**
- * clean and terms: the dataset's current pipeline and recipes, shared by every estimand on it. logHistory: the logs
- * each column was typed as before its current type, in loaded-file names (rule 5, 5.1).
+ * clean and terms: the dataset's current pipeline and recipes, shared by every estimand on it. recipeHistory: the
+ * recipes each column had before its current one, in loaded-file names, kept for good (rule 5, 5.1).
  */
 export const dataset = z.strictObject({
   meta: datasetMeta,
   clean: z.array(cleanBlock),
   terms: z.array(termRecipe),
   overlap: z.array(overlap),
-  logHistory: z.array(z.strictObject({ column: name, of: name })),
+  recipeHistory: z.array(z.strictObject({ column: name, recipe: columnRecipe })),
 });
 export type Dataset = z.infer<typeof dataset>;
 

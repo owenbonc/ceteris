@@ -4,7 +4,7 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
-import { builtFrom, columnName, frameLogs, logColumns, refOf, runName, sameRef, sameValue, variableName } from '@ceteris/project';
+import { builtFrom, columnName, columnRecipes, datasetColumns, refOf, runName, sameRef, sameValue, variableName } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, useSession, useShownRun } from '../../../state';
 import { Button, IconButton, Tip, cx } from '../../../ui/buttons';
@@ -143,8 +143,8 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const built = useHintDone('model-build');
   const sensors = useSensors(useSensor(PointerSensor, LIFT));
 
-  const focusTerms = builtFrom(focus, dataset.terms, frameLogs(dataset, dataset.clean));
-  const logged = new Set([...logColumns(dataset.meta.columns, dataset.clean).map((l) => l.name), ...dataset.terms.filter((r) => r.kind === 'log').map((r) => r.name)]);
+  const focusTerms = builtFrom(focus, dataset.terms, datasetColumns(dataset, dataset.clean));
+  const logged = new Set([...Object.entries(columnRecipes(dataset.meta.columns, dataset.clean)).flatMap(([name, r]) => (r.kind === 'log' ? [name] : [])), ...dataset.terms.filter((r) => r.kind === 'log').map((r) => r.name)]);
   const items = trayItems(dataset, outcome).filter((item) => !item.terms.every((t) => terms.includes(t)));
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
 
@@ -193,7 +193,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     const clean = project.pipelines[run.pipelineHash] ?? dataset.clean;
     const recipes = project.recipes[run.recipeHash] ?? dataset.terms;
     const runFocus = (thread.estimand.focus && variableName(thread.estimand.focus, clean, recipes)) ?? focus;
-    const requests = helperRequests(run.spec, recipes, logColumns(dataset.meta.columns, clean), runFocus);
+    const requests = helperRequests(run.spec, recipes, columnRecipes(dataset.meta.columns, clean), runFocus);
     void Promise.allSettled(
       requests.map(async (request) => ({
         request,

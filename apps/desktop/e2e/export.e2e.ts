@@ -105,7 +105,7 @@ test('a saved project’s analysis.py reproduces its results.json outside the ap
   const key = { dataset: meta.hash, pipeline: built.pipelineHash, recipes: built.recipeHash };
 
   const added = addDataset(createProject({ id: 'export', name: 'Marriage premium', track: 'data-first', now: at(0) }), {
-    dataset: { meta: { ...meta, format: 'sample' }, clean: [], terms: [marriage], overlap: [], logHistory: [] },
+    dataset: { meta: { ...meta, format: 'sample' }, clean: [], terms: [marriage], overlap: [], recipeHistory: [] },
     now: at(1),
   });
   const created = newEstimand(added.project, { threadId: 't1', text: 'Do married women earn less?', dataset: meta.hash, now: at(2) });

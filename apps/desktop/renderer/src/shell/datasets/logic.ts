@@ -1,7 +1,7 @@
 // The Datasets steps' rules over the project, kept out of the components so they are tested on their own: which block
 // a health finding offers, what each block did, which change rule 3 lists, and which pair Summary leads with.
 import type { Cell, CleanBlock, ColumnKind, ColumnMeta, DatasetMeta, HealthReport, LogEntry, PipelineResult, Project } from '@ceteris/contracts';
-import { builtFrom, columnName, frameLogs, variableName } from '@ceteris/project';
+import { builtFrom, columnName, datasetColumns, variableName } from '@ceteris/project';
 import { datasetLabel } from '../tree';
 
 const NUMBER_KINDS: ColumnKind[] = ['numeric', 'log', 'binary'];
@@ -93,7 +93,7 @@ export function afterLook(project: Project, log: LogEntry[], hash: string): bool
 
 /**
  * Whether the filter, placed after the dataset's first index blocks, cuts the sample on an estimand's outcome, on a
- * column the outcome is built from, or on one built from the outcome (a log, in Model or typed on Data): each needs the
+ * column the outcome is built from, or on one built from the outcome (a log or any recipe, built in Model or loaded, 5.1): each needs the
  * selection warning (5.2).
  */
 export function filtersOutcome(project: Project, hash: string, block: CleanBlock, index: number): boolean {
@@ -102,12 +102,12 @@ export function filtersOutcome(project: Project, hash: string, block: CleanBlock
   const { clean, terms } = dataset;
   const column = dataset.meta.columns.find((c) => columnName(c.name, clean.slice(0, index)) === block.params.column);
   if (!column) return false;
-  const logs = frameLogs(dataset, clean);
+  const built = datasetColumns(dataset, clean);
   const filtered = columnName(column.name, clean);
-  const reached = builtFrom(filtered, terms, logs);
+  const reached = builtFrom(filtered, terms, built);
   return project.threads.some((t) => {
     const outcome = t.dataset === hash && t.estimand.outcome !== null ? variableName(t.estimand.outcome, clean, terms) : null;
-    return outcome !== null && (reached.has(outcome) || builtFrom(outcome, terms, logs).has(filtered));
+    return outcome !== null && (reached.has(outcome) || builtFrom(outcome, terms, built).has(filtered));
   });
 }
 

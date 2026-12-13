@@ -2,6 +2,7 @@
 // through reveal(runId), after the look is in the log.
 import type {
   CleanBlock,
+  ColumnRecipe,
   FrameKey,
   HelperRequest,
   HelperView,
@@ -16,7 +17,7 @@ import type {
   Visibility,
 } from '@ceteris/contracts';
 import type { EstimateResult, HelperResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
-import { builtFrom, datasetOf, frameLogs, logColumns, sameValue, variableName, type LogColumn } from '@ceteris/project';
+import { builtColumns, builtFrom, columnRecipes, datasetColumns, datasetOf, sameValue, variableName, type BuiltColumn } from '@ceteris/project';
 import type { EngineClient } from './client';
 import { helperTerms, helperView, runView, testTerms, testView, visibility } from './mask';
 
@@ -33,10 +34,7 @@ export type BridgeOptions = {
   now?: () => string;
 };
 
-/**
- * A run as the bridge fetches and masks it, from the project as it is now, never from what a caller passes. logs: the
- * columns typed log now, which the helpers read.
- */
+/** A run as the bridge fetches and masks it, from the project as it is now, never from what a caller passes. */
 type RunContext = {
   run: Run;
   key: FrameKey;
@@ -44,10 +42,10 @@ type RunContext = {
   clean: CleanBlock[];
   recipes: TermRecipe[];
   smallSample: boolean;
-  /** The columns typed log now, which the helper reads as logs. */
-  logs: LogColumn[];
-  /** Those and the columns typed log before, which rule 5 hides through. */
-  frameLogs: LogColumn[];
+  /** The loaded columns' recipes now, in frame names, which the engine reads them by. */
+  recipesNow: Record<string, ColumnRecipe>;
+  /** Those and every recipe the columns had before, which rule 5 hides through. */
+  columns: BuiltColumn[];
 };
 
 function contextOf(project: Project, runId: string): RunContext {
@@ -70,15 +68,15 @@ function contextOf(project: Project, runId: string): RunContext {
     clean,
     recipes,
     smallSample: thread.smallSample,
-    logs: logColumns(dataset.meta.columns, clean),
-    frameLogs: frameLogs(dataset, clean),
+    recipesNow: columnRecipes(dataset.meta.columns, clean),
+    columns: datasetColumns(dataset, clean),
   };
 }
 
 type Held = {
   context: RunContext;
-  /** The logs the engine finds in the run's frame row by row, whatever their types say. */
-  logs: LogColumn[];
+  /** The columns the engine finds built from others in the run's frame row by row, whatever their recipes say. */
+  inferred: BuiltColumn[];
   result: EstimateResult;
   tests: Map<string, { request: TestRequest; result: TestResult }>;
   helpers: Map<string, HelperResult>;
@@ -92,7 +90,7 @@ export class Bridge {
   readonly #revealed = new Map<string, Run>();
   readonly #revealing = new Map<string, Promise<void>>();
   // By frame key: a built frame's content never changes.
-  readonly #frameLogs = new Map<string, LogColumn[]>();
+  readonly #inferred = new Map<string, BuiltColumn[]>();
   // Bumped by open: work started under an earlier project is dropped when it finishes.
   #session = 0;
 
@@ -152,11 +150,11 @@ export class Bridge {
     const session = this.#session;
     const context = contextOf(project, runId);
     const held = await this.#hold(context, session);
-    const logs = context.logs.map((l) => l.name);
-    const key = JSON.stringify([helper, logs]);
+    const recipes = context.recipesNow;
+    const key = JSON.stringify([helper, recipes]);
     let result = held.helpers.get(key);
     if (!result) {
-      result = await this.#options.engine.request('helper', { ...keyed(held.context), helper, logs });
+      result = await this.#options.engine.request('helper', { ...keyed(held.context), helper, recipes });
       this.#live(session);
       held.helpers.set(key, result);
     }
@@ -192,8 +190,8 @@ export class Bridge {
     const held = this.#held.get(context.run.id);
     // A run's spec and snapshots never change; only the estimand's small-sample rule can, and only on (rule 10).
     if (held && (held.context.smallSample || !context.smallSample)) return held;
-    const logs = await this.#logsIn(context);
-    const result = await this.#options.engine.request('estimate', { ...keyed(context), focus: context.focus });
+    const inferred = await this.#inferredIn(context);
+    const result = await this.#options.engine.request('estimate', { ...keyed(context), focus: context.focus, recipes: context.recipesNow });
     this.#live(session);
     // Under the rule, the run's tests, with any the replaced fit ran that the project hasn't recorded yet, are run
     // again with it, so the file never holds one computed without it (rule 10).
@@ -206,7 +204,7 @@ export class Bridge {
     }
     await this.#options.record(context.run.id, { result, tests });
     this.#live(session);
-    const fresh: Held = { context, logs, result, tests: new Map(tests.map((t) => [JSON.stringify(t.request), t])), helpers: new Map() };
+    const fresh: Held = { context, inferred, result, tests: new Map(tests.map((t) => [JSON.stringify(t.request), t])), helpers: new Map() };
     this.#held.set(context.run.id, fresh);
     return fresh;
   }
@@ -215,19 +213,19 @@ export class Bridge {
     if (session !== this.#session) throw new Error('Another project was opened before this finished.');
   }
 
-  async #logsIn({ key, clean, recipes }: RunContext): Promise<LogColumn[]> {
+  async #inferredIn({ key, clean, recipes }: RunContext): Promise<BuiltColumn[]> {
     const id = JSON.stringify(key);
-    let logs = this.#frameLogs.get(id);
-    if (!logs) {
+    let inferred = this.#inferred.get(id);
+    if (!inferred) {
       const { meta } = await this.#options.engine.request('applyPipeline', { dataset: key.dataset, clean, terms: recipes });
-      logs = logColumns(meta.columns, []);
-      this.#frameLogs.set(id, logs);
+      inferred = builtColumns(columnRecipes(meta.columns, []));
+      this.#inferred.set(id, inferred);
     }
-    return logs;
+    return inferred;
   }
 
   #hidden(context: RunContext, held: Held): Set<string> {
-    return builtFrom(context.focus, context.recipes, [...context.frameLogs, ...held.logs]);
+    return builtFrom(context.focus, context.recipes, [...context.columns, ...held.inferred]);
   }
 
   #view(context: RunContext, held: Held): RunView {

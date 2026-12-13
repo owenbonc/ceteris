@@ -165,7 +165,7 @@ const dataset = (name: string, bytes: Uint8Array, overlap: Dataset['overlap']): 
   clean: [],
   terms: [],
   overlap,
-  logHistory: [],
+  recipeHistory: [],
 });
 
 function story(): { project: Project; entries: LogEntry[] } {

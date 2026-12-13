@@ -8,7 +8,7 @@ import { vi } from 'vitest';
 export const hash = 'a'.repeat(64);
 const columns = [
   { name: 'wage', kind: 'numeric' },
-  { name: 'lwage', kind: 'log', logOf: 'wage' },
+  { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },
   { name: 'educ', kind: 'numeric' },
   { name: 'exper', kind: 'numeric' },
   { name: 'tenure', kind: 'numeric' },

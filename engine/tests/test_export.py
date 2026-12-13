@@ -98,7 +98,7 @@ class Fixture:
         key = {"dataset": dataset["dataset"], "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
         keyed = {"key": key, "spec": spec, "smallSample": small_sample}
         self.expected[run["id"]] = {
-            "result": ask("estimate", keyed | {"focus": focus}),
+            "result": ask("estimate", keyed | {"focus": focus, "recipes": {}}),
             "tests": [ask("runTest", keyed | {"test": test}) for test in tests],
         }
         return run

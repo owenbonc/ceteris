@@ -97,7 +97,7 @@ def column_meta(table: Table) -> list[ColumnMeta]:
     for name in table.frame.columns:
         column: ColumnMeta = {"name": name, "kind": kinds[name]}
         if name in logs:
-            column |= {"kind": "log", "logOf": logs[name]}
+            column |= {"kind": "log", "recipe": {"kind": "log", "inputs": [logs[name]], "params": {}}}
         if name in table.descriptions:
             column["description"] = table.descriptions[name]
         meta.append(column)

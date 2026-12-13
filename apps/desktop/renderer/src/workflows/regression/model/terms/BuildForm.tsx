@@ -1,7 +1,7 @@
 // The five builds of 5.5 as one form: the builder shows it under its tabs, and the details card shows one kind of it to
 // change a built variable's recipe. It makes a recipe, never a column of numbers, and the engine checks it first.
 import type { Cell, Dataset, Project, TermRecipe } from '@ceteris/contracts';
-import { builtFrom, frameLogs, sameRef, sameValue, termNames } from '@ceteris/project';
+import { builtFrom, datasetColumns, sameRef, sameValue, termNames } from '@ceteris/project';
 import { useEffect, useId, useState } from 'react';
 import { plainMessage } from '../../../../state';
 import { Button, IconButton } from '../../../../ui/buttons';
@@ -53,8 +53,8 @@ function estimandNames(project: Project, dataset: Dataset, field: 'outcome' | 'f
 
 /** The variables of interest of the estimands on this dataset and every term built from them, however indirectly (rule 5). */
 function focusTerms(project: Project, dataset: Dataset): Set<string> {
-  const logs = frameLogs(dataset, dataset.clean);
-  return new Set([...estimandNames(project, dataset, 'focus')].flatMap((focus) => [...builtFrom(focus, dataset.terms, logs)]));
+  const built = datasetColumns(dataset, dataset.clean);
+  return new Set([...estimandNames(project, dataset, 'focus')].flatMap((focus) => [...builtFrom(focus, dataset.terms, built)]));
 }
 
 const pickOptions = (variables: Variable[]) => variables.map((v) => ({ value: v.name, label: v.name, ...(v.description ? { hint: v.description } : {}) }));

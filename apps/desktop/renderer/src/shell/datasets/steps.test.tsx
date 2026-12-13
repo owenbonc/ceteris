@@ -102,7 +102,7 @@ function open(clean: CleanBlock[], threads: Thread[] = [], log: LogEntry[] = [])
     clean,
     terms: [],
     overlap: [],
-    logHistory: [],
+    recipeHistory: [],
   };
   store.session = { project: { ...createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-12-13T00:00:00.000Z' }), datasets: [dataset], threads }, log, path: null, warnings: [] };
 }
@@ -157,7 +157,7 @@ describe('Data', () => {
     const wage = await screen.findByRole('option', { name: /^wage/ });
     expect(wage.textContent).toContain('now hourly_wage');
     await user.click(wage);
-    expect(store.actions.setColumnType).toHaveBeenCalledWith(hash, 'lwage', { kind: 'log', logOf: 'wage' });
+    expect(store.actions.setColumnType).toHaveBeenCalledWith(hash, 'lwage', { kind: 'log', of: 'wage' });
   });
 });
 

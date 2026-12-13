@@ -18,7 +18,7 @@ const wage1: Dataset = {
     rows: 526,
     hash,
     columns: [
-      { name: 'lwage', kind: 'log', logOf: 'wage' },
+      { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },
       { name: 'educ', kind: 'numeric', description: 'years of education' },
       { name: 'female', kind: 'binary' },
     ],
@@ -26,7 +26,7 @@ const wage1: Dataset = {
   clean: [],
   terms: [],
   overlap: [],
-  logHistory: [],
+  recipeHistory: [],
 };
 const question = 'What is the effect of education on wages?';
 const filled: Estimand = { text: question, outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: null, expected: null };

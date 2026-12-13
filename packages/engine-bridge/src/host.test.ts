@@ -56,7 +56,7 @@ async function ceoProject(engineClient: EngineClient, meta: DatasetMeta): Promis
     createdAt: at,
     track: 'data-first',
     workflow: 'regression-cross-section',
-    datasets: [{ meta, clean: [], terms, overlap: [], logHistory: [] }],
+    datasets: [{ meta, clean: [], terms, overlap: [], recipeHistory: [] }],
     pipelines: { [pipelineHash]: [] },
     recipes: { [recipeHash]: terms },
     threads: [
@@ -109,14 +109,14 @@ describe('the engine in Pyodide', () => {
     const engineClient = client(noRestore);
     const { meta } = await engineClient.request('loadSample', { name: 'wage1' });
     const logs = meta.columns.filter((c) => c.kind === 'log');
-    expect(logs).toEqual([{ name: 'lwage', kind: 'log', logOf: 'wage', description: 'log(wage)' }]);
+    expect(logs).toEqual([{ name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} }, description: 'log(wage)' }]);
     const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
     const reading = await engineClient.request('helper', {
       key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash },
       spec: { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], se: 'HC1' },
       smallSample: false,
       helper: { kind: 'logs', term: 'educ' },
-      logs: logs.map((c) => c.name),
+      recipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} } },
     });
     if (reading.kind !== 'logs' || !reading.exact) throw new Error(`expected a log-level reading, got ${JSON.stringify(reading)}`);
     expect(reading.form).toBe('log-level');
@@ -155,13 +155,13 @@ describe('the engine in Pyodide', () => {
     /** CEOSAL1 (cut) and WAGE1 loaded, CEOSAL1's recipes set; no estimand yet. */
     function loaded(): Project {
       let project = createProject({ id: 'p', name: 'CEO pay', track: 'data-first', now: at });
-      for (const meta of [cut, other]) project = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], logHistory: [] }, now: at }).project;
+      for (const meta of [cut, other]) project = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }).project;
       return changeTerms(project, { dataset: cut.hash, terms });
     }
     const estimandOn = (project: Project, threadId: string, focus: string) =>
       editEstimand(newEstimand(project, { threadId, text: 'Do sales raise CEO pay?', dataset: cut.hash, now: at }).project, { threadId, estimand: about(focus) });
     const declaredThenNumeric = (project: Project) => {
-      const declared = setColumnType(project, { dataset: cut.hash, column: 'lsales', type: { kind: 'log', logOf: 'sales' } });
+      const declared = setColumnType(project, { dataset: cut.hash, column: 'lsales', type: { kind: 'log', of: 'sales' } });
       return setColumnType(declared, { dataset: cut.hash, column: 'lsales', type: { kind: 'numeric' } });
     };
 

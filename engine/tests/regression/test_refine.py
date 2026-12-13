@@ -302,17 +302,21 @@ def built(**logs: str) -> list[dict]:
     return [LOG | {"id": f"r-{name}", "name": name, "inputs": [of]} for name, of in logs.items()]
 
 
+def loaded(**logs: str) -> dict[str, dict]:
+    return {name: {"kind": "log", "inputs": [of], "params": {}} for name, of in logs.items()}
+
+
 WAGE_LOGS = pytest.mark.parametrize(
     "logs",
-    [{"recipes": built(lwage="wage"), "log_columns": []}, {"recipes": [], "log_columns": ["lwage"]}],
+    [{"recipes": built(lwage="wage"), "columns": {}}, {"recipes": [], "columns": loaded(lwage="wage")}],
     ids=["recipe", "column"],
 )
 CEO_LOGS = pytest.mark.parametrize(
     "logs",
     [
-        {"recipes": built(lsalary="salary", lsales="sales"), "log_columns": []},
-        {"recipes": [], "log_columns": ["lsalary", "lsales"]},
-        {"recipes": built(lsales="sales"), "log_columns": ["lsalary"]},
+        {"recipes": built(lsalary="salary", lsales="sales"), "columns": {}},
+        {"recipes": [], "columns": loaded(lsalary="salary", lsales="sales")},
+        {"recipes": built(lsales="sales"), "columns": loaded(lsalary="salary")},
     ],
     ids=["recipes", "columns", "both"],
 )
@@ -387,14 +391,14 @@ def test_example_76_reads_the_lwage_column_as_the_log_of_wage_with_no_log_built(
         return response["result"]
 
     meta = ask("loadSample", {"name": "wage1"})["meta"]
-    logs = [column["name"] for column in meta["columns"] if column["kind"] == "log"]
-    assert [column["logOf"] for column in meta["columns"] if column["kind"] == "log"] == ["wage"]
+    logs = {column["name"]: column["recipe"] for column in meta["columns"] if column["kind"] == "log"}
+    assert logs == loaded(lwage="wage")
     built = ask("applyPipeline", {"dataset": meta["hash"], "clean": [], "terms": [MARITAL]})
     key = {"dataset": meta["hash"], "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
     fit = native(wage, "lwage", EXAMPLE_76, "HC1")
     for term in ["educ", "marrmale", "marrfem", "singfem"]:
         request = {"kind": "logs", "term": term}
-        result = ask("helper", {"key": key, "spec": spec(), "smallSample": False, "helper": request, "logs": logs})
+        result = ask("helper", {"key": key, "spec": spec(), "smallSample": False, "helper": request, "recipes": logs})
         b, se, ci = fit.params[term], fit.bse[term], fit.conf_int().loc[term].to_numpy()
         assert result["form"] == "log-level"
         close(result["effect"]["estimate"], 100 * b)
@@ -407,7 +411,7 @@ def test_example_76_reads_the_lwage_column_as_the_log_of_wage_with_no_log_built(
 
 def test_a_term_with_no_log_has_no_log_reading(wage):
     with pytest.raises(EngineError, match="Neither educ nor the outcome is a log"):
-        helper(wage, spec(), {"kind": "logs", "term": "educ"}, recipes=[], log_columns=[], small_sample=False)
+        helper(wage, spec(), {"kind": "logs", "term": "educ"}, recipes=[], columns={}, small_sample=False)
 
 
 def test_the_quadratic_gives_the_marginal_effect_turning_point_and_share_past_it(wage1):
@@ -417,7 +421,7 @@ def test_the_quadratic_gives_the_marginal_effect_turning_point_and_share_past_it
         model,
         {"kind": "quadratic", "term": "exper", "square": "expersq"},
         recipes=[],
-        log_columns=[],
+        columns={},
         small_sample=False,
     )
     fit = native(wage1, "wage", ["exper", "expersq"], "HC1")
@@ -451,7 +455,7 @@ def test_the_quadratic_gives_the_marginal_effect_turning_point_and_share_past_it
 def test_the_quadratic_reads_at_a_chosen_value_and_carries_hc3_in_a_small_sample(wage1):
     request = {"kind": "quadratic", "term": "exper", "square": "expersq", "at": 10}
     result = helper(
-        wage1, spec("HC1", ["exper", "expersq"], "wage"), request, recipes=[], log_columns=[], small_sample=True
+        wage1, spec("HC1", ["exper", "expersq"], "wage"), request, recipes=[], columns={}, small_sample=True
     )
     hc3 = native(wage1, "wage", ["exper", "expersq"], "HC3")
     marginal = hc3.t_test("exper + 20 * expersq = 0")
@@ -469,16 +473,14 @@ def test_the_quadratic_reads_at_a_chosen_value_and_carries_hc3_in_a_small_sample
 def test_a_square_that_isnt_the_terms_square_is_refused(wage1):
     request = {"kind": "quadratic", "term": "exper", "square": "tenursq"}
     with pytest.raises(EngineError, match="tenursq isn't the square of exper"):
-        helper(
-            wage1, spec("HC1", ["exper", "tenursq"], "wage"), request, recipes=[], log_columns=[], small_sample=False
-        )
+        helper(wage1, spec("HC1", ["exper", "tenursq"], "wage"), request, recipes=[], columns={}, small_sample=False)
 
 
 def test_an_interaction_gives_the_effect_at_each_chosen_value(wage1):
     frame = wage1.assign(femeduc=wage1.female * wage1.educ)
     regressors = ["female", "educ", "femeduc", "exper", "expersq", "tenure", "tenursq"]
     request = {"kind": "interaction", "term": "educ", "by": "female", "interaction": "femeduc", "at": [0, 1]}
-    result = helper(frame, spec("HC1", regressors), request, recipes=[], log_columns=[], small_sample=False)
+    result = helper(frame, spec("HC1", regressors), request, recipes=[], columns={}, small_sample=False)
     fit = native(frame, "lwage", regressors, "HC1")
     for effect, hypothesis in zip(result["effects"], ["educ = 0", "educ + femeduc = 0"], strict=True):
         test = fit.t_test(hypothesis)
@@ -488,14 +490,14 @@ def test_an_interaction_gives_the_effect_at_each_chosen_value(wage1):
     assert [effect["at"] for effect in result["effects"]] == [0, 1]
     bad = request | {"interaction": "exper"}
     with pytest.raises(EngineError, match="exper isn't educ times female"):
-        helper(frame, spec("HC1", regressors), bad, recipes=[], log_columns=[], small_sample=False)
+        helper(frame, spec("HC1", regressors), bad, recipes=[], columns={}, small_sample=False)
 
 
 def test_an_interaction_reads_at_the_sample_mean_by_default_and_carries_hc3_in_a_small_sample(wage1):
     frame = wage1.assign(femeduc=wage1.female * wage1.educ)
     regressors = ["female", "educ", "femeduc", "exper", "expersq", "tenure", "tenursq"]
     request = {"kind": "interaction", "term": "educ", "by": "female", "interaction": "femeduc"}
-    result = helper(frame, spec("HC1", regressors), request, recipes=[], log_columns=[], small_sample=True)
+    result = helper(frame, spec("HC1", regressors), request, recipes=[], columns={}, small_sample=True)
     mean = float(frame.female.mean())
     fit, hc3 = (native(frame, "lwage", regressors, se) for se in ("HC1", "HC3"))
     [effect] = result["effects"]
@@ -511,7 +513,7 @@ def test_in_a_small_sample_estimand_a_clustered_helper_follows_its_cluster_se_wi
     regressors = ["educ", "exper", "expersq", "union", "married"]
     model = {"outcome": "lwage", "regressors": regressors, "se": "cluster", "clusterBy": "nr"}
     request = {"kind": "quadratic", "term": "exper", "square": "expersq"}
-    result = helper(panel, model, request, recipes=[], log_columns=[], small_sample=True)
+    result = helper(panel, model, request, recipes=[], columns={}, small_sample=True)
     fit = native(panel, "lwage", regressors, "cluster", groups=panel["nr"].to_numpy())
     marginal = fit.t_test(f"exper + {2 * float(panel.exper.mean())!r} * expersq = 0")
     close(result["marginal"]["estimate"], float(np.squeeze(marginal.effect)))

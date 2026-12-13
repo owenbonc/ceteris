@@ -22,7 +22,7 @@ import {
 } from '@ceteris/contracts';
 import { columnName, refOf, sameRef, termNames } from './variables';
 
-export { builtFrom, columnName, frameLogs, logColumns, refOf, sameRef, termNames, variableName, type LogColumn } from './variables';
+export { builtColumns, builtFrom, columnName, columnRecipes, datasetColumns, refOf, sameRef, termNames, variableName, type BuiltColumn } from './variables';
 export { datasetLabel, projectStage, projectSummary } from './summary';
 export {
   appMade,
@@ -359,25 +359,35 @@ export function freeName(name: string, taken: ReadonlySet<string>): string {
 }
 
 /** A column's type as the user sets it on Data (5.1): a log names the variable it is the log of. */
-export type ColumnType = { kind: 'log'; logOf: string } | { kind: Exclude<ColumnKind, 'log'> };
+export type ColumnType = { kind: 'log'; of: string } | { kind: Exclude<ColumnKind, 'log'> };
 
 /**
- * Changes no data and no run: a run's frame comes from its snapshots, and the helpers read the type as it is now. A log
- * column retyped stays in logHistory, so rule 5 keeps hiding it while what it is the log of is hidden (5.1).
+ * A column as it becomes: its kind and recipe, its name and description kept. The recipe it had before, when it
+ * differs, joins recipeHistory for good, so rule 5 keeps hiding the column while what it was built from is hidden (5.1).
  */
-export function setColumnType(project: Project, { dataset, column, type }: { dataset: string; column: string; type: ColumnType }): Project {
+function rebuild(project: Project, dataset: string, column: string, next: (before: ColumnMeta) => ColumnMeta): Project {
   const before = datasetOf(project, dataset).meta.columns.find((c) => c.name === column);
   if (!before) throw new Error(`The dataset has no column ${column}.`);
-  if (type.kind === 'log' && !type.logOf.trim()) throw new Error('A log column names the variable it is the log of.');
-  const typed: ColumnType = type.kind === 'log' ? { kind: 'log', logOf: type.logOf.trim() } : { kind: type.kind };
-  const retyped = (c: ColumnMeta): ColumnMeta => ({ name: c.name, ...typed, ...(c.description !== undefined && { description: c.description }) });
-  const edge = before.kind === 'log' && !(typed.kind === 'log' && typed.logOf === before.logOf) ? { column, of: before.logOf } : null;
+  const after = next(before);
+  const kept = { name: before.name, ...(before.description !== undefined && { description: before.description }) };
+  const left = before.recipe && !sameValue(before.recipe, after.recipe) ? { column, recipe: before.recipe } : null;
   return updateDataset(project, dataset, (d) => ({
     ...d,
-    meta: { ...d.meta, columns: d.meta.columns.map((c) => (c.name === column ? retyped(c) : c)) },
-    logHistory:
-      !edge || d.logHistory.some((l) => l.column === edge.column && l.of === edge.of) ? d.logHistory : [...d.logHistory, edge],
+    meta: { ...d.meta, columns: d.meta.columns.map((c) => (c.name === column ? { ...after, ...kept } : c)) },
+    recipeHistory: !left || d.recipeHistory.some((h) => sameValue(h, left)) ? d.recipeHistory : [...d.recipeHistory, left],
   }));
+}
+
+/**
+ * Changes no data and no run: a run's frame comes from its snapshots, and the helpers read the type as it is now. Log
+ * records what the column is the log of; leaving Log leaves its log recipe behind; any other change keeps the recipe.
+ */
+export function setColumnType(project: Project, { dataset, column, type }: { dataset: string; column: string; type: ColumnType }): Project {
+  if (type.kind === 'log' && !type.of.trim()) throw new Error('A log column names the variable it is the log of.');
+  return rebuild(project, dataset, column, (before): ColumnMeta => {
+    if (type.kind === 'log') return { name: column, kind: 'log', recipe: { kind: 'log', inputs: [type.of.trim()], params: {} } };
+    return before.kind === 'log' || !before.recipe ? { name: column, kind: type.kind } : { name: column, kind: type.kind, recipe: before.recipe };
+  });
 }
 
 /** Where the dataset came from, shown in every report beside its row count (5.1); blank removes it. */

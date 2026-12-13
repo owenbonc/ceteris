@@ -214,14 +214,14 @@ function TypePicker({ dataset, column, loadedKind }: { dataset: Dataset; column:
   const [typing, setTyping] = useState<string | null>(null);
   const hash = dataset.meta.hash;
   const kind = choosingLog ? 'log' : column.kind;
-  const logOf = column.kind === 'log' ? column.logOf : null;
+  const logOf = column.kind === 'log' ? column.recipe.inputs[0] : null;
   const others = dataset.meta.columns.filter((c) => c.name !== column.name);
   const inFile = logOf !== null && others.some((c) => c.name === logOf);
   const options = typeOptions(loadedKind ?? (column.kind === 'log' ? 'numeric' : column.kind)).map((value) => ({ value, label: value }));
   const setLog = (of: string) => {
     setChoosingLog(false);
     setTyping(null);
-    attempt(actions.setColumnType(hash, column.name, { kind: 'log', logOf: of }));
+    attempt(actions.setColumnType(hash, column.name, { kind: 'log', of }));
   };
   return (
     <span className="ds-type">

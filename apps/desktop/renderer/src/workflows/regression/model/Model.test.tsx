@@ -9,12 +9,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 const hash = 'a'.repeat(64);
 const columns = [
   { name: 'wage', kind: 'numeric' },
-  { name: 'lwage', kind: 'log', logOf: 'wage' },
+  { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },
   { name: 'educ', kind: 'numeric' },
   { name: 'exper', kind: 'numeric' },
   { name: 'tenure', kind: 'numeric' },
   { name: 'female', kind: 'binary' },
-  { name: 'leduc', kind: 'log', logOf: 'educ' },
+  { name: 'leduc', kind: 'log', recipe: { kind: 'log', inputs: ['educ'], params: {} } },
 ];
 // Numbers rule 5 hides, each written so its 4-significant-figure form can be searched for in the page.
 const SECRET = {

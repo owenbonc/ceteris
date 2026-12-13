@@ -428,12 +428,12 @@ describe('a column’s type', () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
     const entries = session().log.length;
-    await store.actions.setColumnType(file, 'lwage', { kind: 'log', logOf: 'wage' });
-    expect(session().project.datasets[0]?.meta.columns[0]).toEqual({ name: 'lwage', kind: 'log', logOf: 'wage' });
+    await store.actions.setColumnType(file, 'lwage', { kind: 'log', of: 'wage' });
+    expect(session().project.datasets[0]?.meta.columns[0]).toEqual({ name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } });
     expect(main.copies.get(session().project.id)?.project).toEqual(session().project);
     expect(session().log).toHaveLength(entries);
     expect(await store.actions.runHelper(run.id, { kind: 'logs', term: 'exper' })).toMatchObject({ state: 'shown', form: 'log-level' });
-    expect(engine.of('helper')).toMatchObject([{ helper: { kind: 'logs', term: 'exper' }, logs: ['lwage'] }]);
+    expect(engine.of('helper')).toMatchObject([{ helper: { kind: 'logs', term: 'exper' }, recipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} } } }]);
   });
 });
 

@@ -4,6 +4,7 @@ import {
   cell,
   cleanBlock,
   columnKind,
+  columnRecipe,
   datasetMeta,
   fileFormat,
   frameKey,
@@ -212,6 +213,8 @@ export const runResults = z.strictObject({ result: estimateResult, tests: z.arra
 export type RunResults = z.infer<typeof runResults>;
 
 const keyed = { key: frameKey, spec: modelSpec, smallSample: z.boolean() };
+// The run's frame names of the dataset's columns that have recipes, each with its recipe in frame names (5.1).
+const recipes = z.record(name, columnRecipe);
 // JSON carries a file's bytes as base64.
 const fileBytes = z.base64().transform(z.util.base64ToUint8Array);
 
@@ -241,10 +244,10 @@ export const requests = {
     }),
     result: summaryResult,
   },
-  estimate: { payload: z.strictObject({ ...keyed, focus: name }), result: estimateResult },
+  estimate: { payload: z.strictObject({ ...keyed, focus: name, recipes }), result: estimateResult },
   runTest: { payload: z.strictObject({ ...keyed, test: testRequest }), result: testResult },
-  // logs: the frame's columns of type log (5.1), which the logs helper reads like logs built in Model.
-  helper: { payload: z.strictObject({ ...keyed, helper: helperRequest, logs: z.array(name) }), result: helperResult },
+  // recipes: the helpers read a loaded column by its recipe, like the same recipe built in Model (5.5).
+  helper: { payload: z.strictObject({ ...keyed, helper: helperRequest, recipes }), result: helperResult },
   diagnose: { payload: z.strictObject({ key: frameKey, spec: modelSpec }), result: diagnoseResult },
   exportPython: { payload: z.strictObject({ project }), result: z.strictObject({ script: z.string() }) },
 } satisfies Record<string, { payload: z.ZodType; result: z.ZodType }>;

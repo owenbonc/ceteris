@@ -25,7 +25,7 @@ const wage1: Dataset = {
   clean: [],
   terms: [sq],
   overlap: [],
-  logHistory: [],
+  recipeHistory: [],
 };
 const dataset = () => store.project().datasets[0];
 

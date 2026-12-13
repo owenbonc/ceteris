@@ -1,10 +1,11 @@
-import { termRecipe, type CleanBlock, type ColumnMeta, type Dataset, type LogEntry, type LookEntry, type Project, type Run, type RunView, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
+import { termRecipe, type CleanBlock, type ColumnMeta, type ColumnRecipe, type Dataset, type LogEntry, type LookEntry, type Project, type Run, type RunView, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
 import type { Coef, EstimateResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
 import { describe, expect, it } from 'vitest';
 import { Bridge } from './bridge';
 
 const hash = (c: string) => c.repeat(64);
 const at = '2026-12-12T14:31:00.000Z';
+const logOf = (of: string): { kind: 'log'; inputs: [string]; params: Record<string, never> } => ({ kind: 'log', inputs: [of], params: {} });
 
 // Wooldridge Example 7.6's marital dummies, with married women's dummy under a name a later snapshot can change.
 const marital = (marrfem: string): TermRecipe => ({
@@ -69,7 +70,7 @@ type ProjectChange = {
   recipes?: Project['recipes'];
   terms?: TermRecipe[];
   columns?: ColumnMeta[];
-  logHistory?: Dataset['logHistory'];
+  recipeHistory?: Dataset['recipeHistory'];
 };
 /** A project holding the runs, with two estimands on educ (t1, t2); pipelines b, d (rename), g and recipes c, e, f. */
 function makeProject(runs: Run[], { focus = { column: 'educ' }, smallSample = true, ...change }: ProjectChange = {}): Project {
@@ -90,7 +91,7 @@ function makeProject(runs: Run[], { focus = { column: 'educ' }, smallSample = tr
     createdAt: at,
     track: 'data-first',
     workflow: 'regression-cross-section',
-    datasets: [{ meta: { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('a'), columns: change.columns ?? [] }, clean: [], terms: change.terms ?? recipes, overlap: [], logHistory: change.logHistory ?? [] }],
+    datasets: [{ meta: { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('a'), columns: change.columns ?? [] }, clean: [], terms: change.terms ?? recipes, overlap: [], recipeHistory: change.recipeHistory ?? [] }],
     pipelines: change.pipelines ?? { [hash('b')]: [], [hash('d')]: [toSchooling], [hash('g')]: [dropMissing] },
     recipes: change.recipes ?? { [hash('c')]: recipes, [hash('e')]: recipes, [hash('f')]: schoolingRecipes },
     threads: [thread('t1'), thread('t2')],
@@ -134,7 +135,7 @@ const testResult = (test: TestResult['test'], terms?: string[]): TestResult => (
 function fakeEngine(frame: ColumnMeta[]) {
   const calls: RequestType[] = [];
   const focuses: string[] = [];
-  const logs: string[][] = [];
+  const helperRecipes: Record<string, ColumnRecipe>[] = [];
   const gates = new Map<RequestType, Promise<undefined>>();
   const handlers: { [T in RequestType]?: (payload: Payload<T>) => Result<T> } = {
     applyPipeline: ({ dataset }) => ({
@@ -164,7 +165,7 @@ function fakeEngine(frame: ColumnMeta[]) {
       return smallSample ? { ...result, hc3 } : result;
     },
     helper: (payload) => {
-      logs.push(payload.logs);
+      helperRecipes.push(payload.recipes);
       return {
         kind: 'quadratic',
         at: 12.56,
@@ -177,7 +178,7 @@ function fakeEngine(frame: ColumnMeta[]) {
   return {
     calls,
     focuses,
-    logs,
+    helperRecipes,
     /** Holds the next answers of this type until the returned function is called. */
     gate(type: RequestType): () => void {
       const { promise, resolve } = Promise.withResolvers<undefined>();
@@ -387,9 +388,9 @@ describe('columns of type log', () => {
   it('reach the logs helper under the run’s frame names, and a changed type asks the engine again', async () => {
     const toLogPay: CleanBlock = { id: 'b3', enabled: true, kind: 'rename', params: { from: 'lwage', to: 'logpay' } };
     const columns: ColumnMeta[] = [
-      { name: 'lwage', kind: 'log', logOf: 'wage' },
+      { name: 'lwage', kind: 'log', recipe: logOf('wage') },
       { name: 'educ', kind: 'numeric' },
-      { name: 'lexper', kind: 'log', logOf: 'exper' },
+      { name: 'lexper', kind: 'log', recipe: logOf('exper') },
     ];
     const run = makeRun('A', { pipelineHash: hash('h') });
     const project = makeProject([run], { columns, pipelines: { [hash('h')]: [toLogPay] } });
@@ -399,7 +400,7 @@ describe('columns of type log', () => {
     await bridge.helper(project, 'A', logs);
     const numeric = makeProject([run], { columns: columns.slice(1), pipelines: { [hash('h')]: [toLogPay] } });
     await bridge.helper(numeric, 'A', logs);
-    expect(engine.logs).toEqual([['logpay', 'lexper'], ['lexper']]);
+    expect(engine.helperRecipes).toEqual([{ logpay: logOf('wage'), lexper: logOf('exper') }, { lexper: logOf('exper') }]);
   });
 });
 
@@ -411,22 +412,22 @@ describe('a column that is the log of the focus', () => {
   ];
   const typed = (lsales: ColumnMeta): ColumnMeta[] => [
     { name: 'salary', kind: 'numeric' },
-    { name: 'lsalary', kind: 'log', logOf: 'salary' },
+    { name: 'lsalary', kind: 'log', recipe: logOf('salary') },
     { name: 'sales', kind: 'numeric' },
     lsales,
     { name: 'roe', kind: 'numeric' },
   ];
-  const asLog = typed({ name: 'lsales', kind: 'log', logOf: 'sales' });
+  const asLog = typed({ name: 'lsales', kind: 'log', recipe: logOf('sales') });
   const asNumber = typed({ name: 'lsales', kind: 'numeric' });
   const ceoRun = (id: string, regressors = ['sales', 'lsales', 'roe', 'lsales_roe', 'lsalessq']) =>
     makeRun(id, { spec: { outcome: 'lsalary', regressors } });
-  const ceoProject = (runs: Run[], columns: ColumnMeta[], logHistory: Dataset['logHistory'] = []) =>
-    makeProject(runs, { focus: { column: 'sales' }, columns, logHistory, recipes: { [hash('c')]: ceoRecipes } });
+  const ceoProject = (runs: Run[], columns: ColumnMeta[], recipeHistory: Dataset['recipeHistory'] = []) =>
+    makeProject(runs, { focus: { column: 'sales' }, columns, recipeHistory, recipes: { [hash('c')]: ceoRecipes } });
 
   /** Every view before the look that involves lsales or a term built from it. */
-  async function viewsOfLsales(bridge: Bridge, columns: ColumnMeta[], logHistory: Dataset['logHistory'] = []) {
+  async function viewsOfLsales(bridge: Bridge, columns: ColumnMeta[], recipeHistory: Dataset['recipeHistory'] = []) {
     const [full, smaller] = [ceoRun('A'), ceoRun('S', ['sales', 'roe'])];
-    const project = ceoProject([full, smaller], columns, logHistory);
+    const project = ceoProject([full, smaller], columns, recipeHistory);
     return {
       estimate: await bridge.estimate(project, 'A'),
       withheld: [
@@ -459,7 +460,7 @@ describe('a column that is the log of the focus', () => {
   });
 
   it('keeps hiding it, and every recipe built from it, once typed a log of the focus, whatever its type says now', async () => {
-    const { estimate, withheld, roe } = await viewsOfLsales(setup().bridge, asNumber, [{ column: 'lsales', of: 'sales' }]);
+    const { estimate, withheld, roe } = await viewsOfLsales(setup().bridge, asNumber, [{ column: 'lsales', recipe: logOf('sales') }]);
     expect(states(estimate)).toMatchObject({ sales: 'hidden', lsales: 'hidden', lsales_roe: 'hidden', lsalessq: 'hidden', roe: 'shown' });
     expect(leaks(estimate)).toEqual([]);
     expect(withheld.map((view) => view.state)).toEqual(Array(withheld.length).fill('withheld'));
@@ -467,7 +468,7 @@ describe('a column that is the log of the focus', () => {
   });
 
   it('shows a column once typed a log of a control', async () => {
-    const { estimate } = await viewsOfLsales(setup().bridge, asNumber, [{ column: 'lsales', of: 'roe' }]);
+    const { estimate } = await viewsOfLsales(setup().bridge, asNumber, [{ column: 'lsales', recipe: logOf('roe') }]);
     expect(states(estimate)).toMatchObject({ sales: 'hidden', lsales: 'shown', lsales_roe: 'shown', lsalessq: 'shown', roe: 'shown' });
   });
 
@@ -475,7 +476,7 @@ describe('a column that is the log of the focus', () => {
     const run = makeRun('A', { spec: { outcome: 'lsalary', regressors: ['sales', 'roe', 'x', 'lx'] } });
     const columns = [...asNumber, { name: 'lx', kind: 'numeric' as const }];
     const lxWhen = async (x: TermRecipe) => {
-      const project = makeProject([run], { focus: { column: 'sales' }, columns, logHistory: [{ column: 'lx', of: 'x' }], recipes: { [hash('c')]: [x] } });
+      const project = makeProject([run], { focus: { column: 'sales' }, columns, recipeHistory: [{ column: 'lx', recipe: logOf('x') }], recipes: { [hash('c')]: [x] } });
       return states(await setup().bridge.estimate(project, 'A')).lx;
     };
     expect(await lxWhen({ id: 'r1', name: 'x', kind: 'interaction', inputs: ['sales', 'roe'], params: {} })).toBe('hidden');
@@ -488,17 +489,17 @@ describe('a column that is the log of the focus', () => {
       { id: 'b2', enabled: true, kind: 'rename', params: { from: 'lsales', to: 'lrevenue' } },
     ];
     const run = makeRun('A', { pipelineHash: hash('d'), spec: { outcome: 'lsalary', regressors: ['revenue', 'lrevenue', 'roe', 'lrevenue_roe'] } });
-    const renamed = (columns: ColumnMeta[], logHistory: Dataset['logHistory'] = []) =>
+    const renamed = (columns: ColumnMeta[], recipeHistory: Dataset['recipeHistory'] = []) =>
       makeProject([run], {
         focus: { column: 'sales' },
         columns,
-        logHistory,
+        recipeHistory,
         pipelines: { [hash('d')]: renames },
         recipes: { [hash('c')]: [{ id: 'r1', name: 'lrevenue_roe', kind: 'interaction', inputs: ['lrevenue', 'roe'], params: {} }] },
       });
     const byType = await setup().bridge.estimate(renamed(asLog), 'A');
-    const byData = await setup({ frame: [{ name: 'lrevenue', kind: 'log', logOf: 'revenue' }] }).bridge.estimate(renamed(asNumber), 'A');
-    const before = await setup().bridge.estimate(renamed(asNumber, [{ column: 'lsales', of: 'sales' }]), 'A');
+    const byData = await setup({ frame: [{ name: 'lrevenue', kind: 'log', recipe: logOf('revenue') }] }).bridge.estimate(renamed(asNumber), 'A');
+    const before = await setup().bridge.estimate(renamed(asNumber, [{ column: 'lsales', recipe: logOf('sales') }]), 'A');
     for (const view of [byType, byData, before]) {
       expect(states(view)).toMatchObject({ revenue: 'hidden', lrevenue: 'hidden', lrevenue_roe: 'hidden', roe: 'shown' });
     }

@@ -1,4 +1,4 @@
-import type { TermRecipe } from '@ceteris/contracts';
+import type { ColumnRecipe, TermRecipe } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
 import { helperRequests } from './helperRequests';
 import { blankDraft, formulaOf, questionOf, requestOf, termsOf } from './hypothesis';
@@ -172,7 +172,7 @@ describe('helperRequests', () => {
       outcome: 'lwage',
       regressors: ['educ', 'educsq', 'expercu', 'female', 'female_educ', 'lsales', 'exper'],
     };
-    expect(helperRequests(spec, recipes, [{ name: 'lwage', of: 'wage' }], 'educ')).toEqual([
+    expect(helperRequests(spec, recipes, { lwage: { kind: 'log', inputs: ['wage'], params: {} } }, 'educ')).toEqual([
       { kind: 'logs', term: 'educ' },
       { kind: 'logs', term: 'female' },
       { kind: 'logs', term: 'lsales' },
@@ -188,10 +188,33 @@ describe('helperRequests', () => {
   });
 
   test('with an outcome in levels, only a logged regressor gets a log reading', () => {
-    expect(helperRequests({ outcome: 'wage', regressors: ['educ', 'lsales'] }, recipes, [], 'educ')).toEqual([{ kind: 'logs', term: 'lsales' }]);
+    expect(helperRequests({ outcome: 'wage', regressors: ['educ', 'lsales'] }, recipes, {}, 'educ')).toEqual([{ kind: 'logs', term: 'lsales' }]);
   });
 
   test('skips a square or interaction whose inputs are not in the model', () => {
-    expect(helperRequests({ outcome: 'wage', regressors: ['exper', 'educsq', 'female_educ'] }, recipes, [], 'exper')).toEqual([]);
+    expect(helperRequests({ outcome: 'wage', regressors: ['exper', 'educsq', 'female_educ'] }, recipes, {}, 'exper')).toEqual([]);
+  });
+});
+
+describe('helperRequests on loaded columns', () => {
+  const loaded: Record<string, ColumnRecipe> = {
+    lwage: { kind: 'log', inputs: ['wage'], params: {} },
+    expersq: { kind: 'power', inputs: ['exper'], params: { power: 2 } },
+    educfem: { kind: 'interaction', inputs: ['female', 'educ'], params: {} },
+    tenbins: { kind: 'other', inputs: ['tenure'], params: {} },
+  };
+
+  test('reads a loaded square, product and log exactly as the same recipe built in Model; "other" gets no reading of its own', () => {
+    const spec = { outcome: 'lwage', regressors: ['educ', 'exper', 'expersq', 'female', 'educfem', 'tenure', 'tenbins'] };
+    expect(helperRequests(spec, [], loaded, 'exper')).toEqual([
+      { kind: 'logs', term: 'educ' },
+      { kind: 'logs', term: 'exper' },
+      { kind: 'logs', term: 'female' },
+      { kind: 'logs', term: 'tenure' },
+      { kind: 'logs', term: 'tenbins' },
+      { kind: 'quadratic', term: 'exper', square: 'expersq' },
+      { kind: 'interaction', term: 'female', by: 'educ', interaction: 'educfem' },
+    ]);
+    expect(helperRequests({ outcome: 'wage', regressors: ['tenure', 'tenbins'] }, [], loaded, 'tenure')).toEqual([]);
   });
 });

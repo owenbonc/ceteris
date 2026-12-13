@@ -118,7 +118,9 @@ def test_a_malformed_model_spec_is_refused_in_plain_english(data_modules):
     dataset = load()
     held = pipeline(dataset)
     key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
-    response = ask("estimate", {"key": key, "spec": SPEC | {"se": "cluster"}, "focus": "educ", "smallSample": False})
+    response = ask(
+        "estimate", {"key": key, "spec": SPEC | {"se": "cluster"}, "focus": "educ", "smallSample": False, "recipes": {}}
+    )
     assert response["error"]["kind"] == "bad-request"
     assert response["error"]["message"].startswith("The engine got a malformed request: clusterBy should be")
 
@@ -142,8 +144,22 @@ ASKED = {"spec": SPEC, "smallSample": False}
         ("applyPipeline", {"clean": [], "terms": [NO_POWER]}, "terms[0].params.power"),
         ("applyPipeline", {"clean": [], "terms": [NO_DUMMY_ID]}, "terms[0].params.dummies[0].id"),
         ("runTest", ASKED | {"test": {"kind": "joint", "terms": "educ"}}, "test.terms"),
-        ("helper", ASKED | {"helper": {"kind": "quadratic", "term": "educ"}, "logs": []}, "helper.square"),
-        ("helper", ASKED | {"helper": {"kind": "logs", "term": "educ"}, "logs": "lwage"}, "logs"),
+        ("helper", ASKED | {"helper": {"kind": "quadratic", "term": "educ"}, "recipes": {}}, "helper.square"),
+        ("helper", ASKED | {"helper": {"kind": "logs", "term": "educ"}, "recipes": ["lwage"]}, "recipes"),
+        (
+            "helper",
+            ASKED
+            | {
+                "helper": {"kind": "logs", "term": "educ"},
+                "recipes": {"lwage": {"kind": "log", "inputs": "wage", "params": {}}},
+            },
+            "recipes.lwage.inputs",
+        ),
+        (
+            "estimate",
+            ASKED | {"focus": "educ", "recipes": {"expersq": {"kind": "power", "inputs": ["exper"], "params": {}}}},
+            "recipes.expersq.params.power",
+        ),
     ],
 )
 def test_a_malformed_block_recipe_test_or_helper_is_refused_before_any_module_sees_it(
@@ -169,7 +185,9 @@ def test_a_result_holding_nan_becomes_an_internal_error_not_invalid_json(data_mo
     dataset = load()
     held = pipeline(dataset)
     key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
-    response = ask("estimate", {"key": key, "spec": SPEC, "focus": "educ", "smallSample": False}, id_="r9")
+    response = ask(
+        "estimate", {"key": key, "spec": SPEC, "focus": "educ", "smallSample": False, "recipes": {}}, id_="r9"
+    )
     assert response["id"] == "r9"
     assert response["error"]["kind"] == "internal"
 
@@ -182,7 +200,9 @@ def test_an_unexpected_failure_keeps_the_id_and_explains_itself(data_modules, mo
     dataset = load()
     held = pipeline(dataset)
     key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
-    response = ask("estimate", {"key": key, "spec": SPEC, "focus": "educ", "smallSample": False}, id_="r7")
+    response = ask(
+        "estimate", {"key": key, "spec": SPEC, "focus": "educ", "smallSample": False, "recipes": {}}, id_="r7"
+    )
     assert response == {
         "id": "r7",
         "ok": False,
@@ -204,5 +224,5 @@ def test_check_follows_the_small_sample_flag_and_an_interaction_may_leave_its_va
         reset = ask("runTest", asked | {"smallSample": small, "test": {"kind": "reset"}})["result"]
         assert ("hc3" in reset) is small
     interaction = {"kind": "interaction", "term": "educ", "by": "female", "interaction": "femeduc"}
-    response = ask("helper", asked | {"smallSample": False, "helper": interaction, "logs": []})
+    response = ask("helper", asked | {"smallSample": False, "helper": interaction, "recipes": {}})
     assert [effect["at"] for effect in response["result"]["effects"]] == [pytest.approx(wage1.female.mean())]

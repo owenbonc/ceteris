@@ -1,5 +1,5 @@
 // Bad controls asks once per variable (5.6), and what the cards store reads back for Robustness.
-import type { CardState, CleanBlock, TermRecipe } from '@ceteris/contracts';
+import type { CardState, CleanBlock, ColumnRecipe, TermRecipe } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
 import { controlRows, pairReason } from './controls';
 import { CARDS, debatableControls, groupingColumn } from './index';
@@ -24,14 +24,15 @@ const recipes: TermRecipe[] = [
     },
   },
 ];
-const frame = { columns, clean, recipes, logs: [{ name: 'lwage', of: 'wage' }] };
+const loaded: Record<string, ColumnRecipe> = { lwage: { kind: 'log', inputs: ['wage'], params: {} }, tenuresq: { kind: 'power', inputs: ['tenyears'], params: { power: 2 } } };
+const frame = { columns, clean, recipes, loaded };
 
 describe('Bad controls: one row per variable', () => {
-  test("a variable's powers, logs and interactions ride with it, a dummy set is one row, each with the variable's ref", () => {
-    expect(controlRows(['expersq', 'exper', 'tensq', 'tenxexp', 'lwage', 'marrmale', 'marrfem'], frame)).toEqual([
+  test("a variable's powers, logs and interactions, built or loaded, ride with it, a dummy set is one row, each with the variable's ref", () => {
+    expect(controlRows(['expersq', 'exper', 'tensq', 'tenxexp', 'lwage', 'marrmale', 'marrfem', 'tenuresq'], frame)).toEqual([
       { key: 'exper', ref: { column: 'exper' }, terms: ['expersq', 'exper'] },
       // Without tenure itself in the model, the row is keyed by its first term.
-      { key: 'tensq', ref: { column: 'tenure' }, terms: ['tensq', 'tenxexp'] },
+      { key: 'tensq', ref: { column: 'tenure' }, terms: ['tensq', 'tenxexp', 'tenuresq'] },
       { key: 'lwage', ref: { column: 'wage' }, terms: ['lwage'] },
       { key: 'marrmale', ref: { term: 'mar' }, terms: ['marrmale', 'marrfem'] },
     ]);
@@ -43,12 +44,13 @@ describe('Bad controls: one row per variable', () => {
 });
 
 describe("MLR.3's closest pairs: why two terms move together", () => {
-  test('worded from the recipe or log column that builds one from the other, either way round, else empty', () => {
-    expect(pairReason('exper', 'expersq', recipes, frame.logs)).toBe('a variable and its square');
-    expect(pairReason('expersq', 'exper', recipes, frame.logs)).toBe('a variable and its square');
-    expect(pairReason('tenxexp', 'tenyears', recipes, frame.logs)).toBe('an interaction and one of its parts');
-    expect(pairReason('wage', 'lwage', recipes, frame.logs)).toBe('a variable and its log');
-    expect(pairReason('exper', 'tenyears', recipes, frame.logs)).toBe('');
+  test('worded from the recipe, built in Model or loaded, that builds one from the other, either way round, else empty', () => {
+    expect(pairReason('exper', 'expersq', recipes, frame.loaded)).toBe('a variable and its square');
+    expect(pairReason('expersq', 'exper', recipes, frame.loaded)).toBe('a variable and its square');
+    expect(pairReason('tenxexp', 'tenyears', recipes, frame.loaded)).toBe('an interaction and one of its parts');
+    expect(pairReason('wage', 'lwage', recipes, frame.loaded)).toBe('a variable and its log');
+    expect(pairReason('tenyears', 'tenuresq', recipes, frame.loaded)).toBe('a variable and its square');
+    expect(pairReason('exper', 'tenyears', recipes, frame.loaded)).toBe('');
   });
 });
 

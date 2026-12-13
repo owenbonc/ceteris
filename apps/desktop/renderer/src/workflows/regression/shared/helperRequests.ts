@@ -1,29 +1,34 @@
-// Which interpretation helpers a model has (5.5), read from its terms' recipes and the columns typed log now: the engine
-// computes each, and the bridge withholds those that use the variable of interest until the look.
-import type { HelperRequest, ModelSpec, TermRecipe } from '@ceteris/contracts';
-import type { LogColumn } from '@ceteris/project';
+// Which interpretation helpers a model has (5.5), read from its terms' recipes and the loaded columns' recipes now (5.1):
+// the engine computes each, and the bridge withholds those that use the variable of interest until the look.
+import type { ColumnRecipe, HelperRequest, ModelSpec, TermRecipe } from '@ceteris/contracts';
 
-export function helperRequests(spec: Pick<ModelSpec, 'outcome' | 'regressors'>, recipes: TermRecipe[], logs: LogColumn[], focus: string): HelperRequest[] {
+/**
+ * loaded: the loaded columns' recipes now, by frame name (columnRecipes); a loaded column reads exactly as the same
+ * recipe built in Model, and one built in a form the builder doesn't make ("other") gets no helper.
+ */
+export function helperRequests(
+  spec: Pick<ModelSpec, 'outcome' | 'regressors'>,
+  recipes: TermRecipe[],
+  loaded: Record<string, ColumnRecipe>,
+  focus: string,
+): HelperRequest[] {
   const inModel = new Set(spec.regressors);
-  const isLog = (name: string) => recipes.some((r) => r.kind === 'log' && r.name === name) || logs.some((l) => l.name === name);
+  const recipeOf = (name: string): TermRecipe | ColumnRecipe | undefined => recipes.find((r) => r.kind !== 'dummies' && r.name === name) ?? loaded[name];
+  const isLog = (name: string) => recipeOf(name)?.kind === 'log';
   // A square or an interaction reads through its own helper below, not as a change of one unit.
-  const compound = (name: string) => recipes.some((r) => r.name === name && (r.kind === 'power' || r.kind === 'interaction'));
+  const compound = (name: string) => ['power', 'interaction'].includes(recipeOf(name)?.kind ?? '');
   const requests: HelperRequest[] = [];
   for (const term of spec.regressors) {
     if ((isLog(term) || isLog(spec.outcome)) && !compound(term)) requests.push({ kind: 'logs', term });
   }
-  for (const recipe of recipes) {
-    if (!inModel.has(recipe.name)) continue;
-    const [input, other] = recipe.inputs;
-    if (recipe.kind === 'power' && recipe.params.power === 2 && inModel.has(input)) requests.push({ kind: 'quadratic', term: input, square: recipe.name });
-    if (recipe.kind === 'interaction' && other !== undefined && inModel.has(input) && inModel.has(other)) {
+  for (const name of spec.regressors) {
+    const recipe = recipeOf(name);
+    const [input, other] = recipe?.inputs ?? [];
+    if (input === undefined || !inModel.has(input)) continue;
+    if (recipe?.kind === 'power' && recipe.params.power === 2) requests.push({ kind: 'quadratic', term: input, square: name });
+    if (recipe?.kind === 'interaction' && other !== undefined && inModel.has(other)) {
       const [term, by] = other === focus ? [other, input] : [input, other];
-      requests.push({
-        kind: 'interaction',
-        term,
-        by,
-        interaction: recipe.name,
-      });
+      requests.push({ kind: 'interaction', term, by, interaction: name });
     }
   }
   return requests;

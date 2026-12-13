@@ -137,8 +137,8 @@ describe('a column’s type', () => {
     story.apply(record(story, run('A', ['educ'])));
     const before = story.project;
     const described = { ...before, datasets: [{ ...wage1, meta: { ...wage1.meta, columns: [{ name: 'lwage', kind: 'numeric' as const, description: 'log(wage)' }] } }] };
-    const logged = setColumnType(described, { dataset: hash('a'), column: 'lwage', type: { kind: 'log', logOf: ' wage ' } });
-    expect(logged.datasets[0]?.meta.columns).toEqual([{ name: 'lwage', kind: 'log', logOf: 'wage', description: 'log(wage)' }]);
+    const logged = setColumnType(described, { dataset: hash('a'), column: 'lwage', type: { kind: 'log', of: ' wage ' } });
+    expect(logged.datasets[0]?.meta.columns).toEqual([{ name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} }, description: 'log(wage)' }]);
     expect(logged.runs).toBe(before.runs);
     const back = setColumnType(logged, { dataset: hash('a'), column: 'lwage', type: { kind: 'numeric' } });
     expect(back.datasets[0]?.meta.columns).toEqual([{ name: 'lwage', kind: 'numeric', description: 'log(wage)' }]);
@@ -161,26 +161,26 @@ describe('a column’s type', () => {
 
   it('refuses a log that names nothing and a column the dataset lacks', () => {
     const { project } = new Story().dataset();
-    expect(() => setColumnType(project, { dataset: hash('a'), column: 'lwage', type: { kind: 'log', logOf: '  ' } })).toThrow('names the variable');
+    expect(() => setColumnType(project, { dataset: hash('a'), column: 'lwage', type: { kind: 'log', of: '  ' } })).toThrow('names the variable');
     expect(() => setColumnType(project, { dataset: hash('a'), column: 'salary', type: { kind: 'numeric' } })).toThrow('no column salary');
   });
 
   it('remembers for good every column once typed a log of another, whatever its type says now (rule 5, 5.1)', () => {
     const columns = [
       { name: 'sales', kind: 'numeric' as const },
-      { name: 'lsales', kind: 'log' as const, logOf: 'sales' },
+      { name: 'lsales', kind: 'log' as const, recipe: { kind: 'log' as const, inputs: ['sales'] as [string], params: {} } },
       { name: 'roe', kind: 'numeric' as const },
     ];
     const { project } = new Story().dataset({ ...wage1, meta: { ...wage1.meta, columns } });
     const retype = (p: Project, column: string, type: ColumnType) => setColumnType(p, { dataset: hash('a'), column, type });
-    const history = (p: Project) => p.datasets[0]?.logHistory;
-    expect(history(retype(project, 'lsales', { kind: 'log', logOf: 'sales' }))).toEqual([]);
+    const history = (p: Project) => p.datasets[0]?.recipeHistory;
+    expect(history(retype(project, 'lsales', { kind: 'log', of: 'sales' }))).toEqual([]);
     expect(history(retype(project, 'roe', { kind: 'binary' }))).toEqual([]);
     const numeric = retype(project, 'lsales', { kind: 'numeric' });
-    expect(history(numeric)).toEqual([{ column: 'lsales', of: 'sales' }]);
-    const again = retype(retype(numeric, 'lsales', { kind: 'log', logOf: 'sales' }), 'lsales', { kind: 'numeric' });
-    expect(history(again)).toEqual([{ column: 'lsales', of: 'sales' }]);
-    expect(history(retype(project, 'lsales', { kind: 'log', logOf: 'roe' }))).toEqual([{ column: 'lsales', of: 'sales' }]);
+    expect(history(numeric)).toEqual([{ column: 'lsales', recipe: { kind: 'log', inputs: ['sales'], params: {} } }]);
+    const again = retype(retype(numeric, 'lsales', { kind: 'log', of: 'sales' }), 'lsales', { kind: 'numeric' });
+    expect(history(again)).toEqual([{ column: 'lsales', recipe: { kind: 'log', inputs: ['sales'], params: {} } }]);
+    expect(history(retype(project, 'lsales', { kind: 'log', of: 'roe' }))).toEqual([{ column: 'lsales', recipe: { kind: 'log', inputs: ['sales'], params: {} } }]);
   });
 });
 

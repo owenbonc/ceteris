@@ -1,4 +1,4 @@
-import type { CleanBlock, ColumnMeta, Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
+import type { CleanBlock, ColumnMeta, ColumnRecipe, Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
 
 /**
  * The name a variable has in a frame built by this Clean pipeline and recipe snapshot: a column after the enabled
@@ -43,28 +43,37 @@ export function sameRef(a: VariableRef | null, b: VariableRef | null): boolean {
 /** The names a recipe's columns take in the frame: its dummies' for a dummies recipe, else its own. */
 export const termNames = (recipe: TermRecipe): string[] => (recipe.kind === 'dummies' ? recipe.params.dummies.map((d) => d.name) : [recipe.name]);
 
-/** A column of a frame that is the log of another, both under their names in that frame. */
-export type LogColumn = { name: string; of: string };
+/** A recipe with its inputs under their names after the pipeline's Rename blocks. */
+const recipeIn = (recipe: ColumnRecipe, clean: CleanBlock[]): ColumnRecipe =>
+  // The map keeps each kind's count of inputs, which TypeScript can't follow through it.
+  ({ ...recipe, inputs: recipe.inputs.map((input) => columnName(input, clean)) }) as ColumnRecipe;
 
-/** The columns typed log (5.1), under their names after the pipeline's Rename blocks. */
-export const logColumns = (columns: ColumnMeta[], clean: CleanBlock[]): LogColumn[] =>
-  columns.flatMap((c) => (c.kind === 'log' ? [{ name: columnName(c.name, clean), of: columnName(c.logOf, clean) }] : []));
+/** The loaded columns' current recipes (5.1), by their names after the pipeline's Rename blocks, inputs renamed too. */
+export const columnRecipes = (columns: readonly ColumnMeta[], clean: CleanBlock[]): Record<string, ColumnRecipe> =>
+  Object.fromEntries(columns.flatMap((c) => (c.recipe ? [[columnName(c.name, clean), recipeIn(c.recipe, clean)]] : [])));
+
+/** A frame's column built from others, both under their names in that frame. */
+export type BuiltColumn = { name: string; inputs: readonly string[] };
+
+/** A record of recipes by column, as the columns built from their inputs. */
+export const builtColumns = (recipes: Record<string, ColumnRecipe>): BuiltColumn[] =>
+  Object.entries(recipes).map(([name, { inputs }]) => ({ name, inputs }));
 
 /**
- * A frame's logs that rule 5 hides through: the columns typed log now and those typed log before (the dataset's
- * logHistory), under their names after this pipeline's Rename blocks.
+ * The loaded columns rule 5 hides through: each column's current recipe and every recipe it had before (the dataset's
+ * recipeHistory), under their names after this pipeline's Rename blocks.
  */
-export const frameLogs = (dataset: Pick<Dataset, 'meta' | 'logHistory'>, clean: CleanBlock[]): LogColumn[] => [
-  ...logColumns(dataset.meta.columns, clean),
-  ...dataset.logHistory.map((l) => ({ name: columnName(l.column, clean), of: columnName(l.of, clean) })),
+export const datasetColumns = (dataset: Pick<Dataset, 'meta' | 'recipeHistory'>, clean: CleanBlock[]): BuiltColumn[] => [
+  ...builtColumns(columnRecipes(dataset.meta.columns, clean)),
+  ...dataset.recipeHistory.map((h) => ({ name: columnName(h.column, clean), inputs: recipeIn(h.recipe, clean).inputs })),
 ];
 
 /**
- * The focus and every term built from it, however indirectly: powers, logs (built in Model or columns that are logs,
- * 5.1), rescales, interactions, dummies. Rule 5 hides them all until the look.
+ * The focus and every term built from it, however indirectly: powers, logs, rescales, interactions and dummies, built
+ * in Model or loaded columns built from it (5.1). Rule 5 hides them all until the look.
  */
-export function builtFrom(focus: string, recipes: TermRecipe[], logs: LogColumn[]): Set<string> {
-  const edges = [...recipes.map((r) => ({ inputs: r.inputs, names: termNames(r) })), ...logs.map((l) => ({ inputs: [l.of], names: [l.name] }))];
+export function builtFrom(focus: string, recipes: TermRecipe[], columns: readonly BuiltColumn[]): Set<string> {
+  const edges = [...recipes.map((r) => ({ inputs: r.inputs, names: termNames(r) })), ...columns.map((c) => ({ inputs: c.inputs, names: [c.name] }))];
   const hidden = new Set([focus]);
   for (let grew = true; grew; ) {
     grew = false;

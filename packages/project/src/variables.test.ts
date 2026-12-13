@@ -1,6 +1,6 @@
 import type { CleanBlock, TermRecipe } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
-import { frameLogs, refOf, variableName } from './variables';
+import { columnRecipes, datasetColumns, refOf, variableName } from './variables';
 
 const rename = (id: string, from: string, to: string, enabled = true): CleanBlock => ({ id, enabled, kind: 'rename', params: { from, to } });
 const dropMissing: CleanBlock = { id: 'd', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } };
@@ -56,8 +56,8 @@ describe('variableName', () => {
   });
 });
 
-describe('frameLogs', () => {
-  it('holds the columns typed log now and those typed log before, under the pipeline\'s names', () => {
+describe('datasetColumns', () => {
+  it('holds each column\'s recipe now and every recipe it had before, under the pipeline\'s names', () => {
     const dataset = {
       meta: {
         name: 'wage1.csv',
@@ -65,16 +65,23 @@ describe('frameLogs', () => {
         rows: 2,
         hash: 'a'.repeat(64),
         columns: [
-          { name: 'lwage', kind: 'log' as const, logOf: 'wage' },
+          { name: 'lwage', kind: 'log' as const, recipe: { kind: 'log' as const, inputs: ['wage'] as [string], params: {} } },
+          { name: 'educexper', kind: 'numeric' as const, recipe: { kind: 'interaction' as const, inputs: ['educ', 'exper'] as [string, string], params: {} } },
           { name: 'leduc', kind: 'numeric' as const },
         ],
       },
-      logHistory: [{ column: 'leduc', of: 'educ' }],
+      recipeHistory: [{ column: 'leduc', recipe: { kind: 'other' as const, inputs: ['educ'], params: {} } }],
     };
-    expect(frameLogs(dataset, [rename('b1', 'educ', 'schooling')])).toEqual([
-      { name: 'lwage', of: 'wage' },
-      { name: 'leduc', of: 'schooling' },
+    const clean = [rename('b1', 'educ', 'schooling')];
+    expect(datasetColumns(dataset, clean)).toEqual([
+      { name: 'lwage', inputs: ['wage'] },
+      { name: 'educexper', inputs: ['schooling', 'exper'] },
+      { name: 'leduc', inputs: ['schooling'] },
     ]);
+    expect(columnRecipes(dataset.meta.columns, clean)).toEqual({
+      lwage: { kind: 'log', inputs: ['wage'], params: {} },
+      educexper: { kind: 'interaction', inputs: ['schooling', 'exper'], params: {} },
+    });
   });
 });
 

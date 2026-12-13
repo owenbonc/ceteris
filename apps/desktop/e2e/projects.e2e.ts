@@ -29,7 +29,7 @@ const at = (minute: number) => `2026-12-12T14:${String(minute).padStart(2, '0')}
 function story() {
   const meta = { name: 'synthetic.csv', format: 'csv' as const, rows: 4, hash, columns: [] };
   const added = addDataset(createProject({ id: 'e2e', name: 'Synthetic wages', track: 'data-first', now: at(0) }), {
-    dataset: { meta, clean: [], terms: [], overlap: [], logHistory: [] },
+    dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] },
     now: at(1),
   });
   const created = newEstimand(added.project, { threadId: 't1', text: 'Does schooling raise wages?', dataset: hash, now: at(2) });

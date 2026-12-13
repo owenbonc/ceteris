@@ -170,7 +170,7 @@ def test_a_dta_whose_value_labels_repeat_loads_its_codes_as_numbers():
 
 
 def logs(frame: pd.DataFrame) -> dict[str, str]:
-    return {column["name"]: column["logOf"] for column in io.column_meta(Table(frame, {})) if column["kind"] == "log"}
+    return {c["name"]: c["recipe"]["inputs"][0] for c in io.column_meta(Table(frame, {})) if c["kind"] == "log"}
 
 
 SAMPLE_LOGS = {
@@ -187,8 +187,8 @@ SAMPLE_LOGS = {
 def test_a_column_equal_to_the_log_of_another_row_by_row_is_a_log_of_it(name):
     _, table = io.read_sample(name)
     meta = io.column_meta(table)
-    assert {c["name"]: c["logOf"] for c in meta if c["kind"] == "log"} == SAMPLE_LOGS[name]
-    assert all(("logOf" in c) == (c["kind"] == "log") for c in meta)
+    assert {c["name"]: c["recipe"]["inputs"][0] for c in meta if c["kind"] == "log"} == SAMPLE_LOGS[name]
+    assert all((c.get("recipe", {}).get("kind") == "log") == (c["kind"] == "log") for c in meta)
 
 
 def test_a_log_rounded_as_a_spreadsheet_saves_it_is_still_a_log(wage1):
