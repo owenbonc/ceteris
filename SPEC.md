@@ -202,7 +202,7 @@ A testable card's status comes from the current run's tests, so it updates when 
 | MLR.5 Homoskedasticity | Breusch-Pagan, and White's test in Wooldridge's special form (squared residuals on the fitted values and their square), with classical and robust SEs side by side. A rejection reads "handled by robust SEs" when the model uses them. Neither test changes which SEs are reported (rule 10). |  |
 | MLR.6 Normality | Jarque-Bera test on the residuals and a Q-Q plot. Normality matters only for classical SEs in small samples; with robust SEs or a large sample the card says inference relies on asymptotics instead |  |
 
-Beside the cards, an **influential points** check shows leverage and Cook's distance. Estimates without a point go to Robustness, never into the main model.
+Beside the cards, an **influential points** check shows leverage and Cook's distance, and counts a row as influential when its Cook's distance is above $4/n$, a common rule of thumb; the engine names those rows. Estimates without a point go to Robustness, never into the main model.
 
 #### Reasoning cards
 
@@ -345,7 +345,7 @@ Every message is a request with an id and a typed payload, and gets exactly one 
 | `estimate` | `ModelSpec`, pipeline and recipe hashes, the variable of interest, whether the estimand is small-sample (rule 10) | `EstimateResult`, with the minimum detectable effect for the variable of interest (5.5) |
 | `runTest` | the same keys (the small-sample flag included), test name, options (joint tests and linear restrictions included) | `TestResult` |
 | `helper` | the same keys, helper kind, parameters (the value of x to read an effect at, the sample mean when absent, 5.5), and `logs`: the run's frame names of the dataset's log-type columns | marginal effects, turning point, effects at values, each with SE and confidence interval |
-| `diagnose` | the same keys | fitted values, residuals, leverage, Cook's distance, Q-Q points and VIFs, for Check's plots (5.6) |
+| `diagnose` | the same keys | fitted values, residuals, leverage, Cook's distance with the rows above its cut-off, Q-Q points and VIFs, for Check's plots (5.6) |
 | `agentSummary` | columns | names, descriptions, summary statistics only (Phase 3) |
 | `exportPython` | project | script text |
 

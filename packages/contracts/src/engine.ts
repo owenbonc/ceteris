@@ -101,6 +101,8 @@ export const diagnoseResult = z.strictObject({
   residuals: z.array(z.number()),
   leverage: z.array(z.number()),
   cooks: z.array(z.number()),
+  // The rows whose Cook's distance is above the cut-off, 4/n (5.6).
+  influential: z.strictObject({ cutoff: z.number(), rows: z.array(count) }),
   qq: z.strictObject({ theoretical: z.array(z.number()), sample: z.array(z.number()) }),
   vif: z.array(z.strictObject({ term: name, value: z.number() })),
 });
