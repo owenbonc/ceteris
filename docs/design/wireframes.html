@@ -66,9 +66,10 @@ table{border-collapse:separate;border-spacing:0;width:100%;font-variant-numeric:
 .side{width:272px;flex:none;border-right:1px solid var(--line);display:flex;flex-direction:column;padding:14px 12px;gap:2px}
 .rail{width:64px;flex:none;border-right:1px solid var(--line);display:none;flex-direction:column;align-items:center;padding:14px 0;gap:10px}
 .f-collapsed .side{display:none}.f-collapsed .rail{display:flex}
-/* only the projects scroll; New project, the info page and Settings stay put */
+/* the rail holds the actions only, as in ChatGPT: reaching a project means expanding the sidebar. Settings is pinned to its bottom */
+.rail .gear{margin-top:auto}
+/* only the groups and projects scroll; New and Settings stay put */
 .sesslist{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:2px}
-.rail .sesslist{align-items:center;gap:10px;padding:4px 6px;scrollbar-width:thin}
 .brand{display:flex;align-items:center;gap:8px;font-weight:600;font-size:16px;padding:2px 6px 10px}
 .brand .dot{width:22px;height:22px;border-radius:50%;background:var(--slice)}
 .brand .ib{margin-left:auto}
@@ -80,10 +81,8 @@ table{border-collapse:separate;border-spacing:0;width:100%;font-variant-numeric:
 .circ{width:40px;height:40px;flex:none;border-radius:50%;border:1px solid var(--line);background:#fff;display:grid;place-items:center;position:relative;transition:scale .12s,border-color .15s}
 .circ::after{content:"";position:absolute;inset:-4px}
 .circ:hover{border-color:var(--ink-2)}
-.circ.open{background:var(--slice);border-color:var(--ink-2)}/* a fill, so it never reads as a focus ring */
-.rail hr{width:28px;border:0;border-top:1px solid var(--line);margin:2px 0}
 .nav{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:10px;border:0;background:transparent;text-align:left;width:100%;flex:none;transition:background .15s}
-.nav:hover{background:rgba(79,63,99,.07)}
+.nav:hover,.sessrow.hov>.gh{background:rgba(79,63,99,.07)}
 .nav.cur{background:var(--slice);font-weight:500}
 .nav .end{margin-left:auto;color:var(--ink-2);display:flex}
 .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -96,31 +95,115 @@ table{border-collapse:separate;border-spacing:0;width:100%;font-variant-numeric:
 .stg{transition:background .15s,scale .12s}
 .stg:hover{background:rgba(79,63,99,.07)}
 .stg:active{scale:.98}
-.stg .tw{margin-left:auto;color:var(--ink-2);transition:transform .2s cubic-bezier(.3,1,.4,1)}
+.stg .tw{color:var(--ink-2);transition:transform .2s cubic-bezier(.3,1,.4,1)}
+/* a folding row's arrow sits right after its name or heading, 4px from it, so the dots and plus at the right end never cover it (4.1) */
+.stg>.tw,.nav>.tw{margin-left:-4px;color:var(--ink-2)}
 .stg[aria-expanded=true] .tw{transform:rotate(90deg)}
 .steps{margin:1px 0 4px 16px;padding-left:10px;border-left:1px solid var(--line);display:flex;flex-direction:column;gap:1px}
 .steps .nav{padding:5px 8px}
-.f-start .side .tree{display:none}
-.sessrow{display:flex;align-items:center;gap:2px;flex:none;padding-right:6px}
+.sessrow{display:flex;align-items:center;gap:2px;flex:none;padding-right:6px;position:relative}
 .sessrow .nav{flex:1;min-width:0}
 .sect>.steps{margin-left:9px;padding-left:7px}
 .ent>.stg{font-weight:500}
 .ent>.steps{margin-left:15px;padding-left:8px}
-.stg.qe{align-items:flex-start}
-.qe .sy{width:15px;height:18px}
+.stg.qe{align-items:flex-start;position:relative}
+.stg.cur{background:var(--slice)}
+/* an estimand's row is its page: no icon of its own, the question in up to two lines (cut at a word by clampQ, its arrow kept after the text), then its chip */
 .qe .qt{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
-.qe .ql{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.35;text-wrap:pretty}
+.qe .ql{max-height:2.7em;overflow:hidden;line-height:1.35;text-wrap:pretty}
+.ql .tw{margin-left:4px}
 .qe .qm{display:flex;align-items:center;gap:6px;font-weight:400}
-.qe .tw{margin-top:2px}
+/* a new estimand's row while its page is written: a one-line question and a chip, shimmering softly; still under reduced motion */
+.qsk .sk,.skx .sk{background:linear-gradient(90deg,rgba(79,63,99,.1) 25%,rgba(79,63,99,.04) 50%,rgba(79,63,99,.1) 75%);background-size:200% 100%}
+.skq{height:11px;width:82%;margin:3px 0 3.5px}
+.skc{width:50px;height:20px;border-radius:6px}
+.skx{position:absolute;left:8px;right:8px;top:6px;pointer-events:none}
 .chip.xs{font-size:12px;line-height:1.5;padding:0 6px;border-radius:6px}
 .xpl{color:var(--rz);display:inline-grid;place-items:center}
-.addds{display:flex;flex-direction:column;gap:8px;padding:4px 8px 8px}
 .pop.expop{position:absolute;right:24px;bottom:80px;width:440px;z-index:6;transform-origin:100% 100%}
 .exbar{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:10px 2px;min-width:0}
-.pop.smenu{left:150px;top:196px;right:auto;width:310px;z-index:6;transform-origin:0 0}/* grows from the three dots that open it */
-.smenu hr{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
-.fly{position:absolute;left:74px;top:150px;width:272px;z-index:6;padding:12px}
-.fly .tree{margin-left:0}
+/* a sidebar menu grows from the button that opens it (placed by go()); Move to group opens its submenu beside its row */
+.pop.smenu,.pop.nmenu,.pop.gmenu{right:auto;width:310px;z-index:6;transform-origin:0 0}
+.pop.nmenu,.pop.gmenu{width:250px}
+/* system UI the app doesn't draw (5.1): the macOS file chooser and the File menu, sketched plainly in grey and the system font */
+.os{position:absolute;z-index:7;font:13px/1.35 system-ui,-apple-system,sans-serif;color:#262629;text-align:left}
+.os .tag{font-family:var(--font)}
+.ossheet{top:44px;left:50%;translate:-50% 0;width:620px;background:#F2F2F4;border:1px solid #D4D4D9;border-radius:12px;box-shadow:0 22px 50px -18px rgba(0,0,0,.35);padding:12px 14px 14px;display:flex;flex-direction:column;gap:10px}
+.osb{display:grid;grid-template-columns:140px 1fr;gap:10px;height:230px}
+.osl,.osf{list-style:none;margin:0;padding:6px;display:flex;flex-direction:column;gap:2px}
+.osf{background:#fff;border-radius:8px}
+.osl li,.osf li{padding:3px 8px;border-radius:6px}
+.osl .on,.osf .on,.osbar .on,.osi.on{background:#DCDCE2}
+.osf .off{color:#737378}
+.osa{display:flex;align-items:center;gap:8px}
+.osa .small{margin-right:auto;color:#5E5E63}
+.osbtn{border:1px solid #CACACF;background:#fff;border-radius:6px;padding:3px 16px;font:inherit;color:inherit}
+.osbtn.def{background:#DCDCE2;font-weight:600}
+.osbar{top:0;left:0;right:0;height:26px;display:flex;align-items:center;gap:2px;padding:0 14px;background:#ECECF0;border-bottom:1px solid #D4D4D9}
+.osbar>b,.osbar>span,.osbar>div{padding:2px 9px;border-radius:5px}
+.osbar>.tag{margin-left:auto;padding:1px 7px}
+.osbar>div{position:relative}
+.osdrop{position:absolute;left:0;top:calc(100% + 4px);background:#F6F6F8;border:1px solid #D4D4D9;border-radius:9px;box-shadow:0 14px 34px -10px rgba(0,0,0,.3);padding:5px;display:flex;flex-direction:column;gap:1px}
+.osi{display:flex;align-items:center;gap:24px;width:100%;border:0;background:none;border-radius:5px;padding:4px 10px;font:inherit;color:inherit;text-align:left;white-space:nowrap;position:relative}
+.osi .end{margin-left:auto;color:#5E5E63;display:flex}
+.osi:not([aria-disabled]):hover{background:#DCDCE2}
+.ossub{left:calc(100% + 6px);top:-6px}
+.ossub .osi{flex-direction:column;align-items:flex-start;gap:0;padding:5px 12px}
+.ossub .osi span{font-size:12px;color:#5E5E63}
+.ossub .osi[aria-disabled=true],.ossub .osi[aria-disabled=true] span{color:#737378}
+#addds-b[aria-expanded=true]{background:rgba(79,63,99,.07)}/* pressed while the system file chooser is open */
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
+.msub{position:relative}
+.pop.menu.gsub{left:calc(100% + 2px);right:auto;top:-7px;width:240px;transform-origin:0 0}
+.gsub .nav .ck{width:18px;display:inline-grid}
+/* the projects list (4.1), like ChatGPT's sidebar: a Groups section whose quiet heading folds, each group opening its projects in place,
+   then the projects in no group under a quiet Projects heading */
+.side h2.hf{padding:0}
+.sech{display:flex;align-items:center;gap:4px;width:100%;border:0;background:none;border-radius:8px;padding:14px 8px 4px;font:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit;text-align:left}
+.sech:hover,.sechrow.hov .sech{color:var(--ink)}
+/* the plus (4.1, §10 adding in sidebars), as in the Claude desktop app's Code sidebar: hovering or focusing the Groups heading, a group's row, or the
+   open project's Datasets or Estimands heading shows it at the far right end of the row; on a group's row the dots show just left of it, both over
+   the count, and on Datasets or Estimands it sits clear of the arrow, which follows the heading, so nothing moves. A quick fade in that grows slightly, a quicker fade out; keyboard
+   focus shows it at once, and reduced motion keeps only the fade */
+.sechrow,.strow{position:relative}
+.gplus{position:absolute;right:8px;top:50%;margin-top:-12px;z-index:1;opacity:0;scale:.9;transition:background .15s,opacity .1s ease-out,scale .1s ease-out}
+.sechrow>.gplus{top:11px;margin-top:0}
+.sessrow:has(>.gplus)>.hv.ov{right:36px}
+.sessrow>.gplus::after{left:-2px}.sessrow:has(>.gplus)>.ov::after{right:-2px}/* the dots and the plus sit 4px apart: their hit slops meet in the gap */
+.sechrow:is(:hover,.hov)>.gplus,.sessrow:is(:hover,.hov)>.gplus,.strow:is(:hover,.hov)>.gplus{opacity:1;scale:1;transition:background .15s,opacity .14s cubic-bezier(.23,1,.32,1),scale .14s cubic-bezier(.23,1,.32,1)}
+.sechrow:has(:focus-visible)>.gplus,.sessrow:has(:focus-visible)>.gplus,.strow:has(:focus-visible)>.gplus{opacity:1;scale:1;transition:none}
+.sechrow>.gplus:active,.sessrow>.gplus:active,.strow>.gplus:active{scale:.97}
+.strow.hov>.stg{background:rgba(79,63,99,.07)}
+@media (prefers-reduced-motion:reduce){.gplus{scale:1}}
+.sech .tw,.gh .tw,#side-open .tw{transition:transform .2s cubic-bezier(.3,1,.4,1)}
+.sech[aria-expanded=true] .tw,.gh[aria-expanded=true] .tw,#side-open[aria-expanded=true] .tw{transform:rotate(90deg)}
+.gh .end{gap:6px;align-items:center;min-width:46px;justify-content:flex-end}/* a long name ends before the plus and the dots */
+.gh{transition:background .15s,scale .12s}.gh:active{scale:.98}/* folds like the tree's own toggles */
+.gh .cnt{font-size:12px;font-variant-numeric:tabular-nums}
+.gh[aria-expanded=true] .cnt{display:none}
+.steps.gp{margin-left:16px;padding-left:4px}
+.gp>.nav,.gp>.sessrow>.nav{padding:7px 8px}
+.gp>.tree{margin-left:10px}
+/* a row's three dots show only on hover or focus, and stay while their menu is open; they move as the plus does, so reduced motion keeps only the fade */
+.hv{opacity:0;scale:.9;transition:background .15s,opacity .1s ease-out,scale .1s ease-out}
+.sessrow:is(:hover,.hov)>.hv,.hv[aria-expanded=true]{opacity:1;scale:1;transition:background .15s,opacity .14s cubic-bezier(.23,1,.32,1),scale .14s cubic-bezier(.23,1,.32,1)}
+.sessrow:has(:focus-visible)>.hv{opacity:1;scale:1;transition:none}
+@media (prefers-reduced-motion:reduce){.hv{scale:1}}
+.sessrow>.hv.ov{position:absolute;right:8px}
+.sessrow:has(>.ov):is(:hover,.hov)>.nav .end,.sessrow:has(>.ov):has(:focus-visible)>.nav .end,.sessrow:has(>.ov[aria-expanded=true])>.nav .end{visibility:hidden}
+#side-open{padding-right:26px}/* the open project's arrow, after a long name, stops where its dots begin */
+.menu .nav[aria-expanded=true]{background:rgba(79,63,99,.07)}
+.gname{flex-direction:column;align-items:stretch;gap:3px;padding:3px 6px 5px 8px}
+.gname .row{gap:8px}
+.gname input{flex:1;min-width:0;border:1px solid var(--action);border-radius:8px;padding:4px 8px;background:#fff}
+.gname .small{padding-left:26px}
+.psec{border-radius:10px;display:flex;flex-direction:column;gap:2px;flex:none}
+/* a project being dragged lifts flat over its target, which is highlighted the way Model marks a drop target; its own place stays dashed */
+.dz{position:relative}
+.nav.lift{border:1px solid var(--action);background:#fff;width:auto;right:8px}
+.nav.ghost{outline:1.5px dashed var(--nc);outline-offset:-1.5px;color:var(--ink-2);background:var(--wash)}
+.drop{background:var(--slice);outline:2px dashed var(--action);outline-offset:-2px}
+.dlg.gd{width:440px}
 .main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
 .top{height:56px;flex:none;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:0 24px}
 .f-start .top{display:none}
@@ -350,6 +433,11 @@ button.inp{width:100%;text-align:left}
 /* no card: the heading, composer and sample chips sit directly on the glow; the composer is the only box */
 .composer{width:720px;max-width:calc(100% - 48px);display:flex;flex-direction:column;gap:26px;align-items:center}
 .composer h2{font-size:32px;font-weight:500;letter-spacing:-.01em;text-align:center}
+/* started from a group's plus: a quiet pill just above the box says where the project will be filed. It sits on the glow like the sample
+   chips, a soft fill and no border, since the composer is the only box */
+.ingrp{display:inline-flex;align-items:center;gap:6px;margin:0 0 -14px;padding:3px 12px 3px 10px;border-radius:999px;background:var(--slice);font-size:13px}
+.ingrp b{font-weight:500}
+.ingrp svg{color:var(--ink-2)}
 /* the composer: one line high. It grows only when the question runs past a line or a file is attached. The paperclip, the text and the start
    arrow keep one line at the top; a file's chip sits under the text, inside the box, in the text's column. A pale lilac hairline and a soft
    shadow let it sit lightly on the glow; the focus ring stays strong */
@@ -512,7 +600,7 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
   <div class="chrome-row">
     <span class="tag">Wireframe chrome</span>
     <h1>Ceteris wireframes</h1>
-    <span class="note">Revision 9. Low fidelity, for layout and flow. A project is its datasets and the estimands studied on them: the sidebar shows it as two sections, Datasets and Estimands. All numbers are illustrative. Everything inside the white frame is the app, drawn at 1512 by 945 (a 14-inch MacBook Pro in full screen). Every reported value shows 4 significant figures, and every card that reports numbers has an expand button for full precision. Dashed index buttons are states new or redrawn in this revision.</span>
+    <span class="note">Revision 12. Low fidelity, for layout and flow. A project is its datasets and the estimands studied on them: the sidebar shows it as two sections, Datasets and Estimands. All numbers are illustrative. Everything inside the white frame is the app, drawn at 1512 by 945 (a 14-inch MacBook Pro in full screen). Every reported value shows 4 significant figures, and every card that reports numbers has an expand button for full precision. Dashed index buttons are states new or redrawn in this revision.</span>
     <div class="where">
       <span class="seg" id="sizes" aria-label="Window size"><button data-size="1512x945" aria-pressed="true" title="Owen's 14-inch MacBook Pro in full screen: every state fits with no page scrolling">1512 × 945</button><button data-size="1280x800" aria-pressed="false" title="The smallest window: a step may scroll, with its decision bar pinned">1280 × 800</button></span>
       <button class="ib line" id="prev" title="Previous screen (left arrow)" aria-label="Previous screen"><svg class="i" style="transform:scaleX(-1)"><use href="#chev"/></svg></button>
@@ -527,49 +615,70 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
 <div class="stage" id="stage">
 <div class="frame" id="frame">
 
-  <!-- ============ sidebar, expanded (4.1) ============ -->
+  <!-- ============ sidebar, expanded (4.1): New, then the Groups section and the Projects section, drawn by plist() ============ -->
   <aside class="side" aria-label="Sidebar">
     <div class="brand"><span class="dot"></span>Ceteris
       <button class="ib" data-act="collapse" title="Collapse sidebar" aria-label="Collapse sidebar"><i data-i="panel"></i></button></div>
-    <button class="nav" data-go="start" data-step="start"><i data-i="plus"></i>New project</button>
-    <button class="nav"><i data-i="folder"></i>Open project</button>
-    <h2>Projects</h2>
-    <div class="sesslist" data-scroll>
-      <div class="sessrow"><button class="nav sess" data-go="data" id="side-open"><i data-i="eqn" data-stage-icon></i><span class="nm">Returns to education</span></button><button class="ib s" id="sessmenu" data-go="project-menu" aria-haspopup="menu" title="Project menu" aria-label="Project menu: export the project report, rename"><i data-i="dots" class="sm"></i></button></div>
-      <div class="tree" data-tree></div>
-      <button class="nav sess" title="House prices and lot size, in Conclude"><i data-i="flag"></i><span class="nm">House prices and lot size</span><span class="end small">HPRICE1</span></button>
-      <button class="nav sess" title="CEO pay and firm sales, in Specify"><i data-i="eqn"></i><span class="nm">CEO pay and firm sales</span><span class="end small">CEOSAL1</span></button>
-      <button class="nav sess" title="401(k) participation, in Datasets"><i data-i="tbl"></i><span class="nm">401(k) participation</span><span class="end small">401KSUBS</span></button>
-    </div>
-    <button class="nav" data-go="settings" data-step="settings"><i data-i="sliders"></i>Settings</button>
+    <div class="sessrow"><button class="nav" data-go="start" data-step="start" title="New project" aria-label="New project"><i data-i="plus"></i>New</button><button class="ib s" id="nmenu-b" data-go="new-menu" aria-haspopup="menu" title="More: open a project, new group" aria-label="New project menu: open a project, new group"><i data-i="chevd" class="sm"></i></button></div>
+    <div class="sesslist" id="plist" data-scroll></div>
+    <button class="nav" data-go="settings" data-step="settings"><i data-i="gear"></i>Settings</button>
   </aside>
 
-  <!-- ============ sidebar, collapsed rail (4.1): one circle per project, its symbol is the stage it is in ============ -->
+  <!-- ============ sidebar, collapsed rail (4.1): the actions only, as in ChatGPT; Settings pinned to the bottom ============ -->
   <aside class="rail" aria-label="Sidebar, collapsed">
-    <button class="ib" data-act="collapse" title="Expand sidebar" aria-label="Expand sidebar"><i data-i="panel"></i></button>
-    <button class="ib" data-go="start" title="New project" aria-label="New project"><i data-i="plus"></i></button>
-    <button class="ib" title="Open project" aria-label="Open project"><i data-i="folder"></i></button>
-    <hr>
-    <div class="sesslist" data-scroll>
-      <button class="circ" id="rail-open" data-go="sidebar-flyout" aria-haspopup="dialog"><i data-i="eqn" data-stage-icon></i></button>
-      <button class="circ" title="House prices and lot size · Conclude" aria-label="House prices and lot size, in Conclude. Show its datasets and estimands"><i data-i="flag"></i></button>
-      <button class="circ" title="CEO pay and firm sales · Specify" aria-label="CEO pay and firm sales, in Specify. Show its datasets and estimands"><i data-i="eqn"></i></button>
-      <button class="circ" title="401(k) participation · Datasets" aria-label="401(k) participation, in Datasets. Show its datasets and estimands"><i data-i="tbl"></i></button>
-    </div>
-    <button class="ib" data-go="settings" title="Settings" aria-label="Settings"><i data-i="sliders"></i></button>
+    <button class="circ" data-act="collapse" title="Expand sidebar" aria-label="Expand sidebar"><i data-i="panel"></i></button>
+    <button class="circ" data-go="start" title="New project" aria-label="New project"><i data-i="plus"></i></button>
+    <button class="circ" title="Open project (⌘O)" aria-label="Open project"><i data-i="folder"></i></button>
+    <button class="circ gear" data-go="settings" title="Settings" aria-label="Settings"><i data-i="gear"></i></button>
   </aside>
-  <div class="fly pop" data-if="flyout" role="dialog" aria-label="Returns to education: datasets and estimands">
-    <div class="row nw"><b class="nm" style="flex:1">Returns to education</b><button class="ib s" aria-haspopup="menu" title="Project menu" aria-label="Project menu: export the project report, rename"><i data-i="dots" class="sm"></i></button></div>
-    <div class="tree" data-tree></div>
+  <!-- New's menu (4.1): Open project lives here and in the File menu -->
+  <div class="pop menu nmenu" data-if="nmenu" data-anchor="#nmenu-b" role="menu" aria-label="New project menu">
+    <button class="nav" role="menuitem" data-go="sidebar-expanded" data-autofocus><i data-i="folder"></i>Open project…<span class="end"><kbd class="kbd">⌘O</kbd></span></button>
+    <button class="nav" role="menuitem" data-go="group-new"><i data-i="plus"></i>New group</button>
   </div>
-  <!-- the project's menu (4.2, 5.10): the whole project exports as one combined report from here -->
-  <div class="pop menu smenu" data-if="smenu" role="menu" aria-label="Project menu">
+  <!-- Add dataset (5.1) opens the system file chooser directly, with no card of the app's own: a plain sketch, since macOS draws it -->
+  <div class="os ossheet" data-if="addds" role="dialog" aria-label="System file chooser (sketch)">
+    <span class="tag" style="align-self:flex-start">System file chooser</span>
+    <div class="osb"><ul class="osl"><li>Recents</li><li>Desktop</li><li>Documents</li><li class="on">Downloads</li></ul>
+      <ul class="osf"><li>cps_march_1976_extract.dta</li><li>county_wages.xlsx</li><li class="on">wage2.dta</li><li class="off">notes.pdf</li></ul></div>
+    <div class="osa"><span class="small">CSV, XLSX or Stata .dta</span><button class="osbtn" data-go="describe-pair">Cancel</button><button class="osbtn def" data-go="data-added" data-autofocus>Open</button></div>
+  </div>
+  <!-- File › Open sample dataset (5.1): the samples at any time, each with what it holds; the one picked is added to the open project, or starts one.
+       A plain sketch of the macOS menu bar, which drops over the window's top edge in full screen -->
+  <div class="os osbar" data-if="fsamp"><b>Ceteris</b><div class="on">File
+    <div class="os osdrop" role="menu" aria-label="File">
+      <button class="osi" role="menuitem">Open project…<span class="end">⌘O</span></button>
+      <div class="osi on" role="menuitem" aria-haspopup="menu" aria-expanded="true">Open sample dataset<span class="end"><i data-i="chev" class="sm"></i></span>
+        <div class="os osdrop ossub" role="menu" aria-label="Open sample dataset">
+          <button class="osi" role="menuitem" aria-disabled="true" title="Already in this project">WAGE1<span>526 workers, 1976: wages, education, experience, tenure</span></button>
+          <button class="osi" role="menuitem" data-go="data-added" data-autofocus>WAGE2<span>935 men, 1980: monthly earnings, education, IQ</span></button>
+          <button class="osi" role="menuitem">GPA1<span>141 students, 1994: college GPA, high school GPA, ACT score</span></button>
+          <button class="osi" role="menuitem">HPRICE1<span>88 houses, 1990: price, lot size, floor area, bedrooms</span></button>
+          <button class="osi" role="menuitem">CEOSAL1<span>209 CEOs, 1990: salary, firm sales, return on equity</span></button>
+          <button class="osi" role="menuitem">401KSUBS<span>9,275 households, 1991: 401(k) eligibility, participation, income</span></button>
+        </div></div>
+    </div></div><span>Edit</span><span>View</span><span>Window</span><span>Help</span><span class="tag">macOS menu bar</span></div>
+  <!-- a group's menu (4.1): delete sits apart from rename -->
+  <div class="pop menu gmenu" data-if="gmenu" data-anchor="#gmenu-diss" role="menu" aria-label="Group menu">
+    <button class="nav" role="menuitem" data-go="group-rename" data-autofocus><i data-i="pen"></i>Rename</button>
+    <hr>
+    <button class="nav" role="menuitem" data-go="group-delete"><i data-i="trash"></i><span>Delete group…<br><span class="small muted">Its projects move to Projects</span></span></button>
+  </div>
+  <!-- the project's menu (4.1, 4.2, 5.10): the whole project exports as one combined report from here; Move to group is the keyboard's way to file it -->
+  <div class="pop menu smenu" data-if="smenu" data-anchor="#sessmenu" role="menu" aria-label="Project menu">
     <button class="nav" role="menuitem" data-go="sidebar-expanded" data-autofocus><i data-i="down"></i><span>Export project report<br><span class="small muted">Every estimand in one report, with the datasets and every model</span></span></button>
     <button class="nav" role="menuitem" data-go="sidebar-expanded"><i data-i="pen"></i>Rename</button>
+    <div class="msub"><button class="nav" role="menuitem" data-go="project-move" aria-haspopup="menu" id="pmove-b"><i data-i="folder"></i>Move to group<span class="end"><i data-i="chev" class="sm"></i></span></button>
+      <div class="pop menu gsub" data-if="pmove" role="menu" aria-label="Move to group">
+        <button class="nav" role="menuitemradio" aria-checked="true" data-go="project-menu" data-autofocus><span class="ck"><i data-i="check" class="sm"></i></span>Dissertation</button>
+        <button class="nav" role="menuitemradio" aria-checked="false" data-go="sidebar-expanded"><span class="ck"></span>Labour economics</button>
+        <button class="nav" role="menuitemradio" aria-checked="false" data-go="sidebar-expanded"><span class="ck"></span><span>No group<br><span class="small muted">Back to Projects</span></span></button>
+        <hr>
+        <button class="nav" role="menuitem" data-go="group-new"><span class="ck"><i data-i="plus" class="sm"></i></span>New group</button>
+      </div></div>
     <hr>
     <button class="nav" role="menuitem" data-go="sidebar-expanded"><i data-i="x"></i><span>Remove from the list<br><span class="small muted">Keeps the project file</span></span></button>
   </div>
-
   <main class="main">
     <header class="top">
       <span class="crumb nm" id="crumb">Datasets</span><h2 id="ttl">Data</h2>
@@ -585,6 +694,7 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
   <div class="start">
     <div class="composer" data-not="varC">
       <h2>What do you want to find out?</h2>
+      <p class="ingrp" id="ingrp" data-if="ingrp"></p>
       <div class="box" id="sbox" aria-label="Start a project. You can also drop a CSV, XLSX or Stata .dta file anywhere on this screen">
         <div class="row nw brow">
           <button class="ib" id="sclip" title="Attach a dataset: CSV, XLSX or Stata .dta. You can also drop a file anywhere on this screen" aria-label="Attach a dataset: CSV, XLSX or Stata .dta"><i data-i="clip"></i></button>
@@ -593,7 +703,7 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
         </div>
         <div class="files" id="sfiles" hidden><span class="chip"><i data-i="file" class="sm"></i><span class="nm" title="cps_march_1976_extract.dta">cps_march_1976_extract.dta</span><span class="muted tn">526 rows × 24 columns</span><button class="ib s" id="sfx" title="Remove the file" aria-label="Remove cps_march_1976_extract.dta"><i data-i="x" class="sm"></i></button></span></div>
       </div>
-      <div class="row center"><span class="muted small">Samples</span>
+      <div class="row center" id="schips" data-if="first"><span class="muted small">Samples</span>
         <button class="chip" data-go="loading">WAGE1</button><button class="chip">WAGE2</button><button class="chip">GPA1</button><button class="chip">HPRICE1</button><button class="chip">CEOSAL1</button><button class="chip">401KSUBS</button></div>
       <p class="muted small">Your data never leaves this device.</p>
     </div>
@@ -602,7 +712,6 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
       <div class="row nw center"><span class="sy ok"><i data-i="check"></i></span><span><b>What is the effect of education on wages?</b></span>
         <button class="ib" data-go="start" title="Edit the question" aria-label="Edit the question"><i data-i="pen"></i></button></div>
       <button class="btn pri" data-go="loading" title="CSV, XLSX or Stata .dta. You can also drop a file anywhere on this screen"><i data-i="folder"></i>Choose a file</button>
-      <div class="row center"><span class="muted small">Samples</span><button class="chip" data-go="loading">WAGE1</button><button class="chip">WAGE2</button><button class="chip">GPA1</button><button class="chip">HPRICE1</button><button class="chip">CEOSAL1</button><button class="chip">401KSUBS</button></div>
       <p class="muted small">Your data never leaves this device.</p>
     </div>
   </div>
@@ -823,6 +932,12 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
     <p class="small" data-if="whysw">You saw Run 3's result at 14:31. If you report this model, Run 4, its label reads <b>Chosen after looking at 1 of 4 models</b>, with your reason beside it, or "no reason given" <button class="info" data-help="label" title="How the report's label is worked out" aria-label="How the report's label is worked out"><i data-i="info" class="sm"></i></button></p>
     <div class="row dfoot" style="justify-content:flex-end"><button class="btn" data-go="check" data-autofocus>Back to the assumptions</button><button class="btn pri" data-go="result"><i data-i="lock"></i>Lock anyway</button></div>
   </div><aside class="notes" id="locknotes"></aside></div></div>
+  <!-- deleting a group (4.1): its projects move to Projects; no project is deleted -->
+  <div class="scrim" id="gdel-s"><div class="dlg gd" role="alertdialog" aria-modal="true" aria-labelledby="gdel-h" aria-describedby="gdel-d"><div class="dmain">
+    <h3 id="gdel-h"></h3>
+    <p id="gdel-d"></p>
+    <div class="row dfoot" style="justify-content:flex-end"><button class="btn" data-go="sidebar-expanded" data-autofocus>Cancel</button><button class="btn pri" data-go="sidebar-expanded"><i data-i="trash"></i>Delete group</button></div>
+  </div></div></div>
   <div class="pop vcard" id="vcard" role="dialog" hidden></div>
   <!-- Export HTML (5.10, 10): the exported report keeps 4 significant figures and carries its own Full precision switch -->
   <div class="pop expop" data-if="exp" role="dialog" aria-label="Export HTML">
@@ -857,7 +972,7 @@ ban:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8',dashc:'M12 3a9 9 0 
 pen:'M4 20l4-1L19 8l-3-3L5 16z',chev:'M9 6l6 6-6 6',chevd:'M6 9l6 6 6-6',chevu:'M6 15l6-6 6 6',
 history:'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 8v4l3 2',cols:'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 4v16M15 4v16',
 copy:'M11 9h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM5 15V6a2 2 0 0 1 2-2h9',
-down:'M12 4v11M7 11l5 5 5-5M5 20h14',sliders:'M4 7h10M18 7h2M4 17h4M12 17h8M16 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM10 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4z',
+down:'M12 4v11M7 11l5 5 5-5M5 20h14',gear:'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z',
 trash:'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',grip:'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
 book:'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11',play:'M7 5l12 7-12 7z',search:'M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM20 20l-4.5-4.5',
 x:'M6 6l12 12M18 6L6 18',arrowr:'M5 12h14M13 6l6 6-6 6',pin:'M12 17v4M7 4h10l-1.5 6 3 4H5.5l3-4z',
@@ -865,8 +980,8 @@ branch:'M6 8v8M6 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM6 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4
 code:'M8 8l-4 4 4 4M16 8l4 4-4 4',rowsx:'M4 6h16M4 12h9M4 18h9M16 14l5 5M21 14l-5 5',sigma:'M17 6H7l6 6-6 6h10',
 lines:'M6 8h12M6 12h7M6 16h10',eqn:'M6 9h12M6 15h12',flag:'M6 21V4h11l-2.5 4 2.5 4H6',tbl:'M5 5h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM4 10h16M10 5v14',
 scatter:'M4 4v16h16M9 14h.01M12 10h.01M16 12h.01M17 7h.01',expand:'M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6',file:'M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5',
-dots:'M6 12h.01M12 12h.01M18 12h.01',compass:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM15.5 8.5l-2 5-5 2 2-5z'};
-document.getElementById('icons').innerHTML=Object.entries(IC).map(([k,d])=>`<symbol id="${k}" viewBox="0 0 24 24"><path d="${d}"${k=='dashc'?' stroke-dasharray="3 3"':''}${k=='grip'||k=='scatter'||k=='dots'?' stroke-width="2.6"':''}/></symbol>`).join('');
+dots:'M6 12h.01M12 12h.01M18 12h.01',dotsv:'M12 6h.01M12 12h.01M12 18h.01',compass:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM15.5 8.5l-2 5-5 2 2-5z'};
+document.getElementById('icons').innerHTML=Object.entries(IC).map(([k,d])=>`<symbol id="${k}" viewBox="0 0 24 24"><path d="${d}"${k=='dashc'?' stroke-dasharray="3 3"':''}${k=='grip'||k=='scatter'||k=='dots'||k=='dotsv'?' stroke-width="2.6"':''}/></symbol>`).join('');
 const icons=root=>root.querySelectorAll('i[data-i]').forEach(e=>{e.outerHTML=`<svg class="i ${e.className}" aria-hidden="true"><use href="#${e.dataset.i}"/></svg>`});
 const ic=(n,c='')=>`<svg class="i ${c}" aria-hidden="true"><use href="#${n}"/></svg>`;
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
@@ -882,33 +997,50 @@ const mh=`<div class="mh">${ic('book','sm')}In detail</div>`, mnotes=n=>mh+n.map
 
 // ---------- every screen and state ----------
 // the states redrawn in this revision: their index buttons are dashed
-const REDRAWN=['model-addterm-est'];
+const REDRAWN=['sidebar-expanded','project-folded','group-plus','sections-plus','group-menu','group-rename','group-delete','data-question','describe-pair','question','question-exploratory','question-voi-menu','question-build','estimand-created','question-ask','question-other-dataset'];
 const HINT='A familiar user sees this screen without the hint line: how-to hints show only where something is empty and only until the action has been done once.';
 const S=[
- ['Start','start','Start: empty*','4.1','start','Start','start','One start screen. The box is one line high. Type a question, attach a dataset (the paperclip, or drop a file anywhere), or both, then press Enter: the app picks the track from what was entered. A question alone goes to "Now pick a dataset"; a dataset alone goes to Data; both go to Data with the first estimand started from the question. The arrow appears once there is something to send. The box sits lightly on the glow: a pale lilac hairline and a soft shadow; focused, it keeps its strong ring. It works in this page: type in it, or press the paperclip.'],
+ ['Start','start-first','Start: first launch','4.1','start','Start','start first','The very first launch: no groups and no projects yet, so the sidebar holds only New and Settings. Only now do the sample chips show, under the box: samples help at the very start, so once a project exists they leave the start screen and open from File › Open sample dataset. Pick WAGE1 to start from it. The heading, box and chips stay centred as one group.'],
+ ['Start','start','Start: empty*','4.1','start','Start','start','One start screen. The box is one line high. Type a question, attach a dataset (the paperclip, or drop a file anywhere), or both, then press Enter: the app picks the track from what was entered. A question alone goes to "Now pick a dataset"; a dataset alone goes to Data; both go to Data with the first estimand started from the question. The arrow appears once there is something to send. The box sits lightly on the glow: a pale lilac hairline and a soft shadow; focused, it keeps its strong ring. There are projects in the sidebar, so no sample chips: samples open from File › Open sample dataset. It works in this page: type in it, or press the paperclip.'],
  ['Start','start-grown','Start: long question and a file*','4.1','start','Start','start sgrown','The box grows only when the question runs past one line or a file is attached. The paperclip, the text and the start arrow keep their line at the top; the file is a chip under the text, inside the box. The whole group recentres as the box grows. A very long question scrolls inside the box after eight lines.'],
- ['Start','start-pickdata','Question only: now pick a dataset*','4.1','start','Start','varC start','A question with no dataset: the question is saved as the first estimand, then the app asks for the dataset.'],
- ['Shell','sidebar-expanded','Sidebar expanded*','4.1 · 4.2','result','Result','est shown locked','The open project shows two sections. Datasets holds one entry per dataset (WAGE1, WAGE2) and Add dataset; it is folded here because the user is in an estimand: click it. Estimands holds one entry per estimand, by its question in one line, with a status symbol (being written, in Specify, locked) and a chip naming its dataset. The open estimand unfolds into its own steps, from Estimand to Report; the others stay one entry each. The compass marks an exploratory estimand; a planned one has no marker. Every model tried for an estimand stays inside it. Three dots on the project row open its menu.'],
- ['Shell','project-menu','Project menu*','4.2 · 5.10','result','Result','est shown locked smenu','There is no project-level Report step: each estimand has its own Report, and the whole project exports as one combined report from this menu.'],
- ['Shell','add-dataset','Add dataset*','5.1','describe','Summary','pair p3 addds','Add dataset, at the end of Datasets, opens in place: a file or a sample. WAGE1 is already in the project, so it is not offered again. Pick WAGE2 to see it added.'],
- ['Shell','sidebar-collapsed','Sidebar collapsed*','4.1','model','Model','est shown locked collapsed','The open project is the filled circle. Its symbol is Datasets while a dataset is open, or Specify or Conclude for the open estimand. Only the projects scroll when there are many; Settings stays put.'],
- ['Shell','sidebar-flyout','Collapsed: project flyout*','4.1 · 4.2','model','Model','est shown locked collapsed flyout','The flyout shows the same two sections as the sidebar, unfolded the same way: here the first estimand, back on Model after its lock.'],
+ ['Start','start-pickdata','Question only: now pick a dataset*','4.1','start','Start','varC start','A question with no dataset: the question is saved as the first estimand, then the app asks for a dataset file: Choose a file, or drop one anywhere. No samples here: they open from File › Open sample dataset.'],
+ ['Start','start-in-group','Start: in a group','4.1','start','Start','start ingrp','Reached from Dissertation\'s plus. The same start screen, with one quiet pill just above the box, In Dissertation, so the user knows where the new project will be filed. Like the first launch\'s sample chips it sits on the glow with a soft fill and no border, and it has no remove button: the project is filed there from the moment it is created. A project started with New lands in Projects instead.'],
+ ['Shell','sidebar-expanded','Sidebar expanded*','4.1 · 4.2','describe','Summary','pair p3','New sits at the top: it starts a new project, so its tooltip and accessible name say New project. The small arrow beside it opens New\'s menu, which holds Open project and New group. Then two sections, like ChatGPT\'s sidebar. Groups: its heading folds the whole section, and each group opens its projects in place under it. Hover or focus the Groups heading and a small plus shows at the right end of its row, which starts a new group; hover or focus a group\'s row and its three dots, upright because a group\'s menu differs from a project\'s, show with the same plus at the far right, which starts a project filed in that group. They fade in together over the count and the folder stays, so nothing moves. A project\'s row shows only its three dots, level, in place of its dataset. A row that folds has its arrow right after its name, so the dots and plus never cover it. Inside the open project, the Datasets and Estimands headings show the same plus at the right end: Add dataset and New estimand. No row in the sidebar is for adding. A click on a group\'s or project\'s row opens or closes it. Dissertation is open, and its first project is the open one, unfolded into Datasets and Estimands as before. Labour economics is closed, with its number of projects. Projects: every project in no group, most recent first. The open project is on WAGE1\'s Summary, so Datasets is open with WAGE1\'s steps and Estimands is folded: click it to see one entry per estimand, all flat: its question in up to two lines with no icon, then a chip naming its dataset and, for an exploratory one, the compass. The row itself opens the estimand\'s page.'],
+ ['Shell','project-menu','Project menu*','4.1 · 4.2 · 5.10','describe','Summary','pair p3 smenu','There is no project-level Report step: each estimand has its own Report, and the whole project exports as one combined report from this menu. Move to group is the keyboard\'s way to file the project; dragging it is the main way.'],
+ ['Groups','project-move','Move to group: the keyboard route*','4.1','describe','Summary','pair p3 smenu pmove','The groups, with the current one ticked; No group, which returns the project to Projects; and New group, which names a group in the sidebar and files the project in it. A project is in at most one group.'],
+ ['Shell','add-dataset','Add dataset: the file chooser*','5.1','describe','Summary','pair p3 addds','The plus on the Datasets heading, Add dataset, opens the system file chooser at once, for a CSV, XLSX or Stata .dta file, drawn here as a plain sketch. The app draws no card and no picker, and the sidebar does not grow. Samples come from File › Open sample dataset. Cancel, Escape or a click outside closes it, and focus returns to the plus. Open wage2.dta to see it added.'],
+ ['Shell','file-samples','File › Open sample dataset','5.1','describe','Summary','pair p3 fsamp','The samples live in the File menu, at any time: Open sample dataset lists the six, each with a line saying what it holds. With a project open, the one picked is added to it, so WAGE1, already in this project, is greyed out; with no project open, it starts one. The menu bar is sketched over the window\'s top edge, where it drops down in full screen. Pick WAGE2 to see it added.'],
+ ['Shell','sidebar-collapsed','Sidebar collapsed*','4.1','model','Model','est shown locked collapsed','The rail holds only the actions: Expand, New project and Open project, with Settings pinned to its bottom. Each is named on hover. No group or project shows, as in ChatGPT: expand the sidebar to reach one.'],
+ ['Groups','project-folded','The open project folded','4.1','describe','Summary','pair p3 pfold','A click on a group\'s or project\'s row opens or closes it. Here the open project\'s row was clicked: its tree folds into the row, the arrow right after its name turns, and the project stays open, with the main area unchanged. Click it again to unfold it. A project that isn\'t open opens and unfolds its tree; a group folds its projects. Every row tells a screen reader whether it is open or closed.'],
+ ['Groups','groups-folded','Groups folded*','4.1','data','Data','gfold','The Groups heading folds the whole section, like ChatGPT\'s Projects. Its plus still shows on hover or focus: pressed, it opens the section and names a new group. The new project, WAGE1, sits at the top of Projects, in no group, and unfolds there just as it does inside a group.'],
+ ['Groups','new-menu','New\'s menu*','4.1','describe','Summary','pair p3 nmenu','The small arrow beside New opens New\'s menu: Open project (also in the File menu) and New group. Open project is nowhere else in the sidebar.'],
+ ['Groups','groups-plus','The Groups heading\'s plus','4.1','describe','Summary','pair p3 plush','The pointer is on the Groups heading: a small plus shows at the far right end of its row, in the same column as a group\'s plus, as in the Claude desktop app\'s Code sidebar. Nothing moves. It is named New group, with that tooltip, and its target is 24 pixels square. Tab reaches it just after the heading, and keyboard focus on it or on the heading shows it at once. It fades in quickly, growing slightly; with reduced motion it only fades. Press it: it opens the section if it is folded and names a new group.'],
+ ['Groups','group-new','New group: naming it*','4.1','describe','Summary','pair p3 gnew','Reached from the Groups heading\'s plus, or New group in New\'s menu or in Move to group. A row appears at the top of the groups with its name selected, ready to type over. Enter creates it, Escape cancels. A group only files projects in the sidebar: it is not a folder on disk, and its projects share nothing.'],
+ ['Groups','group-plus','A group\'s plus','4.1','describe','Summary','pair p3 plusg','The pointer is on Labour economics, a closed group: the same plus shows at the far right end of its row, just right of its three upright dots, both fading in over its count; its folder and the arrow right after its name stay put. Tab reaches the row, then its dots, then its plus. It is named New project in Labour economics, with that tooltip, and starts a project filed in that group: the start screen then says so. An open group shows it the same way. Press it.'],
+ ['Groups','sections-plus','The Estimands heading\'s plus','4.1 · 10','describe','Summary','pair p3 pluss','The pointer is on the open project\'s Estimands heading: the same plus shows at the far right end of its row, in the same column as a group\'s plus, while the arrow stays right after the heading. Nothing moves. It is named New estimand, with that tooltip, and starts a new estimand on its own page; an estimand has been looked at here, so the new one is exploratory. The Datasets heading carries the same plus, named Add dataset, which opens the file chooser. Tab reaches the heading, then its plus. There is no New estimand or Add dataset row: the sidebar adds things only with a plus on hover or focus. Press it.'],
+ ['Groups','group-menu','A group\'s menu*','4.1','describe','Summary','pair p3 gmenu','Dissertation\'s three dots, upright so they read apart from a project\'s level ones, since the menu differs. Like the plus, they show only on hover or focus. They open its menu just under them: Rename turns the name into a field, and Delete group, set apart, asks first and moves its projects to Projects; a group holds no files, so nothing is lost. Every group\'s dots open its own menu: try Labour economics.'],
+ ['Groups','group-rename','Renaming a group*','4.1','describe','Summary','pair p3 gren','Rename edits the name in place, selected. Enter saves, Escape cancels.'],
+ ['Groups','group-delete','Deleting a group*','4.1','describe','Summary','pair p3 gdel','Deleting a group asks first, in one line: its projects move to Projects, and no project is deleted. Focus starts on Cancel.'],
+ ['Groups','drag-closed','Drag onto a closed group · motion to match Claude Code\'s sidebar drag*','4.1','describe','Summary','pair p3 dragc','The main way to file a project. House prices and lot size is lifted flat from Projects, its own place dashed; Labour economics, the row under it, is the highlighted target. Dropping on the row files it there. Drawn still: the motion will match Claude Code\'s sidebar drag.'],
+ ['Groups','drag-open','Drag onto an open group · motion to match Claude Code\'s sidebar drag*','4.1','describe','Summary','pair p3 drago','An open group\'s row takes a drop the same way: CEO pay and firm sales over Dissertation. It joins the group\'s list, most recent first.'],
+ ['Groups','drag-out','Drag out to Projects · motion to match Claude Code\'s sidebar drag*','4.1','describe','Summary','pair p3 dragx','Dragging a project out of its group onto the Projects section ungroups it: College proximity leaves Dissertation, and the whole Projects section is the target.'],
  ['Shell','loading','Engine loading','6','loading','Data','','Skeleton in the shape of the Data step while Pyodide starts. Click it to continue.'],
- ['Datasets','data','Data*','5.1 · 4.1','data','Data','','Reached from the start screen with a dataset alone. The new project is named after its first dataset, so its row reads WAGE1 (a question typed first would name it instead); it can be renamed at any time from the project\'s menu, and the later states show it renamed to Returns to education. Only Data is in the sidebar, under Datasets and WAGE1. Clean appears when Next is pressed.'],
- ['Datasets','data-question','Data: first estimand already started*','4.2','data','Data','','A question and a dataset given together on the start screen: the question is already the first estimand, under Estimands (folded while the user is in Datasets), and the project is named after it. Clean and Summary are not there yet.'],
- ['Datasets','data-added','Data: a second dataset added (WAGE2)*','5.1 · 5.4','data','Data','w2','WAGE2 was added with Add dataset. It gets its own Data, Clean and Summary under Datasets. The source line is optional and still empty here. The app has compared its rows with WAGE1 on the columns they share: none are shared, so an estimand brought here with Ask on another dataset counts as planned.'],
+ ['Datasets','data','Data*','5.1 · 4.1','data','Data','','Reached from the start screen with a dataset alone. The new project is named after its first dataset, so its row reads WAGE1 (a question typed first would name it instead); it can be renamed at any time from the project\'s menu, and the later states show it renamed to Returns to education. A new project lands at the top of Projects, in no group; later it is filed in Dissertation. Only Data is in the sidebar, under Datasets and WAGE1. Clean appears when Next is pressed.'],
+ ['Datasets','data-question','Data: first estimand already started*','4.2','data','Data','','A question and a dataset given together on the start screen: the question has started the first estimand, and the project is named after it. Under Estimands, folded while the user is in Datasets, its row is a skeleton until its page is complete and the user moves on to Model. Clean and Summary are not there yet.'],
+ ['Datasets','data-added','Data: a second dataset added (WAGE2)*','5.1 · 5.4','data','Data','w2','WAGE2 was added with the plus on the Datasets heading. It gets its own Data, Clean and Summary under Datasets. The source line is optional and still empty here. The app has compared its rows with WAGE1 on the columns they share: none are shared, so an estimand brought here with Ask on another dataset counts as planned.'],
  ['Datasets','clean','Clean*','5.2','clean','Clean','','Clean opens with the data health check. WAGE1 passes, so it is one line. The pipeline sits under it, the selected block beside it, and the rows kept run across the bottom.'],
  ['Datasets','clean-health','Clean: health findings*','5.2','clean','Clean','survey','A separate story: a messy survey.csv, nothing handled yet. Each finding offers its block in one click; a constant column gets a note instead. The first finding is selected and its rows show beside the list. Press Mark as missing to see it handled.'],
  ['Datasets','clean-marked','Clean: a finding handled*','5.2','clean','Clean','survey marked','After Mark as missing is pressed: the finding is ticked, its block joins the pipeline and opens on the right. No row is dropped.'],
  ['Datasets','clean-rename','Clean: a column renamed*','5.2','clean','Clean','ren','Renaming a dataset column in its details card on Model adds this Rename block. It is the only block that touches a column, not rows: it changes a name, never a value, and the report lists each old and new name. The rest of these wireframes keep the name tenure.'],
  ['Datasets','describe','Summary: before an estimand','5.3','describe','Summary','','Dataset-first track: no estimand yet, so no pair leads, and Estimands is not in the sidebar.'],
- ['Datasets','describe-pair','Summary: after the estimand','5.3','describe','Summary','pair p3','Back on Summary after the Estimand page: the outcome against the variable of interest leads, and the estimand stays in the sidebar.'],
- ['Estimand','question','Estimand: being written*','5.4','question','Estimand','','Each estimand has its own page, under Estimands in the sidebar, where its question is written in one line and its dataset picked. With one dataset in the project it is picked automatically. Next: Model is offered once the page is complete. In Detailed (the coin at the top right), the notes open with a one-line definition of an estimand.'],
- ['Estimand','question-exploratory','Exploratory: started after a look*','5.4','question','Estimand','qx','New estimand, pressed after the first estimand\'s result was seen. The page says the estimand is exploratory, as a calm note, so the label in the report is no surprise. Nothing is blocked. Its sidebar entry carries the compass, with the same words in its tooltip; planned estimands show no marker. The variable of interest is a built term, the interaction educ × female, made here with Build a term (press the field), so the expected sign belongs to the right coefficient from the start.'],
+ ['Datasets','describe-pair','Summary: after the estimand','5.3','describe','Summary','pair p3','Back on Summary after the Estimand page: the outcome against the variable of interest leads, and the estimand stays in the sidebar: a skeleton, under the folded Estimands, until Next: Model is pressed on its page.'],
+ ['Estimand','question','Estimand: being written*','5.4','question','Estimand','','Each estimand has its own page, where its question is written in one line and its dataset picked. Its row under Estimands is the page, with no Estimand step under it. While the page is written the row is a skeleton, a one-line bar and a chip shimmering softly, highlighted as where you are; Next: Model replaces it with the question. The top bar shows only the breadcrumb. With one dataset in the project it is picked automatically. Next: Model is offered once the page is complete. In Detailed (the coin at the top right), the notes open with a one-line definition of an estimand.'],
+ ['Estimand','question-exploratory','Exploratory: started after a look*','5.4','question','Estimand','qx','The plus on the Estimands heading, New estimand, pressed after the first estimand\'s result was seen. The page says the estimand is exploratory, as a calm note, so the label in the report is no surprise. Nothing is blocked. Until Next: Model its row is a skeleton, flat among the other estimands and highlighted. Created, the row shows the question with the compass beside its chip, with the same words in its tooltip, as the state Created shows. Planned estimands show no marker. The variable of interest is a built term, the interaction educ × female, made here with Build a term (press the field), so the expected sign belongs to the right coefficient from the start.'],
  ['Estimand','question-voi-menu','Variable of interest: menu*','5.4','question','Estimand','qx qvoi','The same estimand a moment earlier. The menu lists the dataset\'s columns and its built terms, and ends with Build a term. Press it.'],
  ['Estimand','question-build','Build a term from the Estimand page*','5.4 · 5.5','question','Estimand','qx qvoi addterm inter qbuild','The same builder as Model\'s small plus, opened over the Estimand page. The recipe joins the dataset\'s terms, so Model has educ_female ready. Here its button reads Use as variable of interest.'],
- ['Estimand','question-ask','Ask on another dataset*','5.4','question','Estimand','qask est shown locked','The first estimand\'s page later in the project, after WAGE2 was added. Its dataset, outcome, variable of interest and expected sign are fixed since its first estimate. Ask on another dataset sits beside the dataset: it copies the estimand onto WAGE2 as a new estimand. Press it.'],
- ['Estimand','question-other-dataset','Asked on WAGE2: planned*','5.4','question','Estimand','q3','The copy, on WAGE2: question, outcome, variable of interest, unit, reading and expected sign carried over, variables matched by name. WAGE2 shares no rows with WAGE1, so the estimand counts as planned and its sidebar entry has no marker; the chip tells apart the two estimands that ask the same question.'],
+ ['Estimand','estimand-created','Created: its question replaces the skeleton','4.1 · 4.2','model','Model','q2m','Next: Model was pressed on the exploratory estimand\'s page. Until then its row in the sidebar was a skeleton; now its question replaces the skeleton with a short crossfade (instant under reduced motion), with its chip and the compass, flat among the other estimands. Model unfolds under it and is highlighted. The equation starts from the estimand: lwage on educ_female, the variable of interest built on its page.'],
+ ['Estimand','question-ask','Ask on another dataset*','5.4','question','Estimand','qask est shown locked','The first estimand\'s page later in the project, after WAGE2 was added. Its own row is highlighted, and its steps unfold under it from Model; a click on the row folds them. Its dataset, outcome, variable of interest and expected sign are fixed since its first estimate. Ask on another dataset sits beside the dataset: it copies the estimand onto WAGE2 as a new estimand. Press it.'],
+ ['Estimand','question-other-dataset','Asked on WAGE2: planned*','5.4','question','Estimand','q3','The copy, on WAGE2: question, outcome, variable of interest, unit, reading and expected sign carried over, variables matched by name. WAGE2 shares no rows with WAGE1, so the estimand counts as planned. Its row is a skeleton until Next: Model, then the question with no marker; the chip tells apart the two estimands that ask the same question.'],
  ['Model','model-first','First use: hints*','5.5 · 10','model','Model','hints','Until the first estimate the step is only the equation, in the middle, with the tray and Estimate. '+HINT],
  ['Model','model-terms','Before the first estimate*','5.5','model','Model','c2','The familiar state: no hints. No results, SE chip, History or decision bar yet. Drag a variable in (or focus it and press Enter; "/" goes to search). Press Estimate: the equation slides to the top and the rest fades in.'],
  ['Model','model-search','Search opened*','5.5','model','Model','c2 vsq','Search is the small pill at the end of the tray\'s first row; it has no row or column of its own. A click, Tab or "/" opens it into a box in place, Enter adds the top match, and it closes again once it is empty and focus has left.'],
@@ -970,9 +1102,9 @@ const S=[
  ['Settings','help-why-link','Help: opened from an info link*','5.13','settings','Settings','why','Each info link opens this page scrolled to its own entry, which is marked: here the SE type\'s link. The contents menu lands the same way. Entries are written once and shared by Help and the links.'],
 ].map(([g,id,label,spec,step,title,flags,note])=>({g,id,label:label.replace('*',''),isNew:REDRAWN.includes(id),spec,step,title,note:note||'',flags:flags.split(' ').filter(Boolean)}));
 // the steps the user has reached on the path to each state (SPEC 4.2): the last one reached, or an explicit list when the path skipped a step.
-// The sidebar and the flyout draw exactly these; the self-check asserts it.
+// The sidebar draws exactly these; the self-check asserts it.
 const STEPL=['data','clean','describe','question','model','check','result','robustness','report'];
-const REACH={'sidebar-expanded':'model','sidebar-collapsed':'check','sidebar-flyout':'check',loading:'data',data:'data','data-question':['data','question'],clean:'clean','clean-health':'clean','clean-marked':'clean',describe:'describe','describe-pair':'question',question:'question',
+const REACH={'groups-folded':'data',loading:'data',data:'data','data-question':['data','question'],clean:'clean','clean-health':'clean','clean-marked':'clean',describe:'describe','describe-pair':'question',question:'question',
  'model-first':'model','model-terms':'model','model-search':'model','model-naming':'model','model-card-rename':'model','clean-rename':'clean','model-addterm':'model','model-logrefused':'model','model-bigcat':'model','model-drag':'model','model-card-column':'model','model-first-estimate':'model',
  'model-hidden':'check','model-addterm-est':'check','model-joint':'check','model-overflow':'check','model-longnames':'check','model-card-built':'check','model-manyvars':'check',
  'model-changed':'result','model-shown':'result','model-expanded':'result','result-expanded':'result','model-tweaked':'result','model-sechange':'result','model-small':'result','model-compare':'result','model-detailed':'result',
@@ -982,7 +1114,7 @@ const reachOf=s=>{const r=REACH[s.id]||(s.step=='check'?'check':null);return !r?
 const STAGE={data:'Datasets',loading:'Datasets',clean:'Datasets',describe:'Datasets',question:'Specify',model:'Specify',check:'Specify',result:'Conclude',robustness:'Conclude',report:'Conclude'};
 const ORDER=['Datasets','Specify','Conclude'],STI={Datasets:'tbl',Specify:'eqn',Conclude:'flag'};
 // a popover or dialog state, and the state Escape or a click outside returns to
-const PARENT={'help-why-contents':'help-why','model-expanded':'model-shown','result-expanded':'result','model-joint':'model-hidden','result-addtest':'result','lock-dialog':'check','lock-dialog-switch':'check','sidebar-flyout':'sidebar-collapsed','project-menu':'sidebar-expanded','report-export':'report-prespecified','question-voi-menu':'question-exploratory','question-build':'question-voi-menu','robustness-addrow':'robustness','model-addterm':'model-terms','model-naming':'model-terms','model-logrefused':'model-terms','model-bigcat':'model-terms','model-addterm-est':'model-hidden'};
+const PARENT={'help-why-contents':'help-why','model-expanded':'model-shown','result-expanded':'result','model-joint':'model-hidden','result-addtest':'result','lock-dialog':'check','lock-dialog-switch':'check','project-menu':'sidebar-expanded','project-move':'project-menu','new-menu':'sidebar-expanded','group-new':'sidebar-expanded','group-menu':'sidebar-expanded','group-rename':'sidebar-expanded','group-delete':'sidebar-expanded','add-dataset':'describe-pair','file-samples':'describe-pair','report-export':'report-prespecified','question-voi-menu':'question-exploratory','question-build':'question-voi-menu','robustness-addrow':'robustness','model-addterm':'model-terms','model-naming':'model-terms','model-logrefused':'model-terms','model-bigcat':'model-terms','model-addterm-est':'model-hidden'};
 S.filter(s=>s.flags.includes('pop')).forEach(s=>PARENT[s.id]='check');
 // the row that opens each card, so focus returns to it
 const ROWOF={'check-measurement':'check-ovb','check-proxy':'check-ovb','check-badcontrols':'check-ovb','check-detailed':'check-ovb'};
@@ -993,39 +1125,79 @@ const sy=k=>`<span class="sy ${k}" role="img" aria-label="${ST[k][1]}" title="${
 const legend=()=>Object.keys(ST).map(k=>`<span>${sy(k)}${ST[k][1]}</span>`).join('');
 
 // ---------- the project's story at each state (SPEC 4.1, 4.2): its datasets with the Datasets steps reached on each, its estimands with the
-// steps reached on each, and which of them is open. The sidebar and the flyout draw exactly this, and the self-check asserts it.
+// steps reached on each, and which of them is open. The sidebar draws exactly this, and the self-check asserts it.
 // Most states are the first estimand on WAGE1, worked out from REACH; the states of the larger project name their story here.
 // Internal ids keep the word question (step 'question', q1 to q3); everything shown says estimand.
 const PREP=['data','clean','describe'],QSTEP=['question','model','check','result','robustness','report'];
 const QT={q1:'What is the effect of education on wages?',q2:'Is the return to education higher for women?',q3:'What is the effect of education on wages?'};
-const D1=['WAGE1',PREP],D2=['WAGE2',PREP],Q1F={k:'q1',ds:'WAGE1',steps:QSTEP,lk:1},Q2F={k:'q2',ds:'WAGE1',steps:QSTEP,lk:1,expl:'q1'},Q3={k:'q3',ds:'WAGE2',steps:['question']};
+const D1=['WAGE1',PREP],D2=['WAGE2',PREP],Q1F={k:'q1',ds:'WAGE1',steps:QSTEP,lk:1},Q2F={k:'q2',ds:'WAGE1',steps:QSTEP,lk:1,expl:'q1'},Q3={k:'q3',ds:'WAGE2',steps:['question','model']};
 const SESS={D:[D1,D2],Q:[Q1F,Q2F,Q3]},ON1={...SESS,open:'q1'};
-const STORY={'sidebar-expanded':ON1,'project-menu':ON1,'sidebar-collapsed':ON1,'sidebar-flyout':ON1,'add-dataset':{D:[D1],Q:[Q1F,Q2F],open:'WAGE1'},
+const STORY={'sidebar-collapsed':ON1,...Object.fromEntries(['sidebar-expanded','project-menu','project-move','new-menu','groups-plus','group-new','group-plus','sections-plus','project-folded','group-menu','group-rename','group-delete','drag-closed','drag-open','drag-out'].map(k=>[k,{...SESS,open:'WAGE1'}])),'add-dataset':{D:[D1],Q:[Q1F,Q2F],open:'WAGE1'},'file-samples':{D:[D1],Q:[Q1F,Q2F],open:'WAGE1'},
  'question-exploratory':{D:[D1],Q:[Q1F,{...Q2F,steps:['question'],lk:0}],open:'q2'},'data-added':{D:[D1,['WAGE2',['data']]],Q:[Q1F,Q2F],open:'WAGE2'},
- 'question-ask':{D:[D1,D2],Q:[Q1F,Q2F],open:'q1'},'question-other-dataset':{...SESS,open:'q3'},'report-prespecified':ON1,'report-chosen':ON1,'report-exploratory':{...SESS,open:'q2'},'report-export':ON1,'question-voi-menu':{D:[D1],Q:[Q1F,{...Q2F,steps:['question'],lk:0}],open:'q2'},'question-build':{D:[D1],Q:[Q1F,{...Q2F,steps:['question'],lk:0}],open:'q2'}};
+ 'question-ask':{D:[D1,D2],Q:[Q1F,Q2F],open:'q1'},'question-other-dataset':{...SESS,Q:[Q1F,Q2F,{...Q3,steps:['question']}],open:'q3'},'estimand-created':{D:[D1],Q:[Q1F,{...Q2F,steps:['question','model'],lk:0}],open:'q2'},'report-prespecified':ON1,'report-chosen':ON1,'report-exploratory':{...SESS,open:'q2'},'report-export':ON1,'question-voi-menu':{D:[D1],Q:[Q1F,{...Q2F,steps:['question'],lk:0}],open:'q2'},'question-build':{D:[D1],Q:[Q1F,{...Q2F,steps:['question'],lk:0}],open:'q2'}};
 const storyOf=s=>{if(STORY[s.id])return STORY[s.id];const R=reachOf(s),ds=s.flags.includes('survey')?'survey.csv':'WAGE1',qs=R.filter(k=>QSTEP.includes(k));
   return {D:[[ds,R.filter(k=>PREP.includes(k))]],Q:qs.length?[{k:'q1',ds,steps:qs,lk:s.flags.includes('locked')?1:0}]:[],open:PREP.includes(s.step)||s.step=='loading'||!qs.length?ds:'q1'}};
-// an estimand's status symbol: being written, in Specify, or locked (in Conclude)
 // a new project is named after its first dataset or estimand, whichever comes first (4.1), and can be renamed: the dataset-first path reads WAGE1
 // until the user renames it; the rest of these wireframes show it renamed to Returns to education
 const projName=s=>s.flags.includes('survey')?'Hours and income':s.step=='start'?'Returns to education':s.id=='data-question'?QT.q1:storyOf(s).Q.length?'Returns to education':'WAGE1';
-const QST=q=>q.lk?['flag','Locked, in Conclude']:q.steps.includes('model')?['eqn','In Specify']:['dashc','Being written'];
+// a new estimand is being written until the user moves on from its page to Model; until then its row is a skeleton (4.1)
+const pend=q=>!q.steps.includes('model');
 const xplOf=q=>q.expl?`Exploratory: started after seeing the result of “${QT[q.expl]}”`:'';
 
-// ---------- sidebar tree: two sections, Datasets and Estimands. A step shows only once the user has reached it; reached steps stay and open freely ----------
+// ---------- sidebar tree: two sections, Datasets and Estimands. A step shows only once the user has reached it; reached steps stay and open freely.
+// Each heading's plus, on hover or focus, adds a dataset (the system file chooser) or starts an estimand: there is no Add or New row (§10) ----------
 function tree(F,step,st){
   const est=F.includes('est'),need='result-needslock',multi=st.D.length>1,inQ=st.Q.some(q=>q.k==st.open),looked=st.Q.some(q=>q.steps.includes('result')),adding=F.includes('addds');
-  const fold=(open,head,inner,tip,cls,lab)=>`<div class="${cls}"><button class="stg${cls=='ent q'?' qe':''}" data-fold aria-expanded="${open}" title="${tip}"${lab?` aria-label="${lab}"`:''}>${head}${ic('chev','sm tw')}</button><div class="steps" ${open?'':'hidden'}>${inner}</div></div>`;
-  const nav=(k,go,on)=>`<button class="nav${on?' cur':''}"${go?` data-go="${go}"`:''} data-s="${k}"${on?' aria-current="step"':''}>${k=='describe'?'Summary':k=='question'?'Estimand':k[0].toUpperCase()+k.slice(1)}</button>`; // 5.3: the step people call Summary; 5.4: each estimand's first step is its own page
+  const fold=(open,head,inner,tip)=>`<div class="ent d"><button class="stg" data-fold aria-expanded="${open}" title="${tip}">${head}${ic('chev','sm tw')}</button><div class="steps" ${open?'':'hidden'}>${inner}</div></div>`;
+  const sect=(id,open,head,inner,tip,plus,hov)=>`<div class="sect"><div class="strow${hov?' hov':''}"><button class="stg" data-fold aria-expanded="${open}" aria-controls="${id}" title="${tip}">${head}${ic('chev','sm tw')}</button>${plus}</div><div class="steps" id="${id}"${open?'':' hidden'}>${inner}</div></div>`;
+  const nav=(k,go,on)=>`<button class="nav${on?' cur':''}"${go?` data-go="${go}"`:''} data-s="${k}"${on?' aria-current="step"':''}>${k=='describe'?'Summary':k[0].toUpperCase()+k.slice(1)}</button>`; // 5.3: the step people call Summary
   const dsE=([n,steps])=>{const open=st.open==n,G=n=='WAGE2'?{data:'data-added'}:{data:'data',clean:'clean',describe:st.Q.length?'describe-pair':'describe'};
-    return fold(open,`${ic('file','sm')}<span class="nm">${n}</span>`,steps.map(k=>nav(k,G[k],open&&k==step)).join(''),open?'You are here':'Show the steps of '+n,'ent d')};
-  const qE=q=>{const open=st.open==q.k,lk=q.lk,[si,sl]=QST(q),ex=xplOf(q);
-    const G=q.k=='q1'?{question:multi?'question-ask':'question',model:lk?'model-shown':est?'model-hidden':'model-terms',check:lk?'check-locked':'check',result:lk?'result':need,robustness:lk?'robustness':need,report:lk?'report-prespecified':need}:q.k=='q2'?{question:'question-exploratory',report:'report-exploratory'}:{question:'question-other-dataset'};
-    return fold(open,`<span class="sy" title="${sl}">${ic(si,'sm')}</span><span class="qt"><span class="ql">${QT[q.k]}</span><span class="qm"><span class="chip xs" title="Asked on ${q.ds}">${q.ds}</span>${ex?`<span class="xpl" role="img" aria-label="${ex}" title="${ex}">${ic('compass','sm')}</span>`:''}</span></span>`,
-      q.steps.map(k=>nav(k,G[k],open&&k==step)).join(''),QT[q.k],'ent q',`${QT[q.k]} On ${q.ds}. ${sl}.${ex?' '+ex+'.':''}${open?' You are here.':''}`)};
-  const pick=adding?`<div class="addds" role="group" aria-label="Add a dataset to this project"><button class="btn sm" data-go="data-added" title="CSV, XLSX or Stata .dta. You can also drop a file anywhere on the window">${ic('folder','sm')}Choose a file</button><div class="row" style="gap:5px"><span class="muted small">Samples</span><button class="chip" data-go="data-added">WAGE2</button><button class="chip">GPA1</button><button class="chip">HPRICE1</button><button class="chip">CEOSAL1</button><button class="chip">401KSUBS</button></div></div>`:'';
-  return fold(!inQ,`${ic('tbl','sm')}<span>Datasets</span>`,st.D.map(dsE).join('')+`<button class="nav muted" data-go="${adding?'describe-pair':'add-dataset'}" aria-expanded="${adding}">${ic('plus','sm')}Add dataset</button>`+pick,inQ?'Show this project\'s datasets':'You are here','sect')+
-    (st.Q.length?fold(inQ,`${ic('help','sm')}<span>Estimands</span>`,st.Q.map(qE).join('')+`<button class="nav muted"${looked?' data-go="question-exploratory"':''}>${ic('plus','sm')}New estimand</button>`,inQ?'You are here':'Show this project\'s estimands','sect'):'');
+    return fold(open,`${ic('file','sm')}<span class="nm">${n}</span>`,steps.map(k=>nav(k,G[k],open&&k==step)).join(''),open?'You are here':'Show the steps of '+n)};
+  // an estimand's row is its page (5.4): a click opens it, and on its own page the row folds its steps, which start at Model. Being written, the row
+  // is a skeleton with no steps; it sits flat among the others and carries the highlight on its page. The first estimand's page once created is drawn
+  // only in question-ask, so its row opens that from every later state
+  const qE=q=>{const open=st.open==q.k,lk=q.lk,ex=xplOf(q),here=open&&step=='question',cur=here?' cur':'',ac=here?' aria-current="step"':'';
+    const G=q.k=='q1'?{question:pend(q)?'question':'question-ask',model:lk?'model-shown':est?'model-hidden':'model-terms',check:lk?'check-locked':'check',result:lk?'result':need,robustness:lk?'robustness':need,report:lk?'report-prespecified':need}:q.k=='q2'?{question:'question-exploratory',report:'report-exploratory'}:{question:'question-other-dataset'};
+    if(pend(q)) return `<div class="ent q"><button class="stg qe qsk${cur}" data-q="${q.k}" data-go="${G.question}"${ac} title="New estimand, being written" aria-label="New estimand, being written"><span class="qt" aria-hidden="true"><span class="sk skq"></span><span class="sk skc"></span></span></button></div>`;
+    return `<div class="ent q"><button class="stg qe${cur}" data-q="${q.k}"${here?' data-fold':` data-go="${G.question}"`} aria-controls="qs-${q.k}" aria-expanded="${open}"${ac} title="${QT[q.k]}" aria-label="${QT[q.k]} On ${q.ds}.${ex?' '+ex+'.':''}${open?' You are here.':''}"><span class="qt"><span class="ql" data-t="${QT[q.k]}">${QT[q.k]}&#8288;${ic('chev','sm tw')}</span><span class="qm"><span class="chip xs" title="Asked on ${q.ds}">${q.ds}</span>${ex?`<span class="xpl" role="img" aria-label="${ex}" title="${ex}">${ic('compass','sm')}</span>`:''}</span></span></button>`+
+      `<div class="steps" id="qs-${q.k}"${open?'':' hidden'}>${q.steps.filter(k=>k!='question').map(k=>nav(k,G[k],open&&k==step)).join('')}</div></div>`};
+  return sect('sx-d',!inQ,`${ic('tbl','sm')}<span>Datasets</span>`,st.D.map(dsE).join(''),inQ?'Show this project\'s datasets':'You are here',
+      `<button class="ib s gplus" id="addds-b" data-go="${adding?'describe-pair':'add-dataset'}" title="Add dataset" aria-label="Add dataset" aria-haspopup="dialog" aria-expanded="${adding}">${ic('plus','sm')}</button>`,adding)+
+    (st.Q.length?sect('sx-q',inQ,`${ic('help','sm')}<span>Estimands</span>`,st.Q.map(qE).join(''),inQ?'You are here':'Show this project\'s estimands',
+      `<button class="ib s gplus"${looked?' data-go="question-exploratory"':''} title="New estimand" aria-label="New estimand">${ic('plus','sm')}</button>`,F.includes('pluss')):'');
+}
+
+// ---------- the projects list (4.1, §9 ProjectGroup), like ChatGPT's sidebar: the Groups section (its heading folds; each group opens its projects in
+// place), then the projects in no group, most recent first. Hovering or focusing the Groups heading or a group's row shows a plus at the row's far
+// right end, last in the row's tab order: it starts a group, or a project filed in that group (the start screen then names the group); a project's
+// row shows only its dots. A click on a group's or project's row opens or closes it, and the open project's tree folds in place. A project
+// sits in at most one group, and the open project unfolds wherever it sits. A new project lands at the top of Projects: the dataset-first path's
+// WAGE1 (or a project named after its question) is the project later renamed Returns to education and filed in Dissertation ----------
+const PJ={rte:['Returns to education','WAGE1','Conclude'],two:['Two-year colleges','TWOYEAR','Specify'],card:['College proximity','CARD','Datasets'],mroz:["Married women's hours",'MROZ','Conclude'],jtr:['Job training','JTRAIN','Specify'],hp:['House prices and lot size','HPRICE1','Conclude'],ceo:['CEO pay and firm sales','CEOSAL1','Specify'],k401:['401(k) participation','401KSUBS','Datasets']};
+const PGRP=[{id:'diss',name:'Dissertation',projects:['rte','two','card']},{id:'lab',name:'Labour economics',projects:['mroz','jtr']}],LOOSE=['hp','ceo','k401'];
+const listOf=s=>{if(s.flags.includes('first'))return {G:[],L:[],open:null};const nw=projName(s)!='Returns to education',same=nw&&!s.flags.includes('survey');
+  return {G:PGRP.map(g=>({...g,projects:g.projects.filter(p=>!(same&&p=='rte'))})),L:nw?['new',...LOOSE]:LOOSE,open:nw?'new':'rte'}};
+function plist(F){
+  const {G,L,open}=listOf(cur),has=f=>F.includes(f),pn=projName(cur),dots=ic('dots','sm'),dotsv=ic('dotsv','sm'); // on the start screen no project is open: the last one is an ordinary row
+  if(!G.length&&!L.length) return ''; // the first launch: no groups and no projects, so no section headings either
+  // a drag in progress (drawn still): the project lifted flat, and the target it hangs over
+  const [dp,dt]=has('dragc')?['hp','lab']:has('drago')?['ceo','diss']:has('dragx')?['card','projects']:[];
+  const lift=dp?`<span class="nav sess lift" aria-hidden="true" title="${PJ[dp][0]}" style="left:44px;top:${dt=='projects'?46:24}px">${ic(STI[PJ[dp][2]])}<span class="nm">${PJ[dp][0]}</span><span class="end small">${PJ[dp][1]}</span></span>`:'';
+  const nameRow=(v,lab,hint)=>`<div class="sessrow gname"><div class="row nw">${ic('folder')}<input id="gname" value="${v}" aria-label="${lab}" aria-describedby="gname-h"></div><span class="small muted" id="gname-h">${hint}</span></div>`;
+  // only Returns to education's pages are drawn, so a click on another project's row goes nowhere
+  const pRow=p=>p==open&&cur.step!='start'?`<div class="sessrow"><button class="nav sess" id="side-open" data-fold aria-controls="ptree" aria-expanded="${!has('pfold')}"><svg class="i" data-stage-icon aria-hidden="true"><use href="#eqn"/></svg><span class="nm">${pn}</span>${ic('chev','sm tw')}</button><button class="ib s hv ov" id="sessmenu" data-go="project-menu" aria-haspopup="menu" aria-expanded="${has('smenu')}" title="Project menu" aria-label="Project menu: export the project report, rename, move to group">${dots}</button></div><div class="tree" id="ptree" data-tree${has('pfold')?' hidden':''}></div>`
+    :(([n,ds,st])=>`<div class="sessrow"><button class="nav sess${p==dp?' ghost':''}"${p==open?' id="side-open"':''} aria-expanded="false" title="${n}, in ${st}">${ic(STI[st])}<span class="nm">${n}</span><span class="end small">${ds}</span></button><button class="ib s hv ov" aria-haspopup="menu" title="Project menu" aria-label="${n}: project menu">${dots}</button></div>`)(PJ[p]);
+  // a group's menu button is three vertical dots, apart from a project's horizontal ones because its menu differs (4.1); every group's opens its own menu
+  const grp=g=>{const op=g.id=='diss',id='gl-'+g.id,tgt=dt==g.id,n=g.projects.length,lab=g.id=='lab',mine=g.id==gmG;
+    const plus=`<button class="ib s gplus" data-go="start-in-group" data-ingroup="${g.name}" title="New project in ${g.name}" aria-label="New project in ${g.name}">${ic('plus','sm')}</button>`;
+    const head=has('gren')&&mine?nameRow(g.name,'Rename the group '+g.name,'Enter saves, Escape cancels')
+      :`<div class="sessrow${tgt?' dz':''}${has('plusg')&&lab?' hov':''}"><button class="nav gh${tgt?' drop':''}" data-fold aria-expanded="${op}" aria-controls="${id}" title="${g.name}: ${n} projects">${ic('folder')}<span class="nm">${g.name}</span>${ic('chev','sm tw')}<span class="end"><span class="cnt">${n}</span></span></button><button class="ib s hv ov" id="gmenu-${g.id}" data-go="group-menu" data-gm="${g.id}" aria-haspopup="menu" aria-expanded="${has('gmenu')&&mine}" title="Group menu" aria-label="${g.name}: group menu, rename or delete">${dotsv}</button>${plus}${tgt?lift:''}</div>`;
+    return `<div class="pgrp">${head}<div class="steps gp" id="${id}"${op?'':' hidden'}>${g.projects.map(pRow).join('')}</div></div>`};
+  const gOpen=!has('gfold');
+  return `<div class="sechrow${has('plush')?' hov':''}"><h2 class="hf"><button class="sech" data-fold aria-expanded="${gOpen}" aria-controls="gsec">Groups${ic('chev','sm tw')}</button></h2><button class="ib s gplus" data-go="group-new" title="New group" aria-label="New group">${ic('plus','sm')}</button></div>
+    <div class="psec" id="gsec"${gOpen?'':' hidden'}>${has('gnew')?nameRow('New group','Name the new group','Enter creates it, Escape cancels'):''}${G.map(grp).join('')}</div>
+    <div class="psec${dt=='projects'?' drop dz':''}"><h2>Projects</h2>${L.map(pRow).join('')}${dt=='projects'?lift:''}</div>
+    <span class="sr" role="status">${dp?PJ[dp][0]+' is over '+(dt=='projects'?'Projects. Release to take it out of its group.':G.find(g=>g.id==dt).name+'. Release to file it there.'):''}</span>`;
 }
 
 // ---------- numbers (illustrative). Every reported value goes through N(): 4 significant figures on screen, with the full value kept
@@ -1103,7 +1275,7 @@ function bar(F,step){
     case 'describe': return ctx('')+back('clean','Back')+next('question','Next: Estimand');
     case 'question': {const fx=t=>ctx(`<span class="small muted">${ic('lock','sm')} Outcome, variable of interest and sign ${t} ${infoB('Why they are fixed','question')}</span>`),soon=fx('are fixed at the first estimate');
       // Next is offered once the page is complete; an estimand started from the sidebar has no step to go back to
-      return has('qask')?fx('were fixed at the first estimate, 14:05')+next('model-shown','Next: Model'):has('qvoi')?soon:has('qx')?soon+next('model-first','Next: Model'):has('q3')?soon+next('model-first','Next: Model'):soon+back('describe','Back')+next('model-first','Next: Model')}
+      return has('qask')?fx('were fixed at the first estimate, 14:05')+next('model-shown','Next: Model'):has('qvoi')?soon:has('qx')?soon+next('estimand-created','Next: Model'):has('q3')?soon+next('model-first','Next: Model'):soon+back('describe','Back')+next('model-first','Next: Model')}
     case 'model': return !has('est')?'':!has('stale')?(lk?locked:ctx(''))+next(lk?'check-locked':'check','Next: Check'):ctx('')+`<button class="btn pri" data-go="model-tweaked">${ic('play')}Estimate</button>`;
     case 'check': return lk?locked+back('model-shown','Fix in Model')+next('result','Next: Result'):precision+back('model-hidden','Fix in Model')+infoB('Why the result waits for the lock','lockrule')+`<button class="btn pri" data-go="lock-dialog" aria-haspopup="dialog">${ic('lock')}Lock and see result</button>`;
     case 'result': return has('unl')?ctx('')+next('check','Go to Check'):locked+back('model-shown','Back to Model')+next('robustness','Next: Robustness');
@@ -1351,8 +1523,8 @@ function notes(F,step){
    clean:[['The health check','runs on this device when Clean opens. It looks only at whether the data is valid: missing values, codes that stand for a missing value, exact duplicate rows and columns that never vary. It never looks at relationships with the outcome.'],['Clean works on rows','Blocks run top to bottom, and the original file is never changed, so you can switch any block off and get its rows back.'],['A filter on the outcome','Keeping only rows with wage below 20 selects the sample on y, which biases the estimate. It is off for now.'],['At estimation','rows missing any variable in the model are also left out, and the results say how many.']],
    describe:[...(has('pair')?[['The raw correlation','In the raw data, more education goes with a higher log wage. Nothing is held fixed, so this describes the data. It is not the model\'s result, which waits for the lock.']]:[]),['Summary statistics','Look for impossible values, columns with many missing rows and variables that barely vary.'],['Distributions','A long right tail, as in wage, is a common reason to use a log. Categorical columns get a frequency table instead.']],
    question:[['An estimand',has('qvoi')?'is the quantity you set out to estimate: the coefficient on your variable of interest, for a given outcome, unit and reading.':`is the quantity you set out to estimate: here, ${has('qx')?'how much the effect of educ on log wage differs for women (educ_female)':'the effect of educ on log wage'}, per person, read as causal.`],...(has('qx')?[['A built term as the variable of interest','A question about a difference between groups is about an interaction. Building educ × female here puts the expected sign on that coefficient, and Model will have the term ready.'],['Planned or exploratory','An estimand written before any result on its dataset has been seen is planned. This one was started after you saw a result, which may have prompted it: checking twelve subgroups at 5 percent finds at least one "significant" by chance about half the time. The report says which estimands were exploratory, so a reader can weigh them.'],['Testing a lead','Add a dataset you have not looked at, then use Ask on another dataset on this page. There the estimand counts as planned.']]:has('q3')?[['Asked on new data','The estimand was copied: its question, outcome, variable of interest, unit, reading and expected sign. It has its own models, history and lock.']]:has('qask')?[['Ask on another dataset','copies this estimand onto another of the project\'s datasets as a new estimand, matching variables by name and asking where a name is missing.']]:[]),['Ask first','Say what you are asking before you build anything. The outcome, the variable of interest and the sign you expect are fixed at your first estimate, so the test you run later is a test of what you set out to ask.'],['The reading','A causal reading needs the exogeneity reasoning in Check. An association needs less, and the report says so.']],
-   model:[['The equation in words',`Log wage explained by years of education${has('hints')?'':', holding experience'+(has('c2')?' and its square':', tenure, their squares, sex and marital status')+' fixed'}. Build it from your question, not from what turns out significant.`],
-     ...(has('hints')?[]:[['Squares','A squared term lets the effect of experience change as experience grows. With expersq in the model, the coefficient on exper alone is the effect at zero years.']]),
+   model:[['The equation in words',`Log wage explained by ${has('q2m')?'how much the return to education differs for women, educ_female':'years of education'}${has('hints')||has('q2m')?'':', holding experience'+(has('c2')?' and its square':', tenure, their squares, sex and marital status')+' fixed'}. Build it from your question, not from what turns out significant.`],
+     ...(has('hints')||has('q2m')?[]:[['Squares','A squared term lets the effect of experience change as experience grows. With expersq in the model, the coefficient on exper alone is the effect at zero years.']]),
      ...(has('shown')?[['The row for educ','is filled in now that the model is locked, with R-squared and F in the footer. Its reading in words, and the sign you expected against the one found, are on Result.']]:has('est')?[['Where is educ?','Its result appears when you lock the model on Check, so tweaking can\'t turn into a search for a p value.']]:[]),
      ...(has('est')?[['Standard errors',has('small')?'This estimand\'s first estimate had 187 rows, under 250, so an HC3 column sits beside HC1 and the conclusion follows HC3, the more cautious one. Decided in advance, so there is nothing to pick after looking. It never switches off for this estimand, even if a later model has more rows.':'HC1 robust is the default, the same as Stata\'s , robust, so you can check numbers against published work.']]:[]),
      ...(has('joint')?[['Specification tests','ask whether several terms are all zero at once. Had this one not rejected, that alone would not be a reason to drop them: for a causal question a confounder belongs in the model whatever its significance.']]:[])],
@@ -1371,7 +1543,7 @@ const INFO=[['about','About Ceteris',`<div class="stack"><p class="read" style="
    <p style="max-width:70ch">Its Detailed explanations also teach, so it works for learning econometrics as well as for doing it. This version covers regression on cross-section data.</p>
    <dl class="rule"><dt>Version</dt><dd class="tn">0.1.0</dd><dt>Licence</dt><dd>Open source under the MIT licence. Licences, the textbook citation and third-party notices are below.</dd><dt>Your data</dt><dd>Stays on this device. Nothing is uploaded, and the app works offline.</dd></dl></div>`],
  ['howto','How to use Ceteris',`<div class="stack" style="gap:18px"><p style="max-width:70ch">A project is one investigation: its datasets and the estimands it studies on them. An estimand is the quantity you set out to estimate: the coefficient on your variable of interest, for a given outcome, unit of observation and reading. Each starts from a question in one line, such as “What is the effect of education on wages?”. The sidebar shows the project in two sections, Datasets with one entry per dataset and Estimands with one entry per estimand. Each step ends at a decision at the bottom right; a step joins the sidebar when you reach it, and stays there.</p>
-   <table class="wrap"><tr><th>Section</th><th class="l">Step</th><th class="l">What you do</th></tr>${[['Datasets','Data','Load a file or a sample, say where it came from, and check each column\'s type. Add dataset loads another.'],['','Clean','Read the health check, then add blocks that drop or mark rows. The original data never changes.'],['','Summary','Look at summary statistics, distributions and correlations.'],['Estimands','Estimand','Write its question in one line, pick its dataset, and name the outcome, the variable of interest and the sign you expect. Ask on another dataset copies it onto other data.'],['','Model','Drag variables into the equation and press Estimate. Test what belongs in the model.'],['','Check','Open each assumption, then Lock and see result.'],['','Result','Read the result and test hypotheses about it.'],['','Robustness','See what changes under other reasonable choices.'],['','Report','Read this estimand\'s report, then export it and the Python script. The project\'s menu exports every estimand in one report.']].map(r=>`<tr><td><b>${r[0]}</b></td><td class="l">${r[1]}</td><td class="l">${r[2]}</td></tr>`).join('')}</table>
+   <table class="wrap"><tr><th>Section</th><th class="l">Step</th><th class="l">What you do</th></tr>${[['Datasets','Data','Load a file or a sample, say where it came from, and check each column\'s type. The plus on the Datasets heading loads another.'],['','Clean','Read the health check, then add blocks that drop or mark rows. The original data never changes.'],['','Summary','Look at summary statistics, distributions and correlations.'],['Estimands','Estimand','Its own row in the sidebar opens its page. Write its question in one line, pick its dataset, and name the outcome, the variable of interest and the sign you expect. Ask on another dataset copies it onto other data.'],['','Model','Drag variables into the equation and press Estimate. Test what belongs in the model.'],['','Check','Open each assumption, then Lock and see result.'],['','Result','Read the result and test hypotheses about it.'],['','Robustness','See what changes under other reasonable choices.'],['','Report','Read this estimand\'s report, then export it and the Python script. The project\'s menu exports every estimand in one report.']].map(r=>`<tr><td><b>${r[0]}</b></td><td class="l">${r[1]}</td><td class="l">${r[2]}</td></tr>`).join('')}</table>
    <div><h3>Keyboard</h3><dl class="keys">${[['Enter','Add the focused variable to the equation; confirm a dialog'],['Delete','Remove the focused term'],['Alt','Move the focused term, with ← or →'],['/','Search the variables on Model'],['Space','Open a variable\'s details'],['↑ ↓','Previous or next assumption card'],['Esc','Close a panel, card or dialog'],['Tab','Move to the next control']].map(([k,t])=>`<dt>${k.split(' ').map(kb).join(' ')}</dt><dd>${t}</dd>`).join('')}</dl></div></div>`],
  ['lockrule','Why the result waits for the lock',rule('The result on your variable of interest appears when you lock the model with Lock and see result: its estimate, t, p and confidence interval; the same for every term built from it; any joint test that includes them; their interpretation helpers; and R-squared, adjusted R-squared and the overall F. Its standard error and the minimum detectable effect show before, since they give away neither sign nor size. Locking a model is that model\'s look, and it is logged. An estimand is the quantity you set out to estimate: the coefficient on your variable of interest, for a given outcome, unit and reading. One started before any result on its dataset has been seen is planned; one started after another estimand\'s result was seen is marked Exploratory, and so is one asked on data that shares more than 10 percent of its rows with the data its lead came from.','Trying models is so cheap here that live results would invite searching for significance, even without meaning to. R-squared waits too, because comparing it across models that add or drop a term built from your variable of interest shows whether that term matters. An estimand prompted by a result is weaker evidence than one written beforehand: checking twelve subgroups at 5 percent finds at least one "significant" by chance about half the time.','Having a position is fine: the lock asks only that your position doesn\'t decide which evidence counts. Change the model as often as you like; nothing is blocked. You can lock, see the result, then change the model: that unlocks it, the changed model starts hidden, and the run you saw stays in History. The report says "Pre-specified" if the model you report was the first one you locked, otherwise "Chosen after looking at M of N models". Locking a different model after a look asks Why switch to this model?; the answer is optional, and the report shows it or "no reason given". Write the subgroups you mean to study before the first lock, so they count as planned; an exploratory estimand is never blocked, and the report says which is which. To test a lead as a planned estimand, add data you have not looked at and use Ask on another dataset.','Gelman and Loken, the garden of forking paths; CMA and European Commission guidance on econometric evidence.')],
  ['question','The estimand comes first',rule('The outcome, the variable of interest and the sign you expect are set on the Estimand page, before the first estimate. At the first estimate all three are fixed: the sign can\'t be edited, and changing the outcome or the variable of interest starts a new estimand in the same project, with its own expected sign, history and lock.','A sign picked after seeing the estimate is not a prediction, and switching the outcome or the variable of interest after a look is a search across results. Fixing them first makes the test you run later a test of what you set out to ask.','Pick the sign in one tap; None and Unsure are honest answers. It shows beside the result on Result and in the report, so you and a reader see whether theory and data agreed. The report lists every estimand.','Gelman and Loken, the garden of forking paths.')],
@@ -1408,14 +1580,14 @@ let eqCtl=[],eqF=[],openG=new Set(),folds=new Set(),vq='';
 const say=m=>$('#live').textContent=m;
 function eqRender(F){
   const has=f=>F.includes(f);eqF=F;vq=has('vsq')?'ten':'';folds=new Set();hideCard();$('#vsearch').value=vq;$('#tsearch').classList.toggle('has',!!vq);
-  eqCtl=has('hints')||has('fresh')?[]:has('c2')?['exper','expersq']:has('more')?[...LONG]:['exper','expersq','tenure','tenursq','marrmale','marrfem','singfem',...(has('tweaked')||has('stale')?['nonwhite']:[])];
+  eqCtl=has('hints')||has('fresh')||has('q2m')?[]:has('c2')?['exper','expersq']:has('more')?[...LONG]:['exper','expersq','tenure','tenursq','marrmale','marrfem','singfem',...(has('tweaked')||has('stale')?['nonwhite']:[])];
   openG=new Set(has('long')?['+more']:has('more')?['controls','interactions']:[]);
   drawEq();drawTray();
 }
 // the tray lists every variable that is not in the equation
 function trayVars(){
   const has=f=>eqF.includes(f);
-  return [...Object.keys(V).filter(v=>V[v][0]!='built'&&v!='educ'&&(v!='occupation'||has('bigcat')||has('many'))),...(has('many')?MANY:[]),...(has('hints')||has('fresh')?[]:['expersq','tenursq'])].filter(v=>!eqCtl.includes(v)&&(!vq||v.toLowerCase().includes(vq)));
+  return [...Object.keys(V).filter(v=>V[v][0]!='built'&&(v!='educ'||has('q2m'))&&(v!='occupation'||has('bigcat')||has('many'))),...(has('many')?MANY:[]),...(has('hints')||has('fresh')?[]:['expersq','tenursq'])].filter(v=>!eqCtl.includes(v)&&(!vq||v.toLowerCase().includes(vq)));
 }
 function drawTray(){
   const vs=trayVars(),has=f=>eqF.includes(f),sw=$('#tsw'),had=document.activeElement==$('#vsearch');
@@ -1429,7 +1601,7 @@ function drawTray(){
 }
 const termBtn=t=>`<button class="term" draggable="true" data-var="${t}" data-eq aria-label="${t}${V[t]&&V[t][5]?', '+V[t][5]:''}. Delete removes it, Alt with the arrow keys moves it, Space opens its details">${t}</button>`;
 function eqHtml(grouped,nMore){
-  const has=f=>eqF.includes(f),long=has('long'),y=long?'log_hourly_wage_deflated_to_1976_dollars':'lwage',x=long?'years_of_completed_formal_education':'educ',op='<span class="op">+</span>';
+  const has=f=>eqF.includes(f),long=has('long'),y=long?'log_hourly_wage_deflated_to_1976_dollars':'lwage',x=long?'years_of_completed_formal_education':has('q2m')?'educ_female':'educ',op='<span class="op">+</span>';
   const gs=[...new Set(eqCtl.map(kindOf).filter(k=>k!='v'))],folded=nMore?gs.slice(-nMore):[],seen=new Set();
   let h=`<span class="tk" role="listitem"><span class="term fix" data-full="${y}" title="${y}. Outcome, set on the Estimand page">${y}</span><span class="op">=</span></span><span class="tk" role="listitem"><span class="term voi fix" data-full="${x}" title="${x}. Variable of interest, set on the Estimand page">${x}</span></span>`;
   for(const t of eqCtl){const k=kindOf(t);
@@ -1532,9 +1704,12 @@ const robHolds=r=>Math.sign(r[2])==Math.sign(ROB[0][2])&&pT(r[2]/r[3],r[4]-r[5])
 const ROBR=(v=>`${Nplus(Math.min(...v))}% to ${Nplus(Math.max(...v))}% wage per year of education`)(ROB.map(r=>pct(r[2])));
 function render(F,step){
   const has=f=>F.includes(f);
-  $$('[data-tree]').forEach(e=>e.innerHTML=tree(F,step,storyOf(cur)));
+  $('#plist').innerHTML=plist(F);
+  {const g=listOf(cur).G.find(g=>g.id==gmG)||PGRP.find(g=>g.id==gmG),m=$('.gmenu');m.dataset.anchor='#gmenu-'+g.id;m.setAttribute('aria-label',g.name+': group menu');
+   $('#gdel-h').textContent=`Delete the group “${g.name}”?`;$('#gdel-d').textContent=`Its ${g.projects.length} projects move to Projects. No project is deleted.`}$$('[data-tree]').forEach(e=>e.innerHTML=tree(F,step,storyOf(cur)));
   eqRender(F);cleanRender(has('survey'),has('marked'),has('hints'),has('ren'));dataRender(has('w2'));questionRender(F);
   $('#sq').value=has('sgrown')?LONGQ:'';$('#sfiles').hidden=!has('sgrown');startSync();
+  $('#ingrp').innerHTML=`${ic('folder','sm')}<span>In <b>${inGroup}</b></span>`;$('#ingrp').title=`The new project is filed in ${inGroup}`;
   const [mt,mf]=coefTable({id:'m',small:has('small'),shown:has('shown'),sechange:has('sechange'),tweaked:has('tweaked'),r1:has('r1'),more:has('more')});
   $('#mt').innerHTML=mt;$('#mfoot').innerHTML=mf;
   $('#sample').innerHTML=`0 rows lost to missing values · <button class="chip" title="Standard error type" aria-label="Standard error type: ${has('sechange')?'HC3':'HC1'} robust. Change it">SE: ${has('sechange')?'HC3':'HC1'} ${ic('chevd','sm')}</button> ${has('small')?'+ HC3 · under 250 rows':has('sechange')?'your choice':'default'} ${infoB('Why this SE type','se')}`;
@@ -1646,13 +1821,14 @@ $('#leg-check').innerHTML=legend();
 $$('[data-tap]').forEach(e=>{const [l,...o]=e.dataset.tap.split('|');e.outerHTML=tapH(l,o)});
 
 // ---------- navigation ----------
-const frame=$('#frame');let revNow=false,helpKey=null,cur=S[0],sticky={collapsed:false,detailed:false},forceD=null,W=1512,H=945;
+const frame=$('#frame');let revNow=false,helpKey=null,inGroup='Dissertation',gmG='diss',cur=S[0],sticky={collapsed:false,detailed:false},forceD=null,W=1512,H=945;
 $('#idx').innerHTML=[...new Set(S.map(s=>s.g))].map(g=>`<span class="idx-g"><b>${g}</b>${S.filter(s=>s.g==g).map(s=>`<button data-idx="${s.id}" class="${s.isNew?'new':''}">${s.label}</button>`).join('')}</span>`).join('');
 function go(id,fromIndex){
   closeX(true);pin=null;
   const s=S.find(x=>x.id==id)||S[0],prev=cur,keep=document.activeElement&&document.activeElement.dataset.keep;
   const slide=!fromIndex&&prev.step=='model'&&!prev.flags.includes('est')&&s.id=='model-first-estimate'&&!matchMedia('(prefers-reduced-motion:reduce)').matches&&$('#eqcard').getBoundingClientRect().top;
   if(s.id=='help-why-link')helpKey=helpKey||'se';else if(s.step=='settings')helpKey=null;
+  if(fromIndex){inGroup='Dissertation';gmG='diss'} // the index draws start-in-group from Dissertation's plus, and the group menu on Dissertation
   cur=s;revNow=!fromIndex&&prev.id=='lock-dialog'&&s.id=='result'; // the result animates in only on the first showing after the lock
   if(fromIndex||s.flags.includes('detailed')||s.flags.includes('collapsed')) sticky={collapsed:s.flags.includes('collapsed'),detailed:s.flags.includes('detailed')};
   if(forceD!=null) sticky.detailed=!!forceD;
@@ -1663,20 +1839,26 @@ function go(id,fromIndex){
   $$('[data-if],[data-not]').forEach(e=>{const a=(e.dataset.if||'').split(' ').filter(Boolean),n=(e.dataset.not||'').split(' ').filter(Boolean);e.hidden=!a.every(f=>F.includes(f))||n.some(f=>F.includes(f))});
   $('#asm-s').classList.toggle('on',F.includes('pop'));$('#lock-s').classList.toggle('on',F.includes('lockdlg'));
   $$('[data-step]').forEach(e=>e.classList.toggle('cur',e.dataset.step==s.step));
-  const st=STAGE[s.step]||'', SY=storyOf(s), oq=SY.Q.find(q=>q.k==SY.open), sessStage=!oq?'Datasets':st&&st!='Datasets'?st:STAGE[oq.steps[oq.steps.length-1]], inSess=s.step!='start';
+  const st=STAGE[s.step]||'', SY=storyOf(s), oq=SY.Q.find(q=>q.k==SY.open), sessStage=!oq?'Datasets':st&&st!='Datasets'?st:STAGE[oq.steps[oq.steps.length-1]];
   $$('[data-stage-icon]').forEach(e=>e.firstElementChild.setAttribute('href','#'+STI[sessStage]));
-  const ro=$('#rail-open');ro.classList.toggle('open',inSess);const pn=projName(s);ro.title=pn+' · '+sessStage;ro.setAttribute('aria-label',`${pn}, in ${sessStage}${inSess?', open now':''}. Show its datasets and estimands`);ro.setAttribute('aria-expanded',F.includes('flyout'));
-  $('#side-open .nm').textContent=$('.fly b').textContent=pn;$('.fly').setAttribute('aria-label',pn+': datasets and estimands');$('#sessmenu').setAttribute('aria-expanded',F.includes('smenu'));
-  $('#side-open').title=pn+', in '+sessStage;
+  if(s.step!='start')$('#side-open').title=projName(s)+', in '+sessStage;$('#nmenu-b').setAttribute('aria-expanded',F.includes('nmenu'));$('#pmove-b').setAttribute('aria-expanded',F.includes('pmove'));
+  $('#gdel-s').classList.toggle('on',F.includes('gdel'));
+  // a sidebar menu grows from the button that opens it
+  for(const m of $$('.pop[data-anchor]')) if(m.offsetParent){const a=$(m.dataset.anchor).getBoundingClientRect(),f=frame.getBoundingClientRect(),z=+frame.style.zoom||1;m.style.left=(a.left-f.left)/z+'px';m.style.top=(a.bottom-f.top)/z+4+'px'}
   const cr=!st?'':!oq?'Datasets · '+SY.open:s.step=='question'?'Estimands':QT[oq.k]+' · '+st;$('#crumb').textContent=$('#crumb').title=cr;$('#crumb').hidden=!st;$('#ttl').textContent=s.title;
+  $('#ttl').classList.toggle('sr',s.step=='question'); // the Estimand page's top bar shows only its breadcrumb (4.1); the heading stays for screen readers
   const d=sticky.detailed,lab=`Explanations: ${d?'Detailed':'Concise'}. Press to switch to ${d?'Concise':'Detailed'}`;
   $$('.coin').forEach(b=>{b.title=lab;b.setAttribute('aria-label',lab)});$('#coinlab').textContent=d?'Detailed':'Concise';
   if(F.includes('addterm')) tab(F.includes('logref')?'log':F.includes('pw')?'power':F.includes('inter')?'inter':'dum');
   $('#w-spec').textContent='SPEC '+s.spec;$('#w-title').textContent=s.g+' · '+s.label;$('#w-note').textContent=s.note;
   $$('[data-idx]').forEach(b=>b.setAttribute('aria-current',b.dataset.idx==s.id));
   $('#body').scrollTop=0; if(location.hash.slice(1)!=s.id&&!document.documentElement.classList.contains('nt')) history.replaceState(null,'','#'+s.id);
-  drawEq();drawPlots();
+  drawEq();drawPlots();clampQ();
   popInView();
+  // moving on from a new estimand's page: its question replaces the skeleton with a short crossfade (4.1), instant under reduced motion
+  const was=storyOf(prev).Q,made=SY.Q.find(q=>!pend(q)&&was.some(p=>p.k==q.k&&pend(p))),mr=made&&$(`.side [data-q="${made.k}"]`);
+  if(mr&&!fromIndex&&!still()){const g=document.createElement('span');g.className='qt skx';g.setAttribute('aria-hidden','true');g.innerHTML='<span class="sk skq"></span><span class="sk skc"></span>';mr.append(g);
+    g.animate([{opacity:1},{opacity:0}],{duration:200,easing:'cubic-bezier(.23,1,.32,1)'}).onfinish=()=>g.remove();mr.querySelector('.qt').animate([{opacity:0},{opacity:1}],{duration:200,easing:'cubic-bezier(.23,1,.32,1)'})}
   const vt=F.includes('vcol')||F.includes('vren')?$('#tsecs [data-var="tenure"]'):F.includes('vbuilt')?$('#eqcard [data-eq][data-var="tenursq"]'):null;
   if(vt) showCard(vt,true,F.includes('vbuilt'),F.includes('vren'));
   if(XOPEN[s.id]) openX($(XOPEN[s.id]+' [data-xopen]'),fromIndex);
@@ -1684,15 +1866,19 @@ function go(id,fromIndex){
   if(s.step=='settings'){const sc=$('#sc-settings .scroll'),e=s.id=='help-why-link'&&$(`[data-why="${helpKey}"]`);sc.scrollTop=0;
     if(e){sc.scrollTop=(e.getBoundingClientRect().top-sc.getBoundingClientRect().top)/(+frame.style.zoom||1);if(!fromIndex)e.querySelector('h3').focus({preventScroll:true})}}
   if(F.includes('pw')&&!fromIndex){$('#nmi').focus();$('#nmi').select()}
+  if($('#gname')&&!fromIndex){$('#gname').focus();$('#gname').select()}
   // the first Estimate: the equation slides from the middle of the step to the top, and the results and the decision bar fade in
   if(slide){const c=$('#eqcard'),dy=(slide-c.getBoundingClientRect().top)/(+frame.style.zoom||1);
     c.animate([{transform:`translateY(${dy}px)`},{transform:'none'}],{duration:300,easing:'cubic-bezier(.23,1,.32,1)'});
     for(const e of [$('#sc-model>.cols'),$('#abar')]) e.animate([{opacity:0},{opacity:1}],{duration:260,delay:120,easing:'ease-out',fill:'backwards'})}
   // focus moves into an open dialog (never onto an action that can't be undone), and back to the row or button that opened it
   if(!fromIndex){const dl=openDialog();
-    if(dl&&PARENT[s.id]) (keep&&dl.querySelector(`[data-keep="${keep}"]`)||PARENT[prev.id]&&dl.querySelector('[role=tab][aria-selected=true]')||dl.querySelector('[data-autofocus]')||dl.querySelector('.pri')||dl.querySelector('button,a,input')||dl).focus({preventScroll:true});
-    else if(PARENT[prev.id]==s.id) $$({'model-joint':'[data-tb]','model-addterm-est':'[data-nv]'}[prev.id]||`[data-go="${ROWOF[prev.id]||prev.id}"]`).find(e=>e.offsetParent)?.focus({preventScroll:true});}
+    if(dl&&PARENT[s.id]) (keep&&dl.querySelector(`[data-keep="${keep}"]`)||PARENT[prev.id]==s.id&&dl.querySelector(`[data-go="${prev.id}"]`)||PARENT[prev.id]&&dl.querySelector('[role=tab][aria-selected=true]')||[...dl.querySelectorAll('[data-autofocus]')].filter(e=>e.offsetParent).pop()||dl.querySelector('.pri')||dl.querySelector('button,a,input')||dl).focus({preventScroll:true});
+    else if(PARENT[prev.id]==s.id) $$({'model-joint':'[data-tb]','model-addterm-est':'[data-nv]','group-rename':'#gmenu-'+gmG,'group-delete':'#gmenu-'+gmG}[prev.id]||`[data-go="${ROWOF[prev.id]||prev.id}"]`).find(e=>e.offsetParent)?.focus({preventScroll:true});}
 }
+// a question longer than two lines is cut at a word, so the row's arrow still follows the visible text; the row's tooltip holds it whole
+function clampQ(){for(const q of $$('.side .ql')){if(!q.offsetParent)continue;const t=q.firstChild,w=q.dataset.t.split(' '),over=()=>q.scrollHeight>q.clientHeight+1;t.data=w.join(' ')+'\u2060';
+  while(over()&&w.length>1){w.pop();t.data=w.join(' ').replace(/[,;:]$/,'')+'…\u2060'}}}
 // a builder that opens in a page that scrolls is brought fully into view
 function popInView(){const pp=$$('#body .pop').find(e=>e.offsetParent);if(pp){const b=$('#body'),dd=(pp.getBoundingClientRect().bottom-b.getBoundingClientRect().bottom)/(+frame.style.zoom||1)+12;if(dd>0)b.scrollTop+=dd}}
 // ---------- builders on an estimated Model step (5.5): the small plus (new variable) and Test (specification tests) open their builder over the step
@@ -1737,7 +1923,7 @@ const startGo=()=>{const q=$('#sq').value.trim(),f=!$('#sfiles').hidden;if(q||f)
 $('#sq').addEventListener('input',startSync);
 $('#sq').addEventListener('keydown',e=>{if(e.key=='Enter'&&!e.shiftKey){e.preventDefault();startGo()}});
 $('#sgo').onclick=startGo;$('#sclip').onclick=()=>{$('#sfiles').hidden=false;startSync();$('#sq').focus()};$('#sfx').onclick=()=>{$('#sfiles').hidden=true;startSync();$('#sclip').focus()};
-const openDialog=()=>(xOn()&&$('#xcard'))||$('.scrim.on [role=dialog]')||$$('.pop[role=dialog],.pop[role=menu]').find(e=>e.offsetParent);
+const openDialog=()=>(xOn()&&$('#xcard'))||$('.scrim.on [role=dialog],.scrim.on [role=alertdialog]')||$$('.pop[role=dialog],.pop[role=menu],.os[role=dialog],.os[role=menu]').find(e=>e.offsetParent);
 // the build menu suggests a name from the recipe; the user can type over it before the variable is made (each dummy has its own name in the table)
 const SUGG={log:'log_tenure',power:'exper_sq',inter:'educ_female',resc:'wage_x100'};
 function tab(k){$$('[data-tab]').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab==k));$$('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!=k);$('#nmf').hidden=!SUGG[k];$('#nmi').value=SUGG[k]||'';$('#nme').textContent='';$('#nmadd').hidden=false;$('#nmi').removeAttribute('aria-invalid')}
@@ -1758,14 +1944,14 @@ document.addEventListener('click',e=>{
   const r=e.target.closest('[role=radio],[role=switch]');
   if(r){if(r.matches('[role=switch]')) r.setAttribute('aria-checked',r.getAttribute('aria-checked')!='true');else pick(r);return}
   const t=e.target.closest('[data-idx],[data-go],[data-help],[data-act],[data-tab],[data-collapse],[data-fold],[data-size],[data-info]');
-  if(!t){if(['sidebar-flyout','robustness-addrow','help-why-contents'].includes(cur.id)&&!e.target.closest('[role=dialog],[role=menu]')) go(PARENT[cur.id]);return}
+  if(!t){if(['new-menu','group-menu','project-menu','project-move','add-dataset','file-samples','robustness-addrow','help-why-contents'].includes(cur.id)&&!e.target.closest('[role=dialog],[role=menu]')) go(PARENT[cur.id]);return}
   if(t.tagName=='A') e.preventDefault();
   if(t.dataset.idx){helpKey=null;go(t.dataset.idx,true)}
-  else if(t.dataset.go){helpKey=null;go(t.dataset.go)}
+  else if(t.dataset.go){helpKey=null;inGroup=t.dataset.ingroup||inGroup;gmG=t.dataset.gm||gmG;go(t.dataset.go)}
   else if(t.dataset.help){helpKey=t.dataset.help;go('help-why-link')}
   else if(t.dataset.tab) tab(t.dataset.tab);
   else if(t.dataset.size) setSize(...t.dataset.size.split('x').map(Number));
-  else if(t.hasAttribute('data-fold')){const b=t.nextElementSibling;b.hidden=!b.hidden;t.setAttribute('aria-expanded',!b.hidden)}
+  else if(t.hasAttribute('data-fold')){const c=t.getAttribute('aria-controls'),b=c?document.getElementById(c):t.nextElementSibling;b.hidden=!b.hidden;t.setAttribute('aria-expanded',!b.hidden);clampQ()}
   else if(t.hasAttribute('data-collapse')){const b=t.closest('.card').querySelector('.hd').nextElementSibling;b.hidden=!b.hidden}
   else{const p=pin;if(t.dataset.act=='collapse')sticky.collapsed=!sticky.collapsed;else sticky.detailed=!sticky.detailed;go(PARENT[cur.id]&&t.dataset.act=='collapse'?PARENT[cur.id]:cur.id);if(p&&p.at==cur.id){pin=p;$(PINS[p.k]).hidden=false;popInView()}}
 });
@@ -1789,13 +1975,14 @@ document.addEventListener('keydown',e=>{
     if(e.key.startsWith('Arrow')) return}
   const rd=e.target.closest('[role=radio]');
   if(rd&&e.key.startsWith('Arrow')){const g=[...rd.closest('[role=radiogroup]').querySelectorAll('[role=radio]')],d=e.key=='ArrowRight'||e.key=='ArrowDown'?1:-1;e.preventDefault();return pick(g[(g.indexOf(rd)+d+g.length)%g.length])}
+  if(e.key=='Enter'&&e.target.id=='gname') return go(PARENT[cur.id]);
   if(e.target.closest('input,textarea,select,[contenteditable]'))return;
   if(e.key=='ArrowRight')step(1);if(e.key=='ArrowLeft')step(-1)});
 const fit=()=>{frame.style.zoom=Math.min(1,$('#stage').clientWidth/W);drawEq();drawPlots()};
 addEventListener('resize',fit);addEventListener('hashchange',()=>{helpKey=null;go(location.hash.slice(1),true)});
 $$('i[data-xb]').forEach(e=>e.outerHTML=xbtn());
 icons(document);go(location.hash.slice(1)||'start',true);fit();
-document.fonts?.ready.then(drawEq);
+document.fonts?.ready.then(()=>{drawEq();clampQ()});
 
 // ---------- self-check: every state, in Concise and in Detailed, at 1512 by 945 (strict: nothing scrolls but cards marked as scrolling inside)
 // and at 1280 by 800 (the page may scroll down with the decision bar pinned; nothing is clipped or overlaps).
@@ -1822,14 +2009,18 @@ window.selfCheck=()=>{
       if(cur.id!=s.id||$('#sc-'+s.step).hidden||!$(`[data-idx="${s.id}"]`)) bad.push(tag+'the index does not reach it');
       for(const e of $$('[data-go]')) if(!S.some(x=>x.id==e.dataset.go)) bad.push(tag+'data-go '+e.dataset.go);
       for(const e of $$('[data-help]')) if(!INFO.some(x=>x[0]==e.dataset.help)) bad.push(tag+'info link without its own entry: '+e.dataset.help);
-      // the sidebar and the flyout draw exactly this state's story: two sections, Datasets (one entry per dataset, then Add dataset) and Estimands
-      // (one entry per estimand with its dataset chip, then New estimand); the section and the entry the user is in are open and no other;
-      // each dataset and each estimand lists its own reached steps, an estimand's in the order Estimand, Specify (Model, Check), Conclude
-      // (Result, Robustness, Report); an exploratory estimand carries its symbol and tooltip, a planned one no marker
+      // the sidebar draws exactly this state's story: two sections, Datasets (one entry per dataset) and Estimands (one entry per estimand
+      // with its dataset chip); the section and the entry the user is in are open and no other;
+      // each dataset and each estimand lists its own reached steps, an estimand's from Specify (Model, Check) to Conclude (Result, Robustness,
+      // Report) under its own row, which is its page and is highlighted there (^); a new estimand not yet moved on from is a skeleton (…);
+      // an exploratory estimand carries its compass and tooltip, a planned one no marker
       if(s.step!='start'){const SY=storyOf(s),F=s.flags,inQ=SY.Q.some(q=>q.k==SY.open),on=e=>e.getAttribute('aria-expanded')=='true'?'*':'',cs=k=>k+(k==s.step?'*':'');
-        const sig=box=>$$(box+' [data-tree]>.sect').map(x=>x.querySelector('.stg span').textContent+on(x.querySelector('.stg'))+'['+[...x.querySelectorAll(':scope>.steps>.ent,:scope>.steps>.nav')].map(e=>e.matches('.ent')?e.querySelector('.nm,.ql').textContent+(e.querySelector('.chip')?'@'+e.querySelector('.chip').textContent:'')+(e.querySelector('.xpl[title^="Exploratory: started after seeing the result of"]')?'!':'')+on(e.querySelector('.stg'))+':'+[...e.querySelectorAll('[data-s]')].map(b=>b.dataset.s+(b.matches('.cur')?'*':'')):e.textContent.trim()).join('|')+']').join(' ');
-        const want=`Datasets${inQ?'':'*'}[${SY.D.map(([n,st])=>n+(SY.open==n?'*':'')+':'+st.map(k=>SY.open==n?cs(k):k)).join('|')}|Add dataset]`+(SY.Q.length?` Estimands${inQ?'*':''}[${SY.Q.map(q=>QT[q.k]+'@'+q.ds+(q.expl?'!':'')+(SY.open==q.k?'*':'')+':'+q.steps.map(k=>SY.open==q.k?cs(k):k)).join('|')}|New estimand]`:'');
-        for(const box of ['.side','.fly']) if(sig(box)!=want) bad.push(tag+box+' shows '+sig(box)+' but the story is '+want);
+        const sig=box=>$$(box+' [data-tree]>.sect').map(x=>x.querySelector('.stg span').textContent+on(x.querySelector('.stg'))+'['+[...x.querySelectorAll(':scope>.steps>.ent,:scope>.steps>.nav')].map(e=>{if(!e.matches('.ent'))return e.textContent.trim();
+          const b=e.querySelector(':scope>.stg'),hr=b.matches('.cur')&&b.getAttribute('aria-current')=='step'?'^':'',st=':'+[...e.querySelectorAll('[data-s]')].map(n=>n.dataset.s+(n.matches('.cur')?'*':''));
+          return b.matches('.qsk')?'…'+hr+st:(e.matches('.q')?e.querySelector('.ql').dataset.t:e.querySelector('.nm').textContent)+(e.querySelector('.chip')?'@'+e.querySelector('.chip').textContent:'')+(e.querySelector('.xpl[title^="Exploratory: started after seeing the result of"]')?'!':'')+on(b)+hr+st}).join('|')+']').join(' ');
+        const want=`Datasets${inQ?'':'*'}[${SY.D.map(([n,st])=>n+(SY.open==n?'*':'')+':'+st.map(k=>SY.open==n?cs(k):k)).join('|')}]`+(SY.Q.length?` Estimands${inQ?'*':''}[${SY.Q.map(q=>{const op=SY.open==q.k,hr=op&&s.step=='question'?'^':'',st=':'+q.steps.filter(k=>k!='question').map(k=>op?cs(k):k);
+          return pend(q)?'…'+hr+st:QT[q.k]+'@'+q.ds+(q.expl?'!':'')+(op?'*':'')+hr+st}).join('|')}]`:'');
+        for(const box of ['.side']) if(sig(box)!=want) bad.push(tag+box+' shows '+sig(box)+' but the story is '+want);
         const pre=(L,st)=>st.every((k,i)=>k==L[i]),oq=SY.Q.find(q=>q.k==SY.open),inS=!!STAGE[s.step]&&s.step!='loading',own=oq?oq.steps:(SY.D.find(d=>d[0]==SY.open)||[0,[]])[1];
         if(!SY.D.length) bad.push(tag+'a project with no dataset in Datasets');
         for(const [n,st] of SY.D) if(!pre(PREP,st)) bad.push(tag+n+': Datasets steps out of order: '+st);
@@ -1840,7 +2031,7 @@ window.selfCheck=()=>{
           if(q.expl&&!SY.Q.slice(0,i).some(p=>p.k==q.expl&&p.steps.includes('result'))) bad.push(tag+'an exploratory estimand with no earlier look to point at')});
         if(inS&&!own.includes(s.step)) bad.push(tag+'the open step is not under the open dataset or estimand');
         if(inS&&oq&&oq.steps.includes('check')&&!F.includes('est')) bad.push(tag+'Check in the sidebar before an estimate');
-        const lab=sticky.collapsed?$('#rail-open').title:$('#side-open').title,stg=!oq?'Datasets':['result','robustness','report'].includes(s.step)?'Conclude':STAGE[s.step]=='Specify'?'Specify':null;
+        const lab=$('#side-open').title,stg=!oq?'Datasets':['result','robustness','report'].includes(s.step)?'Conclude':STAGE[s.step]=='Specify'?'Specify':null;
         if(inS&&stg&&!lab.endsWith(stg)) bad.push(tag+'the project symbol says "'+lab+'", not '+stg)}
       // nothing scrolls except a card marked as scrolling inside; at 1280 by 800 the page itself may scroll down, with the decision bar pinned
       for(const e of $$('#frame *')){if(!vis(e))continue;const cs=getComputedStyle(e),dy=e.scrollHeight-e.clientHeight,dx=e.scrollWidth-e.clientWidth;
@@ -1901,16 +2092,137 @@ window.selfCheck=()=>{
       {const ok=e=>e.closest('#sc-start')||(e.matches('#qcard .field>label')&&e.textContent=='Question')||e.matches('#hyp th,#x-b th')||(e.dataset.idx&&S.find(x=>x.id==e.dataset.idx).step=='start');
         const hit=[...$$('#frame *'),...$$('#idx [data-idx]')].filter(e=>vis(e)&&!ok(e)).flatMap(e=>[...[...e.childNodes].filter(n=>n.nodeType==3).map(n=>n.data),e.getAttribute('title')||'',e.getAttribute('aria-label')||'',e.getAttribute('placeholder')||'']).find(t=>/\bquestions?\b/i.test(ALLOWQ.reduce((a,r)=>a.replace(r,''),t)));
         if(hit) bad.push(tag+'"question" where the app means the estimand: "'+hit.trim().slice(0,70)+'"')}
-      // each estimand's first step is Estimand; in Detailed its page's notes open with the one-line definition, and Concise doesn't show it
-      if($$('[data-tree] [data-s=question]').some(b=>b.textContent!='Estimand')) bad.push(tag+'an estimand\'s first step is not called Estimand');
+      // an estimand's row is its page (4.1, 5.4): no nested Estimand step and no guide line for one, no icon but the exploratory compass (and its fold
+      // arrow), every question starting at one edge. A new estimand's row is a skeleton exactly while its page is being written: then it is the current
+      // row, named for screen readers, a one-line bar and a chip that shimmer, still under reduced motion. The Estimand page's top bar is only its breadcrumb
+      {const SY=storyOf(s),oq=SY.Q.find(q=>q.k==SY.open),writing=s.step=='question'&&!!oq&&pend(oq),rows=$$('.side .ent.q'),vsk=$$('.side .qsk').filter(vis);
+        if($$('#frame [data-s=question]').length) bad.push(tag+'an estimand has a nested Estimand step');
+        for(const e of rows){const st=e.querySelector(':scope>.steps'),b=e.querySelector(':scope>.stg');
+          if(st&&(b.matches('.qsk')||!st.querySelector(':scope>.nav'))) bad.push(tag+'an estimand row has a guide line with no step under it');
+          const icn=[...b.querySelectorAll('svg')].filter(i=>!i.closest('.xpl')&&!i.matches('.tw'));if(icn.length) bad.push(tag+'an estimand row shows an icon other than the exploratory compass: '+icn.map(i=>i.querySelector('use')?.getAttribute('href')).join(', '))}
+        const xs=new Set(rows.map(e=>e.querySelector(':scope>.stg>.qt')).filter(q=>q&&vis(q)).map(q=>Math.round(q.getBoundingClientRect().left*2)/2));if(xs.size>1) bad.push(tag+'the estimands do not start at one edge: '+[...xs].join(', '));
+        if(writing!=!!vsk.length||vsk.length>1) bad.push(tag+(writing?'the Estimand page being written has no skeleton row':'a skeleton row shows where no Estimand page is being written'));
+        for(const k of vsk){if(!k.matches('.cur')||k.getAttribute('aria-current')!='step') bad.push(tag+'the skeleton row is not the current, highlighted row');
+          if(k.getAttribute('aria-label')!='New estimand, being written') bad.push(tag+'the skeleton row is named "'+k.getAttribute('aria-label')+'"');
+          if(k.querySelectorAll('.qt>.sk').length!=2||!k.querySelector('.skq')||!k.querySelector('.skc')||k.textContent.trim()) bad.push(tag+'the skeleton row is not a one-line question and a chip');
+          document.documentElement.classList.toggle('nt',false);const an=getComputedStyle(k.querySelector('.sk')).animationName;document.documentElement.classList.toggle('nt',true);
+          if(matchMedia('(prefers-reduced-motion:reduce)').matches?an!='none':an=='none') bad.push(tag+(an=='none'?'the skeleton does not shimmer':'the skeleton shimmers under reduced motion'))}
+        if(s.step=='question'&&($$('.top *').some(e=>vis(e)&&!e.closest('.sr')&&+getComputedStyle(e).fontWeight>=600&&e.textContent.trim())||!vis($('#crumb')))) bad.push(tag+'the Estimand page\'s top bar is not only its breadcrumb');
+        if(!['question','start'].includes(s.step)&&(!vis($('#ttl'))||$('#ttl').matches('.sr')||$('#ttl').textContent!=s.title)) bad.push(tag+'the top bar lost its title')}
+      // in Detailed the Estimand page's notes open with the one-line definition, and Concise doesn't show it
       if(s.step=='question'){const m=$('#margin .mn'),def=/^An estimandis the quantity you set out to estimate: (the coefficient on your variable of interest, for a given outcome, unit and reading|here, .+, per person, read as causal)\.$/;
         if(d?!(m&&vis(m)&&def.test(m.textContent)):$$('#frame *').some(e=>vis(e)&&[...e.childNodes].some(n=>n.nodeType==3&&/quantity you set out to estimate/.test(n.data)))) bad.push(tag+(d?'Detailed does not open the page with what an estimand is':'Concise shows the definition of an estimand'))}
-      // a new project is named after its first dataset or estimand; the open project's row, the rail and the flyout agree
+      // the projects list (4.1): Open project only in New's menu, never in the sidebar; the rail holds only its actions (expand, New project,
+      // Open project) with a Settings gear pinned to its bottom, and no group or project circle; a project sits in at most one group; the open project
+      // shows once and in sight; a drag lifts one project flat over one highlighted target, its own place dashed
+      {const LS=listOf(s),all=[...LS.G.flatMap(g=>g.projects),...LS.L],dup=all.find((p,i)=>all.indexOf(p)!=i),txt=e=>[...[...e.childNodes].filter(n=>n.nodeType==3).map(n=>n.data),e.title,e.getAttribute('aria-label')||''].join(' ');
+        if(dup) bad.push(tag+'a project sits in two places: '+dup);
+        const shown=$$('.side .sess:not(.lift) .nm').map(e=>e.textContent),twice=shown.find((n,i)=>shown.indexOf(n)!=i);
+        if(twice) bad.push(tag+'"'+twice+'" is listed twice in the sidebar');
+        for(const g of $$('.side .gp')){const n=g.querySelectorAll(':scope>.sessrow>.sess').length,h=$(`[aria-controls="${g.id}"]`);if(h&&h.title!=h.querySelector('.nm').textContent+': '+n+' projects') bad.push(tag+'a group\'s count disagrees with its projects: '+h.title)}
+        if($$('.side *').some(e=>/Open project/.test(txt(e)))) bad.push(tag+'Open project shows in the sidebar');
+        if(!$$('.nmenu [role=menuitem]').some(e=>e.textContent.trim().startsWith('Open project'))) bad.push(tag+'New\'s menu has no Open project');
+        if($$('.side #side-open').length!=(LS.open?1:0)||(s.step!='start'&&!sticky.collapsed&&!vis($('#side-open')))) bad.push(tag+'the open project is not in sight in the sidebar');
+        const rail=[...$('.rail').children];
+        if(rail.map(e=>e.getAttribute('aria-label')).join()!='Expand sidebar,New project,Open project,Settings'||rail.some(e=>!e.matches('button.circ')||!e.title)) bad.push(tag+'the rail holds more than its actions: '+rail.map(e=>e.getAttribute('aria-label')||e.tagName).join(', '));
+        if(sticky.collapsed){const g=rail[rail.length-1],r=g.getBoundingClientRect(),rr=$('.rail').getBoundingClientRect();
+          if(!vis(g)||g.dataset.go!='settings'||g.title!='Settings'||g.querySelector('use')?.getAttribute('href')!='#gear'||rr.bottom-r.bottom>20||r.top-rail[2].getBoundingClientRect().bottom<200) bad.push(tag+'the collapsed rail has no Settings gear pinned to its bottom')}
+        if($('.side [data-go="settings"] use')?.getAttribute('href')!='#gear') bad.push(tag+'the sidebar\'s Settings row does not use the gear');
+        // the plus (4.1): the Groups heading, each group's row and the open project's Datasets and Estimands headings carry one plus, named and titled
+        // New group, New project in <group>, Add dataset or New estimand, a target of at least 24 by 24, the last control at the far right end of its
+        // row: on a group's row its dots sit just before it, 4px apart and level, and the tab order is the row, its dots, then its plus. A project's row
+        // carries none. It shows only under the pointer or focus (the hover states and the open file chooser draw it), clear of the row's text; a group's
+        // folder never hides, and nothing in the row moves when the plus shows. The section headings start where v11 drew them. No always-visible
+        // "New …" or "Add …" row is left anywhere in the sidebar (§10), and every foldable row and every project row says whether it is open
+        const addRows=$$('.side button,.side .nav').filter(e=>!e.closest('[role=menu]')&&/^(New|Add) \S/.test(e.textContent.trim()));
+        if(addRows.length) bad.push(tag+'the sidebar draws a row for adding: '+addRows.map(e=>e.textContent.trim()).join(', '));
+        for(const r of $$('.side [data-fold],.side .sess:not(.lift)')){const c=r.getAttribute('aria-controls'),b=c?document.getElementById(c):r.matches('[data-fold]')?r.nextElementSibling:null,op=!!b&&!b.hidden;
+          if(r.getAttribute('aria-expanded')!=String(op)) bad.push(tag+'"'+r.textContent.trim()+'" has aria-expanded '+r.getAttribute('aria-expanded')+' but is drawn '+(op?'open':'closed'))}
+        const V11H=20; // v11 drew the section headings' text 20px in from the sidebar's edge: its 12px padding and the heading's 8px
+        for(const h of [$('.side .sech'),$$('.side h2').find(h=>h.textContent.trim()=='Projects')]){if(!h||!vis(h))continue;const t=document.createRange();t.selectNodeContents(h.firstChild);
+          const x=t.getBoundingClientRect().left-$('.side').getBoundingClientRect().left;if(Math.abs(x-V11H)>.5) bad.push(tag+'the '+h.textContent.trim()+' heading starts '+Math.round(x*10)/10+'px in, not '+V11H+'px as in v11')}
+        const pl=$$('.side .gplus'),gh=$$('.side .gh'),sx=$$('.side [data-tree]>.sect'),hp=$$('.side .sechrow>.gplus'),F=s.flags;
+        const want=F.includes('plush')?hp:F.includes('plusg')?pl.filter(p=>p.dataset.ingroup=='Labour economics'):F.includes('pluss')?[$('#sx-q').previousElementSibling.lastElementChild]:F.includes('addds')?[$('#addds-b')]:[];
+        if(hp.length!=(LS.G.length+LS.L.length?1:0)||[...gh,...sx.map(x=>x.querySelector(':scope>.strow>.stg'))].some(h=>!h||h.parentElement.querySelectorAll(':scope>.gplus').length!=1)||pl.length!=hp.length+gh.length+sx.length) bad.push(tag+'the Groups heading, each group and the Datasets and Estimands headings do not carry one plus each');
+        if($$('.side .sessrow').some(r=>r.querySelector(':scope>.sess:not(.lift)')&&r.querySelector(':scope>.gplus'))) bad.push(tag+'a project\'s row carries a plus');
+        for(const p of pl){const row=p.parentElement,g=row.querySelector(':scope>.gh'),sg=row.querySelector(':scope>.stg'),ov=row.querySelector(':scope>.ov'),own=g||sg||row.querySelector('.sech'),an=p.getAttribute('aria-label'),
+            nm=g?'New project in '+g.querySelector('.nm').textContent:sg?{Datasets:'Add dataset',Estimands:'New estimand'}[sg.querySelector('span').textContent]:'New group';
+          if(!own)continue; // a plus on any other row is reported above
+          if(an!=nm||p.title!=nm) bad.push(tag+'a plus is named "'+an+'" with the tooltip "'+p.title+'", not "'+nm+'"');
+          const seq=[own,ov,p].filter(Boolean);
+          if(seq.some((e,k)=>k&&!(seq[k-1].compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING))||[...row.querySelectorAll('button,a,input,[tabindex]')].pop()!=p) bad.push(tag+'the plus "'+nm+'" does not follow its '+(g?'row and its dots':'heading')+' in the tab order, last in its row');
+          if(g&&vis(g)){const fo=g.querySelector(':scope>svg');if(!fo||!vis(fo)||getComputedStyle(fo).opacity!='1') bad.push(tag+'the folder of '+g.querySelector('.nm').textContent+' hides'+(getComputedStyle(p).opacity!='0'?' while its plus shows':''))}
+          if(!vis(p))continue;const r=p.getBoundingClientRect(),cx=(r.left+r.right)/2,pL=cx-p.offsetWidth/2,pR=cx+p.offsetWidth/2,rr=row.getBoundingClientRect(),tx=document.createRange(); // measured as shown, at full scale
+          if(g){tx.setStartBefore(g.firstElementChild);tx.setEndAfter(g.querySelector('.nm'))}else if(sg)tx.selectNode(sg.querySelector('span'));else tx.selectNodeContents(own);
+          if(p.offsetWidth<24||p.offsetHeight<24) bad.push(tag+'the plus "'+nm+'" is '+p.offsetWidth+' by '+p.offsetHeight);
+          if(Math.abs(rr.right-8-pR)>.5) bad.push(tag+'the plus "'+nm+'" is not the last control at the right end of its row');
+          if(ov){const o=ov.getBoundingClientRect(),oR=(o.left+o.right+ov.offsetWidth)/2;if(Math.abs(pL-4-oR)>.5||Math.abs(o.top+o.bottom-r.top-r.bottom)>2) bad.push(tag+'the dots are not just before the plus "'+nm+'"')}
+          if(tx.getBoundingClientRect().right>(ov?ov.getBoundingClientRect().left:pL)) bad.push(tag+'the plus "'+nm+'" covers its row\'s text');
+          const snap=()=>[row,...row.querySelectorAll('*')].filter(e=>!e.closest('.gplus,.ov')).map(e=>{const b=e.getBoundingClientRect();return [b.left,b.top,b.width,b.height].map(v=>Math.round(v*2)/2).join()}).join('|'),had=row.classList.contains('hov');
+          row.classList.remove('hov');const off=snap();row.classList.add('hov');const on=snap();row.classList.toggle('hov',had);
+          if(off!=on) bad.push(tag+'something in the row of the plus "'+nm+'" moves when the plus shows');
+          if((getComputedStyle(p).opacity!='0')!=want.includes(p)&&!row.matches(':hover,:focus-within')) bad.push(tag+'the plus "'+nm+'" '+(want.includes(p)?'does not show under the pointer':'shows with no pointer or focus on its row'))}
+        // a group's menu button is three vertical dots, a project's three horizontal ones, and every group's opens that group's own menu (4.1). A row's dots
+        // show only under the pointer or focus, or while their menu is open, and nothing in a project's row moves when they show
+        // the dots move exactly as the plus does, at rest and shown, with and without reduced motion: the same fade, timing and resting scale
+        // (checked where every kind of row is drawn, since the CSS doesn't vary by state; each transition is finished before reading, so the scale read is settled)
+        {const ref=$('.side .gplus'),R=document.documentElement.classList,set=(e,h)=>{e.parentElement.classList.toggle('hov',h);getComputedStyle(e).opacity;e.getAnimations().forEach(a=>a.finish())},
+            tr=e=>{const c=getComputedStyle(e);return [c.transitionProperty,c.transitionDuration,c.transitionTimingFunction,c.scale].join(' / ')};
+          if(ref&&s.id=='sidebar-expanded'){R.toggle('nt',false);
+            for(const o of $$('.side .sessrow>.ov:not([aria-expanded=true])')){const row=o.parentElement;if(row.matches(':has(:focus-visible)'))continue;
+              const p=row.querySelector(':scope>.gplus')||ref,had=[row.classList.contains('hov'),p.parentElement.classList.contains('hov')],got=[];
+              for(const h of [false,true]){set(o,h);set(p,h);got.push([tr(o),tr(p)])}
+              set(o,had[0]);set(p,had[1]);const d=got.find(([x,y])=>x!=y);
+              if(d){bad.push(tag+'the dots of "'+row.textContent.trim().slice(0,24)+'" do not move as the plus does: '+d.join(' vs '));break}}
+            R.toggle('nt',true)}}
+        for(const o of $$('.side .sessrow>.ov')){const row=o.parentElement,g=row.querySelector(':scope>.gh'),h=o.querySelector('use')?.getAttribute('href'),gn=g&&g.querySelector('.nm').textContent;
+          if(h!=(g?'#dotsv':'#dots')) bad.push(tag+(g?'the menu button of '+gn+' uses '+h+', not three vertical dots':'a project\'s menu button uses '+h));
+          if(g&&(o.dataset.go!='group-menu'||PGRP.find(x=>x.id==o.dataset.gm)?.name!=gn)) bad.push(tag+'the menu button of '+gn+' does not open its own menu');
+          const should=row.classList.contains('hov')||o.getAttribute('aria-expanded')=='true';
+          if((getComputedStyle(o).opacity!='0')!=should&&!row.matches(':hover,:has(:focus-visible)')) bad.push(tag+'the dots of "'+row.textContent.trim().slice(0,24)+'" '+(should?'do not show':'show with no pointer or focus on their row'));
+          if(g||!vis(row))continue;const snap=()=>[row,...row.querySelectorAll('*')].filter(e=>!e.closest('.ov')).map(e=>{const b=e.getBoundingClientRect();return [b.left,b.top,b.width,b.height].map(v=>Math.round(v*2)/2).join()}).join('|'),had=row.classList.contains('hov');
+          row.classList.toggle('hov',false);const off=snap();row.classList.toggle('hov',true);const on=snap();row.classList.toggle('hov',had);
+          if(off!=on) bad.push(tag+'something in the row of "'+row.textContent.trim().slice(0,24)+'" moves when its dots show')}
+        if(s.id=='sidebar-expanded') for(const g of LS.G){$('#gmenu-'+g.id).click();const b=$('#gmenu-'+g.id),m=$('.gmenu'),r=b.getBoundingClientRect(),mr=m.getBoundingClientRect(),it=$$('.gmenu [role=menuitem]').map(e=>e.textContent.trim());
+          if(cur.id!='group-menu'||!vis(m)||b.getAttribute('aria-expanded')!='true'||!m.getAttribute('aria-label').startsWith(g.name+':')||Math.abs(mr.left-r.left)>1||mr.top<r.bottom||mr.top-r.bottom>8||!/^Rename/.test(it[0])||!/^Delete group/.test(it[1])||!m.contains(document.activeElement)) bad.push(tag+'the menu of '+g.name+' does not open from its dots, under them, with Rename and Delete group');
+          go(s.id,true)}
+        // a folding row's arrow sits right after its name or heading, 4px from the visible text and level with its last line; the dots and plus never cover it
+        for(const a of $$('.side .tw')){if(!vis(a))continue;const p=a.previousSibling,rg=document.createRange();if(!p){bad.push(tag+'an arrow with no text before it');continue}
+          rg.selectNodeContents(p);const rs=[...rg.getClientRects()].filter(x=>x.width),t=p.nodeType==3?rs[rs.length-1]:p.getBoundingClientRect(),r=a.getBoundingClientRect(),who='"'+a.parentElement.textContent.trim().slice(0,24)+'"';
+          if(!t||Math.abs(r.left-t.right-4)>.75||Math.abs(r.top+r.bottom-t.top-t.bottom)>4) bad.push(tag+'the arrow of '+who+' is not right after its text');
+          const row=a.closest('.sessrow,.strow,.sechrow');if(!row)continue;const had=row.classList.contains('hov');row.classList.toggle('hov',true);const ar=a.getBoundingClientRect();
+          for(const c of row.querySelectorAll(':scope>.ov,:scope>.gplus')){const cr=c.getBoundingClientRect();if(cr.left<ar.right&&cr.right>ar.left&&cr.top<ar.bottom&&cr.bottom>ar.top) bad.push(tag+'the arrow of '+who+' is covered by its '+(c.matches('.ov')?'dots':'plus'))}
+          row.classList.toggle('hov',had)}
+        // New: the visible label is New; its accessible name, New project, contains it (WCAG 2.5.3), and so does its tooltip
+        {const nb=$('.side>.sessrow>.nav[data-go="start"]'),vt=nb?.textContent.trim(),an=nb&&(nb.getAttribute('aria-label')||vt);
+          if(vt!='New'||!an.includes(vt)||an!='New project'||nb.title!='New project') bad.push(tag+'the top button reads "'+vt+'", named "'+an+'": not New, named and titled New project')}
+        const dr=['dragc','drago','dragx'].some(f=>s.flags.includes(f)),lf=$$('.side .lift'),tg=$$('.side .drop');
+        if(dr!=!!lf.length||lf.length>1||tg.length!=lf.length||$$('.side .ghost').length!=lf.length) bad.push(tag+'a drag shows '+lf.length+' lifted rows and '+tg.length+' targets');
+        else if(dr){const a=lf[0].getBoundingClientRect(),b=tg[0].getBoundingClientRect();if(a.bottom<b.top||a.top>b.bottom||a.right<b.left||a.left>b.right) bad.push(tag+'the lifted project does not hang over its target')}}
+      // a new project is named after its first dataset or estimand; the open project's row and its tooltip agree
       if(s.step!='start'){const SY=storyOf(s),nm=$('#side-open .nm').textContent,want=s.flags.includes('survey')?nm:!SY.Q.length?SY.D[0][0]:s.id=='data-question'?QT.q1:nm;
-        if(nm!=want||$('.fly b').textContent!=nm||!$('#rail-open').title.startsWith(nm+' · ')) bad.push(tag+'the project is named "'+nm+'", not after its first dataset or estimand')}
+        if(nm!=want||!$('#side-open').title.startsWith(nm+', in ')) bad.push(tag+'the project is named "'+nm+'", not after its first dataset or estimand')}
       // the start group is centred in its pane on both axes, however tall the box has grown
       if(s.step=='start'){const c=$$('.composer').find(vis).getBoundingClientRect(),b=$('#body').getBoundingClientRect();
         if(Math.abs(c.left+c.right-b.left-b.right)>2||Math.abs(c.top+c.bottom-b.top-b.bottom)>2) bad.push(tag+'the start group is not centred')}
+      // sample datasets (4.1, 5.1): their chips show only on the first launch's start screen, all six, under the box; after the first project they open
+      // from File › Open sample dataset, which lists the six, each with a line saying what it holds. Add dataset opens the system file chooser
+      // directly: no picker in the sidebar and no card of the app's own
+      {const SAMP=['WAGE1','WAGE2','GPA1','HPRICE1','CEOSAL1','401KSUBS'],ch=$$('#frame button.chip').filter(e=>vis(e)&&SAMP.includes(e.textContent.trim())).map(e=>e.textContent.trim()),first=s.id=='start-first',on=s.flags.includes('addds');
+        if(first?ch.join()!=SAMP.join():ch.length) bad.push(tag+(first?'the first launch does not show the six sample chips: '+ch.join(', '):'sample chips show after the first project: '+ch.join(', ')));
+        if(first&&!(vis($('#schips'))&&$('#schips').getBoundingClientRect().top>=$('#sbox').getBoundingClientRect().bottom)) bad.push(tag+'the sample chips are not under the box');
+        const it=$$('.ossub [role=menuitem]').filter(vis);
+        if((s.id=='file-samples')!=!!it.length||(it.length&&(it.map(e=>e.firstChild.textContent.trim()).join()!=SAMP.join()||it.some(e=>{const d=e.querySelector('span');return !d||!vis(d)||!d.textContent.trim()})))) bad.push(tag+'File › Open sample dataset does not list the six samples, each with what it holds, or shows outside file-samples');
+        if($$('.side button').some(b=>b.textContent.trim()=='Choose a file'||b.matches('.chip'))||(on&&$$('#frame .pop').some(vis))) bad.push(tag+'Add dataset draws a picker or a card');
+        if(vis($('.ossheet'))!=on) bad.push(tag+(on?'Add dataset does not open the system file chooser':'the system file chooser shows outside add-dataset'))}
+      // a project started from a group's plus: the start screen names the group in a quiet pill just above the box, never a bordered box, with no remove button
+      {const c=$('#ingrp'),on=s.id=='start-in-group';
+        if(vis(c)!=on) bad.push(tag+(on?'no chip names the group':'the group chip shows outside start-in-group'));
+        if(on&&vis(c)){const cs=getComputedStyle(c),cr=c.getBoundingClientRect(),br=$('#sbox').getBoundingClientRect();
+          if(c.textContent.trim()!='In '+inGroup) bad.push(tag+'the chip reads "'+c.textContent.trim()+'", not In '+inGroup);
+          if(['Top','Right','Bottom','Left'].some(k=>cs['border'+k+'Style']!='none'&&parseFloat(cs['border'+k+'Width'])>0)||/inset|\) 0px 0px 0px [1-9]/.test(cs.boxShadow)||cs.outlineStyle!='none') bad.push(tag+'the group chip is a bordered box');
+          if(c.querySelector('button,a,[tabindex]')) bad.push(tag+'the group chip has a control');
+          if(cr.bottom>br.top||br.top-cr.bottom>16||Math.abs(cr.left+cr.right-br.left-br.right)>2) bad.push(tag+'the group chip is not centred just above the box')}}
       // the start box: a pale lilac hairline with a soft offset shadow, and a strong focus ring; one line high when empty. In start-grown the
       // paperclip, the text and the start arrow share the top line and the file's chip sits under the text, inside the box, after it in the tab order
       if(s.step=='start'&&vis($('#sbox'))){const b=$('#sbox'),cs=getComputedStyle(b),r=b.getBoundingClientRect(),q=$('#sq'),f=$('#sfiles'),row=q.parentElement;
