@@ -37,7 +37,7 @@ $title
 #
 # Ceteris wrote this from the project file. It reads each dataset from data/ exactly as Ceteris loaded it, rebuilds
 # each run's Clean pipeline and built terms from the recipes that run used, re-estimates every run, reruns its tests
-# and prints the results run by run. It needs only pandas and statsmodels.
+# and prints the results run by run. It needs only the libraries below.
 #
 # Ceteris ran Python $python with these libraries; other versions can change the last digits of a result:
 #     pip install $pins
