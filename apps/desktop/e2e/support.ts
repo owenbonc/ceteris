@@ -7,12 +7,20 @@ import path from 'node:path';
 type PageGlobal = typeof globalThis & { ceteris: CeterisApi };
 export type Launched = { ceteris: ElectronApplication; page: Page };
 
+// The packaged app as pnpm package (electron-builder --dir) leaves it for this machine.
+const packaged = path.join(
+  import.meta.dirname,
+  '../release',
+  { darwin: `mac${process.arch === 'arm64' ? '-arm64' : ''}/Ceteris.app/Contents/MacOS/Ceteris`, win32: 'win-unpacked/Ceteris.exe' }[process.platform as string] ??
+    `linux${process.arch === 'arm64' ? '-arm64' : ''}-unpacked/ceteris`,
+);
+
 /**
- * The built app (pnpm build first) under --test-hooks, its settings in userData; env adds harness hooks such as
- * CETERIS_REQUEST_LOG and CETERIS_UPDATE_FEED. Without a feed it makes no update check, so no test reaches the real one.
+ * The packaged app under --test-hooks, its settings in userData; env adds harness hooks such as CETERIS_REQUEST_LOG and
+ * CETERIS_UPDATE_FEED. Without a feed it makes no update check, so no test reaches the real one.
  */
 export const start = (userData: string, env: Record<string, string> = {}) =>
-  electron.launch({ args: ['--test-hooks', path.join(import.meta.dirname, '..')], env: { ...process.env, CETERIS_USER_DATA: userData, ...env } });
+  electron.launch({ executablePath: packaged, args: ['--test-hooks'], env: { ...process.env, CETERIS_USER_DATA: userData, ...env } });
 
 /** start, then its window once the preload has exposed the bridge. */
 export async function launch(userData: string, env: Record<string, string> = {}): Promise<Launched> {

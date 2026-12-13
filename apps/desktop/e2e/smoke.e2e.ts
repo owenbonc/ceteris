@@ -41,6 +41,8 @@ test('the built app opens, its engine reports ready, and nothing is requested ou
   console.log(`engine ready ${String(Math.round(performance.now() - launched))} ms after launch`);
 
   expect(await page.evaluate(() => (globalThis as PageGlobal).ceteris.invoke('app:info'))).toMatchObject({ electron: '45.7.0' });
+  // The suite exercises the app as installers ship it (criterion 25).
+  expect(await ceteris.evaluate(({ app }) => app.isPackaged)).toBe(true);
   const settings = { explanations: 'loud', tipsDone: [], updateDismissed: null } as unknown as Settings;
   const malformed = page.evaluate((input) => (globalThis as PageGlobal).ceteris.invoke('settings:set', input), settings);
   await expect(malformed).rejects.toThrow('explanations');
