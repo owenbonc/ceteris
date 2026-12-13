@@ -9,8 +9,8 @@ import { Chip } from './card';
 type Overlay = { open: boolean; onOpenChange: (open: boolean) => void; title: ReactNode; children: ReactNode };
 
 /**
- * A panel over the right half of the window, at least 600px wide, with the step slightly blurred behind it. finalFocus:
- * where focus goes on close, when that isn't what opened it (Check's peek moves between rows).
+ * A panel over the right half of the window, at least 600px wide, with the step slightly blurred behind it. initialFocus:
+ * where focus starts; finalFocus: where it goes on close, when that isn't what opened it (Check's peek moves between rows).
  */
 export function SidePeek({
   open,
@@ -18,14 +18,15 @@ export function SidePeek({
   title,
   actions,
   footer,
+  initialFocus,
   finalFocus,
   children,
-}: Overlay & { actions?: ReactNode; footer?: ReactNode; finalFocus?: RefObject<HTMLElement | null> }) {
+}: Overlay & { actions?: ReactNode; footer?: ReactNode; initialFocus?: RefObject<HTMLElement | null>; finalFocus?: RefObject<HTMLElement | null> }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Backdrop className="scrim scrim-peek" />
-        <Dialog.Popup className="peek" finalFocus={finalFocus}>
+        <Dialog.Popup className="peek" initialFocus={initialFocus} finalFocus={finalFocus}>
           <header className="peek-head">
             <Dialog.Title className="peek-title">{title}</Dialog.Title>
             <div className="card-actions">

@@ -84,6 +84,7 @@ function CheckStep({ project, thread, dataset, run }: { project: Project; thread
   const [busy, setBusy] = useState(false);
   const rows = useRef(new Map<CardId, HTMLButtonElement>());
   const back = useRef<HTMLElement | null>(null);
+  const done = useRef<HTMLButtonElement>(null);
   const { explanations } = useSettings();
 
   useEffect(() => {
@@ -169,7 +170,14 @@ function CheckStep({ project, thread, dataset, run }: { project: Project; thread
     if (open === null) return;
     setOpen(ORDER[(ORDER.indexOf(open) + step + ORDER.length) % ORDER.length] ?? open);
   };
-  back.current = open === null ? null : (rows.current.get(open) ?? null);
+  // Kept after closing, so the peek's close finds the row of the card it showed last.
+  if (open !== null) back.current = rows.current.get(open) ?? null;
+
+  // Moving to another card can unmount what had focus; focus stays in the peek, so Escape and the keys keep working.
+  useEffect(() => {
+    const popup = document.querySelector<HTMLElement>('.peek');
+    if (open !== null && popup && !popup.contains(document.activeElement)) done.current?.focus();
+  }, [open]);
 
   // Up and down move between cards without closing, unless a control that uses those keys has focus.
   useEffect(() => {
@@ -360,6 +368,7 @@ function CheckStep({ project, thread, dataset, run }: { project: Project; thread
         onOpenChange={(next) => {
           if (!next) setOpen(null);
         }}
+        initialFocus={done}
         finalFocus={back}
         title={
           open && (
@@ -399,6 +408,7 @@ function CheckStep({ project, thread, dataset, run }: { project: Project; thread
               {open === 'mlr2' && <MarkReasoned saved={savedCard(thread.id, thread.cards, 'mlr2')} />}
               {open === 'mlr4' && <MarkReasoned saved={savedCard(thread.id, thread.cards, tab)} />}
               <Button
+                ref={done}
                 variant="primary"
                 onClick={() => {
                   setOpen(null);

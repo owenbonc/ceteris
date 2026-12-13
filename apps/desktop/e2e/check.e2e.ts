@@ -1,0 +1,216 @@
+// Check on WAGE1: open the assumption cards, move between them by keyboard, answer a reasoning card, lock with cards
+// still open, then lock a different model after a look and meet Why switch. Model isn't on this branch yet, so each
+// project is seeded with the domain's own functions and opened as a double-click on its file would.
+import type { Channel, ChannelInput, ColumnMeta, LogEntry, Project, Run } from '@ceteris/contracts';
+import { addDataset, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, unlock } from '@ceteris/project';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import * as support from './support';
+
+let dir: string;
+let ceteris: ElectronApplication;
+let page: Page;
+
+const shots = path.join(import.meta.dirname, 'screenshots');
+const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
+const at = (minute: number) => `2026-12-13T09:${String(minute).padStart(2, '0')}:00.000Z`;
+const question = 'What is the effect of education on wages?';
+// The engine's hash of an empty pipeline or recipe list: SHA-256 of its canonical JSON.
+const empty = createHash('sha256').update('[]').digest('hex');
+const invoke = <C extends Channel>(channel: C, input?: ChannelInput<C>) => support.invoke(page, channel, input);
+
+const run = (id: string, regressors: string[], minute: number): Run => ({
+  id,
+  threadId: 't1',
+  createdAt: at(minute),
+  spec: { outcome: 'lwage', regressors, se: 'HC1' },
+  pipelineHash: empty,
+  recipeHash: empty,
+  tests: [],
+});
+const MODEL = ['educ', 'exper', 'expersq', 'tenure', 'tenursq', 'female', 'married'];
+
+/**
+ * A project on WAGE1 with run A estimated; switched: A was locked and looked at, then unlocked, and run B (A plus
+ * nonwhite) is the latest. Saved to a file and closed, ready to open.
+ */
+async function seed(name: string, switched: boolean): Promise<string> {
+  const bytes = await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'));
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  const names = new TextDecoder().decode(bytes).split('\n')[0]?.trim().split(',') ?? [];
+  const numeric = new Set(['wage', 'educ', 'exper', 'tenure', 'numdep', 'expersq', 'tenursq']);
+  const columns = names.map((n): ColumnMeta => (n === 'lwage' ? { name: n, kind: 'log', logOf: 'wage' } : { name: n, kind: numeric.has(n) ? 'numeric' : 'binary' }));
+  const id = `check-${name}`;
+  const created = createProject({ id, name: question, track: 'data-first', now: at(0) });
+  const entries: LogEntry[] = [];
+  const step = (change: { project: Project; entries: LogEntry[] }): Project => {
+    entries.push(...change.entries);
+    return change.project;
+  };
+  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [], overlap: [], logHistory: [] }, now: at(1) }));
+  project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
+  project = editEstimand(project, {
+    threadId: 't1',
+    estimand: { text: question, outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(3) } },
+  });
+  project = step(recordRun(project, { run: run('A', MODEL, 4), clean: [], terms: [], n: 526, now: at(4) }));
+  if (switched) {
+    project = step(lock(project, { threadId: 't1', runId: 'A', openCards: ['mlr2', 'mlr4'], now: at(5) }));
+    entries.push({ type: 'look', at: at(5), runId: 'A', threadId: 't1' });
+    project = markLooked(project, { runId: 'A', at: at(5) });
+    project = step(unlock(project, { threadId: 't1', now: at(6) }));
+    project = step(recordRun(project, { run: { ...run('B', [...MODEL, 'nonwhite'], 7), parentId: 'A' }, clean: [], terms: [], n: 526, now: at(7) }));
+  }
+  project = reach(reach(project, { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
+  await invoke('project:create', { project: created, groupId: null });
+  await invoke('project:addData', { projectId: id, hash, name: 'wage1.csv', bytes: new Uint8Array(bytes) });
+  await invoke('project:appendLog', { projectId: id, entries });
+  await invoke('project:write', { project });
+  const file = path.join(dir, `${name}.ctrs`);
+  await support.saveTo(ceteris, file);
+  await invoke('project:save', { projectId: id, as: false, analysis: '', versions });
+  await invoke('project:close', { projectId: id, analysis: '', versions });
+  return file;
+}
+
+/** Opens the project, which lands on the furthest step its estimand reached, then goes to Check from the sidebar. */
+async function open(file: string, lands = 'Check') {
+  await ceteris.evaluate(({ BrowserWindow }, target) => {
+    BrowserWindow.getAllWindows()[0]?.webContents.send('ceteris:project:openRequested', { path: target });
+  }, file);
+  await expect(page.locator('.top-title')).toHaveText(lands, { timeout: 60_000 });
+  if (lands !== 'Check') await page.locator('.side').getByText('Check', { exact: true }).click();
+  await expect(page.locator('.top-title')).toHaveText('Check');
+}
+
+async function size(width: number, height: number) {
+  await ceteris.evaluate(
+    ({ BrowserWindow }, [w, h]) => {
+      BrowserWindow.getAllWindows()[0]?.setContentSize(w ?? 0, h ?? 0);
+    },
+    [width, height],
+  );
+  await page.waitForTimeout(400);
+}
+
+async function shoot(name: string) {
+  await size(1512, 945);
+  await page.screenshot({ path: path.join(shots, `check-${name}-1512.png`) });
+  await size(1280, 800);
+  await page.screenshot({ path: path.join(shots, `check-${name}-1280.png`) });
+  await size(1512, 945);
+}
+
+const row = (name: string) => page.getByRole('button', { name: new RegExp(name) });
+const peek = () => page.getByRole('dialog');
+const peekTitle = () => peek().locator('.peek-title');
+
+// Each test on a fresh app, so closing one test's changed project never waits on a save question.
+test.beforeEach(async () => {
+  dir = await mkdtemp(path.join(tmpdir(), 'ceteris-e2e-check-'));
+  await mkdir(shots, { recursive: true });
+  ({ ceteris, page } = await support.launch(path.join(dir, 'user-data')));
+});
+
+test.afterEach(async () => {
+  await ceteris.close();
+  await rm(dir, { recursive: true, force: true });
+});
+
+test('WAGE1: the cards by keyboard, a reasoning card answered, and a lock with cards open', async () => {
+  await open(await seed('first', false));
+  // Every check has run on Example 7.6's sort of model: RESET, Breusch-Pagan, White and Jarque-Bera.
+  await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
+  await expect(row('MLR.1 Linear').getByRole('img').first()).not.toHaveAccessibleName('Not checked');
+  await expect(row('MLR.2 Random').getByRole('img').first()).toHaveAccessibleName("Can't be tested");
+  await expect(row('Influential points')).toContainText('above the cut-off');
+  // Rule 5: the bar shows the precision only. educ's estimate in Example 7.6's sort of model is near 0.08; no estimate is offered.
+  const bar = page.locator('.decision-bar');
+  await expect(bar).toContainText('Smallest effect this model could detect');
+  await expect(bar).toContainText('SE of educ');
+  await page.waitForTimeout(500);
+  await shoot('list');
+
+  // By keyboard: Enter opens the focused row, the down key moves on without closing, Escape returns focus to the row.
+  await row('MLR.1 Linear').focus();
+  await page.keyboard.press('Enter');
+  await expect(peekTitle()).toContainText('MLR.1 Linear in parameters');
+  await expect(peek().locator('svg.plot')).toBeVisible();
+  await shoot('mlr1');
+  await page.keyboard.press('ArrowDown');
+  await expect(peekTitle()).toContainText('MLR.3 No perfect collinearity');
+  await page.keyboard.press('ArrowDown');
+  await expect(peekTitle()).toContainText('MLR.2 Random sampling');
+  await shoot('mlr2');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await expect(peekTitle()).toContainText('MLR.5 Homoskedasticity');
+  await shoot('mlr5');
+  await page.keyboard.press('ArrowUp');
+  await expect(peekTitle()).toContainText('MLR.4 Zero conditional mean');
+  await page.keyboard.press('Escape');
+  await expect(peek()).toHaveCount(0);
+  await expect(row('MLR.4 Zero')).toBeFocused();
+
+  // A reasoning card answered: a candidate named, its signs guessed, the bias it implies, and the card's mark.
+  await page.keyboard.press('Enter');
+  await peek().getByRole('button', { name: 'Name a variable left out of the model' }).click();
+  await peek().getByRole('textbox', { name: 'Name a candidate' }).fill('ability');
+  await page.keyboard.press('Enter');
+  await peek().getByRole('radio', { name: 'Raises it' }).click();
+  await peek().getByRole('radio', { name: 'Together' }).click();
+  await expect(peek()).toContainText('Likely upward bias');
+  await peek().getByRole('textbox', { name: 'Note for the report' }).fill('No ability measure in WAGE1.');
+  await peek().getByRole('button', { name: 'Mark as reasoned through' }).click();
+  await expect(peek().getByRole('button', { name: 'Reasoned through' })).toHaveAttribute('aria-pressed', 'true');
+  await shoot('ovb');
+  await peek().getByRole('tab', { name: 'Measurement error' }).click();
+  await shoot('measurement');
+  await peek().getByRole('tab', { name: 'Bad controls' }).click();
+  await shoot('badcontrols');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await expect(peekTitle()).toContainText('MLR.6 Normality');
+  await shoot('mlr6');
+  await page.keyboard.press('ArrowDown');
+  await expect(peekTitle()).toContainText('Influential points');
+  await shoot('influence');
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowUp');
+  await expect(peekTitle()).toContainText('MLR.3 No perfect collinearity');
+  await shoot('mlr3');
+  await page.keyboard.press('Escape');
+
+  // Lock with cards open: the dialog lists them and Lock anyway locks; Result opens.
+  await page.getByRole('button', { name: 'Lock and see result' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog.getByRole('heading')).toHaveText('Lock with 2 assumptions open?');
+  await expect(dialog).toContainText('MLR.2 Random sampling');
+  await expect(dialog).toContainText('MLR.4 Zero conditional mean · 1 of 4 reasoned');
+  await expect(dialog.getByRole('button', { name: 'Back to the assumptions' })).toBeFocused();
+  await shoot('lock-dialog');
+  await dialog.getByRole('button', { name: 'Lock anyway' }).click();
+  await expect(page.locator('.top-title')).toHaveText('Result', { timeout: 60_000 });
+});
+
+test('WAGE1: locking a different model after a look asks Why switch, and the answer goes with the lock', async () => {
+  await open(await seed('switched', true), 'Robustness');
+  await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
+  // Detailed adds the notes beside the list and inside each card.
+  await page.getByRole('button', { name: 'Detailed explanations' }).click();
+  await shoot('list-detailed');
+  await row('MLR.4 Zero').click();
+  await shoot('ovb-detailed');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Detailed explanations' }).click();
+  await page.getByRole('button', { name: 'Lock and see result' }).click();
+  const dialog = page.getByRole('alertdialog');
+  const why = dialog.getByRole('textbox', { name: /Why switch to this model\?/ });
+  await expect(why).toBeVisible();
+  await why.fill('nonwhite affects both schooling and pay, so it belongs.');
+  await shoot('why-switch');
+  await dialog.getByRole('button', { name: 'Lock anyway' }).click();
+  await expect(page.locator('.top-title')).toHaveText('Result', { timeout: 60_000 });
+});
