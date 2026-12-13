@@ -202,8 +202,10 @@ def _six_figures(column: pd.Series) -> np.ndarray:
     return np.where(np.isfinite(rounded) & (x != np.round(x)), rounded, x) + 0.0
 
 
-def rows(frame: pd.DataFrame, offset: int, limit: int) -> RowsResult:
-    """One page of the data grid, with each row's position in the original file."""
+def rows(frame: pd.DataFrame, offset: int, limit: int, positions: list[int] | None = None) -> RowsResult:
+    """One page of the data grid, with each row's position in the original file; positions: only those, in order."""
+    if positions is not None:
+        frame = frame.loc[[position for position in positions if position in frame.index]]
     page = frame.iloc[offset : offset + limit]
     return {
         "total": len(frame),

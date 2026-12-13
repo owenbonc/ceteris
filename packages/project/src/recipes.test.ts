@@ -1,7 +1,7 @@
-import type { Dataset, Estimand, Project, TermRecipe } from '@ceteris/contracts';
+import type { CleanBlock, Dataset, Estimand, Project, TermRecipe } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
 import { at, hash, Story, wage1 } from './fixtures.test-util';
-import { askOnAnotherDataset, changeRecipe, changeTerms, editEstimand, recipeFixed, renameColumn, renameTerm, usedBy } from './index';
+import { askOnAnotherDataset, changeClean, changeRecipe, changeTerms, editEstimand, recipeFixed, renameColumn, renameTerm, usedBy } from './index';
 
 const educsq: TermRecipe = { id: 'sq', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
 const educsqFemale: TermRecipe = { id: 'ix', name: 'educsq_female', kind: 'interaction', inputs: ['educsq', 'female'], params: {} };
@@ -129,13 +129,44 @@ describe('changeRecipe saves a changed recipe as a new one (5.5)', () => {
 });
 
 describe('renaming a column', () => {
-  it('is one change: the Rename block, logged as a sample change, and every recipe built on the column follows it', () => {
+  it('is one change: the Rename block, never a sample change, and every recipe built on the column follows it', () => {
     const s = story(true);
     s.apply(renameColumn(s.project, { dataset: hash('a'), column: 'educ', to: 'schooling', blockId: 'b1', pipelineHash: hash('e'), now: at(5) }));
     const own = s.project.datasets[0];
     expect(own?.clean).toEqual([{ id: 'b1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]);
     expect(own?.terms[0]?.inputs).toEqual(['schooling']);
-    expect(s.log.at(-1)).toMatchObject({ type: 'sampleChange', change: 'added', pipelineHash: hash('e') });
+    expect(s.log.filter((e) => e.type === 'sampleChange')).toEqual([]);
+  });
+});
+
+describe('a Rename block a recipe relies on (criterion 5)', () => {
+  const renamed = () => {
+    const s = story(true);
+    return s.apply(renameColumn(s.project, { dataset: hash('a'), column: 'educ', to: 'schooling', blockId: 'b1', pipelineHash: hash('e'), now: at(5) }));
+  };
+  const clean = (s: Story, blocks: CleanBlock[]) => s.apply(changeClean(s.project, { dataset: hash('a'), clean: blocks, pipelineHash: hash('f'), now: at(6) }));
+  const block = (s: Story) => s.project.datasets[0]?.clean[0] as Extract<CleanBlock, { kind: 'rename' }>;
+  const educsqInputs = (s: Story) => termsOf(s.project).find((r) => r.id === 'sq')?.inputs;
+
+  it.each([
+    ['switched off', (s: Story) => [{ ...block(s), enabled: false }], ['educ']],
+    ['deleted', () => [], ['educ']],
+    ['edited', (s: Story) => [{ ...block(s), params: { from: 'educ', to: 'years' } }], ['years']],
+  ] as const)('%s: the recipe follows its column, and a later rename of another column to the old name leaves it meaning the same', (_, next, inputs) => {
+    const s = renamed();
+    clean(s, next(s));
+    expect(educsqInputs(s)).toEqual(inputs);
+    const before = s.project.datasets[0]?.clean ?? [];
+    s.apply(renameColumn(s.project, { dataset: hash('a'), column: 'exper', to: 'schooling', blockId: 'b2', pipelineHash: hash('g'), now: at(7) }));
+    expect(educsqInputs(s)).toEqual(inputs);
+    expect(termsOf(s.project).find((r) => r.id === 'ex')?.inputs).toEqual(['schooling']);
+    expect(s.project.datasets[0]?.clean).toHaveLength(before.length + 1);
+  });
+
+  it('refuses a pipeline that gives a column a built variable’s name, changing nothing', () => {
+    const s = renamed();
+    const taken: CleanBlock = { id: 'b2', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'educsq' } };
+    expect(() => clean(s, [block(s), taken])).toThrow('Another variable is already called educsq');
   });
 });
 

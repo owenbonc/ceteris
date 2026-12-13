@@ -139,7 +139,7 @@ describe('Robustness', () => {
     state.n = 251;
     const { threadId, main } = await locked();
     // Clean changes after the lock: the rows still come from the locked model's own frame.
-    await kit.store.actions.changeClean(hash, [{ id: 'b1', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } }]);
+    await kit.store.actions.changeClean(hash, () => [{ id: 'b1', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } }]);
     const asked = state.asked.length;
     showRobustness(threadId);
     await waitFor(() => {
