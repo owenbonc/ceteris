@@ -37,6 +37,8 @@ function Waiting() {
 /** A diagnostic's reading, then its statistic under the model's SEs, the classical one beside it and HC3 when it applies. */
 function TestTable({ kinds, tests, view, precision }: { kinds: TestKind[]; tests: Tests; view: RunView; precision: Precision }) {
   const f = formats(precision);
+  // Only RESET depends on the SE type; the LM tests and Jarque-Bera need no SEs column.
+  const variants = kinds.includes('reset');
   const shown = kinds.flatMap((kind) => {
     const test = tests[kind];
     return test?.state === 'shown' ? [test] : [];
@@ -54,23 +56,22 @@ function TestTable({ kinds, tests, view, precision }: { kinds: TestKind[]; tests
           <thead>
             <tr>
               <Th>Test</Th>
-              <Th>SEs</Th>
+              {variants && <Th>SEs</Th>}
               <Th num>Statistic</Th>
               <Th num>p</Th>
             </tr>
           </thead>
           <tbody>
             {shown.map((t) => {
-              // RESET is an F test under the model's SEs; the LM tests and Jarque-Bera don't depend on the SE type.
-              const variants = [
+              const rows = [
                 { ses: t.test === 'reset' ? seLabel(view) : '', statistic: t.statistic, p: t.p },
                 ...(t.classical ? [{ ses: 'classical', ...t.classical }] : []),
                 ...(t.hc3 ? [{ ses: 'HC3', ...t.hc3 }] : []),
               ];
-              return variants.map((v, i) => (
+              return rows.map((v, i) => (
                 <tr key={`${t.test}-${v.ses}`}>
                   <Td>{i === 0 ? NAMES[t.test] : ''}</Td>
-                  <Td>{v.ses}</Td>
+                  {variants && <Td>{v.ses}</Td>}
                   <Td num>{written(t, v.statistic, f.value)}</Td>
                   <Td num>{f.p(v.p)}</Td>
                 </tr>

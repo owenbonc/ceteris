@@ -365,3 +365,9 @@
   resize: vertical;
   min-height: 60px;
 }
+.peek .field > .select {
+  align-self: flex-start;
+}
+.decision-bar .decision-main {
+  align-items: center;
+}

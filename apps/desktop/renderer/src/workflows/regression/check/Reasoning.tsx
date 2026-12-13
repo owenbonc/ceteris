@@ -46,6 +46,8 @@ export function savedCard(threadId: string, cards: CardState[], id: 'mlr2' | Rea
 const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 const pick = <T extends string>(value: unknown, options: readonly T[]): T | null => (options.find((o) => o === value) ?? null);
 const SIGNS = ['+', '-', '?'] as const;
+// A picker's "none" choice: a picker needs a value, and no column of a loaded file is named this.
+const NONE = ':none:';
 
 function Question<T extends string>({ label, value, options, onChange }: { label: string; value: T | null; options: { value: T; label: ReactNode }[]; onChange: (value: T) => void }) {
   return (
@@ -186,10 +188,10 @@ export function Selection({
             <span className="field-label">Do observations come in groups?</span>
             <Select
               label="Do observations come in groups? The grouping column"
-              value={groups ?? ''}
-              options={[{ value: '', label: 'No grouping column' }, ...columns.map((c) => ({ value: c, label: c }))]}
+              value={groups ?? NONE}
+              options={[{ value: NONE, label: 'No grouping column' }, ...columns.map((c) => ({ value: c, label: c }))]}
               onChange={(next) => {
-                saved.save({ answers: { groups: next || null } });
+                saved.save({ answers: { groups: next === NONE ? null : next } });
               }}
             />
           </div>
@@ -502,10 +504,10 @@ export function Proxy({ saved, focus, outcome, columns }: { saved: Saved; focus:
           <span className="field-label">Proxy</span>
           <Select
             label="Proxy column"
-            value={proxy ?? ''}
-            options={[{ value: '', label: 'No column chosen' }, ...columns.filter((c) => c !== focus && c !== outcome).map((c) => ({ value: c, label: c }))]}
+            value={proxy ?? NONE}
+            options={[{ value: NONE, label: 'No column chosen' }, ...columns.filter((c) => c !== focus && c !== outcome).map((c) => ({ value: c, label: c }))]}
             onChange={(next) => {
-              saved.save({ answers: { proxy: next || null } });
+              saved.save({ answers: { proxy: next === NONE ? null : next } });
             }}
           />
         </div>

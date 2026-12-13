@@ -136,11 +136,14 @@ function CheckStep({ project, thread, dataset, run }: { project: Project; thread
     const f = precision === 'full' ? { value: formatFull, p: formatFull } : { value: formatValue, p: formatP };
     const p = (kind: TestKind) => {
       const test = tests[kind];
-      return test?.state === 'shown' ? f.p(test.hc3?.p ?? test.p) : '';
+      if (test?.state !== 'shown') return '';
+      const shown = f.p(test.hc3?.p ?? test.p);
+      // "p < 0.0001" reads as it is; any other value takes an equals sign.
+      return shown.startsWith('<') ? `p ${shown}` : `p = ${shown}`;
     };
     switch (card) {
       case 'mlr1':
-        return tests.reset ? `RESET p = ${p('reset')}` : '';
+        return tests.reset ? `RESET ${p('reset')}` : '';
       case 'mlr3': {
         const highest = diagnose?.vif.reduce((top, v) => (v.value > top ? v.value : top), 0);
         return highest ? `Highest VIF ${f.value(highest)}` : '';
@@ -157,7 +160,7 @@ function CheckStep({ project, thread, dataset, run }: { project: Project; thread
         return status('mlr5') === 'looks-fine' ? 'No evidence against equal spread' : '';
       case 'mlr6':
         if (status('mlr6') === 'violated') return robust ? 'Not needed: robust SEs' : 'Matters for classical SEs in small samples';
-        return status('mlr6') === 'looks-fine' ? `Jarque-Bera p = ${p('jarqueBera')}` : '';
+        return status('mlr6') === 'looks-fine' ? `Jarque-Bera ${p('jarqueBera')}` : '';
       case 'influence': {
         if (!diagnose) return '';
         const n = flagged(diagnose).length;
