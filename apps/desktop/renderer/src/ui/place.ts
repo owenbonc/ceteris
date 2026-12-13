@@ -12,25 +12,19 @@ function place(key: string): Place {
   return found;
 }
 
-export const recallScroll = (key: string): number => places.get(key)?.scroll ?? 0;
-export const rememberScroll = (key: string, top: number): void => {
-  place(key).scroll = top;
-};
-export const recallDraft = (key: string, name: string): unknown => places.get(key)?.drafts.get(name);
-export function rememberDraft(key: string, name: string, value: unknown): void {
-  place(key).drafts.set(name, value);
-}
+// Screens inside the open project carry this prefix, whatever file the project is saved to.
+const IN_PROJECT = 'project/';
 
-/** Forgets every screen whose key starts with prefix: a project's screens once it closes. */
-export function forgetPlaces(prefix: string): void {
-  for (const key of places.keys()) if (key.startsWith(prefix)) places.delete(key);
-}
+/** The key of a screen: one inside the open project is forgotten when the project closes; one outside it is kept. */
+export const placeKey = (inProject: boolean, screen: string): string => (inProject ? IN_PROJECT + screen : screen);
 
-/** The key of a screen inside a project, or of a screen outside any project when projectId is null. */
-export const placeKey = (projectId: string | null, screen: string): string => `${projectId ?? '-'}:${screen}`;
+/** Forgets every screen inside the project: the store calls it once the project closes. */
+export function forgetProjectPlaces(): void {
+  for (const key of places.keys()) if (key.startsWith(IN_PROJECT)) places.delete(key);
+}
 
 /** The key of the screen being shown, which the shell provides; a screen's drafts and scroll go under it. */
-export const PlaceContext = createContext(placeKey(null, 'start'));
+export const PlaceContext = createContext(placeKey(false, 'start'));
 export const usePlaceKey = (): string => useContext(PlaceContext);
 
 /** Put on a screen's scrolling element: it opens where the user left it and remembers where they scroll to. */
@@ -38,9 +32,9 @@ export function useScrollPlace(key: string): RefCallback<HTMLElement> {
   return useCallback(
     (node: HTMLElement | null) => {
       if (!node) return;
-      node.scrollTop = recallScroll(key);
+      node.scrollTop = places.get(key)?.scroll ?? 0;
       const onScroll = () => {
-        rememberScroll(key, node.scrollTop);
+        place(key).scroll = node.scrollTop;
       };
       node.addEventListener('scroll', onScroll, { passive: true });
       return () => {
@@ -56,11 +50,11 @@ export function useScrollPlace(key: string): RefCallback<HTMLElement> {
  * clear() once it is submitted. The screen is remounted for each key, so a value never carries over to another screen.
  */
 export function useDraft<T>(key: string, name: string, initial: T): [T, (value: T) => void, () => void] {
-  const [value, setValue] = useState<T>(() => (recallDraft(key, name) as T | undefined) ?? initial);
+  const [value, setValue] = useState<T>(() => (places.get(key)?.drafts.get(name) as T | undefined) ?? initial);
   const empty = useRef(initial);
   const set = useCallback(
     (next: T) => {
-      rememberDraft(key, name, next);
+      place(key).drafts.set(name, next);
       setValue(next);
     },
     [key, name],

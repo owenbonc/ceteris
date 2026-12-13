@@ -102,10 +102,6 @@
 .ib-sm::after {
   inset: -4px;
 }
-.ib-line {
-  border: 1px solid var(--line);
-  background: var(--surface);
-}
 .ib-circle {
   width: 40px;
   height: 40px;
@@ -761,4 +757,9 @@ tr:last-child td {
 }
 .key-row dd {
   margin: 0;
+}
+
+/* ---------- a screen that failed to draw ---------- */
+.failed {
+  padding: var(--space-5);
 }

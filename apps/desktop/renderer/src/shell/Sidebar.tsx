@@ -14,13 +14,14 @@ import {
   type DragEndEvent,
 } from '@dnd-kit/core';
 import type { ProjectGroup } from '@ceteris/contracts';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { flushSync } from 'react-dom';
 import { actions, useGroups, useRecentProjects, useRoute, useSession, type Route } from '../state';
 import { IconButton, Tip, cx } from '../ui/buttons';
 import { ConfirmDialog } from '../ui/overlays';
 import { Icon, type IconName } from '../ui/icons';
 import { Menu, MenuChoices, MenuItem, MenuSeparator, SubMenu } from '../ui/menu';
-import { attempt } from './failure';
+import { attempt } from '../ui/failure';
 import { STEP_NAMES, library, projectTree, type EstimandEntry, type ProjectRow } from './tree';
 
 /** Picks a file in the system chooser and adds it to the open project (5.1). */
@@ -29,15 +30,15 @@ export async function addDatasetFromFile(): Promise<string | null> {
   return file ? actions.addDataset({ file }) : null;
 }
 
-/** An inline naming field: Enter or leaving it saves, Escape cancels. */
-function NameField({ icon, value, label, hint, onDone }: { icon?: IconName; value: string; label: string; hint: string; onDone: (name: string | null) => void }) {
+/** An inline naming field: Enter or leaving it saves, Escape cancels. byKey: it ended from the keyboard, so focus goes back to its row. */
+function NameField({ icon, value, label, hint, onDone }: { icon?: IconName; value: string; label: string; hint: string; onDone: (name: string | null, byKey: boolean) => void }) {
   const [text, setText] = useState(value);
   // Enter or Escape ends it, and the blur that follows must not end it again.
   const finished = useRef(false);
-  const finish = (name: string | null) => {
+  const finish = (name: string | null, byKey: boolean) => {
     if (finished.current) return;
     finished.current = true;
-    onDone(name?.trim() ? name.trim() : null);
+    onDone(name?.trim() ? name.trim() : null, byKey);
   };
   return (
     <div className="name-field">
@@ -52,10 +53,10 @@ function NameField({ icon, value, label, hint, onDone }: { icon?: IconName; valu
           onFocus={(event) => { event.currentTarget.select(); }}
           onChange={(event) => { setText(event.target.value); }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') finish(text);
-            if (event.key === 'Escape') finish(null);
+            if (event.key === 'Enter') finish(text, true);
+            if (event.key === 'Escape') finish(null, true);
           }}
-          onBlur={() => { finish(text); }}
+          onBlur={() => { finish(text, false); }}
         />
       </div>
       <span className="small muted name-hint" id="name-hint">
@@ -224,6 +225,8 @@ function ProjectItem({
   setNaming,
   folded,
   onFold,
+  onNewGroup,
+  focusRow,
 }: {
   row: ProjectRow;
   groups: ProjectGroup[];
@@ -233,6 +236,8 @@ function ProjectItem({
   setNaming: (naming: Naming | null) => void;
   folded: boolean;
   onFold: () => void;
+  onNewGroup: () => void;
+  focusRow: (id: string) => void;
 }) {
   const { setNodeRef, listeners } = useDraggable({ id: row.id, data: { name: row.name, groupId } });
   if (row.open && naming?.kind === 'renameProject')
@@ -241,8 +246,9 @@ function ProjectItem({
         value={row.name}
         label={`Rename the project ${row.name}`}
         hint="Enter saves, Escape cancels"
-        onDone={(name) => {
+        onDone={(name, byKey) => {
           setNaming(null);
+          if (byKey) focusRow(row.id);
           if (name && name !== row.name) attempt(actions.renameProject(name));
         }}
       />
@@ -255,6 +261,7 @@ function ProjectItem({
           type="button"
           ref={setNodeRef}
           {...listeners}
+          data-row={row.id}
           className="nav sess"
           aria-expanded={row.open ? !folded : undefined}
           onClick={() => {
@@ -278,7 +285,7 @@ function ProjectItem({
               options={[...groups.map((g) => ({ value: g.id, label: g.name })), { value: '', label: 'No group', hint: 'Back to Projects' }]}
             />
             <MenuSeparator />
-            <MenuItem icon="plus" onClick={() => { setNaming({ kind: 'group', moveProject: row.id }); }}>
+            <MenuItem icon="plus" onClick={onNewGroup}>
               New group
             </MenuItem>
           </SubMenu>
@@ -308,7 +315,7 @@ function GroupBlock({ id, label, valid, children }: { id: string; label: string;
   );
 }
 
-function Expanded({ onCollapse }: { onCollapse: () => void }) {
+function Expanded({ onCollapse, collapseRef }: { onCollapse: () => void; collapseRef: Ref<HTMLButtonElement> }) {
   const session = useSession();
   const recent = useRecentProjects();
   const groups = useGroups();
@@ -321,8 +328,15 @@ function Expanded({ onCollapse }: { onCollapse: () => void }) {
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
   const [folded, setFolded] = useState(false);
   const open = session && { id: session.project.id, name: session.project.name, path: session.path };
-  const list = library(recent, groups, open, moved);
+  const list = library(recent ?? [], groups, open, moved);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
+  // A row to focus once it is drawn: where a naming field that closed from the keyboard hands focus back.
+  const [focusing, focusRow] = useState<string | null>(null);
+  useEffect(() => {
+    if (focusing === null) return;
+    document.querySelector<HTMLElement>(`[data-row="${CSS.escape(focusing)}"]`)?.focus();
+    focusRow(null);
+  }, [focusing]);
 
   // The group holding the project just opened opens with it.
   const openId = session?.project.id;
@@ -354,24 +368,31 @@ function Expanded({ onCollapse }: { onCollapse: () => void }) {
     if (!over) return;
     const projectId = String(a.id);
     const groupId = over.id === 'projects' ? null : String(over.id).slice('group:'.length);
-    setMoved({ projectId, groupId });
-    attempt(actions.moveToGroup(projectId, groupId).finally(() => { setMoved(undefined); }));
+    const mine = { projectId, groupId };
+    setMoved(mine);
+    // A later drop may have replaced this one's optimistic move; only this one's is cleared.
+    attempt(actions.moveToGroup(projectId, groupId).finally(() => { setMoved((m) => (m === mine ? undefined : m)); }));
   };
 
-  const finishGroup = (name: string | null) => {
+  const finishGroup = (name: string | null, byKey: boolean) => {
     const moving = naming?.kind === 'group' ? naming.moveProject : undefined;
     setNaming(null);
-    if (!name) return;
+    if (!name) {
+      if (byKey) focusRow(moving ?? 'groups');
+      return;
+    }
     attempt(
       actions.createGroup(name).then(async (group) => {
         setOpenGroups((ids) => new Set(ids).add(group.id));
         if (moving) await actions.moveToGroup(moving, group.id);
+        if (byKey) focusRow(moving ?? group.id);
       }),
     );
   };
-  const newGroup = () => {
+  /** moveProject: the project to file in the new group, from its menu's Move to group. */
+  const newGroup = (moveProject?: string) => {
     setGroupsOpen(true);
-    setNaming({ kind: 'group' });
+    setNaming(moveProject === undefined ? { kind: 'group' } : { kind: 'group', moveProject });
   };
 
   const row = (r: ProjectRow, groupId: string | null) => (
@@ -385,6 +406,8 @@ function Expanded({ onCollapse }: { onCollapse: () => void }) {
       setNaming={setNaming}
       folded={folded}
       onFold={() => { setFolded(!folded); }}
+      onNewGroup={() => { newGroup(r.id); }}
+      focusRow={focusRow}
     />
   );
   const showGroups = !list.empty || naming?.kind === 'group';
@@ -395,7 +418,7 @@ function Expanded({ onCollapse }: { onCollapse: () => void }) {
       <div className="brand">
         <span className="brand-dot" aria-hidden="true" />
         Ceteris
-        <IconButton icon="panel" label="Collapse sidebar" className="brand-end" onClick={onCollapse} />
+        <IconButton ref={collapseRef} icon="panel" label="Collapse sidebar" className="brand-end" onClick={onCollapse} />
       </div>
       <div className="sessrow new-row">
         <Tip label="New project">
@@ -408,7 +431,7 @@ function Expanded({ onCollapse }: { onCollapse: () => void }) {
           <MenuItem icon="folder" shortcut="⌘O" onClick={() => { attempt(actions.openProject(null)); }}>
             Open project…
           </MenuItem>
-          <MenuItem icon="plus" onClick={newGroup}>
+          <MenuItem icon="plus" onClick={() => { newGroup(); }}>
             New group
           </MenuItem>
         </Menu>
@@ -416,7 +439,7 @@ function Expanded({ onCollapse }: { onCollapse: () => void }) {
       <DndContext
         sensors={sensors}
         collisionDetection={pointerWithin}
-        accessibility={{ announcements, screenReaderInstructions: { draggable: 'To move a project to a group from the keyboard, use Move to group in its menu.' } }}
+        accessibility={{ announcements }}
         onDragStart={({ active: a }) => { setActive({ id: String(a.id), name: String(a.data.current?.name), groupId: (a.data.current?.groupId as string | null) ?? null }); }}
         onDragCancel={() => { setActive(null); }}
         onDragEnd={onDragEnd}
@@ -426,12 +449,12 @@ function Expanded({ onCollapse }: { onCollapse: () => void }) {
             <>
               <div className="sechrow hover-row">
                 <h2 className="hf">
-                  <button type="button" className="sech" aria-expanded={groupsOpen} onClick={() => { setGroupsOpen(!groupsOpen); }}>
+                  <button type="button" className="sech" data-row="groups" aria-expanded={groupsOpen} onClick={() => { setGroupsOpen(!groupsOpen); }}>
                     Groups
                     <Icon name="chev" small className="tw" />
                   </button>
                 </h2>
-                <IconButton icon="plus" size="sm" label="New group" className="gplus" onClick={newGroup} />
+                <IconButton icon="plus" size="sm" label="New group" className="gplus" onClick={() => { newGroup(); }} />
               </div>
               {groupsOpen && (
                 <div className="psec">
@@ -446,14 +469,15 @@ function Expanded({ onCollapse }: { onCollapse: () => void }) {
                             value={group.name}
                             label={`Rename the group ${group.name}`}
                             hint="Enter saves, Escape cancels"
-                            onDone={(name) => {
+                            onDone={(name, byKey) => {
                               setNaming(null);
+                              if (byKey) focusRow(group.id);
                               if (name && name !== group.name) attempt(actions.renameGroup(group.id, name));
                             }}
                           />
                         ) : (
                           <div className="sessrow hover-row">
-                            <button type="button" className="nav gh" aria-expanded={isOpen} onClick={() => { toggleGroup(group.id); }}>
+                            <button type="button" className="nav gh" data-row={group.id} aria-expanded={isOpen} onClick={() => { toggleGroup(group.id); }}>
                               <Icon name="folder" />
                               <span className="nm">{group.name}</span>
                               <Icon name="chev" small className="tw" />
@@ -525,10 +549,10 @@ function Expanded({ onCollapse }: { onCollapse: () => void }) {
 }
 
 /** The collapsed rail: the actions only, as in ChatGPT; reaching a project means expanding the sidebar. */
-function Rail({ onExpand }: { onExpand: () => void }) {
+function Rail({ onExpand, expandRef }: { onExpand: () => void; expandRef: Ref<HTMLButtonElement> }) {
   return (
     <aside className="rail" aria-label="Sidebar, collapsed">
-      <IconButton icon="panel" look="circle" side="right" label="Expand sidebar" onClick={onExpand} />
+      <IconButton ref={expandRef} icon="panel" look="circle" side="right" label="Expand sidebar" onClick={onExpand} />
       <IconButton icon="plus" look="circle" side="right" label="New project" onClick={() => { actions.navigate({ screen: 'start', groupId: null }); }} />
       <IconButton icon="folder" look="circle" side="right" label="Open project" onClick={() => { attempt(actions.openProject(null)); }} />
       <IconButton icon="gear" look="circle" side="right" label="Settings" className="rail-end" onClick={() => { actions.navigate({ screen: 'settings', page: 'general' }); }} />
@@ -539,13 +563,20 @@ function Rail({ onExpand }: { onExpand: () => void }) {
 /** Both stay mounted, so folding the sidebar away and back keeps its open groups and sections. */
 export function Sidebar() {
   const [collapsed, setCollapsed] = useState(false);
+  const collapse = useRef<HTMLButtonElement>(null);
+  const expand = useRef<HTMLButtonElement>(null);
+  // The button pressed disappears with its side, so focus moves to the one that brings it back.
+  const fold = (next: boolean) => {
+    flushSync(() => { setCollapsed(next); });
+    (next ? expand : collapse).current?.focus();
+  };
   return (
     <>
       <div className="side-wrap" hidden={collapsed}>
-        <Expanded onCollapse={() => { setCollapsed(true); }} />
+        <Expanded collapseRef={collapse} onCollapse={() => { fold(true); }} />
       </div>
       <div className="side-wrap" hidden={!collapsed}>
-        <Rail onExpand={() => { setCollapsed(false); }} />
+        <Rail expandRef={expand} onExpand={() => { fold(false); }} />
       </div>
     </>
   );

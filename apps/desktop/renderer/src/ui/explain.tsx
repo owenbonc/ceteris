@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react';
 import { actions, useSettings } from '../state';
 import { Tip } from './buttons';
+import { attempt } from './failure';
 import { Icon } from './icons';
 
 /** The top bar's icon: flips like a coin between Concise (lines) and Detailed (book); a second press mid-flip turns it back. */
@@ -16,7 +17,7 @@ export function Coin() {
         className="coin"
         aria-label={label}
         aria-pressed={detailed}
-        onClick={() => void actions.setSettings({ ...settings, explanations: detailed ? 'concise' : 'detailed' })}
+        onClick={() => { attempt(actions.setSettings({ ...settings, explanations: detailed ? 'concise' : 'detailed' })); }}
       >
         <span className="coin-faces">
           <span className="coin-face">

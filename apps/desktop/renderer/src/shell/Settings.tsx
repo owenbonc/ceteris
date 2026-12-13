@@ -6,7 +6,7 @@ import { Coin } from '../ui/explain';
 import { About, HowTo, RuleEntry, WHY, entryExtra } from '../ui/help';
 import { Menu, MenuItem } from '../ui/menu';
 import { usePlaceKey, useScrollPlace } from '../ui/place';
-import { attempt } from './failure';
+import { attempt, plainMessage } from '../ui/failure';
 import { TopBar } from './StepFrame';
 
 const PAGES: [SettingsPage, string][] = [
@@ -56,7 +56,10 @@ function AboutPage() {
   const engine = useEngineStatus();
   const [version, setVersion] = useState<string | null>(null);
   useEffect(() => {
-    void window.ceteris.invoke('app:info').then((info) => { setVersion(info.version); });
+    window.ceteris.invoke('app:info').then(
+      (info) => { setVersion(info.version); },
+      (error: unknown) => { setVersion(`Couldn't read the version: ${plainMessage(error)}`); },
+    );
   }, []);
   const running =
     engine.state === 'ready'

@@ -214,6 +214,9 @@ const NOTICES: [string, string, string][] = [
   ['SciPy', 'distributions', 'BSD 3-Clause'],
   ['statsmodels', 'estimation and tests', 'BSD 3-Clause'],
   ['Electron', 'the desktop shell', 'MIT'],
+  ['React', 'the interface', 'MIT'],
+  ['Base UI', 'menus, dialogs and tooltips', 'MIT'],
+  ['dnd-kit', 'dragging projects into groups', 'MIT'],
   ['Google Sans Flex, Google Sans Code', 'typefaces', 'SIL Open Font Licence 1.1'],
 ];
 
@@ -237,7 +240,7 @@ export function About({ version, engine }: { version: string | null; engine: str
           {engine ?? 'Starting…'}
         </dd>
         <dt>Licence</dt>
-        <dd>Open source under the MIT licence. Licences, the textbook citation and third-party notices are below.</dd>
+        <dd>Open source under the MIT licence. The textbook citation and third-party notices are below.</dd>
         <dt>Your data</dt>
         <dd>Stays on this device. Nothing is uploaded, and the app works offline.</dd>
       </dl>
@@ -255,7 +258,7 @@ export function About({ version, engine }: { version: string | null; engine: str
           Wooldridge, J. M. (2020). <i>Introductory Econometrics: A Modern Approach</i> (7th edition). Cengage.
         </dd>
         <dt>Libraries</dt>
-        <dd>Pyodide, pandas and statsmodels, each under its own licence, listed below.</dd>
+        <dd>Each under its own licence, listed below.</dd>
       </dl>
       <h3>Third-party notices</h3>
       <table className="wrap">
@@ -278,7 +281,6 @@ export function About({ version, engine }: { version: string | null; engine: str
           ))}
         </tbody>
       </table>
-      <p className="small muted">The full text of each licence ships with the app.</p>
     </div>
   );
 }

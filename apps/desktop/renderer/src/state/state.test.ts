@@ -88,6 +88,7 @@ function fakeMain() {
   const sent: { channel: Channel; input: Record<string, unknown> }[] = [];
   const listeners = new Map<AppEvent, (payload: unknown) => void>();
   let closing: 'closed' | 'cancelled' | Error = 'closed';
+  let opensWith: string[] = [];
   let held: { channel: Channel; when: (input: Record<string, unknown>) => boolean; until: Promise<undefined> } | undefined;
   const copy = (projectId: string) => {
     const found = copies.get(projectId);
@@ -147,7 +148,7 @@ function fakeMain() {
         const saved = files.get(input.path as string);
         if (!saved) return null;
         copies.set(saved.project.id, structuredClone(saved));
-        return { project: saved.project, path: saved.path, log: saved.log, warnings: [] } satisfies OpenedProject;
+        return { project: saved.project, path: saved.path, log: saved.log, warnings: opensWith } satisfies OpenedProject;
       }
       default:
         throw new Error(`unexpected ${channel}`);
@@ -175,6 +176,10 @@ function fakeMain() {
     emit(event: AppEvent) {
       listeners.get(event)?.(undefined);
     },
+    /** The warnings project:open answers with, such as library versions that differ from the file's. */
+    warnsOnOpen(warnings: string[]) {
+      opensWith = warnings;
+    },
     /** How project:close answers: closed, the user's Cancel, or a failure. */
     closes(answer: 'closed' | 'cancelled' | Error) {
       closing = answer;
@@ -198,7 +203,8 @@ let restore: Restore;
 let store: typeof import('./index');
 
 // The hooks read the store as a screen would, outside React.
-vi.mock('react', () => ({
+vi.mock('react', async (original) => ({
+  ...(await original<typeof import('react')>()),
   useSyncExternalStore: <T>(subscribe: (listener: () => void) => unknown, snapshot: () => T): T => {
     subscribe(() => undefined);
     return snapshot();
@@ -506,6 +512,19 @@ describe('saving and reopening', () => {
     expect(main.files.get(first.path ?? '')?.project.id).toBe(first.project.id);
     await store.actions.setCard(threadId, { card: 'ovb', status: 'reasoned', answers: {} });
     expect(main.copies.get(session().project.id)?.project).toEqual(session().project);
+  });
+
+  it('keeps the warnings a project opened with dismissed on every step once the user dismisses them', async () => {
+    const threadId = await ready();
+    await store.actions.saveProject(false);
+    const path = session().path;
+    await store.actions.closeProject();
+    main.warnsOnOpen(['This project was saved with pandas 3.1.0.']);
+    await store.actions.openProject(path);
+    expect(session().warnings).toEqual(['This project was saved with pandas 3.1.0.']);
+    store.actions.dismissWarnings();
+    store.actions.navigate({ screen: 'estimand', threadId, step: 'model' });
+    expect(session().warnings).toEqual([]);
   });
 
   it('re-sends a dataset the engine lost from the project’s own bytes, a sample as the CSV it was', async () => {

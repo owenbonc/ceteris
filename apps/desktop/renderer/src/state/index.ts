@@ -33,6 +33,7 @@ import {
 import { createBridge, type Bridge } from '@ceteris/engine-bridge';
 import * as domain from '@ceteris/project';
 import { useSyncExternalStore } from 'react';
+import { forgetProjectPlaces } from '../ui/place';
 
 /**
  * Where the main area is. start: the composer for a new project, filed in a group when groupId is set (4.1). settings:
@@ -63,7 +64,8 @@ export type EngineStatus =
 type State = {
   route: Route;
   session: Session | null;
-  recent: RecentProject[];
+  /** null until main has answered, so nothing that depends on an empty list shows early. */
+  recent: RecentProject[] | null;
   groups: ProjectGroup[];
   recoverable: Recoverable[];
   settings: Settings;
@@ -73,7 +75,7 @@ type State = {
 let state: State = {
   route: { screen: 'start', groupId: null },
   session: null,
-  recent: [],
+  recent: null,
   groups: [],
   recoverable: [],
   settings: { explanations: 'concise', tipsDone: [] },
@@ -253,6 +255,8 @@ async function close(): Promise<boolean> {
   const closed = await queued(() => api().invoke('project:close', { projectId: current().project.id, analysis, versions: running }));
   if (closed === 'cancelled') return false;
   set({ session: null, route: { screen: 'start', groupId: null } });
+  // Here and not on a new id: Save As to another file gives the project a new id, and it stays open (section 10).
+  forgetProjectPlaces();
   void refreshLibrary();
   return true;
 }
@@ -316,6 +320,11 @@ export const actions = {
       if (saved) set({ session: { ...session, project: { ...session.project, id: saved.projectId }, path: saved.path } });
     });
     await refreshLibrary();
+  },
+
+  /** The warnings the project opened with stay dismissed while it is open, on every step. */
+  dismissWarnings(): void {
+    set({ session: { ...current(), warnings: [] } });
   },
 
   async closeProject(): Promise<void> {

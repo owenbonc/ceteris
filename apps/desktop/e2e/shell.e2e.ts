@@ -2,7 +2,7 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { invoke, launch, openSample } from './support';
+import { invoke, launch, openSample, saveTo } from './support';
 
 // Untracked: what the screens look like at Owen's full screen and at the smallest window (SPEC section 10).
 const shots = path.join(import.meta.dirname, 'screenshots');
@@ -16,6 +16,14 @@ const errors: string[] = [];
 const size = (width: number, height: number) => page.setViewportSize({ width, height });
 
 const shot = (name: string) => page.screenshot({ path: path.join(shots, `${name}.png`) });
+/** Clicks File › label in the app menu, as the user does. */
+const file = (label: string) =>
+  ceteris.evaluate(({ Menu }, item) => {
+    const found = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu?.items.find((m) => m.label === item);
+    if (!found) throw new Error(`The File menu has no ${item}.`);
+    // Electron types click loosely; the menu's handlers ignore their arguments.
+    (found.click as () => void)();
+  }, label);
 const sidebar = () => page.getByRole('complementary', { name: 'Sidebar', exact: true });
 
 test.beforeAll(async () => {
@@ -168,5 +176,78 @@ test('File › Open sample dataset adds the sample to the open project', async (
   await openSample({ ceteris, page }, 'hprice1');
   await shot('sample-added-1512');
   await expect(sidebar().locator('.stg', { hasText: 'HPRICE1' })).toHaveAttribute('aria-expanded', 'true');
+  expect(errors).toEqual([]);
+});
+
+test('Save As to a new file keeps the screen where it was; closing the project forgets it', async () => {
+  await sidebar().getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Why Ceteris works this way' }).click();
+  // The e2e build has no DOM types: the page's own scroll and event are reached through globalThis.
+  type Scroller = { scrollTop: number; dispatchEvent: (event: unknown) => void };
+  const body = page.locator('.set-body');
+  const scrolled = () => body.evaluate((node) => (node as unknown as Scroller).scrollTop);
+  await body.evaluate((node) => {
+    const scroller = node as unknown as Scroller;
+    scroller.scrollTop = 600;
+    scroller.dispatchEvent(new (globalThis as unknown as { Event: new (type: string) => unknown }).Event('scroll'));
+  });
+  const recent = async () => (await invoke(page, 'project:recent')).map((r) => r.path);
+  const first = path.join(dir, 'class.ctrs');
+  const second = path.join(dir, 'class again.ctrs');
+  await saveTo(ceteris, first);
+  await file('Save');
+  await expect.poll(recent).toContain(first);
+  await saveTo(ceteris, second);
+  await file('Save As…');
+  await expect.poll(recent).toContain(second);
+  expect(await scrolled()).toBe(600);
+  await page.getByRole('button', { name: 'General' }).click();
+  await page.getByRole('button', { name: 'Why Ceteris works this way' }).click();
+  expect(await scrolled()).toBe(600);
+
+  await file('Close Project');
+  await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible();
+  await ceteris.evaluate(({ dialog }, target) => {
+    Object.assign(dialog, { showOpenDialog: () => Promise.resolve({ canceled: false, filePaths: [target] }) });
+  }, second);
+  await file('Open Project…');
+  await expect(page.locator('.crumb')).toBeVisible({ timeout: 60_000 });
+  await sidebar().getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Why Ceteris works this way' }).click();
+  expect(await scrolled()).toBe(0);
+});
+
+test('Move to group › New group opens the folded Groups section, and the field hands focus back to the row', async () => {
+  await sidebar().getByRole('button', { name: 'Groups' }).click();
+  await expect(sidebar().getByRole('button', { name: 'Groups' })).toHaveAttribute('aria-expanded', 'false');
+  const name = 'Does a smaller class raise test scores?';
+  // Saved twice under one name: the open one is the row that folds its tree.
+  const row = sidebar().getByRole('button', { name, exact: true, expanded: true });
+  await row.hover();
+  await row.locator('xpath=..').getByRole('button', { name: `${name}: project menu` }).click();
+  await page.getByRole('menuitem', { name: 'Move to group' }).click();
+  await page.getByRole('menuitem', { name: 'New group' }).click();
+  const field = page.getByRole('textbox', { name: 'Name the new group' });
+  await expect(field).toBeFocused();
+  await field.fill('Chapter 2');
+  await field.press('Enter');
+  await expect.poll(async () => (await invoke(page, 'groups:list')).find((g) => g.name === 'Chapter 2')?.projects).toHaveLength(1);
+  await expect(row).toBeFocused();
+});
+
+test('renaming a group hands focus back to its row; collapsing the sidebar focuses Expand', async () => {
+  const group = sidebar().getByRole('button', { name: 'Chapter 2', exact: true });
+  await group.hover();
+  await sidebar().getByRole('button', { name: 'Chapter 2: group menu, rename or delete' }).click();
+  await page.getByRole('menuitem', { name: 'Rename' }).click();
+  const field = page.getByRole('textbox', { name: 'Rename the group Chapter 2' });
+  await field.fill('Chapter two');
+  await field.press('Enter');
+  await expect(sidebar().getByRole('button', { name: 'Chapter two', exact: true })).toBeFocused();
+
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+  await expect(page.getByRole('button', { name: 'Expand sidebar' })).toBeFocused();
+  await page.getByRole('button', { name: 'Expand sidebar' }).click();
+  await expect(page.getByRole('button', { name: 'Collapse sidebar' })).toBeFocused();
   expect(errors).toEqual([]);
 });

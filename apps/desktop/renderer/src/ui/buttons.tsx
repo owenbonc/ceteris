@@ -53,7 +53,7 @@ type IconButtonProps = Omit<ComponentProps<'button'>, 'children' | 'aria-label'>
   label: string;
   icon: IconName;
   size?: 'md' | 'sm';
-  look?: 'plain' | 'line' | 'circle';
+  look?: 'plain' | 'circle';
   side?: Side;
   /** Composes the button with another trigger, such as a menu's. */
   render?: ReactElement;

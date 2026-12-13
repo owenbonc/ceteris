@@ -1,7 +1,6 @@
 // The frame every step sits in: a top bar with only navigation and the Explanations coin (section 10), the warnings the
 // project opened with, then the step itself.
-import { useState } from 'react';
-import { useSession, type Route, type Session } from '../state';
+import { actions, useSession, type Route, type Session } from '../state';
 import { Button } from '../ui/buttons';
 import { Notice } from '../ui/card';
 import { Coin } from '../ui/explain';
@@ -46,10 +45,9 @@ function step(route: StepRoute) {
 
 export function StepFrame({ route }: { route: StepRoute }) {
   const session = useSession();
-  const [dismissed, setDismissed] = useState<string | null>(null);
   if (!session) return null;
   const { crumb, title } = heading(session, route);
-  const warnings = dismissed === session.project.id ? [] : session.warnings;
+  const { warnings } = session;
   return (
     <>
       <TopBar crumb={crumb} title={title} />
@@ -57,7 +55,7 @@ export function StepFrame({ route }: { route: StepRoute }) {
         <div className="frame-notices">
           <Notice
             actions={
-              <Button variant="quiet" onClick={() => { setDismissed(session.project.id); }}>
+              <Button variant="quiet" onClick={() => { actions.dismissWarnings(); }}>
                 Dismiss
               </Button>
             }

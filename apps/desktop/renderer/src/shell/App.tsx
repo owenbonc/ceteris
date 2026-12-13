@@ -1,11 +1,11 @@
 // The app: the sidebar on the left on every screen, the main area built for the current step (4.1).
-import type { MenuCommand } from '@ceteris/contracts';
+import { menuCommand, type MenuCommand } from '@ceteris/contracts';
 import { useEffect, useRef } from 'react';
 import { actions, useEngineStatus, useRoute, useSession, type Route } from '../state';
 import { Button, TipProvider } from '../ui/buttons';
 import { Notice } from '../ui/card';
-import { PlaceContext, forgetPlaces, placeKey } from '../ui/place';
-import { attempt, dismissFailure, useFailure } from './failure';
+import { PlaceContext, placeKey } from '../ui/place';
+import { attempt, dismissFailure, useFailure } from '../ui/failure';
 import { SettingsScreen } from './Settings';
 import { Sidebar } from './Sidebar';
 import { PickDataset, Start } from './Start';
@@ -61,20 +61,12 @@ export function App() {
   const session = useSession();
   const engine = useEngineStatus();
   const failure = useFailure();
-  const projectId = session?.project.id ?? null;
 
   const open = useRef(false);
   open.current = session !== null;
-  useEffect(() => window.ceteris.on('app:menu', (command) => { onMenu(command, open.current); }), []);
+  useEffect(() => window.ceteris.on('app:menu', (command) => { onMenu(menuCommand.parse(command), open.current); }), []);
 
-  // A project's places last while it is open (section 10).
-  const previous = useRef(projectId);
-  useEffect(() => {
-    if (previous.current && previous.current !== projectId) forgetPlaces(placeKey(previous.current, ''));
-    previous.current = projectId;
-  }, [projectId]);
-
-  const key = route.screen === 'start' ? placeKey(null, 'start') : placeKey(projectId, screenKey(route));
+  const key = route.screen === 'start' ? placeKey(false, 'start') : placeKey(session !== null, screenKey(route));
   return (
     <TipProvider>
       <div className="app">

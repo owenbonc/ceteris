@@ -1,4 +1,3 @@
-// Placeholder until H builds the history panel, which Model and Result open beside their content.
 export function History({ threadId }: { threadId: string }) {
   return (
     <p className="muted small">

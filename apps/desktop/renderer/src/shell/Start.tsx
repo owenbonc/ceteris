@@ -2,12 +2,13 @@
 // the question-first track, the screen that asks for the estimand's dataset.
 import type { PickedFile, SampleName, Thread } from '@ceteris/contracts';
 import { useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { actions, useGroups, useRecentProjects, useRecoverable, useSession, type DatasetSource } from '../state';
 import { Button, IconButton, cx } from '../ui/buttons';
 import { Chip, Notice } from '../ui/card';
 import { Icon } from '../ui/icons';
 import { useDraft, usePlaceKey } from '../ui/place';
-import { attempt, plainMessage } from './failure';
+import { attempt, plainMessage } from '../ui/failure';
 import { addDatasetFromFile } from './Sidebar';
 
 const SAMPLES: [SampleName, string][] = [
@@ -47,7 +48,7 @@ export function Start({ groupId }: { groupId: string | null }) {
   // The samples help at the very start only: once there is a project they open from the File menu (4.1).
   const recent = useRecentProjects();
   const session = useSession();
-  const first = recent.length === 0 && session === null;
+  const first = recent?.length === 0 && session === null;
   const group = useGroups().find((g) => g.id === groupId);
   const [question, setQuestion, clearQuestion] = useDraft(key, 'question', '');
   const [file, setFile, clearFile] = useDraft<PickedFile | null>(key, 'file', null);
@@ -154,6 +155,12 @@ export function Start({ groupId }: { groupId: string | null }) {
 /** The question-first track (4.1): the question is saved as the first estimand, and the project asks for its data. */
 export function PickDataset({ thread }: { thread: Thread }) {
   const [editing, setEditing] = useState(false);
+  const edit = useRef<HTMLButtonElement>(null);
+  // Enter or Escape hands focus back to Edit the question; a click elsewhere keeps it where it went.
+  const stopEditing = () => {
+    flushSync(() => { setEditing(false); });
+    edit.current?.focus();
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -181,10 +188,10 @@ export function PickDataset({ thread }: { thread: Thread }) {
             aria-label="Your question. Enter saves, Escape cancels"
             autoFocus
             onKeyDown={(event) => {
-              if (event.key === 'Escape') setEditing(false);
+              if (event.key === 'Escape') stopEditing();
               if (event.key === 'Enter' && event.currentTarget.value.trim()) {
                 const text = event.currentTarget.value.trim();
-                setEditing(false);
+                stopEditing();
                 attempt(actions.editEstimand(thread.id, { ...thread.estimand, text }));
               }
             }}
@@ -196,7 +203,7 @@ export function PickDataset({ thread }: { thread: Thread }) {
               <Icon name="check" />
             </span>
             <b>{thread.estimand.text}</b>
-            <IconButton icon="pen" label="Edit the question" onClick={() => { setEditing(true); }} />
+            <IconButton ref={edit} icon="pen" label="Edit the question" onClick={() => { setEditing(true); }} />
           </div>
         )}
         <Button variant="primary" icon="folder" disabled={busy} onClick={() => void choose()}>
