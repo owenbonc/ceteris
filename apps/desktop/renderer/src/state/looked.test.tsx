@@ -18,7 +18,7 @@ test('Model marks the locked run looked at once the reopened log says so, though
   await kit.store.actions.lock(threadId, run.id, []);
   const saved = state.written;
   if (!saved) throw new Error('not written');
-  state.opens = { project: { ...saved, runs: saved.runs.map(({ lookedAt: _, ...r }) => r) }, path: '/projects/wages.ctrs', log: state.log, warnings: [] };
+  state.opens = { project: { ...saved, runs: saved.runs.map(({ lookedAt: _, ...r }) => r) }, path: '/projects/wages.ctrs', log: state.log, warnings: [], place: null };
 
   await kit.store.actions.openProject('/projects/wages.ctrs');
   show(kit, `${threadId}/model`, <Model threadId={threadId} />);

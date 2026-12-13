@@ -6,7 +6,7 @@ export function appMenu(window: () => BrowserWindow | null): Menu {
   const send = (command: MenuCommand) => () => window()?.webContents.send('ceteris:app:menu', command);
   const file: MenuItemConstructorOptions[] = [
     { label: 'New Project', accelerator: 'CmdOrCtrl+N', click: send({ command: 'new' }) },
-    { label: 'Open Project…', accelerator: 'CmdOrCtrl+O', click: send({ command: 'open' }) },
+    { label: 'Import Project…', accelerator: 'CmdOrCtrl+O', toolTip: 'Open a saved Ceteris file (.ctrs)', click: send({ command: 'import' }) },
     {
       label: 'Open Sample Dataset',
       submenu: sampleName.options.map((sample) => {
