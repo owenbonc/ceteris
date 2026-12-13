@@ -1,0 +1,204 @@
+// History, Compare and the Report on WAGE1: two runs built in Model, compared with Test the difference, a lock, the
+// report, its HTML export and the project's combined report. The estimand page and Check are other builders', so the
+// project is seeded with the domain's own functions and the lock is made with them (lock, markLooked and a look entry)
+// between a close and a reopen, as a double-click on the file opens it.
+import type { Channel, ChannelInput, ColumnMeta, LogEntry, Project } from '@ceteris/contracts';
+import type { RunResults } from '@ceteris/contracts/engine';
+import { addDataset, createProject, editEstimand, lock, markLooked, newEstimand, reach } from '@ceteris/project';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { unzipSync } from 'fflate';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import * as support from './support';
+
+let dir: string;
+let ceteris: ElectronApplication;
+let page: Page;
+
+const shots = path.join(import.meta.dirname, 'screenshots');
+const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
+const at = (minute: number) => `2026-12-13T09:${String(minute).padStart(2, '0')}:00.000Z`;
+const question = 'What is the effect of education on wages?';
+const invoke = <C extends Channel>(channel: C, input?: ChannelInput<C>) => support.invoke(page, channel, input);
+
+async function seed(file: string): Promise<void> {
+  const bytes = await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'));
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  const names = new TextDecoder().decode(bytes).split('\n')[0]?.trim().split(',') ?? [];
+  const numeric = new Set(['wage', 'educ', 'exper', 'tenure', 'numdep', 'expersq', 'tenursq']);
+  const columns = names.map((name): ColumnMeta => (name === 'lwage' ? { name, kind: 'log', logOf: 'wage' } : { name, kind: numeric.has(name) ? 'numeric' : 'binary' }));
+  const created = createProject({ id: 'report-e2e', name: 'Returns to education', track: 'data-first', now: at(0) });
+  const added = addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [], overlap: [], logHistory: [] }, now: at(1) });
+  const asked = newEstimand(added.project, { threadId: 't1', text: question, dataset: hash, now: at(2) });
+  const estimand = { text: question, outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal' as const, expected: { sign: '+' as const, at: at(3) } };
+  const project: Project = reach(editEstimand(asked.project, { threadId: 't1', estimand }), { threadId: 't1', step: 'model' });
+  await invoke('project:create', { project: created, groupId: null });
+  await invoke('project:addData', { projectId: created.id, hash, name: 'wage1.csv', bytes: new Uint8Array(bytes) });
+  await invoke('project:appendLog', { projectId: created.id, entries: [...added.entries, ...asked.entries] });
+  await invoke('project:write', { project });
+  await support.saveTo(ceteris, file);
+  await invoke('project:save', { projectId: created.id, as: false, analysis: '', versions });
+  await invoke('project:close', { projectId: created.id, analysis: '', versions });
+}
+
+const open = (file: string) =>
+  ceteris.evaluate(({ BrowserWindow }, target) => {
+    BrowserWindow.getAllWindows()[0]?.webContents.send('ceteris:project:openRequested', { path: target });
+  }, file);
+
+/** File › Close Project, as the user closes it: the store writes the .ctrs file. */
+const closeProject = () =>
+  ceteris.evaluate(({ Menu }) => {
+    const item = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu?.items.find((m) => m.label === 'Close Project');
+    if (!item) throw new Error('The File menu has no Close Project.');
+    (item.click as () => void)();
+  });
+
+/** Locks the run with the domain's own functions, logging the lock and its look as the store and the bridge do. */
+async function lockRun(file: string, runNumber: number): Promise<void> {
+  const opened = await invoke('project:open', { path: file, versions });
+  if (!opened) throw new Error('The project did not open.');
+  const run = opened.project.runs[runNumber - 1];
+  if (!run) throw new Error(`The project has no run ${String(runNumber)}.`);
+  const locked = lock(opened.project, { threadId: 't1', runId: run.id, openCards: ['mlr2'], now: at(30) });
+  const look: LogEntry = { type: 'look', at: at(30), runId: run.id, threadId: 't1' };
+  const project = reach(markLooked(locked.project, { runId: run.id, at: at(30) }), { threadId: 't1', step: 'report' });
+  await invoke('project:appendLog', { projectId: project.id, entries: [...locked.entries, look] });
+  await invoke('project:write', { project });
+  await invoke('project:close', { projectId: project.id, analysis: '', versions });
+}
+
+async function size(width: number, height: number) {
+  await ceteris.evaluate(
+    ({ BrowserWindow }, [w, h]) => {
+      BrowserWindow.getAllWindows()[0]?.setContentSize(w ?? 0, h ?? 0);
+    },
+    [width, height],
+  );
+  await page.waitForTimeout(300);
+}
+
+async function shoot(name: string) {
+  await size(1512, 945);
+  await page.screenshot({ path: path.join(shots, `report-${name}-1512.png`) });
+  await size(1280, 800);
+  await page.screenshot({ path: path.join(shots, `report-${name}-1280.png`) });
+  await size(1512, 945);
+}
+
+const addByKeyboard = async (name: string) => {
+  await page.getByRole('group', { name: 'Variables not in the equation' }).getByRole('button', { name: `${name}. Enter adds it to the equation` }).focus();
+  await page.keyboard.press('Enter');
+};
+
+const estimate = async () => {
+  await page.getByRole('button', { name: 'Estimate', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Next: Check/ })).toBeVisible({ timeout: 60_000 });
+};
+
+/** The educ estimate the project file keeps for a run (files are not blinded, 5.11), at 4 significant figures. */
+async function educOf(file: string, runId: string): Promise<string> {
+  const results = JSON.parse(new TextDecoder().decode(unzipSync(await readFile(file))['results.json'])) as Record<string, RunResults>;
+  const estimate = results[runId]?.result.coefs.find((c) => c.term === 'educ')?.estimate;
+  if (estimate === undefined) throw new Error(`results.json has no educ for ${runId}.`);
+  return estimate.toPrecision(4);
+}
+
+test.beforeAll(async () => {
+  dir = await mkdtemp(path.join(tmpdir(), 'ceteris-e2e-report-'));
+  await mkdir(shots, { recursive: true });
+  ({ ceteris, page } = await support.launch(path.join(dir, 'user-data')));
+});
+
+test.afterAll(async () => {
+  await ceteris.close();
+  await rm(dir, { recursive: true, force: true });
+});
+
+test('two runs, compare with Test the difference, lock, the report and its HTML export', async () => {
+  const file = path.join(dir, 'wage1.ctrs');
+  await seed(file);
+  await open(file);
+  await expect(page.locator('.top-title')).toHaveText('Model', { timeout: 60_000 });
+  await size(1512, 945);
+
+  // Two runs from the real Model step; History shows from the second.
+  for (const name of ['exper', 'expersq']) await addByKeyboard(name);
+  await estimate();
+  await expect(page.getByRole('region', { name: 'History' })).toHaveCount(0);
+  for (const name of ['tenure', 'tenursq']) await addByKeyboard(name);
+  await estimate();
+  const history = page.getByRole('region', { name: 'History' });
+  await expect(history).toContainText('+ tenure, tenursq');
+  await expect(history).toContainText('not looked at');
+  await shoot('history');
+
+  await history.getByRole('checkbox', { name: 'Compare Run 1' }).check();
+  await history.getByRole('checkbox', { name: 'Compare Run 2' }).check();
+  await history.getByRole('button', { name: 'Compare' }).click();
+  const compare = page.locator('.cmp-card');
+  await expect(compare.locator('.res-compare')).toBeVisible({ timeout: 60_000 });
+  // Rule 5: neither run is looked at, so the educ row shows standard errors only and no R² anywhere.
+  await expect(compare.locator('tfoot tr').first()).toHaveText(/^R²\s*$/);
+  await compare.getByRole('button', { name: "Test Run 2's extra terms" }).click();
+  await expect(compare.locator('.tl-item')).toContainText('Test the difference: do tenure and tenursq matter together?', { timeout: 60_000 });
+  await compare.getByRole('button', { name: 'Copy table' }).click();
+  const clip = await ceteris.evaluate(async ({ clipboard }) => {
+    const [item] = await clipboard.read();
+    return { html: item ? await (await item.getType('text/html')).text() : '', text: await clipboard.readText() };
+  });
+  expect(clip.html).toContain('<table');
+  expect(clip.text.split('\n')[0]).toMatch(/^Term\tRun 1/);
+  await shoot('compare');
+
+  // The run Model shows is Run 2; lock it, then open the report from the sidebar.
+  await closeProject();
+  await expect(page.locator('.top-title')).toHaveCount(0, { timeout: 30_000 });
+  await lockRun(file, 2);
+  await open(file);
+  await expect(page.locator('.top-title')).not.toHaveCount(0, { timeout: 60_000 });
+  await page.getByRole('button', { name: 'Report', exact: true }).click();
+  await expect(page.locator('.top-title')).toHaveText('Report');
+  const models = page.locator('.rep-models');
+  await expect(models.getByRole('row')).toHaveCount(3, { timeout: 60_000 });
+  await expect(page.getByText('Run 2: Pre-specified')).toBeVisible();
+  await expect(models).toContainText('Not looked at');
+  await expect(models).toContainText('difference from Run 1');
+  await expect(page.getByText(/The label covers this project only/)).toBeVisible();
+  await shoot('report');
+
+  // The exported file holds the locked run's estimate and nothing of the run not looked at (criterion 7).
+  const html = path.join(dir, 'report.html');
+  await page.getByRole('button', { name: 'Export HTML' }).click();
+  await expect(page.getByRole('dialog', { name: 'Export HTML' })).toBeVisible();
+  await shoot('export');
+  await support.saveTo(ceteris, html);
+  await page.getByRole('button', { name: 'Save the file' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Saved to' })).toBeVisible();
+  const exported = await readFile(html, 'utf8');
+  expect(exported).toMatch(/^<!DOCTYPE html>/);
+  expect(exported).toContain('Full precision');
+
+  await closeProject();
+  await expect(page.locator('.top-title')).toHaveCount(0, { timeout: 30_000 });
+  const opened = await invoke('project:open', { path: file, versions });
+  const [first, second] = opened?.project.runs ?? [];
+  if (!opened || !first || !second) throw new Error('The project lost its runs.');
+  await invoke('project:close', { projectId: opened.project.id, analysis: '', versions });
+  expect(exported).toContain(await educOf(file, second.id));
+  expect(exported).not.toContain(await educOf(file, first.id));
+
+  // The project's menu exports every estimand in one report.
+  await open(file);
+  await expect(page.locator('.top-title')).toHaveText('Report', { timeout: 60_000 });
+  const combined = path.join(dir, 'project.html');
+  await support.saveTo(ceteris, combined);
+  await page.getByRole('button', { name: 'Returns to education: project menu' }).click();
+  await page.getByRole('menuitem', { name: /Export project report/ }).click();
+  await expect.poll(() => readFile(combined, 'utf8').catch(() => ''), { timeout: 60_000 }).toContain(question);
+  const project = await readFile(combined, 'utf8');
+  expect(project).toContain('1 estimand: 1 planned, 0 exploratory');
+  expect(project).not.toContain(await educOf(file, first.id));
+});

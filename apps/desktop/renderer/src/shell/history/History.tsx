@@ -35,14 +35,15 @@ export function History({ threadId, current, compared, onCompare, onStart }: His
   const project = session?.project;
   const thread = project?.threads.find((t) => t.id === threadId);
   const runs = project?.runs.filter((r) => r.threadId === threadId) ?? [];
-  // Re-estimating a model already run brings its run back: the same row, marked reopened, never a new one (5.10).
-  const seen = useRef({ count: runs.length, current, started: false });
+  // Re-estimating a model already run brings its run back: the same row, marked reopened, never a new one (5.10). A
+  // run that existed when the step last changed run is reopened; one made since is new.
+  const seen = useRef({ ids: new Set(runs.map((r) => r.id)), current, started: false });
   useEffect(() => {
     const before = seen.current;
-    if (current !== before.current && runs.length === before.count && !before.started && current !== null) setReopened(current);
-    else if (current !== before.current) setReopened(null);
-    seen.current = { count: runs.length, current, started: false };
-  }, [current, runs.length]);
+    if (current === before.current) return;
+    setReopened(current !== null && before.ids.has(current) && !before.started ? current : null);
+    seen.current = { ids: new Set(runs.map((r) => r.id)), current, started: false };
+  }, [current]);
 
   if (!project || !thread || runs.length < 2) return null;
   const number = (run: Run) => runs.indexOf(run) + 1;

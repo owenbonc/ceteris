@@ -76,6 +76,10 @@
 .rep-models .tbl th {
   font-size: var(--text-sm);
 }
+.rep-models th[scope='row'],
+.rep-models td.tn {
+  white-space: nowrap;
+}
 .rep-table {
   overflow-x: auto;
 }

@@ -27,11 +27,21 @@ export function copyFrom(button: Element): Promise<void> {
   return table ? copyTable(table) : Promise.reject(new Error('There is no table here to copy.'));
 }
 
-export async function copyTable(table: HTMLTableElement): Promise<void> {
+/**
+ * The copy command's own event carries both forms: the session grants no clipboard permission (main denies every
+ * permission request), and a copy the user clicked needs none.
+ */
+export function copyTable(table: HTMLTableElement): Promise<void> {
   const { html, text } = tableForms(table);
-  await navigator.clipboard.write([
-    new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) }),
-  ]);
+  const fill = (event: ClipboardEvent) => {
+    event.clipboardData?.setData('text/html', html);
+    event.clipboardData?.setData('text/plain', text);
+    event.preventDefault();
+  };
+  document.addEventListener('copy', fill, { once: true });
+  const copied = document.execCommand('copy');
+  document.removeEventListener('copy', fill);
+  return copied ? Promise.resolve() : Promise.reject(new Error('The table couldn’t be copied.'));
 }
 
 /** Copies the table of the card or report section it sits in. */

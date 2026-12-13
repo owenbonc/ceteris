@@ -218,6 +218,20 @@ describe('History', () => {
     expect(within(screen.getByRole('region', { name: 'History' })).getAllByText(/robustness row/).length).toBeGreaterThan(0);
   });
 
+  test('re-estimating an existing model shows its run reopened, while a new run is just current', async () => {
+    const threadId = await ready();
+    const r1 = await run(threadId, ['educ']);
+    const r2 = await run(threadId, ['educ', 'exper'], r1);
+    const view = render(<History threadId={threadId} current={r2} />);
+    expect(await run(threadId, ['educ'], r2)).toBe(r1);
+    view.rerender(<History threadId={threadId} current={r1} />);
+    expect(screen.getByText(/Run 1 · current · reopened/)).toBeTruthy();
+    const r3 = await run(threadId, ['educ', 'tenure'], r1);
+    view.rerender(<History threadId={threadId} current={r3} />);
+    expect(screen.getByText(/Run 3 · current/).textContent).not.toContain('reopened');
+    expect(screen.queryByText(/reopened/)).toBeNull();
+  });
+
   test('a note is kept on the run', async () => {
     const threadId = await ready();
     const r1 = await run(threadId, ['educ']);
