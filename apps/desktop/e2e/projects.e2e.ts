@@ -1,4 +1,4 @@
-import type { Channel, ChannelInput, LogEntry } from '@ceteris/contracts';
+import type { Channel, ChannelInput, LogEntry, Project } from '@ceteris/contracts';
 import type { RunResults } from '@ceteris/contracts/engine';
 import { addDataset, createProject, newEstimand, recordRun } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -13,8 +13,8 @@ let dir: string;
 let ceteris: ElectronApplication;
 let page: Page;
 
-async function launch() {
-  ({ ceteris, page } = await support.launch(path.join(dir, 'user-data')));
+async function launch(userData = path.join(dir, 'user-data')) {
+  ({ ceteris, page } = await support.launch(userData));
 }
 
 const invoke = <C extends Channel>(channel: C, input?: ChannelInput<C>) => support.invoke(page, channel, input);
@@ -117,4 +117,106 @@ test('quitting closes the open project: its file gets the session’s log and th
   await launch();
   expect(await invoke('project:recoverable')).toEqual([]);
   expect((await invoke('project:open', { path: file, groupId: null, versions })).warnings).toEqual([]);
+});
+
+test.describe('autosave (5.11)', () => {
+  const question = 'Does schooling raise wages?';
+  let userData: string;
+  let id: string;
+  const sidebar = () => page.getByRole('complementary', { name: 'Sidebar', exact: true });
+  const row = () => sidebar().getByRole('button', { name: question, exact: true });
+  const working = (file: string) => path.join(userData, 'working', id, file);
+  /** The app as it starts: the shell on screen, so the File menu has a listener. */
+  async function relaunch() {
+    await launch(userData);
+    await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible({ timeout: 60_000 });
+  }
+  const fileMenu = (label: string) =>
+    ceteris.evaluate(({ Menu }, item) => {
+      const found = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu?.items.find((m) => m.label === item);
+      if (!found) throw new Error(`The File menu has no ${item}.`);
+      (found.click as () => void)();
+    }, label);
+
+  test.beforeAll(async () => {
+    await ceteris.close();
+    userData = path.join(dir, 'autosave');
+    await relaunch();
+  });
+
+  test('a project never saved is in the sidebar after quitting and relaunching, and opens with its dataset, estimand and runs', async () => {
+    await page.getByRole('textbox', { name: /Research question/ }).fill(question);
+    await page.getByRole('button', { name: 'WAGE1' }).click();
+    await expect(page.locator('.crumb')).toHaveText('Datasets · WAGE1', { timeout: 60_000 });
+    const [entry] = await invoke('project:recent');
+    expect(entry).toMatchObject({ path: null, name: question });
+    id = entry?.id ?? '';
+    // A run as Model records one, written the way the store writes: the log first, then the project.
+    const project = JSON.parse(await readFile(working('recipe.json'), 'utf8')) as Project;
+    const threadId = project.threads[0]?.id ?? '';
+    const run = { id: 'R1', threadId, createdAt: at(30), spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+    const recorded = recordRun(project, { run, clean: [], terms: [], n: 526, now: at(30) });
+    await invoke('project:appendLog', { projectId: id, entries: recorded.entries });
+    await invoke('project:write', { project: recorded.project });
+
+    await ceteris.close();
+    await relaunch();
+    await expect(row()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Restore' })).toHaveCount(0);
+    await row().click();
+    await expect(page.locator('.crumb')).toHaveText('Datasets · WAGE1', { timeout: 60_000 });
+    await sidebar().getByRole('button', { name: 'Estimands' }).click();
+    await sidebar().getByRole('button', { name: 'New estimand, being written' }).click();
+    await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue(question);
+    const kept = JSON.parse(await readFile(working('recipe.json'), 'utf8')) as Project;
+    expect(kept.runs.map((r) => r.id)).toEqual(['R1']);
+    expect(decode(await readFile(working('log.jsonl')))).toContain('"runId":"R1"');
+  });
+
+  test('killed instead of quitting, it is simply there with no restore card', async () => {
+    ceteris.process().kill('SIGKILL');
+    await relaunch();
+    await expect(row()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Restore' })).toHaveCount(0);
+    expect(await invoke('project:recoverable')).toEqual([]);
+  });
+
+  test('Delete project… asks first and keeps it on Cancel; Delete removes it for good', async () => {
+    const answer = (response: number) =>
+      ceteris.evaluate(({ dialog }, value) => {
+        Object.assign(dialog, { showMessageBox: () => Promise.resolve({ response: value, checkboxChecked: false }) });
+      }, response);
+    await answer(1);
+    await sidebar().getByRole('button', { name: `${question}: project menu` }).click();
+    await page.getByRole('menuitem', { name: /^Delete project…/ }).click();
+    await expect.poll(() => readFile(working('recipe.json')).then(() => true, () => false)).toBe(true);
+    await expect(row()).toBeVisible();
+
+    await answer(0);
+    await sidebar().getByRole('button', { name: `${question}: project menu` }).click();
+    await page.getByRole('menuitem', { name: /^Delete project…/ }).click();
+    await expect(row()).toHaveCount(0);
+    await ceteris.close();
+    await relaunch();
+    await expect(row()).toHaveCount(0);
+    expect(await invoke('project:recent')).toEqual([]);
+    await expect.poll(() => readFile(working('recipe.json')).then(() => true, () => false)).toBe(false);
+  });
+
+  test('a linked project edited and quit at once has the edit in its .ctrs file', async () => {
+    await support.openSample({ ceteris, page }, 'wage1');
+    const file = path.join(dir, 'linked.ctrs');
+    await saveTo(file);
+    await fileMenu('Save');
+    await expect.poll(() => invoke('project:recent').then((r) => r[0]?.path)).toBe(file);
+    await sidebar().getByRole('button', { name: /: project menu$/ }).click();
+    await page.getByRole('menuitem', { name: 'Rename' }).click();
+    await page.getByRole('textbox', { name: /^Rename the project/ }).fill('Linked and renamed');
+    await page.keyboard.press('Enter');
+    await ceteris.close();
+    expect(JSON.parse(decode(unzipSync(await readFile(file))['recipe.json']))).toMatchObject({ name: 'Linked and renamed' });
+    await relaunch();
+    await expect(sidebar().getByRole('button', { name: 'Linked and renamed', exact: true })).toBeVisible();
+    expect(await invoke('project:recoverable')).toEqual([]);
+  });
 });
