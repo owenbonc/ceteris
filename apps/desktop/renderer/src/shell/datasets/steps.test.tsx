@@ -5,6 +5,7 @@ import type { CleanBlock, Dataset, LogEntry, Project, Thread } from '@ceteris/co
 import { columnName, createProject } from '@ceteris/project';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 const store = vi.hoisted(() => ({
@@ -40,6 +41,7 @@ vi.mock('../../state', () => ({
   },
 }));
 
+const { PlaceContext } = await import('../../ui/place');
 const { Data } = await import('./Data');
 const { Clean } = await import('./Clean');
 const { Summary } = await import('./Summary');
@@ -87,6 +89,10 @@ function answer(type: string, payload: Record<string, unknown>): unknown {
   }
 }
 
+// Each test on a screen place of its own, so an editor or pick one test leaves open never reaches the next.
+let places = 0;
+const show = (ui: ReactElement) => render(ui, { wrapper: ({ children }) => <PlaceContext.Provider value={`test-${String(places)}`}>{children}</PlaceContext.Provider> });
+
 const rename: CleanBlock = { id: 'r1', enabled: true, kind: 'rename', params: { from: 'wage', to: 'hourly_wage' } };
 const filter: CleanBlock = { id: 'f1', enabled: true, kind: 'filter', params: { column: 'hourly_wage', op: '<', value: 20 } };
 
@@ -116,6 +122,7 @@ const thread = (outcome: string, focus: string): Thread => ({
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   store.requests = [];
+  places++;
   said.health = null;
   said.categories = 0;
   said.text = [];
@@ -130,7 +137,7 @@ describe('Data', () => {
   test('Log asks which variable, and stores its loaded-file name even after a Rename block', async () => {
     const user = userEvent.setup();
     open([rename]);
-    render(<Data dataset={hash} />);
+    show(<Data dataset={hash} />);
     const type = await screen.findByRole('combobox', { name: 'Type of lwage' });
     await user.click(type);
     await user.click(await screen.findByRole('option', { name: 'log' }));
@@ -147,7 +154,7 @@ describe('Clean', () => {
   test('a change turns a block off at once while no estimand on the dataset has been looked at', async () => {
     const user = userEvent.setup();
     open([rename, filter]);
-    render(<Clean dataset={hash} />);
+    show(<Clean dataset={hash} />);
     await user.click(await screen.findByRole('switch', { name: 'Filter on' }));
     expect(store.actions.changeClean).toHaveBeenCalledWith(hash, [rename, { ...filter, enabled: false }]);
   });
@@ -156,7 +163,7 @@ describe('Clean', () => {
     const user = userEvent.setup();
     const look: LogEntry = { type: 'look', at: '2026-12-13T00:00:00.000Z', runId: 'r', threadId: 't1' };
     open([rename, filter], [thread('wage', 'educ')], [look]);
-    render(<Clean dataset={hash} />);
+    show(<Clean dataset={hash} />);
     // The filter cuts the sample on the outcome, under its renamed name.
     expect(await screen.findByText(/On the outcome: selection risk/)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Delete Filter' }));
@@ -174,9 +181,10 @@ describe('Clean after a look', () => {
     const user = userEvent.setup();
     said.health = { ...healthy, missing: [{ column: 'educ', count: 1, rows: [2], handled: false }] };
     open([], [thread('wage', 'educ')], [look]);
-    render(<Clean dataset={hash} />);
+    show(<Clean dataset={hash} />);
     await user.click(await screen.findByRole('button', { name: 'Drop missing' }));
-    expect(screen.getByRole('alertdialog').textContent).toContain('sample change');
+    expect(store.actions.changeClean).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alertdialog')?.textContent ?? '').toContain('sample change');
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(store.actions.changeClean).not.toHaveBeenCalled();
   });
@@ -187,7 +195,7 @@ describe('a health finding', () => {
     const user = userEvent.setup();
     said.health = { ...healthy, codes: [{ column: 'wage', value: -99, nearest: 3, count: 212, rows: [0, 2], handled: false }], constant: ['educ'] };
     open([]);
-    render(<Clean dataset={hash} />);
+    show(<Clean dataset={hash} />);
     const card = await screen.findByRole('region', { name: 'The selected finding’s rows' });
     expect(card.textContent).toContain('wage = −99');
     expect(card.textContent).toContain('212 rows · nearest other value 3');
@@ -206,7 +214,7 @@ describe('a health finding', () => {
   test('a block switched off un-ticks the finding it handled: the engine says what is handled', async () => {
     said.health = { ...healthy, missing: [{ column: 'educ', count: 1, rows: [2], handled: true }] };
     open([]);
-    render(<Clean dataset={hash} />);
+    show(<Clean dataset={hash} />);
     expect(await screen.findByText(/Drop missing added/)).toBeTruthy();
   });
 });
@@ -216,7 +224,7 @@ describe('moving a block from the keyboard after a look', () => {
     const user = userEvent.setup();
     const look: LogEntry = { type: 'look', at: '2026-12-13T00:00:00.000Z', runId: 'r', threadId: 't1' };
     open([rename, filter], [thread('educ', 'lwage')], [look]);
-    const { rerender } = render(<Clean dataset={hash} />);
+    const { rerender } = show(<Clean dataset={hash} />);
     const grip = await screen.findByRole('button', { name: /^Move Rename/ });
     grip.focus();
     await user.keyboard('{ArrowDown}');
@@ -238,7 +246,7 @@ describe('the block editor', () => {
   test('previews the draft in the block’s place before anything is applied or logged', async () => {
     const user = userEvent.setup();
     open([rename, filter], [thread('educ', 'lwage')], [look]);
-    render(<Clean dataset={hash} />);
+    show(<Clean dataset={hash} />);
     await user.click(await screen.findByRole('button', { name: /^Filter/ }));
     const value = await screen.findByRole('textbox', { name: 'Value' });
     await user.clear(value);
@@ -253,20 +261,20 @@ describe('the block editor', () => {
   test('a new filter on the outcome shows the selection warning before it is added', async () => {
     const user = userEvent.setup();
     open([rename], [thread('wage', 'educ')]);
-    render(<Clean dataset={hash} />);
+    show(<Clean dataset={hash} />);
     await user.click(await screen.findByRole('button', { name: 'Add a block' }));
     await user.click(await screen.findByRole('menuitem', { name: /^Filter/ }));
     await user.click(await screen.findByRole('combobox', { name: 'Column' }));
     await user.click(await screen.findByRole('option', { name: 'hourly_wage' }));
     await user.type(screen.getByRole('textbox', { name: 'Value' }), '20');
-    expect(screen.getByText(/This filter is on an estimand’s outcome/)).toBeTruthy();
+    expect(screen.queryByText(/This filter is on an estimand’s outcome/)).not.toBeNull();
   });
 
   test('a filter value stays text on a column of text', async () => {
     const user = userEvent.setup();
     said.text = ['educ'];
     open([]);
-    render(<Clean dataset={hash} />);
+    show(<Clean dataset={hash} />);
     await user.click(await screen.findByRole('button', { name: 'Add a block' }));
     await user.click(await screen.findByRole('menuitem', { name: /^Filter/ }));
     await user.click(await screen.findByRole('combobox', { name: 'Column' }));
@@ -284,7 +292,7 @@ describe('a refused pipeline change', () => {
     store.actions.changeClean.mockImplementation(() => Promise.reject(new Error('The data has no column called hourly_wage.')));
     const look: LogEntry = { type: 'look', at: '2026-12-13T00:00:00.000Z', runId: 'r', threadId: 't1' };
     open([rename, filter], [thread('educ', 'lwage')], [look]);
-    render(<Clean dataset={hash} />);
+    show(<Clean dataset={hash} />);
     await user.click(await screen.findByRole('switch', { name: 'Rename on' }));
     await user.click(screen.getByRole('button', { name: 'Apply change' }));
     const pipeline = screen.getByText('Pipeline').closest('section') ?? document.body;
@@ -302,7 +310,7 @@ describe('Summary', () => {
   ])('a column with %i categories asks first: %s', async (categories, asks) => {
     said.categories = categories;
     open([]);
-    render(<Summary dataset={hash} />);
+    show(<Summary dataset={hash} />);
     await screen.findAllByText('c0').catch(() => null);
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: `Show all ${String(categories)}` }) !== null).toBe(asks);
@@ -312,7 +320,7 @@ describe('Summary', () => {
 
   test('leads with the outcome against the variable of interest and their raw correlation, with no look', async () => {
     open([], [thread('lwage', 'educ')]);
-    render(<Summary dataset={hash} />);
+    show(<Summary dataset={hash} />);
     await waitFor(() => {
       expect(screen.getByText(/Raw correlation/).textContent).toContain('0.4059');
     });
@@ -324,7 +332,7 @@ describe('Summary', () => {
 
   test('with no estimand naming both, no pair leads and the correlation table waits for columns to be chosen', async () => {
     open([]);
-    render(<Summary dataset={hash} />);
+    show(<Summary dataset={hash} />);
     expect(await screen.findByText('Summary statistics')).toBeTruthy();
     expect(screen.queryByText(/Raw correlation/)).toBeNull();
     expect(await screen.findByText('Choose columns to correlate.')).toBeTruthy();
@@ -334,7 +342,7 @@ describe('Summary', () => {
   test('a pair picked before the estimand named its own gives way to the estimand’s pair', async () => {
     const user = userEvent.setup();
     open([]);
-    const { rerender } = render(<Summary dataset={hash} />);
+    const { rerender } = show(<Summary dataset={hash} />);
     await user.click(await screen.findByRole('button', { name: 'Scatter plot of any pair' }));
     expect(await screen.findByRole('region', { name: 'Scatter plot' })).toBeTruthy();
     open([], [thread('lwage', 'educ')]);
@@ -345,7 +353,7 @@ describe('Summary', () => {
 
   test('the correlation table starts from the estimand’s outcome and variable of interest', async () => {
     open([], [thread('lwage', 'educ')]);
-    render(<Summary dataset={hash} />);
+    show(<Summary dataset={hash} />);
     await waitFor(() => {
       expect(store.requests.some((r) => r.type === 'summarize' && JSON.stringify(r.payload.correlate) === JSON.stringify(['lwage', 'educ']) && (r.payload.scatter as unknown[]).length === 0)).toBe(true);
     });
@@ -354,7 +362,7 @@ describe('Summary', () => {
   test('the distribution expands to every bar’s bounds, rows and share at full precision', async () => {
     const user = userEvent.setup();
     open([]);
-    render(<Summary dataset={hash} />);
+    show(<Summary dataset={hash} />);
     const card = (await screen.findByText('Distribution')).closest('section') ?? document.body;
     await user.click(await within(card).findByRole('button', { name: 'Expand' }));
     const view = await screen.findByRole('dialog');
