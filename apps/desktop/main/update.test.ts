@@ -82,6 +82,16 @@ describe('openRelease', () => {
     expect(opened).toEqual([page('v0.2.0')]);
   });
 
+  // The parsed href is what a browser would load for either, so that is what opens, never the text as sent.
+  it.each([
+    ['backslashes', 'https://github.com\\owenbonc\\ceteris\\releases\\tag\\v0.2.0'],
+    ['a mixed-case host', 'https://GitHub.COM/owenbonc/ceteris/releases/tag/v0.2.0'],
+  ])('opens a page written with %s as its normalised form', async (_, url) => {
+    const opened: string[] = [];
+    await openRelease(url, (target) => { opened.push(target); return Promise.resolve(); });
+    expect(opened).toEqual([page('v0.2.0')]);
+  });
+
   it.each([
     ['http', 'http://github.com/owenbonc/ceteris/releases/tag/v0.2.0'],
     ['another host', 'https://example.com/owenbonc/ceteris/releases/tag/v0.2.0'],
