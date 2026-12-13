@@ -21,18 +21,7 @@ import { ConfirmDialog } from '../ui/overlays';
 import { Icon, type IconName } from '../ui/icons';
 import { Menu, MenuChoices, MenuItem, MenuSeparator, SubMenu } from '../ui/menu';
 import { attempt } from './failure';
-import { library, projectTree, type EstimandEntry, type ProjectRow } from './tree';
-
-const STEP_NAMES: Record<string, string> = {
-  data: 'Data',
-  clean: 'Clean',
-  summary: 'Summary',
-  model: 'Model',
-  check: 'Check',
-  result: 'Result',
-  robustness: 'Robustness',
-  report: 'Report',
-};
+import { STEP_NAMES, library, projectTree, type EstimandEntry, type ProjectRow } from './tree';
 
 /** Picks a file in the system chooser and adds it to the open project (5.1). */
 export async function addDatasetFromFile(): Promise<string | null> {
@@ -145,7 +134,7 @@ function EstimandRow({ entry, route, open, onToggle }: { entry: EstimandEntry; r
           {entry.steps.map((step) => (
             <StepLink
               key={step}
-              label={STEP_NAMES[step] ?? step}
+              label={STEP_NAMES[step]}
               here={entry.here && route.screen === 'estimand' && route.step === step}
               onClick={() => { actions.navigate({ screen: 'estimand', threadId: entry.id, step }); }}
             />
@@ -191,7 +180,7 @@ function ProjectTree() {
                 {d.steps.map((step) => (
                   <StepLink
                     key={step}
-                    label={STEP_NAMES[step] ?? step}
+                    label={STEP_NAMES[step]}
                     here={d.here && route.screen === 'dataset' && route.step === step}
                     onClick={() => { actions.navigate({ screen: 'dataset', dataset: d.hash, step }); }}
                   />

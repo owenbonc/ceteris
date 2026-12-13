@@ -19,6 +19,7 @@ colors:
   status-reasoned: "#3F4AA8"
   status-unchecked: "#857C93"
   chart-mark: "#5B6BD0"
+  skeleton: "#EEEAF3"
 typography:
   display:
     fontFamily: "Google Sans Flex Variable, system-ui, sans-serif"
@@ -36,6 +37,16 @@ typography:
     fontSize: "18px"
     fontWeight: 600
     lineHeight: 1.3
+  composer:
+    fontFamily: "Google Sans Flex Variable, system-ui, sans-serif"
+    fontSize: "17px"
+    fontWeight: 400
+    lineHeight: 1.41
+  reading:
+    fontFamily: "Google Sans Flex Variable, system-ui, sans-serif"
+    fontSize: "16px"
+    fontWeight: 400
+    lineHeight: 1.4
   body:
     fontFamily: "Google Sans Flex Variable, system-ui, sans-serif"
     fontSize: "14px"
@@ -64,6 +75,7 @@ typography:
     fontWeight: 400
     lineHeight: 1.5
 rounded:
+  small: "6px"
   chip: "8px"
   control: "10px"
   card: "16px"

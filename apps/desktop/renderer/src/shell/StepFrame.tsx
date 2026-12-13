@@ -6,31 +6,20 @@ import { Button } from '../ui/buttons';
 import { Notice } from '../ui/card';
 import { Coin } from '../ui/explain';
 import { DATASET_STEPS, ESTIMAND_STEPS } from './steps';
-import { datasetLabel } from './tree';
+import { STEP_NAMES, datasetLabel } from './tree';
 
 type StepRoute = Extract<Route, { screen: 'dataset' | 'estimand' }>;
-
-const TITLES: Record<string, string> = {
-  data: 'Data',
-  clean: 'Clean',
-  summary: 'Summary',
-  model: 'Model',
-  check: 'Check',
-  result: 'Result',
-  robustness: 'Robustness',
-  report: 'Report',
-};
 
 /** The breadcrumb and title; the Estimand page shows its breadcrumb alone (4.1). */
 function heading(session: Session, route: StepRoute): { crumb: string; title: string | null } {
   if (route.screen === 'dataset') {
     const dataset = session.project.datasets.find((d) => d.meta.hash === route.dataset);
-    return { crumb: `Datasets · ${dataset ? datasetLabel(dataset.meta) : ''}`, title: TITLES[route.step] ?? null };
+    return { crumb: `Datasets · ${dataset ? datasetLabel(dataset.meta) : ''}`, title: STEP_NAMES[route.step] };
   }
   if (route.step === 'estimand') return { crumb: 'Estimands', title: null };
   const question = session.project.threads.find((t) => t.id === route.threadId)?.estimand.text ?? '';
   const stage = route.step === 'model' || route.step === 'check' ? 'Specify' : 'Conclude';
-  return { crumb: `${question} · ${stage}`, title: TITLES[route.step] ?? null };
+  return { crumb: `${question} · ${stage}`, title: STEP_NAMES[route.step] };
 }
 
 /** Top bar for screens outside a project's steps, such as Settings. */

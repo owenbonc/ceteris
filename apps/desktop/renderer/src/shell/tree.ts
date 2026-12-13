@@ -33,6 +33,19 @@ export function library(
   };
 }
 
+/** Each step's name in the sidebar and the top bar. */
+export const STEP_NAMES: Record<DatasetStep | EstimandStep, string> = {
+  data: 'Data',
+  clean: 'Clean',
+  summary: 'Summary',
+  estimand: 'Estimand',
+  model: 'Model',
+  check: 'Check',
+  result: 'Result',
+  robustness: 'Robustness',
+  report: 'Report',
+};
+
 export const datasetLabel = (meta: DatasetMeta): string => (meta.format === 'sample' ? meta.name.replace(/\.csv$/i, '').toUpperCase() : meta.name);
 
 export type DatasetEntry = { hash: string; name: string; steps: DatasetStep[]; here: boolean };

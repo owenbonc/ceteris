@@ -662,7 +662,7 @@
   flex: none;
 }
 .peek-title {
-  font-size: 19px;
+  font-size: 18px;
   min-width: 0;
 }
 .peek-body {
@@ -706,7 +706,7 @@ dl.rule dd {
   gap: 18px;
 }
 .doc-stack h3 {
-  font-size: 17px;
+  font-size: 18px;
   margin-bottom: 6px;
 }
 table.wrap th,
