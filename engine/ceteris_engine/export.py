@@ -198,6 +198,12 @@ def column(results, term):
     }
 
 
+def conclusion(coef):
+    """Significant at 5 percent under the SEs the conclusion follows; borderline when the model's SEs and HC3 disagree."""
+    significant = coef.get("hc3", coef)["p"] < 0.05
+    return {"significant": significant, "borderline": "hc3" in coef and (coef["p"] < 0.05) != significant}
+
+
 def estimate(run, focus):
     """The coefficient table, R-squared and the overall F; mde is 2.8 times the variable of interest's SE under the
     SEs the conclusion follows, the effect the model has an 80 percent chance to detect at 5 percent."""
@@ -208,6 +214,7 @@ def estimate(run, focus):
         coef["classicalSe"] = float(run.classical.bse[term])
         if run.hc3 is not None:
             coef["hc3"] = column(run.hc3, term)
+        coef["conclusion"] = conclusion(coef)
         coefs.append(coef)
     overall = wald(run.model, slopes)
     f = {"stat": overall["statistic"], "p": overall["p"], "df": [len(slopes), df(run.model)]}

@@ -157,6 +157,37 @@ def test_an_unclustered_model_in_the_same_small_sample_estimand_keeps_the_hc3_co
     close(result["mde"], 2.8 * hc3.bse["educ"])
 
 
+def test_each_coefficient_carries_its_conclusion_from_its_own_p_in_a_large_estimand(wage):
+    result = estimate(wage, spec("HC1"), focus="marrfem", small_sample=False)
+    reference = native(wage, "lwage", EXAMPLE_76, "HC1")
+    for name, coef in coefs(result).items():
+        assert coef["conclusion"] == {"significant": bool(reference.pvalues[term(name)] < 0.05), "borderline": False}
+
+
+def test_in_a_small_sample_estimand_each_conclusion_follows_hc3_and_is_borderline_where_the_ses_disagree(wooldridge_data):
+    gpa = wooldridge_data("gpa1")
+    regressors = ["ACT", "skipped", "PC"]
+    result = estimate(gpa, {"outcome": "colGPA", "regressors": regressors, "se": "classical"}, focus="PC", small_sample=True)
+    classical, hc3 = (native(gpa, "colGPA", regressors, se) for se in ("classical", "HC3"))
+    # PC: p .046 under classical SEs and .059 under HC3, so it is borderline and not significant.
+    assert coefs(result)["PC"]["conclusion"] == {"significant": False, "borderline": True}
+    for name, coef in coefs(result).items():
+        significant = bool(hc3.pvalues[term(name)] < 0.05)
+        borderline = bool(classical.pvalues[term(name)] < 0.05) != significant
+        assert coef["conclusion"] == {"significant": significant, "borderline": borderline}
+
+
+def test_a_clustered_conclusion_follows_its_cluster_p_even_in_a_small_sample_estimand(wooldridge_data):
+    panel = workers(wooldridge_data)
+    model = {"outcome": "lwage", "regressors": PANEL, "se": "cluster", "clusterBy": "nr"}
+    result = estimate(panel, model, focus="educ", small_sample=True)
+    reference = native(panel, "lwage", PANEL, "cluster", groups=panel["nr"].to_numpy())
+    # educ: HC3 would reject (p .009), the cluster-robust SE doesn't (p .183).
+    assert coefs(result)["educ"]["conclusion"] == {"significant": False, "borderline": False}
+    for name, coef in coefs(result).items():
+        assert coef["conclusion"] == {"significant": bool(reference.pvalues[term(name)] < 0.05), "borderline": False}
+
+
 def test_rows_missing_a_variable_are_counted_and_left_out_and_excluded_rows_are_not_counted(wage):
     frame = wage.copy()
     frame.loc[[0, 1, 2], "educ"] = np.nan

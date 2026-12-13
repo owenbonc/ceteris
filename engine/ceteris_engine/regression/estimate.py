@@ -199,8 +199,9 @@ def estimate(frame: pd.DataFrame, spec: ModelSpec, *, focus: str, small_sample: 
     """OLS of spec's outcome on its regressors and a constant, leaving out rows missing any of them and spec's
     excludeRows (original row positions, the frame's index).
 
-    Every number under spec's SE type, classical SEs beside it, and the hc3 column when follows_hc3. mde: 2.8 times
-    focus's SE under the SE the conclusion follows.
+    Every number under spec's SE type, classical SEs beside it, and the hc3 column when follows_hc3. Each coefficient's
+    conclusion: significant at 5 percent and borderline under rule 10. mde: 2.8 times focus's SE under the SE the
+    conclusion follows.
     Raises EngineError("collinear", terms=[...]) on perfect collinearity (MLR.3).
     """
     if focus not in spec["regressors"]:
@@ -214,6 +215,8 @@ def estimate(frame: pd.DataFrame, spec: ModelSpec, *, focus: str, small_sample: 
         coef["classicalSe"] = float(f.classical.bse[term])
         if f.hc3 is not None:
             coef["hc3"] = _column(f.hc3, term)
+        verdict = conclusion(coef["p"], coef.get("hc3"), spec["se"])
+        coef["conclusion"] = {"significant": verdict.rejects, "borderline": bool(verdict.borderline)}
         coefs.append(coef)
     overall = wald(f.model, slopes)
     return {
