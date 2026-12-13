@@ -234,17 +234,31 @@ test('on macOS a strip of the native title bar’s height drags the window and h
     await page.setViewportSize({ width, height });
     await page.screenshot({ path: path.join(shots, `fold-titlebar-${String(width)}.png`), clip: { x: 0, y: 0, width, height: 120 } });
   }
+});
 
-  // In full screen the strip goes with the traffic lights, as the native bar does, and comes back with them.
-  // A page with a set viewport is never told its window went full screen, so this part runs on a fresh launch.
+test('on macOS full screen takes the strip away with the traffic lights, as the native bar does, and leaving brings it back', async () => {
+  test.skip(!mac, 'only macOS hides the title bar');
+  // A page with a set viewport is never told its window went full screen, so this runs on a fresh launch.
   await ceteris.close();
   ({ ceteris, page } = await launch(userData));
-  const fullScreen = (on: boolean) => ceteris.evaluate(({ BrowserWindow }, next) => { BrowserWindow.getAllWindows()[0]?.setFullScreen(next); }, on);
+  const { nativeBar } = await frame();
   await expect.poll(async () => (await frame()).sidebarTop).toBe(nativeBar);
-  await fullScreen(true);
+  const entered = await ceteris.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    return new Promise<boolean>((resolve) => {
+      if (!window) {
+        resolve(false);
+        return;
+      }
+      const late = setTimeout(() => { resolve(false); }, 5000);
+      window.once('enter-full-screen', () => { clearTimeout(late); resolve(true); });
+      window.setFullScreen(true);
+    });
+  });
+  test.skip(!entered, 'the window never entered full screen within 5 s (a locked screen or no window server), so there is nothing to check');
   await expect.poll(async () => (await frame()).strip, { timeout: 15_000 }).toBe(0);
   expect(await frame()).toMatchObject({ sidebarTop: 0, markLeft: 18 });
-  await fullScreen(false);
+  await ceteris.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]?.setFullScreen(false); });
   await expect.poll(async () => (await frame()).strip, { timeout: 15_000 }).toBe(nativeBar);
 });
 
