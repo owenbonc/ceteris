@@ -1,33 +1,7 @@
 // Rule 5's withholding, as pure functions from full results to the views the UI receives.
-import type { CoefView, FitView, HelperRequest, HelperView, Run, RunView, TermRecipe, TestRequest, TestView, Visibility } from '@ceteris/contracts';
+import type { CoefView, FitView, HelperRequest, HelperView, Run, RunView, TestRequest, TestView, Visibility } from '@ceteris/contracts';
 import type { EstimateResult, HelperResult, TestResult } from '@ceteris/contracts/engine';
-import { sameModel, termNames } from '@ceteris/project';
-
-/** A column of a run's frame that is the log of another, both under their names in that frame. */
-export type LogColumn = { name: string; of: string };
-
-/**
- * The focus and every term built from it, however indirectly: powers, logs (built in Model or columns that are logs,
- * 5.1), rescales, interactions, dummies.
- */
-export function builtFrom(focus: string, recipes: TermRecipe[], logs: LogColumn[]): Set<string> {
-  const edges = [...recipes.map((r) => ({ inputs: r.inputs, names: termNames(r) })), ...logs.map((l) => ({ inputs: [l.of], names: [l.name] }))];
-  const hidden = new Set([focus]);
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const { inputs, names } of edges) {
-      if (inputs.some((input) => hidden.has(input))) {
-        for (const name of names) {
-          if (!hidden.has(name)) {
-            hidden.add(name);
-            grew = true;
-          }
-        }
-      }
-    }
-  }
-  return hidden;
-}
+import { sameModel } from '@ceteris/project';
 
 export function visibility(run: Run, revealed: Iterable<Run>): Visibility {
   let estimate = false;

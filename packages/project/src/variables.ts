@@ -1,4 +1,4 @@
-import type { CleanBlock, TermRecipe, VariableRef } from '@ceteris/contracts';
+import type { CleanBlock, ColumnMeta, TermRecipe, VariableRef } from '@ceteris/contracts';
 
 /**
  * The name a variable has in a frame built by this Clean pipeline and recipe snapshot: a column after the enabled
@@ -32,3 +32,33 @@ export function sameRef(a: VariableRef | null, b: VariableRef | null): boolean {
 
 /** The names a recipe's columns take in the frame: its dummies' for a dummies recipe, else its own. */
 export const termNames = (recipe: TermRecipe): string[] => (recipe.kind === 'dummies' ? recipe.params.dummies.map((d) => d.name) : [recipe.name]);
+
+/** A column of a frame that is the log of another, both under their names in that frame. */
+export type LogColumn = { name: string; of: string };
+
+/** The columns of type log, under their names after the pipeline's Renames. */
+export const logColumns = (columns: ColumnMeta[], clean: CleanBlock[]): LogColumn[] =>
+  columns.flatMap((c) => (c.kind === 'log' ? [{ name: columnName(c.name, clean), of: columnName(c.logOf, clean) }] : []));
+
+/**
+ * The roots (the variable of interest and the columns its estimand keeps hidden) and every term built from them, however
+ * indirectly: powers, logs (built in Model or columns that are logs, 5.1), rescales, interactions, dummies.
+ */
+export function builtFrom(roots: string[], recipes: TermRecipe[], logs: LogColumn[]): Set<string> {
+  const edges = [...recipes.map((r) => ({ inputs: r.inputs, names: termNames(r) })), ...logs.map((l) => ({ inputs: [l.of], names: [l.name] }))];
+  const hidden = new Set(roots);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const { inputs, names } of edges) {
+      if (inputs.some((input) => hidden.has(input))) {
+        for (const name of names) {
+          if (!hidden.has(name)) {
+            hidden.add(name);
+            grew = true;
+          }
+        }
+      }
+    }
+  }
+  return hidden;
+}

@@ -1,4 +1,4 @@
-import { dataset, type CleanBlock, type Dataset, type Estimand, type ModelSpec, type Run, type TermRecipe } from '@ceteris/contracts';
+import { dataset, type CleanBlock, type Dataset, type Estimand, type ModelSpec, type Project, type Run, type TermRecipe } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
 import { at, hash, Story, wage1 } from './fixtures.test-util';
 import {
@@ -21,6 +21,7 @@ import {
   runName,
   setCard,
   setColumnType,
+  type ColumnType,
 } from './index';
 
 const spec = (regressors: string[], change: Partial<ModelSpec> = {}): ModelSpec => ({ outcome: 'lwage', regressors, se: 'HC1', ...change }) as ModelSpec;
@@ -96,6 +97,61 @@ describe('a column’s type', () => {
     const { project } = new Story().dataset();
     expect(() => setColumnType(project, { dataset: hash('a'), column: 'lwage', type: { kind: 'log', logOf: '  ' } })).toThrow('names the variable');
     expect(() => setColumnType(project, { dataset: hash('a'), column: 'salary', type: { kind: 'numeric' } })).toThrow('no column salary');
+  });
+
+  // CEOSAL1 with llsales, a log of the log lsales: t1 is about sales, t2 about roe.
+  const ceosal1: Dataset = {
+    ...wage1,
+    meta: {
+      ...wage1.meta,
+      columns: [
+        { name: 'lsalary', kind: 'log', logOf: 'salary' },
+        { name: 'sales', kind: 'numeric' },
+        { name: 'lsales', kind: 'log', logOf: 'sales' },
+        { name: 'llsales', kind: 'log', logOf: 'lsales' },
+        { name: 'roe', kind: 'numeric' },
+      ],
+    },
+  };
+  const aboutSalesAndRoe = (dataset: Dataset = ceosal1) => {
+    const story = new Story().dataset(dataset).estimand('t1', 2).estimand('t2', 3);
+    const about = (column: string): Estimand => ({ text: 'Do sales raise CEO pay?', outcome: { column: 'lsalary' }, focus: { column }, unit: 'firm', reading: null, expected: null });
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: about('sales') });
+    story.project = editEstimand(story.project, { threadId: 't2', estimand: about('roe') });
+    return story.project;
+  };
+  const focusLogs = (project: Project) => project.threads.map((t) => t.focusLogs);
+  const retype = (project: Project, column: string, type: ColumnType = { kind: 'numeric' }) => setColumnType(project, { dataset: hash('a'), column, type });
+
+  it('keeps a log of the variable of interest, or of a term built from it, hidden in that estimand once retyped (rule 5, 5.1)', () => {
+    const project = aboutSalesAndRoe();
+    expect(focusLogs(project)).toEqual([[], []]);
+    const numeric = retype(project, 'lsales');
+    expect(focusLogs(numeric)).toEqual([['lsales'], []]);
+    expect(focusLogs(retype(retype(numeric, 'lsales', { kind: 'log', logOf: 'sales' }), 'lsales'))).toEqual([['lsales'], []]);
+    expect(focusLogs(retype(numeric, 'llsales', { kind: 'log', logOf: 'something else' }))).toEqual([['lsales', 'llsales'], []]);
+  });
+
+  it('never hides a control: a retyped log of anything else stays out', () => {
+    expect(focusLogs(retype(aboutSalesAndRoe(), 'lsalary'))).toEqual([[], []]);
+  });
+
+  it('reads the log and the variable of interest through the dataset’s Renames', () => {
+    const rename: CleanBlock = { id: 'b1', enabled: true, kind: 'rename', params: { from: 'sales', to: 'revenue' } };
+    const terms: TermRecipe[] = [{ id: 'r1', name: 'revenuesq', kind: 'power', inputs: ['revenue'], params: { power: 2 } }];
+    const columns = [...ceosal1.meta.columns, { name: 'lrevenuesq', kind: 'log' as const, logOf: 'revenuesq' }];
+    const project = aboutSalesAndRoe({ ...ceosal1, meta: { ...ceosal1.meta, columns }, clean: [rename], terms });
+    expect(focusLogs(retype(retype(project, 'lsales'), 'lrevenuesq'))).toEqual([['lsales', 'lrevenuesq'], []]);
+  });
+
+  it('forgets them when the variable of interest or the dataset changes before the first estimate', () => {
+    const project = retype(aboutSalesAndRoe(), 'lsales');
+    const thread = project.threads[0];
+    if (!thread) throw new Error('no estimand');
+    expect(focusLogs(editEstimand(project, { threadId: 't1', estimand: { ...thread.estimand, text: 'Sales and pay' } }))).toEqual([['lsales'], []]);
+    expect(focusLogs(editEstimand(project, { threadId: 't1', estimand: { ...thread.estimand, focus: { column: 'roe' } } }))).toEqual([[], []]);
+    const other = new Story(project).dataset({ ...ceosal1, meta: { ...ceosal1.meta, hash: hash('d') } }, 4).project;
+    expect(focusLogs(pickDataset(other, { threadId: 't1', dataset: hash('d'), now: at(5) }).project)).toEqual([[], []]);
   });
 });
 

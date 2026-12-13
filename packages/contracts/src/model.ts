@@ -218,6 +218,9 @@ export const thread = z.strictObject({
   ),
   cards: z.array(cardState),
   robustness: z.array(name),
+  // Loaded-file names of columns once marked as a log of the variable of interest or of a term built from it, which
+  // stay hidden in this estimand whatever their type says later (rule 5, 5.1).
+  focusLogs: z.array(name),
 });
 export type Thread = z.infer<typeof thread>;
 

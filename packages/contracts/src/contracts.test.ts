@@ -76,6 +76,7 @@ const wage1Project = {
       lockLog: [{ at, runId: 'run1', openCards: ['mlr4'] }],
       cards: [{ card: 'mlr4', status: 'reasoned', answers: { omitted: 'ability' } }],
       robustness: [],
+      focusLogs: [],
     },
   ],
   reached: { [hash('a')]: ['data', 'clean', 'summary'] },
