@@ -23,10 +23,11 @@ async function estimandData(project: Project, thread: Thread): Promise<EstimandD
   const runs = await Promise.all(own.map((run, i) => runData(run, i + 1)));
   const locked = own.find((r) => r.id === thread.lockedRunId);
   const dataset = project.datasets.find((d) => d.meta.hash === thread.dataset);
-  if (!locked || !dataset) return { thread, runs, helpers: [] };
+  const focus = locked && focusName(project, thread, locked);
+  if (!locked || !dataset || !focus) return { thread, runs, helpers: [] };
   const clean = project.pipelines[locked.pipelineHash] ?? dataset.clean;
   const recipes = project.recipes[locked.recipeHash] ?? dataset.terms;
-  const requests = helperRequests(locked.spec, recipes, logColumns(dataset.meta.columns, clean), focusName(project, thread, locked));
+  const requests = helperRequests(locked.spec, recipes, logColumns(dataset.meta.columns, clean), focus);
   const helpers = await Promise.all(requests.map(async (request) => ({ request, view: await actions.runHelper(locked.id, request) })));
   return { thread, runs, helpers };
 }
@@ -36,8 +37,8 @@ async function reported(project: Project): Promise<ReportedResult[]> {
   const results = await Promise.all(
     project.threads.map(async (thread): Promise<ReportedResult[]> => {
       const run = project.runs.find((r) => r.id === thread.lockedRunId);
-      if (!run) return [];
-      const focus = focusName(project, thread, run);
+      const focus = run && focusName(project, thread, run);
+      if (!run || !focus) return [];
       const coef = (await actions.runView(run.id)).coefs.find((c) => c.term === focus);
       return coef?.state === 'shown' ? [{ threadId: thread.id, outcome: run.spec.outcome, focus, significant: coef.conclusion.significant }] : [];
     }),

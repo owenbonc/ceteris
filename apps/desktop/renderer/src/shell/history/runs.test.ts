@@ -1,6 +1,6 @@
-import type { ModelSpec, Run } from '@ceteris/contracts';
+import type { ModelSpec, Project, Run, Thread, VariableRef } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
-import { difference } from './runs';
+import { difference, focusName } from './runs';
 
 const run = (id: string, regressors: string[], extra: Partial<ModelSpec> = {}): Run => ({
   id,
@@ -33,5 +33,19 @@ describe('Test the difference (5.5)', () => {
     expect(difference(run('a', ['educ', 'exper']), run('b', ['exper', 'educ'], { se: 'HC3' }))).toEqual({
       why: 'The runs have the same terms: only the SE type differs, so there is no difference to test.',
     });
+  });
+});
+
+describe('the variable of interest in a run', () => {
+  const project = { pipelines: { ['b'.repeat(64)]: [] }, recipes: { ['c'.repeat(64)]: [{ id: 'sq', kind: 'square', name: 'educsq', params: {} }] } } as unknown as Project;
+  const thread = (focus: VariableRef | null) => ({ estimand: { focus } }) as Thread;
+
+  test('is named as its run’s snapshots name it', () => {
+    expect(focusName(project, thread({ term: 'sq' }), run('r', ['exper', 'educsq']))).toBe('educsq');
+  });
+
+  test('is null, never a guess from the regressors, when the estimand has none or the snapshots lack it', () => {
+    expect(focusName(project, thread(null), run('r', ['educ', 'exper']))).toBeNull();
+    expect(focusName(project, thread({ term: 'gone' }), run('r', ['educ', 'exper']))).toBeNull();
   });
 });

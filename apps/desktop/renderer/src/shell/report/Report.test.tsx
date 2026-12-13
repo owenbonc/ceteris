@@ -617,7 +617,7 @@ describe('the Export submenu', () => {
   test('a package for a project no longer open is refused, and nothing is sent', async () => {
     await twoRuns();
     const stale = session();
-    await store.actions.start({ question: 'Does tenure raise wages?', groupId: null });
+    await store.actions.start({ question: 'Does tenure raise wages?', dataset: null, groupId: null });
     expect(project().id).not.toBe(stale.project.id);
     await expect(store.actions.exportPackage(stale.project.id, '<!DOCTYPE html>')).rejects.toThrow('no longer open');
     expect(packaged).toEqual([]);

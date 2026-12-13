@@ -19,9 +19,8 @@ export function difference(a: Run, b: Run): Difference {
   return { why: 'Neither run has every term of the other: an F test compares a model with one it contains.' };
 }
 
-/** The variable of interest's name in the run's own frame, from its snapshots: Model always puts it first. */
-export function focusName(project: Project, thread: Thread, run: Run): string {
+/** The variable of interest's name in the run's own frame, from its snapshots, or null when they don't name one. */
+export function focusName(project: Project, thread: Thread, run: Run): string | null {
   const { focus } = thread.estimand;
-  const named = focus && variableName(focus, project.pipelines[run.pipelineHash] ?? [], project.recipes[run.recipeHash] ?? []);
-  return named ?? run.spec.regressors[0] ?? '';
+  return focus && variableName(focus, project.pipelines[run.pipelineHash] ?? [], project.recipes[run.recipeHash] ?? []);
 }
