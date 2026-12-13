@@ -4,7 +4,7 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
-import { builtFrom, columnName, frameLogs, logColumns, runName, termNames, variableName } from '@ceteris/project';
+import { builtFrom, columnName, frameLogs, logColumns, refOf, runName, sameRef, sameValue, variableName } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, useSession } from '../../../state';
 import { Button, IconButton, Tip, cx } from '../../../ui/buttons';
@@ -38,8 +38,9 @@ import {
 } from '../shared';
 import { arrange, move } from './line';
 import { Equation } from './Equation';
-import { TermBuilder, VariableDetails } from './terms';
-import { Tray, type DetailsHandlers, type TrayItem } from './Tray';
+import { TermBuilder, VariableDetails, useVariableDetails } from './terms';
+import { variablesOf, type Variable } from './terms/recipes';
+import { Tray, type DetailsHandlers, type Section, type TrayItem } from './Tray';
 import './model.css';
 
 export function Model({ threadId }: { threadId: string }) {
@@ -73,30 +74,20 @@ const QUIET = {
 };
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/** The tray's variables: columns by type, then the built terms, a dummy set as one variable. */
+const SECTION: Partial<Record<Variable['kind'], Section>> = { numeric: 'numeric', log: 'numeric', binary: 'binary', categorical: 'categorical', built: 'built' };
+
+/** The tray's variables but the outcome: the dataset's variables by type, a dummy set as one variable. */
 function trayItems(dataset: Dataset, outcome: string): TrayItem[] {
-  const columns = dataset.meta.columns.flatMap((c): TrayItem[] => {
-    const name = columnName(c.name, dataset.clean);
-    const section = c.kind === 'numeric' || c.kind === 'log' ? 'numeric' : c.kind === 'binary' ? 'binary' : c.kind === 'categorical' ? 'categorical' : null;
-    if (!section || name === outcome) return [];
-    return [
-      {
-        key: `c:${c.name}`,
-        name,
-        section,
-        terms: [name],
-        ref: { column: c.name },
-      },
-    ];
-  });
-  const built = dataset.terms.map((r): TrayItem => ({
-    key: `t:${r.id}`,
-    name: r.name,
-    section: 'built',
-    terms: termNames(r),
-    ref: { term: r.id },
-  }));
-  return [...columns, ...built];
+  const items: TrayItem[] = [];
+  for (const v of variablesOf(dataset)) {
+    const section = SECTION[v.kind];
+    if (!section || v.name === outcome) continue;
+    const set = v.recipe?.kind === 'dummies' ? items.find((item) => 'term' in item.ref && item.ref.term === v.recipe?.id) : undefined;
+    if (set) set.terms.push(v.name);
+    else if (v.recipe?.kind === 'dummies') items.push({ key: `t:${v.recipe.id}`, name: v.recipe.name, section, terms: [v.name], ref: { term: v.recipe.id } });
+    else items.push({ key: 'column' in v.ref ? `c:${v.ref.column}` : `t:${v.ref.term}`, name: v.name, section, terms: [v.name], ref: v.ref });
+  }
+  return items;
 }
 
 type Props = {
@@ -112,18 +103,23 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const runs = project.runs.filter((r) => r.threadId === thread.id);
   const locked = runs.find((r) => r.id === thread.lockedRunId) ?? null;
   const start = locked ?? runs.at(-1) ?? null;
-  const variables = new Set(trayItems(dataset, outcome).flatMap((item) => item.terms));
-  // A line from before the estimand's outcome or variable of interest changed, or naming a variable since deleted, starts again.
-  const current = (line: string[]) => line[0] === focus && line.every((t) => t !== outcome && (t === focus || variables.has(t)));
-  // The starting run's columns under the names a Rename added since gives them.
-  const named = start?.spec.regressors.map((t) => columnName(t, dataset.clean)) ?? [focus];
-  const fresh = current(named) ? named : [focus];
+  const { outcome: outcomeRef, focus: focusRef } = thread.estimand;
+  // A line from before the estimand's outcome or variable of interest changed starts again.
+  const current = (line: VariableRef[]) => sameRef(line[0] ?? null, focusRef) && !line.some((ref) => sameRef(ref, outcomeRef));
+  const named = start?.spec.regressors.flatMap(
+    (t) => refOf(t, dataset.meta.columns, project.pipelines[start.pipelineHash] ?? dataset.clean, project.recipes[start.recipeHash] ?? dataset.terms) ?? [],
+  );
+  const fresh = named && current(named) ? named : focusRef ? [focusRef] : [];
   const [runId, setRunId] = useDraft<string | null>(key, 'run', start?.id ?? null);
   const run = runs.find((r) => r.id === runId) ?? null;
-  const [terms, setTerms] = useDraft(key, 'terms', fresh);
+  const [line, setLine] = useDraft<VariableRef[]>(key, 'terms', fresh);
+  const terms = line.flatMap((ref) => variableName(ref, dataset.clean, dataset.terms) ?? []);
+  const setTerms = (names: string[]) => {
+    setLine(names.flatMap((name) => refOf(name, dataset.meta.columns, dataset.clean, dataset.terms) ?? []));
+  };
   const [se, setSe] = useDraft<SeChoice>(key, 'se', start ? choiceOf(start.spec) : { se: 'HC1' });
-  if (!current(terms) && terms.join('\u0000') !== fresh.join('\u0000')) {
-    setTerms(fresh);
+  if (!current(line) && !sameValue(line, fresh)) {
+    setLine(fresh);
     setSe(start ? choiceOf(start.spec) : { se: 'HC1' });
     setRunId(start?.id ?? null);
   }
@@ -138,17 +134,13 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const [builder, setBuilder] = useState<Ask | null>(null);
   const [building, setBuilding] = useState(false);
   const [expanded, setExpanded] = useState<'results' | 'tests' | null>(null);
-  const [details, setDetails] = useState<{
-    ref: VariableRef;
-    anchor: Element;
-  } | null>(null);
+  const details = useVariableDetails();
   const [dragging, setDragging] = useState<string | null>(null);
   const [slot, setSlot] = useState<number | null>(null);
   const [said, setSaid] = useState('');
   const [entering, setEntering] = useState(false);
   const card = useRef<HTMLElement>(null);
   const top = useRef<number | null>(null);
-  const hover = useRef<number | undefined>(undefined);
   // The terms as last set, read by a drop that lands after a keyboard change in the same moment.
   const latestTerms = useRef(terms);
   latestTerms.current = terms;
@@ -160,11 +152,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const focusTerms = builtFrom(focus, dataset.terms, frameLogs(dataset, dataset.clean));
   const logged = new Set([...logColumns(dataset.meta.columns, dataset.clean).map((l) => l.name), ...dataset.terms.filter((r) => r.kind === 'log').map((r) => r.name)]);
   const items = trayItems(dataset, outcome).filter((item) => !item.terms.every((t) => terms.includes(t)));
-  const refs = new Map<string, VariableRef>();
-  for (const item of trayItems(dataset, outcome)) for (const t of item.terms) refs.set(t, item.ref);
-  for (const r of dataset.terms) if (r.kind === 'dummies') for (const d of r.params.dummies) refs.set(d.name, { term: r.id, dummy: d.id });
-  refs.set(outcome, thread.estimand.outcome ?? { column: outcome });
-  refs.set(focus, thread.estimand.focus ?? { column: focus });
+  const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
 
   const estimated = runs.length > 0 && run !== null;
   const stale = run === null || !matches(terms, se, run);
@@ -335,24 +323,15 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   };
 
   const detailsHandlers: DetailsHandlers = {
-    open(ref, anchor) {
-      window.clearTimeout(hover.current);
-      setDetails({ ref, anchor });
-    },
+    open: details.open,
     hover(ref, anchor) {
-      window.clearTimeout(hover.current);
-      if (dragging) return;
-      hover.current = window.setTimeout(() => {
-        setDetails({ ref, anchor });
-      }, 500);
+      if (!dragging) details.hover(ref, anchor);
     },
-    leave() {
-      window.clearTimeout(hover.current);
-    },
+    leave: details.leave,
   };
 
   const onDragStart = ({ active }: DragStartEvent) => {
-    window.clearTimeout(hover.current);
+    details.leave();
     setDragging(String(active.id));
   };
   const onDragOver = ({ active, over }: DragOverEvent) => {
@@ -411,7 +390,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           terms={terms}
           recipes={dataset.terms}
           focusTerms={focusTerms}
-          refOf={(name) => refs.get(name) ?? null}
+          refOf={(name) => refOf(name, dataset.meta.columns, dataset.clean, dataset.terms)}
           onRemove={remove}
           slot={slot}
           onStep={(term, step) => {
@@ -748,14 +727,13 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
       <p className="model-said" aria-live="polite">
         {said}
       </p>
-      {details && (
+      {details.shown && (
         <VariableDetails
           dataset={dataset.meta.hash}
-          variable={details.ref}
-          anchor={details.anchor}
-          onClose={() => {
-            setDetails(null);
-          }}
+          variable={details.shown.variable}
+          anchor={details.shown.anchor}
+          inEquation={lineHasRecipeOf(details.shown.variable)}
+          onClose={details.close}
         />
       )}
       {building && (

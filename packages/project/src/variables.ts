@@ -14,6 +14,16 @@ export function variableName(ref: VariableRef, clean: CleanBlock[], recipes: Ter
   return columnName(ref.column, clean);
 }
 
+/** The variable a frame's name stands for, under this Clean pipeline and recipe snapshot: variableName's inverse, or null. */
+export function refOf(name: string, columns: readonly ColumnMeta[], clean: CleanBlock[], recipes: TermRecipe[]): VariableRef | null {
+  const column = columns.find((c) => columnName(c.name, clean) === name);
+  if (column) return { column: column.name };
+  const recipe = recipes.find((r) => termNames(r).includes(name));
+  if (recipe?.kind !== 'dummies') return recipe ? { term: recipe.id } : null;
+  const dummy = recipe.params.dummies.find((d) => d.name === name);
+  return dummy ? { term: recipe.id, dummy: dummy.id } : null;
+}
+
 /** A loaded column's name after the pipeline's enabled Rename blocks, in order. */
 export function columnName(column: string, clean: CleanBlock[]): string {
   let name = column;

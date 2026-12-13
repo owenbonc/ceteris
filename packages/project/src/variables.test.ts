@@ -1,6 +1,6 @@
 import type { CleanBlock, TermRecipe } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
-import { frameLogs, variableName } from './variables';
+import { frameLogs, refOf, variableName } from './variables';
 
 const rename = (id: string, from: string, to: string, enabled = true): CleanBlock => ({ id, enabled, kind: 'rename', params: { from, to } });
 const dropMissing: CleanBlock = { id: 'd', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } };
@@ -74,6 +74,24 @@ describe('frameLogs', () => {
     expect(frameLogs(dataset, [rename('b1', 'educ', 'schooling')])).toEqual([
       { name: 'lwage', of: 'wage' },
       { name: 'leduc', of: 'schooling' },
+    ]);
+  });
+});
+
+describe('refOf', () => {
+  it('names the variable behind a frame name: a renamed column, a recipe, one dummy, or nothing', () => {
+    const columns = [{ name: 'educ', kind: 'numeric' as const }];
+    const clean: CleanBlock[] = [{ id: 'b', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }];
+    const recipes: TermRecipe[] = [
+      { id: 'sq', name: 'schoolsq', kind: 'power', inputs: ['schooling'], params: { power: 2 } },
+      { id: 'fm', name: 'fm', kind: 'dummies', inputs: ['female', 'married'], params: { base: [0, 0], dummies: [{ id: 'd', name: 'marrfem', values: [1, 1] }] } },
+    ];
+    expect(['schooling', 'educ', 'schoolsq', 'marrfem', 'fm'].map((name) => refOf(name, columns, clean, recipes))).toEqual([
+      { column: 'educ' },
+      null,
+      { term: 'sq' },
+      { term: 'fm', dummy: 'd' },
+      null,
     ]);
   });
 });
