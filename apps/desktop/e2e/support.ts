@@ -38,6 +38,15 @@ export const invoke = <C extends Channel>(page: Page, channel: C, input?: Channe
     [channel, input, input && typeof input === 'object' && 'bytes' in input ? [...input.bytes] : null] as const,
   ) as Promise<ChannelOutput<C>>;
 
+/** Picks the column `name` from the open variable menu, returning once that menu has closed, so the next menu opened is the only one. */
+export async function pickVariable(page: Page, name: string): Promise<void> {
+  const item = page.getByRole('menuitem', { name: new RegExp(`^${name}( |$)`) });
+  const menu = page.getByRole('menu').filter({ has: item });
+  await expect(menu).toBeVisible();
+  await item.click();
+  await expect(menu).toHaveCount(0);
+}
+
 /** The next save dialog answers with file. */
 export const saveTo = (ceteris: ElectronApplication, file: string) =>
   ceteris.evaluate(({ dialog }, target) => {

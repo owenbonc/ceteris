@@ -14,7 +14,7 @@ import path from 'node:path';
 import { builtFrom, frameLogs } from '@ceteris/project';
 import { python, unzipTo } from '../main/projects/rerun.test-util';
 import { formatFull, formatP, formatValue } from '../renderer/src/ui/format';
-import { launch, saveTo } from './support';
+import { launch, pickVariable, saveTo } from './support';
 
 let dir: string;
 let ceteris: ElectronApplication;
@@ -128,9 +128,9 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   await button('Next: Estimand').click();
   await page.getByRole('textbox', { name: 'Question' }).fill('What is the return to a year of education?');
   await button('Outcome: choose a variable').click();
-  await page.getByRole('menuitem', { name: /^lwage( |$)/ }).click();
+  await pickVariable(page, 'lwage');
   await button('Variable of interest: choose a variable').click();
-  await page.getByRole('menuitem', { name: /^educ( |$)/ }).click();
+  await pickVariable(page, 'educ');
   await page.getByRole('combobox', { name: 'Unit of observation' }).fill('person');
   await page.getByRole('radio', { name: 'Causal effect' }).click();
   await page.getByRole('radio', { name: 'Positive' }).click();
@@ -143,9 +143,9 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   const builder = page.getByRole('dialog', { name: 'New variable' });
   await builder.getByRole('tab', { name: 'Dummies' }).click();
   await builder.getByRole('button', { name: 'Choose a column' }).click();
-  await page.getByRole('menuitem', { name: /^female( |$)/ }).click();
+  await pickVariable(page, 'female');
   await builder.getByRole('button', { name: 'Add a column' }).click();
-  await page.getByRole('menuitem', { name: /^married( |$)/ }).click();
+  await pickVariable(page, 'married');
   await expect(builder.getByText('Base group: female = 0, married = 0')).toBeVisible({ timeout: 30_000 });
   for (const [group, name] of [
     ['female = 0, married = 1', 'marrmale'],
