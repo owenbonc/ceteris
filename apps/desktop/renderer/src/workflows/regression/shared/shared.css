@@ -69,6 +69,10 @@
 .res-focus th[scope='row'] {
   font-weight: 600;
 }
+/* The variable of interest is lit with the selected slice, as in the sidebar: where the user's question is. */
+.res-table .res-focus {
+  background: var(--slice);
+}
 .res-table tbody tr:last-child > * {
   border-bottom: 0;
 }
@@ -88,11 +92,19 @@
 }
 .res-foot {
   display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-height: 40%;
+  padding: 10px 18px;
+  border-top: 1px solid var(--line);
+  flex: none;
+}
+.res-stats {
+  display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--space-1) 18px;
-  padding: 10px 18px;
-  border-top: 1px solid var(--line);
+  margin: 0;
   flex: none;
 }
 
@@ -231,28 +243,59 @@
   border-bottom: 0;
 }
 
-/* The helpers: one sentence each, on its own line under the fit. */
-.helpers {
-  flex-basis: 100%;
+/* The readings: one line each under the fit, the figure first and its SE and CI after it in soft plum. More than two
+   fold behind "Readings · N"; open, the list scrolls inside the footer's 40 percent, so the table keeps its rows. */
+.readings {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
-.helper-at {
+.readings-fold {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.readings-fold > .panel-body {
+  min-height: 0;
+  overflow: auto;
+}
+.readings-toggle {
+  align-self: flex-start;
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
+  gap: var(--space-1);
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.readings-toggle:hover {
+  color: var(--ink);
+}
+.helper-at {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: var(--space-3);
+}
+.helper-at .field-input {
+  width: 8ch;
+  padding-block: 2px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+/* The empty error line stays for the screen reader to announce; in a row it gives back its gap. */
+.helper-at .field-error:empty {
+  margin: 0 0 0 calc(-1 * var(--space-2));
 }
 
 /* Cluster by: a long list of columns scrolls inside the menu instead of growing past the window. */
 .se-cluster {
   max-height: min(320px, 50vh);
-  overflow: auto;
-}
-
-/* Many helpers (a logged outcome gives every regressor one) scroll inside the footer, so the rows keep their room. */
-.res-foot > .helpers {
-  max-height: 4lh;
   overflow: auto;
 }

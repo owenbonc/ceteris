@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-// The shared pieces show exactly what a masked view carries (rule 5, rule 10): a withheld number has no cell and no
-// placeholder, in one run's table, in several runs side by side, and in the list of tests.
+// The shared pieces show exactly what a masked view carries (rule 5, rule 10): a withheld number leaves its cell empty,
+// with no placeholder, in one run's table, in several runs side by side, and in the list of tests.
 import type { CoefView, RunView, TestRequest, TestView } from '@ceteris/contracts';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { TipProvider } from '../../../ui/buttons';
+import { Helpers, type HelperItem } from './helpers';
 import { ResultsTable } from './ResultsTable';
 import { TestList } from './tests';
 
@@ -90,27 +92,57 @@ const table = (...props: Parameters<typeof ResultsTable>) =>
   );
 
 describe('ResultsTable, one run', () => {
-  test('a hidden row has no cell at all, and the fit waits', () => {
-    table({ runs: [hidden('r1')], focus: ['educ'] });
-    expect(screen.queryByRole('rowheader', { name: 'educ' })).toBeNull();
-    expect(page()).not.toContain('0.0074');
+  // The bridge's views have no field for a hidden number; these carry one anyway, so the table is shown to render by state.
+  const smuggled = { estimate: 0.4321, t: 43.21, p: 0.03217, ci: [0.3123, 0.5123] };
+  const builtHidden = (): RunView => {
+    const run = hidden('r1');
+    return {
+      ...run,
+      coefs: [
+        { ...run.coefs[0], ...smuggled } as CoefView,
+        run.coefs[1] as CoefView,
+        { state: 'hidden', term: 'educsq', se: 0.00041, classicalSe: 0.0004, ...smuggled },
+        ...run.coefs.slice(2),
+      ],
+    };
+  };
+  const cellsOf = (term: string) =>
+    within(screen.getByRole('row', { name: new RegExp(`^${term} `) }))
+      .getAllByRole('cell')
+      .map((c) => c.textContent);
+  const waits = (term: string) => {
+    const id = screen.getByRole('row', { name: new RegExp(`^${term} `) }).getAttribute('aria-describedby') ?? '';
+    return document.getElementById(id)?.textContent;
+  };
+
+  test('before the look the variable of interest’s row is pinned with its standard error, and nothing of its estimate, t, p or CI is in the page', () => {
+    table({ runs: [builtHidden()], focus: ['educ'] });
+    const head = screen.getAllByRole('rowgroup')[0];
+    expect(within(head as HTMLElement).getByRole('rowheader', { name: 'educ' })).toBeTruthy();
+    expect(cellsOf('educ')).toEqual(['', '0.007400', '', '', '']);
+    expect(waits('educ')).toBe('shown when you lock the model');
+    expect(cellsOf('educsq')).toEqual(['', '0.0004100', '', '', '']);
+    expect(waits('educsq')).toBe('shown when you lock the model');
+    expect(screen.getAllByRole('rowheader').map((h) => h.textContent)).toEqual(['educ', 'exper', 'educsq', 'tenure', 'constant']);
+    for (const number of HIDDEN) expect(page()).not.toContain(number);
     expect(page()).not.toMatch(/R²|F\(/);
-    expect(screen.getByRole('rowheader', { name: 'exper' })).toBeTruthy();
+    expect(waits('exper')).toBeUndefined();
   });
 
   test('after an SE-type-only change the estimate and R² show, and t, p, CI and F are absent', () => {
     table({ runs: [seOnly('r1')], focus: ['educ'] });
-    const row = screen.getByRole('row', { name: /^educ/ });
-    const cells = within(row).getAllByRole('cell').map((c) => c.textContent);
-    expect(cells).toEqual(['0.08270', '0.008100', '', '', '']);
+    expect(cellsOf('educ')).toEqual(['0.08270', '0.008100', '', '', '']);
+    expect(waits('educ')).toBe('shown when you lock the model');
     expect(page()).toContain('R² = 0.3157');
     expect(page()).not.toMatch(/F\(/);
   });
 
   test('a revealed run fills its rows, the F with the engine’s degrees of freedom', () => {
     table({ runs: [revealed('r1', 'educ')], focus: ['educ'] });
+    expect(cellsOf('educ')).toEqual(['0.4321', '0.005200', '43.21', '0.03217', '0.3123 to 0.5123']);
     for (const number of HIDDEN) expect(page()).toContain(number);
     expect(page()).toContain('F(2, 522) = 65.43');
+    expect(page()).not.toContain('shown when you lock the model');
   });
 });
 
@@ -205,5 +237,62 @@ describe('TestList', () => {
     expect(items[7]?.textContent).toContain('The smaller run used 526 rows');
     expect(items[7]?.querySelector('.formula')?.textContent).toBe('H0: βtenure = 0');
     expect(page()).not.toContain('educsq');
+  });
+});
+
+describe('Helpers', () => {
+  const ci = { se: 0.5, ci: [1, 3] as [number, number] };
+  const logs = (term: string): HelperItem => ({
+    request: { kind: 'logs', term },
+    view: { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: 2.68, ...ci }, exact: { estimate: 2.716, ...ci } },
+  });
+  const quadratic: HelperItem = {
+    request: { kind: 'quadratic', term: 'exper', square: 'expersq' },
+    view: { state: 'shown', kind: 'quadratic', at: 17.02, marginal: { estimate: 0.012, ...ci }, turningPoint: { estimate: 24.4, ...ci }, sharePast: 0.4 },
+  };
+  const shownHelpers = (items: HelperItem[], props: Partial<Parameters<typeof Helpers>[0]> = {}) =>
+    render(
+      <TipProvider>
+        <Helpers helpers={items} {...props} />
+      </TipProvider>,
+    );
+
+  test('two readings show inline, each leading with its figure', () => {
+    shownHelpers([logs('exper')]);
+    const [line] = screen.getAllByRole('listitem');
+    expect(line?.textContent).toMatch(/^One more exper: 2\.680% in the outcome \(SE 0\.5000%; CI 1\.000% to 3\.000%; exactly 2\.716%/);
+    expect(screen.queryByRole('button', { name: /Readings/ })).toBeNull();
+  });
+
+  test('more than two readings wait behind a closed disclosure that opens to the list; the expanded view shows them all', async () => {
+    const many = [logs('exper'), logs('tenure'), logs('female')];
+    const { unmount } = shownHelpers(many);
+    const toggle = screen.getByRole('button', { name: 'Readings · 3' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText(/One more tenure/)).toBeNull();
+    await userEvent.setup().click(toggle);
+    expect(screen.getByText(/One more tenure/)).toBeTruthy();
+    unmount();
+    shownHelpers(many, { precision: 'full' });
+    expect(screen.queryByRole('button', { name: /Readings/ })).toBeNull();
+    expect(screen.getAllByRole('listitem')).toHaveLength(3);
+  });
+
+  test('a quadratic’s marginal effect reads at a value of x: Enter then leaving the field asks once, and text that isn’t a number says so', async () => {
+    const onAt = vi.fn();
+    shownHelpers([quadratic], { onAt });
+    const field = screen.getByRole('textbox', { name: /^Read at exper/ });
+    const user = userEvent.setup();
+    await user.type(field, 'ten{Enter}');
+    expect(onAt).not.toHaveBeenCalled();
+    expect((field as HTMLInputElement).value).toBe('ten');
+    expect(screen.getByText('Give a number')).toBeTruthy();
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    await user.clear(field);
+    await user.type(field, '10{Enter}');
+    fireEvent.blur(field);
+    expect(onAt).toHaveBeenCalledTimes(1);
+    expect(onAt).toHaveBeenCalledWith(quadratic.request, { kind: 'quadratic', term: 'exper', square: 'expersq', at: 10 });
+    expect(screen.queryByText('Give a number')).toBeNull();
   });
 });

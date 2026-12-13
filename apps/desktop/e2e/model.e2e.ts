@@ -195,8 +195,11 @@ test('Example 7.6: build by keyboard and drag, estimate, test a control, change 
   // Wooldridge's Example 7.6 at the book's precision: exper .0268, tenure .0291.
   await expect(table.getByRole('row', { name: /^exper / })).toContainText('0.02680');
   await expect(table.getByRole('row', { name: /^tenure / })).toContainText('0.02909');
-  // Rule 5: before the lock educ's row and R² are not on the page.
-  await expect(table.getByRole('rowheader', { name: 'educ', exact: true })).toHaveCount(0);
+  // Rule 5: before the lock educ's row, pinned under the headings, shows only its standard error, and R² is not on the page.
+  const focusCells = table.locator('thead .res-focus td');
+  await expect(focusCells.first()).toHaveText('');
+  await expect(focusCells.nth(1)).toHaveText(/^\d/);
+  await expect(focusCells.nth(2)).toHaveText('');
   await expect(page.locator('.res-foot')).not.toContainText('R²');
   await expect(page.getByRole('button', { name: /Next: Check/ })).toBeVisible();
   await shoot('estimated');

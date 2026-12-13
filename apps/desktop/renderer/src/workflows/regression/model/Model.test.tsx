@@ -31,6 +31,7 @@ const SECRET = {
 const secrets = ['0.4321', '43.21', '0.03217', '0.3123', '0.5123', '0.002345', '0.6543', '0.6432', '65.43', '12.34'];
 
 let n = 526;
+let explanations: 'concise' | 'detailed' = 'concise';
 let written: Project | undefined;
 let writes = 0;
 let asked: { type: string; payload: Record<string, unknown> }[] = [];
@@ -163,7 +164,7 @@ function fakeMain() {
   const answer = (channel: Channel): unknown => {
     switch (channel) {
       case 'settings:get':
-        return { explanations: 'concise', tipsDone: [] };
+        return { explanations, tipsDone: [] };
       case 'project:recent':
       case 'groups:list':
       case 'project:recoverable':
@@ -215,6 +216,7 @@ let ui: {
 
 beforeEach(async () => {
   n = 526;
+  explanations = 'concise';
   writes = 0;
   asked = [];
   held = null;
@@ -332,13 +334,17 @@ describe('Model', () => {
     await estimate();
     expect(page()).toContain('0.02680');
     for (const secret of secrets) expect(page()).not.toContain(secret);
-    expect(screen.queryByRole('rowheader', { name: 'educ' })).toBeNull();
+    const cells = (term: string) =>
+      within(screen.getByRole('row', { name: new RegExp(`^${term} `) }))
+        .getAllByRole('cell')
+        .map((c) => c.textContent);
+    expect(cells('educ')).toEqual(['', '0.007400', '', '', '']);
+    expect(cells('educsq')).toEqual(['', '0.0004100', '', '', '']);
 
     const runId = written?.runs[0]?.id ?? '';
     await act(() => store.actions.lock(threadId, runId, []));
     shown.unmount();
     show(threadId);
-    await screen.findByRole('rowheader', { name: 'educ' });
     await waitFor(() => {
       expect(page()).toContain('12.34');
     });
@@ -459,6 +465,38 @@ describe('Model', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
     await screen.findByRole('table');
     expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ outcome: 'wage', regressors: ['exper'] });
+  });
+
+  test('a Rename added after the starting run shows its new name in the line, and an estimate sends it', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    first.unmount();
+    await store.actions.changeClean(hash, [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]);
+    show(threadId);
+    expect(line()).toEqual(['schooling', 'exper']);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await waitFor(() => {
+      expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ regressors: ['schooling', 'exper'] });
+    });
+  });
+
+  test('why the variable of interest has no estimate yet is taught only while the run on screen is not revealed', async () => {
+    explanations = 'detailed';
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    expect(screen.getByText(/Why educ’s estimate isn’t in the table yet/)).toBeTruthy();
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    await act(() => store.actions.unlock(threadId));
+    first.unmount();
+    show(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('0.4321');
+    });
+    expect(screen.queryByText(/Why educ’s estimate isn’t in the table yet/)).toBeNull();
   });
 
   test('a column once typed log of the variable of interest is pinned and never offered to a test, and gets no log reading as a level', async () => {

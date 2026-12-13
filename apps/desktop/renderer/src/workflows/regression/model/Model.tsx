@@ -1,5 +1,6 @@
 // Model (5.5): build the equation from the tray, estimate it, and test what belongs in it. Results come only as masked
-// views (rule 5): before the look the variable of interest's row, its built terms' rows, R² and F are not in the page.
+// views (rule 5): before the look the variable of interest and its built terms show only their standard errors, and R² and
+// F are not in the page.
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
@@ -109,15 +110,17 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const runs = project.runs.filter((r) => r.threadId === thread.id);
   const locked = runs.find((r) => r.id === thread.lockedRunId) ?? null;
   const start = locked ?? runs.at(-1) ?? null;
-  const fresh = start ? start.spec.regressors : [focus];
+  const variables = new Set(trayItems(dataset, outcome).flatMap((item) => item.terms));
+  // A line from before the estimand's outcome or variable of interest changed, or naming a variable since deleted, starts again.
+  const current = (line: string[]) => line[0] === focus && line.every((t) => t !== outcome && (t === focus || variables.has(t)));
+  // The starting run's columns under the names a Rename added since gives them.
+  const named = start?.spec.regressors.map((t) => columnName(t, dataset.clean)) ?? [focus];
+  const fresh = current(named) ? named : [focus];
   const [runId, setRunId] = useDraft<string | null>(key, 'run', start?.id ?? null);
   const run = runs.find((r) => r.id === runId) ?? null;
   const [terms, setTerms] = useDraft(key, 'terms', fresh);
   const [se, setSe] = useDraft<SeChoice>(key, 'se', start ? choiceOf(start.spec) : { se: 'HC1' });
-  const variables = new Set(trayItems(dataset, outcome).flatMap((item) => item.terms));
-  // A draft from before the estimand's outcome or variable of interest changed, or naming a variable since deleted, starts again.
-  const outdated = terms[0] !== focus || terms.some((t) => t === outcome || (t !== focus && !variables.has(t)));
-  if (outdated && terms.join('\u0000') !== fresh.join('\u0000')) {
+  if (!current(terms) && terms.join('\u0000') !== fresh.join('\u0000')) {
     setTerms(fresh);
     setSe(start ? choiceOf(start.spec) : { se: 'HC1' });
     setRunId(start?.id ?? null);
@@ -147,7 +150,6 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const latestTerms = useRef(terms);
   latestTerms.current = terms;
   const drop = useRef<number | undefined>(undefined);
-  const ticket = useRef(0);
   const dragged = useHintDone('model-drag');
   const built = useHintDone('model-build');
   const sensors = useSensors(useSensor(PointerSensor, LIFT));
@@ -282,16 +284,14 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     announce(`Moved ${term} to place ${String(next.indexOf(term) + 1)} of ${String(next.length)}.`);
   };
 
-  /** Estimates the model; only the latest request's answer is taken. True when it succeeded. */
+  /** Estimates the model; its triggers wait while it runs. True when it succeeded. */
   const estimate = async (regressors: string[], choice: SeChoice): Promise<boolean> => {
-    const mine = ++ticket.current;
     const first = runs.length === 0;
     if (first && card.current) top.current = card.current.getBoundingClientRect().top;
     setBusy(true);
     try {
       const spec: ModelSpec = { outcome, regressors, ...choice };
       const result = await actions.estimate(thread.id, spec, run?.id);
-      if (mine !== ticket.current) return false;
       setRunId(result.run.id);
       setView(result.view);
       setWarnings(result.warnings);
@@ -300,13 +300,12 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
       if (first) setEntering(true);
       return true;
     } catch (error) {
-      if (mine !== ticket.current) return false;
       top.current = null;
       if (error instanceof EngineError) setFailure(error.failure);
       else actions.fail(error);
       return false;
     } finally {
-      if (mine === ticket.current) setBusy(false);
+      setBusy(false);
     }
   };
 
@@ -458,6 +457,11 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           <span className="res-run muted nm">
             Run {number(run)}: {runName(project, run)}
           </span>
+          {run.lookedAt && (
+            <span className="res-run muted tn">
+              <Icon name="eye" small /> {clock(run.lookedAt)}
+            </span>
+          )}
         </>
       }
       actions={
@@ -501,30 +505,16 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           classical={classical}
           controls={<SeChip value={choiceOf(run.spec)} columns={clusterColumns} disabled={busy} onChange={(next) => void changeSe(next)} />}
           footer={
-            <>
-              <Helpers
-                helpers={helpers}
-                onAt={(request, at) => {
-                  const next = {
-                    kind: request.kind,
-                    term: request.term,
-                    by: request.by,
-                    interaction: request.interaction,
-                    ...(at !== undefined && { at: [at] }),
-                  };
-                  attempt(
-                    actions.runHelper(run.id, next).then((result) => {
-                      setHelpers((current) => current.map((h) => (h.request === request ? { request: next, view: result } : h)));
-                    }),
-                  );
-                }}
-              />
-              {run.lookedAt && (
-                <span className="muted">
-                  <Icon name="eye" small /> {clock(run.lookedAt)}
-                </span>
-              )}
-            </>
+            <Helpers
+              helpers={helpers}
+              onAt={(request, next) => {
+                attempt(
+                  actions.runHelper(run.id, next).then((result) => {
+                    setHelpers((current) => current.map((h) => (h.request === request ? { request: next, view: result } : h)));
+                  }),
+                );
+              }}
+            />
           }
         />
       ) : (
@@ -670,10 +660,10 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
               <InfoLink entry="se" />
             </Teach>
           )}
-          {!locked?.lookedAt && (
-            <Teach title={`Why ${focus} isn’t in the table yet`}>
-              Its estimate, and the R² and F that would give it away, wait until you lock the model on Check. Deciding the model before seeing the answer
-              keeps the choice honest. Its standard error shows on Check, beside Lock and see result.
+          {shown && shown.visibility !== 'revealed' && (
+            <Teach title={`Why ${focus}’s estimate isn’t in the table yet`}>
+              Its row shows the standard error now. Its estimate, t, p and confidence interval, and the R² and F that would give it away, fill in when
+              you lock the model. Deciding the model before seeing the answer keeps the choice honest.
             </Teach>
           )}
           {run && (

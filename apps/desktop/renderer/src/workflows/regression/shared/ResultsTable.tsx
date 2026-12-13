@@ -1,8 +1,8 @@
-// The regression table (5.5) for one to four runs, from their masked views: a hidden number has no field, so it has no
-// cell and no placeholder (rule 5); after an SE-type-only change the estimate and R² show while t, p, CI and F wait
-// (rule 10). No significance stars.
+// The regression table (5.5) for one to four runs, from their masked views: a hidden number has no field, so its cell
+// stays empty, with no placeholder (rule 5, section 10); after an SE-type-only change the estimate and R² show while t,
+// p, CI and F wait (rule 10). No significance stars.
 import type { CoefView, RunView } from '@ceteris/contracts';
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { Teach } from '../../../ui/explain';
 import { InfoLink } from '../../../ui/help';
 import { formatCount, formatFull, formatP, formatValue } from '../../../ui/format';
@@ -20,14 +20,14 @@ export type ResultsTableProps = {
   runs: RunView[];
   /** Each run's variable of interest under its name in that run's frame, in the runs' order: its row is pinned under the headings. */
   focus: string[];
-  /** Column headings for several runs, such as "Run 2". */
-  titles?: string[];
+  /** Column headings for several runs, such as "Run 2" with its looked-at mark. */
+  titles?: ReactNode[];
   /** The classical SEs for comparison. */
   classical?: boolean;
   precision?: Precision;
   /** Beside the rows-lost line, such as the SE type chip. */
   controls?: ReactNode;
-  /** More of the pinned footer, such as the interpretation helpers. */
+  /** Under the fit in the pinned footer, such as the interpretation helpers. */
   footer?: ReactNode;
 };
 
@@ -105,6 +105,7 @@ function OneRun({ run, focus: [focus], classical = false, precision, controls, f
   const small = hc3Column(run);
   const showClassical = classical && run.seType !== 'classical';
   const ci = (lo: number, hi: number) => `${f.value(lo)} to ${f.value(hi)}`;
+  const waitsId = useId();
   const heads = [
     'Estimate',
     seHead(run),
@@ -113,11 +114,9 @@ function OneRun({ run, focus: [focus], classical = false, precision, controls, f
     ...(small ? [`p (${seName(run.seType)})`, 'p (HC3)', '95% CI (HC3)'] : ['t', 'p', '95% CI']),
   ];
   const row = (coef: CoefView) => {
-    // Before the look, a hidden row is simply not there; its SE shows beside Lock and see result on Check (section 10).
-    if (coef.state === 'hidden') return null;
     const shown = coef.state === 'shown' ? coef : null;
     const cells = [
-      f.value(coef.estimate),
+      coef.state === 'hidden' ? '' : f.value(coef.estimate),
       f.value(coef.se),
       ...(small ? [coef.hc3 ? f.value(coef.hc3.se) : ''] : []),
       ...(showClassical ? [f.value(coef.classicalSe)] : []),
@@ -126,7 +125,7 @@ function OneRun({ run, focus: [focus], classical = false, precision, controls, f
         : [shown ? f.value(shown.t) : '', shown ? f.p(shown.p) : '', shown ? ci(...shown.ci) : '']),
     ];
     return (
-      <tr key={coef.term} className={coef.term === focus ? 'res-focus' : undefined}>
+      <tr key={coef.term} className={coef.term === focus ? 'res-focus' : undefined} aria-describedby={shown ? undefined : waitsId}>
         <th scope="row" className="nm" title={label(coef.term)}>
           {label(coef.term)}
         </th>
@@ -141,6 +140,11 @@ function OneRun({ run, focus: [focus], classical = false, precision, controls, f
   const focusCoef = run.coefs.find((c) => c.term === focus);
   return (
     <div className="res">
+      {run.coefs.some((c) => c.state !== 'shown') && (
+        <span id={waitsId} hidden>
+          shown when you lock the model
+        </span>
+      )}
       <Sample run={run} controls={controls} />
       <div className="res-scroll">
         <Table className="res-table">
@@ -158,10 +162,12 @@ function OneRun({ run, focus: [focus], classical = false, precision, controls, f
           <tbody>{constLast(run.coefs.filter((c) => c.term !== focus), (c) => c.term).map(row)}</tbody>
         </Table>
       </div>
-      <div className="res-foot small tn">
-        <span>n = {formatCount(run.n)}</span>
-        <span>df = {formatCount(run.df)}</span>
-        <Fit run={run} precision={precision} />
+      <div className="res-foot small">
+        <p className="res-stats tn">
+          <span>n = {formatCount(run.n)}</span>
+          <span>df = {formatCount(run.df)}</span>
+          <Fit run={run} precision={precision} />
+        </p>
         {footer}
       </div>
     </div>
@@ -260,11 +266,16 @@ function Compared({ runs, focus, titles, classical = false, precision, controls,
         </Table>
       </div>
       <div className="res-foot small">
-        <span>Each cell: the estimate, then its SE in brackets under the run's SE type.</span>
-        <InfoLink entry="se" />
+        <p className="res-stats">
+          <span>Each cell: the estimate, then its SE in brackets under the run's SE type.</span>
+          <InfoLink entry="se" />
+        </p>
         {footer}
       </div>
-      <Teach>A run not yet looked at shows only its standard errors for the variable of interest, and no R² or F: comparing them across runs would give the result away.</Teach>
+      <Teach>
+        Until a run is looked at, the variable of interest’s row shows its standard errors, and its t, p, confidence interval and F wait; its estimate and
+        R² wait too, unless only the SE type changed since a look. Comparing them across runs would give the result away.
+      </Teach>
     </div>
   );
 }
