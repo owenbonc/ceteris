@@ -1,5 +1,6 @@
 import { menuCommand } from '@ceteris/contracts';
 import type { MenuItemConstructorOptions } from 'electron';
+import { EventEmitter } from 'node:events';
 import { expect, test, vi } from 'vitest';
 import { appMenu, menuListening, setExports } from './menu';
 
@@ -39,6 +40,29 @@ test('a command picked before the renderer listens waits for it, then arrives on
   fresh.menuListening(window as never);
   pick(file.find((i) => i.label === 'New Project'));
   expect(sent).toEqual([{ command: 'sample', sample: 'wage1' }, { command: 'save' }, { command: 'new' }]);
+});
+
+test.each(['did-start-loading', 'render-process-gone'])('after %s, commands wait for the new page to listen, then arrive once, in order', async (event) => {
+  vi.resetModules();
+  const fresh = await import('./menu');
+  const sent: unknown[] = [];
+  const contents = Object.assign(new EventEmitter(), { send: (_channel: string, command: unknown) => sent.push(command) });
+  const window = { webContents: contents };
+  fresh.holdMenuWhileReloading(contents as never);
+  const template = fresh.appMenu(() => window as never, { first: 'groups', sort: 'recent' }) as unknown as Item[];
+  const file = template.find((m) => m.label === 'File')?.submenu ?? [];
+  const pick = (label: string) => {
+    (file.find((i) => i.label === label)?.click as (() => void) | undefined)?.();
+  };
+  fresh.menuListening(window as never);
+  pick('New Project');
+  contents.emit(event);
+  pick('Save');
+  pick('Close Project');
+  expect(sent).toEqual([{ command: 'new' }]);
+  fresh.menuListening(window as never);
+  fresh.menuListening(window as never);
+  expect(sent).toEqual([{ command: 'new' }, { command: 'save' }, { command: 'close' }]);
 });
 
 test('the View menu holds the sidebar menu’s sort, move, Collapse all and Expand all, each sending its command', () => {

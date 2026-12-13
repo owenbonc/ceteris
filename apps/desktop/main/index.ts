@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pickDataset } from './dataset';
 import { serve } from './ipc';
-import { appMenu, menuListening, setExports } from './menu';
+import { appMenu, holdMenuWhileReloading, menuListening, setExports } from './menu';
 import { projectFiles } from './projects';
 import { saveFile } from './save';
 import { settingsFile } from './settings';
@@ -85,6 +85,7 @@ function openWindow(hold: ReturnType<typeof holdFor>) {
     webPreferences: { preload: path.join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, sandbox: true },
   });
   const contents = window.webContents;
+  holdMenuWhileReloading(contents);
   contents.on('will-navigate', (event) => {
     event.preventDefault();
   });
