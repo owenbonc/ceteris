@@ -17,7 +17,10 @@ function Restore() {
   const recoverable = useRecoverable();
   const [hidden, setHidden] = useState<string[]>([]);
   const shown = recoverable.filter((r) => !hidden.includes(r.projectId));
-  return shown.map((r) => (
+  if (shown.length === 0) return null;
+  return (
+    <div className="restore">
+      {shown.map((r) => (
     <Notice
       key={r.projectId}
       tone="info"
@@ -32,7 +35,9 @@ function Restore() {
     >
       Ceteris closed before <b>{r.name}</b> was saved. Its work up to {new Date(r.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} can be restored.
     </Notice>
-  ));
+      ))}
+    </div>
+  );
 }
 
 /**
@@ -138,7 +143,6 @@ export function Start({ groupId }: { groupId: string | null }) {
   return (
     <div className="start">
       <div className="composer">
-        <Restore />
         <h1 className="start-title">What do you want to find out?</h1>
         <div className={cx('box', busy && 'box-busy')} aria-busy={busy}>
           <div className="box-row">
@@ -198,6 +202,7 @@ export function Start({ groupId }: { groupId: string | null }) {
           </div>
         )}
       </div>
+      <Restore />
     </div>
   );
 }

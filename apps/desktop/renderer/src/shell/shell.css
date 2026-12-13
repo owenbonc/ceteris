@@ -513,14 +513,17 @@ h2.hf {
 }
 
 /* ---------- start screen ---------- */
+/* Equal rows above and below hold the composer in the middle whatever the restore cards below it hold. */
 .start {
   flex: 1;
   min-height: 100%;
   display: grid;
+  grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
   place-items: center;
   padding: var(--space-6) 0;
 }
 .composer {
+  grid-row: 2;
   width: 720px;
   max-width: calc(100% - 48px);
   display: flex;
@@ -531,6 +534,22 @@ h2.hf {
 }
 .composer > .notice {
   align-self: stretch;
+}
+/* Cards a crash left sit low, stacking up from the bottom and scrolling before they reach the composer. */
+.restore {
+  grid-row: 3;
+  align-self: stretch;
+  width: 720px;
+  max-width: calc(100% - 48px);
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-5);
+}
+.restore > :first-child {
+  margin-top: auto;
 }
 .start-title {
   font-size: var(--text-display);
