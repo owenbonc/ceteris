@@ -10,7 +10,6 @@ import css from './export.css?raw';
 
 const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-/** The report drawn off screen, without the app's controls (info links, expand and copy buttons). */
 function drawn(draw: (precision: Precision) => ReactElement, precision: Precision): string {
   const host = document.createElement('div');
   const root = createRoot(host, { identifierPrefix: `${precision}-` });
@@ -42,5 +41,4 @@ export function reportFile(title: string, version: string, draw: (precision: Pre
 `;
 }
 
-/** A file name from the report's title, safe on every system. */
 export const fileName = (title: string, ext: string) => `${title.replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 80) || 'Report'}.${ext}`;

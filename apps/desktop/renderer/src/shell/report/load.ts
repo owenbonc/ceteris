@@ -32,7 +32,6 @@ async function estimandData(project: Project, thread: Thread): Promise<EstimandD
   return { thread, runs, helpers };
 }
 
-/** Each locked estimand's result on its variable of interest, as its revealed view carries it. */
 async function reported(project: Project): Promise<ReportedResult[]> {
   const results = await Promise.all(
     project.threads.map(async (thread): Promise<ReportedResult[]> => {

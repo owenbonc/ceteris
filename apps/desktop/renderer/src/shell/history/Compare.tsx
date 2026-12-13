@@ -108,7 +108,6 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
   );
 }
 
-/** Test the difference between two of the compared runs, on the bigger run's sample. */
 function Difference({ runs, views, number }: { runs: Run[]; views: Map<string, RunView>; number: (run: Run) => number }) {
   const [first, second] = runs;
   const [a, setA] = useState(first?.id ?? '');

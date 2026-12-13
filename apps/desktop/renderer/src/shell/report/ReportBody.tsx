@@ -317,7 +317,6 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
   );
 }
 
-/** One estimand's report; context: the project's context, at the top of its write-up. */
 export function EstimandReport({ data, estimand, precision, context }: { data: ReportData; estimand: EstimandData; precision: Precision; context?: ReactNode }) {
   return (
     <div className="rep-grid">
@@ -334,7 +333,6 @@ export function EstimandReport({ data, estimand, precision, context }: { data: R
   );
 }
 
-/** The whole report: one estimand with the context in its write-up, or every estimand after the context. */
 export function ReportBody({ data, precision }: { data: ReportData; precision: Precision }) {
   const [only, ...more] = data.estimands;
   if (only && more.length === 0) return <EstimandReport data={data} estimand={only} precision={precision} context={<Context data={data} />} />;

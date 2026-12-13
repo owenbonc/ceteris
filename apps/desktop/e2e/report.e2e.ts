@@ -44,7 +44,6 @@ const open = (file: string) =>
     BrowserWindow.getAllWindows()[0]?.webContents.send('ceteris:project:openRequested', { path: target });
   }, file);
 
-/** Clicks File › …labels, as the user does. */
 const fileMenu = (...labels: string[]) =>
   ceteris.evaluate(({ Menu }, path) => {
     let items = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu?.items ?? [];
@@ -57,7 +56,6 @@ const fileMenu = (...labels: string[]) =>
     (item.click as () => void)();
   }, labels);
 
-/** File › Close Project, as the user closes it: the store writes the .ctrs file. */
 const closeProject = () => fileMenu('Close Project');
 
 async function size(width: number, height: number) {

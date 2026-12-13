@@ -12,7 +12,6 @@ import { ReportBody } from './ReportBody';
 const reportHtml = (data: ReportData, title: string) =>
   reportFile(title, data.version, (precision) => <ReportBody data={data} precision={precision} />);
 
-/** Saves the report where the user picks in main's dialog; the path, or null when cancelled. */
 export const saveReport = (data: ReportData, title: string): Promise<string | null> =>
   window.ceteris.invoke('file:save', { name: fileName(title, 'html'), kind: 'html', content: reportHtml(data, title) });
 

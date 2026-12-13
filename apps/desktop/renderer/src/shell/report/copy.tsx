@@ -32,7 +32,6 @@ export function copyTable(table: HTMLTableElement): Promise<void> {
   return window.ceteris.invoke('clipboard:table', tableForms(table));
 }
 
-/** Copies the table of the card or report section it sits in. */
 export function CopyTableButton() {
   return (
     <IconButton
