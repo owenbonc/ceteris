@@ -68,7 +68,6 @@ type State = {
   session: Session | null;
   /** null until main has answered, so nothing that depends on an empty list shows early. */
   recent: RecentProject[] | null;
-  /** The ids of archived projects, which the sidebar leaves out (4.1). */
   archived: string[];
   groups: ProjectGroup[];
   sidebar: SidebarLayout;
@@ -153,7 +152,6 @@ function load(): void {
   );
 }
 
-/** The recent list, its archived marks and the groups; one main can't read shows as a failure, and the start screen still draws. */
 async function refreshLibrary(): Promise<void> {
   try {
     const [recent, archived, groups] = await Promise.all([api().invoke('project:recent'), api().invoke('project:archived'), api().invoke('groups:list')]);
@@ -407,17 +405,21 @@ export const actions = {
     await refreshLibrary();
   },
 
-  /** Archive hides a project that isn't open from the sidebar; its file is never touched (4.1). */
   async archiveProject(projectId: string, archived: boolean): Promise<void> {
     await api().invoke('project:archive', { projectId, archived });
     await refreshLibrary();
   },
 
-  /** The sidebar's section order and sort, shown at once and then kept beside the recent list. */
   async setSidebarLayout(change: Partial<SidebarLayout>): Promise<void> {
-    const sidebar = { ...state.sidebar, ...change };
+    const before = state.sidebar;
+    const sidebar = { ...before, ...change };
     set({ sidebar });
-    await queuedSidebar(() => api().invoke('sidebar:set', sidebar));
+    try {
+      await queuedSidebar(() => api().invoke('sidebar:set', sidebar));
+    } catch (error) {
+      if (state.sidebar === sidebar) set({ sidebar: before });
+      throw error;
+    }
   },
 
   async createGroup(name: string): Promise<ProjectGroup> {

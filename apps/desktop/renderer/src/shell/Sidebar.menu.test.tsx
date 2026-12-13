@@ -24,6 +24,9 @@ const groups: ProjectGroup[] = [{ id: 'g', name: 'Dissertation', projects: ['h']
 
 const answers: Record<string, unknown> = {};
 const invoke = vi.fn((channel: string, _input?: unknown) => Promise.resolve(answers[channel]));
+const menuListeners: ((command: unknown) => void)[] = [];
+/** A File or View menu command, as main sends it. */
+const fromMenu = (command: unknown) => { act(() => { for (const listener of menuListeners) listener(command); }); };
 
 beforeEach(async () => {
   Element.prototype.scrollIntoView = () => undefined;
@@ -35,7 +38,14 @@ beforeEach(async () => {
     'groups:list': groups,
     'project:recoverable': [],
   });
-  vi.stubGlobal('ceteris', { invoke, on: () => () => undefined });
+  vi.stubGlobal('ceteris', {
+    invoke,
+    on: (event: string, listener: (command: unknown) => void) => {
+      if (event !== 'app:menu') return () => undefined;
+      menuListeners.push(listener);
+      return () => menuListeners.splice(menuListeners.indexOf(listener), 1);
+    },
+  });
   render(
     <TipProvider>
       <Sidebar />
@@ -125,7 +135,11 @@ test('Move Groups below Projects swaps the sections, and the menu then offers th
 test('Alt with the arrows on a focused heading swaps the sections, keeps the focus there and says so', async () => {
   const user = userEvent.setup();
   const heading = screen.getByRole('button', { name: 'Groups' });
-  expect(heading.getAttribute('aria-keyshortcuts')).toBe('Alt+ArrowUp Alt+ArrowDown');
+  for (const name of ['Groups', 'Projects']) {
+    const handle = screen.getByRole('button', { name });
+    expect(handle.getAttribute('aria-keyshortcuts')).toBe('Alt+ArrowUp Alt+ArrowDown');
+    expect(document.getElementById(handle.getAttribute('aria-describedby') ?? '')?.textContent).toMatch(/^Alt with the up or down arrow moves this section/);
+  }
   heading.focus();
   await user.keyboard('{Alt>}{ArrowUp}{/Alt}');
   expect(sections()).toEqual(['groups', 'projects']);
@@ -133,7 +147,7 @@ test('Alt with the arrows on a focused heading swaps the sections, keeps the foc
   expect(sections()).toEqual(['projects', 'groups']);
   expect(document.activeElement).toBe(heading);
   expect(side().querySelector('.sr-said')?.textContent).toBe('Groups moved below Projects.');
-  screen.getByText('Projects').focus();
+  screen.getByRole('button', { name: 'Projects' }).focus();
   await user.keyboard('{Alt>}{ArrowDown}{/Alt}');
   expect(sections()).toEqual(['groups', 'projects']);
   expect(side().querySelector('.sr-said')?.textContent).toBe('Groups moved above Projects.');
@@ -151,6 +165,28 @@ test('Collapse all folds every group; Expand all opens the Groups section and ev
   await user.click(await screen.findByRole('menuitem', { name: 'Collapse all' }));
   expect(screen.getByRole('button', { name: 'Dissertation' }).getAttribute('aria-expanded')).toBe('false');
   expect(screen.queryByRole('button', { name: 'House prices' })).toBeNull();
+});
+
+test('the View menu’s commands do what the sidebar’s menu does: sort, move the sections, collapse and expand all', async () => {
+  fromMenu({ command: 'sort', sort: 'created' });
+  expect(loose()).toEqual(['Crime and police', 'Returns to education']);
+  await waitFor(() => { expect(invoke).toHaveBeenCalledWith('sidebar:set', { first: 'groups', sort: 'created' }); });
+  fromMenu({ command: 'moveSections' });
+  expect(sections()).toEqual(['projects', 'groups']);
+  expect(side().querySelector('.sr-said')?.textContent).toBe('Groups moved below Projects.');
+  fromMenu({ command: 'expandAll' });
+  expect(screen.getByRole('button', { name: 'Dissertation' }).getAttribute('aria-expanded')).toBe('true');
+  fromMenu({ command: 'collapseAll' });
+  expect(screen.getByRole('button', { name: 'Dissertation' }).getAttribute('aria-expanded')).toBe('false');
+});
+
+test('a layout main fails to keep goes back on screen, and the failure reaches the caller', async () => {
+  invoke.mockImplementationOnce(() => Promise.reject(new Error('The disk is full.')));
+  let saving: Promise<void> = Promise.resolve();
+  act(() => { saving = actions.setSidebarLayout({ sort: 'name' }); });
+  expect(loose()).toEqual(['Crime and police', 'Returns to education']);
+  await act(() => expect(saving).rejects.toThrow('The disk is full.'));
+  expect(loose()).toEqual(['Returns to education', 'Crime and police']);
 });
 
 test('Archive leaves the sidebar; Search lists the project under Archived, where Shift+Enter restores it and Enter opens it', async () => {
@@ -186,3 +222,4 @@ test('Archive leaves the sidebar; Search lists the project under Archived, where
   await user.keyboard('{ArrowLeft}{Enter}');
   expect(open).toHaveBeenCalledWith('/p/c.ctrs', undefined);
 });
+

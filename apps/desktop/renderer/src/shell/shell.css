@@ -43,9 +43,7 @@
   --between-sections: var(--space-5);
   --after-actions: var(--space-6);
   /* The right-end column: the fold button, Search's key, a heading's plus, a row's dots and plus are all centred this
-     far from the sidebar's inner edge, in slots of one width.
-     shortcut: a classic scrollbar on an overflowing list moves the list's slots left by its width (overlay scrollbars, the
-     Mac default, don't); reserve a known gutter if Windows or Linux users report it. */
+     far from the sidebar's inner edge, in slots of one width. */
   --slot-centre: 20px;
   --slot: 28px;
   width: 272px;
@@ -93,8 +91,19 @@
   /* The heading's own top padding makes up the rest of the gap to its words. */
   gap: calc(var(--between-sections) - var(--space-1));
   /* Room for the drop outline and focus rings, which would be clipped at the scroll edge. */
-  margin: 0 -4px;
+  margin: 0 calc(-1 * var(--space-3)) 0 -4px;
   padding: var(--space-1);
+  /* Its own 8px scrollbar, on every platform, lives in the sidebar's right padding, so the list's slots stay in the
+     right-end column whether it overflows or not. */
+  scrollbar-gutter: stable;
+}
+.sesslist::-webkit-scrollbar {
+  width: calc(var(--space-3) - var(--space-1));
+}
+.sesslist::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 4px;
+  border: 2px solid var(--surface);
 }
 .side-sec {
   display: flex;
@@ -969,7 +978,6 @@ h2.hf {
 .pal-foot .kbd + .kbd {
   margin-left: 3px;
 }
-/* Said to screen readers only: a section moved from the keyboard or the sidebar's menu. */
 .sr-said {
   position: absolute;
   width: 1px;

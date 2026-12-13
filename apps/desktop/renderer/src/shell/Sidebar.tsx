@@ -1,6 +1,3 @@
-// The sidebar (4.1): New and Search at the top, the Groups and Projects sections in the order the user chose, the open
-// project's tree, Settings pinned at the bottom, and the sidebar's menu on a right-click; and the collapsed rail with the
-// actions only. Rows add things with a plus that shows on hover or focus.
 import {
   DndContext,
   DragOverlay,
@@ -14,7 +11,7 @@ import {
   type Modifier,
   type DragEndEvent,
 } from '@dnd-kit/core';
-import type { ProjectGroup, SidebarLayout } from '@ceteris/contracts';
+import { menuCommand, type ProjectGroup, type SidebarLayout, type SidebarSort } from '@ceteris/contracts';
 import { projectSummary } from '@ceteris/project';
 import { cloneElement, useEffect, useId, useMemo, useRef, useState, type ReactElement, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type Ref } from 'react';
 import { actions, useArchived, useGroups, useRecentProjects, useRoute, useSession, useSidebarLayout, type Route } from '../state';
@@ -308,7 +305,6 @@ function ProjectItem({
               New group
             </MenuItem>
           </SubMenu>
-          {/* The open project is neither archived nor removed: it leaves the sidebar only once closed (4.1). */}
           {!row.open && row.path && (
             <>
               <MenuSeparator />
@@ -453,8 +449,12 @@ function Expanded({
   const putFirst = (first: Section, slide: boolean) => {
     if (first === layout.first) return;
     const change = () => { attempt(actions.setSidebarLayout({ first })); };
-    if (slide) transition('swap', change);
-    else change();
+    // A drop is announced by the drag's own words.
+    if (!slide) {
+      change();
+      return;
+    }
+    transition('swap', change);
     say(movedWords(first));
   };
   const moveSection = (section: Section, up: boolean) => { putFirst(up ? section : other(section), true); };
@@ -480,7 +480,6 @@ function Expanded({
     setActive(null);
     if (!over) return;
     if (a.data.current?.kind === 'section') {
-      // Only the other section is a drop target, so a drop swaps the two.
       putFirst(other(layout.first), false);
       return;
     }
@@ -512,6 +511,31 @@ function Expanded({
     setNaming(moveProject === undefined ? { kind: 'group' } : { kind: 'group', moveProject });
   };
   const newProject = () => { actions.navigate({ screen: 'start', groupId: null }); };
+  // The sidebar's menu and the View menu share these, so the two routes do the same thing (4.1).
+  const sort = (next: SidebarSort) => { attempt(actions.setSidebarLayout({ sort: next })); };
+  const swap = () => { putFirst(other(layout.first), true); };
+  const collapseAll = () => {
+    setOpenGroups(new Set());
+    setFolded(true);
+  };
+  const expandAll = () => {
+    setGroupsOpen(true);
+    setOpenGroups(new Set(groups.map((g) => g.id)));
+    setFolded(false);
+  };
+  const view = useRef({ sort, swap, collapseAll, expandAll });
+  view.current = { sort, swap, collapseAll, expandAll };
+  useEffect(
+    () =>
+      window.ceteris.on('app:menu', (payload) => {
+        const command = menuCommand.parse(payload);
+        if (command.command === 'sort') view.current.sort(command.sort);
+        else if (command.command === 'moveSections') view.current.swap();
+        else if (command.command === 'collapseAll') view.current.collapseAll();
+        else if (command.command === 'expandAll') view.current.expandAll();
+      }),
+    [],
+  );
 
   const row = (r: ProjectRow, groupId: string | null) => (
     <ProjectItem
@@ -611,9 +635,9 @@ function Expanded({
           <div className="sechrow">
             <h2 className="hf">
               <SectionHandle section="projects" keysId={keysId} onMove={moveSection}>
-                <span className="sech" tabIndex={0}>
+                <button type="button" className="sech">
                   Projects
-                </span>
+                </button>
               </SectionHandle>
             </h2>
           </div>
@@ -639,7 +663,7 @@ function Expanded({
           <SubMenu icon="lines" label="Sort by">
             <MenuChoices
               value={layout.sort}
-              onChange={(sort) => { attempt(actions.setSidebarLayout({ sort })); }}
+              onChange={sort}
               options={[
                 { value: 'recent', label: 'Recent' },
                 { value: 'name', label: 'Name' },
@@ -647,26 +671,13 @@ function Expanded({
               ]}
             />
           </SubMenu>
-          <MenuItem icon={layout.first === 'groups' ? 'chevd' : 'chevu'} onClick={() => { putFirst(other(layout.first), true); }}>
+          <MenuItem icon={layout.first === 'groups' ? 'chevd' : 'chevu'} onClick={swap}>
             {layout.first === 'groups' ? 'Move Groups below Projects' : 'Move Groups above Projects'}
           </MenuItem>
-          <MenuItem
-            icon="minus"
-            onClick={() => {
-              setOpenGroups(new Set());
-              setFolded(true);
-            }}
-          >
+          <MenuItem icon="minus" onClick={collapseAll}>
             Collapse all
           </MenuItem>
-          <MenuItem
-            icon="expand"
-            onClick={() => {
-              setGroupsOpen(true);
-              setOpenGroups(new Set(groups.map((g) => g.id)));
-              setFolded(false);
-            }}
-          >
+          <MenuItem icon="expand" onClick={expandAll}>
             Expand all
           </MenuItem>
         </>

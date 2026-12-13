@@ -35,7 +35,6 @@ export const datasetChip = ({ datasets }: ProjectSummary): string | null =>
 
 type Row = ProjectRow & { openedAt: string | null };
 
-/** Most recent first: the open project, then by when each was last opened. */
 function rows(recent: RecentProject[], open: OpenProject | null): Row[] {
   const listed = recent
     .map((r): Row => (r.id === open?.id ? { ...open, path: r.path, open: true, openedAt: r.openedAt } : { ...r, open: false }))

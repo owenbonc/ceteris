@@ -31,9 +31,10 @@ test('a step that throws keeps the sidebar and the File menu, and going to anoth
   });
   expect(screen.getByRole('alert').textContent).toContain("This screen couldn't be shown: The page broke.");
   expect(screen.getByRole('complementary', { name: 'Sidebar' })).toBeTruthy();
-  expect(menu).toHaveLength(1);
+  // The app carries out File's commands and the sidebar View's.
+  expect(menu).toHaveLength(2);
   act(() => {
-    menu[0]?.({ command: 'new' });
+    for (const listener of menu) listener({ command: 'new' });
   });
   expect(screen.getByRole('heading', { name: 'What do you want to find out?' })).toBeTruthy();
   expect(screen.queryByRole('alert')).toBeNull();

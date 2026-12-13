@@ -143,10 +143,14 @@ export type Channel = keyof Channels;
 export type ChannelInput<C extends Channel> = z.infer<Channels[C]['input']>;
 export type ChannelOutput<C extends Channel> = z.infer<Channels[C]['output']>;
 
-/** A File menu command, which the renderer carries out as its own buttons do. sample: File › Open sample dataset. */
+/**
+ * A File or View menu command, which the renderer carries out as its own buttons do. sample: File › Open sample dataset.
+ * The View menu's are the sidebar's menu's second route (4.1): moveSections swaps Groups and Projects.
+ */
 export const menuCommand = z.union([
-  z.strictObject({ command: z.enum(['new', 'import', 'save', 'saveAs', 'close']) }),
+  z.strictObject({ command: z.enum(['new', 'import', 'save', 'saveAs', 'close', 'moveSections', 'collapseAll', 'expandAll']) }),
   z.strictObject({ command: z.literal('sample'), sample: sampleName }),
+  z.strictObject({ command: z.literal('sort'), sort: sidebarLayout.shape.sort }),
 ]);
 export type MenuCommand = z.infer<typeof menuCommand>;
 

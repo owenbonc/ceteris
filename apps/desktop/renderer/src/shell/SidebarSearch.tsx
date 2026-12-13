@@ -1,6 +1,3 @@
-// Search (4.1): a palette over the app, laid out like the Claude desktop app's, over the projects, groups, estimands and
-// datasets in the sidebar, and the archived projects, which only its Archived tab lists. It is not a page, so the Search
-// row never shows as selected.
 import { Dialog } from '@base-ui/react/dialog';
 import { projectSummary } from '@ceteris/project';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
@@ -109,7 +106,6 @@ export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; 
     onOpenChange(false);
     choose(result, onGroup);
   };
-  /** Restore brings an archived project back to the sidebar without opening it; the palette stays open. */
   const restore = (projectId: string) => { attempt(actions.archiveProject(projectId, false)); };
   const moveTab = (by: number) => {
     const at = TABS.findIndex((t) => t.tab === tab);

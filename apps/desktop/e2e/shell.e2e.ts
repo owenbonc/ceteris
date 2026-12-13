@@ -407,6 +407,40 @@ test('the fold button, Search’s key, a heading’s plus and a row’s dots and
   await page.mouse.move(800, 400);
 });
 
+test('the column holds while the list overflows and shows its scrollbar', async () => {
+  const added = [];
+  for (let i = 1; i < 24; i++) added.push(await invoke(page, 'groups:create', { name: `Seminar week ${String(i)}` }));
+  // The last through the heading's plus, which reloads the list on screen.
+  await sidebar().getByRole('button', { name: 'Groups' }).hover();
+  await sidebar().getByRole('button', { name: 'New group' }).click();
+  await page.getByRole('textbox', { name: 'Name the new group' }).fill('Seminar week 24');
+  await page.getByRole('textbox', { name: 'Name the new group' }).press('Enter');
+  await expect(sidebar().getByRole('button', { name: 'Seminar week 24', exact: true })).toBeVisible();
+  const list = sidebar().getByRole('navigation', { name: 'Projects' });
+  expect(await list.evaluate((node) => {
+    const box = node as unknown as { scrollHeight: number; clientHeight: number };
+    return box.scrollHeight > box.clientHeight;
+  })).toBe(true);
+  for (const [width, height] of [
+    [1512, 945],
+    [1280, 800],
+  ] as const) {
+    await size(width, height);
+    const x = await column();
+    expect([x.searchKey, x.headingPlus, x.groupPlus, x.projectDots]).toEqual([x.fold, x.fold, x.fold, x.fold]);
+  }
+  await size(1512, 945);
+  await page.locator('.side').screenshot({ path: path.join(shots, 'sidebar-overflow-1512.png') });
+  for (const group of added) await invoke(page, 'groups:delete', { groupId: group.id });
+  const last = sidebar().getByRole('button', { name: 'Seminar week 24', exact: true });
+  await last.hover();
+  await sidebar().getByRole('button', { name: 'Seminar week 24: group menu, rename or delete' }).click();
+  await page.getByRole('menuitem', { name: /Delete group/ }).click();
+  await page.getByRole('button', { name: 'Delete group' }).click();
+  await expect(sidebar().getByRole('button', { name: 'Seminar week 1', exact: true })).toHaveCount(0);
+  await page.mouse.move(800, 400);
+});
+
 test('Search’s key shows only while its row is hovered or has keyboard focus', async () => {
   const key = sidebar().locator('.search-key');
   const row = sidebar().locator('.search-row');
@@ -511,6 +545,32 @@ test('the sidebar’s menu opens on a right-click; Sort by follows the pointer i
   expect(errors).toEqual([]);
 });
 
+/** View › … in the app menu, as the user clicks it; labels is the path below View. */
+const viewMenu = (...labels: string[]) =>
+  ceteris.evaluate(({ Menu }, path) => {
+    let items = Menu.getApplicationMenu()?.items.find((m) => m.label === 'View')?.submenu?.items;
+    let found;
+    for (const label of path) {
+      found = items?.find((m) => m.label === label);
+      items = found?.submenu?.items;
+    }
+    if (!found) throw new Error(`The View menu has no ${path.join(' › ')}.`);
+    const checked = found.checked;
+    (found.click as () => void)();
+    return checked;
+  }, labels);
+
+test('the View menu sorts the sidebar too, and its tick follows a sort chosen in the sidebar’s menu', async () => {
+  // Name was chosen from the sidebar's menu in the test before.
+  expect(await viewMenu('Sort Sidebar By', 'Name')).toBe(true);
+  await viewMenu('Sort Sidebar By', 'Date created');
+  await expect.poll(async () => (await invoke(page, 'sidebar:get')).sort).toBe('created');
+  await viewMenu('Sort Sidebar By', 'Name');
+  await expect.poll(async () => (await invoke(page, 'sidebar:get')).sort).toBe('name');
+  const names = await sidebar().locator('[data-section="projects"] .sess .nm').allTextContents();
+  expect(names).toEqual(names.toSorted((a, b) => a.localeCompare(b)));
+});
+
 test('dragging a heading onto the other section swaps them, and Alt with the arrows swaps them back', async () => {
   const sections = () => sidebar().locator('[data-section]').evaluateAll((all) => all.map((s) => (s as unknown as { dataset: { section: string } }).dataset.section));
   expect(await sections()).toEqual(['groups', 'projects']);
@@ -528,6 +588,8 @@ test('dragging a heading onto the other section swaps them, and Alt with the arr
   await page.mouse.up();
   await page.waitForTimeout(100);
   expect(await sections()).toEqual(['projects', 'groups']);
+  // Said once, by the drag's own live region.
+  await expect(page.getByText('Groups moved below Projects.', { exact: true })).toHaveCount(1);
   await expect.poll(async () => (await invoke(page, 'sidebar:get')).first).toBe('projects');
   await page.mouse.move(800, 400);
   await page.locator('.side').screenshot({ path: path.join(shots, 'sidebar-projects-first-1512.png') });
