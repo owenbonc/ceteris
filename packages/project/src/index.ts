@@ -19,9 +19,9 @@ import {
   type Thread,
   type VariableRef,
 } from '@ceteris/contracts';
-import { columnName, sameRef, termNames } from './variables';
+import { columnName, refOf, sameRef, termNames } from './variables';
 
-export { builtFrom, columnName, frameLogs, logColumns, sameRef, termNames, variableName, type LogColumn } from './variables';
+export { builtFrom, columnName, frameLogs, logColumns, refOf, sameRef, termNames, variableName, type LogColumn } from './variables';
 export {
   chanceLines,
   countLine,
@@ -175,13 +175,7 @@ function outOfOrder(indices: number[]): Set<number> {
 const recipeOf = (dataset: Dataset, name: string) => dataset.terms.find((r) => termNames(r).includes(name));
 
 /** A recipe's input as what it is, whatever it is called now: a loaded column, a recipe or one of its dummies. */
-function inputKey(dataset: Dataset, name: string): string {
-  const column = dataset.meta.columns.find((c) => columnName(c.name, dataset.clean) === name);
-  if (column) return `column:${column.name}`;
-  const recipe = recipeOf(dataset, name);
-  if (recipe?.kind === 'dummies') return `term:${recipe.id}:${recipe.params.dummies.find((d) => d.name === name)?.id ?? ''}`;
-  return recipe ? `term:${recipe.id}` : `name:${name}`;
-}
+const inputKey = (dataset: Dataset, name: string) => JSON.stringify(refOf(name, dataset.meta.columns, dataset.clean, dataset.terms) ?? { name });
 
 /** What a recipe makes, apart from the names it gives: its kind, its parameters and what its inputs are. */
 const meaning = (dataset: Dataset, recipe: TermRecipe) => ({
