@@ -207,7 +207,7 @@ describe('engine messages', () => {
   });
 
   // Example 8.1's educ row under HC1, from the Phase 0 spike (P0.4).
-  const educ = { term: 'educ', estimate: 0.07891, se: 0.00741, classicalSe: 0.00669, t: 10.65, p: 1e-24, ci: [0.0643, 0.0935] };
+  const educ = { term: 'educ', estimate: 0.07891, se: 0.00741, classicalSe: 0.00669, t: 10.65, p: 1e-24, ci: [0.0643, 0.0935], conclusion: { significant: true, borderline: false } };
   const result = {
     n: 526,
     df: 517,
@@ -224,6 +224,11 @@ describe('engine messages', () => {
     expect(estimateResult.parse(result)).toEqual(result);
     expect(estimateResult.safeParse({ ...result, coefs: [{ ...educ, se: Number.NaN }] }).success).toBe(false);
     expect(estimateResult.safeParse({ ...result, coefs: [{ ...educ, se: null }] }).success).toBe(false);
+  });
+
+  it('rejects a coefficient without the conclusion the engine decides (rule 10)', () => {
+    const { conclusion: _, ...undecided } = educ;
+    expect(estimateResult.safeParse({ ...result, coefs: [undecided] }).success).toBe(false);
   });
 
   it('carries a typed error with a plain-English message', () => {
