@@ -162,6 +162,8 @@ A restrained palette: one plum ink, one hairline, white, and the aurora used onl
 ### Charts
 Marks that fill (bars, areas, bands) take a gradient from the primary button's blue to the selected step's lavender, with an edge in **Chart mark** (#5B6BD0, 4.71:1) so every mark keeps 3:1 against white. Lines and points use Chart mark or darker aurora steps. Never a flat block of blue.
 
+**Diagrams** (the reasoning cards' pictures) are inline SVG drawn at one unit to one pixel, 340 wide: their width and height equal their viewBox, centred, shrinking only where the panel is narrower. Their labels stay on the type scale (12px for notes, 14px for node names, never above the card title), and lines use ink and soft ink, never a status colour. A name past 14 characters is cut to 13 and an ellipsis, with the full name in the SVG's `<title>` tooltip.
+
 ### Named Rules
 **The Light Rule.** The aurora marks only where the user is and what they do next. If a lit element is neither, remove the light.
 **The No-Text Rule.** No aurora hue is ever text or an essential edge.
@@ -230,7 +232,7 @@ White, hairline border, 16px corners, no shadow, never nested. A header row (tit
 - **Choice group** (`ChoiceGroup`): a labelled row of choice chips, 8px apart, with radio semantics: the arrow keys move the choice, Tab leaves the set, and the chosen chip shows the soft plum border at 500.
 
 ### Tables
-`Table`, `Th` and `Td`: text cells read left, wrap and align to the top; a numeric cell (`num`) sits at the right edge in tabular figures and never wraps. Headers are 12px at 600 in soft plum over a hairline; rows are divided by the soft hairline (#F1EEF5); the first column has no left padding, so it lines up with the card's text.
+`Table`, `Th` and `Td`: text cells read left, wrap and align to the top; a numeric cell (`num`) sits at the right edge in tabular figures and never wraps. Headers are 12px at 600 in soft plum over a hairline; rows are divided by the soft hairline (#F1EEF5); the first column has no left padding, so it lines up with the card's text. In a side panel or an expanded card, a long table scrolls inside itself with its headings pinned, so the panel around it never scrolls as a whole.
 
 ### Panels
 `Panel`: a card whose header ends in a chevron button (Hide or Show and its title, as tooltip and name) that folds it to its header, for the assumption cards, History and Robustness. The body's height eases out over 180ms (`--dur-fold`); under reduced motion it folds at once. Folded or open is remembered per screen while the project is open, and its header actions show only while it is open.

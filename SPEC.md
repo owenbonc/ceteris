@@ -191,6 +191,8 @@ Assumption cards, one per Wooldridge assumption, each with a status: **not check
 
 Check lists the cards as rows, grouped Specification, Sample, Exogeneity, Inference and Influence, each a status symbol and a name. Clicking a row opens its card in a side panel from the right, like Notion's side peek, about half the window wide, while the rest of the step blurs slightly behind it. The panel has room for the card's full detail (its tests, plots, reasoning questions and diagrams) and for working through it. Arrows in its header, and the up and down keys, move to the previous or next card without closing it; Escape, its close button or a click on the blurred step closes it, and focus returns to the row.
 
+The panel never scrolls as a whole: a long table or the Detailed notes scroll inside themselves while the header, the card's lead line and the footer stay in place. Expanding MLR.3 opens it in the centre, large enough to show the VIF table and the closest pairs in two columns (Owen, December 13).
+
 A testable card's status comes from the current run's tests, so it updates when the model changes: **looks fine** when they don't reject at the 5 percent level, read as "no evidence against", never "confirmed", and **violated** when they do. Each reading accounts for sample size: with tens of thousands of rows tests reject departures too small to matter, and with a few dozen a pass means little. Reasoning answers stay with the estimand. MLR.2 and MLR.4 can't be tested by the data, so their best status is reasoned through (rule 7).
 
 | Assumption | Data check | Reasoning card |
