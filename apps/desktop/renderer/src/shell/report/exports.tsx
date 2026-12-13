@@ -32,7 +32,7 @@ export async function exportAs(kind: ExportKind, session: Session, threadId: str
       return window.ceteris.invoke('file:save', { name: 'analysis.py', kind: 'python', content: script });
     }
     case 'package':
-      return actions.exportPackage(reportHtml(await combined(session), project.name));
+      return actions.exportPackage(project.id, reportHtml(await combined(session), project.name));
   }
 }
 

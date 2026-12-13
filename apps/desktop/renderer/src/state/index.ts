@@ -454,10 +454,15 @@ export const actions = {
     await refreshLibrary();
   },
 
-  /** The replication package (5.10): main zips the working copy's data and log with this report and analysis.py. */
-  async exportPackage(report: string): Promise<string | null> {
-    const [analysis, running] = await Promise.all([script(current().project), versions()]);
-    return queued(() => api().invoke('project:exportPackage', { projectId: current().project.id, report, analysis, versions: running }));
+  /** The replication package (5.10): main zips the working copy's data and log with projectId's report and analysis.py. */
+  async exportPackage(projectId: string, report: string): Promise<string | null> {
+    const still = () => {
+      const { project } = current();
+      if (project.id !== projectId) throw new Error('The project this report came from is no longer open, so no replication package was saved.');
+      return project;
+    };
+    const [analysis, running] = await Promise.all([script(still()), versions()]);
+    return queued(() => api().invoke('project:exportPackage', { projectId: still().id, report, analysis, versions: running }));
   },
 
   /** The warnings the project opened with stay dismissed while it is open, on every step. */

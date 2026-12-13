@@ -110,6 +110,8 @@ function fakeMain() {
       case 'project:exportPackage':
         packaged.push(input as (typeof packaged)[number]);
         return '/tmp/package.zip';
+      case 'project:close':
+        return 'closed';
       case 'clipboard:table':
         copied.push(input as (typeof copied)[number]);
         return undefined;
@@ -584,6 +586,15 @@ describe('the Export submenu', () => {
     expect(report).toContain('Does experience raise wages?');
     for (const secret of shown(2)) expect(report).not.toContain(secret);
     for (const secret of shown(3)) expect(report).toContain(secret);
+  });
+
+  test('a package for a project no longer open is refused, and nothing is sent', async () => {
+    await twoRuns();
+    const stale = session();
+    await store.actions.start({ question: 'Does tenure raise wages?', groupId: null });
+    expect(project().id).not.toBe(stale.project.id);
+    await expect(store.actions.exportPackage(stale.project.id, '<!DOCTYPE html>')).rejects.toThrow('no longer open');
+    expect(packaged).toEqual([]);
   });
 
   test('this estimand’s report, the combined report and the script go through main’s save dialog', async () => {
