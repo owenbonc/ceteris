@@ -1,0 +1,64 @@
+// The Export submenu (5.10): everything that leaves the app, in one place in the project's menu and the File menu.
+import type { ExportKind } from '@ceteris/contracts';
+import { threadOf } from '@ceteris/project';
+import { actions, engine, type Session } from '../../state';
+import { attempt } from '../../ui/failure';
+import { MenuItem, MenuSeparator, SubMenu } from '../../ui/menu';
+import { fileName, reportFile } from './file';
+import { loadReport, type ReportData } from './load';
+import { ReportBody } from './ReportBody';
+
+/** The report as one HTML file, drawn from the masked views, so it holds hidden numbers only for runs looked at (rule 5). */
+export const reportHtml = (data: ReportData, title: string) =>
+  reportFile(title, data.version, (precision) => <ReportBody data={data} precision={precision} />);
+
+/** Saves the report where the user picks in main's dialog; the path, or null when cancelled. */
+export const saveReport = (data: ReportData, title: string): Promise<string | null> =>
+  window.ceteris.invoke('file:save', { name: fileName(title, 'html'), kind: 'html', content: reportHtml(data, title) });
+
+const combined = (session: Session) => loadReport(session.project, session.log, session.project.threads.map((t) => t.id));
+
+/** threadId: the estimand open, which "Report for this estimand" needs. The saved path, or null when nothing was saved. */
+export async function exportAs(kind: ExportKind, session: Session, threadId: string | null): Promise<string | null> {
+  const { project, log } = session;
+  switch (kind) {
+    case 'report':
+      if (threadId === null) return null;
+      return saveReport(await loadReport(project, log, [threadId]), threadOf(project, threadId).estimand.text || 'Report');
+    case 'projectReport':
+      return saveReport(await combined(session), project.name);
+    case 'python': {
+      const { script } = await engine.request('exportPython', { project });
+      return window.ceteris.invoke('file:save', { name: 'analysis.py', kind: 'python', content: script });
+    }
+    case 'package':
+      return actions.exportPackage(reportHtml(await combined(session), project.name));
+  }
+}
+
+/** The project's Export submenu; threadId: the estimand open, if any. */
+export function ExportMenu({ session, threadId }: { session: Session; threadId: string | null }) {
+  const run = (kind: ExportKind) => () => {
+    attempt(exportAs(kind, session, threadId));
+  };
+  const estimands = session.project.threads.length > 0;
+  return (
+    <SubMenu icon="down" label="Export">
+      {threadId !== null && (
+        <MenuItem icon="file" hint="This estimand’s report, as a web page that prints to PDF" onClick={run('report')}>
+          Report for this estimand
+        </MenuItem>
+      )}
+      <MenuItem icon="file" hint="Every estimand in one report, with the datasets and every model" disabled={!estimands} onClick={run('projectReport')}>
+        Combined project report
+      </MenuItem>
+      <MenuItem icon="file" hint="analysis.py: reruns every model with pandas and statsmodels" onClick={run('python')}>
+        Python script
+      </MenuItem>
+      <MenuSeparator />
+      <MenuItem icon="down" hint="One .zip: the combined report, the script, the data as loaded and the log" onClick={run('package')}>
+        Replication package
+      </MenuItem>
+    </SubMenu>
+  );
+}

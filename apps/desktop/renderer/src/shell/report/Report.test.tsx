@@ -35,6 +35,7 @@ let small = false;
 let written: Project | undefined;
 let saved: { name: string; kind: string; content: string }[] = [];
 let copied: { html: string; text: string }[] = [];
+let packaged: { projectId: string; report: string; analysis: string }[] = [];
 let tested: unknown[] = [];
 
 function engine(type: string, payload: Record<string, unknown>): unknown {
@@ -100,6 +101,9 @@ function fakeMain() {
       case 'file:save':
         saved.push(input as (typeof saved)[number]);
         return '/tmp/report.html';
+      case 'project:exportPackage':
+        packaged.push(input as (typeof packaged)[number]);
+        return '/tmp/package.zip';
       case 'clipboard:table':
         copied.push(input as (typeof copied)[number]);
         return undefined;
@@ -131,12 +135,14 @@ vi.mock('@ceteris/engine-bridge', async (original) => {
 
 let store: typeof import('../../state');
 let ui: { TipProvider: typeof import('../../ui/buttons').TipProvider; PlaceContext: typeof import('../../ui/place').PlaceContext };
+let exportAs: typeof import('./exports').exportAs;
 let views: { Report: typeof import('./Report').Report; History: typeof import('../history/History').History; Compare: typeof import('../history/Compare').Compare };
 
 beforeEach(async () => {
   small = false;
   saved = [];
   copied = [];
+  packaged = [];
   tested = [];
   vi.stubGlobal('ceteris', fakeMain());
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -144,6 +150,7 @@ beforeEach(async () => {
   vi.resetModules();
   store = await import('../../state');
   ui = { TipProvider: (await import('../../ui/buttons')).TipProvider, PlaceContext: (await import('../../ui/place')).PlaceContext };
+  exportAs = (await import('./exports')).exportAs;
   views = {
     Report: (await import('./Report')).Report,
     History: (await import('../history/History')).History,
@@ -469,5 +476,65 @@ describe('Report', () => {
     expect(screen.getByText(new RegExp(`SHA-256 ${hash}`))).toBeTruthy();
     expect(screen.getByText(/causal reading · expected sign positive/)).toBeTruthy();
     expect(screen.getByText(/No model is locked yet/)).toBeTruthy();
+  });
+});
+
+describe('the Export submenu', () => {
+  /** The open project as the menus read it. */
+  function session() {
+    let open = null as ReturnType<typeof store.useSession>;
+    function Read() {
+      open = store.useSession();
+      return null;
+    }
+    render(<Read />);
+    cleanup();
+    if (!open) throw new Error('No project is open.');
+    return open;
+  }
+  async function twoRuns() {
+    const threadId = await ready();
+    const a = await run(threadId, ['educ', 'exper']);
+    const b = await run(threadId, ['educ', 'exper', 'tenure'], a);
+    await store.actions.lock(threadId, b, []);
+    return threadId;
+  }
+
+  test('the replication package carries the combined report masked as the app shows it, with the engine’s script', async () => {
+    const threadId = await twoRuns();
+    await store.actions.newEstimand('Does experience raise wages?', hash);
+    expect(await exportAs('package', session(), threadId)).toBe('/tmp/package.zip');
+    const [sent] = packaged;
+    expect(sent?.projectId).toBe(project().id);
+    expect(sent?.analysis).toBe('# analysis\n');
+    const report = sent?.report ?? '';
+    expect(report).toMatch(/^<!DOCTYPE html>/);
+    expect(report).toContain('Does schooling raise wages?');
+    expect(report).toContain('Does experience raise wages?');
+    for (const secret of shown(2)) expect(report).not.toContain(secret);
+    for (const secret of shown(3)) expect(report).toContain(secret);
+  });
+
+  test('this estimand’s report, the combined report and the script go through main’s save dialog', async () => {
+    const threadId = await twoRuns();
+    await store.actions.newEstimand('Does experience raise wages?', hash);
+    await exportAs('report', session(), threadId);
+    await exportAs('projectReport', session(), threadId);
+    await exportAs('python', session(), threadId);
+    expect(saved.map(({ name, kind }) => [name, kind])).toEqual([
+      ['Does schooling raise wages.html', 'html'],
+      ['Does schooling raise wages.html', 'html'],
+      ['analysis.py', 'python'],
+    ]);
+    expect(saved[0]?.content).not.toContain('Does experience raise wages?');
+    expect(saved[1]?.content).toContain('Does experience raise wages?');
+    for (const file of saved.slice(0, 2)) for (const secret of shown(2)) expect(file.content).not.toContain(secret);
+    expect(saved[2]?.content).toBe('# analysis\n');
+  });
+
+  test('this estimand’s report needs an open estimand', async () => {
+    await twoRuns();
+    expect(await exportAs('report', session(), null)).toBeNull();
+    expect(saved).toHaveLength(0);
   });
 });

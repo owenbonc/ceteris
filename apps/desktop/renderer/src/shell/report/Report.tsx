@@ -1,30 +1,17 @@
 // Report (5.10): this estimand's report, opening with the project's context, with its expand view at full precision and
-// its exports: the report as one HTML file and the Python script.
+// its own exports: the report as one HTML file and the Python script.
 import { estimandStep } from '@ceteris/contracts';
 import { Popover } from '@base-ui/react/popover';
 import { useEffect, useState } from 'react';
-import { actions, engine, useSession, type Session } from '../../state';
+import { actions, useSession } from '../../state';
 import { Button, IconButton } from '../../ui/buttons';
 import { Card, DecisionBar, Skeleton, StepBody } from '../../ui/card';
 import { attempt } from '../../ui/failure';
 import { ExpandView } from '../../ui/overlays';
-import { fileName, reportFile } from './file';
+import { exportAs, saveReport } from './exports';
 import { loadReport, type ReportData } from './load';
 import { ReportBody } from './ReportBody';
 import './report.css';
-
-/** Saves the report of the given estimands as HTML where the user picks; the path, or null when cancelled. */
-export function saveReport(data: ReportData, title: string): Promise<string | null> {
-  const content = reportFile(title, data.version, (precision) => <ReportBody data={data} precision={precision} />);
-  return window.ceteris.invoke('file:save', { name: fileName(title, 'html'), kind: 'html', content });
-}
-
-/** The project's menu: every estimand in one report, with the datasets and every model (5.10). */
-export async function exportProjectReport(session: Session): Promise<void> {
-  const { project, log } = session;
-  const data = await loadReport(project, log, project.threads.map((t) => t.id));
-  await saveReport(data, project.name);
-}
 
 export function Report({ threadId }: { threadId: string }) {
   const session = useSession();
@@ -107,7 +94,7 @@ export function Report({ threadId }: { threadId: string }) {
         <Button
           icon="file"
           onClick={() => {
-            save(engine.request('exportPython', { project: session.project }).then(({ script }) => window.ceteris.invoke('file:save', { name: 'analysis.py', kind: 'python', content: script })));
+            save(exportAs('python', session, threadId));
           }}
         >
           Python script

@@ -49,6 +49,8 @@ export const channels = {
   'settings:set': { input: settings, output: done },
   // Opens the file dialog for CSV, XLSX or .dta and reads the chosen file; null when cancelled.
   'dataset:pick': { input: none, output: pickedFile.nullable() },
+  // Which of File › Export's items apply: a project is open, an estimand is open.
+  'menu:exports': { input: z.strictObject({ project: z.boolean(), estimand: z.boolean() }), output: done },
   // A copied table in the two forms Word, Excel and Google Docs paste (5.10).
   'clipboard:table': { input: z.strictObject({ html: z.string(), text: z.string() }), output: done },
   // Saves a report (HTML) or the Python script where the user picks in main's dialog; the path, or null when cancelled.
@@ -100,10 +102,15 @@ export type Channel = keyof Channels;
 export type ChannelInput<C extends Channel> = z.infer<Channels[C]['input']>;
 export type ChannelOutput<C extends Channel> = z.infer<Channels[C]['output']>;
 
+/** The Export submenu's items (5.10): this estimand's report, the combined report, the script, the replication package. */
+export const exportKind = z.enum(['report', 'projectReport', 'python', 'package']);
+export type ExportKind = z.infer<typeof exportKind>;
+
 /** A File menu command, which the renderer carries out as its own buttons do. sample: File › Open sample dataset. */
 export const menuCommand = z.union([
   z.strictObject({ command: z.enum(['new', 'open', 'save', 'saveAs', 'close']) }),
   z.strictObject({ command: z.literal('sample'), sample: sampleName }),
+  z.strictObject({ command: z.literal('export'), export: exportKind }),
 ]);
 export type MenuCommand = z.infer<typeof menuCommand>;
 

@@ -349,6 +349,12 @@ export const actions = {
     await refreshLibrary();
   },
 
+  /** The replication package (5.10): main zips the working copy's data and log with this report and analysis.py. */
+  async exportPackage(report: string): Promise<string | null> {
+    const [analysis, running] = await Promise.all([script(current().project), versions()]);
+    return queued(() => api().invoke('project:exportPackage', { projectId: current().project.id, report, analysis, versions: running }));
+  },
+
   /** The warnings the project opened with stay dismissed while it is open, on every step. */
   dismissWarnings(): void {
     set({ session: { ...current(), warnings: [] } });
