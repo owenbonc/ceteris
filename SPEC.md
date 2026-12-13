@@ -54,14 +54,14 @@ The sidebar follows a chat app's: on the left, on every screen. The main area do
 - **Start screen (main area):** a composer adapted for this app's inputs:
   - one text box for the research question, one line high, which grows only when the text runs past a line or a dataset is attached. The attach and start buttons sit on the text's line, and an attached file shows as a chip under the text, inside the box
   - an attach button for a dataset (CSV, XLSX or Stata `.dta`)
-  - sample dataset chips below the box
+  - sample dataset chips below the box, only while the user has no projects (the recent projects list is empty): the samples help at the very start, so after the first project they open from File › Open sample dataset instead (Owen, December 13)
 
 The user can type a question, attach a dataset, or both, then press Enter. There is one start screen for all three: the app picks the track from what was entered:
 
 | Input | Track | Where it lands |
 | --- | --- | --- |
 | Dataset only | Data first | Data step. An estimand's page must be completed before its Model. |
-| Question only | Question first | The question is saved as the first estimand. Phase 1: the app asks for a dataset (upload or sample). Phase 4: the dataset agent proposes datasets. |
+| Question only | Question first | The question is saved as the first estimand. Phase 1: the app asks for a dataset file. Phase 4: the dataset agent proposes datasets. |
 | Both | Data first, question pre-filled | Data step, with the first estimand already started from the question. |
 
 ### 4.2 Steps
@@ -77,7 +77,7 @@ The whole project also exports as one combined report from the project's menu (5
 
 A step appears only once the user reaches it, because a step not reached yet adds clutter and no information: a dataset's Data when it is loaded; each later step when the user presses the bottom-right Next that leads to it (Next on Data opens Clean, Next on Summary opens the first estimand on that dataset, Next on Model opens Check, and so on); an estimand also when a typed question or the question-first track starts it, or when the user presses New estimand or Ask on another dataset (5.4); Result and Robustness when the user locks that estimand's model, since Lock and see result opens Result; and Report when the user presses Next to Report on that estimand. Next is offered only once its own step is done: Next to Model once the estimand's page is complete, Next to Check after the first estimate. Each dataset and each estimand keeps its own reached steps. Steps already reached stay in the sidebar and open freely, so going back is always possible; if a reached step's condition lapses (unlocking empties that estimand's Conclude steps), opening it says what it needs.
 
-An estimand started from a question typed first waits for its data: its page is saved and the project asks for a dataset (Phase 1: an upload or a sample; Phase 4: the dataset agent proposes some), and its Model opens once that dataset is loaded.
+An estimand started from a question typed first waits for its data: its page is saved and the project asks for a dataset (Phase 1: a file; Phase 4: the dataset agent proposes some), and its Model opens once that dataset is loaded.
 
 Check loops back to Model: every fix made after a check is a new run in the estimand's history. The exact layout is settled by the wireframes (section 10).
 
@@ -104,10 +104,10 @@ A workflow is a kind of analysis: the shared flow (4.2) plus its own checks, car
 ### 5.1 Data
 
 - Load CSV, XLSX or `.dta` from the user's device, or a sample dataset.
-- Sample datasets come from the `wooldridge` Python package (MIT licensed) and are bundled with the app, so they work offline from first launch. A licenses screen carries the package's notice and the textbook citation. Phase 1 offers WAGE1, WAGE2, GPA1, HPRICE1, CEOSAL1 and 401KSUBS, so every reasoning card has a textbook example.
+- Sample datasets come from the `wooldridge` Python package (MIT licensed) and are bundled with the app, so they work offline from first launch. A licenses screen carries the package's notice and the textbook citation. Phase 1 offers WAGE1, WAGE2, GPA1, HPRICE1, CEOSAL1 and 401KSUBS, so every reasoning card has a textbook example. They show on the start screen only before the first project (4.1); File › Open sample dataset lists them at any time, each with a line saying what it holds, and adds the one picked to the open project, or starts a project from it when none is open.
 - A file's empty cells are its only missing values when it loads. Text that often stands for missing (such as NA, N/A, None, null or .) stays as text and appears in Clean's health check, because a real category such as "None" must never vanish silently (P0.3).
 - Target size: up to about 100,000 rows by 50 columns, loading within the times the Phase 0 spike sets (P0.3). Larger files load with a clear warning about speed.
-- A project can hold several datasets: Add dataset, under Datasets, opens a card beside the sidebar, next to its row, holding Choose a file and the sample datasets not yet in the project (Owen, December 13), and loads another with its own Clean and Summary, and each estimand uses one of them (5.4). Loading the same file twice gives the same dataset (same hash). Joining datasets on a key comes in a later phase (section 11).
+- A project can hold several datasets: Add dataset, under Datasets, opens the file chooser (samples come from the File menu) and loads another with its own Clean and Summary, and each estimand uses one of them (5.4). Loading the same file twice gives the same dataset (same hash). Joining datasets on a key comes in a later phase (section 11).
 - When a dataset is added, an optional line records where it came from (source, years and sample, for example "CPS March 1976, workers aged 18 to 64"), shown in every report beside its row count, and the app checks its rows against the project's other datasets (5.4).
 - Each column gets an inferred type (numeric, binary, categorical, text, date), which the user can change, and an optional plain-English description, filled from a `.dta` file's variable labels when it has them. The descriptions feed the agents in Phase 3.
 
