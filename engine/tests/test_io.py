@@ -337,6 +337,12 @@ def test_rows_where_an_input_is_missing_dont_count(wage1):
     }
 
 
+def test_tiny_unrelated_columns_carry_no_recipe():
+    generator = np.random.default_rng(15)
+    tiny = {"x": generator.uniform(1e-5, 3e-4, 2000), "y": generator.uniform(1e-9, 9e-8, 2000)}
+    assert recipes(pd.DataFrame(tiny | {"z": generator.uniform(1e-9, 9e-8, 2000)})) == {}
+
+
 def test_a_constant_column_or_one_equal_to_another_carries_no_recipe(wage1):
     frame = pd.DataFrame(
         {"female": wage1.female, "female_sq": wage1.female**2, "copy": wage1.educ, "educ": wage1.educ, "ones": 1.0}
@@ -359,6 +365,20 @@ def test_a_file_with_no_number_columns_but_dummies_still_loads(wage1):
         {"female": wage1.female, "male": 1 - wage1.female, "town": np.where(wage1.smsa, "city", "rural")}
     )
     assert recipes(frame) == {"male": ("dummies", ["female"], {"values": [0]})}
+
+
+def test_a_clean_filter_that_keeps_no_row_or_a_file_of_headers_only_answers_zero_rows():
+    meta = ask("loadDataset", {"name": "t.csv", "format": "csv"}, b"x,xsq\n1,1\n2,4\n3,9\n")["result"]
+    nothing = {"id": "b1", "enabled": True, "kind": "filter", "params": {"column": "x", "op": ">", "value": 10}}
+    built = ask("applyPipeline", {"dataset": meta["hash"], "clean": [nothing], "terms": []})
+    assert built["result"]["meta"]["rows"] == 0
+    key = {
+        "dataset": meta["hash"],
+        "pipeline": built["result"]["pipelineHash"],
+        "recipes": built["result"]["recipeHash"],
+    }
+    assert ask("builtFromFocus", {"key": key, "focus": ["x"]}) == {"id": "r1", "ok": True, "result": {"columns": []}}
+    assert ask("loadDataset", {"name": "e.csv", "format": "csv"}, b"x,xsq\n")["result"]["rows"] == 0
 
 
 @pytest.mark.parametrize("name", protocol.SAMPLES)

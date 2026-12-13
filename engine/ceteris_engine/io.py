@@ -223,7 +223,7 @@ def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> d
     values = frame[inputs].to_numpy(dtype=float, na_value=np.nan)
     rows = _screen(len(values))
     screen, places = values[rows], _decimal_places(values[rows])
-    quick = screen[:: -(-len(rows) // _QUICK_ROWS)]
+    quick = screen[:: max(1, -(-len(rows) // _QUICK_ROWS))]
     columns = np.array([inputs.index(name) for name in targets], dtype=int)
     width = min(len(inputs), _PRODUCT_INPUTS)
     forms = [(power - 2, (j,), f"power{power}") for j in range(len(inputs)) for power in (2, 3)]
@@ -290,12 +290,16 @@ def _error(x: np.ndarray, places: float) -> np.ndarray:
     return _half_unit(np.asarray(places), whole=0.0) + _SINGLE * np.abs(x)
 
 
-def _matches(y: np.ndarray, y_places: np.ndarray, f: np.ndarray, spread: np.ndarray) -> np.ndarray:
-    """Per column of y, whether it is f to within both roundings on every row where both are present, and on one."""
+def _matches(
+    y: np.ndarray, y_places: np.ndarray, f: np.ndarray, spread: np.ndarray, *, evidence: bool = True
+) -> np.ndarray:
+    """Per column of y, whether it is f to within both roundings on every row where both are present, and, given
+    evidence, on one at least. Without it only a real mismatch fails, so a check on some rows rejects nothing true."""
     with np.errstate(invalid="ignore"):
-        close = np.abs(y - f) <= _half_unit(y_places, whole=0.0) + _SINGLE * (np.abs(y) + 1) + spread
+        close = np.abs(y - f) <= _half_unit(y_places, whole=0.0) + _SINGLE * np.abs(y) + spread
     both = np.isfinite(y) & np.isfinite(f)
-    return (close | ~both).all(axis=0) & both.any(axis=0)
+    fits = (close | ~both).all(axis=0)
+    return fits & both.any(axis=0) if evidence else fits
 
 
 def _power(x: np.ndarray, places: float, power: int) -> tuple[np.ndarray, np.ndarray]:

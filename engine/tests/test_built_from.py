@@ -1,0 +1,187 @@
+import time
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from ceteris_engine.built_from import built_from
+
+ROWS = 2000
+
+
+def rng(seed: int) -> np.random.Generator:
+    return np.random.default_rng(seed)
+
+
+def last_row_off(column: pd.Series, by: float = 1) -> pd.Series:
+    """The column with only its last row moved, so a check that skips any row lets it through."""
+    off = column.astype(float).copy()
+    off.iloc[-1] += by
+    return off
+
+
+def test_a_loaded_interaction_with_a_dummy_rare_on_a_few_rows_is_built_from_the_focus(wage1):
+    frame = wage1.assign(educ_nonwhite=wage1.educ * wage1.nonwhite)
+    assert built_from(frame, ["educ"]) == ["educ_nonwhite"]
+
+
+def test_both_of_a_mutual_pair_carry_what_is_built_from_either(wage1):
+    frame = wage1.assign(male=1 - wage1.female, femeduc=wage1.female * wage1.educ)
+    assert built_from(frame, ["male"]) == ["female", "femeduc"]
+
+
+def test_a_copy_of_the_focus_placed_first_and_the_square_of_either_are_built_from_it(wage1):
+    frame = wage1.assign(years=wage1.exper)[["years", *wage1.columns]]
+    assert built_from(frame, ["exper"]) == ["years", "expersq"]
+
+
+def test_a_combination_dummy_is_built_from_the_focus_whatever_categorical_could_also_name_it(wage1):
+    status = np.where(wage1.female == 1, "fem", "male") + np.where(wage1.married == 1, "-married", "-single")
+    frame = wage1.assign(status=status, marrfem=wage1.female * wage1.married)
+    assert built_from(frame, ["female"]) == ["marrfem"]
+
+
+def test_textbook_dummies_and_squares_are_built_from_what_they_are_built_from(wage1):
+    female, married = wage1.female, wage1.married
+    frame = wage1.assign(marrmale=(1 - female) * married, marrfem=female * married, singfem=female * (1 - married))
+    assert built_from(frame, ["female"]) == ["marrmale", "marrfem", "singfem"]
+    assert built_from(frame, ["exper"]) == ["expersq"]
+    assert built_from(frame, ["educ"]) == []
+
+
+def test_a_product_with_any_column_of_a_wide_frame_is_built_from_the_focus():
+    frame = pd.DataFrame({f"x{i}": rng(i).normal(size=ROWS).round(3) for i in range(70)})
+    frame["x0_x64"] = frame.x0 * frame.x64
+    assert built_from(frame, ["x0"]) == ["x0_x64"]
+
+
+def test_a_square_filled_only_in_the_last_rows_is_built_from_the_focus():
+    x = pd.Series(rng(1).uniform(1, 30, ROWS).round(2))
+    square = (x**2).where(x.index >= ROWS * 0.95)
+    assert built_from(pd.DataFrame({"x": x, "z": rng(2).normal(size=ROWS), "xsq": square}), ["x"]) == ["xsq"]
+
+
+def test_what_a_one_to_one_form_of_the_focus_is_built_from_is_hidden_too(wage1, wooldridge_data):
+    assert built_from(wage1, ["expersq"]) == ["exper"]
+    ceosal1 = wooldridge_data("ceosal1")
+    assert built_from(ceosal1, ["sales"]) == ["lsales"]
+    assert built_from(ceosal1, ["lsales"]) == ["sales"]
+
+
+def test_affine_forms_of_the_focus_and_of_its_log_square_or_cube_are_built_from_it(wage1):
+    educ = wage1.educ
+    frame = pd.DataFrame(
+        {
+            "educ": educ,
+            "months": educ * 12,
+            "shifted": educ * 12 + 1,
+            "short": 18 - educ,
+            "educsq_100": educ**2 / 100,
+            "educcu": educ**3,
+            "leduc10": np.log10(educ.where(educ > 0)),
+            "exper": wage1.exper,
+        }
+    )
+    assert built_from(frame, ["educ"]) == ["months", "shifted", "short", "educsq_100", "educcu", "leduc10"]
+
+
+def test_a_cube_of_a_loaded_square_is_found_through_the_square():
+    x = pd.Series(rng(3).uniform(-3, 3, ROWS).round(2))
+    frame = pd.DataFrame({"sqcube": (x**2) ** 3, "x": x, "sq": x**2})
+    assert built_from(frame, ["x"]) == ["sqcube", "sq"]
+
+
+def test_numeric_codes_form_combination_dummies_with_the_focus():
+    sex, married = rng(5).integers(1, 3, ROWS), rng(6).integers(0, 2, ROWS)
+    frame = pd.DataFrame({"sex": sex, "married": married, "marrfem": ((sex == 2) & (married == 1)).astype(int)})
+    assert built_from(frame, ["married"]) == ["marrfem"]
+    assert built_from(frame, ["sex"]) == ["marrfem"]
+
+
+def test_a_rounded_column_still_counts_and_rows_with_a_missing_input_dont():
+    x = pd.Series(rng(7).uniform(1, 40, ROWS)).round(3)
+    z = pd.Series(rng(8).uniform(-5, 5, ROWS)).round(2)
+    gappy = x.where(x.index % 7 != 0)
+    square = (x**2).round(2)
+    square[x.index % 7 == 0] = -1.0
+    frame = pd.DataFrame({"x": gappy, "z": z, "xsq": square, "xz": (x * z).round(1), "xk": (x / 1000).round(6)})
+    assert built_from(frame, ["x"]) == ["xsq", "xz", "xk"]
+
+
+def flip_last(dummy: pd.Series) -> pd.Series:
+    off = dummy.copy()
+    off.iloc[-1] = 1 - off.iloc[-1]
+    return off
+
+
+NEAR_MISSES = {
+    "square": lambda x, z, d: last_row_off(x**2),
+    "cube": lambda x, z, d: last_row_off(x**3),
+    "affine": lambda x, z, d: last_row_off(3 * x + 2, by=0.5),
+    "log": lambda x, z, d: last_row_off(np.log(x), by=0.2),
+    "square root": lambda x, z, d: last_row_off(np.sqrt(x), by=0.1),
+    "product": lambda x, z, d: last_row_off(x * z),
+    "dummy": lambda x, z, d: flip_last((x == 10).astype(int)),
+    "combination": lambda x, z, d: flip_last(((x == 10) & (d == 1)).astype(int)),
+}
+
+
+@pytest.mark.parametrize("kind", NEAR_MISSES)
+def test_a_near_miss_of_each_kind_off_on_its_last_row_only_is_not_built_from_the_focus(kind):
+    x = pd.Series(rng(9).integers(5, 16, ROWS))
+    z = pd.Series(rng(10).normal(size=ROWS)).round(2)
+    d = pd.Series(rng(11).integers(0, 2, ROWS))
+    x.iloc[-1], d.iloc[-1] = 10, 1
+    near = NEAR_MISSES[kind](x, z, d)
+    frame = pd.DataFrame({"x": x, "z": z, "d": d, "near": near})
+    assert built_from(frame, ["x"]) == []
+    assert built_from(frame.assign(near=near.iloc[:-1]), ["x"]) == ["near"]
+
+
+def test_controls_their_squares_products_copies_and_correlates_are_not_built_from_the_focus(wage1):
+    noise = pd.Series(rng(12).normal(scale=0.5, size=len(wage1))).round(3)
+    frame = wage1.assign(
+        tenure_exper=wage1.tenure * wage1.exper,
+        educ_like=wage1.educ + noise,
+        ones=1.0,
+        lwage_copy=wage1.lwage,
+    )
+    assert built_from(frame, ["educ"]) == []
+
+
+def test_a_copy_of_a_control_that_is_zero_where_the_focus_is_is_not_built_from_the_focus():
+    focus = pd.Series(rng(13).integers(0, 2, ROWS))
+    leave = (focus * rng(14).uniform(1, 9, ROWS)).round(1)
+    frame = pd.DataFrame({"focus": focus, "leave": leave, "leave_copy": leave})
+    assert built_from(frame, ["focus"]) == []
+
+
+def test_tiny_unrelated_columns_are_not_squares_or_products_of_each_other():
+    frame = pd.DataFrame(
+        {
+            "x": rng(15).uniform(1e-5, 3e-4, ROWS),
+            "y": rng(16).uniform(1e-9, 9e-8, ROWS),
+            "z": rng(17).uniform(1e-9, 9e-8, ROWS),
+        }
+    )
+    assert built_from(frame, ["x"]) == []
+
+
+def test_a_column_never_present_with_the_focus_and_an_empty_frame_have_nothing_built():
+    x = pd.Series(rng(18).uniform(1, 9, ROWS)).round(1)
+    frame = pd.DataFrame({"x": x.where(x.index < ROWS / 2), "xsq": (x**2).where(x.index >= ROWS / 2)})
+    assert built_from(frame, ["x"]) == []
+    assert built_from(frame.iloc[:0], ["x"]) == []
+    assert built_from(frame, ["not a column"]) == []
+
+
+def test_a_hundred_thousand_rows_by_fifty_columns_are_checked_in_seconds():
+    generator = rng(19)
+    frame = pd.DataFrame({f"x{i}": generator.normal(size=100_000).round(4) for i in range(30)})
+    for i in range(18):
+        frame[f"d{i}"] = generator.integers(0, 2, 100_000)
+    frame["x0sq"] = frame.x0**2
+    frame["x0d0"] = frame.x0 * frame.d0
+    started = time.perf_counter()
+    assert built_from(frame, ["x0"]) == ["x0sq", "x0d0"]
+    assert time.perf_counter() - started < 2
