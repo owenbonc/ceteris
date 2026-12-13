@@ -146,7 +146,11 @@ function fakeEngine() {
         mde: smallSample ? 0.0123 : 0.0456,
       };
     },
-    runTest: ({ test }) => testResult(test.kind, test.kind === 'joint' ? test.terms : undefined),
+    runTest: ({ test, smallSample }) => {
+      // Marks which small-sample setting the test was run under.
+      const { hc3, ...result } = testResult(test.kind, test.kind === 'joint' ? test.terms : undefined);
+      return smallSample ? { ...result, hc3 } : result;
+    },
     helper: () => ({
       kind: 'quadratic',
       at: 12.56,
@@ -528,6 +532,26 @@ describe('the project file', () => {
     await bridge.estimate(makeProject(runs), 'A');
     await bridge.estimate(makeProject(runs, { smallSample: false }), 'A');
     expect(engine.calls).toEqual(['estimate', 'estimate']);
+  });
+
+  it('runs a run’s recorded tests again under the small-sample rule, and records them with its result (rule 10)', async () => {
+    const { bridge, engine, records } = setup();
+    const educ = joint(['educ']);
+    await bridge.estimate(makeProject([makeRun('A')], { smallSample: false }), 'A');
+    await bridge.test(makeProject([makeRun('A')], { smallSample: false }), 'A', educ);
+    const tested = [makeRun('A', { tests: [educ] })];
+    const underRule = {
+      result: expect.objectContaining({ mde: 0.0123 }) as unknown,
+      tests: [{ request: educ, result: expect.objectContaining({ test: 'joint', hc3: expect.any(Object) as unknown }) as unknown }],
+    };
+    await bridge.estimate(makeProject(tested), 'A');
+    expect(records.at(-1)).toEqual(['A', underRule]);
+    await bridge.test(makeProject(tested), 'A', educ);
+    expect(engine.calls).toEqual(['estimate', 'runTest', 'estimate', 'runTest']);
+
+    bridge.open(makeProject(tested), []);
+    await bridge.estimate(makeProject(tested), 'A');
+    expect(records.at(-1)).toEqual(['A', underRule]);
   });
 
   it('retries a run whose record failed, and holds it only once recorded', async () => {

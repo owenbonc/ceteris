@@ -161,9 +161,15 @@ export class Bridge {
     if (held && (held.context.smallSample || !context.smallSample)) return held;
     const result = await this.#options.engine.request('estimate', { ...keyed(context), focus: context.focus });
     this.#live(session);
-    await this.#options.record(context.run.id, { result, tests: [] });
+    // Under the rule, the run's tests are run again with it, so the file never holds one computed without it (rule 10).
+    const tests: RunResults['tests'] = [];
+    for (const request of context.smallSample ? context.run.tests : []) {
+      tests.push({ request, result: await this.#options.engine.request('runTest', { ...keyed(context), test: request }) });
+      this.#live(session);
+    }
+    await this.#options.record(context.run.id, { result, tests });
     this.#live(session);
-    const fresh: Held = { context, result, tests: new Map(), helpers: new Map() };
+    const fresh: Held = { context, result, tests: new Map(tests.map((t) => [JSON.stringify(t.request), t.result])), helpers: new Map() };
     this.#held.set(context.run.id, fresh);
     return fresh;
   }
