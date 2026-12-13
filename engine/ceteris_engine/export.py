@@ -210,7 +210,8 @@ def estimate(run, focus):
             coef["hc3"] = column(run.hc3, term)
         coefs.append(coef)
     overall = wald(run.model, slopes)
-    f = {"stat": overall["statistic"], "p": overall["p"], "robust": run.se != "classical"}
+    f = {"stat": overall["statistic"], "p": overall["p"], "df": [len(slopes), df(run.model)]}
+    f["robust"] = run.se != "classical"
     f["classical"] = wald(run.classical, slopes)
     if run.hc3 is not None:
         f["hc3"] = wald(run.hc3, slopes)

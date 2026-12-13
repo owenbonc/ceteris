@@ -1,6 +1,6 @@
 import type { CleanBlock, TermRecipe } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
-import { variableName } from './variables';
+import { frameLogs, variableName } from './variables';
 
 const rename = (id: string, from: string, to: string, enabled = true): CleanBlock => ({ id, enabled, kind: 'rename', params: { from, to } });
 const dropMissing: CleanBlock = { id: 'd', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } };
@@ -53,5 +53,27 @@ describe('variableName', () => {
   it('is null for a set of dummies named without one, and for another term named with one', () => {
     expect(variableName({ term: 'r2' }, [], [marital('marrfem')])).toBeNull();
     expect(variableName({ term: 'r1', dummy: 'mf' }, [], [educsq])).toBeNull();
+  });
+});
+
+describe('frameLogs', () => {
+  it('holds the columns typed log now and those typed log before, under the pipeline\'s names', () => {
+    const dataset = {
+      meta: {
+        name: 'wage1.csv',
+        format: 'csv' as const,
+        rows: 2,
+        hash: 'a'.repeat(64),
+        columns: [
+          { name: 'lwage', kind: 'log' as const, logOf: 'wage' },
+          { name: 'leduc', kind: 'numeric' as const },
+        ],
+      },
+      logHistory: [{ column: 'leduc', of: 'educ' }],
+    };
+    expect(frameLogs(dataset, [rename('b1', 'educ', 'schooling')])).toEqual([
+      { name: 'lwage', of: 'wage' },
+      { name: 'leduc', of: 'schooling' },
+    ]);
   });
 });
