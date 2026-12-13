@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
-import { shipped, writeNotices } from './notices.mjs';
+import { BUNDLES, shipped, UNNOTICED, writeNotices } from './notices.mjs';
 
 // Under Node, the electron package exports the path to its binary.
 const electron = /** @type {string} */ (createRequire(import.meta.url)('electron'));
@@ -47,6 +47,7 @@ const outputs = await Promise.all([
 ]);
 if (!watch) {
   await writeNotices(bundles);
+  console.warn(`THIRD-PARTY-NOTICES.txt lacks the licence texts of: ${UNNOTICED.join('; ')}.`);
 } else {
   /** @type {import('node:child_process').ChildProcess | undefined} */
   let app;
@@ -63,7 +64,7 @@ if (!watch) {
   for (const watcher of outputs) {
     /** @type {import('vite').Rolldown.RolldownWatcher} */ (watcher).on('event', (event) => {
       // Every bundle has been built once: the renderer's rebuild empties out/web, so the notices are written again.
-      if (event.code === 'END' && bundles.size === 4) void writeNotices(bundles).then(restart, console.error);
+      if (event.code === 'END' && BUNDLES.every((name) => bundles.has(name))) void writeNotices(bundles).then(restart, console.error);
       else if (event.code === 'END') restart();
       if (event.code === 'ERROR') console.error(event.error);
     });

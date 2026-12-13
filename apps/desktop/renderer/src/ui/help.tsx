@@ -223,9 +223,22 @@ export function HowTo() {
 export const NOTICES: { library: string; use: string; licence: string; packages: string[] }[] = [
   { library: 'Pyodide', use: 'running Python on this device', licence: 'Mozilla Public Licence 2.0', packages: ['pyodide'] },
   { library: 'Python', use: 'the standard library', licence: 'Python Software Foundation Licence 2.0', packages: ['python'] },
+  {
+    library: 'libffi, Expat, mpdecimal, HACL*, zlib, bzip2, XZ Utils, Zstandard, SQLite',
+    use: 'parts of Python’s standard library, built into Pyodide',
+    licence: 'MIT, BSD, zlib and public domain',
+    packages: ['libffi', 'expat', 'mpdecimal', 'zlib', 'zstd', 'sqlite'],
+  },
+  {
+    library: 'Emscripten, musl, LLVM’s libc++, libc++abi and compiler-rt',
+    use: 'the runtime that runs Python in the app',
+    licence: 'MIT and University of Illinois/NCSA; LLVM’s under Apache 2.0 with LLVM Exceptions',
+    packages: ['libc++', 'libc++abi', 'compiler-rt'],
+  },
   { library: 'pandas', use: 'data tables', licence: 'BSD 3-Clause', packages: ['pandas'] },
   { library: 'NumPy', use: 'arrays', licence: 'BSD 3-Clause, with parts under 0BSD, MIT, zlib and CC0 1.0', packages: ['numpy'] },
   { library: 'SciPy', use: 'distributions', licence: 'BSD 3-Clause', packages: ['scipy'] },
+  { library: 'OpenBLAS', use: 'linear algebra, inside SciPy', licence: 'BSD 3-Clause', packages: ['openblas'] },
   { library: 'statsmodels', use: 'estimation and tests', licence: 'BSD 3-Clause', packages: ['statsmodels'] },
   { library: 'patsy', use: 'model formulas', licence: 'BSD 2-Clause', packages: ['patsy'] },
   { library: 'python-calamine', use: 'reading Excel files', licence: 'MIT', packages: ['python-calamine'] },
@@ -239,6 +252,7 @@ export const NOTICES: { library: string; use: string; licence: string; packages:
   { library: 'Base UI', use: 'menus, dialogs and tooltips', licence: 'MIT', packages: ['@base-ui/react', '@base-ui/utils'] },
   { library: 'Floating UI', use: 'placing menus and tooltips', licence: 'MIT', packages: ['@floating-ui/core', '@floating-ui/dom', '@floating-ui/react-dom', '@floating-ui/utils'] },
   { library: 'dnd-kit', use: 'dragging projects into groups', licence: 'MIT', packages: ['@dnd-kit/core', '@dnd-kit/accessibility', '@dnd-kit/utilities'] },
+  { library: 'Rolldown, Vite', use: 'small runtime helpers inside the app’s code', licence: 'MIT', packages: ['rolldown'] },
   { library: 'zod', use: 'checking data where it enters the app', licence: 'MIT', packages: ['zod'] },
   { library: 'fflate', use: 'reading and writing project files', licence: 'MIT', packages: ['fflate'] },
   {
