@@ -3,7 +3,7 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
-import { builtFrom, columnName, logColumns, runName, termNames, variableName, type LogColumn } from '@ceteris/project';
+import { builtFrom, columnName, frameLogs, logColumns, runName, termNames, variableName } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, useSession } from '../../../state';
 import { Button, IconButton } from '../../../ui/buttons';
@@ -31,7 +31,7 @@ import {
   type SeChoice,
   type TestItem,
 } from '../shared';
-import { move } from './line';
+import { arrange, move } from './line';
 import { Equation } from './Equation';
 import { TermBuilder, VariableDetails } from './terms';
 import { Tray, type DetailsHandlers, type TrayItem } from './Tray';
@@ -52,7 +52,7 @@ export function Model({ threadId }: { threadId: string }) {
 
 const choiceOf = (spec: ModelSpec): SeChoice => (spec.se === 'cluster' ? { se: 'cluster', clusterBy: spec.clusterBy } : { se: spec.se });
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
-const sameModel = (terms: string[], se: SeChoice, run: Run) => sameSet(terms, run.spec.regressors) && seChoiceLabel(se) === seChoiceLabel(choiceOf(run.spec));
+const matches = (terms: string[], se: SeChoice, run: Run) => sameSet(terms, run.spec.regressors) && seChoiceLabel(se) === seChoiceLabel(choiceOf(run.spec));
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 // A drag starts after 4px, so a click still opens the details card. Stable, so dnd-kit keeps one sensor per drag.
 const LIFT = { activationConstraint: { distance: 4 } };
@@ -67,15 +67,6 @@ const QUIET = {
   screenReaderInstructions: { draggable: '' },
 };
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-/** Log columns of a frame (5.1): those typed log now and those typed log before, which rule 5 keeps hiding. */
-const logsOf = (dataset: Dataset, clean: Dataset['clean']): LogColumn[] => [
-  ...logColumns(dataset.meta.columns, clean),
-  ...dataset.logHistory.map((l) => ({
-    name: columnName(l.column, clean),
-    of: columnName(l.of, clean),
-  })),
-];
 
 /** The tray's variables: columns by type, then the built terms, a dummy set as one variable. */
 function trayItems(dataset: Dataset, outcome: string): TrayItem[] {
@@ -116,10 +107,19 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const runs = project.runs.filter((r) => r.threadId === thread.id);
   const locked = runs.find((r) => r.id === thread.lockedRunId) ?? null;
   const start = locked ?? runs.at(-1) ?? null;
+  const fresh = start ? start.spec.regressors : [focus];
   const [runId, setRunId] = useDraft<string | null>(key, 'run', start?.id ?? null);
   const run = runs.find((r) => r.id === runId) ?? null;
-  const [terms, setTerms] = useDraft(key, 'terms', start ? start.spec.regressors : [focus]);
+  const [terms, setTerms] = useDraft(key, 'terms', fresh);
   const [se, setSe] = useDraft<SeChoice>(key, 'se', start ? choiceOf(start.spec) : { se: 'HC1' });
+  const variables = new Set(trayItems(dataset, outcome).flatMap((item) => item.terms));
+  // A draft from before the estimand's outcome or variable of interest changed, or naming a variable since deleted, starts again.
+  const outdated = terms[0] !== focus || terms.some((t) => t === outcome || (t !== focus && !variables.has(t)));
+  if (outdated && terms.join('\u0000') !== fresh.join('\u0000')) {
+    setTerms(fresh);
+    setSe(start ? choiceOf(start.spec) : { se: 'HC1' });
+    setRunId(start?.id ?? null);
+  }
   const [classical, setClassical] = useDraft(key, 'classical', false);
   const [view, setView] = useState<RunView | null>(null);
   const [tests, setTests] = useState<TestItem[]>([]);
@@ -140,12 +140,16 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const card = useRef<HTMLElement>(null);
   const top = useRef<number | null>(null);
   const hover = useRef<number | undefined>(undefined);
+  // The terms as last set, read by a drop that lands after a keyboard change in the same moment.
+  const latestTerms = useRef(terms);
+  latestTerms.current = terms;
+  const drop = useRef<number | undefined>(undefined);
+  const ticket = useRef(0);
   const dragged = useHintDone('model-drag');
   const built = useHintDone('model-build');
   const sensors = useSensors(useSensor(PointerSensor, LIFT));
 
-  const logs = logsOf(dataset, dataset.clean);
-  const focusTerms = builtFrom(focus, dataset.terms, logs);
+  const focusTerms = builtFrom(focus, dataset.terms, frameLogs(dataset, dataset.clean));
   const items = trayItems(dataset, outcome).filter((item) => !item.terms.every((t) => terms.includes(t)));
   const refs = new Map<string, VariableRef>();
   for (const item of trayItems(dataset, outcome)) for (const t of item.terms) refs.set(t, item.ref);
@@ -154,7 +158,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   refs.set(focus, thread.estimand.focus ?? { column: focus });
 
   const estimated = runs.length > 0 && run !== null;
-  const stale = run === null || !sameModel(terms, se, run);
+  const stale = run === null || !matches(terms, se, run);
   const shown = view?.runId === runId ? view : null;
   const looked = runs.some((r) => r.lookedAt !== undefined);
   const number = (r: Run) => runs.indexOf(r) + 1;
@@ -170,7 +174,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     };
   }, [runId]);
 
-  // The specification tests already run on the shown run: the store answers each from the bridge without rerunning it.
+  // The specification tests already run on the shown run: the bridge answers each from what it holds.
   useEffect(() => {
     setTests([]);
     if (!run) return;
@@ -198,7 +202,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     const clean = project.pipelines[run.pipelineHash] ?? dataset.clean;
     const recipes = project.recipes[run.recipeHash] ?? dataset.terms;
     const runFocus = (thread.estimand.focus && variableName(thread.estimand.focus, clean, recipes)) ?? focus;
-    const requests = helperRequests(run.spec, recipes, logsOf(dataset, clean), runFocus);
+    const requests = helperRequests(run.spec, recipes, logColumns(dataset.meta.columns, clean), runFocus);
     void Promise.allSettled(
       requests.map(async (request) => ({
         request,
@@ -224,6 +228,13 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
       node.animate([{ transform: `translateY(${String(delta)}px)` }, { transform: 'none' }], { duration: 300, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
   }, [estimated]);
 
+  useEffect(
+    () => () => {
+      window.clearTimeout(drop.current);
+    },
+    [],
+  );
+
   const announce = (words: string) => {
     // A repeated message is still read out: the region's text changes each time.
     setSaid(said === words ? `${words}\u00a0` : words);
@@ -231,59 +242,70 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
 
   /** Changing a locked model unlocks it (4.3); reordering keeps the same model. Estimating never unlocks. */
   const changed = (nextTerms: string[], nextSe: SeChoice) => {
-    if (locked && !sameModel(nextTerms, nextSe, locked)) attempt(actions.unlock(thread.id));
+    if (locked && !matches(nextTerms, nextSe, locked)) attempt(actions.unlock(thread.id));
   };
   const setModel = (next: string[]) => {
+    latestTerms.current = next;
     setTerms(next);
     changed(next, se);
   };
 
-  const add = (item: TrayItem, at = terms.length) => {
-    const fresh = item.terms.filter((t) => !terms.includes(t));
+  const add = (item: TrayItem, at?: number) => {
+    const current = latestTerms.current;
+    const fresh = item.terms.filter((t) => !current.includes(t));
     if (fresh.length === 0) return;
-    setModel([...terms.slice(0, at), ...fresh, ...terms.slice(at)]);
+    const where = at ?? current.length;
+    setModel(arrange([...current.slice(0, where), ...fresh, ...current.slice(where)], focusTerms));
     dragged();
     announce(`Added ${item.name} to the equation.`);
   };
   const remove = (term: string) => {
     if (term === focus) return;
-    setModel(terms.filter((t) => t !== term));
+    setModel(latestTerms.current.filter((t) => t !== term));
     announce(`Removed ${term} from the equation.`);
   };
   const place = (term: string, to: number) => {
-    const from = terms.indexOf(term);
-    // The variable of interest stays first.
-    const next = move(terms, from, Math.max(1, to));
-    if (next.join() === terms.join()) return;
+    const current = latestTerms.current;
+    // The variable of interest stays first, and the terms built from it before the rest.
+    const next = arrange(move(current, current.indexOf(term), Math.max(1, to)), focusTerms);
+    if (next.join() === current.join()) return;
+    latestTerms.current = next;
     setTerms(next);
     announce(`Moved ${term} to place ${String(next.indexOf(term) + 1)} of ${String(next.length)}.`);
   };
 
-  const estimate = async (choice: SeChoice = se) => {
+  /** Estimates the model; only the latest request's answer is taken. True when it succeeded. */
+  const estimate = async (regressors: string[], choice: SeChoice): Promise<boolean> => {
+    const mine = ++ticket.current;
     const first = runs.length === 0;
     if (first && card.current) top.current = card.current.getBoundingClientRect().top;
     setBusy(true);
     try {
-      const spec: ModelSpec = { outcome, regressors: terms, ...choice };
+      const spec: ModelSpec = { outcome, regressors, ...choice };
       const result = await actions.estimate(thread.id, spec, run?.id);
+      if (mine !== ticket.current) return false;
       setRunId(result.run.id);
       setView(result.view);
       setWarnings(result.warnings);
       setFailure(null);
+      setSe(choice);
       if (first) setEntering(true);
+      return true;
     } catch (error) {
+      if (mine !== ticket.current) return false;
       top.current = null;
       if (error instanceof EngineError) setFailure(error.failure);
       else actions.fail(error);
+      return false;
     } finally {
-      setBusy(false);
+      if (mine === ticket.current) setBusy(false);
     }
   };
 
-  const changeSe = (next: SeChoice) => {
-    setSe(next);
-    changed(terms, next);
-    void estimate(next);
+  /** A new SE type for the model on screen; a failure leaves the chip and the card on the run shown. */
+  const changeSe = async (next: SeChoice) => {
+    if (!run) return;
+    if (await estimate(run.spec.regressors, next)) changed(run.spec.regressors, next);
   };
 
   const runTest = async (test: TestRequest) => {
@@ -318,19 +340,22 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     if (!over) return;
     const from = String(active.id);
     const to = String(over.id);
-    const target = to.startsWith('eq:') ? terms.indexOf(to.slice(3)) : to === 'eq-line' ? terms.length : null;
+    const target = (current: string[]) => (to.startsWith('eq:') ? current.indexOf(to.slice(3)) : to === 'eq-line' ? current.length : null);
     // shortcut: dnd-kit 6.3.1 blocks clicks on the document until 50 ms after a drop, and unmounting the dragged chip
     // before then leaves the blocker for good, losing every later click; applied after it, the drop lands 100 ms late.
     // Upgrade when dnd-kit removes its blocker on unmount.
-    window.setTimeout(() => {
+    window.clearTimeout(drop.current);
+    drop.current = window.setTimeout(() => {
       if (from.startsWith('tray:')) {
         const item = items.find((i) => `tray:${i.key}` === from);
-        if (item && target !== null) add(item, Math.max(1, target));
+        const at = target(latestTerms.current);
+        if (item && at !== null) add(item, Math.max(1, at));
         return;
       }
       const term = from.slice(3);
+      const at = target(latestTerms.current);
       if (to === 'tray') remove(term);
-      else if (target !== null && to !== from) place(term, target);
+      else if (at !== null && to !== from) place(term, at);
     }, 100);
   };
 
@@ -369,7 +394,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
       />
       {!estimated && (
         <div className="eq-act">
-          <Button variant="primary" disabled={busy} onClick={() => void estimate()}>
+          <Button variant="primary" disabled={busy} onClick={() => void estimate(terms, se)}>
             {busy ? 'Estimating…' : 'Estimate'}
           </Button>
         </div>
@@ -450,7 +475,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           runs={[shown]}
           focus={focus}
           classical={classical}
-          controls={<SeChip value={choiceOf(run.spec)} columns={clusterColumns} onChange={changeSe} />}
+          controls={<SeChip value={choiceOf(run.spec)} columns={clusterColumns} disabled={busy} onChange={(next) => void changeSe(next)} />}
           footer={
             <>
               <Helpers
@@ -622,7 +647,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           }
         >
           {stale ? (
-            <Button variant="primary" disabled={busy} onClick={() => void estimate()}>
+            <Button variant="primary" disabled={busy} onClick={() => void estimate(terms, se)}>
               {busy ? 'Estimating…' : 'Estimate'}
             </Button>
           ) : (

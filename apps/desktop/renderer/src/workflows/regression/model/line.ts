@@ -55,7 +55,6 @@ export function fold(available: number, fixed: number, flat: number[], groups: n
   return { kind: 'grouped', shown: 0 };
 }
 
-/** The terms with the one at `from` moved to `to`, both clamped to the list. */
 export function move<T>(items: T[], from: number, to: number): T[] {
   const item = items[from];
   if (item === undefined) return items;
@@ -63,3 +62,9 @@ export function move<T>(items: T[], from: number, to: number): T[] {
   const at = Math.max(0, Math.min(rest.length, to));
   return [...rest.slice(0, at), item, ...rest.slice(at)];
 }
+
+/** The terms as the line draws them: the variable of interest and the terms built from it first, each part in its order. */
+export const arrange = (terms: string[], focusTerms: ReadonlySet<string>): string[] => [
+  ...terms.filter((t) => focusTerms.has(t)),
+  ...terms.filter((t) => !focusTerms.has(t)),
+];

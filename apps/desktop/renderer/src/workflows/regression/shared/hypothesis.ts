@@ -98,10 +98,8 @@ export function formulaOf(test: TestOf): Line[] {
   });
 }
 
-/** The SE type as the results name it. */
 export const seName = (se: SeType): string => (se === 'cluster' ? 'clustered' : se);
 
-/** What the builder holds while the user fills it in. */
 export type Draft = {
   ask: Ask;
   term: string | null;

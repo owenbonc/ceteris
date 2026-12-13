@@ -4,7 +4,6 @@ import type { SeType } from '@ceteris/contracts';
 import { Icon } from '../../../ui/icons';
 import { Menu, MenuChoices, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 
-/** A model's SE type, as its spec carries it. */
 export type SeChoice = { se: Exclude<SeType, 'cluster'> } | { se: 'cluster'; clusterBy: string };
 
 const TYPES = [
@@ -25,14 +24,14 @@ const TYPES = [
 
 export const seChoiceLabel = (choice: SeChoice): string => (choice.se === 'cluster' ? `clustered by ${choice.clusterBy}` : choice.se);
 
-/** columns: the dataset's columns the model can cluster by. */
-export function SeChip({ value, columns, onChange }: { value: SeChoice; columns: string[]; onChange: (next: SeChoice) => void }) {
+/** columns: the columns the model can cluster by. disabled: while a change is being estimated. */
+export function SeChip({ value, columns, disabled = false, onChange }: { value: SeChoice; columns: string[]; disabled?: boolean; onChange: (next: SeChoice) => void }) {
   const shown = seChoiceLabel(value);
   return (
     <Menu
       label="Standard error type"
       trigger={
-        <button type="button" className="chip chip-button" aria-label={`Standard error type: ${shown}. Change it`}>
+        <button type="button" className="chip chip-button" disabled={disabled} aria-label={`Standard error type: ${shown}. Change it`}>
           SE: {value.se === 'cluster' ? `cluster (${value.clusterBy})` : value.se}
           <Icon name="chevd" small />
         </button>

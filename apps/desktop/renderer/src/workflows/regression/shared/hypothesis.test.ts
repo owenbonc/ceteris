@@ -167,14 +167,16 @@ describe('helperRequests', () => {
     },
   ];
 
-  test('reads quadratics, interactions with the variable of interest first, and logs where a log is involved', () => {
+  test('reads quadratics, interactions with the variable of interest first, and with a logged outcome every regressor but a power or interaction', () => {
     const spec = {
       outcome: 'lwage',
       regressors: ['educ', 'educsq', 'expercu', 'female', 'female_educ', 'lsales', 'exper'],
     };
     expect(helperRequests(spec, recipes, [{ name: 'lwage', of: 'wage' }], 'educ')).toEqual([
       { kind: 'logs', term: 'educ' },
+      { kind: 'logs', term: 'female' },
       { kind: 'logs', term: 'lsales' },
+      { kind: 'logs', term: 'exper' },
       { kind: 'quadratic', term: 'educ', square: 'educsq' },
       {
         kind: 'interaction',
@@ -183,6 +185,10 @@ describe('helperRequests', () => {
         interaction: 'female_educ',
       },
     ]);
+  });
+
+  test('with an outcome in levels, only a logged regressor gets a log reading', () => {
+    expect(helperRequests({ outcome: 'wage', regressors: ['educ', 'lsales'] }, recipes, [], 'educ')).toEqual([{ kind: 'logs', term: 'lsales' }]);
   });
 
   test('skips a square or interaction whose inputs are not in the model', () => {

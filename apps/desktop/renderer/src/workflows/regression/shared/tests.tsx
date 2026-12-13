@@ -342,7 +342,6 @@ export type TestItem = { request: TestRequest; view: TestView };
 export type TestListProps = {
   /** Tests run on the run, each with its masked view; a withheld one shows nothing (rule 5). */
   tests: TestItem[];
-  /** The run's SE type as the results name it. */
   seLabel: string;
   precision?: Precision;
 };

@@ -31,7 +31,6 @@ export type DetailsHandlers = {
   open: (ref: VariableRef, anchor: Element) => void;
   /** Opens it after the pointer rests on the variable for half a second. */
   hover: (ref: VariableRef, anchor: Element) => void;
-  /** The pointer left before the card opened. */
   leave: () => void;
 };
 

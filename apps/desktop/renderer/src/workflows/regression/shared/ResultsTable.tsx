@@ -53,7 +53,8 @@ export function ResultsTable(props: ResultsTableProps) {
 
 function OneRun({ run, focus, classical = false, precision, controls, footer }: ResultsTableProps & { run: RunView }) {
   const f = formats(precision);
-  const small = hasHc3(run);
+  // An HC3 model's own SEs are the HC3 ones: no second column.
+  const small = hasHc3(run) && run.seType !== 'HC3';
   const showClassical = classical && run.seType !== 'classical';
   const ci = (lo: number, hi: number) => `${f.value(lo)} to ${f.value(hi)}`;
   const heads = [
@@ -87,7 +88,6 @@ function OneRun({ run, focus, classical = false, precision, controls, footer }: 
     );
   };
   const focusCoef = run.coefs.find((c) => c.term === focus);
-  const slopes = run.coefs.filter((c) => c.term !== 'const').length;
   return (
     <div className="res">
       <p className="res-sample small">
@@ -127,7 +127,7 @@ function OneRun({ run, focus, classical = false, precision, controls, footer }: 
         )}
         {run.fit.state === 'shown' && (
           <span>
-            F({formatCount(slopes)}, {formatCount(run.df)}) = {f.value(run.fit.f.stat)}, p {pText(f.p(run.fit.f.p))}
+            F({run.fit.f.df.map(formatCount).join(', ')}) = {f.value(run.fit.f.stat)}, p {pText(f.p(run.fit.f.p))}
             {run.fit.f.hc3 && ` · HC3 F = ${f.value(run.fit.f.hc3.statistic)}, p ${pText(f.p(run.fit.f.hc3.p))}`}
             {run.fit.f.classical && <span className="muted"> · classical F = {f.value(run.fit.f.classical.statistic)}</span>}
           </span>

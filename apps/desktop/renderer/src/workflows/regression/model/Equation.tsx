@@ -19,7 +19,6 @@ export type EquationProps = {
   focusTerms: ReadonlySet<string>;
   refOf: (name: string) => VariableRef | null;
   onRemove: (term: string) => void;
-  /** Moves a term one place left (-1) or right (1). */
   onStep: (term: string, step: -1 | 1) => void;
   details: DetailsHandlers;
 };
@@ -54,6 +53,10 @@ function TermChip({ term, focus, props }: { term: string; focus: boolean; props:
         if (focus) return;
         if (e.key === 'Delete' || e.key === 'Backspace') {
           e.preventDefault();
+          // Focus goes to the next term, else the one before, else the tray, so the keyboard carries on from here.
+          const chips = [...(e.currentTarget.closest('.eq-wrap')?.querySelectorAll<HTMLElement>('button.term') ?? [])];
+          const at = chips.indexOf(e.currentTarget);
+          (chips[at + 1] ?? chips[at - 1] ?? document.querySelector<HTMLElement>('.tray button'))?.focus();
           props.onRemove(term);
         } else if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
           e.preventDefault();
