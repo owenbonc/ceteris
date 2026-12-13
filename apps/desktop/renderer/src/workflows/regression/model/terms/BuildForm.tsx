@@ -480,7 +480,7 @@ function DummiesForm({
                   <th>Group</th>
                   <th>Name</th>
                   <th className="num">Rows</th>
-                  {asFocus && <th>Variable of interest</th>}
+                  {asFocus && <th className="build-focus">Variable of interest</th>}
                 </tr>
               </thead>
               <tbody>
