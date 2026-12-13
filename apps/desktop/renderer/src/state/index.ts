@@ -460,7 +460,21 @@ export const actions = {
     return applied;
   },
 
-  changeTerms: (dataset: string, terms: TermRecipe[]): Promise<void> => edit((project) => domain.changeTerms(project, { dataset, terms })),
+  /** change runs on the dataset's terms as the queue reaches it, so an edit queued earlier is never undone. */
+  changeTerms: (dataset: string, change: (terms: TermRecipe[]) => TermRecipe[]): Promise<void> =>
+    edit((project) => domain.changeTerms(project, { dataset, terms: change(domain.datasetOf(project, dataset).terms) })),
+
+  /** A built variable's recipe changed: saved as a new recipe, so earlier runs keep theirs (5.5). */
+  changeRecipe: (dataset: string, from: string, recipe: TermRecipe): Promise<void> => edit((project) => domain.changeRecipe(project, { dataset, from, recipe })),
+
+  /** A loaded column renamed from its details card: a Rename block in Clean, and the recipes built on it follow (5.2, 5.5). */
+  async renameColumn(dataset: string, column: string, to: string): Promise<void> {
+    const [blockId, at] = [newId(), now()];
+    const rename = (project: Project, pipelineHash: string) => domain.renameColumn(project, { dataset, column, to, blockId, pipelineHash, now: at });
+    const { clean, terms } = domain.datasetOf(rename(current().project, '').project, dataset);
+    const { pipelineHash } = await engine.request('applyPipeline', { dataset, clean, terms });
+    await persist((project) => rename(project, pipelineHash));
+  },
 
   /** A column's type, set on Data (5.1): a log names the variable it is the log of. It changes no data and no run. */
   setColumnType: (dataset: string, column: string, type: domain.ColumnType): Promise<void> =>
@@ -469,7 +483,7 @@ export const actions = {
   /** Where the dataset came from (5.1); blank removes it. */
   setSource: (dataset: string, source: string): Promise<void> => edit((project) => domain.setSource(project, { dataset, source })),
 
-  /** A column's plain-English description (5.1); blank removes it. */
+  /** A column's plain-English description (5.1), from its details card; it changes no data and no run. */
   describeColumn: (dataset: string, column: string, description: string): Promise<void> =>
     edit((project) => domain.describeColumn(project, { dataset, column, description })),
 
@@ -482,7 +496,7 @@ export const actions = {
   /** Copies the estimand onto another dataset by variable name; its page asks for any the dataset lacks (5.4). */
   async askOnAnotherDataset(threadId: string, dataset: string): Promise<void> {
     const copy = newId();
-    await persist((project) => domain.askOnAnotherDataset(project, { from: threadId, threadId: copy, dataset, rename: {}, now: now() }));
+    await persist((project) => domain.askOnAnotherDataset(project, { from: threadId, threadId: copy, dataset, rename: {}, now: now(), newId }));
     actions.navigate({ screen: 'estimand', threadId: copy, step: 'estimand' });
   },
 
@@ -491,13 +505,14 @@ export const actions = {
   },
 
   /**
-   * After the first estimate, a new outcome or variable of interest starts a new estimand with its own expected sign,
-   * history and lock, and opens its page (5.4); the expected sign itself can't change.
+   * After the first estimate, a new outcome, variable of interest or reading starts a new estimand with its own expected
+   * sign, history and lock, and opens its page (5.4); the expected sign itself can't change.
    */
   async editEstimand(threadId: string, estimand: Estimand): Promise<void> {
     const { project } = current();
     const { estimand: before, dataset } = domain.threadOf(project, threadId);
-    if (!domain.estimated(project, threadId) || (domain.sameRef(before.outcome, estimand.outcome) && domain.sameRef(before.focus, estimand.focus))) {
+    const same = domain.sameRef(before.outcome, estimand.outcome) && domain.sameRef(before.focus, estimand.focus) && before.reading === estimand.reading;
+    if (!domain.estimated(project, threadId) || same) {
       await edit((latest) => domain.editEstimand(latest, { threadId, estimand }));
       return;
     }
@@ -553,7 +568,9 @@ export const actions = {
 
   async runTest(runId: string, test: TestRequest): Promise<TestView> {
     const view = await theBridge().test(current().project, runId, test);
-    await edit((project) => domain.addTest(project, { runId, test }));
+    // A test the run already holds is read, not written again.
+    const stored = current().project.runs.find((r) => r.id === runId)?.tests.some((t) => domain.sameValue(t, test)) ?? false;
+    if (!stored) await edit((project) => domain.addTest(project, { runId, test }));
     return view;
   },
 

@@ -82,7 +82,7 @@ describe('planned or exploratory (5.4)', () => {
 
   const copied = (dataset: Dataset) => {
     const story = new Story().dataset().dataset(dataset, 2).estimand('t1', 3).run('t1', 'A', educ, 4).lock('t1', 'A', 5);
-    return story.apply(askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: dataset.meta.hash, rename: {}, now: at(6) }));
+    return story.apply(askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: dataset.meta.hash, rename: {}, now: at(6), newId: () => 'copied' }));
   };
 
   it('marks a copy onto data sharing over 10 percent of its rows with the source’s exploratory, and says the share', () => {
@@ -102,8 +102,8 @@ describe('planned or exploratory (5.4)', () => {
     const subset: Dataset = { ...fresh, overlap: [] };
     const full: Dataset = { ...wage1, overlap: [{ with: hash('e'), share: 0.1, reverse: 1 }] };
     const story = new Story().dataset(subset, 1).dataset(full, 2).estimand('t1', 3, hash('a')).estimand('t2', 4, hash('e'));
-    story.apply(askOnAnotherDataset(story.project, { from: 't1', threadId: 't3', dataset: hash('e'), rename: {}, now: at(5) }));
-    story.apply(askOnAnotherDataset(story.project, { from: 't2', threadId: 't4', dataset: hash('a'), rename: {}, now: at(6) }));
+    story.apply(askOnAnotherDataset(story.project, { from: 't1', threadId: 't3', dataset: hash('e'), rename: {}, now: at(5), newId: () => 'copied' }));
+    story.apply(askOnAnotherDataset(story.project, { from: 't2', threadId: 't4', dataset: hash('a'), rename: {}, now: at(6), newId: () => 'copied' }));
     expect(estimandMarking(story.log, 't3')).toEqual({ kind: 'exploratory', overlap: { from: 't1', share: 1 } });
     expect(estimandMarking(story.log, 't4')).toEqual({ kind: 'planned' });
   });
@@ -113,7 +113,7 @@ describe('the report’s lines (5.10)', () => {
   it('counts the estimands, planned and exploratory', () => {
     const story = new Story().dataset().dataset(wage2, 2).estimand('t1', 3).estimand('t2', 4).run('t1', 'A', educ, 5).lock('t1', 'A', 6);
     story.estimand('t3', 7).estimand('t4', 8);
-    story.apply(askOnAnotherDataset(story.project, { from: 't1', threadId: 't5', dataset: hash('d'), rename: {}, now: at(9) }));
+    story.apply(askOnAnotherDataset(story.project, { from: 't1', threadId: 't5', dataset: hash('d'), rename: {}, now: at(9), newId: () => 'copied' }));
     expect(countLine(story.log)).toBe('5 estimands: 2 planned, 3 exploratory');
     expect(countLine(new Story().dataset().estimand('t1', 2).log)).toBe('1 estimand: 1 planned, 0 exploratory');
   });

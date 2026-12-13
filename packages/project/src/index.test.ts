@@ -7,6 +7,7 @@ import {
   addTest,
   askOnAnotherDataset,
   changeClean,
+  describeColumn,
   editEstimand,
   findRun,
   lock,
@@ -22,7 +23,6 @@ import {
   setCard,
   setColumnType,
   setSource,
-  describeColumn,
   type ColumnType,
 } from './index';
 
@@ -78,6 +78,19 @@ describe('datasets', () => {
     story.apply(changeClean(story.project, { dataset: hash('a'), clean: [filter], pipelineHash: hash('b'), now: at(5) }));
     const reordered: CleanBlock = { ...filter, params: { value: 40, op: '<', column: 'exper' } };
     expect(changeClean(story.project, { dataset: hash('a'), clean: [reordered], pipelineHash: hash('b'), now: at(6) }).entries).toEqual([]);
+  });
+});
+
+describe('a column’s description', () => {
+  it('is set trimmed, removed when emptied, and touches no run', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.apply(record(story, run('A', ['educ'])));
+    const described = describeColumn(story.project, { dataset: hash('a'), column: 'educ', description: ' years of education ' });
+    expect(described.datasets[0]?.meta.columns.find((c) => c.name === 'educ')).toEqual({ name: 'educ', kind: 'numeric', description: 'years of education' });
+    expect(described.runs).toBe(story.project.runs);
+    const cleared = describeColumn(described, { dataset: hash('a'), column: 'educ', description: '' });
+    expect(cleared.datasets[0]?.meta.columns.find((c) => c.name === 'educ')).toEqual({ name: 'educ', kind: 'numeric' });
+    expect(() => describeColumn(cleared, { dataset: hash('a'), column: 'salary', description: 'x' })).toThrow('no column salary');
   });
 });
 
@@ -144,7 +157,7 @@ describe('estimands', () => {
     expected: { sign: '+', why: 'Schooling raises productivity.', at: at(2) },
   };
 
-  it('lets the page change freely until the first estimate, then fixes outcome, variable of interest and expected sign', () => {
+  it('lets the page change freely until the first estimate, then fixes outcome, variable of interest, reading and expected sign', () => {
     const story = new Story().dataset().estimand('t1', 2);
     story.project = editEstimand(story.project, { threadId: 't1', estimand: page });
     story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } } });
@@ -154,6 +167,7 @@ describe('estimands', () => {
     expect(() => editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, outcome: { column: 'wage' } } })).toThrow('fixed');
     expect(() => editEstimand(story.project, { threadId: 't1', estimand: page })).toThrow('fixed');
     expect(() => editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, expected: { sign: '-', at: at(2) } } })).toThrow('fixed');
+    expect(() => editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, reading: 'association' } })).toThrow('fixed');
     const reordered = { at: at(2), why: 'Schooling raises productivity.', sign: '+' as const };
     expect(editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, expected: reordered } }).threads[0]?.estimand.expected).toEqual(page.expected);
   });
@@ -176,14 +190,14 @@ describe('estimands', () => {
     story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { term: 'r1' } } });
     story.project = { ...story.project, datasets: story.project.datasets.map((d) => (d.meta.hash === hash('a') ? { ...d, terms: [interaction] } : d)) };
 
-    const byName = askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('d'), rename: {}, now: at(4) });
+    const byName = askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('d'), rename: {}, now: at(4), newId: () => 'r2' });
     expect(byName.entries).toEqual([{ type: 'estimandCreated', at: at(4), threadId: 't2', dataset: hash('d'), from: 't1' }]);
     expect(byName.project.threads[1]).toMatchObject({ dataset: hash('d'), estimand: { ...page, focus: null }, reached: ['estimand'] });
 
-    const renamed = askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('d'), rename: { educ: 'schooling' }, now: at(4) });
-    expect(renamed.project.threads[1]?.estimand).toEqual({ ...page, focus: { term: 'r1' } });
-    expect(renamed.project.datasets[1]?.terms).toEqual([{ ...interaction, inputs: ['schooling', 'female'] }]);
-    expect(() => askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('a'), rename: {}, now: at(4) })).toThrow('other');
+    const renamed = askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('d'), rename: { educ: 'schooling' }, now: at(4), newId: () => 'r2' });
+    expect(renamed.project.threads[1]?.estimand).toEqual({ ...page, focus: { term: 'r2' } });
+    expect(renamed.project.datasets[1]?.terms).toEqual([{ ...interaction, id: 'r2', inputs: ['schooling', 'female'] }]);
+    expect(() => askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('a'), rename: {}, now: at(4), newId: () => 'r2' })).toThrow('other');
   });
 });
 

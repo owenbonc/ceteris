@@ -828,7 +828,7 @@ dl.rule dd {
 .select-menu {
   min-width: max(var(--anchor-width), 160px);
 }
-/* Base UI's own rule for its scrolling lists, which it can't inject under the CSP (App's CSPProvider). */
+/* Base UI's own rule for a select list, kept here because the CSP allows no inline <style>. */
 .base-ui-disable-scrollbar {
   scrollbar-width: none;
 }

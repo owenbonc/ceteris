@@ -1,4 +1,4 @@
-import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TestRequest } from '@ceteris/contracts';
+import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import type { Bridge, Restore } from '@ceteris/engine-bridge';
 import { modelLabel } from '@ceteris/project';
 import { createHash } from 'node:crypto';
@@ -42,7 +42,7 @@ function fakeEngine() {
         const spec = payload.spec as ModelSpec;
         const hc3 = payload.smallSample ? { hc3: { se: 0.03, t: 1000, p: 1000, ci: [1000, 1001] } } : {};
         const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001], ...hc3 }));
-        return { n, df: n - coefs.length, rowsLost: {}, coefs, r2: 1000, adjR2: 1000, f: { stat: 1000, p: 1000, robust: true }, seType: spec.se, mde: payload.smallSample ? 0.03 : 0.02 };
+        return { n, df: n - coefs.length, rowsLost: {}, coefs, r2: 1000, adjR2: 1000, f: { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length], robust: true }, seType: spec.se, mde: payload.smallSample ? 0.03 : 0.02 };
       }
       case 'runTest': {
         const test = payload.test as TestRequest;
@@ -316,6 +316,16 @@ describe('what the engine said', () => {
   });
 });
 
+describe('built variables', () => {
+  it('each change to the terms runs on the latest list, so two queued from the same render both land (5.5)', async () => {
+    await ready();
+    const square: TermRecipe = { id: 'sq', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
+    const cube: TermRecipe = { id: 'cu', name: 'educcu', kind: 'power', inputs: ['educ'], params: { power: 3 } };
+    await Promise.all([store.actions.changeTerms(file, (terms) => [...terms, square]), store.actions.changeTerms(file, (terms) => [...terms, cube])]);
+    expect(session().project.datasets[0]?.terms.map((r) => r.id)).toEqual(['sq', 'cu']);
+  });
+});
+
 describe('a column’s type', () => {
   it('is saved on the dataset with no log entry, and the logs helper then reads the column as a log (5.1, 5.5)', async () => {
     const threadId = await ready();
@@ -364,6 +374,17 @@ describe('runs', () => {
     expect(second?.estimand).toMatchObject({ focus: { column: 'exper' }, expected: null });
     expect(store.useRoute()).toEqual({ screen: 'estimand', threadId: second?.id, step: 'estimand' });
     await expect(store.actions.editEstimand(threadId, { ...estimand, expected: { sign: '-', at: estimand.expected?.at ?? '' } })).rejects.toThrow('fixed');
+  });
+
+  it('starts a new estimand when the reading changes after the first estimate (5.4)', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, spec(['educ']));
+    const { estimand } = session().project.threads[0] ?? {};
+    if (!estimand) throw new Error('no estimand');
+    await store.actions.editEstimand(threadId, { ...estimand, reading: 'association' });
+    const [first, second] = session().project.threads;
+    expect(first?.estimand.reading).toBe('causal');
+    expect(second?.estimand).toMatchObject({ reading: 'association', focus: { column: 'educ' }, expected: null });
   });
 });
 

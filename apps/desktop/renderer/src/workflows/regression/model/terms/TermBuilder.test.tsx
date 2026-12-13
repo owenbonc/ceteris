@@ -1,0 +1,237 @@
+// @vitest-environment jsdom
+import type { Dataset, TermRecipe } from '@ceteris/contracts';
+import { EngineError } from '@ceteris/engine-bridge';
+import { addDataset, createProject } from '@ceteris/project';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import * as store from './fake-state.test-util';
+import { TermBuilder } from './index';
+
+vi.mock('../../../../state', () => import('./fake-state.test-util'));
+
+const hash = 'a'.repeat(64);
+const wage1: Dataset = {
+  meta: {
+    name: 'WAGE1',
+    format: 'sample',
+    rows: 526,
+    hash,
+    columns: [
+      { name: 'wage', kind: 'numeric', description: 'average hourly earnings' },
+      { name: 'lwage', kind: 'log', logOf: 'wage' },
+      { name: 'educ', kind: 'numeric', description: 'years of education' },
+      { name: 'exper', kind: 'numeric' },
+      { name: 'tenure', kind: 'numeric' },
+      { name: 'female', kind: 'binary' },
+      { name: 'married', kind: 'binary' },
+      { name: 'occupation', kind: 'categorical' },
+    ],
+  },
+  clean: [],
+  terms: [],
+  overlap: [],
+  logHistory: [],
+};
+
+const terms = () => store.project().datasets[0]?.terms ?? [];
+const frame = { meta: wage1.meta, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), effects: [], warnings: [] };
+const counts: Record<string, number> = { '[0,0]': 86, '[0,1]': 188, '[1,0]': 120, '[1,1]': 132 };
+
+/** How many categories occupation has. */
+let occupations = 120;
+
+/** The engine as WAGE1 answers it: tenure has 68 zeros, female and married are 0/1, occupation has `occupations` categories. */
+function wage1Engine(type: string, payload: Record<string, unknown>): unknown {
+  if (type === 'applyPipeline') {
+    const recipes = payload.terms as TermRecipe[];
+    if (recipes.some((r) => r.kind === 'log' && r.inputs[0] === 'tenure' && !r.params.dropNonPositive)) {
+      throw new EngineError({ kind: 'log-nonpositive', message: 'no log', column: 'tenure', rows: 68 });
+    }
+    return frame;
+  }
+  if (type === 'summarize') {
+    const columns = payload.columns as { name: string }[];
+    return {
+      columns: columns.map(({ name }) => {
+        if (name === 'occupation') return { kind: 'categorical', name, count: 526, missing: 0, frequencies: Array.from({ length: occupations }, (_, i) => ({ value: `job${String(i)}`, count: 4 })) };
+        if (name === 'female' || name === 'married') return { kind: 'categorical', name, count: 526, missing: 0, frequencies: [{ value: 1, count: 300 }, { value: 0, count: 226 }] };
+        const index = Number(name.replace('__probe_', ''));
+        const key = ['[0,0]', '[0,1]', '[1,0]', '[1,1]'][index] ?? '';
+        return { kind: 'categorical', name, count: 526, missing: 0, frequencies: [{ value: 1, count: counts[key] ?? 4 }] };
+      }),
+      correlations: { columns: [], matrix: [] },
+      scatter: [],
+    };
+  }
+  throw new Error(`no answer for ${type}`);
+}
+
+beforeEach(() => {
+  occupations = 120;
+  store.seed(addDataset(createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-12-13T10:00:00.000Z' }), { dataset: wage1, now: '2026-12-13T10:00:00.000Z' }).project);
+  store.answer(wage1Engine);
+});
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+async function open(asFocus = false) {
+  const onDone = vi.fn();
+  const onClose = vi.fn();
+  render(<TermBuilder dataset={hash} onDone={onDone} onClose={onClose} asFocus={asFocus} />);
+  const dialog = await screen.findByRole('dialog', { name: 'New variable' });
+  return { dialog, onDone, onClose };
+}
+
+async function pick(user: ReturnType<typeof userEvent.setup>, panel: HTMLElement, picker: string, option: string) {
+  await user.click(within(panel).getByRole('combobox', { name: picker }));
+  await user.click(await screen.findByRole('option', { name: new RegExp(`^${option}( |$)`) }));
+}
+
+const panel = (name: string) => screen.getByRole('tabpanel', { name });
+
+describe('the term builder', () => {
+  test('a power becomes its recipe under the suggested name, and lands in the dataset’s terms', async () => {
+    const user = userEvent.setup();
+    const { onDone } = await open();
+    await user.click(screen.getByRole('tab', { name: 'Power' }));
+    await pick(user, panel('Power'), 'Variable to raise to the power', 'exper');
+    expect(within(panel('Power')).getByRole('textbox', { name: 'Name' })).toHaveProperty('value', 'exper_sq');
+    await user.click(within(panel('Power')).getByRole('button', { name: 'Add to tray' }));
+    await waitFor(() => {
+      expect(terms()).toMatchObject([{ name: 'exper_sq', kind: 'power', inputs: ['exper'], params: { power: 2 } }]);
+    });
+    expect(onDone).toHaveBeenCalledWith({ term: terms()[0]?.id });
+  });
+
+  test('a term built from the variable of interest, however indirectly, says its result waits for the lock', async () => {
+    const sq: TermRecipe = { id: 'sq', name: 'educ_sq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
+    const project = store.project();
+    const thread = { id: 't', dataset: hash, estimand: { text: 'q', outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: null, reading: null, expected: null }, smallSample: false, lockedRunId: null, reached: ['estimand' as const], lockLog: [], cards: [], robustness: [] };
+    store.seed({ ...project, datasets: project.datasets.map((d) => ({ ...d, terms: [sq] })), threads: [thread] });
+    const user = userEvent.setup();
+    await open();
+    await user.click(screen.getByRole('tab', { name: 'Power' }));
+    await pick(user, panel('Power'), 'Variable to raise to the power', 'educ_sq');
+    expect(within(panel('Power')).getByText(/Built from educ_sq: its result waits for the lock/)).toBeTruthy();
+  });
+
+  test('a name already in use is refused before anything is made', async () => {
+    const user = userEvent.setup();
+    await open();
+    await user.click(screen.getByRole('tab', { name: 'Rescale' }));
+    await pick(user, panel('Rescale'), 'Variable to rescale', 'wage');
+    await user.type(within(panel('Rescale')).getByRole('textbox', { name: 'Multiply by' }), '100');
+    expect(within(panel('Rescale')).getByText('coefficient ÷ 100')).toBeTruthy();
+    const name = within(panel('Rescale')).getByRole('textbox', { name: 'Name' });
+    await user.clear(name);
+    await user.type(name, 'educ');
+    expect(within(panel('Rescale')).getByText('educ is already a variable.')).toBeTruthy();
+    expect(within(panel('Rescale')).getByRole('button', { name: 'Add to tray' })).toHaveProperty('disabled', true);
+  });
+
+  test('a log of zero or negative values is refused with both ways on, and leaving the rows out is its recipe', async () => {
+    const user = userEvent.setup();
+    const { onClose } = await open();
+    await pick(user, panel('Log'), 'Variable to log', 'tenure');
+    expect((await within(panel('Log')).findByRole('alert')).textContent).toContain('68 rows have tenure of zero or less: no log.');
+    expect(within(panel('Log')).queryByRole('button', { name: 'Add to tray' })).toBeNull();
+    const refusal = panel('Log').querySelector('.log-refused') as HTMLElement;
+    const options = within(refusal).getAllByRole('button').filter((b) => !b.getAttribute('aria-label')?.startsWith('Why:'));
+    expect(options).toHaveLength(2);
+    expect(options.map((b) => b.textContent)).toEqual([
+      expect.stringMatching(/^Leave those 68 rows out/),
+      expect.stringMatching(/^Keep tenure in levels/),
+    ]);
+    expect(panel('Log').textContent).not.toMatch(/\+ ?1|plus a constant/i);
+    await user.click(within(panel('Log')).getByRole('button', { name: /Keep tenure in levels/ }));
+    expect(onClose).toHaveBeenCalled();
+    await user.click(within(panel('Log')).getByRole('button', { name: /Leave those 68 rows out/ }));
+    await user.click(within(panel('Log')).getByRole('button', { name: 'Add to tray' }));
+    await waitFor(() => {
+      expect(terms()).toMatchObject([{ name: 'log_tenure', kind: 'log', inputs: ['tenure'], params: { dropNonPositive: true } }]);
+    });
+  });
+
+  test('dummies from female and married leave single men out as the named base group', async () => {
+    const user = userEvent.setup();
+    await open();
+    await user.click(screen.getByRole('tab', { name: 'Dummies' }));
+    const dummies = panel('Dummies');
+    await user.click(within(dummies).getByRole('button', { name: 'Choose a column' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'female' }));
+    await user.click(within(dummies).getByRole('button', { name: 'Add a column' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'married' }));
+    expect(await within(dummies).findByText('Base group: female = 0, married = 0')).toBeTruthy();
+    for (const [group, name] of [
+      ['female = 0, married = 1', 'marrmale'],
+      ['female = 1, married = 1', 'marrfem'],
+      ['female = 1, married = 0', 'singfem'],
+    ] as const) {
+      const field = within(dummies).getByRole('textbox', { name: `Name of the dummy for ${group}` });
+      await user.clear(field);
+      await user.type(field, name);
+    }
+    await user.click(within(dummies).getByRole('button', { name: 'Add to tray' }));
+    await waitFor(() => {
+      expect(terms()).toHaveLength(1);
+    });
+    const [recipe] = terms();
+    expect(recipe?.kind === 'dummies' && { inputs: recipe.inputs, base: recipe.params.base, dummies: recipe.params.dummies.map((d) => [d.name, d.values]) }).toEqual({
+      inputs: ['female', 'married'],
+      base: [0, 0],
+      dummies: [
+        ['marrmale', [0, 1]],
+        ['singfem', [1, 0]],
+        ['marrfem', [1, 1]],
+      ],
+    });
+  });
+
+  test.each([
+    [50, false],
+    [51, true],
+  ])('a column with %i categories asks before making dummies: %s', async (count, asks) => {
+    occupations = count;
+    const user = userEvent.setup();
+    const { onClose } = await open();
+    await user.click(screen.getByRole('tab', { name: 'Dummies' }));
+    const dummies = panel('Dummies');
+    await user.click(within(dummies).getByRole('button', { name: 'Choose a column' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'occupation' }));
+    // Settled once the engine has answered: either the question or the table.
+    await waitFor(() => {
+      expect(within(dummies).queryByRole('alert') ?? within(dummies).queryByRole('table')).not.toBeNull();
+    });
+    expect(within(dummies).queryByRole('alert')?.textContent ?? null).toBe(asks ? 'occupation has 51 categories. Make 50 dummies?' : null);
+    expect(within(dummies).queryByRole('table') === null).toBe(asks);
+    if (!asks) return;
+    await user.click(within(dummies).getByRole('button', { name: 'Leave it out' }));
+    expect(onClose).toHaveBeenCalled();
+    expect(terms()).toEqual([]);
+  });
+
+  test('built as the variable of interest, a dummy set asks which dummy that is, and the button fills it', async () => {
+    const user = userEvent.setup();
+    const { onDone } = await open(true);
+    await user.click(screen.getByRole('tab', { name: 'Dummies' }));
+    const dummies = panel('Dummies');
+    await user.click(within(dummies).getByRole('button', { name: 'Choose a column' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'female' }));
+    await user.click(within(dummies).getByRole('button', { name: 'Add a column' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'married' }));
+    await within(dummies).findByRole('table');
+    expect(within(dummies).queryByRole('button', { name: 'Use as variable of interest' })).toBeNull();
+    expect(within(dummies).getByRole('button', { name: 'Choose the variable of interest' })).toHaveProperty('disabled', true);
+    await user.click(within(dummies).getByRole('radio', { name: 'female1_married1 as the variable of interest' }));
+    await user.click(within(dummies).getByRole('button', { name: 'Use as variable of interest' }));
+    await waitFor(() => {
+      expect(terms()).toHaveLength(1);
+    });
+    const [recipe] = terms();
+    const dummy = recipe?.kind === 'dummies' ? recipe.params.dummies.find((d) => d.name === 'female1_married1') : undefined;
+    expect(onDone).toHaveBeenCalledWith({ term: recipe?.id, dummy: dummy?.id });
+  });
+});

@@ -15,6 +15,8 @@ from .estimate import Conclusion, Sample, conclusion, follows_hc3, inference_df,
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
 LARGE = 10_000
 FEW = 100
+# How many of the most correlated pairs of regressors the MLR.3 card lists (5.6).
+CLOSEST_PAIRS = 3
 
 
 class _Says(NamedTuple):
@@ -115,23 +117,41 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
 
 
 def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
-    """Residuals against fitted values, Q-Q points of the studentized residuals, VIF per term, and leverage and
-    Cook's distance per row."""
+    """Residuals against fitted values with their skewness and kurtosis, Q-Q points of the studentized residuals,
+    VIF per term with its square root (how many times wider the SE is), the most correlated pairs of regressors,
+    leverage, Cook's distance and the studentized residual (estimated without the row) per row, and the rows whose
+    Cook's distance is above 4/n (5.6)."""
     s = sample(frame, spec)
     fit = ols(s.endog, s.exog, "classical", None)
     influence = fit.get_influence()
     qq = ProbPlot(influence.resid_studentized_internal)
     exog = s.exog.to_numpy()
+    rows = s.exog.index.tolist()
+    cooks = influence.cooks_distance[0]
+    cutoff = 4 / len(cooks)
+    _, _, skewness, kurtosis = jarque_bera(fit.resid)
+    terms = [term for term in s.exog.columns if term != "const"]
+    correlation = s.exog[terms].corr()
+    pairs = [(a, b, float(correlation.loc[a, b])) for i, a in enumerate(terms) for b in terms[i + 1 :]]
     return {
-        "rows": s.exog.index.tolist(),
+        "rows": rows,
         "fitted": fit.fittedvalues.tolist(),
         "residuals": fit.resid.tolist(),
         "leverage": influence.hat_matrix_diag.tolist(),
-        "cooks": influence.cooks_distance[0].tolist(),
+        "cooks": cooks.tolist(),
+        "studentized": influence.resid_studentized_external.tolist(),
+        "influential": {"cutoff": cutoff, "rows": [row for row, d in zip(rows, cooks, strict=True) if d > cutoff]},
         "qq": {"theoretical": qq.theoretical_quantiles.tolist(), "sample": qq.sample_quantiles.tolist()},
+        "skewness": float(skewness),
+        "kurtosis": float(kurtosis),
         "vif": [
-            {"term": term, "value": float(variance_inflation_factor(exog, i))}
+            {"term": term, "value": vif, "seFactor": vif**0.5}
             for i, term in enumerate(s.exog.columns)
             if term != "const"
+            for vif in [float(variance_inflation_factor(exog, i))]
+        ],
+        "pairs": [
+            {"terms": [a, b], "correlation": r}
+            for a, b, r in sorted(pairs, key=lambda pair: -abs(pair[2]))[:CLOSEST_PAIRS]
         ],
     }
