@@ -252,6 +252,7 @@ describe('the replication package', () => {
     expect(await invoke('project:exportPackage', { projectId: 'p1', report, analysis: '', versions })).toBeNull();
     expect(await readdir(dir)).toEqual(['user-data']);
     await expect(call(main as never, 'project:exportPackage', { projectId: 'p1', report, analysis: '', versions, path: path.join(dir, 'chosen.zip') })).rejects.toThrow();
+    expect(dialog.showSaveDialog).toHaveBeenCalledTimes(1);
     expect(await readdir(dir)).toEqual(['user-data']);
   });
 
