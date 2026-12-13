@@ -61,8 +61,6 @@ export function useVariableDetails() {
 
 const withoutNote = ({ note: _note, ...recipe }: TermRecipe): TermRecipe => recipe;
 
-const KIND_LABEL: Record<Variable['kind'], string> = { numeric: 'numeric', log: 'log', binary: 'binary', categorical: 'categorical', text: 'text', date: 'date', built: 'built' };
-
 export function VariableDetails({ dataset: hash, variable, anchor, onClose }: VariableDetailsProps): React.ReactNode {
   const session = useSession();
   const dataset = session?.project.datasets.find((d) => d.meta.hash === hash);
@@ -181,7 +179,7 @@ function Details({ dataset, variable, onClose }: { dataset: Dataset; variable: V
   return (
     <div className="vcard-body">
       <div className="vcard-head">
-        <Chip size="xs">{KIND_LABEL[variable.kind]}</Chip>
+        <Chip size="xs">{variable.kind}</Chip>
         <span className="vcard-end">
           {numbers && <IconButton icon="expand" size="sm" label="Expand" onClick={() => { setExpanded(true); }} />}
           <IconButton icon="x" size="sm" label="Close" onClick={onClose} />

@@ -1,7 +1,7 @@
 // The five builds of 5.5 as one form: the builder shows it under its tabs, and the details card shows one kind of it to
 // change a built variable's recipe. It makes a recipe, never a column of numbers, and the engine checks it first.
 import type { Cell, Dataset, Project, TermRecipe } from '@ceteris/contracts';
-import { termNames } from '@ceteris/project';
+import { sameRef, termNames } from '@ceteris/project';
 import { useEffect, useId, useState } from 'react';
 import { plainMessage } from '../../../../state';
 import { Button, IconButton } from '../../../../ui/buttons';
@@ -41,22 +41,14 @@ type Single = Exclude<Draft, { kind: 'dummies' }>;
 type Dummies = Extract<Draft, { kind: 'dummies' }>;
 
 /** Rows per group of a dummies draft, once the engine has counted them; empty groups make no dummy. */
-type Groups = { state: 'idle' } | { state: 'loading' } | { state: 'many'; count: number; groups: Cell[][] } | { state: 'ready'; groups: { values: Cell[]; rows: number }[] } | { state: 'failed'; message: string };
+type Groups = { state: 'idle' } | { state: 'loading' } | { state: 'many'; count: number } | { state: 'ready'; groups: { values: Cell[]; rows: number }[] } | { state: 'failed'; message: string };
 
 const newId = () => crypto.randomUUID();
 
-/** The names of the variables an estimand on this dataset is about, whose results wait for the lock (rule 5). */
-function focusNames(project: Project, dataset: Dataset): Set<string> {
-  const variables = variablesOf(dataset);
-  const refs = project.threads.filter((t) => t.dataset === dataset.meta.hash).flatMap((t) => (t.estimand.focus ? [t.estimand.focus] : []));
-  return new Set(variables.filter((v) => refs.some((ref) => JSON.stringify(ref) === JSON.stringify(v.ref))).map((v) => v.name));
-}
-
-/** The names an estimand on this dataset uses as its outcome, for the selection warning on a log that leaves rows out. */
-function outcomeNames(project: Project, dataset: Dataset): Set<string> {
-  const variables = variablesOf(dataset);
-  const refs = project.threads.filter((t) => t.dataset === dataset.meta.hash).flatMap((t) => (t.estimand.outcome ? [t.estimand.outcome] : []));
-  return new Set(variables.filter((v) => refs.some((ref) => JSON.stringify(ref) === JSON.stringify(v.ref))).map((v) => v.name));
+/** The names of the variables the estimands on this dataset use as their outcome or variable of interest. */
+function estimandNames(project: Project, dataset: Dataset, field: 'outcome' | 'focus'): Set<string> {
+  const refs = project.threads.filter((t) => t.dataset === dataset.meta.hash).flatMap((t) => t.estimand[field] ?? []);
+  return new Set(variablesOf(dataset).filter((v) => refs.some((ref) => sameRef(ref, v.ref))).map((v) => v.name));
 }
 
 const pickOptions = (variables: Variable[]) => variables.map((v) => ({ value: v.name, label: v.name, ...(v.description ? { hint: v.description } : {}) }));
@@ -193,7 +185,9 @@ function SingleForm({
   const refused = useRefusedRows(dataset, draft.kind === 'log' ? draft.input : null);
   const logRefused = draft.kind === 'log' && typeof refused === 'number';
   const recipe = singleRecipe(draft, editingId ?? newId(), name, note);
-  const focus = focusNames(project, dataset);
+  // Its result waits for the lock when it is built from a variable of interest (rule 5).
+  const focus = estimandNames(project, dataset, 'focus');
+  const outcomes = estimandNames(project, dataset, 'outcome');
 
   const fields = (() => {
     switch (draft.kind) {
@@ -258,12 +252,12 @@ function SingleForm({
       {fields}
       {draft.kind === 'log' && refused === 'checking' && <Skeleton width="60%" />}
       {draft.kind === 'log' && logRefused && !draft.dropNonPositive && draft.input && (
-        <LogRefused input={draft.input} rows={refused} outcome={outcomeNames(project, dataset).has(draft.input)} onLeaveOut={() => { onChange({ ...draft, dropNonPositive: true }); }} onLevels={onLevels} />
+        <LogRefused input={draft.input} rows={refused} outcome={outcomes.has(draft.input)} onLeaveOut={() => { onChange({ ...draft, dropNonPositive: true }); }} onLevels={onLevels} />
       )}
       {draft.kind === 'log' && logRefused && draft.dropNonPositive && draft.input && (
         <p className="small">
           Leaves out the {formatCount(refused)} rows where {draft.input} is zero or less.
-          {outcomeNames(project, dataset).has(draft.input) && <b> As the outcome, that selects the sample on y.</b>}
+          {outcomes.has(draft.input) && <b> As the outcome, that selects the sample on y.</b>}
         </p>
       )}
       {draft.kind === 'rescale' && draft.input && recipe && <Teach title="How the coefficient changes">{rescaleNote(draft.input, Number(draft.factor))}</Teach>}
@@ -477,7 +471,7 @@ function DummiesForm({
                 </tr>
               </thead>
               <tbody>
-                {ready.map((g) => {
+                {ready.map((g, row) => {
                   const key = groupKey(g.values);
                   const isBase = key === groupKey(base);
                   const problem = problems.get(key) ?? null;
@@ -496,11 +490,12 @@ function DummiesForm({
                               autoComplete="off"
                               aria-label={`Name of the dummy for ${groupText(draft.inputs, g.values)}`}
                               aria-invalid={problem ? true : undefined}
+                              aria-describedby={problem ? `${tableId}-${String(row)}` : undefined}
                               onChange={(event) => { onChange({ ...draft, base, names: { ...draft.names, [key]: event.target.value.trim() } }); }}
                             />
                             <IconButton icon="flag" size="sm" label={`Make ${groupText(draft.inputs, g.values)} the base group`} onClick={() => { onChange({ ...draft, base: g.values }); }} />
                             {problem && (
-                              <span className="field-error" role="status">
+                              <span className="field-error" id={`${tableId}-${String(row)}`} role="status">
                                 {problem}
                               </span>
                             )}
@@ -541,7 +536,7 @@ function useGroups(dataset: Dataset, inputs: string[], confirmed: boolean): Grou
     (async () => {
       const all = groupsOf(await categoriesOf(dataset, inputs));
       if (all.length - 1 > MANY_DUMMIES && !confirmed) {
-        settle({ state: 'many', count: all.length, groups: all });
+        settle({ state: 'many', count: all.length });
         return;
       }
       const rows = await groupCounts(dataset, inputs, all);
