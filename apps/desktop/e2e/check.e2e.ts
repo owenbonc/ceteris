@@ -1,7 +1,8 @@
-// Check on WAGE1: open the assumption cards, move between them by keyboard, answer a reasoning card, lock with cards
-// still open, then lock a different model after a look and meet Why switch. Model isn't on this branch yet, so each
-// project is seeded with the domain's own functions and opened as a double-click on its file would.
-import type { Channel, ChannelInput, ColumnMeta, LogEntry, Project, Run } from '@ceteris/contracts';
+// Check on WAGE1: reach it from Model's Next: Check, open the assumption cards, move between them by keyboard, answer a
+// reasoning card, lock with cards still open; then lock a different model after a look and meet Why switch. The estimand
+// page is another builder's, so each project is seeded with the domain's own functions (the switch one with its runs
+// too) and opened as a double-click on its file would.
+import type { Channel, ChannelInput, ColumnMeta, LogEntry, Project, Run, TermRecipe } from '@ceteris/contracts';
 import { addDataset, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, unlock } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
@@ -32,10 +33,25 @@ const run = (id: string, regressors: string[], minute: number): Run => ({
   tests: [],
 });
 const MODEL = ['educ', 'exper', 'expersq', 'tenure', 'tenursq', 'female', 'married'];
+// Wooldridge Example 7.6's marital groups, built in Model as a dummy set.
+const marital: TermRecipe = {
+  id: 'marital',
+  name: 'marital',
+  kind: 'dummies',
+  inputs: ['female', 'married'],
+  params: {
+    dummies: [
+      { id: 'mm', name: 'marrmale', values: [0, 1] },
+      { id: 'mf', name: 'marrfem', values: [1, 1] },
+      { id: 'sf', name: 'singfem', values: [1, 0] },
+    ],
+    base: [0, 0],
+  },
+};
 
 /**
- * A project on WAGE1 with run A estimated; switched: A was locked and looked at, then unlocked, and run B (A plus
- * nonwhite) is the latest. Saved to a file and closed, ready to open.
+ * A project on WAGE1 with its estimand set; switched: run A estimated, locked and looked at, then unlocked, and run B
+ * (A plus nonwhite) the latest. Saved to a file and closed, ready to open.
  */
 async function seed(name: string, switched: boolean): Promise<string> {
   const bytes = await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'));
@@ -50,21 +66,22 @@ async function seed(name: string, switched: boolean): Promise<string> {
     entries.push(...change.entries);
     return change.project;
   };
-  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [], overlap: [], logHistory: [] }, now: at(1) }));
+  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [marital], overlap: [], logHistory: [] }, now: at(1) }));
   project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
   project = editEstimand(project, {
     threadId: 't1',
     estimand: { text: question, outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(3) } },
   });
-  project = step(recordRun(project, { run: run('A', MODEL, 4), clean: [], terms: [], n: 526, now: at(4) }));
   if (switched) {
+    project = step(recordRun(project, { run: run('A', MODEL, 4), clean: [], terms: [], n: 526, now: at(4) }));
     project = step(lock(project, { threadId: 't1', runId: 'A', openCards: ['mlr2', 'mlr4'], now: at(5) }));
     entries.push({ type: 'look', at: at(5), runId: 'A', threadId: 't1' });
     project = markLooked(project, { runId: 'A', at: at(5) });
     project = step(unlock(project, { threadId: 't1', now: at(6) }));
     project = step(recordRun(project, { run: { ...run('B', [...MODEL, 'nonwhite'], 7), parentId: 'A' }, clean: [], terms: [], n: 526, now: at(7) }));
   }
-  project = reach(reach(project, { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
+  project = reach(project, { threadId: 't1', step: 'model' });
+  if (switched) project = reach(project, { threadId: 't1', step: 'check' });
   await invoke('project:create', { project: created, groupId: null });
   await invoke('project:addData', { projectId: id, hash, name: 'wage1.csv', bytes: new Uint8Array(bytes) });
   await invoke('project:appendLog', { projectId: id, entries });
@@ -76,14 +93,12 @@ async function seed(name: string, switched: boolean): Promise<string> {
   return file;
 }
 
-/** Opens the project, which lands on the furthest step its estimand reached, then goes to Check from the sidebar. */
-async function open(file: string, lands = 'Check') {
+/** Opens the project, which lands on the furthest step its estimand reached. */
+async function open(file: string, lands: string) {
   await ceteris.evaluate(({ BrowserWindow }, target) => {
     BrowserWindow.getAllWindows()[0]?.webContents.send('ceteris:project:openRequested', { path: target });
   }, file);
   await expect(page.locator('.top-title')).toHaveText(lands, { timeout: 60_000 });
-  if (lands !== 'Check') await page.locator('.side').getByText('Check', { exact: true }).click();
-  await expect(page.locator('.top-title')).toHaveText('Check');
 }
 
 async function size(width: number, height: number) {
@@ -120,8 +135,23 @@ test.afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-test('WAGE1: the cards by keyboard, a reasoning card answered, and a lock with cards open', async () => {
-  await open(await seed('first', false));
+const addByKeyboard = async (name: string) => {
+  await page
+    .getByRole('group', { name: 'Variables not in the equation' })
+    .getByRole('button', { name: `${name}. Enter adds it to the equation` })
+    .focus();
+  await page.keyboard.press('Enter');
+};
+
+test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answered, and a lock with cards open', async () => {
+  // Built and estimated on Model, which hands over to Check.
+  await open(await seed('first', false), 'Model');
+  for (const name of ['exper', 'expersq', 'tenure', 'tenursq']) await addByKeyboard(name);
+  await page.getByRole('group', { name: 'Variables not in the equation' }).getByRole('button', { name: /^marital, 3 dummies/ }).focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Estimate', exact: true }).click();
+  await page.getByRole('button', { name: /Next: Check/ }).click({ timeout: 60_000 });
+  await expect(page.locator('.top-title')).toHaveText('Check');
   // Every check has run on Example 7.6's sort of model: RESET, Breusch-Pagan, White and Jarque-Bera.
   await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
   await expect(row('MLR.1 Linear').getByRole('img').first()).not.toHaveAccessibleName('Not checked');
@@ -170,6 +200,9 @@ test('WAGE1: the cards by keyboard, a reasoning card answered, and a lock with c
   await peek().getByRole('tab', { name: 'Measurement error' }).click();
   await shoot('measurement');
   await peek().getByRole('tab', { name: 'Bad controls' }).click();
+  // Once per variable: a dummy set is one row.
+  await expect(peek().getByRole('combobox', { name: 'Is marrmale, marrfem, singfem a channel of educ?' })).toBeVisible();
+  await expect(peek().getByRole('combobox')).toHaveCount(10);
   await shoot('badcontrols');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
@@ -189,6 +222,7 @@ test('WAGE1: the cards by keyboard, a reasoning card answered, and a lock with c
   await expect(dialog.getByRole('heading')).toHaveText('Lock with 2 assumptions open?');
   await expect(dialog).toContainText('MLR.2 Random sampling');
   await expect(dialog).toContainText('MLR.4 Zero conditional mean · 1 of 4 reasoned');
+  await expect(dialog).toContainText('First lock in this estimand: Pre-specified if it is the model you report');
   await expect(dialog.getByRole('button', { name: 'Back to the assumptions' })).toBeFocused();
   await shoot('lock-dialog');
   await dialog.getByRole('button', { name: 'Lock anyway' }).click();
@@ -197,6 +231,8 @@ test('WAGE1: the cards by keyboard, a reasoning card answered, and a lock with c
 
 test('WAGE1: locking a different model after a look asks Why switch, and the answer goes with the lock', async () => {
   await open(await seed('switched', true), 'Robustness');
+  await page.locator('.side').getByText('Check', { exact: true }).click();
+  await expect(page.locator('.top-title')).toHaveText('Check');
   await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
   // Detailed adds the notes beside the list and inside each card.
   await page.getByRole('button', { name: 'Detailed explanations' }).click();
