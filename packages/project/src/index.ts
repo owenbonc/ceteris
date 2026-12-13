@@ -22,6 +22,7 @@ import {
 import { sameRef, termNames, variableName } from './variables';
 
 export { columnName, sameRef, termNames, variableName } from './variables';
+export { datasetLabel, projectStage, projectSummary } from './summary';
 export {
   chanceLines,
   countLine,

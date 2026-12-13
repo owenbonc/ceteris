@@ -18,7 +18,7 @@ function onMenu(command: MenuCommand, open: boolean): void {
     case 'new':
       actions.navigate({ screen: 'start', groupId: null });
       return;
-    case 'open':
+    case 'import':
       attempt(actions.openProject(null));
       return;
     case 'sample':

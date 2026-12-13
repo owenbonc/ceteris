@@ -33,15 +33,16 @@ const opened: OpenedProject = {
   path: null,
   log: [],
   warnings: [],
+  place: null,
 };
 
 describe('an IPC answer', () => {
   it('reaches the renderer when it fits its channel', async () => {
-    await expect(call({ 'project:open': () => opened }, 'project:open', { path: null, versions })).resolves.toEqual(opened);
+    await expect(call({ 'project:open': () => opened }, 'project:open', { path: null, groupId: null, versions })).resolves.toEqual(opened);
   });
 
   it('is refused in main when a run carries its results, so no hidden number crosses (rule 5)', async () => {
     const leaking = { ...opened, project: { ...opened.project, runs: [{ ...run, result: { coefs: [{ term: 'educ', estimate: 0.0827 }] } }] } };
-    await expect(call({ 'project:open': () => leaking }, 'project:open', { path: null, versions })).rejects.toThrow('result');
+    await expect(call({ 'project:open': () => leaking }, 'project:open', { path: null, groupId: null, versions })).rejects.toThrow('result');
   });
 });

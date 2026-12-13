@@ -68,6 +68,20 @@ export async function unpack(bytes: Uint8Array): Promise<Unpacked> {
   };
 }
 
+/** The file's entries as they are, with its project renamed: nothing else in it changes. */
+export async function renamed(bytes: Uint8Array, name: string): Promise<{ project: Project; bytes: Uint8Array }> {
+  const files = await new Promise<Unzipped>((resolve, reject) => {
+    unzip(bytes, (error, unzipped) => {
+      if (error) reject(new Error('This isn’t a Ceteris project file: it doesn’t open as a zip archive.'));
+      else resolve(unzipped);
+    });
+  });
+  const recipe = files['recipe.json'];
+  if (recipe === undefined) throw new Error('This isn’t a Ceteris project file: it has no recipe.json.');
+  const project = { ...parseJson(projectSchema, new TextDecoder().decode(recipe), 'Its recipe.json'), name };
+  return { project, bytes: await pack({ ...files, 'recipe.json': JSON.stringify(project) }) };
+}
+
 /** The warning 5.11 asks for when the file was saved with other library versions. */
 export function versionWarnings(saved: Versions | null, running: Versions): string[] {
   if (!saved || (['pyodide', 'pandas', 'statsmodels'] as const).every((library) => saved[library] === running[library])) return [];

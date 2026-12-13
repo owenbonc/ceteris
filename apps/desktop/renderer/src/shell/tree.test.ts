@@ -3,7 +3,7 @@ import { addDataset, createProject, newEstimand, pickDataset, reach } from '@cet
 import { describe, expect, test } from 'vitest';
 import { library, projectTree } from './tree';
 
-const recent = (id: string, minute: number): RecentProject => ({ id, path: `/p/${id}.ctrs`, name: `Project ${id}`, openedAt: `2026-12-13T10:${String(minute).padStart(2, '0')}:00.000Z` });
+const recent = (id: string, minute: number): RecentProject => ({ id, path: `/p/${id}.ctrs`, name: `Project ${id}`, openedAt: `2026-12-13T10:${String(minute).padStart(2, '0')}:00.000Z`, stage: 'datasets', datasets: [], estimands: [] });
 const at = '2026-12-13T10:00:00.000Z';
 const hash = 'a'.repeat(64);
 const meta = { name: 'wage1', format: 'sample' as const, rows: 526, hash, columns: [] };

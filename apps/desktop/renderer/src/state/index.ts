@@ -21,6 +21,7 @@ import {
   type PipelineResult,
   type Project,
   type ProjectGroup,
+  type ProjectPlace,
   type RecentProject,
   type Run,
   type RunView,
@@ -259,8 +260,16 @@ async function script(project: Project): Promise<string> {
   }
 }
 
-/** Where an opened project lands: the furthest step reached in its latest estimand, else its latest dataset. */
-function landing(project: Project): Route {
+/** Where an opened project lands: place, while that step is still reached, else the furthest step it reached (section 10). */
+function landing(project: Project, place: ProjectPlace | null): Route {
+  if (place?.screen === 'dataset' && project.reached[place.dataset]?.includes(place.step)) return place;
+  const thread = place?.screen === 'estimand' ? project.threads.find((t) => t.id === place.threadId) : undefined;
+  if (place?.screen === 'estimand' && thread && (place.step === 'estimand' || thread.reached.includes(place.step))) return place;
+  return furthest(project);
+}
+
+/** The furthest step reached in its latest estimand, else in its latest dataset. */
+function furthest(project: Project): Route {
   const thread = project.threads.at(-1);
   if (thread) return { screen: 'estimand', threadId: thread.id, step: estimandStep.options.findLast((s) => thread.reached.includes(s)) ?? 'estimand' };
   const hash = project.datasets.at(-1)?.meta.hash;
@@ -269,7 +278,7 @@ function landing(project: Project): Route {
   return { screen: 'start', groupId: null };
 }
 
-function enter(opened: OpenedProject, route: Route = landing(opened.project)): void {
+function enter(opened: OpenedProject, route: Route = landing(opened.project, opened.place)): void {
   theBridge().open(opened.project, opened.log);
   set({ session: opened, route, recoverable: state.recoverable.filter((r) => r.projectId !== opened.project.id) });
   void refreshLibrary();
@@ -280,7 +289,10 @@ async function close(): Promise<boolean> {
   const session = state.session;
   if (!session) return true;
   const [analysis, running] = await Promise.all([script(session.project), versions()]);
-  const closed = await queued(() => api().invoke('project:close', { projectId: current().project.id, analysis, versions: running }));
+  // The step open as it closes, which reopening returns to (section 10).
+  const { route } = state;
+  const place = route.screen === 'dataset' || route.screen === 'estimand' ? route : null;
+  const closed = await queued(() => api().invoke('project:close', { projectId: current().project.id, analysis, versions: running, place }));
   if (closed === 'cancelled') return false;
   set({ session: null, route: { screen: 'start', groupId: null } });
   for (const listener of closedListeners) listener();
@@ -316,7 +328,7 @@ export const actions = {
     const project = domain.createProject({ id: newId(), name, track: loaded ? 'data-first' : 'question-first', now: at });
     await api().invoke('project:create', { project, groupId });
     if (loaded) await api().invoke('project:addData', { projectId: project.id, hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes });
-    enter({ project, path: null, log: [], warnings: [] }, state.route);
+    enter({ project, path: null, log: [], warnings: [], place: null }, state.route);
     const threadId = newId();
     await persist((created) => {
       const added = loaded ? domain.addDataset(created, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [], logHistory: [] }, now: at }) : { project: created, entries: [] };
@@ -327,10 +339,14 @@ export const actions = {
     actions.navigate(loaded ? { screen: 'dataset', dataset: loaded.meta.hash, step: 'data' } : { screen: 'estimand', threadId, step: 'estimand' });
   },
 
-  async openProject(path: string | null): Promise<void> {
+  /**
+   * Import project, or a project from the sidebar or Search: path null asks for the file. groupId files it there, and
+   * without one it keeps its group; place: the step to open it at, instead of where it was left.
+   */
+  async openProject(path: string | null, { groupId = null, place }: { groupId?: string | null; place?: ProjectPlace } = {}): Promise<void> {
     if (!(await close())) return;
-    const opened = await api().invoke('project:open', { path, versions: await versions() });
-    if (opened) enter(opened);
+    const opened = await api().invoke('project:open', { path, groupId, versions: await versions() });
+    if (opened) enter(opened, landing(opened.project, place ?? opened.place));
   },
 
   async restoreProject(projectId: string): Promise<void> {
@@ -359,6 +375,12 @@ export const actions = {
   },
 
   renameProject: (name: string): Promise<void> => edit((project) => domain.renameProject(project, name)),
+
+  /** Renames a project that isn't open, in its file and the recent list. */
+  async renameProjectFile(path: string, name: string): Promise<void> {
+    await api().invoke('project:rename', { path, name });
+    await refreshLibrary();
+  },
 
   async forgetProject(path: string): Promise<void> {
     await api().invoke('project:forget', { path });
