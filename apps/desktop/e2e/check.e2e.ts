@@ -1,7 +1,7 @@
-// Check on WAGE1: reach it from Model's Next: Check, open the assumption cards, move between them by keyboard, answer a
-// reasoning card, lock with cards still open; then lock a different model after a look and meet Why switch. The estimand
-// page is another builder's, so each project is seeded with the domain's own functions (the switch one with its runs
-// too) and opened as a double-click on its file would.
+// Check on WAGE1: write the estimand on its page, build and estimate on Model, reach Check from Next: Check, open the
+// assumption cards, move between them by keyboard, answer a reasoning card, lock with cards still open; then lock a
+// different model after a look and meet Why switch. Each project is seeded with the domain's own functions (the switch
+// one with its estimand and runs too) and opened as a double-click on its file would.
 import type { Channel, ChannelInput, ColumnMeta, LogEntry, Project, Run, TermRecipe } from '@ceteris/contracts';
 import { addDataset, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, unlock } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -50,8 +50,8 @@ const marital: TermRecipe = {
 };
 
 /**
- * A project on WAGE1 with its estimand set; switched: run A estimated, locked and looked at, then unlocked, and run B
- * (A plus nonwhite) the latest. Saved to a file and closed, ready to open.
+ * A project on WAGE1 with a new estimand, its question asked; switched: its estimand set, run A estimated, locked and
+ * looked at, then unlocked, and run B (A plus nonwhite) the latest. Saved to a file and closed, ready to open.
  */
 async function seed(name: string, switched: boolean): Promise<string> {
   const bytes = await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'));
@@ -68,20 +68,19 @@ async function seed(name: string, switched: boolean): Promise<string> {
   };
   let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [marital], overlap: [], logHistory: [] }, now: at(1) }));
   project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
-  project = editEstimand(project, {
-    threadId: 't1',
-    estimand: { text: question, outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(3) } },
-  });
   if (switched) {
+    project = editEstimand(project, {
+      threadId: 't1',
+      estimand: { text: question, outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(3) } },
+    });
     project = step(recordRun(project, { run: run('A', MODEL, 4), clean: [], terms: [], n: 526, now: at(4) }));
     project = step(lock(project, { threadId: 't1', runId: 'A', openCards: ['mlr2', 'mlr4'], now: at(5) }));
     entries.push({ type: 'look', at: at(5), runId: 'A', threadId: 't1' });
     project = markLooked(project, { runId: 'A', at: at(5) });
     project = step(unlock(project, { threadId: 't1', now: at(6) }));
     project = step(recordRun(project, { run: { ...run('B', [...MODEL, 'nonwhite'], 7), parentId: 'A' }, clean: [], terms: [], n: 526, now: at(7) }));
+    project = reach(reach(project, { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
   }
-  project = reach(project, { threadId: 't1', step: 'model' });
-  if (switched) project = reach(project, { threadId: 't1', step: 'check' });
   await invoke('project:create', { project: created, groupId: null });
   await invoke('project:addData', { projectId: id, hash, name: 'wage1.csv', bytes: new Uint8Array(bytes) });
   await invoke('project:appendLog', { projectId: id, entries });
@@ -94,11 +93,10 @@ async function seed(name: string, switched: boolean): Promise<string> {
 }
 
 /** Opens the project, which lands on the furthest step its estimand reached. */
-async function open(file: string, lands: string) {
+async function open(file: string) {
   await ceteris.evaluate(({ BrowserWindow }, target) => {
     BrowserWindow.getAllWindows()[0]?.webContents.send('ceteris:project:openRequested', { path: target });
   }, file);
-  await expect(page.locator('.top-title')).toHaveText(lands, { timeout: 60_000 });
 }
 
 async function size(width: number, height: number) {
@@ -144,8 +142,18 @@ const addByKeyboard = async (name: string) => {
 };
 
 test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answered, and a lock with cards open', async () => {
+  // The estimand written on its page: the outcome and the variable of interest from their menus, the reading and the sign.
+  await open(await seed('first', false));
+  await page.getByRole('button', { name: 'Outcome: choose a variable' }).click({ timeout: 60_000 });
+  await page.getByRole('menuitem', { name: /^lwage( |$)/ }).click();
+  await page.getByRole('button', { name: 'Variable of interest: choose a variable' }).click();
+  await page.getByRole('menuitem', { name: /^educ( |$)/ }).click();
+  await page.getByRole('combobox', { name: 'Unit of observation' }).fill('person');
+  await page.getByRole('radio', { name: 'Causal effect' }).click();
+  await page.getByRole('radio', { name: 'Positive' }).click();
+  await page.getByRole('button', { name: 'Next: Model' }).click();
+  await expect(page.locator('.top-title')).toHaveText('Model', { timeout: 60_000 });
   // Built and estimated on Model, which hands over to Check.
-  await open(await seed('first', false), 'Model');
   for (const name of ['exper', 'expersq', 'tenure', 'tenursq']) await addByKeyboard(name);
   await page.getByRole('group', { name: 'Variables not in the equation' }).getByRole('button', { name: /^marital, 3 dummies/ }).focus();
   await page.keyboard.press('Enter');
@@ -214,6 +222,15 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
   for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowUp');
   await expect(peekTitle()).toContainText('MLR.3 No perfect collinearity');
   await shoot('mlr3');
+  // The panel never scrolls as a whole; expanded, MLR.3's two tables sit side by side.
+  expect(await page.locator('.peek-body').evaluate((body: { scrollHeight: number; clientHeight: number }) => body.scrollHeight <= body.clientHeight)).toBe(true);
+  await peek().getByRole('button', { name: 'Expand' }).click();
+  const wide = page.locator('.xcard .check-two');
+  await expect(wide.getByRole('heading', { name: 'Variance inflation, by term' })).toBeVisible();
+  await expect(wide.getByRole('heading', { name: 'Closest pairs' })).toBeVisible();
+  await shoot('mlr3-expanded');
+  await page.keyboard.press('Escape');
+  await expect(wide).toHaveCount(0);
   await page.keyboard.press('Escape');
 
   // Lock with cards open: the dialog lists them and Lock anyway locks; Result opens.
@@ -230,7 +247,8 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
 });
 
 test('WAGE1: locking a different model after a look asks Why switch, and the answer goes with the lock', async () => {
-  await open(await seed('switched', true), 'Robustness');
+  await open(await seed('switched', true));
+  await expect(page.locator('.top-title')).toHaveText('Robustness', { timeout: 60_000 });
   await page.locator('.side').getByText('Check', { exact: true }).click();
   await expect(page.locator('.top-title')).toHaveText('Check');
   await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
@@ -245,6 +263,8 @@ test('WAGE1: locking a different model after a look asks Why switch, and the ans
   const dialog = page.getByRole('alertdialog');
   const why = dialog.getByRole('textbox', { name: /Why switch to this model\?/ });
   await expect(why).toBeVisible();
+  await expect(dialog).toContainText("You saw Run 1's result at");
+  await expect(dialog).toContainText('If you report this model, Run 2, its label reads Chosen after looking at 1 of 2 models');
   await why.fill('nonwhite affects both schooling and pay, so it belongs.');
   await shoot('why-switch');
   await dialog.getByRole('button', { name: 'Lock anyway' }).click();
