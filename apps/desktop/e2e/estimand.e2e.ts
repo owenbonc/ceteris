@@ -72,6 +72,7 @@ test('a question with WAGE1 opens its Estimand page, picked to WAGE1, with Next 
 test('the outcome and the variable of interest are picked from menus that end with Build a term', async () => {
   await page.getByRole('button', { name: 'Outcome: choose a variable' }).click();
   await page.getByRole('menuitem', { name: /^lwage( |$)/ }).click();
+  await expect(page.getByRole('menuitem', { name: /^lwage( |$)/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Outcome: lwage' })).toBeVisible();
   await page.getByRole('button', { name: 'Variable of interest: choose a variable' }).click();
   await expect(page.getByRole('menuitem', { name: /Build a term/ })).toBeVisible();
@@ -95,6 +96,7 @@ test('combination dummies from female and married name single men as the base gr
   await builder().getByRole('tab', { name: 'Dummies' }).click();
   await builder().getByRole('button', { name: 'Choose a column' }).click();
   await page.getByRole('menuitem', { name: /^female( |$)/ }).click();
+  await expect(page.getByRole('menuitem', { name: /^female( |$)/ })).toHaveCount(0);
   await builder().getByRole('button', { name: 'Add a column' }).click();
   await page.getByRole('menuitem', { name: /^married( |$)/ }).click();
   await expect(builder().getByText('Base group: female = 0, married = 0')).toBeVisible({ timeout: 30_000 });

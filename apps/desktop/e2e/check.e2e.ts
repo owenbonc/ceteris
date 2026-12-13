@@ -149,6 +149,7 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
   await open(await seed('first', false));
   await page.getByRole('button', { name: 'Outcome: choose a variable' }).click({ timeout: 60_000 });
   await page.getByRole('menuitem', { name: /^lwage( |$)/ }).click();
+  await expect(page.getByRole('menuitem', { name: /^lwage( |$)/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'Variable of interest: choose a variable' }).click();
   await page.getByRole('menuitem', { name: /^educ( |$)/ }).click();
   await page.getByRole('combobox', { name: 'Unit of observation' }).fill('person');
