@@ -4,6 +4,7 @@ import { renameProject } from '@ceteris/project';
 import { dialog, type BrowserWindow, type MessageBoxOptions, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import type { Handlers } from '../ipc';
 import { pack, readme, renamed, replicationReadme, unpack, versionWarnings, type Versions } from './ctrs';
 import { serial, withExtension, writeAtomic } from './files';
@@ -18,6 +19,14 @@ export type ProjectContext = { userData: string; window: () => BrowserWindow | n
 
 type EngineVersions = ChannelInput<'project:save'>['versions'];
 
+const WRITE_FAILURES: Record<string, string> = {
+  ENOENT: 'its folder is gone',
+  ENOSPC: 'the disk is full',
+  EACCES: 'Ceteris isn’t allowed to write there',
+  EPERM: 'Ceteris isn’t allowed to write there',
+  EROFS: 'Ceteris isn’t allowed to write there',
+};
+
 /** The project and group handlers, and whether a project is open, which quitting must close first (5.11). */
 export function projectFiles({ userData, window, version }: ProjectContext): { handlers: ProjectHandlers; isOpen: () => boolean } {
   const library = libraryFile(userData);
@@ -27,6 +36,8 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
   const now = () => new Date().toISOString();
   /** One job at a time on a project's files, so a save never reads them mid-write. */
   const inCopy = <T>(projectId: string, job: () => Promise<T>) => serial(working.dir(projectId), job);
+  /** Opens and renames of projects not open take turns, so the one asked for first happens first. */
+  const inTurn = <T>(job: () => Promise<T>) => serial('opening', job);
   const opened = (projectId: string) => {
     if (current !== projectId) throw new Error('That project isn’t open.');
     return projectId;
@@ -54,6 +65,17 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     files['results.json'] = await working.raw(projectId, 'results.json');
     files['README.txt'] = readme(running);
     await writeAtomic(target, await pack(files));
+  }
+
+  /** Writes a linked project's file; a failure says what went wrong and that Save As keeps the work elsewhere (5.11). */
+  async function writeLinked(projectId: string, target: string, analysis: string, versions: EngineVersions): Promise<void> {
+    try {
+      await writeCtrs(projectId, target, analysis, versions);
+    } catch (error) {
+      const code = error instanceof Error && 'code' in error ? String(error.code) : '';
+      const why = WRITE_FAILURES[code] ?? (error instanceof Error ? error.message : String(error));
+      throw new Error(`Ceteris couldn’t write ${path.basename(target)}: ${why}. Your work is safe in Ceteris: use File › Save As to save it somewhere else.`, { cause: error });
+    }
   }
 
   /** The save dialog; the path it answers, with the extension added when the user left it off, or null when cancelled. */
@@ -84,23 +106,38 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     return canceled ? null : (filePaths[0] ?? null);
   }
 
-  async function askToSave(name: string): Promise<'save' | 'discard' | 'cancel'> {
+  /** Delete project's question, Cancel the default, so only a deliberate Delete removes a project (5.11). */
+  async function confirmDelete(name: string): Promise<boolean> {
     const options: MessageBoxOptions = {
-      type: 'question',
-      buttons: ['Save', 'Don’t Save', 'Cancel'],
-      defaultId: 0,
-      cancelId: 2,
-      message: `Save “${name}” before closing it?`,
-      detail: 'It has never been saved, so Don’t Save deletes it.',
+      type: 'warning',
+      buttons: ['Delete', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      message: `Delete “${name}”?`,
+      detail: 'It has no project file, so its data, estimands and runs go with it. This can’t be undone.',
     };
     const owner = window();
     const { response } = owner ? await dialog.showMessageBox(owner, options) : await dialog.showMessageBox(options);
-    return (['save', 'discard', 'cancel'] as const)[response] ?? 'cancel';
+    return response === 0;
   }
 
   const handlers: ProjectHandlers = {
     'project:recent': () => library.recent(),
-    'project:forget': ({ path: file }) => library.forget(file),
+    'project:forget': ({ projectId }) => library.forget(projectId),
+
+    async 'project:delete'({ projectId }) {
+      const entry = await library.entry(projectId);
+      if (!entry) throw new Error('That project isn’t in the list.');
+      if (entry.path !== null) throw new Error('That project has a file, so Ceteris won’t delete it: remove it from the list instead.');
+      return inCopy(projectId, async () => {
+        if (projectId === current) throw new Error('That project is open: close it before deleting it.');
+        if (!(await confirmDelete(entry.name))) return false;
+        // The entry goes first: a copy left by a failed removal is offered back, never listed without its files.
+        await library.discard(projectId);
+        await working.remove(projectId);
+        return true;
+      });
+    },
     'project:archived': () => library.archived(),
     // Not the open project: it leaves the sidebar only once it is closed, so archiving never has to close it (4.1).
     'project:archive': async ({ projectId, archived }) => {
@@ -116,15 +153,19 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     'groups:move': ({ projectId, groupId }) => library.move(projectId, groupId),
 
     async 'project:create'({ project, groupId }) {
-      if (groupId !== null) await library.move(project.id, groupId);
-      await inCopy(project.id, () => working.create(project));
+      await inCopy(project.id, async () => {
+        if (await working.exists(project.id)) throw new Error('That project already has a working copy, so Ceteris won’t start it over.');
+        if (groupId !== null) await library.move(project.id, groupId);
+        await working.create(project);
+      });
       current = project.id;
+      await library.opened(project, null, now());
     },
 
     'project:pick': pickProject,
 
     'project:open': ({ path: file, groupId, versions }) =>
-      serial(file, async () => {
+      inTurn(async () => {
         if (groupId !== null) await library.group(groupId);
         const unpacked = await unpack(await readFile(file));
         const { id } = unpacked.project;
@@ -154,7 +195,13 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         }
       }),
 
-    'project:recoverable': async () => (await working.list()).filter(({ projectId }) => projectId !== current),
+    // A project with no file in the list is simply there after a crash; one the list lost is offered so it is never hidden.
+    'project:recoverable': async () => {
+      const listed = new Set((await library.recent()).map((r) => r.id));
+      return (await working.list())
+        .filter((copy) => copy.projectId !== current && (copy.path !== null || !listed.has(copy.projectId)))
+        .map(({ projectId, name, savedAt }) => ({ projectId, name, savedAt }));
+    },
 
     async 'project:restore'({ projectId }) {
       const copy = await inCopy(projectId, async () => {
@@ -162,7 +209,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         current = projectId;
         return read;
       });
-      if (copy.path !== null) await library.opened(copy.project, copy.path, now());
+      await library.opened(copy.project, copy.path, now());
       return { ...copy, warnings: [], place: await library.place(projectId) };
     },
 
@@ -171,19 +218,24 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
       await library.wrote(project);
     },
 
-    'project:rename': ({ path: file, name }) =>
-      serial(file, async () => {
-        const entry = (await library.recent()).find((r) => r.path === file);
-        if (!entry) throw new Error('That file isn’t in the recent list, so Ceteris won’t change it.');
-        const next = await inCopy(entry.id, async () => {
-          if (entry.id === current) throw new Error('That project is open: rename it from its row while it is open.');
-          const changed = await renamed(await readFile(file), name);
-          if (changed.project.id !== entry.id) throw new Error('That file holds another project now, so Ceteris won’t rename it.');
-          await writeAtomic(file, changed.bytes);
-          if (await working.exists(entry.id)) await working.write(renameProject(await working.project(entry.id), name));
-          return changed;
+    'project:rename': ({ projectId, name }) =>
+      inTurn(async () => {
+        const entry = await library.entry(projectId);
+        if (!entry) throw new Error('That project isn’t in the list, so Ceteris won’t change it.');
+        const next = await inCopy(projectId, async () => {
+          if (projectId === current) throw new Error('That project is open: rename it from its row while it is open.');
+          if (entry.path === null) {
+            const changed = renameProject(await working.project(projectId), name);
+            await working.write(changed);
+            return changed;
+          }
+          const changed = await renamed(await readFile(entry.path), name);
+          if (changed.project.id !== projectId) throw new Error('That file holds another project now, so Ceteris won’t rename it.');
+          await writeAtomic(entry.path, changed.bytes);
+          if (await working.exists(projectId)) await working.write(renameProject(await working.project(projectId), name));
+          return changed.project;
         });
-        await library.wrote(next.project);
+        await library.wrote(next);
       }),
 
     'project:addData': ({ projectId, hash, name, bytes }) => inCopy(opened(projectId), () => working.addData(projectId, hash, name, bytes)),
@@ -200,7 +252,13 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         // Saved as another file, it becomes a new project, so two files never share a working copy or a recent entry.
         const id = before === null || target === before ? projectId : randomUUID();
         if (id !== projectId) await working.copy(projectId, { ...project, id });
-        await writeCtrs(id, target, analysis, versions);
+        try {
+          await writeLinked(id, target, analysis, versions);
+        } catch (error) {
+          // The write's failure is what the user must read; a copy a failed removal leaves is only offered back.
+          if (id !== projectId) await working.remove(id).catch(() => undefined);
+          throw error;
+        }
         await working.setPath(id, target);
         if (id !== projectId) {
           await working.remove(projectId);
@@ -235,27 +293,19 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
       }),
 
     async 'project:close'({ projectId, analysis, versions, place }) {
-      const closed = await inCopy(opened(projectId), async () => {
-        const { project, path: before } = await working.read(projectId);
-        let target = before;
-        if (target === null) {
-          const choice = await askToSave(project.name);
-          if (choice === 'cancel') return null;
-          if (choice === 'save') target = await chooseTarget(project.name);
-          if (choice === 'save' && target === null) return null;
+      const closed = await inCopy(projectId, async () => {
+        if (current !== projectId) return null;
+        const { project, path: linked } = await working.read(projectId);
+        if (linked !== null) {
+          await writeLinked(projectId, linked, analysis, versions);
+          await working.remove(projectId);
         }
-        if (target !== null) await writeCtrs(projectId, target, analysis, versions);
-        await working.remove(projectId);
-        return { path: target, project };
+        current = null;
+        return { project, linked };
       });
-      if (closed === null) return 'cancelled';
-      current = null;
-      if (closed.path === null) await library.discard(projectId);
-      else {
-        await library.opened(closed.project, closed.path, now());
-        await library.closedAt(projectId, place);
-      }
-      return 'closed';
+      if (closed === null) return;
+      await library.opened(closed.project, closed.linked, now());
+      await library.closedAt(projectId, place);
     },
   };
   return { handlers, isOpen: () => current !== null };

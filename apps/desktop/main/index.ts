@@ -55,7 +55,7 @@ let window: BrowserWindow | null = null;
 // Set by app:quit, the renderer's word that its project is closed: nothing holds the quit after it.
 let quitting = false;
 
-/** While a project is open, a close or quit waits for the renderer to close it, which may ask to save (5.11). */
+/** While a project is open, a close or quit waits for the renderer to flush its changes and close it (5.11). */
 function holdFor(isOpen: () => boolean) {
   return (event: { preventDefault(): void }) => {
     if (quitting || !isOpen() || !window || window.webContents.isCrashed()) return;
