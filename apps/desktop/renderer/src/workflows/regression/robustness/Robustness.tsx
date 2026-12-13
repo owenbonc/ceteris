@@ -279,10 +279,12 @@ function RowsTable({ main, rows, adding, precision }: { main: Row; rows: Row[]; 
     const kept = main.coef && coef && !isMain ? holds(main.coef, coef) : null;
     return (
       <tr key={row.run.id} className={isMain ? 'rob-main' : undefined}>
-        <th scope="row" className="rob-what">
-          {isMain && <Icon name="lock" small />}
-          <span className="nm" title={row.label}>
-            {row.label}
+        <th scope="row">
+          <span className="rob-what">
+            {isMain && <Icon name="lock" small />}
+            <span className="nm" title={row.label}>
+              {row.label}
+            </span>
           </span>
         </th>
         <Td>
