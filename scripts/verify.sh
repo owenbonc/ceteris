@@ -11,7 +11,8 @@ step() {
     printf '%-10s ok\n' "$name"
   else
     printf '%-10s FAIL\n' "$name"
-    tail -n 25 "$log" | sed 's/^/    /'
+    # CI has no terminal to scroll, and a second failure's summary pushes the first one's error out of a short tail.
+    tail -n "$([ -n "${CI:-}" ] && echo 400 || echo 25)" "$log" | sed 's/^/    /'
     failed=1
   fi
 }
