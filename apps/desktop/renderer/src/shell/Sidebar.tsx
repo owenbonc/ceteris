@@ -270,7 +270,7 @@ function ProjectItem({
   const chip = row.open ? null : datasetChip(row);
   return (
     <>
-      <div className={cx('sessrow', 'hover-row', dragging && 'drag-source')} onContextMenu={rowMenu(setMenu)}>
+      <div className={cx('sessrow', 'hover-row', dragging && 'drag-source')} onContextMenu={rowMenu(() => { setMenu(true); })}>
         <button
           type="button"
           ref={setNodeRef}
@@ -330,10 +330,10 @@ function ProjectItem({
 }
 
 /** A right-click or Control-click on a group's or project's row opens that row's own menu, not the sidebar's (4.1). */
-const rowMenu = (open: (open: boolean) => void) => (event: ReactMouseEvent) => {
+const rowMenu = (open: () => void) => (event: ReactMouseEvent) => {
   event.preventDefault();
   event.stopPropagation();
-  open(true);
+  open();
 };
 
 /** Shift+F10 and the context-menu key open the menu of what has focus, as a right-click on it would. */
@@ -564,7 +564,7 @@ function Expanded({
                       }}
                     />
                   ) : (
-                    <div className="sessrow hover-row" onContextMenu={rowMenu((next) => { setGroupMenu(next ? group.id : null); })}>
+                    <div className="sessrow hover-row" onContextMenu={rowMenu(() => { setGroupMenu(group.id); })}>
                       <button type="button" className="nav gh" data-row={group.id} aria-expanded={isOpen} onClick={() => { toggleGroup(group.id); }}>
                         <Icon name="folder" />
                         <span className="nm">{group.name}</span>
