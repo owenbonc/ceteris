@@ -1,0 +1,365 @@
+// @vitest-environment jsdom
+// History, Compare and the Report over the real store and bridge, with the engine's far side faked: rule 5 in each of
+// them and in the exported file (criterion 7), the label story of criterion 9, sample changes (criterion 3), and
+// comparing, promoting and naming runs (criterion 15).
+import { channels, type Channel, type ModelSpec, type Project } from '@ceteris/contracts';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+const hash = 'a'.repeat(64);
+const columns = ['lwage', 'educ', 'exper', 'tenure', 'female', 'married', 'south'].map((name) => ({ name, kind: 'numeric' }));
+
+// Each run's hidden numbers depend on its number of regressors k, so a run's own can be searched for in the page.
+const secretsOf = (k: number) => ({
+  estimate: 0.1111 * k,
+  t: 11.11 * k,
+  p: 0.00111 * k,
+  ci: [0.1 * k + 0.0123, 0.1 * k + 0.0456] as [number, number],
+  r2: 0.5 + 0.0101 * k,
+});
+const shown = (k: number) => {
+  const s = secretsOf(k);
+  return [s.estimate, s.t, s.p, s.r2].map((x) => x.toPrecision(4));
+};
+
+let written: Project | undefined;
+let saved: { name: string; kind: string; content: string }[] = [];
+let tested: unknown[] = [];
+
+function engine(type: string, payload: Record<string, unknown>): unknown {
+  switch (type) {
+    case 'init':
+      return { versions: { python: '3.14.2', pyodide: '314.0.8', numpy: '2', scipy: '1', pandas: '3', statsmodels: '0.14.6', patsy: '1' }, loadMs: 1 };
+    case 'loadDataset':
+      return { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns };
+    case 'applyPipeline': {
+      const clean = payload.clean as unknown[];
+      return {
+        meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns },
+        pipelineHash: (clean.length > 0 ? 'd' : 'b').repeat(64),
+        recipeHash: 'c'.repeat(64),
+        effects: [],
+        warnings: [],
+      };
+    }
+    case 'estimate': {
+      const spec = payload.spec as ModelSpec;
+      const k = spec.regressors.length;
+      const s = secretsOf(k);
+      const coefs = [...spec.regressors, 'const'].map((term) =>
+        term === 'educ'
+          ? { term, estimate: s.estimate, se: 0.0074, classicalSe: 0.0072, t: s.t, p: s.p, ci: s.ci }
+          : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037] },
+      );
+      return {
+        n: 526 - k,
+        df: 520,
+        rowsLost: {},
+        coefs,
+        r2: s.r2,
+        adjR2: s.r2 - 0.001,
+        f: { stat: 65.43 * k, p: 0.00001, df: [k, 520], robust: true },
+        seType: spec.se,
+        mde: 0.0207,
+      };
+    }
+    case 'runTest':
+      tested.push(payload.test);
+      return { test: (payload.test as { kind: string }).kind, statistic: 24.61, df: [2, 520], p: 0.00002, reading: 'tenure and south matter together at the 5 percent level.' };
+    case 'exportPython':
+      return { script: '# analysis\n' };
+    default:
+      throw new Error(`not implemented: ${type}`);
+  }
+}
+
+function fakeMain() {
+  const answer = (channel: Channel, input: unknown): unknown => {
+    switch (channel) {
+      case 'settings:get':
+        return { explanations: 'concise', tipsDone: [] };
+      case 'project:recent':
+      case 'groups:list':
+      case 'project:recoverable':
+        return [];
+      case 'app:info':
+        return { version: '0.1.0', electron: '1', chrome: '1', node: '1' };
+      case 'file:save':
+        saved.push(input as (typeof saved)[number]);
+        return '/tmp/report.html';
+      default:
+        return undefined;
+    }
+  };
+  return {
+    invoke(channel: Channel, input?: unknown) {
+      const parsed = channels[channel].input.parse(input);
+      if (channel === 'project:write') written = (parsed as { project: Project }).project;
+      return Promise.resolve(channels[channel].output.parse(answer(channel, parsed)));
+    },
+    on: () => () => undefined,
+  };
+}
+
+vi.mock('@ceteris/engine-bridge', async (original) => {
+  const bridge = await original<typeof import('@ceteris/engine-bridge')>();
+  return {
+    ...bridge,
+    createBridge: (options: Parameters<typeof bridge.createBridge>[0]) =>
+      new bridge.Bridge({
+        ...options,
+        engine: { request: (type: string, payload: Record<string, unknown>) => Promise.resolve(engine(type, payload)), cancel: () => undefined } as never,
+      }),
+  };
+});
+
+let store: typeof import('../../state');
+let ui: { TipProvider: typeof import('../../ui/buttons').TipProvider; PlaceContext: typeof import('../../ui/place').PlaceContext };
+let views: { Report: typeof import('./Report').Report; History: typeof import('../history/History').History; Compare: typeof import('../history/Compare').Compare };
+
+beforeEach(async () => {
+  saved = [];
+  tested = [];
+  vi.stubGlobal('ceteris', fakeMain());
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.resetModules();
+  store = await import('../../state');
+  ui = { TipProvider: (await import('../../ui/buttons')).TipProvider, PlaceContext: (await import('../../ui/place')).PlaceContext };
+  views = {
+    Report: (await import('./Report')).Report,
+    History: (await import('../history/History')).History,
+    Compare: (await import('../history/Compare')).Compare,
+  };
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+const project = () => {
+  if (!written) throw new Error('No project written yet.');
+  return written;
+};
+
+async function ready(): Promise<string> {
+  await store.actions.start({ question: 'Does schooling raise wages?', dataset: { file: { name: 'wage1.csv', format: 'csv', bytes: new Uint8Array([1]) } }, groupId: null });
+  const threadId = project().threads[0]?.id ?? '';
+  await store.actions.editEstimand(threadId, {
+    text: 'Does schooling raise wages?',
+    outcome: { column: 'lwage' },
+    focus: { column: 'educ' },
+    unit: 'person',
+    reading: 'causal',
+    expected: { sign: '+', at: '2026-12-13T09:00:00.000Z' },
+  });
+  return threadId;
+}
+
+const run = async (threadId: string, regressors: string[], parentId?: string) =>
+  (await store.actions.estimate(threadId, { outcome: 'lwage', regressors, se: 'HC1' }, parentId)).run.id;
+
+const wrap = (threadId: string, node: React.ReactNode) => (
+  <ui.TipProvider>
+    <ui.PlaceContext value={`project/estimand/${threadId}/report`}>{node}</ui.PlaceContext>
+  </ui.TipProvider>
+);
+
+/** Everything the page holds: its text, every attribute value and so every accessible name. */
+function page(): string {
+  const parts = [document.body.textContent];
+  for (const el of document.body.querySelectorAll('*')) for (const attr of el.attributes) parts.push(attr.value);
+  return parts.join('\n');
+}
+
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+function History({ threadId, current = null }: { threadId: string; current?: string | null }) {
+  return wrap(threadId, <views.History threadId={threadId} current={current} compared={null} onCompare={() => undefined} onStart={() => undefined} />);
+}
+
+describe('History', () => {
+  test('shows only once there is a second run, names runs by what changed, and allows four runs side by side, not five', async () => {
+    const threadId = await ready();
+    const r1 = await run(threadId, ['educ']);
+    const view = render(<History threadId={threadId} current={r1} />);
+    expect(screen.queryByRole('region', { name: 'History' })).toBeNull();
+    const r2 = await run(threadId, ['educ', 'exper'], r1);
+    const r3 = await run(threadId, ['educ', 'exper', 'tenure'], r2);
+    const r4 = await run(threadId, ['educ', 'exper', 'tenure', 'south'], r3);
+    await run(threadId, ['educ', 'exper', 'tenure', 'south', 'female'], r4);
+    view.rerender(<History threadId={threadId} current={r1} />);
+    const history = screen.getByRole('region', { name: 'History' });
+    expect(within(history).getByText('+ tenure')).toBeTruthy();
+    expect(within(history).getByText('+ south')).toBeTruthy();
+    const user = userEvent.setup();
+    for (const n of [1, 2, 3, 4]) await user.click(screen.getByRole('checkbox', { name: `Compare Run ${String(n)}` }));
+    expect((screen.getByRole('checkbox', { name: 'Compare Run 5' }) as HTMLInputElement).disabled).toBe(true);
+    await user.click(screen.getByRole('checkbox', { name: 'Compare Run 4' }));
+    expect((screen.getByRole('checkbox', { name: 'Compare Run 5' }) as HTMLInputElement).disabled).toBe(false);
+  });
+
+  test('a run becomes a robustness row in one click only once a model is locked, and that counts as its look', async () => {
+    const threadId = await ready();
+    const r1 = await run(threadId, ['educ']);
+    const r2 = await run(threadId, ['educ', 'exper'], r1);
+    const view = render(<History threadId={threadId} current={r2} />);
+    expect(screen.queryByRole('button', { name: /as a robustness row/ })).toBeNull();
+    expect(page()).not.toContain(shown(2)[0]);
+    await store.actions.lock(threadId, r2, []);
+    view.rerender(<History threadId={threadId} current={r2} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Add Run 1 as a robustness row. Counts as a look' }));
+    await waitFor(() => {
+      expect(project().threads[0]?.robustness).toEqual([r1]);
+    });
+    expect(project().runs.find((r) => r.id === r1)?.lookedAt).toBeDefined();
+    await settle();
+    expect(within(screen.getByRole('region', { name: 'History' })).getAllByText(/robustness row/).length).toBeGreaterThan(0);
+  });
+
+  test('a note is kept on the run', async () => {
+    const threadId = await ready();
+    const r1 = await run(threadId, ['educ']);
+    await run(threadId, ['educ', 'exper'], r1);
+    render(<History threadId={threadId} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Add a note to Run 1' }));
+    await user.type(screen.getByRole('textbox', { name: 'Note on Run 1' }), 'the textbook model{Enter}');
+    await waitFor(() => {
+      expect(project().runs[0]?.note).toBe('the textbook model');
+    });
+  });
+});
+
+describe('Compare', () => {
+  test('rule 5: a run not looked at stays masked beside one looked at; Test the difference runs on the bigger run', async () => {
+    const threadId = await ready();
+    const r1 = await run(threadId, ['educ', 'exper']);
+    const r2 = await run(threadId, ['educ', 'exper', 'tenure', 'south'], r1);
+    await store.actions.lock(threadId, r2, []);
+    render(wrap(threadId, <views.Compare threadId={threadId} runIds={[r1, r2]} onClose={() => undefined} />));
+    await screen.findByRole('table');
+    await settle();
+    for (const secret of shown(2)) expect(page()).not.toContain(secret);
+    for (const secret of shown(4)) expect(page()).toContain(secret);
+    await userEvent.setup().click(screen.getByRole('button', { name: "Test Run 2's extra terms" }));
+    await screen.findByText('tenure and south matter together at the 5 percent level.');
+    expect(tested).toEqual([{ kind: 'nested', against: expect.objectContaining({ runId: r1 }) }]);
+    expect(project().runs.find((r) => r.id === r2)?.tests).toHaveLength(1);
+  });
+
+  test('runs that do not nest say why no F test applies', async () => {
+    const threadId = await ready();
+    const r1 = await run(threadId, ['educ', 'exper']);
+    const r2 = await run(threadId, ['educ', 'tenure'], r1);
+    render(wrap(threadId, <views.Compare threadId={threadId} runIds={[r1, r2]} onClose={() => undefined} />));
+    expect(await screen.findByText(/Neither run has every term of the other/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /extra terms/ })).toBeNull();
+  });
+});
+
+async function report(threadId: string) {
+  render(wrap(threadId, <views.Report threadId={threadId} />));
+  await screen.findByRole('heading', { name: 'Every model estimated' });
+  await settle();
+}
+
+const label = () => screen.getByText(/^Run \d+: (Pre-specified|Chosen after)/).textContent;
+
+describe('Report', () => {
+  test('criterion 9: lock A, unlock, lock B, unlock, relock A reads pre-specified, lists every model looked at or not, and covers this project only', async () => {
+    const threadId = await ready();
+    const a = await run(threadId, ['educ', 'exper']);
+    const b = await run(threadId, ['educ', 'exper', 'tenure'], a);
+    await run(threadId, ['educ', 'exper', 'tenure', 'south'], b);
+    await store.actions.lock(threadId, a, []);
+    await store.actions.unlock(threadId);
+    await store.actions.lock(threadId, b, [], 'Tenure affects both education and pay.');
+    await store.actions.unlock(threadId);
+    await store.actions.lock(threadId, a, []);
+    await report(threadId);
+    expect(label()).toBe('Run 1: Pre-specified');
+    expect(screen.queryByText(/Why switch/)).toBeNull();
+    expect(screen.getByText(/The label covers this project only/)).toBeTruthy();
+    const models = within(screen.getByRole('heading', { name: 'Every model estimated' }).closest('section') as HTMLElement);
+    expect(models.getAllByRole('row')).toHaveLength(4);
+    expect(models.getByText('Not looked at')).toBeTruthy();
+    expect(models.getByText('Reported, locked ' + new Date(project().threads[0]?.lockLog.at(-1)?.at ?? '').toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))).toBeTruthy();
+    expect(models.getByText(/^Locked .*, then changed$/)).toBeTruthy();
+  });
+
+  test('a model chosen after looking carries its count and the reason for switching, or "no reason given"', async () => {
+    const threadId = await ready();
+    const a = await run(threadId, ['educ', 'exper']);
+    const b = await run(threadId, ['educ', 'exper', 'tenure'], a);
+    await store.actions.lock(threadId, a, []);
+    await store.actions.lock(threadId, b, [], 'Tenure affects both education and pay.');
+    await report(threadId);
+    expect(label()).toBe('Run 2: Chosen after looking at 1 of 2 models');
+    expect(screen.getByText('“Tenure affects both education and pay.”')).toBeTruthy();
+    cleanup();
+    const c = await run(threadId, ['educ', 'exper', 'tenure', 'south'], b);
+    await store.actions.lock(threadId, c, []);
+    await report(threadId);
+    expect(label()).toBe('Run 3: Chosen after looking at 2 of 3 models');
+    expect(screen.getByText('no reason given')).toBeTruthy();
+  });
+
+  test('criterion 3: a Clean change after the first look is a sample change in the report', async () => {
+    const threadId = await ready();
+    const a = await run(threadId, ['educ', 'exper']);
+    await store.actions.changeClean(hash, [{ id: 'f1', enabled: true, kind: 'filter', params: { column: 'educ', op: '>', value: 0 } }]);
+    await report(threadId);
+    expect(screen.getByRole('heading', { name: 'Sample changes after the first look' }).parentElement?.textContent).toContain('None.');
+    cleanup();
+    await store.actions.lock(threadId, a, []);
+    await store.actions.changeClean(hash, [
+      { id: 'f1', enabled: true, kind: 'filter', params: { column: 'educ', op: '>', value: 0 } },
+      { id: 'r1', enabled: true, kind: 'rename', params: { from: 'south', to: 'region_south' } },
+    ]);
+    await report(threadId);
+    const changes = screen.getByRole('heading', { name: 'Sample changes after the first look' }).parentElement?.textContent ?? '';
+    expect(changes).toContain('Rename: south → region_south · added');
+    expect(changes).not.toContain('Filter');
+    expect(screen.getByRole('heading', { name: 'Renamed columns' }).parentElement?.textContent).toContain('south → region_south');
+  });
+
+  test('criterion 7: the report and its exported file hold the locked run’s hidden numbers and none of a run not looked at', async () => {
+    const threadId = await ready();
+    const a = await run(threadId, ['educ', 'exper']);
+    const b = await run(threadId, ['educ', 'exper', 'tenure'], a);
+    await store.actions.runTest(a, { kind: 'joint', terms: ['educ', 'exper'] });
+    await store.actions.lock(threadId, b, []);
+    await report(threadId);
+    for (const secret of shown(2)) expect(page()).not.toContain(secret);
+    for (const secret of shown(3)) expect(page()).toContain(secret);
+    expect(screen.getByText(/Holds in|No robustness rows/)).toBeTruthy();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Export HTML' }));
+    await user.click(await screen.findByRole('button', { name: 'Save the file' }));
+    await waitFor(() => {
+      expect(saved).toHaveLength(1);
+    });
+    const file = saved[0]?.content ?? '';
+    expect(saved[0]?.kind).toBe('html');
+    expect(file).toMatch(/^<!DOCTYPE html>/);
+    expect(file).toContain('Full precision');
+    expect(file).not.toMatch(/<script|<link|src=/);
+    for (const secret of shown(2)) expect(file).not.toContain(secret);
+    for (const secret of shown(3)) expect(file).toContain(secret);
+    // The full-precision copy carries every digit of the locked run's estimate, and still nothing of the other's.
+    expect(file).toContain(String(secretsOf(3).estimate));
+    expect(file).not.toContain(String(secretsOf(2).estimate));
+  });
+
+  test('the report opens with the project context and the estimand’s expected sign and reading', async () => {
+    const threadId = await ready();
+    await run(threadId, ['educ', 'exper']);
+    await report(threadId);
+    expect(screen.getByText('1 estimand: 1 planned, 0 exploratory')).toBeTruthy();
+    expect(screen.getByText(new RegExp(`SHA-256 ${hash}`))).toBeTruthy();
+    expect(screen.getByText(/causal reading · expected sign positive/)).toBeTruthy();
+    expect(screen.getByText(/No model is locked yet/)).toBeTruthy();
+  });
+});

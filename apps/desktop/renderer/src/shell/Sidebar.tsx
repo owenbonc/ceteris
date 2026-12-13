@@ -23,6 +23,7 @@ import { Menu, MenuChoices, MenuItem, MenuSeparator, SubMenu } from '../ui/menu'
 import { transition } from '../ui/transition';
 import appIcon from '../../../../../docs/design/app-icon.svg';
 import { attempt } from '../ui/failure';
+import { exportProjectReport } from './report/Report';
 import { STEP_NAMES, library, projectTree, type EstimandEntry, type ProjectRow } from './tree';
 
 /** Picks a file in the system chooser and adds it to the open project (5.1). */
@@ -241,6 +242,7 @@ function ProjectItem({
   focusRow: (id: string) => void;
 }) {
   const { setNodeRef, listeners } = useDraggable({ id: row.id, data: { name: row.name, groupId } });
+  const session = useSession();
   if (row.open && naming?.kind === 'renameProject')
     return (
       <NameField
@@ -274,6 +276,11 @@ function ProjectItem({
           {row.open && <Icon name="chev" small className="tw" />}
         </button>
         <Menu label="Project menu" trigger={<IconButton icon="dots" size="sm" label={`${row.name}: project menu`} className="hv ov" />}>
+          {row.open && session && session.project.threads.length > 0 && (
+            <MenuItem icon="down" hint="Every estimand in one report, with the datasets and every model" onClick={() => { attempt(exportProjectReport(session)); }}>
+              Export project report
+            </MenuItem>
+          )}
           {row.open && (
             <MenuItem icon="pen" onClick={() => { setNaming({ kind: 'renameProject' }); }}>
               Rename

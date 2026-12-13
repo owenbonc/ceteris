@@ -1,0 +1,37 @@
+import type { ModelSpec, Run } from '@ceteris/contracts';
+import { describe, expect, test } from 'vitest';
+import { difference } from './runs';
+
+const run = (id: string, regressors: string[], extra: Partial<ModelSpec> = {}): Run => ({
+  id,
+  threadId: 't',
+  createdAt: '2026-12-13T09:00:00.000Z',
+  spec: { outcome: 'lwage', regressors, se: 'HC1', ...extra } as ModelSpec,
+  pipelineHash: 'b'.repeat(64),
+  recipeHash: 'c'.repeat(64),
+  tests: [],
+});
+
+describe('Test the difference (5.5)', () => {
+  test('a run with every regressor of another and more nests it, in either order picked', () => {
+    const small = run('r1', ['educ', 'exper']);
+    const big = run('r2', ['educ', 'exper', 'tenure', 'tenursq']);
+    expect(difference(small, big)).toEqual({ bigger: big, smaller: small });
+    expect(difference(big, small)).toEqual({ bigger: big, smaller: small });
+  });
+
+  test('runs that do not nest say why no F test applies', () => {
+    expect(difference(run('a', ['educ', 'exper']), run('b', ['educ', 'tenure']))).toEqual({
+      why: 'Neither run has every term of the other: an F test compares a model with one it contains.',
+    });
+    expect(difference(run('a', ['educ']), run('b', ['educ', 'exper'], { outcome: 'wage' }))).toEqual({
+      why: 'The runs explain different outcomes (lwage and wage), so no F test compares them.',
+    });
+    expect(difference(run('a', ['educ']), run('b', ['educ', 'exper'], { excludeRows: [4] }))).toEqual({
+      why: 'The runs leave out different rows, and an F test needs one sample.',
+    });
+    expect(difference(run('a', ['educ', 'exper']), run('b', ['exper', 'educ'], { se: 'HC3' }))).toEqual({
+      why: 'The runs have the same terms: only the SE type differs, so there is no difference to test.',
+    });
+  });
+});

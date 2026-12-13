@@ -7,6 +7,7 @@ import { pickDataset } from './dataset';
 import { serve } from './ipc';
 import { appMenu } from './menu';
 import { projectFiles } from './projects';
+import { saveFile } from './save';
 import { settingsFile } from './settings';
 import { checkUpdate } from './update';
 
@@ -138,6 +139,7 @@ void app.whenReady().then(() => {
     'settings:get': () => settings.get(),
     'settings:set': (value) => settings.set(value),
     'dataset:pick': () => (window ? pickDataset(window) : null),
+    'file:save': (input) => saveFile(window, input),
     ...projects.handlers,
   });
   Menu.setApplicationMenu(appMenu(() => window));
