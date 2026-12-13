@@ -15,7 +15,7 @@ import type {
   Visibility,
 } from '@ceteris/contracts';
 import type { EstimateResult, HelperResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
-import { variableName } from '@ceteris/project';
+import { sameValue, variableName } from '@ceteris/project';
 import type { EngineClient } from './client';
 import { builtFrom, helperTerms, helperView, runView, testTerms, testView, visibility } from './mask';
 
@@ -53,7 +53,7 @@ function contextOf(project: Project, runId: string): RunContext {
 type Held = {
   context: RunContext;
   result: EstimateResult;
-  tests: Map<string, TestResult>;
+  tests: Map<string, { request: TestRequest; result: TestResult }>;
   helpers: Map<string, HelperResult>;
 };
 
@@ -103,7 +103,7 @@ export class Bridge {
     const session = this.#session;
     const held = await this.#hold(contextOf(project, runId), session);
     const key = JSON.stringify(test);
-    let result = held.tests.get(key);
+    let result = held.tests.get(key)?.result;
     if (!result) {
       result = await this.#options.engine.request('runTest', { ...keyed(held.context), test });
       this.#live(session);
@@ -111,7 +111,7 @@ export class Bridge {
       if (this.#held.get(runId) === held) {
         await this.#options.record(runId, { result: held.result, tests: [{ request: test, result }] });
         this.#live(session);
-        held.tests.set(key, result);
+        held.tests.set(key, { request: test, result });
       }
     }
     return testView(testTerms(held.context.run, test), this.visibility(held.context.run), result, this.#hidden(held));
@@ -161,9 +161,18 @@ export class Bridge {
     if (held && (held.context.smallSample || !context.smallSample)) return held;
     const result = await this.#options.engine.request('estimate', { ...keyed(context), focus: context.focus });
     this.#live(session);
-    await this.#options.record(context.run.id, { result, tests: [] });
+    // Under the rule, the run's tests, with any the replaced fit ran that the project hasn't recorded yet, are run
+    // again with it, so the file never holds one computed without it (rule 10).
+    const requests = context.smallSample ? [...context.run.tests] : [];
+    for (const { request } of held?.tests.values() ?? []) if (!requests.some((r) => sameValue(r, request))) requests.push(request);
+    const tests: RunResults['tests'] = [];
+    for (const request of requests) {
+      tests.push({ request, result: await this.#options.engine.request('runTest', { ...keyed(context), test: request }) });
+      this.#live(session);
+    }
+    await this.#options.record(context.run.id, { result, tests });
     this.#live(session);
-    const fresh: Held = { context, result, tests: new Map(), helpers: new Map() };
+    const fresh: Held = { context, result, tests: new Map(tests.map((t) => [JSON.stringify(t.request), t])), helpers: new Map() };
     this.#held.set(context.run.id, fresh);
     return fresh;
   }

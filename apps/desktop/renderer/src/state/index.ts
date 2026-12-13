@@ -436,8 +436,19 @@ export const actions = {
     const fresh: Run = { id: newId(), createdAt: now(), ...key, ...(parentId !== undefined && { parentId }), tests: [] };
     // Fitted before it is recorded, since its observation count decides the estimand's small-sample rule (rule 10).
     const { n } = await theBridge().estimate(domain.addRun(current().project, { run: fresh, clean, terms, now: fresh.createdAt }).project, fresh.id);
-    const { run } = await persist((project) => domain.recordRun(project, { run: fresh, clean, terms, n, now: fresh.createdAt }));
-    // The bridge refits only when the rule just turned on.
+    const { run, project, wasSmall } = await persist((latest) => ({
+      ...domain.recordRun(latest, { run: fresh, clean, terms, n, now: fresh.createdAt }),
+      wasSmall: domain.threadOf(latest, threadId).smallSample,
+    }));
+    // The rule just switched on: every run of the estimand is refit under it, its tests with it (rule 10, 5.11). Queued,
+    // so a save or close waits for the refits; one that fails leaves the others refit.
+    if (!wasSmall && domain.threadOf(project, threadId).smallSample) {
+      await queued(async () => {
+        const errors: unknown[] = [];
+        for (const other of project.runs) if (other.threadId === threadId) await theBridge().estimate(current().project, other.id).catch((error: unknown) => errors.push(error));
+        if (errors.length > 0) throw errors[0];
+      });
+    }
     return { run, view: await theBridge().estimate(current().project, run.id), warnings };
   },
 
