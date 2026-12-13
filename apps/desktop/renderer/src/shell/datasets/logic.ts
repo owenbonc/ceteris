@@ -92,8 +92,9 @@ export function afterLook(project: Project, log: LogEntry[], hash: string): bool
 }
 
 /**
- * Whether the filter, placed after the dataset's first index blocks, cuts the sample on an estimand's outcome or on a
- * column the outcome is built from (a log of it, in Model or typed on Data), which needs the selection warning (5.2).
+ * Whether the filter, placed after the dataset's first index blocks, cuts the sample on an estimand's outcome, on a
+ * column the outcome is built from, or on one built from the outcome (a log, in Model or typed on Data): each needs the
+ * selection warning (5.2).
  */
 export function filtersOutcome(project: Project, hash: string, block: CleanBlock, index: number): boolean {
   const dataset = project.datasets.find((d) => d.meta.hash === hash);
@@ -101,8 +102,13 @@ export function filtersOutcome(project: Project, hash: string, block: CleanBlock
   const { clean, terms } = dataset;
   const column = dataset.meta.columns.find((c) => columnName(c.name, clean.slice(0, index)) === block.params.column);
   if (!column) return false;
-  const reached = builtFrom(columnName(column.name, clean), terms, frameLogs(dataset, clean));
-  return project.threads.some((t) => t.dataset === hash && t.estimand.outcome !== null && reached.has(variableName(t.estimand.outcome, clean, terms) ?? ''));
+  const logs = frameLogs(dataset, clean);
+  const filtered = columnName(column.name, clean);
+  const reached = builtFrom(filtered, terms, logs);
+  return project.threads.some((t) => {
+    const outcome = t.dataset === hash && t.estimand.outcome !== null ? variableName(t.estimand.outcome, clean, terms) : null;
+    return outcome !== null && (reached.has(outcome) || builtFrom(outcome, terms, logs).has(filtered));
+  });
 }
 
 /** The outcome and the variable of interest of the first estimand on the dataset that names both, as named in the frame (5.3). */

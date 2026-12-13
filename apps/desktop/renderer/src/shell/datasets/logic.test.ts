@@ -105,6 +105,14 @@ describe('Clean', () => {
     expect(filtersOutcome(project([typed], [thread('t1', hash('a'), 'lwage', 'educ')]), hash('a'), filter('pay'), 1)).toBe(true);
   });
 
+  it('warns of selection on a filter on a column built from the outcome: a loaded log of the outcome', () => {
+    const columns: Dataset['meta']['columns'] = [{ name: 'wage', kind: 'numeric' }, { name: 'lwage', kind: 'log', logOf: 'wage' }, { name: 'educ', kind: 'numeric' }];
+    const data: Dataset = { ...dataset(hash('a'), 'A', []), meta: { ...dataset(hash('a'), 'A', []).meta, columns } };
+    const p = project([data], [thread('t1', hash('a'), 'wage', 'educ')]);
+    expect(filtersOutcome(p, hash('a'), filter('lwage'), 0)).toBe(true);
+    expect(filtersOutcome(p, hash('a'), filter('educ'), 0)).toBe(false);
+  });
+
   it('reads a value as a number only for a column of numbers', () => {
     expect(parseCell('20', true)).toBe(20);
     expect(parseCell('-99', true)).toBe(-99);
