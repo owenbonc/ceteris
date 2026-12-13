@@ -1,7 +1,7 @@
 import { menuCommand } from '@ceteris/contracts';
 import type { MenuItemConstructorOptions } from 'electron';
 import { expect, test, vi } from 'vitest';
-import { appMenu, setExports } from './menu';
+import { appMenu, menuListening, setExports } from './menu';
 
 vi.mock('electron', () => ({ Menu: { buildFromTemplate: (template: unknown) => template, getApplicationMenu: () => null } }));
 
@@ -12,6 +12,7 @@ function view(layout: Parameters<typeof appMenu>[1]) {
   const sent: unknown[] = [];
   const window = { webContents: { send: (_channel: string, command: unknown) => sent.push(command) } };
   const template = appMenu(() => window as never, layout) as unknown as Item[];
+  menuListening(window as never);
   const items = template.find((m) => m.label === 'View')?.submenu ?? [];
   const press = (item: Item | undefined) => {
     (item?.click as (() => void) | undefined)?.();
@@ -19,6 +20,26 @@ function view(layout: Parameters<typeof appMenu>[1]) {
   };
   return { items, press };
 }
+
+test('a command picked before the renderer listens waits for it, then arrives once, in the order picked', async () => {
+  vi.resetModules();
+  const fresh = await import('./menu');
+  const sent: unknown[] = [];
+  const window = { webContents: { send: (_channel: string, command: unknown) => sent.push(command) } };
+  const template = fresh.appMenu(() => window as never, { first: 'groups', sort: 'recent' }) as unknown as Item[];
+  const file = template.find((m) => m.label === 'File')?.submenu ?? [];
+  const pick = (item: Item | undefined) => {
+    (item?.click as (() => void) | undefined)?.();
+  };
+  pick(file.find((i) => i.label === 'Open Sample Dataset')?.submenu?.find((i) => i.label === 'WAGE1'));
+  pick(file.find((i) => i.label === 'Save'));
+  expect(sent).toEqual([]);
+  fresh.menuListening(window as never);
+  expect(sent).toEqual([{ command: 'sample', sample: 'wage1' }, { command: 'save' }]);
+  fresh.menuListening(window as never);
+  pick(file.find((i) => i.label === 'New Project'));
+  expect(sent).toEqual([{ command: 'sample', sample: 'wage1' }, { command: 'save' }, { command: 'new' }]);
+});
 
 test('the View menu holds the sidebar menu’s sort, move, Collapse all and Expand all, each sending its command', () => {
   const { items, press } = view({ first: 'groups', sort: 'recent' });

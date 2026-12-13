@@ -29,6 +29,8 @@ export function setExports(now: ChannelInput<'menu:exports'>): void {
   }
 }
 
+export function menuListening(_window: BrowserWindow | null): void {}
+
 /** layout: the sidebar's as stored, which the View menu's ticked sort and its move follow; main rebuilds it on each change. */
 export function appMenu(window: () => BrowserWindow | null, layout: SidebarLayout): Menu {
   const send = (command: MenuCommand) => () => window()?.webContents.send('ceteris:app:menu', command);
