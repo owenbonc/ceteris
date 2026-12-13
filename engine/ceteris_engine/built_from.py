@@ -20,9 +20,10 @@ _ALL = slice(None)
 def built_from(frame: pd.DataFrame, focus: list[str]) -> list[str]:
     """The frame's other columns, in its order, built from focus or from a column found built from it: an affine
     function of one of them or of its log, square or cube, or a column one of them is the log, square or cube of; its
-    product with any other column; or a dummy for one of its categories, alone or with a category of a categorical,
-    binary or small-integer column. A constant column, and one only equal to its product's or dummy's other column,
-    are not."""
+    product with any other column; or a dummy for one of its categories, alone or narrowed by a category of a
+    categorical, binary or small-integer column that occurs outside it too, or by a category of a column that splits its
+    categories (5.1). A category that only happens to fall inside one of its categories, a constant column, and one only
+    equal to its product's or dummy's other column, are not."""
     columns = _Columns(frame)
     hidden = {name for name in focus if name in frame.columns}
     fresh = list(hidden)
@@ -145,7 +146,8 @@ class _Columns:
         return True
 
     def _dummy(self, c: str, h: str) -> bool:
-        """c is 1 exactly where h takes one category, or where h and another group column take one combination."""
+        """c is 1 exactly where h takes one category, or where it and a category of another group column meet, when that
+        category also occurs outside h's (it narrows h's) or the column splits h's categories."""
         y = self.values[:, self.index[c]]
         category = self._codes(h)
         ones = (y == 1) & (category >= 0)
@@ -163,9 +165,20 @@ class _Columns:
             codes = self._codes(group)
             if _distinct(codes[on]) == 1:
                 value = codes[on][codes[on] >= 0][0]
-                if not (codes[off] == value).any() and not self._copy(c, group):
+                if (codes[off] == value).any() or self._copy(c, group):
+                    continue
+                if (codes[(category >= 0) & ~inside] == value).any() or self._splits(group, h):
                     return True
         return False
+
+    def _splits(self, group: str, h: str) -> bool:
+        """Every category of group sits inside one of h's, and at least two of h's hold more than one of group's."""
+        g, k = self._codes(group), self._codes(h)
+        both = (g >= 0) & (k >= 0)
+        width = k.max() + 1
+        pairs = np.unique(g[both] * width + k[both])
+        inner, outer = pairs // width, pairs % width
+        return np.unique(inner).size == inner.size and int((np.bincount(outer) > 1).sum()) >= 2
 
     def _copy(self, c: str, other: str) -> bool:
         if other not in self.index:

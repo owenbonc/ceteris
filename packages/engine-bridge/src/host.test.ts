@@ -343,6 +343,38 @@ describe('the engine in Pyodide', () => {
       expect(states).toMatchObject({ female: 'hidden', marrfem: 'hidden', married: 'shown', educ: 'shown' });
     });
 
+    it('hides the dummies of a status that splits the focus, a product of one, its joint test and the fit, and shows them at the lock', async () => {
+      const csv = wage1(({ married, ...r }) => {
+        const status = `${num(r.female) ? 'F' : 'M'}${num(married) ? 'm' : 's'}`;
+        return { ...r, status, st_Mm: Number(status === 'Mm'), st_Fm: Number(status === 'Fm'), st_Fs: Number(status === 'Fs'), Fs_educ: Number(status === 'Fs') * num(r.educ) };
+      });
+      const { project, bridge, view, states, builtFrom } = await estimated(csv, 'female', 'lwage', ['female', 'st_Mm', 'st_Fm', 'Fs_educ', 'educ']);
+      expect(await builtFrom(['female'])).toEqual(['st_Mm', 'st_Fm', 'st_Fs', 'Fs_educ']);
+      expect(states).toEqual({ const: 'shown', female: 'hidden', st_Mm: 'hidden', st_Fm: 'hidden', Fs_educ: 'hidden', educ: 'shown' });
+      expect(view.fit.state).toBe('hidden');
+      expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['st_Mm', 'st_Fm'] })).state).toBe('withheld');
+      expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['educ'] })).state).toBe('shown');
+      const revealed = await bridge.reveal('A');
+      expect(revealed.coefs.find((c) => c.term === 'st_Fm')).toHaveProperty('conclusion.significant');
+      expect(revealed.fit.state).toBe('shown');
+    });
+
+    it('shows an occupation only men hold and its siblings, and the other regions beside a region column', async () => {
+      let men = 0;
+      const occupation = (r: Row, i: number) => (!num(r.female) && men++ % 5 === 0 ? 'occZ' : `occ${String(i % 3)}`);
+      const csv = wage1((r, i) => {
+        const occ = occupation(r, i);
+        return { ...r, occ, occ1: Number(occ === 'occ1'), occ2: Number(occ === 'occ2'), occZ: Number(occ === 'occZ') };
+      });
+      const byOccupation = await estimated(csv, 'female', 'lwage', ['female', 'occ1', 'occ2', 'occZ', 'educ']);
+      expect(byOccupation.states).toEqual({ const: 'shown', female: 'hidden', occ1: 'shown', occ2: 'shown', occZ: 'shown', educ: 'shown' });
+      expect(await byOccupation.builtFrom(['female'])).toEqual([]);
+      const region = (r: Row) => (num(r.south) ? 'south' : num(r.west) ? 'west' : num(r.northcen) ? 'northcen' : 'east');
+      const byRegion = await estimated(wage1((r) => ({ ...r, region: region(r) })), 'south', 'lwage', ['south', 'west', 'northcen', 'educ']);
+      expect(byRegion.states).toEqual({ const: 'shown', south: 'hidden', west: 'shown', northcen: 'shown', educ: 'shown' });
+      expect(await byRegion.builtFrom(['south'])).toEqual([]);
+    });
+
     it('hides a product with the 65th of 70 number columns', async () => {
       let seed = 7;
       const draw = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648).toFixed(3);

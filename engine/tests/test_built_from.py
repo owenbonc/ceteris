@@ -42,6 +42,45 @@ def test_a_combination_dummy_is_built_from_the_focus_whatever_categorical_could_
     assert built_from(frame, ["female"]) == ["marrfem"]
 
 
+def test_a_category_that_splits_the_focus_has_its_dummies_and_their_products_built_from_it(wage1):
+    female, married = wage1.female, wage1.married
+    status = np.where(female == 1, "F", "M") + np.where(married == 1, "m", "s")
+    frame = wage1.drop(columns="married").assign(
+        status=status,
+        st_Mm=(status == "Mm").astype(int),
+        st_Fm=(status == "Fm").astype(int),
+        st_Fs=(status == "Fs").astype(int),
+    )
+    frame["Fs_educ"] = frame.st_Fs * frame.educ
+    assert built_from(frame, ["female"]) == ["st_Mm", "st_Fm", "st_Fs", "Fs_educ"]
+
+
+def occupations(female: pd.Series, count: int, seed: int) -> pd.Series:
+    """An occupation for each row, every one held by both sexes except the last, which only men hold."""
+    drawn = rng(seed).integers(0, count - 1, len(female))
+    men = np.flatnonzero(female.to_numpy() == 0)
+    drawn[men[::5]] = count - 1
+    return pd.Series([f"occ{i}" for i in drawn], index=female.index)
+
+
+def test_an_occupation_only_men_hold_and_its_siblings_are_controls(wage1):
+    occ = occupations(wage1.female, 4, 20)
+    frame = wage1.assign(occ=occ, **{name: (occ == name).astype(int) for name in sorted(occ.unique())})
+    assert built_from(frame, ["female"]) == []
+
+
+def test_the_other_regions_beside_a_region_column_are_controls_when_one_region_is_the_focus(wage1):
+    region = np.select([wage1.south == 1, wage1.west == 1, wage1.northcen == 1], ["south", "west", "northcen"], "east")
+    assert built_from(wage1.assign(region=region), ["south"]) == []
+
+
+def test_forty_five_occupations_one_held_only_by_men_on_a_hundred_thousand_rows_are_controls():
+    female = pd.Series(rng(21).integers(0, 2, 100_000))
+    occ = occupations(female, 45, 22)
+    frame = pd.DataFrame({"female": female, "occ": occ, **{name: (occ == name).astype(int) for name in occ.unique()}})
+    assert built_from(frame, ["female"]) == []
+
+
 def test_textbook_dummies_and_squares_are_built_from_what_they_are_built_from(wage1):
     female, married = wage1.female, wage1.married
     frame = wage1.assign(marrmale=(1 - female) * married, marrfem=female * married, singfem=female * (1 - married))
