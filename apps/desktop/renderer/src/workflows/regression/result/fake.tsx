@@ -1,6 +1,6 @@
 // Test support for Result and Robustness: the real store and bridge over a faked engine and main, as Model's tests do.
 // Each hidden number is written so its 4-significant-figure form can be searched for in the page.
-import { channels, type Channel, type LogEntry, type ModelSpec, type Project, type TestRequest } from '@ceteris/contracts';
+import { channels, type Channel, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TestRequest } from '@ceteris/contracts';
 import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { vi } from 'vitest';
@@ -61,6 +61,8 @@ export const state = {
   looking: Promise.resolve() as Promise<unknown>,
   /** A model the engine refuses to estimate. */
   refuses: (_spec: ModelSpec) => false,
+  /** What opening a project file answers. */
+  opens: null as OpenedProject | null,
 };
 
 export function engine(type: string, payload: Record<string, unknown>): unknown {
@@ -193,6 +195,10 @@ function fakeMain() {
       case 'groups:list':
       case 'project:recoverable':
         return [];
+      case 'project:open':
+        return state.opens;
+      case 'project:close':
+        return 'closed';
       default:
         return undefined;
     }
@@ -251,6 +257,7 @@ export async function setUp(): Promise<Kit> {
     influential: [7, 9],
     looking: Promise.resolve(),
     refuses: () => false,
+    opens: null,
   });
   vi.stubGlobal('ceteris', fakeMain());
   vi.stubGlobal(
