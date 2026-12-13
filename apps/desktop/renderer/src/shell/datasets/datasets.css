@@ -110,7 +110,6 @@
 .ds-built {
   gap: var(--space-1);
 }
-/* Owen's adding convention: the plus waits at the row's end until the row is hovered or focused. */
 .ds-built-add {
   opacity: 0;
   scale: 0.9;

@@ -231,7 +231,6 @@ export class Bridge {
       }
       const fresh = columns.filter((name) => !hidden.has(name));
       if (fresh.length === 0) return hidden;
-      // Built from the hidden set, so from the focus: a term built from it is hidden too.
       found.push(...fresh.map((name) => ({ name, inputs: [context.focus] })));
     }
   }

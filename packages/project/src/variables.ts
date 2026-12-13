@@ -43,7 +43,6 @@ export function sameRef(a: VariableRef | null, b: VariableRef | null): boolean {
 /** The names a recipe's columns take in the frame: its dummies' for a dummies recipe, else its own. */
 export const termNames = (recipe: TermRecipe): string[] => (recipe.kind === 'dummies' ? recipe.params.dummies.map((d) => d.name) : [recipe.name]);
 
-/** A recipe with its inputs under their names after the pipeline's Rename blocks. */
 function recipeIn(recipe: ColumnRecipe, clean: CleanBlock[]): ColumnRecipe {
   const named = (input: string) => columnName(input, clean);
   switch (recipe.kind) {
@@ -61,7 +60,6 @@ function recipeIn(recipe: ColumnRecipe, clean: CleanBlock[]): ColumnRecipe {
 export const columnRecipes = (columns: readonly ColumnMeta[], clean: CleanBlock[]): Record<string, ColumnRecipe> =>
   Object.fromEntries(columns.flatMap((c) => (c.recipe ? [[columnName(c.name, clean), recipeIn(c.recipe, clean)]] : [])));
 
-/** A frame's column built from others, both under their names in that frame. */
 export type BuiltColumn = { name: string; inputs: readonly string[] };
 
 /**
