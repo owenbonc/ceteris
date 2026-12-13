@@ -41,7 +41,10 @@ def read_file(data: bytes, fmt: FileFormat) -> Table:
 
 def _read_csv(data: bytes) -> pd.DataFrame:
     def read(encoding: str) -> pd.DataFrame:
-        return pd.read_csv(BytesIO(data), encoding=encoding, keep_default_na=False, na_values=[""])
+        # pandas' default float parser rounds differently on x86, arm64 and wasm; round_trip is exact everywhere.
+        return pd.read_csv(
+            BytesIO(data), encoding=encoding, keep_default_na=False, na_values=[""], float_precision="round_trip"
+        )
 
     try:
         return read("utf-8-sig")
