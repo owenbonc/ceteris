@@ -174,7 +174,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
               <Th num>
                 <abbr title="The square root of the VIF: how many times wider the standard error is than with unrelated regressors">SE ×</abbr>
               </Th>
-              {precision === 'display' && <Th>{`0 to ${f.value(scale)}`}</Th>}
+              <Th>{`0 to ${f.value(scale)}`}</Th>
             </tr>
           </thead>
           <tbody>
@@ -183,11 +183,9 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
                 <Td>{v.term}</Td>
                 <Td num>{f.value(v.value)}</Td>
                 <Td num>{f.value(v.seFactor)}</Td>
-                {precision === 'display' && (
-                  <Td>
-                    <Bar value={v.value} max={scale} />
-                  </Td>
-                )}
+                <Td>
+                  <Bar value={v.value} max={scale} />
+                </Td>
               </tr>
             ))}
           </tbody>
@@ -195,8 +193,10 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
       </div>
     </section>
   );
+  const reasons = diagnose.pairs.map(({ terms: [a, b] }) => related(a, b));
+  const why = reasons.some((reason) => reason !== '');
   const pairs = diagnose.pairs.length > 0 && (
-    <section className="check-sec shrink">
+    <section className="check-sec">
       <h3 className="check-lab">Closest pairs</h3>
       <div className="scroll">
         <Table>
@@ -204,17 +204,17 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
             <tr>
               <Th>Pair</Th>
               <Th num>Correlation</Th>
-              <Th>Why</Th>
+              {why && <Th>Why</Th>}
             </tr>
           </thead>
           <tbody>
-            {diagnose.pairs.map(({ terms: [a, b], correlation }) => (
+            {diagnose.pairs.map(({ terms: [a, b], correlation }, i) => (
               <tr key={`${a}\u0000${b}`}>
                 <Td>
                   {a}, {b}
                 </Td>
                 <Td num>{f.value(correlation)}</Td>
-                <Td className="muted">{related(a, b)}</Td>
+                {why && <Td className="muted">{reasons[i]}</Td>}
               </tr>
             ))}
           </tbody>

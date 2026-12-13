@@ -159,10 +159,14 @@
 .scroll {
   overflow: auto;
 }
-/* A long name breaks anywhere rather than push a table sideways; a numeric heading may wrap, its figures never do. */
-.check-peek .tbl :is(th, td):not(.num),
-.check-x .tbl :is(th, td):not(.num) {
+/* A long name in a cell breaks anywhere rather than push a table sideways; a heading breaks only between words. */
+.check-peek .tbl td:not(.num),
+.check-x .tbl td:not(.num) {
   overflow-wrap: anywhere;
+}
+.check-peek .tbl th,
+.check-x .tbl th {
+  overflow-wrap: normal;
 }
 .check-peek .tbl th.num {
   white-space: normal;

@@ -27,6 +27,8 @@ const secrets = ['0.4321', '43.21', '0.03217', '0.3123', '0.5123', '0.6543', '0.
 let p: Record<string, { p: number; rejects: boolean }> = {};
 let n = 526;
 let written: Project | undefined;
+// The closest pairs diagnose sends.
+let pairs: { terms: [string, string]; correlation: number }[] = [];
 // Diagnostics held until the test lets them answer, to lock before they do.
 let checking: Promise<void> | null = null;
 // Writes of the working copy held, to see the step while a change is half made.
@@ -89,7 +91,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
           { term: 'educ', value: 1.138, seFactor: 1.067 },
           { term: 'exper', value: 14.21, seFactor: 3.77 },
         ],
-        pairs: [{ terms: ['exper', 'tenure'], correlation: 0.4991 }],
+        pairs,
       };
     default:
       throw new Error(`not implemented: ${type}`);
@@ -141,6 +143,7 @@ let ui: { TipProvider: typeof import('../../../ui/buttons').TipProvider; PlaceCo
 beforeEach(async () => {
   p = {};
   n = 526;
+  pairs = [{ terms: ['exper', 'tenure'], correlation: 0.4991 }];
   checking = null;
   writing = null;
   vi.stubGlobal('ceteris', fakeMain());
@@ -353,6 +356,17 @@ describe('Check', () => {
     expect(within(mlr3).getByRole('columnheader', { name: 'SE ×' })).toBeTruthy();
     expect(within(mlr3).getByRole('row', { name: /exper 14.21 3.770/ })).toBeTruthy();
     expect(within(mlr3).getByRole('row', { name: /exper, tenure 0.4991/ })).toBeTruthy();
+    // No pair has a reason to move together, so there is no Why column.
+    expect(within(mlr3).queryByRole('columnheader', { name: 'Why' })).toBeNull();
+    expect(mlr3.querySelectorAll('svg.bar')).toHaveLength(2);
+    // Expanded, the two-column view keeps the VIF bars.
+    await user.click(within(mlr3).getByRole('button', { name: 'Expand' }));
+    await waitFor(() => {
+      expect(expanded()).not.toBeNull();
+    });
+    expect(within(expanded() ?? document.body).getByRole('columnheader', { name: /^0 to 15/ })).toBeTruthy();
+    expect(expanded()?.querySelectorAll('svg.bar')).toHaveLength(2);
+    await closeExpanded(user);
     await user.click(row('MLR.6 Normality'));
     await waitFor(() => {
       expect(peekTitle()).toContain('MLR.6 Normality');
@@ -369,6 +383,21 @@ describe('Check', () => {
     expect(within(influence).getByRole('row', { name: 'row 14 0.9000 2.500 3.141' })).toBeTruthy();
     expect(within(influence).getByRole('row', { name: /^row 12 0.2000 0.6000 .1.200$/ })).toBeTruthy();
     expect(within(influence).getByRole('img', { name: /2 rows lie above it/ }).textContent).toContain('0.5000');
+  });
+
+  test('MLR.3: the closest pairs show a Why column once some pair has a reason, such as a variable and its log', async () => {
+    pairs = [
+      { terms: ['wage', 'lwage'], correlation: 0.9512 },
+      { terms: ['exper', 'tenure'], correlation: 0.4991 },
+    ];
+    const threadId = await ready();
+    show(threadId);
+    await settled();
+    await userEvent.setup().click(row('MLR.3 No perfect'));
+    const mlr3 = await screen.findByRole('dialog');
+    expect(within(mlr3).getByRole('columnheader', { name: 'Why' })).toBeTruthy();
+    expect(within(mlr3).getByRole('row', { name: 'wage, lwage 0.9512 a variable and its log' })).toBeTruthy();
+    expect(within(mlr3).getByRole('row', { name: 'exper, tenure 0.4991' })).toBeTruthy();
   });
 
   test('criterion 8: the lock dialog lists the open cards, Lock anyway calls lock once with them, and Why switch comes only after a look on another model', async () => {
