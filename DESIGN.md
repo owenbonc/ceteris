@@ -209,6 +209,8 @@ White, hairline border, 16px corners, no shadow, never nested. A header row (tit
 ### Sidebar rows
 8px by 7px padding, 10px corners. Hover fills with plum at 7 percent. The selected step takes the selected slice. A folding row's arrow sits right after its name. A row's three dots and its plus show only on hover or keyboard focus, fading in over 140ms while growing from 0.9, over the count, so nothing moves.
 
+**New and its square** (Owen, December 13): New is a 36px-tall row with a plus and "New"; on the start screen it takes the selected slice as its fill, like any current row. Beside it, 6px apart, sits a 36px square with 10px corners and a folder-with-plus icon ("Open a project or start a group"), a second, special kind of New whose menu holds Open project and New group. It rests transparent and fills with plum at 8 percent on hover. On the start screen it wears a 2px ring of the same selected slice (pink into lavender) around a white face, so the filled New and the ringed square read as a pair. The blue focus ring sits 2px outside it, so focus and the ring never look alike.
+
 ### Status symbols
 A symbol in its status colour, 20px with a 2 stroke: a ticked circle (looks fine), a triangle (violated), a question circle (can't be tested), a pen (reasoned through) and a dashed ring (not checked). The words are in the tooltip and accessible name, and a legend sits on Check and in Help.
 

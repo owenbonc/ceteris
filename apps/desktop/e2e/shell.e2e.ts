@@ -47,6 +47,7 @@ test('the first launch shows the composer and the sample chips, and nothing else
     return window.document.documentElement.scrollHeight <= window.innerHeight;
   })).toBe(true);
   await shot('start-first-1512');
+  await page.locator('.side').screenshot({ path: path.join(shots, 'sidebar-new-on-start-1512.png') });
   await size(1280, 800);
   await shot('start-first-1280');
   await size(1512, 945);
@@ -65,6 +66,7 @@ test('a question with a sample lands on Data with the estimand started, and the 
   await expect(side.getByRole('button', { name: 'New estimand, being written' })).toBeVisible();
   await expect(side.getByRole('button', { name: 'Data', exact: true })).toHaveAttribute('aria-current', 'page');
   await shot('data-step-1512');
+  await page.locator('.side').screenshot({ path: path.join(shots, 'sidebar-new-off-start-1512.png') });
   await size(1280, 800);
   await shot('data-step-1280');
   await size(1512, 945);

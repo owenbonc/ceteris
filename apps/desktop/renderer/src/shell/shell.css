@@ -134,8 +134,25 @@
 .sessrow > .nav {
   flex: 1;
 }
+.new-row {
+  gap: 6px;
+}
 .new-row > .nav {
   flex: 1;
+  height: 36px;
+}
+/* New's second, special kind of New: a square as tall as New. On the start screen it wears a ring of New's own slice,
+   so the two read as a pair (Owen, December 13); the blue focus ring sits outside it. */
+.new-more {
+  width: 36px;
+  height: 36px;
+  border: 2px solid transparent;
+}
+.new-more-cur,
+.new-more-cur:hover:not(:disabled) {
+  background:
+    linear-gradient(var(--surface), var(--surface)) padding-box,
+    var(--slice-image) border-box;
 }
 .sess {
   font-weight: 500;
