@@ -440,11 +440,15 @@ export const actions = {
       ...domain.recordRun(latest, { run: fresh, clean, terms, n, now: fresh.createdAt }),
       wasSmall: domain.threadOf(latest, threadId).smallSample,
     }));
-    // The rule just switched on: the estimand's earlier runs are refit under it, their tests with them (rule 10, 5.11).
+    // The rule just switched on: every run of the estimand is refit under it, its tests with it (rule 10, 5.11). Queued,
+    // so a save or close waits for the refits; one that fails leaves the others refit.
     if (!wasSmall && domain.threadOf(project, threadId).smallSample) {
-      for (const other of project.runs) if (other.threadId === threadId && other.id !== run.id) await theBridge().estimate(current().project, other.id);
+      await queued(async () => {
+        const errors: unknown[] = [];
+        for (const other of project.runs) if (other.threadId === threadId) await theBridge().estimate(current().project, other.id).catch((error: unknown) => errors.push(error));
+        if (errors.length > 0) throw errors[0];
+      });
     }
-    // The bridge refits only when the rule just turned on.
     return { run, view: await theBridge().estimate(current().project, run.id), warnings };
   },
 

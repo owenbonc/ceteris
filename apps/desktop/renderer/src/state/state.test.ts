@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { unzipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { call } from '../../../main/ipc';
 import { projectFiles } from '../../../main/projects';
@@ -22,6 +23,7 @@ function fakeEngine() {
   const requests: { type: string; payload: Record<string, unknown> }[] = [];
   let n = 526;
   let pipeline = { effects: [] as unknown[], warnings: [] as string[] };
+  let intercepted: { when: (type: string, payload: Record<string, unknown>) => boolean; then: () => Promise<void> } | undefined;
   const request = (type: string, payload: Record<string, unknown>): unknown => {
     requests.push({ type, payload });
     switch (type) {
@@ -61,8 +63,15 @@ function fakeEngine() {
     says(said: typeof pipeline) {
       pipeline = said;
     },
+    /** Makes the matching requests wait for then(), and fail if it rejects. */
+    intercept(when: NonNullable<typeof intercepted>['when'], then: () => Promise<void>) {
+      intercepted = { when, then };
+    },
     engine: {
-      request: (type: string, payload: Record<string, unknown>) => Promise.resolve().then(() => request(type, payload)),
+      async request(type: string, payload: Record<string, unknown>) {
+        if (intercepted?.when(type, payload)) await intercepted.then();
+        return request(type, payload);
+      },
       cancel: () => undefined,
     } as unknown as BridgeOptions['engine'],
   };
@@ -194,7 +203,8 @@ vi.mock('react', () => ({
   },
 }));
 
-vi.mock('electron', () => ({ ipcMain: {}, dialog: {} }));
+const dialog = vi.hoisted(() => ({ showSaveDialog: vi.fn() }));
+vi.mock('electron', () => ({ ipcMain: {}, dialog }));
 
 vi.mock('@ceteris/engine-bridge', async (original) => {
   const bridge = await original<typeof import('@ceteris/engine-bridge')>();
@@ -493,11 +503,18 @@ describe('saving and reopening', () => {
   });
 });
 
+type Recorded = Record<string, { result: { coefs: { hc3?: unknown }[] }; tests: unknown[] }>;
+const underRule = (recorded: Recorded[string] | undefined) => {
+  expect(recorded?.result.coefs.every((c) => c.hc3 !== undefined)).toBe(true);
+  expect(recorded?.tests).toEqual([{ request: { kind: 'reset' }, result: expect.objectContaining({ hc3: { statistic: 1000, p: 1000 } }) as unknown }]);
+};
+const isRefit = (type: string, payload: Record<string, unknown>) => type === 'estimate' && payload.smallSample === true;
+
 describe('results.json once the small-sample rule switches on', () => {
   let userData: string;
+  const working = async () => JSON.parse(await readFile(path.join(userData, 'working', session().project.id, 'results.json'), 'utf8')) as Recorded;
   beforeEach(async () => {
     userData = await mkdtemp(path.join(tmpdir(), 'ceteris-store-'));
-    // Main's own project files on disk; the rest of main stays the in-memory fake.
     const { handlers } = projectFiles({ userData, window: () => null, version: '0.1.0' });
     const invoke = (channel: Channel, input?: unknown) => (channel in handlers ? call(handlers as never, channel, input) : main.api.invoke(channel, input as never));
     vi.stubGlobal('window', { ceteris: { ...main.api, invoke } });
@@ -510,8 +527,44 @@ describe('results.json once the small-sample rule switches on', () => {
     await store.actions.runTest(first.id, { kind: 'reset' });
     engine.observations(200);
     await store.actions.estimate(threadId, spec(['educ', 'exper']));
-    const results = JSON.parse(await readFile(path.join(userData, 'working', session().project.id, 'results.json'), 'utf8')) as Record<string, { result: { coefs: { hc3?: unknown }[] }; tests: unknown[] }>;
-    expect(results[first.id]?.result.coefs.every((c) => c.hc3 !== undefined)).toBe(true);
-    expect(results[first.id]?.tests).toEqual([{ request: { kind: 'reset' }, result: expect.objectContaining({ hc3: { statistic: 1000, p: 1000 } }) as unknown }]);
+    underRule((await working())[first.id]);
+  });
+
+  it('refits the other runs when one refit fails, then reports the failure', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, spec(['educ']));
+    const { run: second } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await store.actions.runTest(second.id, { kind: 'reset' });
+    const onlyEduc = (payload: Record<string, unknown>) => (payload.spec as ModelSpec).regressors.join() === 'educ';
+    engine.intercept((type, payload) => isRefit(type, payload) && onlyEduc(payload), () => Promise.reject(new Error('The engine stopped.')));
+    engine.observations(200);
+    await expect(store.actions.estimate(threadId, spec(['exper']))).rejects.toThrow('The engine stopped.');
+    underRule((await working())[second.id]);
+  });
+
+  it('makes a close wait for the refits, so the saved file holds no test from before the rule', async () => {
+    const threadId = await ready();
+    const { run: first } = await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.runTest(first.id, { kind: 'reset' });
+    const saved = path.join(userData, 'returns.ctrs');
+    dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: saved });
+    await store.actions.saveProject(false);
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    let refitting = false;
+    engine.intercept(isRefit, () => {
+      refitting = true;
+      return promise;
+    });
+    engine.observations(200);
+    const estimating = store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await vi.waitFor(() => {
+      expect(refitting).toBe(true);
+    });
+    const closing = store.actions.closeProject();
+    await new Promise((settle) => setTimeout(settle, 20));
+    resolve(undefined);
+    await Promise.all([estimating, closing]);
+    const results = JSON.parse(new TextDecoder().decode(unzipSync(await readFile(saved))['results.json'])) as Recorded;
+    underRule(results[first.id]);
   });
 });

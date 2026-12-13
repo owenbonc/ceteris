@@ -147,7 +147,6 @@ function fakeEngine() {
       };
     },
     runTest: ({ test, smallSample }) => {
-      // Marks which small-sample setting the test was run under.
       const { hc3, ...result } = testResult(test.kind, test.kind === 'joint' ? test.terms : undefined);
       return smallSample ? { ...result, hc3 } : result;
     },
@@ -552,6 +551,15 @@ describe('the project file', () => {
     bridge.open(makeProject(tested), []);
     await bridge.estimate(makeProject(tested), 'A');
     expect(records.at(-1)).toEqual(['A', underRule]);
+  });
+
+  it('runs again a test the replaced fit ran that the project hasn’t recorded yet', async () => {
+    const { bridge, records } = setup();
+    const runs = [makeRun('A')];
+    await bridge.estimate(makeProject(runs, { smallSample: false }), 'A');
+    await bridge.test(makeProject(runs, { smallSample: false }), 'A', joint(['educ']));
+    await bridge.estimate(makeProject(runs), 'A');
+    expect(records.at(-1)?.[1].tests).toEqual([{ request: joint(['educ']), result: expect.objectContaining({ hc3: expect.any(Object) as unknown }) as unknown }]);
   });
 
   it('retries a run whose record failed, and holds it only once recorded', async () => {
