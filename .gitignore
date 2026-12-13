@@ -17,6 +17,7 @@ __pycache__/
 *.xlsx
 *.csv
 !engine/tests/fixtures/**
+!engine/ceteris_engine/samples/*.csv
 
 # tools
 .claude/worktrees/

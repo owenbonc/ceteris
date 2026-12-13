@@ -164,8 +164,8 @@ def _apply_pipeline(p: dict[str, Any]) -> dict[str, Any]:
     recipes = _kinds(p, "terms", _RECIPES)
     digest = _hash(p, "dataset")
     dataset = _dataset(digest)
-    cleaned, clean_warnings = clean.apply_pipeline(dataset.table.frame, blocks)
-    built, term_warnings = terms.build_terms(cleaned, recipes)
+    cleaned, effects = clean.apply_pipeline(dataset.table.frame, blocks)
+    built, warnings = terms.build_terms(cleaned, recipes)
     key = (digest, content_hash(blocks), content_hash(recipes))
     _frames[key] = _Frame(built, recipes)
     _frames.move_to_end(key)
@@ -175,12 +175,15 @@ def _apply_pipeline(p: dict[str, Any]) -> dict[str, Any]:
         "meta": _meta(digest, dataset, Table(built, dataset.table.descriptions)),
         "pipelineHash": key[1],
         "recipeHash": key[2],
-        "warnings": clean_warnings + term_warnings,
+        "effects": effects,
+        "warnings": warnings,
     }
 
 
 def _health_check(p: dict[str, Any]) -> Any:
-    return clean.health_check(_frame(p).frame)
+    held = _frame(p)
+    # Clean runs before the terms are built, so a finding on a built column would offer a block that can't run.
+    return clean.health_check(held.frame.drop(columns=terms.built_columns(held.recipes)))
 
 
 def _rows(p: dict[str, Any]) -> Any:
