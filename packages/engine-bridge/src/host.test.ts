@@ -70,6 +70,24 @@ describe('the engine in Pyodide', () => {
     expect(meta.hash).toBe(createHash('sha256').update(bytes).digest('hex'));
   });
 
+  it('infers WAGE1’s lwage as the log of wage and reads it as a log in the helpers, with no log built (5.1, 5.5)', async () => {
+    const engineClient = client(noRestore);
+    const { meta } = await engineClient.request('loadSample', { name: 'wage1' });
+    const logs = meta.columns.filter((c) => c.kind === 'log');
+    expect(logs).toEqual([{ name: 'lwage', kind: 'log', logOf: 'wage', description: 'log(wage)' }]);
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    const reading = await engineClient.request('helper', {
+      key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash },
+      spec: { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], se: 'HC1' },
+      smallSample: false,
+      helper: { kind: 'logs', term: 'educ' },
+      logs: logs.map((c) => c.name),
+    });
+    if (reading.kind !== 'logs' || !reading.exact) throw new Error(`expected a log-level reading, got ${JSON.stringify(reading)}`);
+    expect(reading.form).toBe('log-level');
+    expect(reading.exact.estimate).toBeCloseTo(100 * Math.expm1(reading.effect.estimate / 100), 10);
+  });
+
   it('answers a request the engine can’t take with a typed error', async () => {
     const response: unknown = JSON.parse(await engine.handle({ id: '9', type: 'rows', payload: { key: {}, offset: 0, limit: 5 } }));
     expect(response).toMatchObject({ id: '9', ok: false, error: { kind: 'bad-request' } });

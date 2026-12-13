@@ -142,7 +142,8 @@ ASKED = {"spec": SPEC, "smallSample": False}
         ("applyPipeline", {"clean": [], "terms": [NO_POWER]}, "terms[0].params.power"),
         ("applyPipeline", {"clean": [], "terms": [NO_DUMMY_ID]}, "terms[0].params.dummies[0].id"),
         ("runTest", ASKED | {"test": {"kind": "joint", "terms": "educ"}}, "test.terms"),
-        ("helper", ASKED | {"helper": {"kind": "quadratic", "term": "educ"}}, "helper.square"),
+        ("helper", ASKED | {"helper": {"kind": "quadratic", "term": "educ"}, "logs": []}, "helper.square"),
+        ("helper", ASKED | {"helper": {"kind": "logs", "term": "educ"}, "logs": "lwage"}, "logs"),
     ],
 )
 def test_a_malformed_block_recipe_test_or_helper_is_refused_before_any_module_sees_it(
@@ -203,5 +204,5 @@ def test_check_follows_the_small_sample_flag_and_an_interaction_may_leave_its_va
         reset = ask("runTest", asked | {"smallSample": small, "test": {"kind": "reset"}})["result"]
         assert ("hc3" in reset) is small
     interaction = {"kind": "interaction", "term": "educ", "by": "female", "interaction": "femeduc"}
-    response = ask("helper", asked | {"smallSample": False, "helper": interaction})
+    response = ask("helper", asked | {"smallSample": False, "helper": interaction, "logs": []})
     assert [effect["at"] for effect in response["result"]["effects"]] == [pytest.approx(wage1.female.mean())]

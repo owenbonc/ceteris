@@ -10,7 +10,7 @@ import pandas as pd
 
 type FileFormat = Literal["csv", "xlsx", "dta"]
 type SampleName = Literal["wage1", "wage2", "gpa1", "hprice1", "ceosal1", "401ksubs"]
-type ColumnKind = Literal["numeric", "binary", "categorical", "text", "date"]
+type ColumnKind = Literal["numeric", "log", "binary", "categorical", "text", "date"]
 type DiagnosticTest = Literal["reset", "breuschPagan", "white", "jarqueBera"]
 
 type CleanBlock = dict[str, Any]
@@ -21,7 +21,7 @@ type HelperRequest = dict[str, Any]
 type Project = dict[str, Any]
 type ColumnRef = dict[str, Any]  # {name, kind}
 
-type ColumnMeta = dict[str, Any]
+type ColumnMeta = dict[str, Any]  # {name, kind, logOf (exactly when kind is "log"), description?}
 type BlockEffect = dict[str, Any]  # {block, dropped, changed}
 type HealthReport = dict[str, Any]
 type RowsResult = dict[str, Any]

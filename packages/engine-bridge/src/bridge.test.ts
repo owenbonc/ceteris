@@ -1,4 +1,4 @@
-import { termRecipe, type CleanBlock, type LogEntry, type LookEntry, type Project, type Run, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
+import { termRecipe, type CleanBlock, type ColumnMeta, type LogEntry, type LookEntry, type Project, type Run, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
 import type { Coef, EstimateResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
 import { describe, expect, it } from 'vitest';
 import { Bridge } from './bridge';
@@ -68,6 +68,7 @@ type ProjectChange = {
   pipelines?: Project['pipelines'];
   recipes?: Project['recipes'];
   terms?: TermRecipe[];
+  columns?: ColumnMeta[];
 };
 /** A project holding the runs, with two estimands on educ (t1, t2); pipelines b, d (rename), g and recipes c, e, f. */
 function makeProject(runs: Run[], { focus = { column: 'educ' }, smallSample = true, ...change }: ProjectChange = {}): Project {
@@ -88,7 +89,7 @@ function makeProject(runs: Run[], { focus = { column: 'educ' }, smallSample = tr
     createdAt: at,
     track: 'data-first',
     workflow: 'regression-cross-section',
-    datasets: [{ meta: { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('a'), columns: [] }, clean: [], terms: change.terms ?? recipes, overlap: [] }],
+    datasets: [{ meta: { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('a'), columns: change.columns ?? [] }, clean: [], terms: change.terms ?? recipes, overlap: [] }],
     pipelines: change.pipelines ?? { [hash('b')]: [], [hash('d')]: [toSchooling], [hash('g')]: [dropMissing] },
     recipes: change.recipes ?? { [hash('c')]: recipes, [hash('e')]: recipes, [hash('f')]: schoolingRecipes },
     threads: [thread('t1'), thread('t2')],
@@ -129,6 +130,7 @@ const testResult = (test: TestResult['test'], terms?: string[]): TestResult => (
 function fakeEngine() {
   const calls: RequestType[] = [];
   const focuses: string[] = [];
+  const logs: string[][] = [];
   const gates = new Map<RequestType, Promise<undefined>>();
   const handlers: { [T in RequestType]?: (payload: Payload<T>) => Result<T> } = {
     estimate: ({ spec, focus, smallSample }): EstimateResult => {
@@ -147,17 +149,21 @@ function fakeEngine() {
       };
     },
     runTest: ({ test }) => testResult(test.kind, test.kind === 'joint' ? test.terms : undefined),
-    helper: () => ({
-      kind: 'quadratic',
-      at: 12.56,
-      marginal: { estimate: secret(), se: 0.5, ci: [secret(), secret()] },
-      turningPoint: { estimate: secret(), se: 0.6, ci: [secret(), secret()] },
-      sharePast: 0.25,
-    }),
+    helper: (payload) => {
+      logs.push(payload.logs);
+      return {
+        kind: 'quadratic',
+        at: 12.56,
+        marginal: { estimate: secret(), se: 0.5, ci: [secret(), secret()] },
+        turningPoint: { estimate: secret(), se: 0.6, ci: [secret(), secret()] },
+        sharePast: 0.25,
+      };
+    },
   };
   return {
     calls,
     focuses,
+    logs,
     /** Holds the next answers of this type until the returned function is called. */
     gate(type: RequestType): () => void {
       const { promise, resolve } = Promise.withResolvers<undefined>();
@@ -359,6 +365,26 @@ describe('a run the project cannot place', () => {
     const { bridge, engine } = setup();
     await expect(bridge.estimate(broken, 'A')).rejects.toThrow(/run A/i);
     expect(engine.calls).toEqual([]);
+  });
+});
+
+describe('columns of type log', () => {
+  it('reach the logs helper under the run’s frame names, and a changed type asks the engine again', async () => {
+    const toLogPay: CleanBlock = { id: 'b3', enabled: true, kind: 'rename', params: { from: 'lwage', to: 'logpay' } };
+    const columns: ColumnMeta[] = [
+      { name: 'lwage', kind: 'log', logOf: 'wage' },
+      { name: 'educ', kind: 'numeric' },
+      { name: 'lexper', kind: 'log', logOf: 'exper' },
+    ];
+    const run = makeRun('A', { pipelineHash: hash('h') });
+    const project = makeProject([run], { columns, pipelines: { [hash('h')]: [toLogPay] } });
+    const { bridge, engine } = setup();
+    const logs = { kind: 'logs', term: 'exper' } as const;
+    await bridge.helper(project, 'A', logs);
+    await bridge.helper(project, 'A', logs);
+    const numeric = makeProject([run], { columns: columns.slice(1), pipelines: { [hash('h')]: [toLogPay] } });
+    await bridge.helper(numeric, 'A', logs);
+    expect(engine.logs).toEqual([['logpay', 'lexper'], ['lexper']]);
   });
 });
 

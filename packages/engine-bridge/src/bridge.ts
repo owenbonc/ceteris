@@ -15,7 +15,7 @@ import type {
   Visibility,
 } from '@ceteris/contracts';
 import type { EstimateResult, HelperResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
-import { variableName } from '@ceteris/project';
+import { datasetOf, variableName } from '@ceteris/project';
 import type { EngineClient } from './client';
 import { builtFrom, helperTerms, helperView, runView, testTerms, testView, visibility } from './mask';
 
@@ -32,8 +32,11 @@ export type BridgeOptions = {
   now?: () => string;
 };
 
-/** A run as the bridge fetches and masks it, worked out from the project: never from what a caller passes. */
-type RunContext = { run: Run; key: FrameKey; focus: string; recipes: TermRecipe[]; smallSample: boolean };
+/**
+ * A run as the bridge fetches and masks it, worked out from the project: never from what a caller passes. logs: the
+ * frame names of the dataset's columns of type log, which can change after the run, since a type is set on Data (5.1).
+ */
+type RunContext = { run: Run; key: FrameKey; focus: string; recipes: TermRecipe[]; smallSample: boolean; logs: string[] };
 
 function contextOf(project: Project, runId: string): RunContext {
   const run = project.runs.find((r) => r.id === runId);
@@ -47,7 +50,9 @@ function contextOf(project: Project, runId: string): RunContext {
   const focus = variableName(thread.estimand.focus, clean, recipes);
   if (!focus) throw new Error(`Run ${runId}'s term recipes lack its variable of interest.`);
   const key = { dataset: thread.dataset, pipeline: run.pipelineHash, recipes: run.recipeHash };
-  return { run, key, focus, recipes, smallSample: thread.smallSample };
+  const { columns } = datasetOf(project, thread.dataset).meta;
+  const logs = columns.filter((c) => c.kind === 'log').flatMap((c) => variableName({ column: c.name }, clean, recipes) ?? []);
+  return { run, key, focus, recipes, smallSample: thread.smallSample, logs };
 }
 
 type Held = {
@@ -119,11 +124,12 @@ export class Bridge {
 
   async helper(project: Project, runId: string, helper: HelperRequest): Promise<HelperView> {
     const session = this.#session;
-    const held = await this.#hold(contextOf(project, runId), session);
-    const key = JSON.stringify(helper);
+    const context = contextOf(project, runId);
+    const held = await this.#hold(context, session);
+    const key = JSON.stringify([helper, context.logs]);
     let result = held.helpers.get(key);
     if (!result) {
-      result = await this.#options.engine.request('helper', { ...keyed(held.context), helper });
+      result = await this.#options.engine.request('helper', { ...keyed(held.context), helper, logs: context.logs });
       this.#live(session);
       held.helpers.set(key, result);
     }

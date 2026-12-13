@@ -168,6 +168,59 @@ def test_a_dta_whose_value_labels_repeat_loads_its_codes_as_numbers():
     assert table.descriptions == {"answer": "the answer"}
 
 
+def logs(frame: pd.DataFrame) -> dict[str, str]:
+    return {column["name"]: column["logOf"] for column in io.column_meta(Table(frame, {})) if column["kind"] == "log"}
+
+
+SAMPLE_LOGS = {
+    "wage1": {"lwage": "wage"},
+    "wage2": {"lwage": "wage"},
+    "gpa1": {},
+    "hprice1": {"lprice": "price", "lassess": "assess", "llotsize": "lotsize", "lsqrft": "sqrft"},
+    "ceosal1": {"lsalary": "salary", "lsales": "sales"},
+    "401ksubs": {},
+}
+
+
+@pytest.mark.parametrize("name", protocol.SAMPLES)
+def test_a_column_equal_to_the_log_of_another_row_by_row_is_a_log_of_it(name):
+    _, table = io.read_sample(name)
+    meta = io.column_meta(table)
+    assert {c["name"]: c["logOf"] for c in meta if c["kind"] == "log"} == SAMPLE_LOGS[name]
+    assert all(("logOf" in c) == (c["kind"] == "log") for c in meta)
+
+
+def test_a_log_rounded_as_a_spreadsheet_saves_it_is_still_a_log(wage1):
+    # Both columns rounded after lwage was taken, as a CSV saved from a spreadsheet's displayed values holds them.
+    saved = pd.DataFrame({"wage": wage1.wage.round(2), "y": wage1.lwage.round(3)})
+    assert logs(saved) == {"y": "wage"}
+
+
+def test_rows_where_the_other_column_is_missing_or_not_positive_dont_count():
+    x = pd.Series([0.0, np.nan, -2.0, 1.5, 2.5, 7.25, 12.0])
+    y = np.log(x.where(x > 0)).round(6)
+    y[0], y[2] = 4.2, -1.0
+    assert logs(pd.DataFrame({"x": x, "y": y})) == {"y": "x"}
+
+
+def test_a_near_miss_is_not_a_log(wage1):
+    one_row_off = wage1.lwage.copy()
+    one_row_off[100] += 0.01
+    near = pd.DataFrame(
+        {"wage": wage1.wage, "lwage": one_row_off, "plus_one": np.log(wage1.wage + 1), "log10": np.log10(wage1.wage)}
+    )
+    assert logs(near) == {}
+
+
+def test_whole_numbers_count_as_exact_and_one_value_is_no_evidence():
+    famsize = pd.Series([1, 2, 3, 4] * 20)
+    # A log is 0 where x is 1, so a column that is 0 wherever the other is positive, always 1 there, proves nothing.
+    flag = pd.Series([1.0, 0.0, -3.0] * 20)
+    zero_there = pd.Series([0.0, 0.25, 0.5] * 20)
+    assert logs(pd.DataFrame({"famsize": famsize, "whole": np.round(np.log(famsize))})) == {}
+    assert logs(pd.DataFrame({"flag": flag, "zero_there": zero_there})) == {}
+
+
 @pytest.mark.parametrize("name", protocol.SAMPLES)
 def test_each_sample_is_the_wooldridge_dataset_as_bundled_bytes(name):
     data, table = io.read_sample(name)

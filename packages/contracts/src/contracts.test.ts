@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { estimateResult, requests, responseEnvelope } from './engine';
-import { logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
+import { columnMeta, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
 
 const hash = (c: string) => c.repeat(64);
 const at = '2026-12-12T14:31:00.000Z';
@@ -46,6 +46,7 @@ const wage1Project = {
         hash: hash('a'),
         columns: [
           { name: 'wage', kind: 'numeric', description: 'average hourly earnings' },
+          { name: 'lwage', kind: 'log', logOf: 'wage' },
           { name: 'female', kind: 'binary' },
         ],
         source: 'CPS 1976',
@@ -115,6 +116,13 @@ describe('the project model', () => {
     expect(project.safeParse(withFocus({ column: 'educ', term: 'r2' })).success).toBe(false);
   });
 
+  it('names what a column of type log is the log of, and gives no other column one', () => {
+    expect(columnMeta.safeParse({ name: 'lwage', kind: 'log', logOf: 'wage', description: 'log(wage)' }).success).toBe(true);
+    expect(columnMeta.safeParse({ name: 'lwage', kind: 'log' }).success).toBe(false);
+    expect(columnMeta.safeParse({ name: 'lwage', kind: 'log', logOf: '' }).success).toBe(false);
+    expect(columnMeta.safeParse({ name: 'wage', kind: 'numeric', logOf: 'wage' }).success).toBe(false);
+  });
+
   it('groups projects by id, outside any project file', () => {
     const group = { id: 'g1', name: 'Dissertation', projects: ['p1'] };
     expect(projectGroup.parse(group)).toEqual(group);
@@ -176,6 +184,7 @@ describe('engine messages', () => {
         spec: example86,
         smallSample: true,
         helper: { kind: 'quadratic', term: 'exper', square: 'expersq' },
+        logs: ['lwage'],
       }).success,
     ).toBe(true);
     expect(requests.loadDataset.payload.safeParse({ name: 'wage1.csv', format: 'csv', bytes: new Uint8Array([97]) }).success).toBe(true);

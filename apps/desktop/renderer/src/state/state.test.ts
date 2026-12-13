@@ -35,6 +35,8 @@ function fakeEngine() {
         const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001] }));
         return { n, df: n - coefs.length, rowsLost: {}, coefs, r2: 1000, adjR2: 1000, f: { stat: 1000, p: 1000, robust: true }, seType: spec.se, mde: payload.smallSample ? 0.03 : 0.02 };
       }
+      case 'helper':
+        return { kind: 'logs', form: 'log-level', effect: { estimate: 1.5, se: 0.1, ci: [1.3, 1.7] } };
       default:
         throw new Error(`not implemented: ${type}`);
     }
@@ -280,6 +282,20 @@ describe('what the engine said', () => {
     const block: CleanBlock = { id: 'b1', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } };
     expect(await store.actions.changeClean(file, [block])).toMatchObject({ ...said, meta: { rows: 1 } });
     expect((await store.actions.estimate(threadId, spec(['educ']))).warnings).toEqual(said.warnings);
+  });
+});
+
+describe('a column’s type', () => {
+  it('is saved on the dataset with no log entry, and the logs helper then reads the column as a log (5.1, 5.5)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const entries = session().log.length;
+    await store.actions.setColumnType(file, 'lwage', { kind: 'log', logOf: 'wage' });
+    expect(session().project.datasets[0]?.meta.columns[0]).toEqual({ name: 'lwage', kind: 'log', logOf: 'wage' });
+    expect(main.copies.get(session().project.id)?.project).toEqual(session().project);
+    expect(session().log).toHaveLength(entries);
+    expect(await store.actions.runHelper(run.id, { kind: 'logs', term: 'exper' })).toMatchObject({ state: 'shown', form: 'log-level' });
+    expect(engine.of('helper')).toMatchObject([{ helper: { kind: 'logs', term: 'exper' }, logs: ['lwage'] }]);
   });
 });
 

@@ -236,8 +236,8 @@ def _run_test(p: dict[str, Any]) -> Any:
 
 def _helper(p: dict[str, Any]) -> Any:
     request = _item(p.get("helper"), "helper", _HELPERS)
-    spec, small_sample, held = _spec(p, "spec"), _flag(p, "smallSample"), _frame(p)
-    return refine.helper(held.frame, spec, request, recipes=held.recipes, small_sample=small_sample)
+    spec, small_sample, logs, held = _spec(p, "spec"), _flag(p, "smallSample"), _names(p, "logs"), _frame(p)
+    return refine.helper(held.frame, spec, request, recipes=held.recipes, log_columns=logs, small_sample=small_sample)
 
 
 def _diagnose(p: dict[str, Any]) -> Any:

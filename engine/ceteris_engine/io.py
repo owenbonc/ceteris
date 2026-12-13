@@ -16,6 +16,11 @@ SAMPLES = Path(__file__).parent / "samples"
 _LABELS = {"csv": "a CSV file", "xlsx": "an Excel workbook", "dta": "a Stata .dta file"}
 _FEW_CATEGORIES = 50
 _REPEATS_PER_CATEGORY = 20
+# shortcut: a log pair present together on none of the screened rows is never inferred, so the user picks Log (5.1);
+# screen more rows if real files miss one.
+_SCREEN_ROWS = 256
+# Four rounding steps of a single-precision float, which wooldridge's files and many .dta files store numbers as.
+_SINGLE = 2.0**-22
 
 
 def read_file(data: bytes, fmt: FileFormat) -> Table:
@@ -84,14 +89,61 @@ def read_sample(name: SampleName) -> tuple[bytes, Table]:
 
 
 def column_meta(table: Table) -> list[ColumnMeta]:
-    """Each column's inferred kind and its description, in the frame's column order."""
+    """Each column's inferred kind and its description, in the frame's column order. A numeric column equal to the
+    natural log of another numeric column row by row is a log of it (5.1)."""
+    kinds = {name: _kind(table.frame[name]) for name in table.frame.columns}
+    logs = _logs(table.frame[[name for name, kind in kinds.items() if kind == "numeric"]])
     meta = []
     for name in table.frame.columns:
-        column: ColumnMeta = {"name": name, "kind": _kind(table.frame[name])}
+        column: ColumnMeta = {"name": name, "kind": kinds[name]}
+        if name in logs:
+            column |= {"kind": "log", "logOf": logs[name]}
         if name in table.descriptions:
             column["description"] = table.descriptions[name]
         meta.append(column)
     return meta
+
+
+def _logs(numeric: pd.DataFrame) -> dict[str, str]:
+    """Each column that is log(x) for another column x on every row where both are present and x is positive, to the
+    rounding the file stored them with, x taking more than one value there. Pairs are screened on a few rows first."""
+    values = numeric.to_numpy(dtype=float, na_value=np.nan)
+    screen = values[np.unique(np.linspace(0, len(values) - 1, min(len(values), _SCREEN_ROWS)).astype(int))]
+    fits, evidence = _log_fits(screen, screen)
+    found: dict[str, str] = {}
+    for y, x in zip(*np.nonzero(fits & evidence), strict=True):
+        if numeric.columns[y] in found:
+            continue
+        column, other = values[:, [y]], values[:, [x]]
+        fit, _ = _log_fits(column, other)
+        both = np.isfinite(column) & (other > 0)
+        if fit[0, 0] and np.unique(other[both]).size > 1:
+            found[numeric.columns[y]] = numeric.columns[x]
+    return found
+
+
+def _log_fits(y: np.ndarray, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """For y's and x's columns, a table of whether each y is within rounding of log(x) on every row where both are
+    present and x is positive, and of whether any row is."""
+    ys, xs = y[:, :, None], x[:, None, :]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        log_x = np.log(np.where(xs > 0, xs, np.nan))
+        tolerance = _rounding(y)[:, None] + _rounding(x)[None, :] / xs + _SINGLE * (np.abs(ys) + 1)
+    both = np.isfinite(ys) & np.isfinite(log_x)
+    return ((np.abs(ys - log_x) <= tolerance) | ~both).all(axis=0), both.any(axis=0)
+
+
+def _rounding(values: np.ndarray) -> np.ndarray:
+    """Per column, half a unit in the last decimal place its values were stored to, for 1 to 9 places. Whole numbers
+    count as exact, and so do values with more places, whose single-precision storage _SINGLE allows for."""
+    half = np.zeros(values.shape[1])
+    with np.errstate(invalid="ignore"):
+        for places in range(9, -1, -1):
+            scaled = values * 10.0**places
+            off = np.abs(scaled - np.round(scaled))
+            stored = ((off <= 1e-9 * np.maximum(1, np.abs(scaled))) | ~np.isfinite(off)).all(axis=0)
+            half = np.where(stored, 0.5 * 10.0**-places if places else 0.0, half)
+    return half
 
 
 def _kind(column: pd.Series) -> ColumnKind:

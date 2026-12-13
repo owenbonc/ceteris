@@ -1,4 +1,4 @@
-import type { CleanBlock, Dataset, Estimand, ModelSpec, Run, TermRecipe } from '@ceteris/contracts';
+import { dataset, type CleanBlock, type Dataset, type Estimand, type ModelSpec, type Run, type TermRecipe } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
 import { at, hash, Story, wage1 } from './fixtures.test-util';
 import {
@@ -20,6 +20,7 @@ import {
   renameProject,
   runName,
   setCard,
+  setColumnType,
 } from './index';
 
 const spec = (regressors: string[], change: Partial<ModelSpec> = {}): ModelSpec => ({ outcome: 'lwage', regressors, se: 'HC1', ...change }) as ModelSpec;
@@ -74,6 +75,27 @@ describe('datasets', () => {
     story.apply(changeClean(story.project, { dataset: hash('a'), clean: [filter], pipelineHash: hash('b'), now: at(5) }));
     const reordered: CleanBlock = { ...filter, params: { value: 40, op: '<', column: 'exper' } };
     expect(changeClean(story.project, { dataset: hash('a'), clean: [reordered], pipelineHash: hash('b'), now: at(6) }).entries).toEqual([]);
+  });
+});
+
+describe('a column’s type', () => {
+  it('is set on the dataset’s meta, a log naming what it is the log of, with no log entry and no run touched', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.apply(record(story, run('A', ['educ'])));
+    const before = story.project;
+    const described = { ...before, datasets: [{ ...wage1, meta: { ...wage1.meta, columns: [{ name: 'lwage', kind: 'numeric' as const, description: 'log(wage)' }] } }] };
+    const logged = setColumnType(described, { dataset: hash('a'), column: 'lwage', type: { kind: 'log', logOf: ' wage ' } });
+    expect(logged.datasets[0]?.meta.columns).toEqual([{ name: 'lwage', kind: 'log', logOf: 'wage', description: 'log(wage)' }]);
+    expect(logged.runs).toBe(before.runs);
+    const back = setColumnType(logged, { dataset: hash('a'), column: 'lwage', type: { kind: 'numeric' } });
+    expect(back.datasets[0]?.meta.columns).toEqual([{ name: 'lwage', kind: 'numeric', description: 'log(wage)' }]);
+    expect(dataset.parse(back.datasets[0])).toEqual(back.datasets[0]);
+  });
+
+  it('refuses a log that names nothing and a column the dataset lacks', () => {
+    const { project } = new Story().dataset();
+    expect(() => setColumnType(project, { dataset: hash('a'), column: 'lwage', type: { kind: 'log', logOf: '  ' } })).toThrow('names the variable');
+    expect(() => setColumnType(project, { dataset: hash('a'), column: 'salary', type: { kind: 'numeric' } })).toThrow('no column salary');
   });
 });
 

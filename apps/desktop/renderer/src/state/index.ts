@@ -376,6 +376,10 @@ export const actions = {
 
   changeTerms: (dataset: string, terms: TermRecipe[]): Promise<void> => edit((project) => domain.changeTerms(project, { dataset, terms })),
 
+  /** A column's type, set on Data (5.1): a log names the variable it is the log of. It changes no data and no run. */
+  setColumnType: (dataset: string, column: string, type: domain.ColumnType): Promise<void> =>
+    edit((project) => domain.setColumnType(project, { dataset, column, type })),
+
   async newEstimand(text: string, dataset: string | null): Promise<void> {
     const threadId = newId();
     await persist((project) => domain.newEstimand(project, { threadId, text, dataset, now: now() }));
