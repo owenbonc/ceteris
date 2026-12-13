@@ -19,7 +19,7 @@ from regression.reference import EXAMPLE_76
 from test_io import dta, xlsx
 
 from ceteris_engine import EngineError, protocol
-from ceteris_engine.export import export_python
+from ceteris_engine.export import CALAMINE, export_python
 
 # Text that describes a result rather than measuring it.
 WORDS = {"reading", "hypothesis", "terms"}
@@ -152,7 +152,7 @@ def check(fixture: Fixture) -> str:
         same(rerun[run_id], expected, run_id)
     # However a fitted number were formatted, its digits would be in the text, so every number there must be one the
     # project holds, a pinned version, a counter or one of the generator's own.
-    versions = [platform.python_version(), *(lib.__version__ for lib in (np, scipy, pd, statsmodels, patsy))]
+    versions = [platform.python_version(), *(lib.__version__ for lib in (np, scipy, pd, statsmodels, patsy)), CALAMINE]
     counters = {str(i) for i in range(len(fixture.project["runs"]) + len(fixture.project["threads"]) + 1)}
     # Hashes go first: their digit runs would vouch for any short number.
     known = set(NUMBER.findall(HASH.sub("", json.dumps(fixture.project)) + " ".join(versions)))
@@ -379,7 +379,18 @@ def test_dta_and_xlsx_datasets_load_as_the_engine_reads_them(tmp_path):
         f.run(
             thread, "south", {"outcome": "wage", "regressors": ["age", "union", "south"], "se": "HC1"}, terms=TERMS[-1:]
         )
-    check(f)
+    assert re.search(r"^#     pip install .* python-calamine==\d", check(f), re.M)
+
+
+def test_only_a_project_with_an_xlsx_dataset_pins_python_calamine(tmp_path):
+    f = Fixture(tmp_path)
+    data = f.dataset("synthetic.csv", "csv", synthetic().to_csv(index=False).encode())
+    f.run(
+        f.thread(data, {"column": "age"}, small_sample=False),
+        "age",
+        {"outcome": "wage", "regressors": ["age"], "se": "HC1"},
+    )
+    assert "python-calamine" not in export_python(f.project)
 
 
 def test_an_estimand_without_runs_writes_nothing_for_it_and_a_lost_focus_is_refused(tmp_path):

@@ -27,6 +27,8 @@ from .clean import _OPS
 from .contracts import CleanBlock, Project, TermRecipe
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
+# Pyodide loads python-calamine only for an XLSX file, so the engine can't report it; tests/test_pins.py checks it.
+CALAMINE = "0.6.2"
 
 # What every script runs before its runs: the version check, then the engine's semantics as plain functions.
 _PRELUDE = Template('''\
@@ -352,7 +354,7 @@ def export_python(project: Project) -> str:
     versions = {"python": platform.python_version()} | {name: lib.__version__ for name, lib in _LIBRARIES.items()}
     pins = " ".join(f"{name}=={version}" for name, version in versions.items() if name != "python")
     if any(dataset["meta"]["format"] == "xlsx" for dataset in project["datasets"]):
-        pins += " python-calamine"
+        pins += f" python-calamine=={CALAMINE}"
     parts = [
         _PRELUDE.substitute(
             title=_comment(f"Ceteris analysis script for the project {project['name']}."),
