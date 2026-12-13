@@ -1,10 +1,10 @@
 // Project files (5.11) and the recent list with its groups, which live in the settings folder (§7).
 import type { ChannelInput } from '@ceteris/contracts';
+import { renameProject } from '@ceteris/project';
 import { dialog, type BrowserWindow, type MessageBoxOptions, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { Handlers } from '../ipc';
-import { renameProject } from '@ceteris/project';
 import { pack, readme, renamed, unpack, versionWarnings } from './ctrs';
 import { serial, writeAtomic } from './files';
 import { libraryFile } from './library';
