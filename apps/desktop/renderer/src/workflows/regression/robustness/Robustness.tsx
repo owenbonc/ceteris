@@ -246,10 +246,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                   variant="quiet"
                   aria-label={`Retry ${label}`}
                   onClick={() => {
-                    refused.set(
-                      locked.id,
-                      (refused.get(locked.id) ?? []).filter((r) => r.spec !== spec),
-                    );
+                    refused.set(locked.id, (refused.get(locked.id) ?? []).filter((r) => r.spec !== spec));
                     setRetries((n) => n + 1);
                   }}
                 >
