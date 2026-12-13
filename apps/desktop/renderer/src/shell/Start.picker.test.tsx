@@ -109,3 +109,13 @@ test('a group’s plus sets the picker again after another group’s plus', asyn
   });
   expect(screen.getByRole('button', { name: 'Group: Problem sets' })).toBeTruthy();
 });
+
+test('New group ended by clicking the question box leaves the focus there', async () => {
+  const user = userEvent.setup();
+  await shown(null);
+  await user.click(screen.getByRole('button', { name: 'Group: No group' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'New group' }));
+  const box = screen.getByRole('textbox', { name: /Research question/ });
+  await user.click(box);
+  expect(document.activeElement).toBe(box);
+});

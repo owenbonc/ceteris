@@ -56,9 +56,9 @@ function GroupPicker({ value, onChange, disabled }: { value: string | null; onCh
         value="New group"
         label="Name the new group"
         hint="Enter creates it, Escape cancels"
-        onDone={(name) => {
+        onDone={(name, byKey) => {
           flushSync(() => { setNaming(false); });
-          pill.current?.focus();
+          if (byKey) pill.current?.focus();
           if (name) attempt(actions.createGroup(name).then((group) => { onChange(group.id); }));
         }}
       />
@@ -238,6 +238,7 @@ export function PickDataset({ thread }: { thread: Thread }) {
         {editing ? (
           <input
             className="field-input start-edit"
+            data-editing
             defaultValue={thread.estimand.text}
             aria-label="Your question. Enter saves, Escape cancels"
             autoFocus

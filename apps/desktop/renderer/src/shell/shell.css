@@ -513,7 +513,6 @@ h2.hf {
 }
 
 /* ---------- start screen ---------- */
-/* Equal rows above and below hold the composer in the middle whatever the restore cards below it hold. */
 .start {
   flex: 1;
   min-height: 100%;
@@ -535,7 +534,6 @@ h2.hf {
 .composer > .notice {
   align-self: stretch;
 }
-/* Cards a crash left sit low, stacking up from the bottom and scrolling before they reach the composer. */
 .restore {
   grid-row: 3;
   align-self: stretch;

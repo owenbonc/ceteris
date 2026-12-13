@@ -10,7 +10,6 @@ let dir: string;
 let ceteris: ElectronApplication;
 let page: Page;
 
-// Three working copies a crash left behind, as main finds them on launch.
 test.beforeAll(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'ceteris-restore-'));
   const userData = path.join(dir, 'user-data');

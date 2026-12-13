@@ -51,6 +51,7 @@ export function NameField({ icon, value, label, hint, onDone }: { icon?: IconNam
         {icon && <Icon name={icon} />}
         <input
           value={text}
+          data-editing
           aria-label={label}
           aria-describedby="name-hint"
           autoFocus
@@ -617,10 +618,9 @@ export function Sidebar() {
   const [reveal, setReveal] = useState<{ groupId: string; n: number } | null>(null);
   const collapse = useRef<HTMLButtonElement>(null);
   const expand = useRef<HTMLButtonElement>(null);
-  // ⌘K (Ctrl+K on Windows) opens Search from anywhere in the app, unless a dialog or a name field is open.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!isSearchKey(event) || document.querySelector('[role="dialog"], [role="alertdialog"], .name-field')) return;
+      if (!isSearchKey(event) || document.querySelector('[role="dialog"], [role="alertdialog"], [data-editing]')) return;
       event.preventDefault();
       setSearching(true);
     };

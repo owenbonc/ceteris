@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { actions } from '../state';
 import { TipProvider } from '../ui/buttons';
 import { Sidebar } from './Sidebar';
+import { PickDataset } from './Start';
+import { createProject, newEstimand } from '@ceteris/project';
 
 const hash = 'a'.repeat(64);
 const wages: RecentProject = {
@@ -135,6 +137,19 @@ test('Ctrl+K does nothing while a dialog or a rename field is open', async () =>
   await user.click(screen.getByRole('button', { name: /Dissertation: group menu/ }));
   await user.click(await screen.findByRole('menuitem', { name: /Delete group/ }));
   expect(await screen.findByRole('alertdialog')).toBeTruthy();
+  await user.keyboard('{Control>}k{/Control}');
+  expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull();
+});
+
+test('Ctrl+K does nothing while the question-first screen’s question is being edited', async () => {
+  const user = userEvent.setup();
+  const created = createProject({ id: 'q', name: 'Class size', track: 'question-first', now: new Date().toISOString() });
+  const { project } = newEstimand(created, { threadId: 't', text: 'Does class size matter?', dataset: null, now: new Date().toISOString() });
+  const thread = project.threads[0];
+  if (!thread) throw new Error('No estimand.');
+  render(<PickDataset thread={thread} />);
+  await user.click(screen.getByRole('button', { name: 'Edit the question' }));
+  await waitFor(() => { expect(document.activeElement?.getAttribute('aria-label')).toMatch(/Your question/); });
   await user.keyboard('{Control>}k{/Control}');
   expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull();
 });

@@ -188,7 +188,6 @@ function fakeMain() {
     warnsOnOpen(warnings: string[]) {
       opensWith = warnings;
     },
-    /** The file Import project's dialog picks; null cancels it. */
     picks(path: string | null) {
       picked = path;
     },
