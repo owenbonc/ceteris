@@ -1,6 +1,6 @@
 // Test support for Result and Robustness: the real store and bridge over a faked engine and main, as Model's tests do.
 // Each hidden number is written so its 4-significant-figure form can be searched for in the page.
-import { channels, type Channel, type ModelSpec, type Project, type TestRequest } from '@ceteris/contracts';
+import { channels, type Channel, type LogEntry, type ModelSpec, type Project, type TestRequest } from '@ceteris/contracts';
 import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { vi } from 'vitest';
@@ -35,7 +35,15 @@ export const state = {
   mainHc3P: 0.03321,
   explanations: 'concise' as 'concise' | 'detailed',
   written: undefined as Project | undefined,
+  /** Every entry appended to log.jsonl. */
+  log: [] as LogEntry[],
   asked: [] as { type: string; payload: Record<string, unknown> }[],
+  /** The engine's influential rows; null: diagnose fails. */
+  influential: [7, 9] as number[] | null,
+  /** Holds each look's append to the log until it settles, as a slow disk would. */
+  looking: Promise.resolve() as Promise<unknown>,
+  /** A model the engine refuses to estimate. */
+  refuses: (_spec: ModelSpec) => false,
 };
 
 export function engine(type: string, payload: Record<string, unknown>): unknown {
@@ -59,13 +67,15 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
     case 'applyPipeline':
       return {
         meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns },
-        pipelineHash: 'b'.repeat(64),
+        // Each Clean pipeline its own hash, so a run's snapshot and the dataset's current pipeline can differ.
+        pipelineHash: (payload.clean as unknown[]).length === 0 ? 'b'.repeat(64) : 'd'.repeat(64),
         recipeHash: 'c'.repeat(64),
         effects: [],
         warnings: [],
       };
     case 'estimate': {
       const spec = payload.spec as ModelSpec;
+      if (state.refuses(spec)) throw new Error('The engine refuses this model.');
       const small = payload.smallSample === true && spec.se !== 'cluster';
       const educ = educOf(spec);
       const coef = (term: string) =>
@@ -133,16 +143,21 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         exact: { estimate: 54.05, se: 1.1, ci: [36.6, 66.9] },
       };
     case 'diagnose': {
-      // Cook's distances over 4 / n at rows 7 and 9 only.
+      if (state.influential === null) throw new Error('The engine couldn’t read the influential points.');
       const rows = Array.from({ length: state.n }, (_, i) => i);
       return {
         rows,
         fitted: rows.map(() => 1),
         residuals: rows.map(() => 0),
         leverage: rows.map(() => 0.01),
-        cooks: rows.map((i) => (i === 7 || i === 9 ? 0.5 : 0.001)),
+        cooks: rows.map(() => 0.001),
+        studentized: rows.map(() => 0),
+        influential: { cutoff: 4 / state.n, rows: state.influential },
         qq: { theoretical: [], sample: [] },
+        skewness: 0,
+        kurtosis: 3,
         vif: [],
+        pairs: [],
       };
     }
     default:
@@ -164,10 +179,15 @@ function fakeMain() {
     }
   };
   return {
-    invoke(channel: Channel, input?: unknown) {
+    async invoke(channel: Channel, input?: unknown) {
       const parsed = channels[channel].input.parse(input);
       if (channel === 'project:write') state.written = (parsed as { project: Project }).project;
-      return Promise.resolve(channels[channel].output.parse(answer(channel)));
+      if (channel === 'project:appendLog') {
+        const { entries } = channels['project:appendLog'].input.parse(input);
+        if (entries.some((e) => e.type === 'look')) await state.looking;
+        state.log.push(...entries);
+      }
+      return channels[channel].output.parse(answer(channel));
     },
     on: () => () => undefined,
   };
@@ -182,7 +202,10 @@ export async function fakeBridge(original: () => Promise<typeof import('@ceteris
       new bridge.Bridge({
         ...options,
         engine: {
-          request: (type: string, payload: Record<string, unknown>) => Promise.resolve(engine(type, payload)),
+          // A failed request rejects, as the worker's does.
+          request: (type: string, payload: Record<string, unknown>) => new Promise((resolve) => {
+              resolve(engine(type, payload));
+            }),
           cancel: () => undefined,
         } as never,
       }),
@@ -203,7 +226,11 @@ export async function setUp(): Promise<Kit> {
     mainHc3P: 0.03321,
     explanations: 'concise',
     written: undefined,
+    log: [],
     asked: [],
+    influential: [7, 9],
+    looking: Promise.resolve(),
+    refuses: () => false,
   });
   vi.stubGlobal('ceteris', fakeMain());
   vi.stubGlobal(

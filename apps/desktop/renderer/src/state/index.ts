@@ -15,6 +15,7 @@ import {
   type HelperView,
   type InitResult,
   type LogEntry,
+  type LookEntry,
   type ModelSpec,
   type OpenedProject,
   type PickedFile,
@@ -206,8 +207,9 @@ function boot(): { bridge: Bridge; ready: Promise<InitResult> } {
         return Promise.resolve({ clean, terms });
       },
     },
+    // The run's lookedAt is recorded by reveal, once the bridge shows it, so a screen re-reading on it reads it revealed.
     appendLook: async (entry) => {
-      await persist((project) => ({ project: domain.markLooked(project, { runId: entry.runId, at: entry.at }), entries: [entry] }));
+      await persist((project) => ({ project, entries: [entry] }));
     },
     record: (runId, results) => api().invoke('project:recordResults', { projectId: current().project.id, runId, results }),
   });
@@ -297,7 +299,10 @@ async function quit(): Promise<void> {
 /** Holds the run in the bridge, refitting it after a reopen, then reveals it: the look is logged before any number shows. */
 async function reveal(runId: string): Promise<RunView> {
   await theBridge().estimate(current().project, runId);
-  return theBridge().reveal(runId);
+  const view = await theBridge().reveal(runId);
+  const look = current().log.findLast((e): e is LookEntry => e.type === 'look' && e.runId === runId);
+  if (look && current().project.runs.find((r) => r.id === runId)?.lookedAt === undefined) await edit((project) => domain.markLooked(project, look));
+  return view;
 }
 
 export const actions = {
@@ -517,6 +522,27 @@ export const actions = {
     return { run, view: await theBridge().estimate(current().project, run.id), warnings };
   },
 
+  /**
+   * A robustness alternative to the locked model (5.8): estimated on the locked run's own snapshots under the estimand's
+   * small-sample rule as it stands. It never switches the rule on nor refits another run (rule 2, rule 10); an existing
+   * run with the same spec and snapshots reopens.
+   */
+  async estimateAlternative(threadId: string, spec: ModelSpec): Promise<Run> {
+    const { lockedRunId } = domain.threadOf(current().project, threadId);
+    const locked = current().project.runs.find((r) => r.id === lockedRunId);
+    if (!locked) throw new Error('A robustness row belongs to the locked model, so lock a model first (5.8).');
+    const { pipelineHash, recipeHash } = locked;
+    const clean = current().project.pipelines[pipelineHash] ?? [];
+    const terms = current().project.recipes[recipeHash] ?? [];
+    const key = { threadId, spec, pipelineHash, recipeHash };
+    const existing = domain.findRun(current().project, key);
+    if (existing) return existing;
+    const fresh: Run = { id: newId(), createdAt: now(), ...key, parentId: locked.id, tests: [] };
+    // Fitted before it is recorded, so a model the engine refuses leaves no run behind.
+    await theBridge().estimate(domain.addRun(current().project, { run: fresh, clean, terms, now: fresh.createdAt }).project, fresh.id);
+    return (await persist((latest) => domain.addRun(latest, { run: fresh, clean, terms, now: fresh.createdAt }))).run;
+  },
+
   runView: (runId: string): Promise<RunView> => theBridge().estimate(current().project, runId),
 
   async runTest(runId: string, test: TestRequest): Promise<TestView> {
@@ -547,10 +573,10 @@ export const actions = {
     await persist((project) => domain.unlock(project, { threadId, now: now() }));
   },
 
-  /** Adds the run as a robustness row and reveals it through the bridge, which logs the look first. */
-  async promote(threadId: string, runId: string): Promise<void> {
+  /** Adds the run as a robustness row and reveals it through the bridge, which logs the look first. standard: a row the app fills in (5.8). */
+  async promote(threadId: string, runId: string, standard?: true): Promise<void> {
     await theBridge().estimate(current().project, runId);
-    await persist((project) => domain.promote(project, { threadId, runId, now: now() }));
+    await persist((project) => domain.promote(project, { threadId, runId, now: now(), standard }));
     await reveal(runId);
   },
 };

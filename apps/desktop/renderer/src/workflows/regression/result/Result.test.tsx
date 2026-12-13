@@ -49,6 +49,27 @@ describe('Result', () => {
     expect(secrets.filter((s) => !page().includes(s))).toEqual([]);
   });
 
+  test('mounted while a lock is in flight, it shows the result once the lock resolves, without reopening', async () => {
+    const threadId = await ready(kit);
+    const { run } = await kit.store.actions.estimate(threadId, MAIN);
+    const { promise, resolve: logged } = Promise.withResolvers();
+    state.looking = promise;
+    showResult(threadId);
+    const locking = kit.store.actions.lock(threadId, run.id, []);
+    // Locked, and Result read the run before its look reached the log: it holds no hidden number yet.
+    await waitFor(() => {
+      expect(screen.queryByText('No locked model')).toBeNull();
+    });
+    await settle();
+    expect(page()).not.toContain('0.4321');
+    logged(undefined);
+    await act(() => locking);
+    await waitFor(() => {
+      expect(page()).toContain('+54.05% wage per one more educ · p = 0.03217');
+    });
+    expect(state.log.filter((e) => e.type === 'look')).toEqual([expect.objectContaining({ runId: run.id })]);
+  });
+
   test('criterion 7: unlocked after a change, it shows nothing of the old or the new model; while locked it shows only the locked run', async () => {
     const { threadId, runId } = await locked();
     showResult(threadId);
@@ -104,6 +125,18 @@ describe('Result', () => {
       expect(page()).toContain('+54.05% wage per one more educ · borderline');
     });
     expect(screen.getByText(/Borderline: HC1 and HC3 disagree/)).toBeTruthy();
+  });
+
+  test('lists only the locked model’s tests about the variable of interest', async () => {
+    const { threadId, runId } = await locked();
+    await kit.store.actions.runTest(runId, { kind: 'joint', terms: ['exper', 'tenure'] });
+    await kit.store.actions.runTest(runId, { kind: 'joint', terms: ['educ', 'exper'] });
+    showResult(threadId);
+    await waitFor(() => {
+      expect(screen.getAllByText('The data reject educ = 0.1 at the 5 percent level.')).toHaveLength(1);
+    });
+    await settle();
+    expect(screen.getAllByText('The data reject educ = 0.1 at the 5 percent level.')).toHaveLength(1);
   });
 
   test('hypothesis tests include the variable of interest: one without it is refused, one with it runs and is listed', async () => {

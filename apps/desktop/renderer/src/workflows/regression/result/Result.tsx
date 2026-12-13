@@ -23,7 +23,6 @@ import {
   helperRequests,
   isRestrictionTest,
   pText,
-  seChoiceLabel,
   seName,
   termsOf,
   type Ask,
@@ -32,7 +31,7 @@ import {
   type TestItem,
   type TestOf,
 } from '../shared';
-import { LockedBar, NoLockedModel, focusIn, frameOf } from './locked';
+import { LockedBar, NoLockedModel, focusIn, frameOf, seOf } from './locked';
 import { conclusionOf, foundSign, signWord, sizeOf, type ShownCoef } from './reading';
 
 export function Result({ threadId }: { threadId: string }) {
@@ -69,8 +68,6 @@ type Props = {
   label: string | null;
 };
 
-const seOf = (run: Run) => seChoiceLabel(run.spec.se === 'cluster' ? { se: 'cluster', clusterBy: run.spec.clusterBy } : { se: run.spec.se });
-
 function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const key = usePlaceKey();
   const [view, setView] = useState<RunView | null>(null);
@@ -92,6 +89,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const direction = thread.estimand.expected?.sign;
   const about = (test: TestOf) => termsOf(test).some((term) => focusTerms.has(term));
 
+  // lookedAt is set once the bridge shows the run, so a Result opened while the lock was in flight reads it again then.
   useEffect(() => {
     let live = true;
     actions.runView(locked.id).then((next) => {
@@ -100,7 +98,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
     return () => {
       live = false;
     };
-  }, [locked.id]);
+  }, [locked.id, locked.lookedAt]);
 
   // The hypothesis tests already run on the locked model: those with the variable of interest or a term built from it.
   useEffect(() => {
@@ -118,7 +116,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
       live = false;
     };
     // The run's own tests are fixed when it is shown; a test added here joins the list as it runs.
-  }, [locked.id]);
+  }, [locked.id, locked.lookedAt]);
 
   useEffect(() => {
     if (!shown) return;
@@ -178,7 +176,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
                 <span className="nm" title={`${outcome} on ${locked.spec.regressors.join(', ')}`}>
                   {outcome} on {locked.spec.regressors.join(', ')}
                 </span>
-                <Chip>{seOf(locked)}</Chip>
+                <Chip>{seOf(locked.spec)}</Chip>
                 {label && (
                   <>
                     <Chip icon={label === 'Pre-specified' ? 'check' : undefined}>{label}</Chip>
