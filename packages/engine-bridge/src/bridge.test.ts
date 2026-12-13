@@ -517,7 +517,7 @@ describe('the project file', () => {
     const [runId, results] = records.at(-1) ?? [];
     expect(runId).toBe('A');
     expect(results?.result.coefs.find((c) => c.term === 'educ')?.estimate).toBeGreaterThan(1000);
-    expect(results?.tests.map((t) => t.test)).toEqual(['joint']);
+    expect(results?.tests).toEqual([{ request: joint(['educ']), result: expect.objectContaining({ test: 'joint' }) as unknown }]);
   });
 
   it('re-estimates once the estimand turns small-sample, and not otherwise', async () => {

@@ -1,6 +1,6 @@
 // The renderer ↔ main API. Main parses every input with these schemas; the preload exposes only these channels.
 import { z } from 'zod';
-import { runResults } from './engine';
+import { initResult, runResults } from './engine';
 import { logEntry } from './log';
 import { fileFormat, isoTime, project, projectGroup, sha256 } from './model';
 
@@ -8,6 +8,8 @@ const id = z.string().min(1);
 const none = z.undefined();
 const done = z.void();
 const projectId = z.strictObject({ projectId: id });
+// The library versions the engine reported: a .ctrs file records them, and opening one compares them (5.11).
+const versions = initResult.shape.versions;
 
 export const pickedFile = z.strictObject({ name: id, format: fileFormat, bytes: z.instanceof(Uint8Array) });
 export type PickedFile = z.infer<typeof pickedFile>;
@@ -37,6 +39,8 @@ export type AppInfo = z.infer<typeof appInfo>;
 
 export const channels = {
   'app:info': { input: none, output: appInfo },
+  // After app:closeRequested, once the open project is closed: the app quits.
+  'app:quit': { input: none, output: done },
   // The update check, the only request that leaves the app in Phase 1 (section 6).
   'app:checkUpdate': { input: none, output: z.strictObject({ version: id, url: z.url() }).nullable() },
   'settings:get': { input: none, output: settings },
@@ -57,7 +61,7 @@ export const channels = {
   // Starts a new project's working copy, filed in a group from the start when groupId is set.
   'project:create': { input: z.strictObject({ project, groupId: id.nullable() }), output: done },
   // path null: show the open dialog; null when cancelled.
-  'project:open': { input: z.strictObject({ path: id.nullable() }), output: openedProject.nullable() },
+  'project:open': { input: z.strictObject({ path: id.nullable(), versions }), output: openedProject.nullable() },
   // Working copies a crash left behind, which the app offers to restore.
   'project:recoverable': { input: none, output: z.array(z.strictObject({ projectId: id, name: id, savedAt: isoTime })) },
   'project:restore': { input: projectId, output: openedProject },
@@ -71,9 +75,15 @@ export const channels = {
   // A run's full results for the project file; write-only, so hidden numbers never travel back to the renderer.
   'project:recordResults': { input: projectId.extend({ runId: id, results: runResults }), output: done },
   // Writes the .ctrs file (temporary file, then rename); as: always ask where. null when the dialog is cancelled.
-  'project:save': { input: projectId.extend({ as: z.boolean() }), output: z.strictObject({ path: id }).nullable() },
-  // Asks Save, Don't save or Cancel for a project never saved; Don't save deletes the working copy.
-  'project:close': { input: projectId, output: z.enum(['closed', 'cancelled']) },
+  // analysis: analysis.py, from the engine's exportPython, which main can't run. A saved project saved as another file
+  // becomes a new project under a new id, filed in the same group; the old file keeps its own.
+  'project:save': {
+    input: projectId.extend({ as: z.boolean(), analysis: z.string(), versions }),
+    output: z.strictObject({ path: id, projectId: id }).nullable(),
+  },
+  // Writes a saved project's .ctrs file; asks Save, Don't save or Cancel for a project never saved, where Don't save
+  // deletes the working copy.
+  'project:close': { input: projectId.extend({ analysis: z.string(), versions }), output: z.enum(['closed', 'cancelled']) },
 } satisfies Record<string, { input: z.ZodType; output: z.ZodType }>;
 
 export type Channels = typeof channels;
@@ -81,9 +91,11 @@ export type Channel = keyof Channels;
 export type ChannelInput<C extends Channel> = z.infer<Channels[C]['input']>;
 export type ChannelOutput<C extends Channel> = z.infer<Channels[C]['output']>;
 
-/** Messages main sends unprompted: a .ctrs opened from the OS or the File menu. */
+/** Messages main sends unprompted: a .ctrs opened from the OS or the File menu, and the window closing or the app quitting while a project is open. */
 export const events = {
   'project:openRequested': z.strictObject({ path: id }),
+  // The store closes the project as Close does, then sends app:quit; Cancel keeps the app running (5.11).
+  'app:closeRequested': z.undefined(),
 } satisfies Record<string, z.ZodType>;
 export type AppEvent = keyof typeof events;
 

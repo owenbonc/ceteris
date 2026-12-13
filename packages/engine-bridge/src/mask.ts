@@ -1,8 +1,7 @@
 // Rule 5's withholding, as pure functions from full results to the views the UI receives.
 import type { CoefView, FitView, HelperRequest, HelperView, Run, RunView, TermRecipe, TestRequest, TestView, Visibility } from '@ceteris/contracts';
 import type { EstimateResult, HelperResult, TestResult } from '@ceteris/contracts/engine';
-
-const outputs = (recipe: TermRecipe): string[] => (recipe.kind === 'dummies' ? recipe.params.dummies.map((d) => d.name) : [recipe.name]);
+import { sameModel, termNames } from '@ceteris/project';
 
 /** The focus and every term built from it, however indirectly: powers, logs, rescales, interactions, dummies. */
 export function builtFrom(focus: string, recipes: TermRecipe[]): Set<string> {
@@ -11,7 +10,7 @@ export function builtFrom(focus: string, recipes: TermRecipe[]): Set<string> {
     grew = false;
     for (const recipe of recipes) {
       if (recipe.inputs.some((input) => hidden.has(input))) {
-        for (const name of outputs(recipe)) {
+        for (const name of termNames(recipe)) {
           if (!hidden.has(name)) {
             hidden.add(name);
             grew = true;
@@ -21,20 +20,6 @@ export function builtFrom(focus: string, recipes: TermRecipe[]): Set<string> {
     }
   }
   return hidden;
-}
-
-const sorted = (values: readonly number[] | readonly string[] | undefined) => JSON.stringify([...(values ?? [])].sort());
-
-/** Same estimand, data, terms and sample: only the SE type can differ. */
-function sameModel(a: Run, b: Run): boolean {
-  return (
-    a.threadId === b.threadId &&
-    a.pipelineHash === b.pipelineHash &&
-    a.recipeHash === b.recipeHash &&
-    a.spec.outcome === b.spec.outcome &&
-    sorted(a.spec.regressors) === sorted(b.spec.regressors) &&
-    sorted(a.spec.excludeRows) === sorted(b.spec.excludeRows)
-  );
 }
 
 export function visibility(run: Run, revealed: Iterable<Run>): Visibility {
