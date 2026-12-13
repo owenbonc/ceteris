@@ -93,8 +93,7 @@ export const diagnoseResult = z.strictObject({
   fitted: z.array(z.number()),
   residuals: z.array(z.number()),
   leverage: z.array(z.number()),
-  // null where a row fits itself exactly (leverage 1), as when a dummy is 1 for that row alone.
-  cooks: z.array(z.number().nullable()),
+  cooks: z.array(z.number()),
   qq: z.strictObject({ theoretical: z.array(z.number()), sample: z.array(z.number()) }),
   vif: z.array(z.strictObject({ term: name, value: z.number() })),
 });
@@ -145,7 +144,7 @@ export const testResult = z.strictObject({
   // The nested run it compares with.
   against: name.optional(),
   classical: statP.optional(),
-  hc3: statP.optional(),
+  hc3: statP.extend({ oneSidedP: z.number().optional() }).optional(),
 });
 export type TestResult = z.infer<typeof testResult>;
 

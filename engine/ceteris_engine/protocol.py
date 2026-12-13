@@ -214,7 +214,7 @@ def _run_test(p: dict[str, Any]) -> Any:
     spec, small_sample, held = _spec(p, "spec"), _flag(p, "smallSample"), _frame(p)
     kind = test["kind"]
     if kind in DIAGNOSTICS:
-        return diagnose.diagnostic_test(held.frame, spec, kind)
+        return diagnose.diagnostic_test(held.frame, spec, kind, small_sample=small_sample)
     if kind in RESTRICTIONS:
         return refine.restriction_test(held.frame, spec, test, small_sample=small_sample)
     against = _object(test, "against")
@@ -417,7 +417,7 @@ _TESTS: dict[str, dict[str, _Shape]] = {kind: {} for kind in DIAGNOSTICS} | {
 _HELPERS: dict[str, dict[str, _Shape]] = {
     "logs": {"term": _NAME},
     "quadratic": {"term": _NAME, "square": _NAME, "at?": _NUMBER},
-    "interaction": {"term": _NAME, "by": _NAME, "interaction": _NAME, "at": _Each(_NUMBER)},
+    "interaction": {"term": _NAME, "by": _NAME, "interaction": _NAME, "at?": _Each(_NUMBER)},
 }
 
 

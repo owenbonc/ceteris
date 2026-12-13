@@ -5,6 +5,7 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 import statsmodels.api as sm
+from scipy.sparse.csgraph import connected_components
 from statsmodels.regression.linear_model import RegressionResultsWrapper
 
 from .. import EngineError
@@ -12,8 +13,10 @@ from ..contracts import EstimateResult, ModelSpec
 
 # Rule 10: a model under this many observations carries the HC3 column, and its conclusion follows HC3.
 SMALL_SAMPLE = 250
-# A row with leverage this close to 1 fits itself exactly, so HC2, HC3 and its Cook's distance are undefined.
+# A row with leverage this close to 1 alone identifies a term, so robust SEs for that term mean nothing.
 SELF_FIT = 1 - 1e-8
+# A residual sum of squares this small a share of the total is a perfect fit, within rounding.
+EXACT_FIT = 1e-12
 
 
 class Sample(NamedTuple):
@@ -21,25 +24,30 @@ class Sample(NamedTuple):
 
     endog: pd.Series
     exog: pd.DataFrame  # "const" first, then the regressors
-    groups: np.ndarray | None  # cluster codes, for cluster-robust SEs
+    groups: np.ndarray | None
     lost: dict[str, int]  # rows each variable's missing values cost
 
 
 class Fit(NamedTuple):
     sample: Sample
-    model: RegressionResultsWrapper  # under the spec's SE type
+    model: RegressionResultsWrapper
     classical: RegressionResultsWrapper
     hc3: RegressionResultsWrapper | None  # the small-sample column (rule 10)
 
 
+class Conclusion(NamedTuple):
+    rejects: bool
+    borderline: str
+
+
 def listed(names: list[str]) -> str:
-    """Names as a sentence lists them: "a", "a and b", "a, b and c"."""
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     """The rows OLS uses: spec's excludeRows left out, then every row missing a model variable. Refuses what OLS
-    can't estimate: absent or text variables, too few rows, perfect collinearity (MLR.3), a single cluster."""
+    can't estimate: absent or text variables, too few rows, a constant outcome, perfect collinearity (MLR.3), no more
+    clusters than slopes, a term that one row alone identifies (leverage 1), and a perfect fit."""
     outcome, regressors, cluster = spec["outcome"], spec["regressors"], spec.get("clusterBy")
     names = list(dict.fromkeys([outcome, *regressors, *([cluster] if cluster else [])]))
     absent = [name for name in names if name not in frame.columns]
@@ -54,6 +62,7 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     kept = frame.loc[~frame.index.isin(spec.get("excludeRows", [])), names]
     lost = {name: int(kept[name].isna().sum()) for name in names}
     rows = kept.dropna()
+    endog = rows[outcome].astype(float)
     exog = sm.add_constant(rows[regressors].astype(float), has_constant="add")
     if len(rows) <= exog.shape[1]:
         raise EngineError(
@@ -61,30 +70,70 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             f"The model has {exog.shape[1]} coefficients but only {len(rows)} complete rows, and OLS needs more rows "
             "than coefficients.",
         )
+    if endog.nunique() < 2:
+        raise EngineError(
+            "bad-request",
+            f"The outcome, {outcome}, takes one value in every row the model uses, so there is nothing to explain.",
+        )
     collinear = _collinear(exog)
     if collinear:
-        named = listed(["the intercept" if term == "const" else term for term in collinear])
         raise EngineError(
             "collinear",
-            f"{named[0].upper()}{named[1:]} are perfectly collinear: one is an exact combination of the others, so "
-            "their separate effects can't be estimated (MLR.3). Leave one of them out.",
-            terms=collinear,
+            " ".join(
+                f"Perfectly collinear: {_named(terms)}. One is an exact combination of the others, so their separate "
+                "effects can't be estimated (MLR.3). Leave one of them out."
+                for terms in collinear
+            ),
+            terms=list(dict.fromkeys(term for terms in collinear for term in terms)),
         )
     groups = pd.factorize(rows[cluster])[0] if cluster else None
-    if groups is not None and groups.max() < 1:
-        raise EngineError("bad-request", f"Cluster-robust SEs need at least two groups, and {cluster} has one here.")
-    return Sample(rows[outcome].astype(float), exog, groups, lost)
+    if groups is not None and groups.max() + 1 <= exog.shape[1] - 1:
+        raise EngineError(
+            "bad-request",
+            f"Cluster-robust SEs need more clusters than slopes: {cluster} has {groups.max() + 1} here and the model "
+            f"has {exog.shape[1] - 1}. Cluster by a column with more groups or pick another SE type.",
+        )
+    q = np.linalg.qr(exog.to_numpy())[0]
+    exact = (q**2).sum(axis=1) >= SELF_FIT
+    if exact.any():
+        positions = exog.index[exact].astype(str).tolist()
+        where = f"row {positions[0]}" if len(positions) == 1 else f"rows {listed(positions)}"
+        identified = {term for terms in _collinear(exog[~exact]) for term in terms}
+        terms = [term for term in exog.columns[1:] if term in identified]
+        raise EngineError(
+            "bad-request",
+            f"The model fits {where} exactly (leverage 1): {listed(terms)} can't be estimated from the other rows, so "
+            "robust standard errors mean nothing there, as when a dummy is 1 for one row only. Combine the category "
+            "with another, leave the term out, or filter the row out.",
+        )
+    y = endog.to_numpy()
+    residuals = y - q @ (q.T @ y)
+    if residuals @ residuals <= EXACT_FIT * ((y - y.mean()) ** 2).sum():
+        raise EngineError(
+            "bad-request",
+            f"The regressors fit {outcome} exactly, with no residual left to estimate standard errors from, as when "
+            f"{outcome} or a rescale of it is among them. Leave out the regressor that restates {outcome}.",
+        )
+    return Sample(endog, exog, groups, lost)
 
 
-def _collinear(exog: pd.DataFrame) -> list[str]:
-    """The terms in an exact linear relation: those the null space of the column-scaled design involves."""
-    norms = np.linalg.norm(exog.to_numpy(), axis=0)
-    if not norms.all():
-        # An all-zero column is a constant, collinear with the intercept.
-        return ["const", *exog.columns[norms == 0]]
-    _, singular, vt = np.linalg.svd(exog.to_numpy() / norms, full_matrices=False)
-    rank = int((singular > singular[0] * max(exog.shape) * np.finfo(float).eps).sum())
-    return list(exog.columns[(np.abs(vt[rank:]) > 1e-8).any(axis=0)])
+def _named(terms: list[str]) -> str:
+    return listed(["the intercept" if term == "const" else term for term in terms])
+
+
+def _collinear(exog: pd.DataFrame) -> list[list[str]]:
+    """Each independent set of terms in an exact linear relation: a connected part of the null space of the
+    column-scaled design. A set of one is a column of zeros, a constant, so the intercept joins it."""
+    x = exog.to_numpy()
+    norms = np.linalg.norm(x, axis=0)
+    # QR first, so the SVD gives every null vector even when x has fewer rows than columns.
+    _, singular, vt = np.linalg.svd(np.linalg.qr(x / np.where(norms == 0, 1, norms), mode="r"))
+    rank = int((singular > singular[0] * max(x.shape) * np.finfo(float).eps).sum())
+    linked = np.abs(vt[rank:].T @ vt[rank:]) > 1e-8
+    _, labels = connected_components(linked, directed=False)
+    involved = linked.diagonal()
+    sets = [list(exog.columns[involved & (labels == label)]) for label in dict.fromkeys(labels[involved])]
+    return [["const", *terms] if len(terms) == 1 else terms for terms in sets]
 
 
 def ols(endog: pd.Series, exog: pd.DataFrame | np.ndarray, se: str, groups: np.ndarray | None):
@@ -97,23 +146,35 @@ def ols(endog: pd.Series, exog: pd.DataFrame | np.ndarray, se: str, groups: np.n
 
 
 def fit(frame: pd.DataFrame, spec: ModelSpec, *, small_sample: bool) -> Fit:
-    """spec under its SE type, classically, and under HC3 when small_sample is set or the model has under 250 rows."""
     s = sample(frame, spec)
     se = spec["se"]
     model = ols(s.endog, s.exog, se, s.groups)
     classical = model if se == "classical" else ols(s.endog, s.exog, "classical", None)
     small = small_sample or len(s.endog) < SMALL_SAMPLE
-    if (small or se in ("HC2", "HC3")) and (classical.get_influence().hat_matrix_diag >= SELF_FIT).any():
-        raise EngineError(
-            "bad-request",
-            "Some rows fit the model exactly, as when a dummy is 1 for only one row, so HC2 and HC3 standard errors "
-            "are undefined. Merge that category with another or leave the term out.",
-        )
     return Fit(s, model, classical, ols(s.endog, s.exog, "HC3", None) if small else None)
 
 
+def inference_df(results: RegressionResultsWrapper) -> int:
+    """The t and F tests' denominator degrees of freedom: the number of clusters less one under cluster SEs."""
+    return int(getattr(results, "df_resid_inference", results.df_resid))
+
+
+def conclusion(p: float, hc3: dict | None, se: str) -> Conclusion:
+    """Rule 10: with the HC3 column the conclusion follows HC3, borderline where the model's SEs disagree at 5%."""
+    if hc3 is None:
+        return Conclusion(p < 0.05, "")
+    rejects = hc3["p"] < 0.05
+    if (p < 0.05) == rejects:
+        return Conclusion(rejects, "")
+    label = {"classical": "classical SEs", "cluster": "cluster-robust SEs"}.get(se, se)
+    return Conclusion(
+        rejects,
+        f" Borderline: {label} and HC3 disagree at the 5 percent level, and the conclusion follows HC3, as it does "
+        "for every estimand with a model under 250 observations.",
+    )
+
+
 def wald(results: RegressionResultsWrapper, restrictions: np.ndarray, values: np.ndarray | None = None) -> dict:
-    """The Wald F test that restrictions @ coefficients equal values (zero by default), under results' SE type."""
     test = results.f_test(restrictions if values is None else (restrictions, values))
     return {"statistic": float(np.squeeze(test.fvalue)), "p": float(test.pvalue)}
 
@@ -150,7 +211,7 @@ def estimate(frame: pd.DataFrame, spec: ModelSpec, *, focus: str, small_sample: 
     overall = wald(f.model, slopes)
     return {
         "n": int(f.model.nobs),
-        "df": int(f.model.df_resid),
+        "df": inference_df(f.model),
         "rowsLost": f.sample.lost,
         "coefs": coefs,
         "r2": float(f.model.rsquared),

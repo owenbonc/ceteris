@@ -2,14 +2,13 @@ import json
 
 import numpy as np
 import pytest
-import wooldridge
 from reference import EXAMPLE_76, SE_TYPES, close, example76, native, printed, term
 from scipy import stats
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression.estimate import estimate
 
-# Equation (7.11) as printed: coefficient and classical SE. n = 526, R-squared .461.
+# Wooldridge 6e, (7.11) as reprinted in (8.6), whose exper SE .0055 his errata corrects to .0052.
 BOOK_76 = {
     "const": (".321", ".100"),
     "marrmale": (".213", ".055"),
@@ -86,14 +85,16 @@ def test_the_robust_f_matches_its_formula_worked_by_hand(wage):
     close(result["f"]["p"], stats.f.sf(f, k - 1, n - k))
 
 
-def test_cluster_robust_ses_match_native_statsmodels():
-    panel = wooldridge.data("wagepan")
+def test_cluster_robust_ses_match_native_statsmodels(wooldridge_data):
+    panel = wooldridge_data("wagepan")
     regressors = ["educ", "exper", "expersq", "union", "married", "black", "hisp"]
     model = {"outcome": "lwage", "regressors": regressors, "se": "cluster", "clusterBy": "nr"}
     result = estimate(panel, model, focus="union", small_sample=False)
     reference = native(panel, "lwage", regressors, "cluster", groups=panel["nr"].to_numpy())
-    assert result["clusterBy"] == "nr"
+    classical = native(panel, "lwage", regressors, "classical")
+    assert (result["clusterBy"], result["df"]) == ("nr", 544)
     for name, coef in coefs(result).items():
+        close(coef["classicalSe"], classical.bse[term(name)])
         close(coef["se"], reference.bse[term(name)])
         close(coef["t"], reference.tvalues[term(name)])
         close(coef["p"], reference.pvalues[term(name)])
@@ -102,8 +103,8 @@ def test_cluster_robust_ses_match_native_statsmodels():
     close(result["f"]["p"], reference.f_pvalue)
 
 
-def test_under_250_rows_every_number_carries_the_hc3_column_and_the_mde_follows_it():
-    gpa = wooldridge.data("gpa1")
+def test_under_250_rows_every_number_carries_the_hc3_column_and_the_mde_follows_it(wooldridge_data):
+    gpa = wooldridge_data("gpa1")
     regressors = ["hsGPA", "ACT", "skipped", "PC"]
     result = estimate(gpa, {"outcome": "colGPA", "regressors": regressors, "se": "HC1"}, focus="PC", small_sample=False)
     hc3 = native(gpa, "colGPA", regressors, "HC3")
@@ -142,7 +143,21 @@ def test_perfect_collinearity_stops_estimation_and_names_the_collinear_terms(wag
         estimate(frame, spec("HC1", [*EXAMPLE_76, "singmale"]), focus="marrfem", small_sample=False)
     assert raised.value.kind == "collinear"
     assert raised.value.fields["terms"] == ["const", "marrmale", "marrfem", "singfem", "singmale"]
-    assert "The intercept, marrmale, marrfem, singfem and singmale are perfectly collinear" in raised.value.message
+    assert raised.value.message == (
+        "Perfectly collinear: the intercept, marrmale, marrfem, singfem and singmale. One is an exact combination of "
+        "the others, so their separate effects can't be estimated (MLR.3). Leave one of them out."
+    )
+
+
+def test_independent_collinear_sets_are_named_as_written_each_with_its_own_fix(wage):
+    frame = wage.assign(singmale=(1 - wage.female) * (1 - wage.married), Educ12=wage.educ * 12)
+    with pytest.raises(EngineError) as raised:
+        estimate(frame, spec("HC1", [*EXAMPLE_76, "singmale", "Educ12"]), focus="marrfem", small_sample=False)
+    assert raised.value.fields["terms"] == ["const", "marrmale", "marrfem", "singfem", "singmale", "educ", "Educ12"]
+    message = raised.value.message
+    assert "Perfectly collinear: the intercept, marrmale, marrfem, singfem and singmale. One is" in message
+    assert "Perfectly collinear: educ and Educ12. One is" in message
+    assert message.count("Leave one of them out.") == 2
 
 
 def test_a_variable_with_no_variation_left_is_collinear_with_the_intercept(wage):
@@ -152,13 +167,53 @@ def test_a_variable_with_no_variation_left_is_collinear_with_the_intercept(wage)
     assert raised.value.fields["terms"] == ["const", "female"]
 
 
-def test_hc3_refuses_a_row_that_fits_itself_exactly_while_hc1_estimates_it(wage):
+@pytest.mark.parametrize("se", SE_TYPES)
+@pytest.mark.parametrize("small_sample", [False, True])
+def test_a_term_one_row_alone_identifies_is_refused_naming_the_term_and_the_row(wage, se, small_sample):
     frame = wage.assign(only=0.0)
     frame.loc[5, "only"] = 1.0
-    model = spec("HC1", ["educ", "only"])
-    assert estimate(frame, model, focus="educ", small_sample=False)["n"] == 526
-    with pytest.raises(EngineError, match="HC2 and HC3 standard errors are undefined") as raised:
-        estimate(frame, model, focus="educ", small_sample=True)
+    with pytest.raises(EngineError) as raised:
+        estimate(frame, spec(se, ["educ", "only"]), focus="educ", small_sample=small_sample)
+    assert raised.value.kind == "bad-request"
+    assert raised.value.message.startswith(
+        "The model fits row 5 exactly (leverage 1): only can't be estimated from the other rows"
+    )
+    assert "Combine the category with another, leave the term out, or filter the row out." in raised.value.message
+
+
+def test_rows_that_alone_identify_terms_are_named_by_their_positions_in_the_original_file(wage):
+    frame = wage.assign(first=0.0, last=1.0)
+    frame.loc[5, "first"] = 1.0
+    frame.loc[9, "last"] = 0.0
+    with pytest.raises(EngineError) as raised:
+        estimate(frame.drop(index=[0, 1]), spec("HC1", ["educ", "first", "last"]), focus="educ", small_sample=False)
+    assert raised.value.message.startswith(
+        "The model fits rows 5 and 9 exactly (leverage 1): first and last can't be estimated from the other rows"
+    )
+
+
+def test_cluster_robust_ses_with_no_more_clusters_than_slopes_are_refused_with_both_counts(wage):
+    model = spec("cluster", clusterBy="female")
+    with pytest.raises(EngineError) as raised:
+        estimate(wage, model, focus="marrfem", small_sample=False)
+    assert raised.value.kind == "bad-request"
+    assert raised.value.message.startswith(
+        "Cluster-robust SEs need more clusters than slopes: female has 2 here and the model has 8."
+    )
+
+
+@pytest.mark.parametrize("restated", ["lwage", "lwage100"])
+def test_a_regressor_that_restates_the_outcome_is_refused(wage, restated):
+    frame = wage.assign(lwage100=wage.lwage * 100)
+    with pytest.raises(EngineError, match="The regressors fit lwage exactly") as raised:
+        estimate(frame, spec("HC1", ["educ", restated]), focus="educ", small_sample=False)
+    assert raised.value.kind == "bad-request"
+
+
+def test_a_constant_outcome_is_refused(wage):
+    model = {"outcome": "one", "regressors": ["educ"], "se": "HC1"}
+    with pytest.raises(EngineError, match="The outcome, one, takes one value in every row the model uses") as raised:
+        estimate(wage.assign(one=1.0), model, focus="educ", small_sample=False)
     assert raised.value.kind == "bad-request"
 
 

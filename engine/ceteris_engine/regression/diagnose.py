@@ -1,5 +1,7 @@
 """Check (5.6): the diagnostic tests and the plots and tables behind the assumption cards."""
 
+from typing import NamedTuple
+
 import numpy as np
 import pandas as pd
 from statsmodels.graphics.gofplots import ProbPlot
@@ -8,32 +10,38 @@ from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.stats.stattools import jarque_bera
 
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
-from .estimate import SELF_FIT, SMALL_SAMPLE, Sample, ols, sample
+from .estimate import SMALL_SAMPLE, Conclusion, Sample, conclusion, inference_df, ols, sample, wald
 
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
 LARGE = 10_000
 FEW = 100
 
-# Each test's name, what a rejection says and what a pass says.
+
+class _Says(NamedTuple):
+    name: str
+    rejected: str
+    passed: str
+
+
 _SAYS = {
-    "reset": (
+    "reset": _Says(
         "RESET",
         "powers of the fitted values help predict the outcome, so the functional form may miss a square, a log or "
         "an interaction",
         "no evidence that the functional form misses a nonlinearity. It checks functional form only, not omitted "
         "variables",
     ),
-    "breuschPagan": (
+    "breuschPagan": _Says(
         "Breusch-Pagan",
         "the error variance changes with the regressors (heteroskedasticity)",
         "no evidence that the error variance changes with the regressors",
     ),
-    "white": (
+    "white": _Says(
         "White's test",
         "the error variance changes with the fitted values (heteroskedasticity)",
         "no evidence that the error variance changes with the fitted values",
     ),
-    "jarqueBera": (
+    "jarqueBera": _Says(
         "Jarque-Bera",
         "the residuals don't look normally distributed",
         "no evidence against normally distributed residuals",
@@ -41,24 +49,28 @@ _SAYS = {
 }
 
 
-def _reading(kind: DiagnosticTest, p: float, n: int, se: str) -> str:
-    name, rejected, passed = _SAYS[kind]
-    rejects = p < 0.05
-    reading = f"{name} {'rejects' if rejects else "doesn't reject"} at the 5 percent level: "
-    reading += f"{rejected if rejects else passed}."
+def _reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: str, small: bool) -> str:
+    """small: the conclusion follows HC3 (rule 10), so the SEs it rests on are robust whatever the model's type."""
+    says, rejects = _SAYS[kind], verdict.rejects
+    reading = f"{says.name} {'rejects' if rejects else "doesn't reject"} at the 5 percent level: "
+    reading += f"{says.rejected if rejects else says.passed}.{verdict.borderline}"
     if kind in ("breuschPagan", "white") and rejects:
-        reading += (
-            " This model's classical SEs assume a constant variance."
-            if se == "classical"
-            else " Handled by robust SEs, which this model uses."
-        )
+        if small:
+            reading += (
+                " Handled by robust SEs: the conclusion follows HC3, since the estimand has a model under 250 "
+                "observations."
+            )
+        elif se == "classical":
+            reading += " This model's classical SEs assume a constant variance."
+        else:
+            reading += " Handled by robust SEs, which this model uses."
     if kind == "jarqueBera":
-        if se != "classical":
+        if small:
+            reading += " With the HC3 SEs the conclusion follows, inference relies on asymptotics, not normality."
+        elif se != "classical":
             reading += " With robust SEs, inference relies on asymptotics, not normality."
-        elif n >= SMALL_SAMPLE:
+        else:
             reading += " In a sample this large, inference relies on asymptotics, not normality."
-        elif rejects:
-            reading += " With classical SEs in a sample this small, t and F tests rely on normality."
     if rejects and n >= LARGE:
         reading += f" With {n:,} rows, tests reject departures too small to matter, so judge the size from the plot."
     if not rejects and n < FEW:
@@ -66,28 +78,31 @@ def _reading(kind: DiagnosticTest, p: float, n: int, se: str) -> str:
     return reading
 
 
-def _reset(s: Sample, spec: ModelSpec, fitted: pd.Series) -> dict:
-    exog = np.column_stack([s.exog, fitted**2, fitted**3])
+def _reset(s: Sample, se: str, fitted: pd.Series, small: bool) -> dict:
+    # Standardized, the powers span the same columns with far less collinearity, so every platform gets the same F.
+    z = (fitted - fitted.mean()) / fitted.std()
+    exog = np.column_stack([s.exog, z**2, z**3])
     powers = np.eye(2, exog.shape[1], k=exog.shape[1] - 2)
-    model = ols(s.endog, exog, spec["se"], s.groups).f_test(powers)
-    classical = ols(s.endog, exog, "classical", None).f_test(powers)
+    model = ols(s.endog, exog, se, s.groups)
     return {
-        "statistic": float(np.squeeze(model.fvalue)),
-        "df": [int(model.df_num), int(model.df_denom)],
-        "p": float(model.pvalue),
-        "classical": {"statistic": float(np.squeeze(classical.fvalue)), "p": float(classical.pvalue)},
+        **wald(model, powers),
+        "df": [2, inference_df(model)],
+        "classical": wald(ols(s.endog, exog, "classical", None), powers),
+        **({"hc3": wald(ols(s.endog, exog, "HC3", None), powers)} if small else {}),
     }
 
 
-def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest) -> TestResult:
-    """RESET (powers 2 and 3 of the fitted values, F form, under spec's SE type with the classical F beside it),
-    Breusch-Pagan and White's special form (LM, n times the auxiliary R-squared) or Jarque-Bera, with a plain-English
-    reading that accounts for sample size and the model's SE type."""
+def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, *, small_sample: bool) -> TestResult:
+    """RESET (powers 2 and 3 of the fitted values, F form, under spec's SE type with the classical F beside it and
+    HC3 when small_sample is set or the model has under 250 rows), Breusch-Pagan and White's special form (LM, n
+    times the auxiliary R-squared) or Jarque-Bera, with a plain-English reading that accounts for sample size and the
+    SEs the conclusion follows."""
     s = sample(frame, spec)
+    small = small_sample or len(s.endog) < SMALL_SAMPLE
     fit = ols(s.endog, s.exog, "classical", None)
     fitted, resid = fit.fittedvalues, fit.resid
     if kind == "reset":
-        result = _reset(s, spec, fitted)
+        result = _reset(s, spec["se"], fitted, small)
     elif kind == "jarqueBera":
         statistic, p, _, _ = jarque_bera(resid)
         result = {"statistic": float(statistic), "df": [2], "p": float(p)}
@@ -96,27 +111,24 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest) 
         regressors = s.exog if kind == "breuschPagan" else np.column_stack([np.ones(len(fitted)), fitted, fitted**2])
         statistic, p, _, _ = het_breuschpagan(resid, regressors)
         result = {"statistic": float(statistic), "df": [regressors.shape[1] - 1], "p": float(p)}
-    return {"test": kind, **result, "reading": _reading(kind, result["p"], len(s.endog), spec["se"])}
+    verdict = conclusion(result["p"], result.get("hc3"), spec["se"])
+    return {"test": kind, **result, "reading": _reading(kind, verdict, len(s.endog), spec["se"], small)}
 
 
 def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     """Residuals against fitted values, Q-Q points of the studentized residuals, VIF per term, and leverage and
-    Cook's distance per row. A row that fits itself exactly (leverage 1) has no Cook's distance and no Q-Q point."""
+    Cook's distance per row."""
     s = sample(frame, spec)
     fit = ols(s.endog, s.exog, "classical", None)
     influence = fit.get_influence()
-    leverage = influence.hat_matrix_diag
-    defined = leverage < SELF_FIT
-    with np.errstate(divide="ignore", invalid="ignore"):
-        cooks = influence.cooks_distance[0]
-        qq = ProbPlot(influence.resid_studentized_internal[defined])
+    qq = ProbPlot(influence.resid_studentized_internal)
     exog = s.exog.to_numpy()
     return {
         "rows": s.exog.index.tolist(),
         "fitted": fit.fittedvalues.tolist(),
         "residuals": fit.resid.tolist(),
-        "leverage": leverage.tolist(),
-        "cooks": [float(d) if ok else None for d, ok in zip(cooks, defined, strict=True)],
+        "leverage": influence.hat_matrix_diag.tolist(),
+        "cooks": influence.cooks_distance[0].tolist(),
         "qq": {"theoretical": qq.theoretical_quantiles.tolist(), "sample": qq.sample_quantiles.tolist()},
         "vif": [
             {"term": term, "value": float(variance_inflation_factor(exog, i))}

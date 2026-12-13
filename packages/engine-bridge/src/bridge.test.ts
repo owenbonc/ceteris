@@ -121,8 +121,9 @@ const testResult = (test: TestResult['test'], terms?: string[]): TestResult => (
   p: secret(),
   reading: `reading ${String(secret())}`,
   ...(terms && { terms }),
+  oneSidedP: secret(),
   classical: { statistic: secret(), p: secret() },
-  hc3: { statistic: secret(), p: secret() },
+  hc3: { statistic: secret(), p: secret(), oneSidedP: secret() },
 });
 
 function fakeEngine() {

@@ -1,6 +1,7 @@
 """Specification and hypothesis tests (5.5, 5.7) and the interpretation helpers."""
 
 from collections.abc import Callable
+from typing import NamedTuple, TypedDict
 
 import numpy as np
 import pandas as pd
@@ -9,16 +10,35 @@ from statsmodels.regression.linear_model import RegressionResultsWrapper
 
 from .. import EngineError
 from ..contracts import HelperRequest, HelperResult, ModelSpec, TermRecipe, TestRequest, TestResult
-from .estimate import Fit, fit, listed, sample, wald
+from .estimate import Conclusion, Fit, conclusion, fit, inference_df, listed, sample, wald
 
-type Restriction = dict  # {combination: [{term, weight}], value}
+
+class Weighted(TypedDict):
+    term: str
+    weight: float
+
+
+class Restriction(TypedDict):
+    combination: list[Weighted]
+    value: float
+
+
+class _Says(NamedTuple):
+    rejected: str
+    passed: str
+
+
+class _LogForm(NamedTuple):
+    form: str
+    weight: float
+
+
 type Measure = Callable[[RegressionResultsWrapper], tuple[float, float, list[float]]]
 
 _CONFOUNDER = " For a causal question, a confounder belongs in the model whatever its significance."
 
 
 def _written(restriction: Restriction) -> str:
-    """The null as written, such as "educ - exper = 0"."""
     text = ""
     for part in restriction["combination"]:
         weight = part["weight"]
@@ -34,6 +54,10 @@ def _matter(terms: list[str]) -> str:
 
 def _terms(restrictions: list[Restriction]) -> list[str]:
     return list(dict.fromkeys(part["term"] for r in restrictions for part in r["combination"]))
+
+
+def _all_zero(restrictions: list[Restriction]) -> bool:
+    return all(len(r["combination"]) == 1 and r["value"] == 0 for r in restrictions)
 
 
 def _matrix(f: Fit, restrictions: list[Restriction]) -> tuple[np.ndarray, np.ndarray]:
@@ -53,37 +77,20 @@ def _matrix(f: Fit, restrictions: list[Restriction]) -> tuple[np.ndarray, np.nda
     return matrix, np.array([r["value"] for r in restrictions], dtype=float)
 
 
-def _df(results: RegressionResultsWrapper) -> int:
-    """The t and F tests' denominator degrees of freedom: the number of clusters less one under cluster SEs."""
-    return int(getattr(results, "df_resid_inference", results.df_resid))
+def _reading(verdict: Conclusion, says: _Says, restrictions: list[Restriction]) -> str:
+    if verdict.rejects:
+        return says.rejected + verdict.borderline
+    return says.passed + (_CONFOUNDER if _all_zero(restrictions) else "") + verdict.borderline
 
 
-def _conclusion(p: float, hc3: dict | None, se: str) -> tuple[bool, str]:
-    """Whether the test rejects at 5 percent, following HC3 when the model has its column (rule 10), and the
-    borderline note when the model's SEs and HC3 disagree."""
-    if hc3 is None:
-        return p < 0.05, ""
-    rejects = hc3["p"] < 0.05
-    if (p < 0.05) == rejects:
-        return rejects, ""
-    label = {"classical": "classical SEs", "cluster": "cluster-robust SEs"}.get(se, se)
-    return rejects, (
-        f" Borderline: {label} and HC3 disagree at the 5 percent level, and the conclusion follows HC3, as it does "
-        "for every estimand with a model under 250 observations."
-    )
-
-
-def _f_test(f: Fit, se: str, restrictions: list[Restriction], says: tuple[str, str]) -> dict:
-    """A Wald F test under the model's SE type, the classical F and HC3 beside it; says: the reading on a rejection
-    and on a pass."""
+def _f_test(f: Fit, se: str, restrictions: list[Restriction], says: _Says) -> dict:
     matrix, values = _matrix(f, restrictions)
     model = wald(f.model, matrix, values)
     hc3 = wald(f.hc3, matrix, values) if f.hc3 is not None else None
-    rejects, note = _conclusion(model["p"], hc3, se)
     return {
         **model,
-        "df": [len(restrictions), _df(f.model)],
-        "reading": (says[0] if rejects else says[1]) + note,
+        "df": [len(restrictions), inference_df(f.model)],
+        "reading": _reading(conclusion(model["p"], hc3, se), says, restrictions),
         "terms": _terms(restrictions),
         "hypothesis": ", ".join(map(_written, restrictions)),
         "classical": wald(f.classical, matrix, values),
@@ -92,35 +99,32 @@ def _f_test(f: Fit, se: str, restrictions: list[Restriction], says: tuple[str, s
 
 
 def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None) -> dict:
-    """The t test of one linear combination, with the one-sided p in the expected sign's direction."""
     matrix, values = _matrix(f, [restriction])
     hypothesis = _written(restriction)
 
-    def t(results: RegressionResultsWrapper) -> dict:
+    def t(results: RegressionResultsWrapper, *, one_sided: bool) -> dict:
         test = results.t_test((matrix, values))
-        return {"statistic": float(np.squeeze(test.tvalue)), "p": float(test.pvalue)}
+        result = {"statistic": float(np.squeeze(test.tvalue)), "p": float(test.pvalue)}
+        if one_sided and direction is not None:
+            tail = stats.t.sf if direction == "+" else stats.t.cdf
+            result["oneSidedP"] = float(tail(result["statistic"], inference_df(results)))
+        return result
 
-    model, hc3 = t(f.model), t(f.hc3) if f.hc3 is not None else None
-    rejects, note = _conclusion(model["p"], hc3, se)
-    reading = (
-        f"The data reject {hypothesis} at the 5 percent level."
-        if rejects
-        else f"No evidence at the 5 percent level against {hypothesis}."
+    model, hc3 = t(f.model, one_sided=True), t(f.hc3, one_sided=True) if f.hc3 is not None else None
+    says = _Says(
+        f"The data reject {hypothesis} at the 5 percent level.",
+        f"No evidence at the 5 percent level against {hypothesis}.",
     )
-    result = {
+    return {
         "test": "linear",
         **model,
-        "df": [_df(f.model)],
-        "reading": reading + note,
+        "df": [inference_df(f.model)],
+        "reading": _reading(conclusion(model["p"], hc3, se), says, [restriction]),
         "terms": _terms([restriction]),
         "hypothesis": hypothesis,
-        "classical": t(f.classical),
+        "classical": t(f.classical, one_sided=False),
         **({"hc3": hc3} if hc3 is not None else {}),
     }
-    if direction is not None:
-        tail = stats.t.sf if direction == "+" else stats.t.cdf
-        result["oneSidedP"] = float(tail(model["statistic"], _df(f.model)))
-    return result
 
 
 def restriction_test(frame: pd.DataFrame, spec: ModelSpec, test: TestRequest, *, small_sample: bool) -> TestResult:
@@ -131,17 +135,20 @@ def restriction_test(frame: pd.DataFrame, spec: ModelSpec, test: TestRequest, *,
     if test["kind"] == "linear":
         return _t_test(f, se, test, test.get("direction"))
     if test["kind"] == "restrictions":
-        says = (
+        says = _Says(
             "The data reject these restrictions together at the 5 percent level.",
             "No evidence at the 5 percent level against these restrictions together.",
         )
         return {"test": "restrictions", **_f_test(f, se, test["restrictions"], says)}
-    zero = [{"combination": [{"term": term, "weight": 1}], "value": 0} for term in test["terms"]]
-    says = (
+    says = _Says(
         f"{_matter(test['terms'])} at the 5 percent level.",
-        f"No evidence at the 5 percent level that {_matter(test['terms'])}.{_CONFOUNDER}",
+        f"No evidence at the 5 percent level that {_matter(test['terms'])}.",
     )
-    return {"test": "joint", **_f_test(f, se, zero, says)}
+    return {"test": "joint", **_f_test(f, se, _zero(test["terms"]), says)}
+
+
+def _zero(terms: list[str]) -> list[Restriction]:
+    return [{"combination": [{"term": term, "weight": 1}], "value": 0} for term in terms]
 
 
 def nested_test(
@@ -158,11 +165,19 @@ def nested_test(
     if smaller_spec["outcome"] != spec["outcome"]:
         raise EngineError("bad-request", "The runs explain different outcomes, so an F test can't compare them.")
     lacking = [term for term in smaller_spec["regressors"] if term not in spec["regressors"]]
+    extra = [term for term in spec["regressors"] if term not in smaller_spec["regressors"]]
+    if lacking and not extra:
+        raise EngineError(
+            "bad-request",
+            f"The other run has every term this run has, plus {listed(lacking)}, so it is the bigger run: ask for the "
+            "test on it.",
+        )
     if lacking:
         raise EngineError(
-            "bad-request", f"This run lacks {listed(lacking)}, which the other run has, so the runs don't nest."
+            "bad-request",
+            f"This run lacks {listed(lacking)}, which the other run has, and has {listed(extra)}, which the other "
+            "lacks, so the runs don't nest.",
         )
-    extra = [term for term in spec["regressors"] if term not in smaller_spec["regressors"]]
     if not extra:
         raise EngineError("bad-request", "The runs have the same terms, so there is no difference to test.")
     small_n = len(sample(smaller, smaller_spec).endog)
@@ -184,12 +199,11 @@ def nested_test(
         if small_n != n
         else ""
     )
-    zero = [{"combination": [{"term": term, "weight": 1}], "value": 0} for term in extra]
-    says = (
+    says = _Says(
         f"{_matter(extra)} at the 5 percent level.{rows_note}",
-        f"No evidence at the 5 percent level that {_matter(extra)}.{rows_note}{_CONFOUNDER}",
+        f"No evidence at the 5 percent level that {_matter(extra)}.{rows_note}",
     )
-    return {"test": "nested", **_f_test(f, spec["se"], zero, says), "against": against}
+    return {"test": "nested", **_f_test(f, spec["se"], _zero(extra), says), "against": against}
 
 
 def _with_ci(f: Fit, measure: Measure) -> dict:
@@ -202,8 +216,6 @@ def _with_ci(f: Fit, measure: Measure) -> dict:
 
 
 def _combination(weights: dict[str, float]) -> Measure:
-    """A linear combination of coefficients, through the t test of its value."""
-
     def measure(results: RegressionResultsWrapper) -> tuple[float, float, list[float]]:
         test = results.t_test(np.array([[weights.get(name, 0.0) for name in results.model.exog_names]]))
         return float(np.squeeze(test.effect)), float(np.squeeze(test.sd)), np.squeeze(test.conf_int()).tolist()
@@ -230,21 +242,25 @@ def _turning_point(term: str, square: str) -> Measure:
         point = -b1 / (2 * b2)
         gradient = np.array([-1 / (2 * b2), b1 / (2 * b2**2)])
         se = float(np.sqrt(gradient @ results.cov_params().loc[[term, square], [term, square]].to_numpy() @ gradient))
-        half = stats.t.ppf(0.975, _df(results)) * se
+        half = stats.t.ppf(0.975, inference_df(results)) * se
         return float(point), se, [float(point - half), float(point + half)]
 
     return measure
 
 
-# Which log reading a term gets, by whether the outcome and the term are logs: the form and the effect's weight on b.
-_LOG_FORMS = {(True, False): ("log-level", 100.0), (True, True): ("log-log", 1.0), (False, True): ("level-log", 0.01)}
+_LOG_FORMS = {
+    (True, False): _LogForm("log-level", 100.0),
+    (True, True): _LogForm("log-log", 1.0),
+    (False, True): _LogForm("level-log", 0.01),
+}
 
 
 def helper(
     frame: pd.DataFrame, spec: ModelSpec, request: HelperRequest, *, recipes: list[TermRecipe], small_sample: bool
 ) -> HelperResult:
     """Log readings, a quadratic's marginal effect and turning point (delta method), or an interaction's effect at
-    values, each with its SE and confidence interval under spec's SE type. recipes tell which terms are logs."""
+    values of by (its sample mean unless values are given), each with its SE and confidence interval under spec's SE
+    type. recipes tell which terms are logs."""
     f = fit(frame, spec, small_sample=small_sample)
     exog = f.sample.exog
     absent = [request[key] for key in ("term", "square", "interaction") if key in request and request[key] not in exog]
@@ -257,8 +273,8 @@ def helper(
         form = _LOG_FORMS.get((spec["outcome"] in logs, term in logs))
         if form is None:
             raise EngineError("bad-request", f"Neither {term} nor the outcome is a log, so there is no log reading.")
-        result = {"kind": "logs", "form": form[0], "effect": _with_ci(f, _combination({term: form[1]}))}
-        if form[0] == "log-level":
+        result = {"kind": "logs", "form": form.form, "effect": _with_ci(f, _combination({term: form.weight}))}
+        if form.form == "log-level":
             result["exact"] = _with_ci(f, _exact_percent(term))
         return result
 
@@ -279,5 +295,6 @@ def helper(
     by, product = request["by"], request["interaction"]
     if by not in frame or not np.allclose(exog[product], exog[term] * frame.loc[exog.index, by]):
         raise EngineError("bad-request", f"{product} isn't {term} times {by}, so there is no interaction reading.")
-    effects = [{"at": value, **_with_ci(f, _combination({term: 1.0, product: value}))} for value in request["at"]]
+    values = request.get("at", [float(frame.loc[exog.index, by].mean())])
+    effects = [{"at": value, **_with_ci(f, _combination({term: 1.0, product: value}))} for value in values]
     return {"kind": "interaction", "effects": effects}
