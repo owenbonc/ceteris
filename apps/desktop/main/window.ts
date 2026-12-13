@@ -9,7 +9,7 @@ const SURFACE = { light: '#fff' };
 
 // The top strip's height (shell.css .top) and the traffic lights' own.
 const STRIP = 56;
-const LIGHTS = 16;
+const LIGHTS = 14;
 
 export function windowOptions(platform: NodeJS.Platform): BrowserWindowConstructorOptions {
   const backgroundColor = SURFACE[MODE];

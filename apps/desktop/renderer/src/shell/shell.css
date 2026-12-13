@@ -1,7 +1,26 @@
 /* The shell: the window's layout, the sidebar and rail, the start screen, the step frame and Settings. */
 .app {
+  --rail: 64px;
   display: flex;
   height: 100%;
+}
+/* On macOS the window has no title bar of its own (SPEC §6), so its top strip drags it. The strip is as tall as the
+   traffic lights' area, which is nothing in full screen and on Windows and Linux, and it sits behind the page, so it
+   takes no click. It comes first in the page: what follows can only take away from it. */
+.drag-strip {
+  position: fixed;
+  inset: 0 0 auto;
+  height: env(titlebar-area-height, 0px);
+  z-index: -1;
+  -webkit-app-region: drag;
+}
+/* What sits in the strip and takes a click, and what opens over it. */
+.brand button,
+.top :is(button, a, input),
+.frame-notices,
+.scrim,
+.menu {
+  -webkit-app-region: no-drag;
 }
 .main {
   flex: 1;
@@ -24,6 +43,10 @@
   gap: var(--space-2);
   padding: var(--space-3) var(--space-5) 0;
   flex: none;
+}
+/* Beside the rail, the main area's top starts inside the traffic lights' area: its first words start after it. */
+.side-wrap[hidden]:has(.side) ~ .main :is(.top, .frame-notices) {
+  padding-left: max(var(--space-5), calc(env(titlebar-area-x, 0px) - var(--rail)));
 }
 .work {
   flex: 1;
@@ -50,17 +73,19 @@
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  padding: 14px var(--space-3);
+  /* The brand row's centre is the top bar's, 28px down, where the traffic lights sit on macOS. */
+  padding: 10px var(--space-3) 14px;
   gap: 2px;
   min-height: 0;
 }
 .rail {
-  width: 64px;
+  width: var(--rail);
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 14px 0;
+  /* Narrower than the traffic lights' area, so its buttons start under it. */
+  padding: max(14px, calc(env(titlebar-area-height, 0px) + var(--space-1))) 0 14px;
   gap: 10px;
 }
 .rail-end {
@@ -72,8 +97,9 @@
   gap: var(--space-2);
   font-weight: 600;
   font-size: var(--text-lg);
-  /* The 32px fold button ends 4px in, so its centre sits in the right-end column. */
-  padding: 2px calc(var(--slot-centre) - 16px) 10px 6px;
+  /* The 32px fold button ends 4px in, so its centre sits in the right-end column. The mark starts after the traffic
+     lights' area, which runs from the window's edge. */
+  padding: 2px calc(var(--slot-centre) - 16px) 14px max(6px, calc(env(titlebar-area-x, 0px) - var(--space-3)));
 }
 .brand-mark {
   flex: none;

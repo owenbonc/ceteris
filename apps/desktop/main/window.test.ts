@@ -7,8 +7,8 @@ const css = (file: string) => readFileSync(path.join(import.meta.dirname, '../re
 /** A declaration's value inside the first rule for selector. */
 const declared = (sheet: string, selector: string, property: string) => new RegExp(`${selector} \\{[^}]*?\\s${property}: ([^;]+);`).exec(sheet)?.[1];
 const strip = Number.parseInt(declared(css('shell/shell.css'), '\\.top', 'height') ?? '', 10);
-// The close, minimise and zoom buttons' own height, in every macOS release Electron supports.
-const LIGHTS = 16;
+// The close, minimise and zoom buttons' own height, as the built app measures it on macOS 26 and later.
+const LIGHTS = 14;
 
 test('on macOS the app’s surface runs to the top edge, with the traffic lights centred in the top strip’s height', () => {
   const options = windowOptions('darwin');

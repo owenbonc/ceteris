@@ -103,6 +103,7 @@ export function App() {
     <CSPProvider disableStyleElements>
       <TipProvider>
         <div className="app">
+          <div className="drag-strip" />
           <Sidebar />
           <main className={screen.screen === 'start' || (screen.screen === 'estimand' && session?.project.datasets.length === 0) ? 'main main-glow' : 'main'}>
             {(failure || engine.state === 'failed') && (
