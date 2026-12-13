@@ -19,9 +19,9 @@ import {
   type Thread,
   type VariableRef,
 } from '@ceteris/contracts';
-import { builtFrom, columnName, logColumns, sameRef, termNames, variableName } from './variables';
+import { sameRef, termNames, variableName } from './variables';
 
-export { builtFrom, columnName, logColumns, sameRef, termNames, variableName, type LogColumn } from './variables';
+export { columnName, sameRef, termNames, variableName } from './variables';
 export {
   chanceLines,
   countLine,
@@ -87,7 +87,7 @@ export const estimated = (project: Project, threadId: string) => project.runs.so
 const blankEstimand: Estimand = { text: '', outcome: null, focus: null, unit: null, reading: null, expected: null };
 
 function freshThread(id: string, dataset: string | null, estimand: Estimand): Thread {
-  return { id, dataset, estimand, smallSample: false, lockedRunId: null, reached: ['estimand'], lockLog: [], cards: [], robustness: [], focusLogs: [] };
+  return { id, dataset, estimand, smallSample: false, lockedRunId: null, reached: ['estimand'], lockLog: [], cards: [], robustness: [] };
 }
 
 export function createProject({ id, name, track, now }: { id: string; name: string; track: Project['track']; now: string }): Project {
@@ -180,24 +180,21 @@ export type ColumnType = { kind: 'log'; logOf: string } | { kind: Exclude<Column
 
 /**
  * Changes no data and no run: a run's frame comes from its snapshots, and the helpers read the type as it is now. A log
- * of an estimand's variable of interest, or of a term built from it, joins that estimand's focusLogs, so it stays
- * hidden whatever its type says later (rule 5, 5.1).
+ * column retyped stays in logHistory, so rule 5 keeps hiding it while what it is the log of is hidden (5.1).
  */
 export function setColumnType(project: Project, { dataset, column, type }: { dataset: string; column: string; type: ColumnType }): Project {
-  const { meta, clean, terms } = datasetOf(project, dataset);
-  const before = meta.columns.find((c) => c.name === column);
+  const before = datasetOf(project, dataset).meta.columns.find((c) => c.name === column);
   if (!before) throw new Error(`The dataset has no column ${column}.`);
   if (type.kind === 'log' && !type.logOf.trim()) throw new Error('A log column names the variable it is the log of.');
   const typed: ColumnType = type.kind === 'log' ? { kind: 'log', logOf: type.logOf.trim() } : { kind: type.kind };
   const retyped = (c: ColumnMeta): ColumnMeta => ({ name: c.name, ...typed, ...(c.description !== undefined && { description: c.description }) });
-  const marks = (t: Thread): boolean => {
-    const focus = t.dataset === dataset && t.estimand.focus && variableName(t.estimand.focus, clean, terms);
-    if (before.kind !== 'log' || !focus || t.focusLogs.includes(column)) return false;
-    const hidden = builtFrom([focus, ...t.focusLogs.map((c) => columnName(c, clean))], terms, logColumns(meta.columns, clean));
-    return hidden.has(columnName(before.logOf, clean));
-  };
-  const next = updateDataset(project, dataset, (d) => ({ ...d, meta: { ...d.meta, columns: d.meta.columns.map((c) => (c.name === column ? retyped(c) : c)) } }));
-  return { ...next, threads: next.threads.map((t) => (marks(t) ? { ...t, focusLogs: [...t.focusLogs, column] } : t)) };
+  const edge = before.kind === 'log' && !(typed.kind === 'log' && typed.logOf === before.logOf) ? { column, of: before.logOf } : null;
+  return updateDataset(project, dataset, (d) => ({
+    ...d,
+    meta: { ...d.meta, columns: d.meta.columns.map((c) => (c.name === column ? retyped(c) : c)) },
+    logHistory:
+      !edge || d.logHistory.some((l) => l.column === edge.column && l.of === edge.of) ? d.logHistory : [...d.logHistory, edge],
+  }));
 }
 
 export function newEstimand(
@@ -256,8 +253,7 @@ export function pickDataset(project: Project, { threadId, dataset, now }: { thre
   if (estimated(project, threadId)) throw new Error('An estimand keeps its dataset once it has been estimated (5.4).');
   datasetOf(project, dataset);
   return {
-    // Its focusLogs named the old dataset's columns.
-    project: updateThread(project, threadId, (t) => ({ ...t, dataset, focusLogs: [] })),
+    project: updateThread(project, threadId, (t) => ({ ...t, dataset })),
     entries: [{ type: 'datasetPicked', at: now, threadId, dataset }],
   };
 }
@@ -272,8 +268,7 @@ export function editEstimand(project: Project, { threadId, estimand }: { threadI
   if (fixed && estimated(project, threadId)) {
     throw new Error('The outcome, variable of interest and expected sign are fixed at the estimand’s first estimate (5.4).');
   }
-  // focusLogs were logs of the old variable of interest, which may be a control now.
-  return updateThread(project, threadId, (t) => ({ ...t, estimand, focusLogs: sameRef(before.focus, estimand.focus) ? t.focusLogs : [] }));
+  return updateThread(project, threadId, (t) => ({ ...t, estimand }));
 }
 
 const sortedRows = (spec: ModelSpec) => [...(spec.excludeRows ?? [])].sort((a, b) => a - b);
