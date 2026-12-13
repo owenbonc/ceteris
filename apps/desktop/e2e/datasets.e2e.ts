@@ -1,10 +1,12 @@
 // Data, Clean and Summary on the real app: WAGE1 from the File menu through all three steps, then a synthetic survey
 // file with every health problem (criteria 2 and 3), added with the Datasets heading's plus.
+import type { OpenedProject } from '@ceteris/contracts';
+import { lock } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launch, openSample } from './support';
+import { invoke, launch, openSample, saveTo } from './support';
 
 // Untracked: every state at Owen's full screen and at the smallest window (SPEC section 10).
 const shots = path.join(import.meta.dirname, 'screenshots');
@@ -129,12 +131,119 @@ test('Summary on WAGE1 shows statistics, a distribution and correlations, and a 
   const stats = page.locator('.su-stats');
   await expect(stats.getByRole('row', { name: /^educ/ })).toContainText('12.56');
   await expect(page.getByRole('img', { name: /^Histogram of/ })).toBeVisible();
-  await expect(page.locator('.su-corr tbody tr').first()).toBeVisible();
+  // With no estimand yet, the correlation table waits for the columns the user chooses (5.3).
+  await expect(page.locator('.su-corr')).toContainText('Choose columns to correlate.');
+  await page.getByRole('button', { name: 'Columns to correlate' }).click();
+  for (const name of ['educ', 'exper']) await page.getByRole('menuitemcheckbox', { name, exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.su-corr tbody tr')).toHaveCount(2);
   await shoot('summary');
   await page.getByRole('button', { name: 'Scatter plot of any pair' }).click();
   await expect(page.getByText(/Raw correlation/)).toBeVisible();
   await expect(page.getByRole('img', { name: /^Scatter plot of/ })).toBeVisible();
   await shoot('summary-pair');
+});
+
+const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
+const sidebar = () => page.getByRole('complementary', { name: 'Sidebar', exact: true });
+
+/** A File menu item, clicked as the user clicks it. */
+const fileMenu = (label: string) =>
+  ceteris.evaluate(({ Menu }, item) => {
+    const found = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu?.items.find((m) => m.label === item);
+    if (!found) throw new Error(`The File menu has no ${item}.`);
+    (found.click as () => void)();
+  }, label);
+
+/** The saved project as main reads it, opened and closed again without the window seeing it. */
+async function saved(file: string, change?: (opened: OpenedProject) => Promise<void>): Promise<OpenedProject> {
+  const opened = await invoke(page, 'project:open', { path: file, versions });
+  if (!opened) throw new Error(`${file} didn't open.`);
+  await change?.(opened);
+  await invoke(page, 'project:close', { projectId: opened.project.id, analysis: '', versions });
+  return opened;
+}
+
+const reopen = async (file: string) => {
+  await ceteris.evaluate(({ BrowserWindow }, target) => {
+    BrowserWindow.getAllWindows()[0]?.webContents.send('ceteris:project:openRequested', { path: target });
+  }, file);
+  await expect(sidebar().getByRole('button', { name: 'Datasets', exact: true })).toBeVisible({ timeout: 60_000 });
+};
+
+const toDataset = async (name: string, step: string) => {
+  // The dataset's entry comes after the project's own row, which may share its name.
+  const unfold = async (label: string) => {
+    const button = sidebar().getByRole('button', { name: label, exact: true }).last();
+    if ((await button.getAttribute('aria-expanded')) !== 'true') await button.click();
+  };
+  await unfold('Datasets');
+  await unfold(name);
+  await sidebar().getByRole('button', { name: step, exact: true }).first().click();
+};
+
+test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean change asks rule 3’s question and is recorded', async () => {
+  // Written through the estimand's own page.
+  await next('Next: Estimand');
+  await page.getByRole('textbox', { name: 'Question' }).fill('What is the return to a year of education?');
+  await page.getByRole('button', { name: 'Outcome: choose a variable' }).click();
+  await page.getByRole('menuitem', { name: /^lwage( |$)/ }).click();
+  await page.getByRole('button', { name: 'Variable of interest: choose a variable' }).click();
+  await page.getByRole('menuitem', { name: /^educ( |$)/ }).click();
+  await page.getByRole('combobox', { name: 'Unit of observation' }).fill('person');
+  await page.getByRole('radio', { name: 'Causal effect' }).click();
+  await page.getByRole('radio', { name: 'Positive' }).click();
+
+  await toDataset('WAGE1', 'Summary');
+  const lead = page.getByRole('region', { name: 'The outcome against the variable of interest' });
+  await expect(lead.getByRole('combobox', { name: 'Vertical axis' })).toHaveText(/lwage/);
+  await expect(lead.getByRole('combobox', { name: 'Horizontal axis' })).toHaveText(/educ/);
+  await expect(lead).toContainText(/Raw correlation 0\.4/);
+  await expect(page.locator('.su-corr thead')).toContainText('lwage');
+  await shoot('summary-lead');
+
+  // Estimated once on Model.
+  await next('Next: Estimand');
+  await page.getByRole('button', { name: 'Next: Model' }).click();
+  await page.getByRole('button', { name: 'Estimate', exact: true }).click();
+  await expect(page.locator('.res-table')).toBeVisible({ timeout: 60_000 });
+
+  // Locked and looked at as the store's lock records it, on the saved file, since Check's Lock lives in another worktree.
+  const file = path.join(dir, 'wage1.ctrs');
+  await saveTo(ceteris, file);
+  await fileMenu('Save');
+  await expect.poll(() => invoke(page, 'project:recent').then((recent) => recent.some((r) => r.path === file))).toBe(true);
+  await fileMenu('Close Project');
+  await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible();
+  await saved(file, async ({ project }) => {
+    const [thread, run] = [project.threads[0], project.runs[0]];
+    if (!thread || !run) throw new Error('The estimand has no run.');
+    const at = new Date().toISOString();
+    const locked = lock(project, { threadId: thread.id, runId: run.id, openCards: [], now: at });
+    await invoke(page, 'project:appendLog', { projectId: project.id, entries: [...locked.entries, { type: 'look', at, runId: run.id, threadId: thread.id }] });
+    await invoke(page, 'project:write', { project: locked.project });
+    await invoke(page, 'project:save', { projectId: project.id, as: false, analysis: '', versions });
+  });
+  await reopen(file);
+
+  await toDataset('WAGE1', 'Clean');
+  await page.getByRole('button', { name: 'Add a block' }).click();
+  await page.getByRole('menuitem', { name: /^Drop duplicates/ }).click();
+  await page.getByRole('button', { name: 'Add block' }).click();
+  const question = page.getByRole('alertdialog');
+  await expect(question).toContainText('the report will list this change as a sample change');
+  await shoot('clean-rule3');
+  await question.getByRole('button', { name: 'Apply change' }).click();
+  await expect(pipeline().locator('.cl-block')).toHaveCount(2);
+
+  await fileMenu('Save');
+  await fileMenu('Close Project');
+  await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible();
+  const { log } = await saved(file);
+  const look = log.findIndex((e) => e.type === 'look');
+  expect(log.slice(look)).toContainEqual(expect.objectContaining({ type: 'sampleChange', change: 'added', block: expect.objectContaining({ kind: 'dropDuplicates' }) }));
+  await reopen(file);
+  await toDataset('WAGE1', 'Data');
 });
 
 test('a second dataset gets its own steps, its overlap, and a health check that lists every problem with its block', async () => {
@@ -153,14 +262,25 @@ test('a second dataset gets its own steps, its overlap, and a health check that 
   await expect(health).toContainText('hours: 6 missing values');
   await expect(health).toContainText('2 duplicate rows');
   await expect(health).toContainText('country never varies');
+  // The first finding is selected, its rows beside the list (5.2).
+  const rows = page.getByRole('region', { name: 'The selected finding’s rows' });
+  await expect(rows).toContainText('hours missing');
+  await expect(rows).toContainText('6 rows');
+  await health.getByRole('button', { name: /income: −99 on 10 rows/ }).click();
+  await expect(rows).toContainText('income = −99');
+  await expect(rows).toContainText('10 rows · nearest other value 1,037');
+  await expect(rows.locator('tbody tr').first()).toContainText('-99');
   await shoot('clean-health');
 
   await health.getByRole('listitem').filter({ hasText: '“None”' }).getByRole('button', { name: 'Mark as missing' }).click();
   await expect(health.getByRole('listitem').filter({ hasText: '“None”' })).toContainText('Mark as missing added');
   await expect(pipeline()).toContainText('status = "None" · 15 values changed');
+  // The values it marks get their own Drop missing offer (criterion 3).
+  const made = health.getByRole('listitem').filter({ hasText: 'status: 15 values made missing' });
+  await expect(made.getByRole('button', { name: 'Drop missing' })).toBeVisible();
   await health.getByRole('button', { name: 'Drop duplicates' }).click();
   await expect(pipeline()).toContainText('exact repeats · drops 2');
-  await health.getByRole('button', { name: 'Drop missing' }).click();
+  await health.getByRole('listitem').filter({ hasText: 'hours: 6 missing values' }).getByRole('button', { name: 'Drop missing' }).click();
   await expect(pipeline()).toContainText('hours · drops 6');
   await shoot('clean-handled');
 

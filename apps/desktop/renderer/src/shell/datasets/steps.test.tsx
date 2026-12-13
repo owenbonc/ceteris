@@ -331,6 +331,18 @@ describe('Summary', () => {
     expect(store.requests.filter((r) => r.type === 'summarize' && (r.payload.correlate as string[]).length > 0)).toEqual([]);
   });
 
+  test('a pair picked before the estimand named its own gives way to the estimand’s pair', async () => {
+    const user = userEvent.setup();
+    open([]);
+    const { rerender } = render(<Summary dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: 'Scatter plot of any pair' }));
+    expect(await screen.findByRole('region', { name: 'Scatter plot' })).toBeTruthy();
+    open([], [thread('lwage', 'educ')]);
+    rerender(<Summary dataset={hash} />);
+    const lead = await screen.findByRole('region', { name: 'The outcome against the variable of interest' });
+    expect(within(lead).getByRole('combobox', { name: 'Vertical axis' }).textContent).toContain('lwage');
+  });
+
   test('the correlation table starts from the estimand’s outcome and variable of interest', async () => {
     open([], [thread('lwage', 'educ')]);
     render(<Summary dataset={hash} />);

@@ -32,8 +32,13 @@ export function Summary({ dataset: hash }: { dataset: string }) {
   const kinds = dataset && frame.data ? frameKinds(dataset.meta.columns, frame.data.meta.columns, dataset.clean) : null;
   const numbers = kinds?.filter((c) => isNumberKind(c.kind)).map((c) => c.name) ?? [];
   const lead = session ? leadingPair(session.project, hash) : null;
-  const [chosen, setChosen] = useDraft<string[] | null>(place, 'correlate', null);
-  const [pair, setPair] = useDraft<{ y: string; x: string } | null>(place, 'pair', null);
+  // The user's picks hold while the estimand's pair is the one they were made under; a newly named pair leads again (5.3).
+  const under = lead && `${lead.y}\n${lead.x}`;
+  const [picks, setPicks] = useDraft<{ under: string | null; correlate: string[] | null; pair: { y: string; x: string } | null }>(place, 'picks', { under, correlate: null, pair: null });
+  const held = picks.under === under ? picks : { under, correlate: null, pair: null };
+  const [chosen, pair] = [held.correlate, held.pair];
+  const setChosen = (correlate: string[]) => { setPicks({ ...held, correlate }); };
+  const setPair = (next: { y: string; x: string } | null) => { setPicks({ ...held, pair: next }); };
   // Starts from the estimand's pair when it names one, else from nothing until the user chooses (5.3).
   const correlate = (chosen ?? (lead ? [lead.y, lead.x] : [])).filter((c) => numbers.includes(c));
   const shownPair = pair ?? lead;
