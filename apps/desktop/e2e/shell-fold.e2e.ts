@@ -78,6 +78,8 @@ async function open(id: string) {
 async function shoot(name: string, part?: string) {
   for (const [width, height] of [[1512, 945], [1280, 800]] as const) {
     await page.setViewportSize({ width, height });
+    // A heading's chevron is still turning just after its fold.
+    await page.waitForFunction(() => (globalThis as unknown as { document: { getAnimations(): { playState: string }[] } }).document.getAnimations().every((animation) => animation.playState !== 'running'));
     await (part ? page.locator(part) : page).screenshot({ path: path.join(shots, `fold-${name}-${String(width)}.png`) });
   }
   await page.setViewportSize({ width: 1512, height: 945 });
@@ -231,7 +233,7 @@ test('on macOS a strip of the native title bar’s height drags the window and h
   await page.keyboard.press('Escape');
   for (const [width, height] of [[1512, 945], [1280, 800]] as const) {
     await page.setViewportSize({ width, height });
-    await page.screenshot({ path: path.join(shots, `fold-titlebar-corner-${String(width)}.png`), clip: { x: 0, y: 0, width: 520, height: 140 } });
+    await page.screenshot({ path: path.join(shots, `fold-titlebar-${String(width)}.png`), clip: { x: 0, y: 0, width, height: 120 } });
   }
 
   // In full screen the strip goes with the traffic lights, as the native bar does, and comes back with them.
