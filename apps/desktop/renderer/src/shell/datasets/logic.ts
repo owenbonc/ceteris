@@ -43,54 +43,38 @@ export function overlapLines(project: Project, hash: string): OverlapLine[] {
   return lines;
 }
 
+type Rows = { count: number; rows: number[]; handled: boolean };
+
+/** A health finding (5.2) and the block its one click adds; handled is the engine's: an enabled block does it. */
 export type Finding =
-  | { kind: 'missing'; column: string; count: number; block: CleanBlock | null; handled: boolean }
-  | { kind: 'code'; column: string; value: Cell; count: number; block: CleanBlock | null; handled: boolean }
-  | { kind: 'duplicates'; count: number; block: CleanBlock | null; handled: boolean }
+  | ({ kind: 'missing'; column: string; block: CleanBlock } & Rows)
+  | ({ kind: 'created'; column: string; block: CleanBlock } & Rows)
+  | ({ kind: 'code'; column: string; value: Cell; nearest: number | null; block: CleanBlock } & Rows)
+  | ({ kind: 'duplicates'; block: CleanBlock } & Rows)
   | { kind: 'constant'; column: string };
 
 /**
- * The health check's findings in the order 5.2 lists them, each with the block its one click adds to the end of the
- * pipeline, under the column's name there (after any Rename). handled: the pipeline already holds such a block.
+ * The health check's findings in the order 5.2 lists them, the missing values the pipeline creates beside those as
+ * loaded, each with the block its one click adds to the end of the pipeline under the column's name there.
  */
 export function findings(report: HealthReport, clean: CleanBlock[], newId: () => string): Finding[] {
-  const at = (column: string, index: number) => columnName(column, clean.slice(0, index));
-  const end = (column: string) => columnName(column, clean);
-  const has = (test: (block: CleanBlock, index: number) => boolean) => clean.some(test);
+  const drop = (column: string): CleanBlock => ({ id: newId(), enabled: true, kind: 'dropMissing', params: { columns: [columnName(column, clean)] } });
   return [
-    ...report.missing.map(({ column, count }): Finding => ({
-      kind: 'missing',
-      column,
-      count,
-      handled: has((b, i) => b.kind === 'dropMissing' && b.params.columns.includes(at(column, i))),
-      block: { id: newId(), enabled: true, kind: 'dropMissing', params: { columns: [end(column)] } },
-    })),
-    ...report.codes.map(({ column, value, count }): Finding => ({
-      kind: 'code',
-      column,
-      value,
-      count,
-      handled: has((b, i) => b.kind === 'markMissing' && b.params.columns.includes(at(column, i)) && b.params.values.includes(value)),
-      block: { id: newId(), enabled: true, kind: 'markMissing', params: { columns: [end(column)], values: [value] } },
-    })),
-    ...(report.duplicates > 0
-      ? [{ kind: 'duplicates', count: report.duplicates, handled: has((b) => b.kind === 'dropDuplicates'), block: { id: newId(), enabled: true, kind: 'dropDuplicates', params: {} } } as Finding]
-      : []),
+    ...report.missing.map((f): Finding => ({ kind: 'missing', ...f, block: drop(f.column) })),
+    ...report.created.map((f): Finding => ({ kind: 'created', ...f, block: drop(f.column) })),
+    ...report.codes.map(
+      (f): Finding => ({ kind: 'code', ...f, block: { id: newId(), enabled: true, kind: 'markMissing', params: { columns: [columnName(f.column, clean)], values: [f.value] } } }),
+    ),
+    ...(report.duplicates.count > 0 ? [{ kind: 'duplicates', ...report.duplicates, block: { id: newId(), enabled: true, kind: 'dropDuplicates', params: {} } } as Finding] : []),
     ...report.constant.map((column): Finding => ({ kind: 'constant', column })),
   ];
 }
 
-export type BlockEffect = PipelineResult['effects'][number];
+/** A finding's name, the same each time the check runs, so the one selected stays selected. */
+export const findingKey = (finding: Finding): string =>
+  finding.kind === 'duplicates' ? 'duplicates' : finding.kind === 'code' ? `code:${finding.column}:${String(finding.value)}` : `${finding.kind}:${finding.column}`;
 
-/** Rows left after each block, from the effects of the enabled ones; null for a block that is off. */
-export function rowsKept(rows: number, clean: CleanBlock[], effects: BlockEffect[]): (number | null)[] {
-  let left = rows;
-  return clean.map((block) => {
-    if (!block.enabled) return null;
-    left -= effects.find((e) => e.block === block.id)?.dropped ?? 0;
-    return left;
-  });
-}
+export type BlockEffect = PipelineResult['effects'][number];
 
 /** The pipeline with the block at from moved to to. */
 export function move<T>(list: T[], from: number, to: number): T[] {

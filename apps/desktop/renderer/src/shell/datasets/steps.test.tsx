@@ -3,7 +3,7 @@
 // first (rule 3), and Summary leads with the estimand's pair before any look.
 import type { CleanBlock, Dataset, LogEntry, Project, Thread } from '@ceteris/contracts';
 import { columnName, createProject } from '@ceteris/project';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
@@ -47,6 +47,7 @@ const { Summary } = await import('./Summary');
 const hash = 'a'.repeat(64);
 const columns = ['wage', 'lwage', 'educ'];
 // What the stand-in engine answers beside its defaults: a health report, and how many categories each column has.
+const healthy = { missing: [], codes: [], duplicates: { count: 0, rows: [], handled: false }, constant: [], created: [] };
 const said = { health: null as unknown, categories: 0, text: [] as string[] };
 
 function answer(type: string, payload: Record<string, unknown>): unknown {
@@ -57,13 +58,16 @@ function answer(type: string, payload: Record<string, unknown>): unknown {
         meta: { name: 'wage1.csv', format: 'csv', rows: 3, hash, columns: columns.map((name) => ({ name: columnName(name, payload.clean as CleanBlock[]), kind: said.text.includes(name) ? 'text' : 'numeric' })) },
         pipelineHash: key.pipeline,
         recipeHash: key.recipes,
-        effects: (payload.clean as CleanBlock[]).filter((b) => b.enabled).map((b) => ({ block: b.id, dropped: 1, changed: 0 })),
+        effects: (payload.clean as CleanBlock[]).filter((b) => b.enabled).map((b) => ({ block: b.id, dropped: 1, changed: 0, kept: 2 })),
         warnings: [],
       };
-    case 'rows':
-      return { total: 3, positions: [0, 1, 2], values: [[3.1, 1.131, 11], [3.24, 1.175, 12], [3, 1.099, 11]] };
+    case 'rows': {
+      const values = [[3.1, 1.131, 11], [3.24, 1.175, 12], [3, 1.099, 11]];
+      const positions = (payload.positions as number[] | undefined) ?? [0, 1, 2];
+      return { total: positions.length, positions, values: positions.map((p) => values[p]) };
+    }
     case 'healthCheck':
-      return said.health ?? { missing: [], codes: [], duplicates: 0, constant: [] };
+      return said.health ?? { ...healthy, duplicates: { ...healthy.duplicates } };
     case 'summarize': {
       const asked = payload.columns as { name: string }[];
       const correlate = payload.correlate as string[];
@@ -168,13 +172,42 @@ describe('Clean after a look', () => {
 
   test('a finding’s one-click block asks first, and Cancel commits nothing (rule 3)', async () => {
     const user = userEvent.setup();
-    said.health = { missing: [{ column: 'educ', count: 1 }], codes: [], duplicates: 0, constant: [] };
+    said.health = { ...healthy, missing: [{ column: 'educ', count: 1, rows: [2], handled: false }] };
     open([], [thread('wage', 'educ')], [look]);
     render(<Clean dataset={hash} />);
     await user.click(await screen.findByRole('button', { name: 'Drop missing' }));
     expect(screen.getByRole('alertdialog').textContent).toContain('sample change');
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(store.actions.changeClean).not.toHaveBeenCalled();
+  });
+});
+
+describe('a health finding', () => {
+  test('the first is selected when Clean opens with no block open, its rows beside the list from the engine by row number', async () => {
+    const user = userEvent.setup();
+    said.health = { ...healthy, codes: [{ column: 'wage', value: -99, nearest: 3, count: 212, rows: [0, 2], handled: false }], constant: ['educ'] };
+    open([]);
+    render(<Clean dataset={hash} />);
+    const card = await screen.findByRole('region', { name: 'The selected finding’s rows' });
+    expect(card.textContent).toContain('wage = −99');
+    expect(card.textContent).toContain('212 rows · nearest other value 3');
+    expect(card.textContent).toContain('210 more rows');
+    await waitFor(() => {
+      expect(store.requests).toContainEqual({ type: 'rows', payload: expect.objectContaining({ positions: [0, 2] }) as unknown });
+    });
+    expect(await within(card).findByText('3.1')).toBeTruthy();
+    expect(within(card).queryByText('3.24')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Add a block' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^Filter/ }));
+    expect(screen.queryByRole('region', { name: 'The selected finding’s rows' })).toBeNull();
+    expect(await screen.findByRole('textbox', { name: 'Value' })).toBeTruthy();
+  });
+
+  test('a block switched off un-ticks the finding it handled: the engine says what is handled', async () => {
+    said.health = { ...healthy, missing: [{ column: 'educ', count: 1, rows: [2], handled: true }] };
+    open([]);
+    render(<Clean dataset={hash} />);
+    expect(await screen.findByText(/Drop missing added/)).toBeTruthy();
   });
 });
 

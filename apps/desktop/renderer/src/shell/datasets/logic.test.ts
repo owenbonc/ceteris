@@ -1,7 +1,7 @@
 import type { CleanBlock, Dataset, LogEntry, Project, TermRecipe, Thread } from '@ceteris/contracts';
 import { createProject } from '@ceteris/project';
 import { describe, expect, it } from 'vitest';
-import { afterLook, filtersOutcome, findings, frameKinds, leadingPair, move, overlapLines, parseCell, rowsKept, typeOptions } from './logic';
+import { afterLook, filtersOutcome, findingKey, findings, frameKinds, leadingPair, move, overlapLines, parseCell, typeOptions } from './logic';
 
 const hash = (c: string) => c.repeat(64);
 const dataset = (h: string, name: string, columns: string[], overlap: Dataset['overlap'] = []): Dataset => ({
@@ -47,37 +47,28 @@ describe('Data', () => {
 });
 
 describe('Clean', () => {
+  const rows = (count: number, handled = false) => ({ count, rows: [0, 1], handled });
   const report = {
-    missing: [{ column: 'hours', count: 61 }],
-    codes: [{ column: 'status', value: 'None', count: 40 }],
-    duplicates: 14,
+    missing: [{ column: 'hours', ...rows(61) }],
+    codes: [{ column: 'status', value: 'None', nearest: null, ...rows(40, true) }],
+    duplicates: rows(14),
     constant: ['country'],
+    created: [{ column: 'income', ...rows(6) }],
   };
 
-  it('gives each finding its one-click block, and the constant column a note', () => {
-    const found = findings(report, [], newId);
-    expect(found.map((f) => f.kind)).toEqual(['missing', 'code', 'duplicates', 'constant']);
-    expect(found[0]).toMatchObject({ handled: false, block: { kind: 'dropMissing', params: { columns: ['hours'] } } });
-    expect(found[1]).toMatchObject({ block: { kind: 'markMissing', params: { columns: ['status'], values: ['None'] } } });
-    expect(found[2]).toMatchObject({ block: { kind: 'dropDuplicates' } });
-    expect(found[3]).toEqual({ kind: 'constant', column: 'country' });
+  it('gives each finding its one-click block under the column’s name at the end of the pipeline, and the constant column a note', () => {
+    const found = findings(report, [rename('hours', 'weekly_hours'), rename('income', 'pay')], newId);
+    expect(found.map((f) => f.kind)).toEqual(['missing', 'created', 'code', 'duplicates', 'constant']);
+    expect(found[0]).toMatchObject({ count: 61, rows: [0, 1], handled: false, block: { kind: 'dropMissing', params: { columns: ['weekly_hours'] } } });
+    expect(found[1]).toMatchObject({ column: 'income', block: { kind: 'dropMissing', params: { columns: ['pay'] } } });
+    expect(found[2]).toMatchObject({ handled: true, block: { kind: 'markMissing', params: { columns: ['status'], values: ['None'] } } });
+    expect(found[3]).toMatchObject({ count: 14, block: { kind: 'dropDuplicates' } });
+    expect(found[4]).toEqual({ kind: 'constant', column: 'country' });
+    expect(found.map(findingKey)).toEqual(['missing:hours', 'created:income', 'code:status:None', 'duplicates', 'constant:country']);
   });
 
-  it('names a renamed column by its new name, and ticks a finding its block handles', () => {
-    const clean = [rename('hours', 'weekly_hours')];
-    const [missing] = findings(report, clean, newId);
-    expect(missing).toMatchObject({ handled: false, block: { params: { columns: ['weekly_hours'] } } });
-    const handled = findings(report, [...clean, ...(missing && 'block' in missing && missing.block ? [missing.block] : [])], newId);
-    expect(handled[0]).toMatchObject({ handled: true });
-  });
-
-  it('counts the rows left after each enabled block', () => {
-    const blocks: CleanBlock[] = [
-      { id: 'a', enabled: true, kind: 'dropDuplicates', params: {} },
-      { id: 'b', enabled: false, kind: 'dropDuplicates', params: {} },
-      { id: 'c', enabled: true, kind: 'dropMissing', params: { columns: ['x'] } },
-    ];
-    expect(rowsKept(100, blocks, [{ block: 'a', dropped: 14, changed: 0 }, { block: 'c', dropped: 6, changed: 0 }])).toEqual([86, null, 80]);
+  it('lists no duplicates finding when no row repeats', () => {
+    expect(findings({ ...report, duplicates: rows(0) }, [], newId).map((f) => f.kind)).not.toContain('duplicates');
   });
 
   it('moves a block, and leaves the list when the move goes past an end', () => {

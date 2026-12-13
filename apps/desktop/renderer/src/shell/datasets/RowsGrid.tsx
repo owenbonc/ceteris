@@ -12,13 +12,14 @@ const OVERSCAN = 10;
 
 type Page = { positions: number[]; values: (Cell | null)[][] };
 
-export function RowsGrid({ frame, columns, total, label }: { frame: FrameKey; columns: string[]; total: number; label: string }) {
+/** positions: only these rows of the frame, such as a health finding's, total being their count. */
+export function RowsGrid({ frame, columns, total, positions, label }: { frame: FrameKey; columns: string[]; total: number; positions?: number[]; label: string }) {
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ top: 0, height: 600 });
   const [pages, setPages] = useState(() => new Map<number, Page>());
   const [error, setError] = useState<string | null>(null);
   const asked = useRef(new Set<number>());
-  const frameId = `${frame.dataset}/${frame.pipeline}/${frame.recipes}`;
+  const frameId = `${frame.dataset}/${frame.pipeline}/${frame.recipes}/${positions?.join(',') ?? ''}`;
   // Wide enough for the last row's number.
   const rowWidth = 32 + formatCount(total).length * 8;
 
@@ -56,7 +57,7 @@ export function RowsGrid({ frame, columns, total, label }: { frame: FrameKey; co
       asked.current.add(page);
       const asking = frameId;
       // A page that lands after scrolling on is still kept; one for a frame no longer shown is dropped.
-      engine.request('rows', { key: frame, offset: page * PAGE, limit: PAGE }).then(
+      engine.request('rows', { key: frame, offset: page * PAGE, limit: PAGE, ...(positions && { positions }) }).then(
         ({ positions, values }) => {
           if (shownFrame.current === asking) setPages((held) => new Map(held).set(page, { positions, values }));
         },

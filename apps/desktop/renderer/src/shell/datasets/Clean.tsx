@@ -10,14 +10,14 @@ import { Card, DecisionBar, EmptyState, Skeleton, StepBody } from '../../ui/card
 import { Teach } from '../../ui/explain';
 import { attempt } from '../../ui/failure';
 import { Select } from '../../ui/fields';
-import { formatCount } from '../../ui/format';
+import { formatCount, formatValue } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { Menu, MenuItem } from '../../ui/menu';
 import { ConfirmDialog } from '../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../ui/place';
-import { KIND_NAMES, afterLook, blockParams, filtersOutcome, isNumberKind, findings, move, parseCell, rowsKept, type BlockEffect, type Finding } from './logic';
-import { useAsLoaded, usePipeline, useRequest } from './requests';
+import { KIND_NAMES, afterLook, blockParams, filtersOutcome, findingKey, findings, isNumberKind, move, parseCell, type BlockEffect, type Finding } from './logic';
+import { useAsLoaded, usePipeline, useRequest, type Answer } from './requests';
 import { RowsGrid } from './RowsGrid';
 import { datasetLabel } from '../tree';
 import './datasets.css';
@@ -28,20 +28,25 @@ const newId = () => crypto.randomUUID();
 type Pending = { clean: CleanBlock[]; select?: string; move?: string };
 const NO_TERMS: never[] = [];
 
+type WithRows = Exclude<Finding, { kind: 'constant' }>;
+
 /** What the editor on the right holds: a block of the pipeline, or a new one not yet added. */
 type Editing = { id: string } | { fresh: CleanBlock['kind'] } | null;
 
 export function Clean({ dataset: hash }: { dataset: string }) {
   const session = useSession();
   const dataset = session?.project.datasets.find((d) => d.meta.hash === hash);
-  const [editing, setEditing] = useDraft<Editing>(usePlaceKey(), 'editing', null);
+  const place = usePlaceKey();
+  const [editing, setEditing] = useDraft<Editing>(place, 'editing', null);
+  // The finding whose rows show on the right while no block is open: null for the first, false for none.
+  const [picked, setPicked] = useDraft<string | false | null>(place, 'finding', null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [error, setError] = useState<string | null>(null);
   // A block moved from the keyboard, whose grip takes focus once the pipeline holds the move.
   const [moved, setMoved] = useState<string | null>(null);
   const loaded = useAsLoaded(hash);
-  const health = useRequest('healthCheck', loaded.data && { key: loaded.data.key });
   const current = usePipeline(hash, dataset?.clean ?? NO_TERMS, NO_TERMS);
+  const health = useLatest(useRequest('healthCheck', current.data && { key: current.data.key }));
   if (!session || !dataset) return null;
   const { clean } = dataset;
   const looked = afterLook(session.project, session.log, hash);
@@ -64,6 +69,9 @@ export function Clean({ dataset: hash }: { dataset: string }) {
 
   const selected = editing && 'id' in editing ? clean.findIndex((b) => b.id === editing.id) : -1;
   const effects = current.data?.effects ?? null;
+  const found = health.data && findings(health.data, clean, newId);
+  const withRows = found?.filter((f): f is WithRows => f.kind !== 'constant') ?? [];
+  const shown = editing === null && picked !== false ? (withRows.find((f) => findingKey(f) === picked) ?? withRows[0]) : undefined;
   return (
     <>
       <StepBody className="cl-step">
@@ -72,7 +80,17 @@ export function Clean({ dataset: hash }: { dataset: string }) {
             The health check looks only at whether the data is valid, never at how a column relates to the outcome. Each block works on rows, in order from the
             top, and the original data is never changed: turn a block off to see the data without it.
           </Teach>
-          <Health dataset={dataset} findings={health.data && findings(health.data, clean, newId)} error={health.error ?? loaded.error} onAdd={(block) => { change({ clean: [...clean, block], select: block.id }); }} />
+          <Health
+            dataset={dataset}
+            findings={found}
+            error={health.error ?? current.error}
+            selected={shown && findingKey(shown)}
+            onSelect={(finding) => {
+              setPicked(findingKey(finding));
+              setEditing(null);
+            }}
+            onAdd={(block) => { change({ clean: [...clean, block], select: block.id }); }}
+          />
           <Card
             className="ds-card cl-pipeline"
             title={
@@ -84,6 +102,7 @@ export function Clean({ dataset: hash }: { dataset: string }) {
             <Pipeline
               dataset={dataset}
               effects={effects}
+              used={current.data?.meta.rows ?? null}
               selected={editing && 'id' in editing ? editing.id : null}
               moved={moved}
               onSelect={(id) => { setEditing({ id }); }}
@@ -94,6 +113,9 @@ export function Clean({ dataset: hash }: { dataset: string }) {
             {error && <p className="pad small grid-error" role="alert">{error}</p>}
           </Card>
         </div>
+        {shown ? (
+          <FindingRows finding={shown} frame={loaded} onClose={() => { setPicked(false); }} />
+        ) : (
         <Editor
           key={editing === null ? 'none' : 'id' in editing ? editing.id : `fresh-${editing.fresh}`}
           dataset={dataset}
@@ -105,6 +127,7 @@ export function Clean({ dataset: hash }: { dataset: string }) {
           }}
           onClose={() => { setEditing(null); }}
         />
+        )}
       </StepBody>
       <DecisionBar back={<Button onClick={() => { actions.navigate({ screen: 'dataset', dataset: hash, step: 'data' }); }}>Back</Button>}>
         <Button variant="primary" trailingIcon="arrowr" onClick={() => { attempt(actions.reach({ screen: 'dataset', dataset: hash, step: 'summary' })); }}>
@@ -129,7 +152,28 @@ export function Clean({ dataset: hash }: { dataset: string }) {
   );
 }
 
-function Health({ dataset, findings: found, error, onAdd }: { dataset: Dataset; findings: Finding[] | null; error: string | null; onAdd: (block: CleanBlock) => void }) {
+/** The last answer while the next one runs, so the health check doesn't blink at each pipeline change. */
+function useLatest<T>(answer: Answer<T>): Answer<T> {
+  const last = useRef(answer);
+  if (answer.data !== null || answer.error !== null) last.current = answer;
+  return last.current;
+}
+
+function Health({
+  dataset,
+  findings: found,
+  error,
+  selected,
+  onSelect,
+  onAdd,
+}: {
+  dataset: Dataset;
+  findings: Finding[] | null;
+  error: string | null;
+  selected: string | undefined;
+  onSelect: (finding: Finding) => void;
+  onAdd: (block: CleanBlock) => void;
+}) {
   if (error) return <Card className="ds-card cl-health" title="Data health"><p className="pad grid-error">{error}</p></Card>;
   if (!found) {
     return (
@@ -167,22 +211,26 @@ function Health({ dataset, findings: found, error, onAdd }: { dataset: Dataset; 
       }
     >
       <ul className="cl-findings">
-        {found.map((finding, i) => (
-          <li key={i} className="cl-finding">
+        {found.map((finding) => (
+          <li key={findingKey(finding)} className={cx('cl-finding', findingKey(finding) === selected && 'cl-selected')}>
             <Icon name={finding.kind === 'constant' ? 'info' : finding.handled ? 'check' : 'flag'} small />
-            <span className="cl-finding-text">{describe(finding, dataset.meta.rows)}</span>
+            {finding.kind === 'constant' ? (
+              <span className="cl-finding-text">{describe(finding, dataset.meta.rows)}</span>
+            ) : (
+              <button type="button" className="cl-finding-text cl-open" aria-current={findingKey(finding) === selected ? 'true' : undefined} onClick={() => { onSelect(finding); }}>
+                {describe(finding, dataset.meta.rows)}
+              </button>
+            )}
             {finding.kind === 'constant' ? (
               <InfoLink entry="collinear" />
             ) : finding.handled ? (
               <span className="small muted cl-added">
-                <Icon name="check" small /> {finding.block && KIND_NAMES[finding.block.kind]} added
+                <Icon name="check" small /> {KIND_NAMES[finding.block.kind]} added
               </span>
             ) : (
-              finding.block && (
-                <Button icon="plus" className="cl-add" onClick={() => { if (finding.block) onAdd(finding.block); }}>
-                  {KIND_NAMES[finding.block.kind]}
-                </Button>
-              )
+              <Button icon="plus" className="cl-add" onClick={() => { onAdd(finding.block); }}>
+                {KIND_NAMES[finding.block.kind]}
+              </Button>
             )}
           </li>
         ))}
@@ -202,6 +250,15 @@ function describe(finding: Finding, rows: number): ReactNode {
             {finding.column}: {formatCount(finding.count)} missing value{finding.count === 1 ? '' : 's'}
           </b>{' '}
           · of {formatCount(rows)} rows
+        </>
+      );
+    case 'created':
+      return (
+        <>
+          <b>
+            {finding.column}: {formatCount(finding.count)} value{finding.count === 1 ? '' : 's'} made missing
+          </b>{' '}
+          · by Mark as missing
         </>
       );
     case 'code':
@@ -231,6 +288,60 @@ function describe(finding: Finding, rows: number): ReactNode {
   }
 }
 
+/** A finding's rows from the data as loaded, the first of them in a grid, so the user can judge it before adding its block. */
+function FindingRows({
+  finding,
+  frame,
+  onClose,
+}: {
+  finding: WithRows;
+  frame: ReturnType<typeof useAsLoaded>;
+  onClose: () => void;
+}) {
+  const more = finding.count - finding.rows.length;
+  const title = findingTitle(finding);
+  return (
+    <Card
+      className="ds-card cl-editor"
+      aria-label="The selected finding’s rows"
+      title={
+        <>
+          {title}
+          <span className="sub">
+            {formatCount(finding.count)} row{finding.count === 1 ? '' : 's'}
+            {finding.kind === 'code' && finding.nearest !== null && ` · nearest other value ${formatValue(finding.nearest)}`}
+          </span>
+        </>
+      }
+      actions={<IconButton icon="x" label="Close" onClick={onClose} />}
+    >
+      {frame.data ? (
+        <RowsGrid frame={frame.data.key} columns={frame.data.meta.columns.map((c) => c.name)} total={finding.rows.length} positions={finding.rows} label={`Rows of ${title}`} />
+      ) : (
+        frame.error && <p className="pad grid-error">{frame.error}</p>
+      )}
+      {more > 0 && (
+        <p className="pad small muted tn">
+          {formatCount(more)} more row{more === 1 ? '' : 's'}
+        </p>
+      )}
+    </Card>
+  );
+}
+
+function findingTitle(finding: WithRows): string {
+  switch (finding.kind) {
+    case 'missing':
+      return `${finding.column} missing`;
+    case 'created':
+      return `${finding.column} made missing`;
+    case 'code':
+      return `${finding.column} = ${value(finding.value)}`;
+    case 'duplicates':
+      return 'Duplicate rows';
+  }
+}
+
 const KINDS: CleanBlock['kind'][] = ['dropMissing', 'filter', 'markMissing', 'dropDuplicates', 'rename'];
 const KIND_HINTS: Record<CleanBlock['kind'], string> = {
   dropMissing: 'Drops rows missing any chosen column',
@@ -243,6 +354,7 @@ const KIND_HINTS: Record<CleanBlock['kind'], string> = {
 function Pipeline({
   dataset,
   effects,
+  used,
   selected,
   moved,
   onSelect,
@@ -252,6 +364,7 @@ function Pipeline({
 }: {
   dataset: Dataset;
   effects: BlockEffect[] | null;
+  used: number | null;
   selected: string | null;
   moved: string | null;
   onSelect: (id: string) => void;
@@ -269,8 +382,6 @@ function Pipeline({
     list.current?.querySelector<HTMLElement>(`[data-block="${moved}"] .cl-grip`)?.focus();
     onFocused();
   }, [moved]);
-  const kept = effects && rowsKept(meta.rows, clean, effects);
-  const used = kept ? (kept.findLast((k) => k !== null) ?? meta.rows) : null;
   const bar = (rows: number | null, off = false) => (
     <span className={cx('cl-bar', off && 'cl-bar-off')} aria-hidden="true">
       {rows !== null && meta.rows > 0 && <span style={{ width: `${String((rows / meta.rows) * 100)}%` }} />}
@@ -354,8 +465,8 @@ function Pipeline({
               )}
             </button>
             {outcome && <InfoLink entry="sample" />}
-            {bar(block.enabled ? (kept?.[i] ?? null) : null, !block.enabled)}
-            <span className="cl-count tn">{block.enabled ? count(kept?.[i] ?? null) : ''}</span>
+            {bar(block.enabled ? (effect?.kept ?? null) : null, !block.enabled)}
+            <span className="cl-count tn">{block.enabled ? count(effect?.kept ?? null) : ''}</span>
             <IconButton icon="trash" size="sm" label={`Delete ${name}`} onClick={() => { onChange({ clean: clean.filter((b) => b.id !== block.id) }); }} />
           </li>
         );
