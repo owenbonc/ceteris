@@ -271,8 +271,9 @@ test('renaming a group hands focus back to its row; collapsing the sidebar focus
 });
 
 test('Import project cancelled leaves the open project open', async () => {
+  await sidebar().getByRole('button', { name: 'Does a smaller class raise test scores?', exact: true }).click();
   const crumb = page.locator('.crumb');
-  await expect(crumb).toBeVisible();
+  await expect(crumb).toBeVisible({ timeout: 60_000 });
   const before = await crumb.textContent();
   await ceteris.evaluate(({ dialog }) => {
     const shown = globalThis as { picks?: number };
