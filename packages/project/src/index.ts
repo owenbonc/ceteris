@@ -21,7 +21,7 @@ import {
 } from '@ceteris/contracts';
 import { sameRef, termNames, variableName } from './variables';
 
-export { sameRef, termNames, variableName } from './variables';
+export { columnName, sameRef, termNames, variableName } from './variables';
 export {
   chanceLines,
   countLine,

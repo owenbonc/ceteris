@@ -105,45 +105,51 @@ def column_meta(table: Table) -> list[ColumnMeta]:
 
 
 def _logs(numeric: pd.DataFrame) -> dict[str, str]:
-    """Each column that is log(x) for another column x on every row where both are present and x is positive, to the
-    rounding the file stored them with, x taking more than one value there. Pairs are screened on a few rows first."""
     values = numeric.to_numpy(dtype=float, na_value=np.nan)
     screen = values[np.unique(np.linspace(0, len(values) - 1, min(len(values), _SCREEN_ROWS)).astype(int))]
-    fits, evidence = _log_fits(screen, screen)
+    places = _decimal_places(screen)
     found: dict[str, str] = {}
-    for y, x in zip(*np.nonzero(fits & evidence), strict=True):
-        if numeric.columns[y] in found:
-            continue
-        column, other = values[:, [y]], values[:, [x]]
-        fit, _ = _log_fits(column, other)
-        both = np.isfinite(column) & (other > 0)
-        if fit[0, 0] and np.unique(other[both]).size > 1:
-            found[numeric.columns[y]] = numeric.columns[x]
+    for x in range(values.shape[1]):
+        fits, evidence = _log_fits(screen, places, screen[:, [x]], places[[x]])
+        for y in np.flatnonzero(fits & evidence):
+            if numeric.columns[y] not in found and _is_log_of(values[:, [y]], values[:, [x]]):
+                found[numeric.columns[y]] = numeric.columns[x]
     return found
 
 
-def _log_fits(y: np.ndarray, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """For y's and x's columns, a table of whether each y is within rounding of log(x) on every row where both are
-    present and x is positive, and of whether any row is."""
-    ys, xs = y[:, :, None], x[:, None, :]
+def _is_log_of(y: np.ndarray, x: np.ndarray) -> bool:
+    fits, _ = _log_fits(y, _decimal_places(y), x, _decimal_places(x))
+    both = np.isfinite(y) & (x > 0)
+    return bool(fits[0]) and np.unique(x[both]).size > 1
+
+
+def _log_fits(
+    y: np.ndarray, y_places: np.ndarray, x: np.ndarray, x_places: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
     with np.errstate(divide="ignore", invalid="ignore"):
-        log_x = np.log(np.where(xs > 0, xs, np.nan))
-        tolerance = _rounding(y)[:, None] + _rounding(x)[None, :] / xs + _SINGLE * (np.abs(ys) + 1)
-    both = np.isfinite(ys) & np.isfinite(log_x)
-    return ((np.abs(ys - log_x) <= tolerance) | ~both).all(axis=0), both.any(axis=0)
+        log_x = np.log(np.where(x > 0, x, np.nan))
+        # log(x) moves most, by -log(1 - h/x), when x was rounded up by its half unit h.
+        tolerance = (
+            _half_unit(y_places, whole=0.0) - np.log1p(-_half_unit(x_places, whole=0.5) / x) + _SINGLE * (np.abs(y) + 1)
+        )
+    both = np.isfinite(y) & np.isfinite(log_x)
+    return ((np.abs(y - log_x) <= tolerance) | ~both).all(axis=0), both.any(axis=0)
 
 
-def _rounding(values: np.ndarray) -> np.ndarray:
-    """Per column, half a unit in the last decimal place its values were stored to, for 1 to 9 places. Whole numbers
-    count as exact, and so do values with more places, whose single-precision storage _SINGLE allows for."""
-    half = np.zeros(values.shape[1])
+def _decimal_places(values: np.ndarray) -> np.ndarray:
+    """Per column, the fewest decimal places, up to 9, that hold every value; inf when 9 don't."""
+    places = np.full(values.shape[1], np.inf)
     with np.errstate(invalid="ignore"):
-        for places in range(9, -1, -1):
-            scaled = values * 10.0**places
+        for p in range(9, -1, -1):
+            scaled = values * 10.0**p
             off = np.abs(scaled - np.round(scaled))
             stored = ((off <= 1e-9 * np.maximum(1, np.abs(scaled))) | ~np.isfinite(off)).all(axis=0)
-            half = np.where(stored, 0.5 * 10.0**-places if places else 0.0, half)
-    return half
+            places = np.where(stored, p, places)
+    return places
+
+
+def _half_unit(places: np.ndarray, *, whole: float) -> np.ndarray:
+    return np.where(places > 0, 0.5 * 10.0**-places, whole)
 
 
 def _kind(column: pd.Series) -> ColumnKind:

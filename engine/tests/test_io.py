@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import tracemalloc
 import zipfile
 from datetime import date, timedelta
 from io import BytesIO
@@ -191,9 +192,13 @@ def test_a_column_equal_to_the_log_of_another_row_by_row_is_a_log_of_it(name):
 
 
 def test_a_log_rounded_as_a_spreadsheet_saves_it_is_still_a_log(wage1):
-    # Both columns rounded after lwage was taken, as a CSV saved from a spreadsheet's displayed values holds them.
     saved = pd.DataFrame({"wage": wage1.wage.round(2), "y": wage1.lwage.round(3)})
     assert logs(saved) == {"y": "wage"}
+
+
+def test_a_log_of_income_rounded_to_whole_numbers_after_the_log_was_taken_is_still_a_log():
+    income = np.random.default_rng(7).lognormal(7, 1, 5000)
+    assert logs(pd.DataFrame({"inc": income.round(0), "linc": np.log(income).round(6)})) == {"linc": "inc"}
 
 
 def test_rows_where_the_other_column_is_missing_or_not_positive_dont_count():
@@ -212,13 +217,28 @@ def test_a_near_miss_is_not_a_log(wage1):
     assert logs(near) == {}
 
 
-def test_whole_numbers_count_as_exact_and_one_value_is_no_evidence():
+def test_a_log_rounded_to_whole_numbers_is_not_a_log():
     famsize = pd.Series([1, 2, 3, 4] * 20)
-    # A log is 0 where x is 1, so a column that is 0 wherever the other is positive, always 1 there, proves nothing.
+    assert logs(pd.DataFrame({"famsize": famsize, "whole": np.round(np.log(famsize))})) == {}
+
+
+def test_a_column_whose_only_positive_value_is_one_proves_no_log_of_it():
     flag = pd.Series([1.0, 0.0, -3.0] * 20)
     zero_there = pd.Series([0.0, 0.25, 0.5] * 20)
-    assert logs(pd.DataFrame({"famsize": famsize, "whole": np.round(np.log(famsize))})) == {}
     assert logs(pd.DataFrame({"flag": flag, "zero_there": zero_there})) == {}
+
+
+def test_a_thousand_columns_infer_their_log_within_bounded_memory():
+    rng = np.random.default_rng(3)
+    wide = pd.DataFrame(rng.lognormal(size=(300, 1000)).round(3)).add_prefix("c")
+    wide["c999"] = np.log(wide["c0"]).round(6)
+    tracemalloc.start()
+    try:
+        assert logs(wide) == {"c999": "c0"}
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 64 * 2**20
 
 
 @pytest.mark.parametrize("name", protocol.SAMPLES)

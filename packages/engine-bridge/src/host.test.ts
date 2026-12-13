@@ -1,10 +1,12 @@
 // The engine inside real Pyodide, in Node: the worker's request loop and the client, without Electron.
+import type { Project, TermRecipe } from '@ceteris/contracts';
 import { requestEnvelope } from '@ceteris/contracts/engine';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadPyodide, type PyodideAPI } from 'pyodide';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { Bridge } from './bridge';
 import { EngineClient, type Restore, type WorkerLike } from './client';
 import { bootEngine, type Engine } from './host';
 
@@ -86,6 +88,53 @@ describe('the engine in Pyodide', () => {
     if (reading.kind !== 'logs' || !reading.exact) throw new Error(`expected a log-level reading, got ${JSON.stringify(reading)}`);
     expect(reading.form).toBe('log-level');
     expect(reading.exact.estimate).toBeCloseTo(100 * Math.expm1(reading.effect.estimate / 100), 10);
+  });
+
+  it('hides CEOSAL1’s lsales before the look when the focus is sales, though its type was changed to numeric (rule 5)', async () => {
+    const engineClient = client(noRestore);
+    const { meta } = await engineClient.request('loadSample', { name: 'ceosal1' });
+    const terms: TermRecipe[] = [{ id: 'r1', name: 'lsalessq', kind: 'power', inputs: ['lsales'], params: { power: 2 } }];
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms });
+    const columns = meta.columns.map((c) => (c.name === 'lsales' ? { name: c.name, kind: 'numeric' as const } : c));
+    const project: Project = {
+      id: 'p',
+      name: 'CEO pay',
+      createdAt: '2026-12-13T00:00:00.000Z',
+      track: 'data-first',
+      workflow: 'regression-cross-section',
+      datasets: [{ meta: { ...meta, columns }, clean: [], terms, overlap: [] }],
+      pipelines: { [pipelineHash]: [] },
+      recipes: { [recipeHash]: terms },
+      threads: [
+        {
+          id: 't',
+          dataset: meta.hash,
+          estimand: { text: 'Do sales raise CEO pay?', outcome: { column: 'lsalary' }, focus: { column: 'sales' }, unit: 'firm', reading: 'causal', expected: null },
+          smallSample: false,
+          lockedRunId: null,
+          reached: [],
+          lockLog: [],
+          cards: [],
+          robustness: [],
+        },
+      ],
+      reached: {},
+      runs: [
+        {
+          id: 'A',
+          threadId: 't',
+          createdAt: '2026-12-13T00:00:00.000Z',
+          spec: { outcome: 'lsalary', regressors: ['sales', 'lsales', 'lsalessq', 'roe'], se: 'HC1' },
+          pipelineHash,
+          recipeHash,
+          tests: [],
+        },
+      ],
+    };
+    const bridge = new Bridge({ engine: engineClient, appendLook: () => Promise.resolve(), record: () => Promise.resolve() });
+    const view = await bridge.estimate(project, 'A');
+    expect(Object.fromEntries(view.coefs.map((c) => [c.term, c.state]))).toEqual({ const: 'shown', sales: 'hidden', lsales: 'hidden', lsalessq: 'hidden', roe: 'shown' });
+    expect((await bridge.helper(project, 'A', { kind: 'logs', term: 'lsales' })).state).toBe('withheld');
   });
 
   it('answers a request the engine can’t take with a typed error', async () => {

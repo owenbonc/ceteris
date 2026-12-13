@@ -295,11 +295,9 @@ LOG = {"kind": "log", "params": {"dropNonPositive": False}}
 
 
 def built(**logs: str) -> list[dict]:
-    """Log recipes as Model builds them, each name the log of its input."""
     return [LOG | {"id": f"r-{name}", "name": name, "inputs": [of]} for name, of in logs.items()]
 
 
-# The same logs built in Model or as columns of type log (5.1), which the helpers read alike.
 WAGE_LOGS = pytest.mark.parametrize(
     "logs",
     [{"recipes": built(lwage="wage"), "log_columns": []}, {"recipes": [], "log_columns": ["lwage"]}],
@@ -398,8 +396,8 @@ def test_example_76_reads_the_lwage_column_as_the_log_of_wage_with_no_log_built(
         close(result["effect"]["estimate"], 100 * b)
         close(result["effect"]["se"], 100 * se)
         close(result["exact"]["estimate"], 100 * np.expm1(b))
-        # The delta method: d/db 100(e^b - 1) = 100 e^b.
-        close(result["exact"]["se"], 100 * np.exp(b) * se)
+        delta_method_se = 100 * np.exp(b) * se
+        close(result["exact"]["se"], delta_method_se)
         close(result["exact"]["ci"], (100 * np.expm1(ci)).tolist())
 
 

@@ -11,7 +11,12 @@ export function variableName(ref: VariableRef, clean: CleanBlock[], recipes: Ter
     if (recipe?.kind !== 'dummies') return ref.dummy === undefined ? (recipe?.name ?? null) : null;
     return recipe.params.dummies.find((dummy) => dummy.id === ref.dummy)?.name ?? null;
   }
-  let name = ref.column;
+  return columnName(ref.column, clean);
+}
+
+/** A loaded column's name after the pipeline's enabled Rename blocks, in order. */
+export function columnName(column: string, clean: CleanBlock[]): string {
+  let name = column;
   for (const block of clean) {
     if (block.kind === 'rename' && block.enabled && block.params.from === name) name = block.params.to;
   }
