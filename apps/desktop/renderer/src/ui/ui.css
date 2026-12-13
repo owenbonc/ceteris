@@ -828,6 +828,13 @@ dl.rule dd {
 .select-menu {
   min-width: max(var(--anchor-width), 160px);
 }
+/* Base UI's own rule for a select list, kept here because the CSP allows no inline <style>. */
+.base-ui-disable-scrollbar {
+  scrollbar-width: none;
+}
+.base-ui-disable-scrollbar::-webkit-scrollbar {
+  display: none;
+}
 .choices {
   display: flex;
   flex-wrap: wrap;

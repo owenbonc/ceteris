@@ -238,3 +238,11 @@
   padding: var(--space-4) 18px;
   font-size: var(--text-lg);
 }
+
+/* A long list of variables scrolls inside a menu that fits below its picker, so it never flips back and forth. */
+body:has(.builder, .vcard) .select-menu {
+  max-height: min(320px, var(--available-height));
+}
+.build-table td {
+  vertical-align: middle;
+}

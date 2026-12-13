@@ -100,8 +100,10 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
     if (outcome !== latest.current.outcome || focus !== latest.current.focus) await save({ outcome, focus });
   };
 
-  const detailsButton = (ref: VariableRef | null, name: string | undefined) =>
-    ref && name && <IconButton icon="info" size="sm" label={`Details of ${name}`} className="est-details" {...details.trigger(ref)} />;
+  // The slot stays when empty, so the outcome and the variable of interest keep the same width.
+  const detailsButton = (ref: VariableRef | null, name: string | undefined) => (
+    <span className="est-details">{ref && name && <IconButton icon="info" size="sm" label={`Details of ${name}`} {...details.trigger(ref)} />}</span>
+  );
 
   return (
     <>
@@ -197,7 +199,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                 <TextField
                   label="Unit of observation"
                   value={unit}
-                  placeholder="person"
+                  placeholder="person, firm, country…"
                   list={`${thread.id}-units`}
                   onChange={(event) => { setUnit(event.target.value); }}
                   onBlur={commit}
@@ -260,7 +262,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                     <textarea
                       className="field-input est-why"
                       value={why}
-                      placeholder="Schooling raises productivity, so employers pay more for it."
+                      placeholder="In a line: why you expect it"
                       onChange={(event) => { setWhy(event.target.value); }}
                       onBlur={commit}
                     />
@@ -303,7 +305,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
             <span className="est-fixed small muted">
               <Icon name="lock" small />
               {fixed && firstRun
-                ? `Outcome, variable of interest and sign were fixed at the first estimate, ${new Date(firstRun.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                ? `Outcome, variable of interest and sign were fixed at the first estimate, ${new Date(firstRun.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}`
                 : 'Outcome, variable of interest and sign are fixed at the first estimate'}
               <InfoLink entry="question" />
             </span>
@@ -386,8 +388,10 @@ function VariablePicker({ label, variables, value, onChange, onBuild }: { label:
   const columns = variables.filter((v) => v.kind !== 'built');
   const built = variables.filter((v) => v.kind === 'built');
   const item = (v: Variable) => (
-    <MenuItem key={JSON.stringify(v.ref)} hint={variableHint(v)} onClick={() => { onChange(v.ref); }}>
-      {v.name}
+    <MenuItem key={JSON.stringify(v.ref)} onClick={() => { onChange(v.ref); }}>
+      <span className="nm">
+        {v.name} <span className="muted small">{variableHint(v)}</span>
+      </span>
     </MenuItem>
   );
   return (
@@ -406,18 +410,20 @@ function VariablePicker({ label, variables, value, onChange, onBuild }: { label:
         </button>
       }
     >
-      <div className="menu-head" role="presentation">
-        Columns
+      <div className="est-menu-list">
+        <div className="menu-head" role="presentation">
+          Columns
+        </div>
+        {columns.map(item)}
+        {built.length > 0 && (
+          <>
+            <div className="menu-head" role="presentation">
+              Built terms
+            </div>
+            {built.map(item)}
+          </>
+        )}
       </div>
-      {columns.map(item)}
-      {built.length > 0 && (
-        <>
-          <div className="menu-head" role="presentation">
-            Built terms
-          </div>
-          {built.map(item)}
-        </>
-      )}
       {onBuild && (
         <>
           <MenuSeparator />

@@ -118,3 +118,23 @@
   align-items: center;
   gap: 6px;
 }
+/* the variable menus: the list scrolls and Build a term stays in reach under it */
+.est-menu-list {
+  max-height: 300px;
+  overflow: auto;
+}
+.est-details {
+  flex: none;
+  width: 24px;
+  display: flex;
+  justify-content: center;
+}
+.est-pick-row > .est-fixed-value {
+  flex: 1;
+}
+.est-dataset .select {
+  justify-content: space-between;
+  min-height: 38px;
+  padding: 7px 10px;
+  border-color: var(--nc);
+}
