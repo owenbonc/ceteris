@@ -1,5 +1,5 @@
 // Electron main: serves the app from app://ceteris/ under a strict CSP, refuses every other request, and answers IPC.
-import { app, BrowserWindow, ClipboardItem, Menu, clipboard, protocol, session } from 'electron';
+import { app, BrowserWindow, ClipboardItem, Menu, clipboard, nativeTheme, protocol, session } from 'electron';
 import { appendFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -10,6 +10,7 @@ import { projectFiles } from './projects';
 import { saveFile } from './save';
 import { settingsFile } from './settings';
 import { checkUpdate } from './update';
+import { MODE, windowOptions } from './window';
 
 // Only the app's own origin, plus compiling WebAssembly for Pyodide: nothing inline, no eval, no other origin.
 const CSP = [
@@ -70,6 +71,7 @@ function openWindow(hold: ReturnType<typeof holdFor>) {
     height: 820,
     show: false,
     title: 'Ceteris',
+    ...windowOptions(process.platform),
     webPreferences: { preload: path.join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, sandbox: true },
   });
   const contents = window.webContents;
@@ -95,6 +97,7 @@ app.on('window-all-closed', () => {
 });
 
 void app.whenReady().then(async () => {
+  nativeTheme.themeSource = MODE;
   protocol.handle('app', async (request) => {
     const answer = (status: number, body: Uint8Array | string, type = 'text/plain') =>
       new Response(body, { status, headers: { 'content-type': type, 'content-security-policy': CSP } });
