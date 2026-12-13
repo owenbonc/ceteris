@@ -90,7 +90,6 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const direction = thread.estimand.expected?.sign;
   const about = (test: TestOf) => termsOf(test).some((term) => focusTerms.has(term));
 
-  // lookedAt is set once the bridge shows the run, so a Result opened while the lock was in flight reads it again then.
   useEffect(() => {
     let live = true;
     actions.runView(locked.id).then((next) => {

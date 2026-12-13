@@ -207,7 +207,6 @@ function boot(): { bridge: Bridge; ready: Promise<InitResult> } {
         return Promise.resolve({ clean, terms });
       },
     },
-    // The run's lookedAt is recorded by reveal, once the bridge shows it, so a screen re-reading on it reads it revealed.
     appendLook: async (entry) => {
       await persist((project) => ({ project, entries: [entry] }));
     },

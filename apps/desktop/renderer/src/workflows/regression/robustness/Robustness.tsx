@@ -84,7 +84,6 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const rowIds = (thread.robustness[locked.id] ?? []).map((row) => row.runId);
   const rowRuns = rowIds.flatMap((id) => runs.filter((r) => r.id === id));
 
-  /** Reads views, never letting a masked one read before a reveal replace a revealed one. */
   const read = (ids: string[]) =>
     Promise.all(ids.map((id) => actions.runView(id))).then((read) => {
       setViews((current) => {
@@ -100,7 +99,6 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     });
   };
 
-  // A run's lookedAt is set once the bridge shows it, so a row promoted anywhere is read again revealed.
   const looked = [locked, ...rowRuns].map((r) => `${r.id}:${r.lookedAt ?? ''}`).join();
   useEffect(() => {
     void read([locked.id, ...rowIds]);
@@ -139,8 +137,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const logs = frameLogs(dataset, clean);
   const model = { main: locked.spec, focusTerms: builtFrom(focus, recipes, logs), builtFrom: (term: string) => builtFrom(term, recipes, logs) };
   const debatable = debatableControls(thread.cards).map((ref) => controlTerms(ref, clean, recipes));
-  // An emptied answer names no column.
-  const grouping = groupingColumn(thread.cards) || null;
+  const grouping = groupingColumn(thread.cards);
 
   // The standard rows and the debatable controls' rows, filled in once the main result shows (5.8).
   useEffect(() => {

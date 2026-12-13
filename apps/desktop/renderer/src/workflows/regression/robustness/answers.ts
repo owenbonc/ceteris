@@ -11,8 +11,8 @@ export function debatableControls(cards: CardState[]): VariableRef[] {
   return parsed.success ? parsed.data : [];
 }
 
-/** The grouping column the MLR.2 card names (5.6), or null. */
+/** The grouping column the MLR.2 card names (5.6), or null when it names none. */
 export function groupingColumn(cards: CardState[]): string | null {
   const { groups } = answersOf(cards, 'mlr2');
-  return typeof groups === 'string' ? groups : null;
+  return typeof groups === 'string' && groups !== '' ? groups : null;
 }
