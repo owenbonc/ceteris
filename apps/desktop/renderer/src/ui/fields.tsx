@@ -1,11 +1,11 @@
 // Fields a step asks the user to fill: a picker, a line of text and a set of choices. Base UI's, so arrow keys,
 // typeahead, Escape and focus behave as people expect.
-import { Radio } from "@base-ui/react/radio";
-import { RadioGroup } from "@base-ui/react/radio-group";
-import { Select as Base } from "@base-ui/react/select";
-import { useId, type ComponentProps, type ReactNode } from "react";
-import { cx } from "./buttons";
-import { Icon } from "./icons";
+import { Radio } from '@base-ui/react/radio';
+import { RadioGroup } from '@base-ui/react/radio-group';
+import { Select as Base } from '@base-ui/react/select';
+import { useId, type ComponentProps, type ReactNode } from 'react';
+import { cx } from './buttons';
+import { Icon } from './icons';
 
 type Option<T extends string> = { value: T; label: string; hint?: string };
 
@@ -18,7 +18,7 @@ export function Select<T extends string>({
   value,
   onChange,
   options,
-  placeholder = "Choose",
+  placeholder = 'Choose',
   disabled,
 }: {
   label: string;
@@ -42,19 +42,11 @@ export function Select<T extends string>({
         <Icon name="chevd" small />
       </Base.Trigger>
       <Base.Portal>
-        <Base.Positioner
-          sideOffset={6}
-          alignItemWithTrigger={false}
-          className="menu-positioner"
-        >
+        <Base.Positioner sideOffset={6} alignItemWithTrigger={false} className="menu-positioner">
           <Base.Popup className="menu select-menu">
             <Base.List>
               {options.map((option) => (
-                <Base.Item
-                  key={option.value}
-                  value={option.value}
-                  className="menu-item"
-                >
+                <Base.Item key={option.value} value={option.value} className="menu-item">
                   <span className="menu-tick">
                     <Base.ItemIndicator>
                       <Icon name="check" small />
@@ -62,9 +54,7 @@ export function Select<T extends string>({
                   </span>
                   <span className="menu-text">
                     <Base.ItemText>{option.label}</Base.ItemText>
-                    {option.hint && (
-                      <span className="menu-hint">{option.hint}</span>
-                    )}
+                    {option.hint && <span className="menu-hint">{option.hint}</span>}
                   </span>
                 </Base.Item>
               ))}
@@ -83,27 +73,15 @@ export function TextField({
   error,
   className,
   ...input
-}: Omit<ComponentProps<"input">, "id" | "aria-invalid" | "aria-describedby"> & {
-  label: string;
-  description?: ReactNode;
-  error?: string | null;
-}) {
+}: Omit<ComponentProps<'input'>, 'id' | 'aria-invalid' | 'aria-describedby'> & { label: string; description?: ReactNode; error?: string | null }) {
   const id = useId();
-  const described =
-    [description && `${id}-d`, error && `${id}-e`].filter(Boolean).join(" ") ||
-    undefined;
+  const described = [description && `${id}-d`, error && `${id}-e`].filter(Boolean).join(' ') || undefined;
   return (
-    <div className={cx("field", className)}>
+    <div className={cx('field', className)}>
       <label className="field-label" htmlFor={id}>
         {label}
       </label>
-      <input
-        className="field-input"
-        {...input}
-        id={id}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={described}
-      />
+      <input className="field-input" {...input} id={id} aria-invalid={error ? true : undefined} aria-describedby={described} />
       {description && (
         <span className="field-note" id={`${id}-d`}>
           {description}
@@ -138,13 +116,7 @@ export function ChoiceGroup<T extends string>({
       }}
     >
       {options.map((option) => (
-        <Radio.Root
-          key={option.value}
-          value={option.value}
-          nativeButton
-          render={<button type="button" />}
-          className="chip chip-choice"
-        >
+        <Radio.Root key={option.value} value={option.value} nativeButton render={<button type="button" />} className="chip chip-choice">
           {option.label}
         </Radio.Root>
       ))}
