@@ -61,9 +61,6 @@ test.beforeAll(async () => {
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(message.text());
   });
-  await ceteris.evaluate(({ dialog }) => {
-    Object.assign(dialog, { showMessageBox: () => Promise.resolve({ response: 1, checkboxChecked: false }) });
-  });
   await page.setViewportSize({ width: 1512, height: 945 });
 });
 
@@ -185,6 +182,7 @@ test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean c
   await page.getByRole('textbox', { name: 'Question' }).fill('What is the return to a year of education?');
   await page.getByRole('button', { name: 'Outcome: choose a variable' }).click();
   await page.getByRole('menuitem', { name: /^lwage( |$)/ }).click();
+  await expect(page.getByRole('menuitem', { name: /^lwage( |$)/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'Variable of interest: choose a variable' }).click();
   await page.getByRole('menuitem', { name: /^educ( |$)/ }).click();
   await page.getByRole('combobox', { name: 'Unit of observation' }).fill('person');

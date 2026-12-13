@@ -39,10 +39,6 @@ test.beforeAll(async () => {
     if (message.type() === 'error') errors.push(message.text());
   });
   page.on('pageerror', (error) => errors.push(error.message));
-  // Closing an unsaved project asks Save, Don't save or Cancel: these tests answer Don't save.
-  await ceteris.evaluate(({ dialog }) => {
-    Object.assign(dialog, { showMessageBox: () => Promise.resolve({ response: 1, checkboxChecked: false }) });
-  });
   await size(1512, 945);
 });
 

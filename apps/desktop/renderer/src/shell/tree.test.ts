@@ -96,6 +96,13 @@ describe('a folded section shows only what the user is working in', () => {
     expect(rows('c', both)).toEqual({ groups: [['h', ['c'], 1]], loose: [] });
     expect(rows('e', both)).toEqual({ groups: [], loose: ['e'] });
   });
+
+  test('an open project with no file shows like any other, listed or not yet', () => {
+    const fileless = [...projects.slice(0, 4), { ...recent('e', 0), path: null }];
+    const shownFolded = (openId: string) => foldedTo(library(fileless, groups, { ...open(openId), path: null }, shown), both).loose.map((p) => [p.id, p.open]);
+    expect(shownFolded('e')).toEqual([['e', true]]);
+    expect(shownFolded('new')).toEqual([['new', true]]);
+  });
 });
 
 describe("the open project's tree", () => {

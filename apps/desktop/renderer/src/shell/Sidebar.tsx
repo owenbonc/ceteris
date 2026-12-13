@@ -261,7 +261,7 @@ function ProjectItem({
           if (byKey) focusRow(row.id);
           if (!name || name === row.name) return;
           if (row.open) attempt(actions.renameProject(name));
-          else if (row.path) attempt(actions.renameProjectFile(row.path, name));
+          else attempt(actions.renameListedProject(row.id, name));
         }}
       />
     );
@@ -281,7 +281,7 @@ function ProjectItem({
           aria-description={[`In ${stage.name}`, chip && `on ${chip}`].filter(Boolean).join(', ')}
           onClick={() => {
             if (row.open) onFold();
-            else if (row.path) attempt(actions.openProject(row.path));
+            else attempt(actions.openListed(row));
           }}
         >
           <Icon name={stage.icon} />
@@ -314,17 +314,21 @@ function ProjectItem({
               <ExportMenu session={session} threadId={route.screen === 'estimand' ? route.threadId : null} />
             </>
           )}
-          {!row.open && row.path && (
+          {!row.open && (
             <>
               <MenuSeparator />
               <MenuItem icon="archive" hint="Find it in Search, under Archived" onClick={() => { attempt(actions.archiveProject(row.id, true)); }}>
                 Archive
               </MenuItem>
-              <MenuItem icon="x" hint="Keeps the project file" onClick={() => {
-                  if (row.path) attempt(actions.forgetProject(row.path));
-                }}>
-                Remove from the list
-              </MenuItem>
+              {row.path ? (
+                <MenuItem icon="x" hint="Keeps the project file" onClick={() => { attempt(actions.forgetProject(row.id)); }}>
+                  Remove from the list
+                </MenuItem>
+              ) : (
+                <MenuItem icon="trash" hint="Asks first; it can’t be undone" onClick={() => { attempt(actions.deleteProject(row.id)); }}>
+                  Delete project…
+                </MenuItem>
+              )}
             </>
           )}
         </Menu>
