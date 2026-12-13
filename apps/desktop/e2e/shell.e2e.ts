@@ -444,7 +444,8 @@ test('the gap between the sections is larger than between rows and smaller than 
     };
     const headings = Array.from(doc.querySelectorAll('.side-sec .sech'));
     const sections = Array.from(doc.querySelectorAll('.side-sec'));
-    const rows = Array.from(doc.querySelectorAll('.side-sec .sessrow'));
+    // Two groups' rows, side by side in the Groups section.
+    const rows = Array.from(doc.querySelectorAll('[data-section="groups"] .psec > .pgrp'));
     const search = doc.querySelector('.search-row');
     const [first, second] = headings;
     const [a, b] = rows;
