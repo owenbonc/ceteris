@@ -157,7 +157,7 @@ describe('Robustness', () => {
   });
 
   test('cluster-robust by the grouping column the MLR.2 card names, and without each control marked debatable', async () => {
-    const { threadId } = await locked();
+    const { threadId, earlier } = await locked();
     const view = await filled(threadId, 5);
     expect(rowNames().some((name) => name?.includes('clustered'))).toBe(false);
     view.unmount();
@@ -167,8 +167,8 @@ describe('Robustness', () => {
     await filled(threadId, 7);
     expect(rowText(/^SE: clustered by female/)).toContain('0.4321');
     expect(rowText(/^Without tenure/)).toContain('−0.1234');
-    const tenure = state.written?.runs.find((r) => !r.spec.regressors.includes('tenure') && r.parentId !== undefined);
-    expect(promotions().find((e) => e.runId === tenure?.id)).toEqual(expect.not.objectContaining({ standard: true }));
+    // The earlier run without tenure is the same model, so it is reopened as the row, promoted as the user's own choice.
+    expect(promotions().filter((e) => e.runId === earlier)).toEqual([expect.not.objectContaining({ standard: true })]);
     expect(screen.getByText('Holds in 5 of 7 alternatives:')).toBeTruthy();
 
     await userEvent.setup().click(screen.getByRole('button', { name: 'Add row' }));
