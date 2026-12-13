@@ -524,7 +524,7 @@ describe('a column that is the log of the focus', () => {
 });
 
 // 401KSUBS-like: the focus age, its loaded square agesq, a loaded agebin named by hand as built from age, binsq built
-// from agebin, and the control inc with its loaded square incsq.
+// from agebin (listed first, so finding it takes a second pass), and the control inc with its loaded square incsq.
 describe('a loaded column built from the focus', () => {
   const power = (input: string): ColumnRecipe => ({ kind: 'power', inputs: [input], params: { power: 2 } });
   const other = (input: string): ColumnRecipe => ({ kind: 'other', inputs: [input], params: {} });
@@ -532,7 +532,7 @@ describe('a loaded column built from the focus', () => {
     recipe?.kind === 'log' ? { name, kind: 'log', recipe } : { name, kind: 'numeric', ...(recipe && { recipe }) };
   const recorded = { agesq: power('age'), incsq: power('inc'), agebin: other('age'), binsq: other('agebin') };
   const columnsOf = (recipes: Record<string, ColumnRecipe | undefined>) =>
-    ['pira', 'age', 'inc', 'agesq', 'incsq', 'agebin', 'binsq'].map((name) => column(name, recipes[name]));
+    ['pira', 'binsq', 'age', 'inc', 'agesq', 'incsq', 'agebin'].map((name) => column(name, recipes[name]));
   const ageRun = (id = 'A') => makeRun(id, { spec: { outcome: 'pira', regressors: ['age', 'agesq', 'inc', 'incsq', 'agebin', 'binsq'] } });
   const ageProject = (columns: ColumnMeta[], recipeHistory: Dataset['recipeHistory'] = [], runs = [ageRun()]) =>
     makeProject(runs, { focus: { column: 'age' }, columns, recipeHistory, terms: [], recipes: { [hash('c')]: [] } });
