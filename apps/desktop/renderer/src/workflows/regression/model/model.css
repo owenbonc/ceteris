@@ -297,7 +297,8 @@
   display: flex;
   flex-direction: column;
 }
-.res-run {
+.res-run,
+.res-looked {
   font-weight: 400;
   margin-left: var(--space-2);
 }

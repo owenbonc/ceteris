@@ -458,7 +458,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
             Run {number(run)}: {runName(project, run)}
           </span>
           {run.lookedAt && (
-            <span className="res-run muted tn">
+            <span className="res-looked muted tn">
               <Icon name="eye" small /> {clock(run.lookedAt)}
             </span>
           )}
