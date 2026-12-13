@@ -441,6 +441,10 @@ export const actions = {
   setColumnType: (dataset: string, column: string, type: domain.ColumnType): Promise<void> =>
     edit((project) => domain.setColumnType(project, { dataset, column, type })),
 
+  /** A column's plain-English description (5.1), from its details card; it changes no data and no run. */
+  describeColumn: (dataset: string, column: string, description: string): Promise<void> =>
+    edit((project) => domain.describeColumn(project, { dataset, column, description })),
+
   async newEstimand(text: string, dataset: string | null): Promise<void> {
     const threadId = newId();
     await persist((project) => domain.newEstimand(project, { threadId, text, dataset, now: now() }));

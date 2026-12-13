@@ -197,6 +197,23 @@ export function setColumnType(project: Project, { dataset, column, type }: { dat
   }));
 }
 
+/** A column's plain-English description (5.1); an empty one removes it. Changes no data and no run. */
+export function describeColumn(project: Project, { dataset, column, description }: { dataset: string; column: string; description: string }): Project {
+  if (!datasetOf(project, dataset).meta.columns.some((c) => c.name === column)) throw new Error(`The dataset has no column ${column}.`);
+  const text = description.trim();
+  return updateDataset(project, dataset, (d) => ({
+    ...d,
+    meta: {
+      ...d.meta,
+      columns: d.meta.columns.map((c): ColumnMeta => {
+        if (c.name !== column) return c;
+        const { description: _old, ...rest } = c;
+        return text ? { ...rest, description: text } : rest;
+      }),
+    },
+  }));
+}
+
 export function newEstimand(
   project: Project,
   { threadId, text, dataset, now }: { threadId: string; text: string; dataset: string | null; now: string },

@@ -7,6 +7,7 @@ import {
   addTest,
   askOnAnotherDataset,
   changeClean,
+  describeColumn,
   editEstimand,
   findRun,
   lock,
@@ -76,6 +77,19 @@ describe('datasets', () => {
     story.apply(changeClean(story.project, { dataset: hash('a'), clean: [filter], pipelineHash: hash('b'), now: at(5) }));
     const reordered: CleanBlock = { ...filter, params: { value: 40, op: '<', column: 'exper' } };
     expect(changeClean(story.project, { dataset: hash('a'), clean: [reordered], pipelineHash: hash('b'), now: at(6) }).entries).toEqual([]);
+  });
+});
+
+describe('a column’s description', () => {
+  it('is set trimmed, removed when emptied, and touches no run', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.apply(record(story, run('A', ['educ'])));
+    const described = describeColumn(story.project, { dataset: hash('a'), column: 'educ', description: ' years of education ' });
+    expect(described.datasets[0]?.meta.columns.find((c) => c.name === 'educ')).toEqual({ name: 'educ', kind: 'numeric', description: 'years of education' });
+    expect(described.runs).toBe(story.project.runs);
+    const cleared = describeColumn(described, { dataset: hash('a'), column: 'educ', description: '' });
+    expect(cleared.datasets[0]?.meta.columns.find((c) => c.name === 'educ')).toEqual({ name: 'educ', kind: 'numeric' });
+    expect(() => describeColumn(cleared, { dataset: hash('a'), column: 'salary', description: 'x' })).toThrow('no column salary');
   });
 });
 
