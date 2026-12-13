@@ -216,8 +216,6 @@ def _built_from_focus(p: dict[str, Any]) -> BuiltFromFocusResult:
 
 
 def _estimate(p: dict[str, Any]) -> Any:
-    # Checked at the boundary with the rest, though the minimum detectable effect doesn't read them yet (5.5).
-    _column_recipes(p)
     return estimate.estimate(
         _frame(p).frame, _spec(p, "spec"), focus=_text(p, "focus"), small_sample=_flag(p, "smallSample")
     )

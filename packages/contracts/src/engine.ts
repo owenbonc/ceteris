@@ -247,7 +247,7 @@ export const requests = {
   // focus: the frame's names rule 5 already hides; columns: every other column the data show is built from them, row by
   // row (5.1). No outcome: what is inferred about columns never involves it (rule 4).
   builtFromFocus: { payload: z.strictObject({ key: frameKey, focus: z.array(name) }), result: z.strictObject({ columns: z.array(name) }) },
-  estimate: { payload: z.strictObject({ ...keyed, focus: name, recipes }), result: estimateResult },
+  estimate: { payload: z.strictObject({ ...keyed, focus: name }), result: estimateResult },
   runTest: { payload: z.strictObject({ ...keyed, test: testRequest }), result: testResult },
   // recipes: the helpers read a loaded column by its recipe, like the same recipe built in Model (5.5).
   helper: { payload: z.strictObject({ ...keyed, helper: helperRequest, recipes }), result: helperResult },

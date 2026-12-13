@@ -119,7 +119,7 @@ def test_a_malformed_model_spec_is_refused_in_plain_english(data_modules):
     held = pipeline(dataset)
     key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
     response = ask(
-        "estimate", {"key": key, "spec": SPEC | {"se": "cluster"}, "focus": "educ", "smallSample": False, "recipes": {}}
+        "estimate", {"key": key, "spec": SPEC | {"se": "cluster"}, "focus": "educ", "smallSample": False}
     )
     assert response["error"]["kind"] == "bad-request"
     assert response["error"]["message"].startswith("The engine got a malformed request: clusterBy should be")
@@ -158,8 +158,12 @@ ASKED = {"spec": SPEC, "smallSample": False}
         ("builtFromFocus", {"focus": "educ"}, "focus"),
         ("builtFromFocus", {"focus": ["educ", ""]}, "focus"),
         (
-            "estimate",
-            ASKED | {"focus": "educ", "recipes": {"expersq": {"kind": "power", "inputs": ["exper"], "params": {}}}},
+            "helper",
+            ASKED
+            | {
+                "helper": {"kind": "quadratic", "term": "exper", "square": "expersq"},
+                "recipes": {"expersq": {"kind": "power", "inputs": ["exper"], "params": {}}},
+            },
             "recipes.expersq.params.power",
         ),
     ],
@@ -189,7 +193,7 @@ def test_a_result_holding_nan_becomes_an_internal_error_not_invalid_json(data_mo
     held = pipeline(dataset)
     key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
     response = ask(
-        "estimate", {"key": key, "spec": SPEC, "focus": "educ", "smallSample": False, "recipes": {}}, id_="r9"
+        "estimate", {"key": key, "spec": SPEC, "focus": "educ", "smallSample": False}, id_="r9"
     )
     assert response["id"] == "r9"
     assert response["error"]["kind"] == "internal"
@@ -204,7 +208,7 @@ def test_an_unexpected_failure_keeps_the_id_and_explains_itself(data_modules, mo
     held = pipeline(dataset)
     key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
     response = ask(
-        "estimate", {"key": key, "spec": SPEC, "focus": "educ", "smallSample": False, "recipes": {}}, id_="r7"
+        "estimate", {"key": key, "spec": SPEC, "focus": "educ", "smallSample": False}, id_="r7"
     )
     assert response == {
         "id": "r7",

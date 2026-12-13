@@ -191,7 +191,7 @@ export class Bridge {
     const held = this.#held.get(context.run.id);
     // A run's spec and snapshots never change; only the estimand's small-sample rule can, and only on (rule 10).
     if (held && (held.context.smallSample || !context.smallSample)) return held;
-    const result = await this.#options.engine.request('estimate', { ...keyed(context), focus: context.focus, recipes: context.recipesNow });
+    const result = await this.#options.engine.request('estimate', { ...keyed(context), focus: context.focus });
     this.#live(session);
     // Under the rule, the run's tests, with any the replaced fit ran that the project hasn't recorded yet, are run
     // again with it, so the file never holds one computed without it (rule 10).

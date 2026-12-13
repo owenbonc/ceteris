@@ -195,7 +195,7 @@ describe('engine messages', () => {
   const key = { dataset: hash('a'), pipeline: hash('b'), recipes: hash('c') };
 
   it('accepts each request the steps send', () => {
-    expect(requests.estimate.payload.safeParse({ key, spec: example86, focus: 'educ', smallSample: false, recipes: {} }).success).toBe(true);
+    expect(requests.estimate.payload.safeParse({ key, spec: example86, focus: 'educ', smallSample: false }).success).toBe(true);
     expect(
       requests.helper.payload.safeParse({
         key,
