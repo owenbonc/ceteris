@@ -1,9 +1,533 @@
-"""The runnable Python script every project exports (5.10)."""
+"""The runnable Python script every project exports (5.10): analysis.py in the project file (5.11).
 
-from .contracts import Project
+The script reuses the engine's semantics in plain pandas and statsmodels, without importing ceteris_engine, so it runs
+without the app. It holds the project's recipes and specs, never a fitted number: it reaches the file through the
+renderer, where rule 5 forbids hidden numbers.
+"""
+
+import json
+import platform
+from string import Template
+from typing import Any
+
+import numpy
+import pandas
+import patsy
+import scipy
+import statsmodels
+
+from . import EngineError
+from .contracts import CleanBlock, Project, TermRecipe
+
+_LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
+
+# What every script runs before its runs: the version check, then the engine's semantics as plain functions.
+_PRELUDE = Template('''\
+# Ceteris analysis script for the project $project.
+#
+# Ceteris wrote this from the project file. It reads each dataset from data/ exactly as Ceteris loaded it, rebuilds
+# each run's Clean pipeline and built terms from the recipes that run used, re-estimates every run, reruns its tests
+# and prints the results run by run. It needs only pandas and statsmodels.
+#
+# Ceteris ran Python $python with these libraries; other versions can change the last digits of a result:
+#     pip install $pins
+#     python analysis.py
+# Run it in the unzipped project folder, beside data/.
+
+import platform
+import warnings
+from io import BytesIO
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+import patsy
+import scipy
+import statsmodels
+import statsmodels.api as sm
+from scipy import stats
+from statsmodels.stats.diagnostic import het_breuschpagan
+from statsmodels.stats.stattools import jarque_bera
+
+PINNED = $versions
+RUNNING = {
+    "python": platform.python_version(),
+    "numpy": np.__version__,
+    "scipy": scipy.__version__,
+    "pandas": pd.__version__,
+    "statsmodels": statsmodels.__version__,
+    "patsy": patsy.__version__,
+}
+for library, version in PINNED.items():
+    if RUNNING[library] != version:
+        warnings.warn(
+            f"Ceteris used {library} {version} and this is {library} {RUNNING[library]}, so results may differ "
+            "slightly.",
+            stacklevel=1,
+        )
+
+DATA = Path(__file__).resolve().parent / "data"
+# Below this many observations HC3 behaves better than HC1 (Long and Ervin 2000), so Ceteris adds its column.
+SMALL_SAMPLE = 250
+# Every run's results by run id, in the shape of results.json.
+results = {}
+
+
+def load(hash, fmt):
+    """A dataset as Ceteris reads it: only empty cells count as missing."""
+    data = next((DATA / hash).iterdir()).read_bytes()
+    if fmt == "csv":
+        try:
+            frame = read_csv(data, "utf-8-sig")
+        except UnicodeDecodeError:
+            # Excel on Windows saves CSV in its own code page.
+            frame = read_csv(data, "cp1252")
+    elif fmt == "xlsx":
+        frame = pd.read_excel(BytesIO(data), engine="calamine", keep_default_na=False, na_values=[""])
+    else:
+        try:
+            frame = pd.read_stata(BytesIO(data), convert_categoricals=True)
+        except ValueError:
+            # Repeated value labels can't become categories, so the codes load as numbers.
+            frame = pd.read_stata(BytesIO(data), convert_categoricals=False)
+    frame.columns = [str(name) for name in frame.columns]
+    for name in frame.columns:
+        frame[name] = tidy(frame[name])
+    return frame
+
+
+def read_csv(data, encoding):
+    # pandas' default float parser rounds differently on different processors; round_trip is exact everywhere.
+    return pd.read_csv(
+        BytesIO(data), encoding=encoding, keep_default_na=False, na_values=[""], float_precision="round_trip"
+    )
+
+
+def tidy(column):
+    """Value labels become their values, true and false become 1 and 0, and empty text is missing."""
+    if isinstance(column.dtype, pd.CategoricalDtype):
+        column = column.astype(column.cat.categories.dtype)
+    if pd.api.types.infer_dtype(column, skipna=True) == "boolean":
+        return column.astype(float if column.hasnans else int)
+    if pd.api.types.is_string_dtype(column) or column.dtype == object:
+        return column.mask(column == "")
+    return column
+
+
+def mark_missing(frame, columns, values):
+    """The values become missing; a text column left holding only numbers becomes a number column."""
+    frame = frame.copy()
+    for name in columns:
+        column = frame[name].mask(frame[name].isin(values))
+        if not (pd.api.types.is_numeric_dtype(column) or pd.api.types.is_datetime64_any_dtype(column)):
+            parsed = pd.to_numeric(column, errors="coerce")
+            if parsed.notna().sum() == column.notna().sum():
+                column = parsed
+        frame[name] = column
+    return frame
+
+
+def dummy(frame, columns, values):
+    """1 where each column has its value, 0 elsewhere, and missing where any of the columns is missing."""
+    hit = pd.Series(True, index=frame.index)
+    for name, value in zip(columns, values, strict=True):
+        hit &= frame[name] == value
+    return hit.astype(float).where(frame[columns].notna().all(axis=1))
+
+
+def ols(y, x, se, groups):
+    """OLS under one SE type, with t and F reference distributions under every type, as Stata and Wooldridge use."""
+    return sm.OLS(y, x).fit(
+        cov_type="nonrobust" if se == "classical" else se,
+        cov_kwds={"groups": groups} if se == "cluster" else None,
+        use_t=True,
+    )
+
+
+def fit(frame, outcome, regressors, se, cluster=None, exclude=(), small_sample=False):
+    """OLS on the rows that have every variable of the model, leaving out the rows in exclude (positions in the
+    original file), with the classical fit beside it and the HC3 fit when the conclusion follows HC3."""
+    names = list(dict.fromkeys([outcome, *regressors, *([cluster] if cluster else [])]))
+    kept = frame.loc[~frame.index.isin(exclude), names]
+    rows = kept.dropna()
+    y = rows[outcome].astype(float)
+    x = sm.add_constant(rows[regressors].astype(float), has_constant="add")
+    groups = pd.factorize(rows[cluster])[0] if cluster else None
+    model = ols(y, x, se, groups)
+    return SimpleNamespace(
+        y=y,
+        x=x,
+        se=se,
+        cluster=cluster,
+        groups=groups,
+        lost={name: int(kept[name].isna().sum()) for name in names},
+        model=model,
+        classical=model if se == "classical" else ols(y, x, "classical", None),
+        # Once an estimand has a model under 250 observations, the conclusion follows HC3, except beside cluster SEs:
+        # HC3 ignores the grouping.
+        hc3=ols(y, x, "HC3", None) if se != "cluster" and (small_sample or len(y) < SMALL_SAMPLE) else None,
+    )
+
+
+def df(results):
+    """The t and F tests' denominator degrees of freedom: the number of clusters less one under cluster SEs."""
+    return int(getattr(results, "df_resid_inference", results.df_resid))
+
+
+def wald(results, matrix, values=None):
+    test = results.f_test(matrix if values is None else (matrix, values))
+    return {"statistic": float(np.squeeze(test.fvalue)), "p": float(test.pvalue)}
+
+
+def column(results, term):
+    return {
+        "se": float(results.bse[term]),
+        "t": float(results.tvalues[term]),
+        "p": float(results.pvalues[term]),
+        "ci": results.conf_int().loc[term].tolist(),
+    }
+
+
+def estimate(run, focus):
+    """The coefficient table, R-squared and the overall F; mde is 2.8 times the variable of interest's SE under the
+    SEs the conclusion follows, the effect the model has an 80 percent chance to detect at 5 percent."""
+    slopes = np.eye(run.x.shape[1])[1:]
+    coefs = []
+    for term in run.x.columns:
+        coef = {"term": term, "estimate": float(run.model.params[term]), **column(run.model, term)}
+        coef["classicalSe"] = float(run.classical.bse[term])
+        if run.hc3 is not None:
+            coef["hc3"] = column(run.hc3, term)
+        coefs.append(coef)
+    overall = wald(run.model, slopes)
+    f = {"stat": overall["statistic"], "p": overall["p"], "robust": run.se != "classical"}
+    f["classical"] = wald(run.classical, slopes)
+    if run.hc3 is not None:
+        f["hc3"] = wald(run.hc3, slopes)
+    result = {
+        "n": int(run.model.nobs),
+        "df": df(run.model),
+        "rowsLost": run.lost,
+        "coefs": coefs,
+        "r2": float(run.model.rsquared),
+        "adjR2": float(run.model.rsquared_adj),
+        "f": f,
+        "seType": run.se,
+        "mde": 2.8 * float((run.model if run.hc3 is None else run.hc3).bse[focus]),
+    }
+    if run.cluster:
+        result["clusterBy"] = run.cluster
+    return result
+
+
+def reset(run):
+    """RESET: do the squares and cubes of the fitted values help predict the outcome?"""
+    fitted = run.classical.fittedvalues
+    # Standardized, the powers span the same columns with far less collinearity.
+    z = (fitted - fitted.mean()) / fitted.std()
+    x = np.column_stack([run.x, z**2, z**3])
+    powers = np.eye(2, x.shape[1], k=x.shape[1] - 2)
+    model = ols(run.y, x, run.se, run.groups)
+    result = {"test": "reset", **wald(model, powers), "df": [2, df(model)]}
+    result["classical"] = wald(ols(run.y, x, "classical", None), powers)
+    if run.hc3 is not None:
+        result["hc3"] = wald(ols(run.y, x, "HC3", None), powers)
+    return result
+
+
+def breusch_pagan(run):
+    """Does the error variance change with the regressors? The LM form, n times the auxiliary R-squared."""
+    statistic, p, _, _ = het_breuschpagan(run.classical.resid, run.x)
+    return {"test": "breuschPagan", "statistic": float(statistic), "df": [run.x.shape[1] - 1], "p": float(p)}
+
+
+def white(run):
+    """White's special form: Breusch-Pagan's regression on the fitted values and their square."""
+    fitted = run.classical.fittedvalues
+    regressors = np.column_stack([np.ones(len(fitted)), fitted, fitted**2])
+    statistic, p, _, _ = het_breuschpagan(run.classical.resid, regressors)
+    return {"test": "white", "statistic": float(statistic), "df": [2], "p": float(p)}
+
+
+def normality(run):
+    """Jarque-Bera: are the residuals' skewness and kurtosis those of a normal distribution?"""
+    statistic, p, _, _ = jarque_bera(run.classical.resid)
+    return {"test": "jarqueBera", "statistic": float(statistic), "df": [2], "p": float(p)}
+
+
+def matrix(run, restrictions):
+    """Each restriction, a list of (term, weight) pairs and the value their weighted sum takes, as a row of R b = q."""
+    names = list(run.x.columns)
+    rows = np.zeros((len(restrictions), len(names)))
+    for row, (combination, _) in enumerate(restrictions):
+        for term, weight in combination:
+            rows[row, names.index(term)] += weight
+    return rows, np.array([value for _, value in restrictions], dtype=float)
+
+
+def f_test(run, test, restrictions):
+    """A Wald F test of the restrictions together, under the model's SEs, with the classical and HC3 versions."""
+    rows, values = matrix(run, restrictions)
+    result = {"test": test, **wald(run.model, rows, values), "df": [len(restrictions), df(run.model)]}
+    result["classical"] = wald(run.classical, rows, values)
+    if run.hc3 is not None:
+        result["hc3"] = wald(run.hc3, rows, values)
+    return result
+
+
+def joint(run, terms):
+    """Are these coefficients all zero?"""
+    return f_test(run, "joint", [([(term, 1)], 0) for term in terms])
+
+
+def nested(run, extra, against):
+    """Does this run's model improve on the smaller run's? An F test of the terms it adds, on this run's sample."""
+    return {**f_test(run, "nested", [([(term, 1)], 0) for term in extra]), "against": against}
+
+
+def linear(run, combination, value, direction=None):
+    """A t test that the weighted sum of coefficients equals value, with the one-sided p in the expected direction."""
+    rows, values = matrix(run, [(combination, value)])
+
+    def t(results, one_sided):
+        test = results.t_test((rows, values))
+        result = {"statistic": float(np.squeeze(test.tvalue)), "p": float(test.pvalue)}
+        if one_sided and direction is not None:
+            tail = stats.t.sf if direction == "+" else stats.t.cdf
+            result["oneSidedP"] = float(tail(result["statistic"], df(results)))
+        return result
+
+    result = {"test": "linear", **t(run.model, True), "df": [df(run.model)], "classical": t(run.classical, False)}
+    if run.hc3 is not None:
+        result["hc3"] = t(run.hc3, True)
+    return result
+
+
+def show(name, record):
+    """Prints a run's results to 4 significant figures; results holds them in full."""
+    result = record["result"]
+    print(f"\\n{name}")
+    print(f"n = {result['n']}, R-squared = {result['r2']:.4g}, adjusted {result['adjR2']:.4g}, "
+          f"F = {result['f']['stat']:.4g} (p = {result['f']['p']:.4g})")
+    table = pd.DataFrame(
+        {
+            "estimate": [c["estimate"] for c in result["coefs"]],
+            f"SE ({result['seType']})": [c["se"] for c in result["coefs"]],
+            "t": [c["t"] for c in result["coefs"]],
+            "p": [c["p"] for c in result["coefs"]],
+            **({"HC3 SE": [c["hc3"]["se"] for c in result["coefs"]]} if "hc3" in result["coefs"][0] else {}),
+        },
+        index=[c["term"] for c in result["coefs"]],
+    )
+    print(table.to_string(float_format=lambda value: f"{value:.4g}"))
+    for test in record["tests"]:
+        print(f"{test['test']}: statistic {test['statistic']:.4g}, p = {test['p']:.4g}")
+''')
 
 
 def export_python(project: Project) -> str:
     """A pandas and statsmodels script that rebuilds each run's pipeline and terms from their snapshots and
     re-estimates every run, pinned to the library versions the app uses."""
-    raise NotImplementedError("export_python")
+    versions = {"python": platform.python_version()} | {name: lib.__version__ for name, lib in _LIBRARIES.items()}
+    pins = " ".join(f"{name}=={version}" for name, version in versions.items() if name != "python")
+    if any(dataset["meta"]["format"] == "xlsx" for dataset in project["datasets"]):
+        pins += " python-calamine"
+    parts = [
+        _PRELUDE.substitute(
+            project=_line(project["name"]),
+            python=versions["python"],
+            pins=pins,
+            versions=json.dumps(versions, indent=4),
+        )
+    ]
+    loaded: dict[str, str] = {}
+    built: dict[tuple[str, str, str], str] = {}
+    for number, thread in enumerate(project["threads"], 1):
+        runs = [run for run in project["runs"] if run["threadId"] == thread["id"]]
+        if not runs:
+            continue
+        dataset = next(d for d in project["datasets"] if d["meta"]["hash"] == thread["dataset"])
+        meta = dataset["meta"]
+        parts.append(
+            f"\n\n# Estimand {number}: {_line(thread['estimand']['text'])}\n"
+            f"# On {_line(meta['name'])}. Each run below is one model Ceteris estimated, in the order it was made."
+            + (
+                "\n# A model here had under 250 observations, so every unclustered run carries HC3."
+                if thread["smallSample"]
+                else ""
+            )
+        )
+        if meta["hash"] not in loaded:
+            loaded[meta["hash"]] = f"dataset_{len(loaded) + 1}"
+            fmt = "csv" if meta["format"] == "sample" else meta["format"]
+            parts.append(f"\n{loaded[meta['hash']]} = load({meta['hash']!r}, {fmt!r})  # {_line(meta['name'])}")
+        for index, run in enumerate(runs, 1):
+            clean, recipes = project["pipelines"][run["pipelineHash"]], project["recipes"][run["recipeHash"]]
+            key = (meta["hash"], run["pipelineHash"], run["recipeHash"])
+            if key not in built:
+                built[key] = f"frame_{len(built) + 1}"
+                parts.append(_frame(built[key], loaded[meta["hash"]], clean, recipes))
+            parts.append(_run(index, run, built[key], _focus(thread, clean, recipes), thread["smallSample"]))
+    return "\n".join(parts) + "\n"
+
+
+def _line(text: str) -> str:
+    """User text on one line, so it stays inside its comment."""
+    return " ".join(str(text).split())
+
+
+def _frame(name: str, source: str, clean: list[CleanBlock], recipes: list[TermRecipe]) -> str:
+    lines = [
+        f"\n# The data for the runs below: {source} through its Clean steps, then its built terms.",
+        f"{name} = {source}.copy()",
+    ]
+    for block in clean:
+        if block["enabled"]:
+            lines.append(_CLEAN[block["kind"]](name, block["params"]))
+    for recipe in recipes:
+        lines += _TERMS[recipe["kind"]](name, recipe)
+    return "\n".join(lines)
+
+
+def _drop_missing(frame: str, params: dict[str, Any]) -> str:
+    return f"{frame} = {frame}.dropna(subset={params['columns']!r})"
+
+
+def _filter(frame: str, params: dict[str, Any]) -> str:
+    values = f"{frame}[{params['column']!r}]"
+    return (
+        f"# A missing value meets no condition, so the filter keeps only rows known to meet it.\n"
+        f"{frame} = {frame}[({values} {params['op']} {params['value']!r}) & {values}.notna()]"
+    )
+
+
+def _mark_missing(frame: str, params: dict[str, Any]) -> str:
+    return f"{frame} = mark_missing({frame}, {params['columns']!r}, {params['values']!r})"
+
+
+def _drop_duplicates(frame: str, _: dict[str, Any]) -> str:
+    return f"{frame} = {frame}[~{frame}.duplicated()]"
+
+
+def _rename(frame: str, params: dict[str, Any]) -> str:
+    return f"{frame} = {frame}.rename(columns={{{params['from']!r}: {params['to']!r}}})"
+
+
+_CLEAN = {
+    "dropMissing": _drop_missing,
+    "filter": _filter,
+    "markMissing": _mark_missing,
+    "dropDuplicates": _drop_duplicates,
+    "rename": _rename,
+}
+
+
+def _number(frame: str, name: str) -> str:
+    return f"{frame}[{name!r}].astype(float)"
+
+
+def _log(frame: str, recipe: TermRecipe) -> list[str]:
+    x = _number(frame, recipe["inputs"][0])
+    if not recipe["params"]["dropNonPositive"]:
+        return [f"{frame}[{recipe['name']!r}] = np.log({x})"]
+    return [
+        "# The log isn't defined at zero or below, so those rows leave any model that uses it.",
+        f"{frame}[{recipe['name']!r}] = np.log({x}.where({x} > 0))",
+    ]
+
+
+def _power(frame: str, recipe: TermRecipe) -> list[str]:
+    return [f"{frame}[{recipe['name']!r}] = {_number(frame, recipe['inputs'][0])} ** {recipe['params']['power']!r}"]
+
+
+def _interaction(frame: str, recipe: TermRecipe) -> list[str]:
+    first, second = (_number(frame, name) for name in recipe["inputs"])
+    return [f"{frame}[{recipe['name']!r}] = {first} * {second}"]
+
+
+def _dummies(frame: str, recipe: TermRecipe) -> list[str]:
+    inputs, base = recipe["inputs"], recipe["params"]["base"]
+    lines = [f"# Dummies from {', '.join(inputs)}; the base group, left out, is {', '.join(map(repr, base))}."]
+    for each in recipe["params"]["dummies"]:
+        lines.append(f"{frame}[{each['name']!r}] = dummy({frame}, {inputs!r}, {each['values']!r})")
+    return lines
+
+
+def _rescale(frame: str, recipe: TermRecipe) -> list[str]:
+    return [f"{frame}[{recipe['name']!r}] = {_number(frame, recipe['inputs'][0])} * {recipe['params']['factor']!r}"]
+
+
+_TERMS = {"log": _log, "power": _power, "interaction": _interaction, "dummies": _dummies, "rescale": _rescale}
+
+
+def _focus(thread: dict[str, Any], clean: list[CleanBlock], recipes: list[TermRecipe]) -> str:
+    """The variable of interest's name in the run's frame, as @ceteris/project's variableName gives it."""
+    ref = thread["estimand"]["focus"] or {}
+    if "column" in ref:
+        name = ref["column"]
+        for block in clean:
+            if block["kind"] == "rename" and block["enabled"] and block["params"]["from"] == name:
+                name = block["params"]["to"]
+        return name
+    recipe = next((r for r in recipes if r["id"] == ref.get("term")), None)
+    if recipe is not None and recipe["kind"] != "dummies":
+        return recipe["name"]
+    if recipe is not None:
+        found = next((d["name"] for d in recipe["params"]["dummies"] if d["id"] == ref.get("dummy")), None)
+        if found is not None:
+            return found
+    text = _line(thread["estimand"]["text"])
+    raise EngineError("bad-request", f"A run of the estimand {text!r} lacks its variable of interest.")
+
+
+def _run(index: int, run: dict[str, Any], frame: str, focus: str, small_sample: bool) -> str:
+    spec = run["spec"]
+    title = f"Run {index}: {spec['outcome']} on {', '.join(spec['regressors'])}, {spec['se']} SEs"
+    if spec["se"] == "cluster":
+        title += f" by {spec['clusterBy']}"
+    if spec.get("excludeRows"):
+        title += f", without rows {', '.join(map(str, spec['excludeRows']))}"
+    if run.get("note"):
+        title += f" ({run['note']})"
+    arguments = [frame, repr(spec["outcome"]), repr(spec["regressors"]), repr(spec["se"])]
+    if spec["se"] == "cluster":
+        arguments.append(f"cluster={spec['clusterBy']!r}")
+    if spec.get("excludeRows"):
+        arguments.append(f"exclude={spec['excludeRows']!r}")
+    arguments.append(f"small_sample={small_sample!r}")
+    tests = [_test(test, spec) for test in run["tests"]]
+    lines = [
+        f"\n# {_line(title)}",
+        f"run = fit({', '.join(arguments)})",
+        f"results[{run['id']!r}] = {{",
+        f'    "result": estimate(run, focus={focus!r}),',
+        '    "tests": [' + "".join(f"\n        {test}," for test in tests) + ("\n    ]," if tests else "],"),
+        "}",
+        f"show({_line(title)!r}, results[{run['id']!r}])",
+    ]
+    return "\n".join(lines)
+
+
+def _pairs(combination: list[dict[str, Any]]) -> str:
+    return "[" + ", ".join(f"({part['term']!r}, {part['weight']!r})" for part in combination) + "]"
+
+
+def _test(test: dict[str, Any], spec: dict[str, Any]) -> str:
+    kind = test["kind"]
+    if kind in _DIAGNOSTICS:
+        return f"{_DIAGNOSTICS[kind]}(run)"
+    if kind == "joint":
+        return f"joint(run, {test['terms']!r})"
+    if kind == "linear":
+        direction = f", direction={test['direction']!r}" if "direction" in test else ""
+        return f"linear(run, {_pairs(test['combination'])}, {test['value']!r}{direction})"
+    if kind == "restrictions":
+        restrictions = ", ".join(f"({_pairs(r['combination'])}, {r['value']!r})" for r in test["restrictions"])
+        return f'f_test(run, "restrictions", [{restrictions}])'
+    against = test["against"]
+    extra = [term for term in spec["regressors"] if term not in against["spec"]["regressors"]]
+    return f"nested(run, {extra!r}, against={against['runId']!r})"
+
+
+_DIAGNOSTICS = {"reset": "reset", "breuschPagan": "breusch_pagan", "white": "white", "jarqueBera": "normality"}
