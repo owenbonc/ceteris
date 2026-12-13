@@ -360,27 +360,45 @@ function enter(saved: OpenedProject, route: Route = landing(saved.project, saved
   void refreshLibrary();
 }
 
-/** Closes the open project; false when the user cancelled the Save, Don't save or Cancel question. */
-async function close(): Promise<boolean> {
-  const session = state.session;
-  if (!session) return true;
-  const [analysis, running] = await Promise.all([script(session.project), versions()]);
+/**
+ * Closes the open project once every change before it has reached the working copy; it never asks (5.11). A failed
+ * write of its file keeps it open. Closing again, or with none open, does nothing.
+ */
+async function close(): Promise<void> {
+  if (!state.session) return;
+  const closing = sessions;
   // The step open as it closes, which reopening returns to (section 10).
   const { route } = state;
   const place = route.screen === 'dataset' || route.screen === 'estimand' ? route : null;
-  const closed = await queued(() => api().invoke('project:close', { projectId: current().project.id, analysis, versions: running, place }));
-  if (closed === 'cancelled') return false;
-  sessions++;
-  set({ session: null, shown: {}, route: { screen: 'start', groupId: null } });
-  for (const listener of closedListeners) listener();
+  await queued(async () => {
+    if (closing !== sessions) return;
+    const { project } = current();
+    const [analysis, running] = await Promise.all([script(project), versions()]);
+    await api().invoke('project:close', { projectId: project.id, analysis, versions: running, place });
+    sessions++;
+    set({ session: null, shown: {}, route: { screen: 'start', groupId: null } });
+    for (const listener of closedListeners) listener();
+  });
   void refreshLibrary();
-  return true;
 }
 
-/** Quitting closes the open project as Close does, and Cancel keeps the app running (5.11). */
+let quitFailed = false;
+
+/**
+ * Quitting closes the open project as Close does. When its file can't be written the app stays open to say so; asked
+ * again, it quits, keeping the working copy, which the next launch offers to restore (5.11).
+ */
 async function quit(): Promise<void> {
-  // A close that fails keeps the working copy, which the next launch offers to restore.
-  if (await close().catch(() => true)) await api().invoke('app:quit');
+  try {
+    await close();
+  } catch (error) {
+    if (!quitFailed) {
+      quitFailed = true;
+      actions.fail(new Error(`${plainMessage(error)} Quit again to leave it: Ceteris keeps your work and offers it back when it next opens.`));
+      return;
+    }
+  }
+  await api().invoke('app:quit');
 }
 
 /** Holds the run in the bridge, refitting it after a reopen, then reveals it: the look is logged before any number shows. */
@@ -397,7 +415,7 @@ async function started({ question, dataset, groupId }: StartInput): Promise<void
   const text = question.trim();
   if (!text && !dataset) throw new Error('Type a question or attach a dataset to start.');
   const loaded = dataset && (await read(dataset));
-  if (!(await close())) return;
+  await close();
   const at = now();
   // Named after its first dataset or estimand (4.1); with both at once, the question says more.
   const name = text || (loaded ? loaded.meta.name.replace(/\.(csv|xlsx|dta)$/i, '') : '');
@@ -433,15 +451,22 @@ export const actions = {
    */
   async openProject(path: string | null, { groupId = null, place }: { groupId?: string | null; place?: ProjectPlace } = {}): Promise<void> {
     const file = path ?? (await api().invoke('project:pick'));
-    if (file === null || !(await close())) return;
+    if (file === null) return;
+    await close();
     const opened = await api().invoke('project:open', { path: file, groupId, versions: await versions() });
     enter(opened, landing(opened.project, place ?? opened.place));
   },
 
-  async restoreProject(projectId: string): Promise<void> {
-    if (!(await close())) return;
-    enter(await api().invoke('project:restore', { projectId }));
+  /** Opens a project from its working copy: a crash's leftover, or one with no file; place as for openProject. */
+  async restoreProject(projectId: string, { place }: { place?: ProjectPlace } = {}): Promise<void> {
+    await close();
+    const opened = await api().invoke('project:restore', { projectId });
+    enter(opened, landing(opened.project, place ?? opened.place));
   },
+
+  /** A project from the sidebar or Search: from its file, or from its working copy when it has none (5.11). */
+  openListed: ({ id, path }: { id: string; path: string | null }, options?: { place?: ProjectPlace }): Promise<void> =>
+    path === null ? actions.restoreProject(id, options) : actions.openProject(path, options),
 
   /** as: always ask where, for Save As; saved as another file, the project carries on under that file's new id. */
   async saveProject(as: boolean): Promise<void> {
@@ -476,15 +501,21 @@ export const actions = {
 
   renameProject: (name: string): Promise<void> => edit((project) => domain.renameProject(project, name)),
 
-  /** Renames a project that isn't open, in its file and the recent list. */
-  async renameProjectFile(path: string, name: string): Promise<void> {
-    await api().invoke('project:rename', { path, name });
+  /** Renames a project that isn't open, in its file if it has one, its working copy and the list. */
+  async renameListedProject(projectId: string, name: string): Promise<void> {
+    await api().invoke('project:rename', { projectId, name });
     await refreshLibrary();
   },
 
-  async forgetProject(path: string): Promise<void> {
-    await api().invoke('project:forget', { path });
+  /** Remove from list, for a project with a file: the file stays. */
+  async forgetProject(projectId: string): Promise<void> {
+    await api().invoke('project:forget', { projectId });
     await refreshLibrary();
+  },
+
+  /** Delete project…, for a project with no file: main asks first, and only a Delete there removes it. */
+  async deleteProject(projectId: string): Promise<void> {
+    if (await api().invoke('project:delete', { projectId })) await refreshLibrary();
   },
 
   async archiveProject(projectId: string, archived: boolean): Promise<void> {

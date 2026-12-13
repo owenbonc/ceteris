@@ -70,7 +70,7 @@ function choose(result: SearchResult, onGroup: (groupId: string) => void): void 
         : undefined;
   if (project.open) {
     if (place) actions.navigate(place);
-  } else if (project.path) attempt(actions.openProject(project.path, place && { place }));
+  } else attempt(actions.openListed(project, place && { place }));
 }
 
 export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; onOpenChange: (open: boolean) => void; onGroup: (groupId: string) => void }) {

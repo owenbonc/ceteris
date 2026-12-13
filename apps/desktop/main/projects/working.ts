@@ -48,6 +48,8 @@ export function workingCopies(userData: string) {
     return parseLog(text.slice(0, end));
   };
 
+  const linked = async (projectId: string) => parseJson(where, (await readText(file(projectId, 'where.json'))) ?? '{"path":null}', 'where.json').path;
+
   return {
     dir,
     project,
@@ -77,8 +79,7 @@ export function workingCopies(userData: string) {
     },
 
     async read(projectId: string): Promise<WorkingCopy> {
-      const text = (await readText(file(projectId, 'where.json'))) ?? '{"path":null}';
-      return { project: await project(projectId), path: parseJson(where, text, 'where.json').path, log: await log(projectId) };
+      return { project: await project(projectId), path: await linked(projectId), log: await log(projectId) };
     },
 
     /** The bytes a .ctrs file carries as they are: recipe.json, log.jsonl and results.json. */
@@ -132,14 +133,14 @@ export function workingCopies(userData: string) {
 
     remove: (projectId: string) => rm(dir(projectId), { recursive: true, force: true }),
 
-    /** Every finished working copy, with its name and when it was last saved. */
-    async list(): Promise<{ projectId: string; name: string; savedAt: string }[]> {
+    /** Every finished working copy, with its name, when it was last saved and its project's file, null for none. */
+    async list(): Promise<{ projectId: string; name: string; savedAt: string; path: string | null }[]> {
       const ids = await readdir(root).catch(() => []);
       const copies = await Promise.all(
         ids.map(async (projectId) => {
           try {
-            const [{ name }, { mtime }] = await Promise.all([project(projectId), stat(file(projectId, 'recipe.json'))]);
-            return [{ projectId, name, savedAt: mtime.toISOString() }];
+            const [{ name }, { mtime }, saved] = await Promise.all([project(projectId), stat(file(projectId, 'recipe.json')), linked(projectId)]);
+            return [{ projectId, name, savedAt: mtime.toISOString(), path: saved }];
           } catch {
             return [];
           }

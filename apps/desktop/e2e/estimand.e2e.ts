@@ -47,9 +47,6 @@ test.beforeAll(async () => {
     if (message.type() === 'error') errors.push(message.text());
   });
   page.on('pageerror', (error) => errors.push(error.message));
-  await ceteris.evaluate(({ dialog }) => {
-    Object.assign(dialog, { showMessageBox: () => Promise.resolve({ response: 1, checkboxChecked: false }) });
-  });
   await size(1512, 945);
 });
 
@@ -199,7 +196,7 @@ function story(): { project: Project; entries: LogEntry[] } {
 }
 
 test('an estimand started after another’s look says it is exploratory while it is written', async () => {
-  // Main holds one open project: the first one closes through File › Close project, unsaved, before this one is made.
+  // Main holds one open project: the first one closes through File › Close project before this one is made.
   await ceteris.evaluate(({ Menu }) => {
     const close = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu?.items.find((m) => m.label === 'Close Project');
     if (!close) throw new Error('The File menu has no Close Project.');
