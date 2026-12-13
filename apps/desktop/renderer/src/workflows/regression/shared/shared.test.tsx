@@ -31,6 +31,7 @@ const shownCoef = (term: string, estimate: number): Extract<CoefView, { state: '
   t: 5.154,
   p: 0.0001,
   ci: [0.0166, 0.037],
+  conclusion: { significant: true, borderline: false },
 });
 
 const revealed = (runId: string, focus: string): RunView => ({

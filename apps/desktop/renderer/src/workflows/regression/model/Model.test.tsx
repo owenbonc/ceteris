@@ -99,6 +99,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
               t: SECRET.educT,
               p: SECRET.educP,
               ci: SECRET.educCi,
+              conclusion: { significant: true, borderline: false },
               ...hc3(0.0074),
             }
           : term === 'educsq'
@@ -110,6 +111,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
                 t: -5.719,
                 p: 0.0002,
                 ci: [-0.0031, -0.0015],
+                conclusion: { significant: true, borderline: false },
                 ...hc3(0.00041),
               }
             : {
@@ -120,6 +122,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
                 t: 5.154,
                 p: 0.0001,
                 ci: [0.0166, 0.037],
+                conclusion: { significant: true, borderline: false },
                 ...hc3(0.0052),
               };
       const coefs = [...spec.regressors, 'const'].map(coef);

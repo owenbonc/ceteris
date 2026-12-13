@@ -24,6 +24,12 @@ function datasets(log: LogEntry[]): Map<string, string | null> {
   return uses;
 }
 
+/** The app made the run for a standard robustness row (5.8) and the user hasn't estimated it since. */
+export const appMade = (log: LogEntry[], runId: string): boolean => {
+  const runs = log.filter((e) => e.type === 'run' && e.runId === runId);
+  return runs.length > 0 && runs.every((e) => e.type === 'run' && e.standard);
+};
+
 /** null until the estimand has a locked model. */
 export function modelLabel(log: LogEntry[], threadId: string): ModelLabel | null {
   let locked: string | null = null;
@@ -39,8 +45,11 @@ export function modelLabel(log: LogEntry[], threadId: string): ModelLabel | null
   // No look yet: the locked model is the one the first look will show.
   if (atFirstLook === undefined || atFirstLook === locked) return { kind: 'pre-specified' };
   const before = log.slice(0, lockedAt).filter((entry) => 'threadId' in entry && entry.threadId === threadId);
-  const looked = new Set(before.flatMap((entry) => (entry.type === 'look' ? [entry.runId] : [])));
-  return { kind: 'chosen-after', looked: looked.size, of: before.filter((entry) => entry.type === 'run').length };
+  // A run the app made for a standard robustness row (5.8) counts in neither until the user estimated, promoted or locked it.
+  const chosen = (runId: string) =>
+    !appMade(before, runId) || before.some((e) => (e.type === 'lock' || (e.type === 'robustness' && !e.standard)) && e.runId === runId);
+  const counted = (type: 'look' | 'run') => new Set(before.flatMap((e) => (e.type === type && chosen(e.runId) ? [e.runId] : []))).size;
+  return { kind: 'chosen-after', looked: counted('look'), of: counted('run') };
 }
 
 export function estimandMarking(log: LogEntry[], threadId: string): EstimandMarking {

@@ -15,6 +15,7 @@ import {
   type HelperView,
   type InitResult,
   type LogEntry,
+  type LookEntry,
   type ModelSpec,
   type OpenedProject,
   type PickedFile,
@@ -220,7 +221,7 @@ function boot(): { bridge: Bridge; ready: Promise<InitResult> } {
       },
     },
     appendLook: async (entry) => {
-      await persist((project) => ({ project: domain.markLooked(project, { runId: entry.runId, at: entry.at }), entries: [entry] }));
+      await persist((project) => ({ project, entries: [entry] }));
     },
     record: (runId, results) => api().invoke('project:recordResults', { projectId: current().project.id, runId, results }),
   });
@@ -290,8 +291,11 @@ function furthest(project: Project): Route {
   return { screen: 'start', groupId: null };
 }
 
-function enter(opened: OpenedProject, route: Route = landing(opened.project, opened.place)): void {
-  theBridge().open(opened.project, opened.log);
+function enter(saved: OpenedProject, route: Route = landing(saved.project, saved.place)): void {
+  // A run's lookedAt is what the log says, so one saved between its look and its lookedAt still reads looked at (rule 6).
+  const project = saved.log.reduce((p, e) => (e.type === 'look' ? domain.markLooked(p, e) : p), saved.project);
+  const opened = { ...saved, project };
+  theBridge().open(project, opened.log);
   set({ session: opened, route, recoverable: state.recoverable.filter((r) => r.projectId !== opened.project.id) });
   void refreshLibrary();
 }
@@ -321,7 +325,10 @@ async function quit(): Promise<void> {
 /** Holds the run in the bridge, refitting it after a reopen, then reveals it: the look is logged before any number shows. */
 async function reveal(runId: string): Promise<RunView> {
   await theBridge().estimate(current().project, runId);
-  return theBridge().reveal(runId);
+  const view = await theBridge().reveal(runId);
+  const look = current().log.findLast((e): e is LookEntry => e.type === 'look' && e.runId === runId);
+  if (look && current().project.runs.find((r) => r.id === runId)?.lookedAt === undefined) await edit((project) => domain.markLooked(project, look));
+  return view;
 }
 
 export const actions = {
@@ -553,8 +560,9 @@ export const actions = {
 
   /**
    * Runs, through the bridge: an existing run with the same spec and hashes reopens, with no new run and no new look
-   * (5.10). Estimating never unlocks: Model unlocks a locked estimand when its model changes. warnings: the engine's
-   * notes on the built terms, such as rows a log left out (5.5).
+   * (5.10), except that one the app made for a standard robustness row becomes the user's, as a new run would (5.10).
+   * Estimating never unlocks: Model unlocks a locked estimand when its model changes. warnings: the engine's notes on
+   * the built terms, such as rows a log left out (5.5).
    */
   async estimate(threadId: string, spec: ModelSpec, parentId?: string): Promise<{ run: Run; view: RunView; warnings: string[] }> {
     const { dataset } = domain.threadOf(current().project, threadId);
@@ -563,13 +571,14 @@ export const actions = {
     const { pipelineHash, recipeHash, warnings } = await engine.request('applyPipeline', { dataset, clean, terms });
     const key = { threadId, spec, pipelineHash, recipeHash };
     const existing = domain.findRun(current().project, key);
-    if (existing) return { run: existing, view: await theBridge().estimate(current().project, existing.id), warnings };
+    if (existing && !domain.appMade(current().log, existing.id)) return { run: existing, view: await theBridge().estimate(current().project, existing.id), warnings };
 
     const fresh: Run = { id: newId(), createdAt: now(), ...key, ...(parentId !== undefined && { parentId }), tests: [] };
+    const run = existing ?? fresh;
     // Fitted before it is recorded, since its observation count decides the estimand's small-sample rule (rule 10).
-    const { n } = await theBridge().estimate(domain.addRun(current().project, { run: fresh, clean, terms, now: fresh.createdAt }).project, fresh.id);
-    const { run, project, wasSmall } = await persist((latest) => ({
-      ...domain.recordRun(latest, { run: fresh, clean, terms, n, now: fresh.createdAt }),
+    const { n } = await theBridge().estimate(existing ? current().project : domain.addRun(current().project, { run, clean, terms, now: run.createdAt }).project, run.id);
+    const { project, wasSmall } = await persist((latest) => ({
+      ...(existing ? domain.claimRun(latest, { runId: run.id, n, now: now() }) : domain.recordRun(latest, { run, clean, terms, n, now: run.createdAt })),
       wasSmall: domain.threadOf(latest, threadId).smallSample,
     }));
     // The rule just switched on: every run of the estimand is refit under it, its tests with it (rule 10, 5.11). Queued,
@@ -582,6 +591,33 @@ export const actions = {
       });
     }
     return { run, view: await theBridge().estimate(current().project, run.id), warnings };
+  },
+
+  /**
+   * A robustness alternative to lockedId, the locked model (5.8): estimated on its own snapshots under the estimand's
+   * small-sample rule as it stands. It never switches the rule on nor refits another run (rule 2, rule 10); an existing
+   * run with the same spec and snapshots reopens. standard: the app makes it for a standard row, which the log records.
+   * null, with nothing kept, once lockedId is no longer the locked model.
+   */
+  async estimateAlternative(threadId: string, lockedId: string, spec: ModelSpec, standard?: true): Promise<Run | null> {
+    const stale = (project: Project) => domain.threadOf(project, threadId).lockedRunId !== lockedId;
+    if (stale(current().project)) return null;
+    const locked = current().project.runs.find((r) => r.id === lockedId);
+    if (!locked) throw new Error(`The project has no run ${lockedId}.`);
+    const { pipelineHash, recipeHash } = locked;
+    const clean = current().project.pipelines[pipelineHash];
+    const terms = current().project.recipes[recipeHash];
+    if (!clean || !terms) throw new Error('The project has lost the snapshots of the locked model’s Clean pipeline or term recipes, so no row can be estimated on its data.');
+    const key = { threadId, spec, pipelineHash, recipeHash };
+    const existing = domain.findRun(current().project, key);
+    if (existing) return existing;
+    const fresh: Run = { id: newId(), createdAt: now(), ...key, parentId: locked.id, tests: [] };
+    // Fitted before it is recorded, so a model the engine refuses leaves no run behind.
+    await theBridge().estimate(domain.addRun(current().project, { run: fresh, clean, terms, now: fresh.createdAt }).project, fresh.id);
+    const added = await persist((latest) =>
+      stale(latest) ? { project: latest, entries: [], run: null } : domain.addRun(latest, { run: fresh, clean, terms, now: fresh.createdAt, standard }),
+    );
+    return added.run;
   },
 
   runView: (runId: string): Promise<RunView> => theBridge().estimate(current().project, runId),
@@ -614,10 +650,13 @@ export const actions = {
     await persist((project) => domain.unlock(project, { threadId, now: now() }));
   },
 
-  /** Adds the run as a robustness row and reveals it through the bridge, which logs the look first. */
-  async promote(threadId: string, runId: string): Promise<void> {
+  /**
+   * Adds the run as a robustness row of lockedId and reveals it through the bridge, which logs the look first; nothing
+   * once lockedId is no longer the locked model. standard: a row the app fills in (5.8).
+   */
+  async promote(threadId: string, lockedId: string, runId: string, standard?: true): Promise<void> {
     await theBridge().estimate(current().project, runId);
-    await persist((project) => domain.promote(project, { threadId, runId, now: now() }));
-    await reveal(runId);
+    const { project } = await persist((latest) => domain.promote(latest, { threadId, runId, lockedRunId: lockedId, now: now(), standard }));
+    if (domain.threadOf(project, threadId).lockedRunId === lockedId) await reveal(runId);
   },
 };

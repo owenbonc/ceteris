@@ -231,7 +231,8 @@ export const thread = z.strictObject({
     z.strictObject({ at: isoTime, runId: name.nullable(), openCards: z.array(name), reason: z.string().optional() }),
   ),
   cards: z.array(cardState),
-  robustness: z.array(name),
+  // Robustness rows by the locked run they were added under (5.8); standard: a row the app filled in, not yet the user's.
+  robustness: z.record(name, z.array(z.strictObject({ runId: name, standard: z.literal(true).optional() }))),
 });
 export type Thread = z.infer<typeof thread>;
 
