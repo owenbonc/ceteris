@@ -111,7 +111,8 @@ class _Columns:
         self.support: dict[str, np.ndarray] = {}
 
     def built(self, c: str, h: str) -> bool:
-        if c in self.index and h in self.index and (self._one_input(c, h) or self._rounded(c, h) or self._product(c, h)):
+        numbers = c in self.index and h in self.index
+        if numbers and (self._one_input(c, h) or self._rounded(c, h) or self._product(c, h)):
             return True
         return c in self.binary and self._dummy(c, h)
 
@@ -133,7 +134,7 @@ class _Columns:
         return on(self.probe) is not False and on(_ALL) is True
 
     def _rounded(self, c: str, h: str) -> bool:
-        """c holds whole numbers, each h, or its log, square or cube, times a power of ten, rounded to a whole number."""
+        """c holds whole numbers: h, or its log, square or cube, times a power of ten, rounded on every row."""
         # Fewer values in either can't hold the values the match needs.
         if self.places[self.index[c]] != 0 or min(self.counts[c], self.counts[h]) < _ROUNDED_VALUES:
             return False

@@ -118,9 +118,7 @@ def test_a_malformed_model_spec_is_refused_in_plain_english(data_modules):
     dataset = load()
     held = pipeline(dataset)
     key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
-    response = ask(
-        "estimate", {"key": key, "spec": SPEC | {"se": "cluster"}, "focus": "educ", "smallSample": False}
-    )
+    response = ask("estimate", {"key": key, "spec": SPEC | {"se": "cluster"}, "focus": "educ", "smallSample": False})
     assert response["error"]["kind"] == "bad-request"
     assert response["error"]["message"].startswith("The engine got a malformed request: clusterBy should be")
 
@@ -192,9 +190,7 @@ def test_a_result_holding_nan_becomes_an_internal_error_not_invalid_json(data_mo
     dataset = load()
     held = pipeline(dataset)
     key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
-    response = ask(
-        "estimate", {"key": key, "spec": SPEC, "focus": "educ", "smallSample": False}, id_="r9"
-    )
+    response = ask("estimate", {"key": key, "spec": SPEC, "focus": "educ", "smallSample": False}, id_="r9")
     assert response["id"] == "r9"
     assert response["error"]["kind"] == "internal"
 
@@ -207,9 +203,7 @@ def test_an_unexpected_failure_keeps_the_id_and_explains_itself(data_modules, mo
     dataset = load()
     held = pipeline(dataset)
     key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
-    response = ask(
-        "estimate", {"key": key, "spec": SPEC, "focus": "educ", "smallSample": False}, id_="r7"
-    )
+    response = ask("estimate", {"key": key, "spec": SPEC, "focus": "educ", "smallSample": False}, id_="r7")
     assert response == {
         "id": "r7",
         "ok": False,
