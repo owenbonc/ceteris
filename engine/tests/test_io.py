@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import tracemalloc
 import zipfile
 from datetime import date, timedelta
 from io import BytesIO
@@ -166,6 +167,78 @@ def test_a_dta_whose_value_labels_repeat_loads_its_codes_as_numbers():
     table = io.read_file(data, "dta")
     assert table.frame["answer"].tolist() == [1, 2, 1, 3]
     assert table.descriptions == {"answer": "the answer"}
+
+
+def logs(frame: pd.DataFrame) -> dict[str, str]:
+    return {column["name"]: column["logOf"] for column in io.column_meta(Table(frame, {})) if column["kind"] == "log"}
+
+
+SAMPLE_LOGS = {
+    "wage1": {"lwage": "wage"},
+    "wage2": {"lwage": "wage"},
+    "gpa1": {},
+    "hprice1": {"lprice": "price", "lassess": "assess", "llotsize": "lotsize", "lsqrft": "sqrft"},
+    "ceosal1": {"lsalary": "salary", "lsales": "sales"},
+    "401ksubs": {},
+}
+
+
+@pytest.mark.parametrize("name", protocol.SAMPLES)
+def test_a_column_equal_to_the_log_of_another_row_by_row_is_a_log_of_it(name):
+    _, table = io.read_sample(name)
+    meta = io.column_meta(table)
+    assert {c["name"]: c["logOf"] for c in meta if c["kind"] == "log"} == SAMPLE_LOGS[name]
+    assert all(("logOf" in c) == (c["kind"] == "log") for c in meta)
+
+
+def test_a_log_rounded_as_a_spreadsheet_saves_it_is_still_a_log(wage1):
+    saved = pd.DataFrame({"wage": wage1.wage.round(2), "y": wage1.lwage.round(3)})
+    assert logs(saved) == {"y": "wage"}
+
+
+def test_a_log_of_income_rounded_to_whole_numbers_after_the_log_was_taken_is_still_a_log():
+    income = np.random.default_rng(7).lognormal(7, 1, 5000)
+    assert logs(pd.DataFrame({"inc": income.round(0), "linc": np.log(income).round(6)})) == {"linc": "inc"}
+
+
+def test_rows_where_the_other_column_is_missing_or_not_positive_dont_count():
+    x = pd.Series([0.0, np.nan, -2.0, 1.5, 2.5, 7.25, 12.0])
+    y = np.log(x.where(x > 0)).round(6)
+    y[0], y[2] = 4.2, -1.0
+    assert logs(pd.DataFrame({"x": x, "y": y})) == {"y": "x"}
+
+
+def test_a_near_miss_is_not_a_log(wage1):
+    one_row_off = wage1.lwage.copy()
+    one_row_off[100] += 0.01
+    near = pd.DataFrame(
+        {"wage": wage1.wage, "lwage": one_row_off, "plus_one": np.log(wage1.wage + 1), "log10": np.log10(wage1.wage)}
+    )
+    assert logs(near) == {}
+
+
+def test_a_log_rounded_to_whole_numbers_is_not_a_log():
+    famsize = pd.Series([1, 2, 3, 4] * 20)
+    assert logs(pd.DataFrame({"famsize": famsize, "whole": np.round(np.log(famsize))})) == {}
+
+
+def test_a_column_whose_only_positive_value_is_one_proves_no_log_of_it():
+    flag = pd.Series([1.0, 0.0, -3.0] * 20)
+    zero_there = pd.Series([0.0, 0.25, 0.5] * 20)
+    assert logs(pd.DataFrame({"flag": flag, "zero_there": zero_there})) == {}
+
+
+def test_a_thousand_columns_infer_their_log_within_bounded_memory():
+    rng = np.random.default_rng(3)
+    wide = pd.DataFrame(rng.lognormal(size=(300, 1000)).round(3)).add_prefix("c")
+    wide["c999"] = np.log(wide["c0"]).round(6)
+    tracemalloc.start()
+    try:
+        assert logs(wide) == {"c999": "c0"}
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 64 * 2**20
 
 
 @pytest.mark.parametrize("name", protocol.SAMPLES)

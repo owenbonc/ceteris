@@ -216,7 +216,8 @@ export const requests = {
   },
   estimate: { payload: z.strictObject({ ...keyed, focus: name }), result: estimateResult },
   runTest: { payload: z.strictObject({ ...keyed, test: testRequest }), result: testResult },
-  helper: { payload: z.strictObject({ ...keyed, helper: helperRequest }), result: helperResult },
+  // logs: the frame's columns of type log (5.1), which the logs helper reads like logs built in Model.
+  helper: { payload: z.strictObject({ ...keyed, helper: helperRequest, logs: z.array(name) }), result: helperResult },
   diagnose: { payload: z.strictObject({ key: frameKey, spec: modelSpec }), result: diagnoseResult },
   exportPython: { payload: z.strictObject({ project }), result: z.strictObject({ script: z.string() }) },
 } satisfies Record<string, { payload: z.ZodType; result: z.ZodType }>;

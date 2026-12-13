@@ -4,6 +4,8 @@ import {
   termRecipe,
   type CardState,
   type CleanBlock,
+  type ColumnKind,
+  type ColumnMeta,
   type Dataset,
   type DatasetStep,
   type Estimand,
@@ -19,7 +21,7 @@ import {
 } from '@ceteris/contracts';
 import { sameRef, termNames, variableName } from './variables';
 
-export { sameRef, termNames, variableName } from './variables';
+export { columnName, sameRef, termNames, variableName } from './variables';
 export {
   chanceLines,
   countLine,
@@ -171,6 +173,18 @@ function outOfOrder(indices: number[]): Set<number> {
 
 export function changeTerms(project: Project, { dataset, terms }: { dataset: string; terms: TermRecipe[] }): Project {
   return updateDataset(project, dataset, (d) => ({ ...d, terms }));
+}
+
+/** A column's type as the user sets it on Data (5.1): a log names the variable it is the log of. */
+export type ColumnType = { kind: 'log'; logOf: string } | { kind: Exclude<ColumnKind, 'log'> };
+
+/** Changes no data and no run: a run's frame comes from its snapshots, and the helpers read the type as it is now. */
+export function setColumnType(project: Project, { dataset, column, type }: { dataset: string; column: string; type: ColumnType }): Project {
+  if (!datasetOf(project, dataset).meta.columns.some((c) => c.name === column)) throw new Error(`The dataset has no column ${column}.`);
+  if (type.kind === 'log' && !type.logOf.trim()) throw new Error('A log column names the variable it is the log of.');
+  const typed: ColumnType = type.kind === 'log' ? { kind: 'log', logOf: type.logOf.trim() } : { kind: type.kind };
+  const retyped = (c: ColumnMeta): ColumnMeta => ({ name: c.name, ...typed, ...(c.description !== undefined && { description: c.description }) });
+  return updateDataset(project, dataset, (d) => ({ ...d, meta: { ...d.meta, columns: d.meta.columns.map((c) => (c.name === column ? retyped(c) : c)) } }));
 }
 
 export function newEstimand(

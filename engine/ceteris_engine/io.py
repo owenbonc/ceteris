@@ -16,6 +16,11 @@ SAMPLES = Path(__file__).parent / "samples"
 _LABELS = {"csv": "a CSV file", "xlsx": "an Excel workbook", "dta": "a Stata .dta file"}
 _FEW_CATEGORIES = 50
 _REPEATS_PER_CATEGORY = 20
+# shortcut: a log pair present together on none of the screened rows is never inferred, so the user picks Log (5.1);
+# screen more rows if real files miss one.
+_SCREEN_ROWS = 256
+# Four rounding steps of a single-precision float, which wooldridge's files and many .dta files store numbers as.
+_SINGLE = 2.0**-22
 
 
 def read_file(data: bytes, fmt: FileFormat) -> Table:
@@ -84,14 +89,67 @@ def read_sample(name: SampleName) -> tuple[bytes, Table]:
 
 
 def column_meta(table: Table) -> list[ColumnMeta]:
-    """Each column's inferred kind and its description, in the frame's column order."""
+    """Each column's inferred kind and its description, in the frame's column order. A numeric column equal to the
+    natural log of another numeric column row by row is a log of it (5.1)."""
+    kinds = {name: _kind(table.frame[name]) for name in table.frame.columns}
+    logs = _logs(table.frame[[name for name, kind in kinds.items() if kind == "numeric"]])
     meta = []
     for name in table.frame.columns:
-        column: ColumnMeta = {"name": name, "kind": _kind(table.frame[name])}
+        column: ColumnMeta = {"name": name, "kind": kinds[name]}
+        if name in logs:
+            column |= {"kind": "log", "logOf": logs[name]}
         if name in table.descriptions:
             column["description"] = table.descriptions[name]
         meta.append(column)
     return meta
+
+
+def _logs(numeric: pd.DataFrame) -> dict[str, str]:
+    values = numeric.to_numpy(dtype=float, na_value=np.nan)
+    screen = values[np.unique(np.linspace(0, len(values) - 1, min(len(values), _SCREEN_ROWS)).astype(int))]
+    places = _decimal_places(screen)
+    found: dict[str, str] = {}
+    for x in range(values.shape[1]):
+        fits, evidence = _log_fits(screen, places, screen[:, [x]], places[[x]])
+        for y in np.flatnonzero(fits & evidence):
+            if numeric.columns[y] not in found and _is_log_of(values[:, [y]], values[:, [x]]):
+                found[numeric.columns[y]] = numeric.columns[x]
+    return found
+
+
+def _is_log_of(y: np.ndarray, x: np.ndarray) -> bool:
+    fits, _ = _log_fits(y, _decimal_places(y), x, _decimal_places(x))
+    both = np.isfinite(y) & (x > 0)
+    return bool(fits[0]) and np.unique(x[both]).size > 1
+
+
+def _log_fits(
+    y: np.ndarray, y_places: np.ndarray, x: np.ndarray, x_places: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    with np.errstate(divide="ignore", invalid="ignore"):
+        log_x = np.log(np.where(x > 0, x, np.nan))
+        # log(x) moves most, by -log(1 - h/x), when x was rounded up by its half unit h.
+        tolerance = (
+            _half_unit(y_places, whole=0.0) - np.log1p(-_half_unit(x_places, whole=0.5) / x) + _SINGLE * (np.abs(y) + 1)
+        )
+    both = np.isfinite(y) & np.isfinite(log_x)
+    return ((np.abs(y - log_x) <= tolerance) | ~both).all(axis=0), both.any(axis=0)
+
+
+def _decimal_places(values: np.ndarray) -> np.ndarray:
+    """Per column, the fewest decimal places, up to 9, that hold every value; inf when 9 don't."""
+    places = np.full(values.shape[1], np.inf)
+    with np.errstate(invalid="ignore"):
+        for p in range(9, -1, -1):
+            scaled = values * 10.0**p
+            off = np.abs(scaled - np.round(scaled))
+            stored = ((off <= 1e-9 * np.maximum(1, np.abs(scaled))) | ~np.isfinite(off)).all(axis=0)
+            places = np.where(stored, p, places)
+    return places
+
+
+def _half_unit(places: np.ndarray, *, whole: float) -> np.ndarray:
+    return np.where(places > 0, 0.5 * 10.0**-places, whole)
 
 
 def _kind(column: pd.Series) -> ColumnKind:

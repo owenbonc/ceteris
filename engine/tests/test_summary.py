@@ -26,6 +26,14 @@ def test_numeric_statistics_match_pandas_and_ignore_missing_values(wage2):
     assert (histogram["edges"][0], histogram["edges"][-1]) == (described["min"], described["max"])
 
 
+def test_a_log_column_gets_the_statistics_and_histogram_of_a_numeric_one(wage2):
+    as_log, as_numeric = (
+        summary.summarize(wage2, [{"name": "lwage", "kind": kind}], [], []) for kind in ("log", "numeric")
+    )
+    assert as_log == as_numeric
+    assert as_log["columns"][0]["kind"] == "numeric"
+
+
 def test_a_binary_column_gets_its_share_and_two_bars(wage1):
     result = summary.summarize(wage1, [{"name": "female", "kind": "binary"}], [], [])["columns"][0]
     assert result["mean"] == pytest.approx(wage1["female"].mean())
