@@ -271,8 +271,11 @@ function landing(project: Project): Route {
   return { screen: 'start', groupId: null };
 }
 
-function enter(opened: OpenedProject, route: Route = landing(opened.project)): void {
-  theBridge().open(opened.project, opened.log);
+function enter(saved: OpenedProject, route: Route = landing(saved.project)): void {
+  // A run's lookedAt is what the log says, so one saved between its look and its lookedAt still reads looked at (rule 6).
+  const project = saved.log.reduce((p, e) => (e.type === 'look' ? domain.markLooked(p, e) : p), saved.project);
+  const opened = { ...saved, project };
+  theBridge().open(project, opened.log);
   set({ session: opened, route, recoverable: state.recoverable.filter((r) => r.projectId !== opened.project.id) });
   void refreshLibrary();
 }

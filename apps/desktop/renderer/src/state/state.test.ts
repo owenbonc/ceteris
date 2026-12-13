@@ -617,6 +617,21 @@ describe('saving and reopening', () => {
     expect(engine.of('estimate')).toHaveLength(fits + 1);
   });
 
+  it('reads a run’s first look from the log when the project was saved between the look and its lookedAt', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await store.actions.lock(threadId, run.id, []);
+    await store.actions.saveProject(false);
+    const { path } = session();
+    await store.actions.closeProject();
+    const saved = main.files.get(path ?? '');
+    if (!saved) throw new Error('not saved');
+    saved.project.runs = saved.project.runs.map(({ lookedAt: _, ...r }) => r);
+    await store.actions.openProject(path);
+    expect(session().project.runs.find((r) => r.id === run.id)?.lookedAt).toBe(lookTime);
+    expect(session().log.filter((e) => e.type === 'look')).toHaveLength(1);
+  });
+
   it('carries on under the new file’s id after Save As to another file, the first file left as it was', async () => {
     const threadId = await ready();
     await store.actions.saveProject(false);
