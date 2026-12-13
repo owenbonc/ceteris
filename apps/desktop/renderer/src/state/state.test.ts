@@ -220,7 +220,6 @@ function fakeMain() {
     picks(path: string | null) {
       picked = path;
     },
-    /** project:close fails with error, or closes again with null. */
     closeFails(error: Error | null) {
       closing = error;
     },

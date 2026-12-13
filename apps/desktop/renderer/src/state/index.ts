@@ -501,13 +501,11 @@ export const actions = {
 
   renameProject: (name: string): Promise<void> => edit((project) => domain.renameProject(project, name)),
 
-  /** Renames a project that isn't open, in its file if it has one, its working copy and the list. */
   async renameListedProject(projectId: string, name: string): Promise<void> {
     await api().invoke('project:rename', { projectId, name });
     await refreshLibrary();
   },
 
-  /** Remove from list, for a project with a file: the file stays. */
   async forgetProject(projectId: string): Promise<void> {
     await api().invoke('project:forget', { projectId });
     await refreshLibrary();

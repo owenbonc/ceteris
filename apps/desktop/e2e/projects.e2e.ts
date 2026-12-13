@@ -126,7 +126,6 @@ test.describe('autosave (5.11)', () => {
   const sidebar = () => page.getByRole('complementary', { name: 'Sidebar', exact: true });
   const row = () => sidebar().getByRole('button', { name: question, exact: true });
   const working = (file: string) => path.join(userData, 'working', id, file);
-  /** The app as it starts: the shell on screen, so the File menu has a listener. */
   async function relaunch() {
     await launch(userData);
     await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible({ timeout: 60_000 });
