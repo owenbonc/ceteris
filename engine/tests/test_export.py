@@ -1,24 +1,37 @@
 """The exported analysis.py (criterion 16): run natively beside a project's data/, it reproduces every run the engine
-estimated to a relative 1e-8, and its text holds no fitted number (rule 5)."""
+estimated to a relative 1e-8, its text holds no fitted number (rule 5), and no text from the project runs as code."""
 
-import hashlib
+import base64
 import json
+import platform
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import patsy
 import pytest
+import scipy
+import statsmodels
 from regression.reference import EXAMPLE_76
 from test_io import dta, xlsx
 
 from ceteris_engine import EngineError, protocol
 from ceteris_engine.export import export_python
 
-SAMPLES = Path(protocol.__file__).parent / "samples"
 # Text that describes a result rather than measuring it.
 WORDS = {"reading", "hypothesis", "terms"}
+# Ends a comment (with a newline, or +AAo- if the file were read as UTF-7) or a string literal, and then, run as code,
+# creates the sentinel file.
+TOUCH = "__import__('pathlib').Path('pwned').touch()"
+PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
+# The numbers the generator writes itself, beyond the project's, the pinned versions and its counters: the small-sample
+# rule and its citation, the encodings, datetime64, the powers RESET adds, the MDE's factor, power and size, and the
+# 4 significant figures it prints.
+GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "64", "80", "250", "1252", "2000", "2.8"}
+NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 
 
 def ask(type_: str, payload: dict, data: bytes | None = None) -> dict:
@@ -30,8 +43,9 @@ def ask(type_: str, payload: dict, data: bytes | None = None) -> dict:
 class Fixture:
     """A project in a folder laid out as an unzipped .ctrs, with the engine's own results for every run."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, tag: str = "") -> None:
         self.folder = folder
+        self.tag = tag
         self.project = {
             "name": "Fixture\nproject",
             "datasets": [],
@@ -43,16 +57,25 @@ class Fixture:
         self.expected: dict[str, dict] = {}
 
     def dataset(self, name: str, fmt: str, data: bytes) -> str:
-        digest = hashlib.sha256(data).hexdigest()
-        (self.folder / "data" / digest).mkdir(parents=True)
-        (self.folder / "data" / digest / name).write_bytes(data)
-        meta = ask("loadDataset", {"name": name, "format": "csv" if fmt == "sample" else fmt}, data)
-        self.project["datasets"].append({"meta": {**meta, "format": fmt}})
-        return digest
+        return self.keep(name, data, ask("loadDataset", {"name": name, "format": fmt}, data))
+
+    def sample(self, name: str) -> str:
+        loaded = ask("loadSample", {"name": name})
+        return self.keep(f"{name}.csv", base64.b64decode(loaded["bytes"]), loaded["meta"])
+
+    def keep(self, name: str, data: bytes, meta: dict) -> str:
+        """Keeps the file as a saved project does, beside the .DS_Store that opening the folder in Finder adds."""
+        folder = self.folder / "data" / meta["hash"]
+        folder.mkdir(parents=True)
+        (folder / name).write_bytes(data)
+        (folder / ".DS_Store").write_bytes(b"\0\0\0\1Bud1")
+        self.project["datasets"].append({"meta": meta})
+        return meta["hash"]
 
     def thread(self, dataset: str, focus: dict, *, small_sample: bool) -> str:
-        thread = {"id": f"t{len(self.project['threads'])}", "dataset": dataset, "smallSample": small_sample}
-        self.project["threads"].append(thread | {"estimand": {"text": "Does it matter?\nReally?", "focus": focus}})
+        thread = {"id": f"t{len(self.project['threads'])}{self.tag}", "dataset": dataset, "smallSample": small_sample}
+        text = f"Does it matter?\nReally?{self.tag}"
+        self.project["threads"].append(thread | {"estimand": {"text": text, "focus": focus}})
         return thread["id"]
 
     def run(self, thread: str, focus: str, spec: dict, *, clean=(), terms=(), tests=(), note=None) -> dict:
@@ -62,7 +85,7 @@ class Fixture:
         self.project["pipelines"][built["pipelineHash"]] = list(clean)
         self.project["recipes"][built["recipeHash"]] = list(terms)
         run = {
-            "id": f"run-{len(self.project['runs'])}",
+            "id": f"run-{len(self.project['runs'])}{self.tag}",
             "threadId": thread,
             "spec": spec,
             "pipelineHash": built["pipelineHash"],
@@ -82,12 +105,12 @@ class Fixture:
     def rerun(self) -> tuple[str, dict]:
         """Writes analysis.py beside data/ and runs it in a fresh Python, which reports its results as JSON."""
         script = export_python(self.project)
-        (self.folder / "analysis.py").write_text(script)
+        (self.folder / "analysis.py").write_text(script, encoding="utf-8")
         out = self.folder / "rerun.json"
         code = f"import json, runpy; json.dump(runpy.run_path('analysis.py')['results'], open({str(out)!r}, 'w'))"
-        subprocess.run(
-            [sys.executable, "-I", "-W", "error", "-c", code], cwd=self.folder, check=True, capture_output=True
-        )
+        done = subprocess.run([sys.executable, "-I", "-W", "error", "-c", code], cwd=self.folder, capture_output=True)
+        assert not (self.folder / "pwned").exists(), "text from the project ran as code"
+        assert done.returncode == 0, done.stderr.decode()
         return script, json.loads(out.read_text())
 
 
@@ -107,21 +130,18 @@ def same(rerun, engine, where: str = "") -> None:
         assert rerun == engine, where
 
 
-def fitted(value) -> list[float]:
-    if isinstance(value, dict):
-        return [x for key, item in value.items() if key not in WORDS for x in fitted(item)]
-    if isinstance(value, list):
-        return [x for item in value for x in fitted(item)]
-    return [value] if isinstance(value, float) and not value.is_integer() else []
-
-
 def check(fixture: Fixture) -> str:
     script, rerun = fixture.rerun()
     assert set(rerun) == set(fixture.expected)
     for run_id, expected in fixture.expected.items():
         same(rerun[run_id], expected, run_id)
-    leaked = [x for run in fixture.expected.values() for x in fitted(run) if repr(x) in script or f"{x:.6g}" in script]
-    assert not leaked, leaked
+    # However a fitted number were formatted, its digits would be in the text, so every number there must be one the
+    # project holds, a pinned version, a counter or one of the generator's own.
+    versions = [platform.python_version(), *(lib.__version__ for lib in (np, scipy, pd, statsmodels, patsy))]
+    counters = {str(i) for i in range(len(fixture.project["runs"]) + len(fixture.project["threads"]) + 1)}
+    known = set(NUMBER.findall(json.dumps(fixture.project) + " ".join(versions)))
+    stray = set(NUMBER.findall(script)) - known - counters - GENERATOR
+    assert not stray, stray
     return script
 
 
@@ -145,7 +165,7 @@ MARRIAGE = {
 def test_wage1_example_76_reruns_under_every_se_type_with_every_test(tmp_path):
     """Wooldridge Examples 7.6 and 8.1 on the bundled WAGE1 sample, its three dummies built from female and married."""
     f = Fixture(tmp_path)
-    wage1 = f.dataset("wage1.csv", "sample", (SAMPLES / "wage1.csv").read_bytes())
+    wage1 = f.sample("wage1")
     thread = f.thread(wage1, {"term": "marriage", "dummy": "mf"}, small_sample=False)
     smaller = f.run(
         thread, "marrfem", {"outcome": "lwage", "regressors": EXAMPLE_76[:6], "se": "HC1"}, terms=[MARRIAGE]
@@ -267,6 +287,70 @@ def test_every_clean_block_recipe_se_type_and_test_reruns_in_a_small_sample_esti
     assert "Fixture project" in script and "Does it matter? Really?" in script
 
 
+def evil(text: str) -> str:
+    return text + PAYLOAD
+
+
+def test_text_from_the_project_reaches_the_script_only_as_a_literal_or_a_comment(tmp_path):
+    """Every name, value, label and note the project holds carries quotes, a backslash, a newline, a # and code."""
+    f = Fixture(tmp_path, tag=PAYLOAD)
+    f.project["name"] = f"coding: utf-7 x {PAYLOAD}"
+    frame = synthetic().rename(columns=evil)
+    frame[evil("region")] = frame[evil("region")].map(lambda value: value and evil(value))
+    frame[evil("sales")] = frame[evil("sales")].replace("n/a", evil("n/a"))
+    data = f.dataset(evil("synthetic") + ".csv", "csv", frame.to_csv(index=False).encode())
+    clean = [
+        {"id": f"c{i}", "enabled": True, "kind": kind, "params": params}
+        for i, (kind, params) in enumerate(
+            [
+                ("markMissing", {"columns": [evil("score")], "values": [-99]}),
+                ("markMissing", {"columns": [evil("sales")], "values": [evil("n/a")]}),
+                ("dropMissing", {"columns": [evil("score")]}),
+                ("filter", {"column": evil("region"), "op": "!=", "value": evil("east")}),
+                ("rename", {"from": evil("tenure"), "to": evil("years")}),
+            ]
+        )
+    ]
+    terms = [
+        {
+            "id": "lw",
+            "name": evil("lwage"),
+            "kind": "log",
+            "inputs": [evil("wage")],
+            "params": {"dropNonPositive": True},
+        },
+        {"id": "a2", "name": evil("age2"), "kind": "power", "inputs": [evil("age")], "params": {"power": 2}},
+        {"id": "ux", "name": evil("uy"), "kind": "interaction", "inputs": [evil("union"), evil("years")], "params": {}},
+        {"id": "sk", "name": evil("sk"), "kind": "rescale", "inputs": [evil("sales")], "params": {"factor": 0.001}},
+        {
+            "id": "rg",
+            "name": evil("region"),
+            "kind": "dummies",
+            "inputs": [evil("region")],
+            "params": {
+                "dummies": [{"id": "s", "name": evil("south"), "values": [evil("south")]}],
+                "base": [evil("north")],
+            },
+        },
+    ]
+    model = [evil(name) for name in ("years", "union", "uy", "age", "age2", "score", "sk", "south")]
+    thread = f.thread(data, {"column": evil("tenure")}, small_sample=False)
+    spec = {"outcome": evil("lwage"), "regressors": model[:4], "se": "HC1"}
+    smaller = f.run(thread, evil("years"), spec, clean=clean, terms=terms)
+    against = {key: smaller[key] for key in ("spec", "pipelineHash", "recipeHash")} | {"runId": smaller["id"]}
+    tests = [
+        {"kind": "joint", "terms": model[4:6]},
+        {"kind": "linear", "combination": [{"term": model[0], "weight": 1}], "value": 0, "direction": "+"},
+        {"kind": "nested", "against": against},
+    ]
+    for se in ("classical", "cluster"):
+        cluster = {"clusterBy": evil("firm")} if se == "cluster" else {}
+        spec = {"outcome": evil("lwage"), "regressors": model, "se": se, **cluster}
+        f.run(thread, evil("years"), spec, clean=clean, terms=terms, tests=tests, note=evil("note"))
+    script = check(f)
+    assert script.startswith("# -*- coding: utf-8 -*-\n")
+
+
 def test_dta_and_xlsx_datasets_load_as_the_engine_reads_them(tmp_path):
     f = Fixture(tmp_path)
     frame = synthetic(120)[["wage", "age", "tenure", "union", "region"]].assign(union=lambda d: d.union.astype(int))
@@ -309,7 +393,7 @@ def test_a_filter_operator_that_isnt_a_comparison_never_reaches_the_script(tmp_p
 
 def test_a_version_mismatch_warns_and_still_runs(tmp_path):
     f = Fixture(tmp_path)
-    data = f.dataset("wage1.csv", "sample", (SAMPLES / "wage1.csv").read_bytes())
+    data = f.sample("wage1")
     f.run(
         f.thread(data, {"column": "educ"}, small_sample=False),
         "educ",

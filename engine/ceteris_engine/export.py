@@ -3,10 +3,15 @@
 The script reuses the engine's semantics in plain pandas and statsmodels, without importing ceteris_engine, so it runs
 without the app. It holds the project's recipes and specs, never a fitted number: it reaches the file through the
 renderer, where rule 5 forbids hidden numbers.
+
+Every value from the project reaches the script's text through _literal or _comment, except a filter's comparison,
+checked against the engine's own: the script is run and shared, and its names, labels and notes come from datasets and
+users.
 """
 
 import json
 import platform
+import unicodedata
 from string import Template
 from typing import Any
 
@@ -24,7 +29,8 @@ _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": s
 
 # What every script runs before its runs: the version check, then the engine's semantics as plain functions.
 _PRELUDE = Template('''\
-# Ceteris analysis script for the project $project.
+# -*- coding: utf-8 -*-
+$title
 #
 # Ceteris wrote this from the project file. It reads each dataset from data/ exactly as Ceteris loaded it, rebuilds
 # each run's Clean pipeline and built terms from the recipes that run used, re-estimates every run, reruns its tests
@@ -71,13 +77,14 @@ for library, version in PINNED.items():
 DATA = Path(__file__).resolve().parent / "data"
 # Below this many observations HC3 behaves better than HC1 (Long and Ervin 2000), so Ceteris adds its column.
 SMALL_SAMPLE = 250
-# Every run's results by run id, in the shape of results.json.
+# Every run's results by run id, as results.json holds them except that each test is its result alone, in the order
+# the run lists its tests.
 results = {}
 
 
-def load(hash, fmt):
+def load(hash, name, fmt):
     """A dataset as Ceteris reads it: only empty cells count as missing."""
-    data = next((DATA / hash).iterdir()).read_bytes()
+    data = (DATA / hash / name).read_bytes()
     if fmt == "csv":
         try:
             frame = read_csv(data, "utf-8-sig")
@@ -336,7 +343,7 @@ def export_python(project: Project) -> str:
         pins += " python-calamine"
     parts = [
         _PRELUDE.substitute(
-            project=_line(project["name"]),
+            title=_comment(f"Ceteris analysis script for the project {project['name']}."),
             python=versions["python"],
             pins=pins,
             versions=json.dumps(versions, indent=4),
@@ -348,21 +355,20 @@ def export_python(project: Project) -> str:
         runs = [run for run in project["runs"] if run["threadId"] == thread["id"]]
         if not runs:
             continue
-        dataset = next(d for d in project["datasets"] if d["meta"]["hash"] == thread["dataset"])
-        meta = dataset["meta"]
-        parts.append(
-            f"\n\n# Estimand {number}: {_line(thread['estimand']['text'])}\n"
-            f"# On {_line(meta['name'])}. Each run below is one model Ceteris estimated, in the order it was made."
-            + (
-                "\n# A model here had under 250 observations, so every unclustered run carries HC3."
-                if thread["smallSample"]
-                else ""
-            )
-        )
+        meta = next(d["meta"] for d in project["datasets"] if d["meta"]["hash"] == thread["dataset"])
+        parts += [
+            "\n\n" + _comment(f"Estimand {number}: {thread['estimand']['text']}"),
+            _comment(f"On {meta['name']}. Each run below is one model Ceteris estimated, in the order it was made."),
+        ]
+        if thread["smallSample"]:
+            parts.append("# A model here had under 250 observations, so every unclustered run carries HC3.")
         if meta["hash"] not in loaded:
-            loaded[meta["hash"]] = f"dataset_{len(loaded) + 1}"
+            dataset = loaded[meta["hash"]] = f"dataset_{len(loaded) + 1}"
+            # A sample is kept under its bundled file name, which read_sample gives as its lower-case name.
+            stored = f"{meta['name'].lower()}.csv" if meta["format"] == "sample" else meta["name"]
             fmt = "csv" if meta["format"] == "sample" else meta["format"]
-            parts.append(f"\n{loaded[meta['hash']]} = load({meta['hash']!r}, {fmt!r})  # {_line(meta['name'])}")
+            source = ", ".join(map(_literal, (meta["hash"], stored, fmt)))
+            parts.append(f"\n{dataset} = load({source})  {_comment(meta['name'])}")
         for index, run in enumerate(runs, 1):
             clean, recipes = project["pipelines"][run["pipelineHash"]], project["recipes"][run["recipeHash"]]
             key = (meta["hash"], run["pipelineHash"], run["recipeHash"])
@@ -373,9 +379,17 @@ def export_python(project: Project) -> str:
     return "\n".join(parts) + "\n"
 
 
-def _line(text: str) -> str:
-    """User text on one line, so it stays inside its comment."""
-    return " ".join(str(text).split())
+def _literal(value: Any) -> str:
+    """A value from the project as a Python literal: JSON's strings, numbers, booleans, lists and objects all repr
+    to code that rebuilds them and nothing else."""
+    return repr(value)
+
+
+def _comment(text: str) -> str:
+    """Text from the project as a comment that stays a comment: one line, with no control or format characters (a
+    bidirectional override could make code look like the comment, or the comment like code)."""
+    visible = "".join(" " if unicodedata.category(c).startswith("C") else c for c in str(text))
+    return "# " + " ".join(visible.split())
 
 
 def _frame(name: str, source: str, clean: list[CleanBlock], recipes: list[TermRecipe]) -> str:
@@ -392,22 +406,23 @@ def _frame(name: str, source: str, clean: list[CleanBlock], recipes: list[TermRe
 
 
 def _drop_missing(frame: str, params: dict[str, Any]) -> str:
-    return f"{frame} = {frame}.dropna(subset={params['columns']!r})"
+    return f"{frame} = {frame}.dropna(subset={_literal(params['columns'])})"
 
 
 def _filter(frame: str, params: dict[str, Any]) -> str:
-    values = f"{frame}[{params['column']!r}]"
-    # The operator is the one value written into the script unquoted, so it must be a comparison.
-    if params["op"] not in _OPS:
-        raise EngineError("bad-request", f"A filter can't compare with {params['op']!r}.")
+    values = f"{frame}[{_literal(params['column'])}]"
+    op = params["op"]
+    # The comparison is the one value from the project written as code, so it must be one of the engine's own.
+    if op not in _OPS:
+        raise EngineError("bad-request", f"A filter can't compare with {op!r}.")
     return (
         f"# A missing value meets no condition, so the filter keeps only rows known to meet it.\n"
-        f"{frame} = {frame}[({values} {params['op']} {params['value']!r}) & {values}.notna()]"
+        f"{frame} = {frame}[({values} {op} {_literal(params['value'])}) & {values}.notna()]"
     )
 
 
 def _mark_missing(frame: str, params: dict[str, Any]) -> str:
-    return f"{frame} = mark_missing({frame}, {params['columns']!r}, {params['values']!r})"
+    return f"{frame} = mark_missing({frame}, {_literal(params['columns'])}, {_literal(params['values'])})"
 
 
 def _drop_duplicates(frame: str, _: dict[str, Any]) -> str:
@@ -415,7 +430,7 @@ def _drop_duplicates(frame: str, _: dict[str, Any]) -> str:
 
 
 def _rename(frame: str, params: dict[str, Any]) -> str:
-    return f"{frame} = {frame}.rename(columns={{{params['from']!r}: {params['to']!r}}})"
+    return f"{frame} = {frame}.rename(columns={{{_literal(params['from'])}: {_literal(params['to'])}}})"
 
 
 _CLEAN = {
@@ -428,45 +443,50 @@ _CLEAN = {
 
 
 def _number(frame: str, name: str) -> str:
-    return f"{frame}[{name!r}].astype(float)"
+    return f"{frame}[{_literal(name)}].astype(float)"
 
 
 def _log(frame: str, recipe: TermRecipe) -> list[str]:
-    x = _number(frame, recipe["inputs"][0])
+    target, x = f"{frame}[{_literal(recipe['name'])}]", _number(frame, recipe["inputs"][0])
     if not recipe["params"]["dropNonPositive"]:
-        return [f"{frame}[{recipe['name']!r}] = np.log({x})"]
+        return [f"{target} = np.log({x})"]
     return [
         "# The log isn't defined at zero or below, so those rows leave any model that uses it.",
-        f"{frame}[{recipe['name']!r}] = np.log({x}.where({x} > 0))",
+        f"{target} = np.log({x}.where({x} > 0))",
     ]
 
 
 def _power(frame: str, recipe: TermRecipe) -> list[str]:
-    return [f"{frame}[{recipe['name']!r}] = {_number(frame, recipe['inputs'][0])} ** {recipe['params']['power']!r}"]
+    x, power = _number(frame, recipe["inputs"][0]), _literal(recipe["params"]["power"])
+    return [f"{frame}[{_literal(recipe['name'])}] = {x} ** {power}"]
 
 
 def _interaction(frame: str, recipe: TermRecipe) -> list[str]:
     first, second = (_number(frame, name) for name in recipe["inputs"])
-    return [f"{frame}[{recipe['name']!r}] = {first} * {second}"]
+    return [f"{frame}[{_literal(recipe['name'])}] = {first} * {second}"]
 
 
 def _dummies(frame: str, recipe: TermRecipe) -> list[str]:
     inputs, base = recipe["inputs"], recipe["params"]["base"]
-    lines = [f"# Dummies from {', '.join(inputs)}; the base group, left out, is {', '.join(map(repr, base))}."]
+    lines = [_comment(f"Dummies from {', '.join(inputs)}; the base group, left out, is {', '.join(map(repr, base))}.")]
     for each in recipe["params"]["dummies"]:
-        lines.append(f"{frame}[{each['name']!r}] = dummy({frame}, {inputs!r}, {each['values']!r})")
+        lines.append(
+            f"{frame}[{_literal(each['name'])}] = dummy({frame}, {_literal(inputs)}, {_literal(each['values'])})"
+        )
     return lines
 
 
 def _rescale(frame: str, recipe: TermRecipe) -> list[str]:
-    return [f"{frame}[{recipe['name']!r}] = {_number(frame, recipe['inputs'][0])} * {recipe['params']['factor']!r}"]
+    x, factor = _number(frame, recipe["inputs"][0]), _literal(recipe["params"]["factor"])
+    return [f"{frame}[{_literal(recipe['name'])}] = {x} * {factor}"]
 
 
 _TERMS = {"log": _log, "power": _power, "interaction": _interaction, "dummies": _dummies, "rescale": _rescale}
 
 
 def _focus(thread: dict[str, Any], clean: list[CleanBlock], recipes: list[TermRecipe]) -> str:
-    """The variable of interest's name in the run's frame, as @ceteris/project's variableName gives it."""
+    """The variable of interest's name in the run's frame: its column after any renames, or its built term. Unlike
+    @ceteris/project's variableName, a dummy set on a term that isn't dummies is ignored rather than refused."""
     ref = thread["estimand"]["focus"] or {}
     if "column" in ref:
         name = ref["column"]
@@ -481,7 +501,7 @@ def _focus(thread: dict[str, Any], clean: list[CleanBlock], recipes: list[TermRe
         found = next((d["name"] for d in recipe["params"]["dummies"] if d["id"] == ref.get("dummy")), None)
         if found is not None:
             return found
-    text = _line(thread["estimand"]["text"])
+    text = " ".join(thread["estimand"]["text"].split())
     raise EngineError("bad-request", f"A run of the estimand {text!r} lacks its variable of interest.")
 
 
@@ -494,27 +514,28 @@ def _run(index: int, run: dict[str, Any], frame: str, focus: str, small_sample: 
         title += f", without rows {', '.join(map(str, spec['excludeRows']))}"
     if run.get("note"):
         title += f" ({run['note']})"
-    arguments = [frame, repr(spec["outcome"]), repr(spec["regressors"]), repr(spec["se"])]
+    arguments = [frame, *map(_literal, (spec["outcome"], spec["regressors"], spec["se"]))]
     if spec["se"] == "cluster":
-        arguments.append(f"cluster={spec['clusterBy']!r}")
+        arguments.append(f"cluster={_literal(spec['clusterBy'])}")
     if spec.get("excludeRows"):
-        arguments.append(f"exclude={spec['excludeRows']!r}")
-    arguments.append(f"small_sample={small_sample!r}")
+        arguments.append(f"exclude={_literal(spec['excludeRows'])}")
+    arguments.append(f"small_sample={_literal(small_sample)}")
     tests = [_test(test, spec) for test in run["tests"]]
+    held = f"results[{_literal(run['id'])}]"
     lines = [
-        f"\n# {_line(title)}",
+        "\n" + _comment(title),
         f"run = fit({', '.join(arguments)})",
-        f"results[{run['id']!r}] = {{",
-        f'    "result": estimate(run, focus={focus!r}),',
+        f"{held} = {{",
+        f'    "result": estimate(run, focus={_literal(focus)}),',
         '    "tests": [' + "".join(f"\n        {test}," for test in tests) + ("\n    ]," if tests else "],"),
         "}",
-        f"show({_line(title)!r}, results[{run['id']!r}])",
+        f"show({_literal(title)}, {held})",
     ]
     return "\n".join(lines)
 
 
 def _pairs(combination: list[dict[str, Any]]) -> str:
-    return "[" + ", ".join(f"({part['term']!r}, {part['weight']!r})" for part in combination) + "]"
+    return "[" + ", ".join(f"({_literal(part['term'])}, {_literal(part['weight'])})" for part in combination) + "]"
 
 
 def _test(test: dict[str, Any], spec: dict[str, Any]) -> str:
@@ -522,16 +543,16 @@ def _test(test: dict[str, Any], spec: dict[str, Any]) -> str:
     if kind in _DIAGNOSTICS:
         return f"{_DIAGNOSTICS[kind]}(run)"
     if kind == "joint":
-        return f"joint(run, {test['terms']!r})"
+        return f"joint(run, {_literal(test['terms'])})"
     if kind == "linear":
-        direction = f", direction={test['direction']!r}" if "direction" in test else ""
-        return f"linear(run, {_pairs(test['combination'])}, {test['value']!r}{direction})"
+        direction = f", direction={_literal(test['direction'])}" if "direction" in test else ""
+        return f"linear(run, {_pairs(test['combination'])}, {_literal(test['value'])}{direction})"
     if kind == "restrictions":
-        restrictions = ", ".join(f"({_pairs(r['combination'])}, {r['value']!r})" for r in test["restrictions"])
+        restrictions = ", ".join(f"({_pairs(r['combination'])}, {_literal(r['value'])})" for r in test["restrictions"])
         return f'f_test(run, "restrictions", [{restrictions}])'
     against = test["against"]
     extra = [term for term in spec["regressors"] if term not in against["spec"]["regressors"]]
-    return f"nested(run, {extra!r}, against={against['runId']!r})"
+    return f"nested(run, {_literal(extra)}, against={_literal(against['runId'])})"
 
 
 _DIAGNOSTICS = {"reset": "reset", "breuschPagan": "breusch_pagan", "white": "white", "jarqueBera": "normality"}

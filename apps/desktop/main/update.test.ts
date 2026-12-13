@@ -43,7 +43,11 @@ describe('checkUpdate', () => {
     ['a prerelease', release('v0.2.0', { prerelease: true })],
     ['a prerelease tag', release('v0.2.0-beta.1')],
     ['a draft', release('v0.2.0', { draft: true })],
-    ['a page outside the repo', JSON.stringify({ tag_name: 'v0.2.0', html_url: 'https://example.com/v0.2.0', draft: false, prerelease: false })],
+    ['a page on another host', release('v0.2.0', { html_url: 'https://example.com/owenbonc/ceteris/releases/tag/v0.2.0' })],
+    ['a page that climbs out of the releases', release('v0.2.0', { html_url: 'https://github.com/owenbonc/ceteris/releases/../../other/repo' })],
+    ['a page over http', release('v0.2.0', { html_url: 'http://github.com/owenbonc/ceteris/releases/tag/v0.2.0' })],
+    ['a page behind userinfo', release('v0.2.0', { html_url: 'https://github.com@evil.example/owenbonc/ceteris/releases/tag/v0.2.0' })],
+    ['a page that isn\'t a URL', release('v0.2.0', { html_url: 'not a url' })],
     ['malformed JSON', '{"tag_name": '],
     ['an answer of the wrong shape', JSON.stringify({ message: 'Not Found' })],
   ])('answers null for %s', async (_, body) => {
