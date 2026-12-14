@@ -1,5 +1,5 @@
 // The report (5.10), drawn from what loadReport read: the project's context, then each estimand's question, reported
-// model with its label, result, robustness, open cards, sample changes and every model estimated. Every number comes
+// model with its label, result, robustness, open cards, sample changes, columns released and every model estimated. Every number comes
 // from a masked view through the shared pieces, so a run not looked at shows none of its hidden numbers (rule 5).
 import type { Dataset, LogEntry } from '@ceteris/contracts';
 import { chanceLines, countLine, estimandMarking, modelLabel, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';

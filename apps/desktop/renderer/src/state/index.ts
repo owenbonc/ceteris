@@ -859,12 +859,12 @@ export const actions = {
     return reveal(runId);
   },
 
-  /** Pins the locked run on screen first: with no lock to fall back to, the screen would move to the latest run. */
   /** The Estimand page's tick on a nested column (5.4): released shows it before the lock; logged either way. */
   async release(threadId: string, column: string, released: boolean): Promise<void> {
     await persist((project) => domain.setReleased(project, { threadId, column, released, now: now() }));
   },
 
+  /** Pins the locked run on screen first: with no lock to fall back to, the screen would move to the latest run. */
   async unlock(threadId: string): Promise<void> {
     const { lockedRunId } = domain.threadOf(current().project, threadId);
     if (lockedRunId) show(threadId, lockedRunId);
