@@ -29,6 +29,8 @@ const library = z.strictObject({
 type Library = z.infer<typeof library>;
 
 const ungroup = (groups: ProjectGroup[], projectId: string) => groups.map((g) => ({ ...g, projects: g.projects.filter((p) => p !== projectId) }));
+/** A project back in the sidebar brings its group's row back with it (4.1). */
+const unhideGroupOf = (groups: ProjectGroup[], projectId: string) => groups.map((g) => (g.archived && g.projects.includes(projectId) ? { ...g, archived: false } : g));
 
 const entryOf = (project: Project, file: string | null, openedAt: string): RecentProject => ({
   id: project.id,
@@ -76,7 +78,7 @@ export function libraryFile(userData: string) {
     opened: (project: Project, file: string | null, openedAt: string) =>
       update((l) => {
         const recent = [entryOf(project, file, openedAt), ...l.recent.filter((r) => r.id !== project.id && (file === null || r.path !== file))];
-        return { ...l, recent, archived: l.archived.filter((id) => id !== project.id && recent.some((r) => r.id === id)) };
+        return { ...l, recent, archived: l.archived.filter((id) => id !== project.id && recent.some((r) => r.id === id)), groups: unhideGroupOf(l.groups, project.id) };
       }),
     wrote: (project: Project) =>
       update((l) => {
@@ -109,7 +111,14 @@ export function libraryFile(userData: string) {
       update((l) => {
         if (!l.recent.some((r) => r.id === projectId)) throw new Error('That project isn’t in the list.');
         const others = l.archived.filter((id) => id !== projectId);
-        return { ...l, archived: archived ? [...others, projectId] : others };
+        return archived ? { ...l, archived: [...others, projectId] } : { ...l, archived: others, groups: unhideGroupOf(l.groups, projectId) };
+      }),
+    archiveGroup: (groupId: string, archived: boolean) =>
+      update((l) => {
+        const { projects } = groupOf(l.groups, groupId);
+        const others = l.archived.filter((id) => !projects.includes(id));
+        const listed = projects.filter((id) => l.recent.some((r) => r.id === id));
+        return { ...l, archived: archived ? [...others, ...listed] : others, groups: l.groups.map((g) => (g.id === groupId ? { ...g, archived } : g)) };
       }),
     sidebar: async (): Promise<SidebarLayout> => (await serial(file, read)).sidebar,
     setSidebar: (sidebar: SidebarLayout) => update((l) => (sameValue(l.sidebar, sidebar) ? l : { ...l, sidebar })),
@@ -117,7 +126,7 @@ export function libraryFile(userData: string) {
     fileWith: (projectId: string, original: string) =>
       update((l) => ({ ...l, groups: l.groups.map((g) => (g.projects.includes(original) ? { ...g, projects: [...g.projects, projectId] } : g)) })),
     async createGroup(name: string): Promise<ProjectGroup> {
-      const group = { id: randomUUID(), name, projects: [] };
+      const group = { id: randomUUID(), name, projects: [], archived: false };
       await update((l) => ({ ...l, groups: [...l.groups, group] }));
       return group;
     },

@@ -26,6 +26,12 @@ function onMenu(command: MenuCommand, session: Session | null, route: Route): vo
     case 'import':
       attempt(actions.openProject(null));
       return;
+    case 'openRequested':
+      attempt(actions.openRequested(command.request));
+      return;
+    case 'openFailed':
+      actions.fail(new Error(command.message));
+      return;
     case 'sample':
       attempt(open ? actions.addDataset({ sample: command.sample }) : actions.start({ question: '', dataset: { sample: command.sample }, groupId: null }));
       return;

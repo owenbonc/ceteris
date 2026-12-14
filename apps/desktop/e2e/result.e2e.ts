@@ -158,9 +158,7 @@ test.beforeAll(async () => {
   ({ ceteris, page } = await support.launch(path.join(dir, 'user-data')));
   await startEngine();
   const file = await seed();
-  await ceteris.evaluate(({ BrowserWindow }, target) => {
-    BrowserWindow.getAllWindows()[0]?.webContents.send('ceteris:project:openRequested', { path: target });
-  }, file);
+  await support.openFile(ceteris, file);
   await expect(step('Result')).toBeVisible({ timeout: 60_000 });
 });
 

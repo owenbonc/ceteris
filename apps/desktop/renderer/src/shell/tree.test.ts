@@ -12,7 +12,7 @@ const meta = { name: 'wage1', format: 'sample' as const, rows: 526, hash, column
 
 describe('the projects list', () => {
   test('groups hold their projects, the rest sit under Projects most recent first, and a group keeps no project the list lacks', () => {
-    const list = library([recent('b', 2), recent('a', 1), recent('c', 0)], [{ id: 'g', name: 'Dissertation', projects: ['a', 'gone'] }], null, shown);
+    const list = library([recent('b', 2), recent('a', 1), recent('c', 0)], [{ id: 'g', name: 'Dissertation', projects: ['a', 'gone'], archived: false }], null, shown);
     expect(list.groups[0]?.projects.map((p) => p.id)).toEqual(['a']);
     expect(list.loose.map((p) => p.id)).toEqual(['b', 'c']);
     expect(list.empty).toBe(false);
@@ -24,13 +24,13 @@ describe('the projects list', () => {
       ['new', true],
       ['a', false],
     ]);
-    const filed = library([recent('a', 1)], [{ id: 'g', name: 'Dissertation', projects: ['new'] }], open, shown);
+    const filed = library([recent('a', 1)], [{ id: 'g', name: 'Dissertation', projects: ['new'], archived: false }], open, shown);
     expect(filed.groups[0]?.projects).toEqual([{ ...open, open: true }]);
     expect(library([recent('a', 1)], [], { ...open, id: 'a' }, shown).loose[0]?.name).toBe('Returns to education');
   });
 
   test('a drop shows at once, before the groups are saved', () => {
-    const groups = [{ id: 'g', name: 'Dissertation', projects: ['a'] }];
+    const groups = [{ id: 'g', name: 'Dissertation', projects: ['a'], archived: false }];
     expect(library([recent('a', 1)], groups, null, { ...shown, moved: { projectId: 'a', groupId: null } }).loose.map((p) => p.id)).toEqual(['a']);
     expect(library([recent('b', 1)], groups, null, { ...shown, moved: { projectId: 'b', groupId: 'g' } }).groups[0]?.projects.map((p) => p.id)).toEqual(['b']);
   });
@@ -42,7 +42,7 @@ describe('the projects list', () => {
   test('sorts inside each group and in Projects by name, or by date created with the newest first', () => {
     const named = (id: string, name: string, opened: number, created: number): RecentProject => ({ ...recent(id, opened), name, createdAt: time(created) });
     const projects = [named('a', 'wages 10', 4, 2), named('b', 'Houses', 1, 3), named('c', 'wages 9', 3, 1), named('d', 'Crime', 2, 0), named('e', 'Assets', 0, 4)];
-    const groups = [{ id: 'g', name: 'Dissertation', projects: ['d', 'e'] }];
+    const groups = [{ id: 'g', name: 'Dissertation', projects: ['d', 'e'], archived: false }];
     const order = (sort: 'recent' | 'name' | 'created') => {
       const list = library(projects, groups, null, { sort, archived: [] });
       return [list.groups[0]?.projects.map((p) => p.id), list.loose.map((p) => p.id)];
@@ -53,7 +53,7 @@ describe('the projects list', () => {
   });
 
   test('leaves archived projects out of their group and of Projects', () => {
-    const groups = [{ id: 'g', name: 'Dissertation', projects: ['a'] }];
+    const groups = [{ id: 'g', name: 'Dissertation', projects: ['a'], archived: false }];
     const list = library([recent('a', 2), recent('b', 1), recent('c', 0)], groups, null, { sort: 'recent', archived: ['a', 'c'] });
     expect(list.groups[0]?.projects).toEqual([]);
     expect(list.loose.map((p) => p.id)).toEqual(['b']);
@@ -62,8 +62,8 @@ describe('the projects list', () => {
 
 describe('a folded section shows only what the user is working in', () => {
   const groups = [
-    { id: 'g', name: 'Dissertation', projects: ['a', 'b'] },
-    { id: 'h', name: 'Coursework', projects: ['c'] },
+    { id: 'g', name: 'Dissertation', projects: ['a', 'b'], archived: false },
+    { id: 'h', name: 'Coursework', projects: ['c'], archived: false },
   ];
   const projects = [recent('a', 4), recent('b', 3), recent('c', 2), recent('d', 1), recent('e', 0)];
   const open = (id: string) => ({ id, name: `Project ${id}`, path: `/p/${id}.ctrs`, createdAt: time(0), stage: 'datasets' as const, datasets: [], estimands: [] });
@@ -150,11 +150,11 @@ describe('Search', () => {
   };
   const houses: RecentProject = { ...recent('h', 9), name: 'House prices', datasets: [{ hash: 'b'.repeat(64), name: 'HPRICE1' }], estimands: [] };
   const groups = [
-    { id: 'g', name: 'Dissertation', projects: ['w'] },
-    { id: 'e', name: 'Empty', projects: [] },
+    { id: 'g', name: 'Dissertation', projects: ['w'], archived: false },
+    { id: 'e', name: 'Empty', projects: [], archived: false },
   ];
-  const found = (tab: Parameters<typeof searchResults>[4], query: string, open: Parameters<typeof searchResults>[2] = null, archived: string[] = []) =>
-    searchResults([houses, wages], groups, open, archived, tab, query).map((r) => [r.kind, r.name]);
+  const found = (tab: Parameters<typeof searchResults>[4], query: string, open: Parameters<typeof searchResults>[2] = null, archived: string[] = [], all = groups) =>
+    searchResults([houses, wages], all, open, archived, tab, query).map((r) => [r.kind, r.name, ...('group' in r && r.group !== null ? [r.group] : [])]);
 
   test('an empty query lists everything in the tab, most recent first, a group beside its most recent project', () => {
     expect(found('all', '')).toEqual([
@@ -201,8 +201,21 @@ describe('Search', () => {
       ['group', 'Dissertation'],
       ['group', 'Empty'],
     ]);
-    expect(found('archived', '', null, ['w'])).toEqual([['archived', 'Returns to education']]);
+    expect(found('archived', '', null, ['w'])).toEqual([['archived', 'Returns to education', 'Dissertation']]);
     expect(found('archived', 'house', null, ['w'])).toEqual([]);
     expect(found('archived', 'wages', null, ['w'])).toEqual([]);
+  });
+
+  test('an archived group leaves every tab but Archived, where it is listed first and its projects carry its name', () => {
+    const archivedGroups = groups.map((g) => ({ ...g, archived: true }));
+    expect(found('group', '', null, ['w'], archivedGroups)).toEqual([]);
+    expect(found('archived', '', null, ['w'], archivedGroups)).toEqual([
+      ['archivedGroup', 'Dissertation'],
+      ['archivedGroup', 'Empty'],
+      ['archived', 'Returns to education', 'Dissertation'],
+    ]);
+    expect(found('archived', 'emp', null, ['w'], archivedGroups)).toEqual([['archivedGroup', 'Empty']]);
+    // A project restored on its own brought its group back: the others stay archived, under the group's name.
+    expect(found('archived', '', null, ['w'])).toEqual([['archived', 'Returns to education', 'Dissertation']]);
   });
 });

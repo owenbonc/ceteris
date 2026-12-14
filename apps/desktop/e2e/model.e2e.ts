@@ -162,9 +162,7 @@ test.beforeAll(async () => {
   await mkdir(shots, { recursive: true });
   ({ ceteris, page } = await support.launch(path.join(dir, 'user-data')));
   const file = await seed();
-  await ceteris.evaluate(({ BrowserWindow }, target) => {
-    BrowserWindow.getAllWindows()[0]?.webContents.send('ceteris:project:openRequested', { path: target });
-  }, file);
+  await support.openFile(ceteris, file);
   await expect(page.locator('.top-title')).toHaveText('Model', {
     timeout: 60_000,
   });

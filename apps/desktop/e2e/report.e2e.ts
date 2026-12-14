@@ -40,9 +40,7 @@ async function seed(file: string): Promise<void> {
 }
 
 const open = (file: string) =>
-  ceteris.evaluate(({ BrowserWindow }, target) => {
-    BrowserWindow.getAllWindows()[0]?.webContents.send('ceteris:project:openRequested', { path: target });
-  }, file);
+  support.openFile(ceteris, file);
 
 const fileMenu = (...labels: string[]) =>
   ceteris.evaluate(({ Menu }, path) => {

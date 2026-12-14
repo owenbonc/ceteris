@@ -14,7 +14,7 @@ import path from 'node:path';
 import { builtFrom, datasetColumns } from '@ceteris/project';
 import { python, unzipTo } from '../main/projects/rerun.test-util';
 import { formatFull, formatP, formatValue } from '../renderer/src/ui/format';
-import { launch, pickVariable, saveTo } from './support';
+import { launch, openFile, pickVariable, saveTo } from './support';
 
 let dir: string;
 let ceteris: ElectronApplication;
@@ -228,9 +228,7 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
 
   await fileMenu('Close Project');
   await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible({ timeout: 30_000 });
-  await ceteris.evaluate(({ BrowserWindow }, target) => {
-    BrowserWindow.getAllWindows()[0]?.webContents.send('ceteris:project:openRequested', { path: target });
-  }, file);
+  await openFile(ceteris, file);
   await expect(heading('Report')).toBeVisible({ timeout: 60_000 });
   await step('Model').click();
   await expect(heading('Model')).toBeVisible();

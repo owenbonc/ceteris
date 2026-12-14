@@ -14,6 +14,13 @@ extraResources:
 afterPack: scripts/after-pack.mjs
 # The 1024 px master of SPEC §10's icon, which electron-builder converts to .icns and .ico.
 icon: ../../docs/design/app-icon.png
+# Double-clicking a .ctrs opens it in Ceteris (5.11): macOS's Info.plist, Windows' installer, Linux's desktop entry.
+fileAssociations:
+  - ext: ctrs
+    name: Ceteris project
+    role: Editor
+    rank: Owner
+    mimeType: application/x-ceteris-project
 mac:
   target:
     - target: dmg

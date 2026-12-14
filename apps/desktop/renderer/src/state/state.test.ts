@@ -1,4 +1,4 @@
-import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectPlace, type TermRecipe, type TestRequest } from '@ceteris/contracts';
+import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectGroup, type ProjectPlace, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import { EngineError, type Bridge, type Restore } from '@ceteris/engine-bridge';
 import { modelLabel } from '@ceteris/project';
 import { createHash } from 'node:crypto';
@@ -108,11 +108,14 @@ function fakeMain() {
   const copies = new Map<string, Copy>();
   const files = new Map<string, Copy>();
   const places = new Map<string, ProjectPlace>();
+  const groups: ProjectGroup[] = [];
   const sent: { channel: Channel; input: Record<string, unknown> }[] = [];
   const listeners = new Map<AppEvent, (payload: unknown) => void>();
   let closing: Error | null = null;
   let opensWith: string[] = [];
   let picked: string | null = null;
+  // The files the operating system asked to open, by request id, as main keeps them.
+  const requests = new Map<string, string>();
   let held: { channel: Channel; when: (input: Record<string, unknown>) => boolean; until: Promise<undefined> } | undefined;
   const copy = (projectId: string) => {
     const found = copies.get(projectId);
@@ -127,11 +130,18 @@ function fakeMain() {
         return undefined;
       case 'sidebar:get':
         return { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } };
+      case 'groups:list':
+        return groups;
       case 'project:recent':
       case 'project:archived':
-      case 'groups:list':
       case 'project:recoverable':
         return [];
+      case 'project:archive':
+      case 'groups:archive':
+        return undefined;
+      case 'groups:move':
+        for (const g of groups) g.projects = g.id === input.groupId ? [...g.projects, input.projectId as string] : g.projects.filter((p) => p !== input.projectId);
+        return undefined;
       case 'project:create': {
         const project = input.project as Project;
         copies.set(project.id, { project, log: [], data: new Map(), results: {}, path: null });
@@ -187,6 +197,15 @@ function fakeMain() {
         return undefined;
       case 'project:pick':
         return picked;
+      case 'app:openDropped':
+        requests.delete(input.request as string);
+        return undefined;
+      case 'app:openRequested': {
+        const path = requests.get(input.request as string);
+        if (path === undefined) throw new Error('That file was already opened, or was never asked for.');
+        requests.delete(input.request as string);
+        return answer('project:open', { path });
+      }
       case 'project:open': {
         const saved = files.get(input.path as string);
         if (!saved) throw new Error(`no file ${input.path as string}`);
@@ -214,6 +233,7 @@ function fakeMain() {
     copies,
     files,
     places,
+    groups,
     sent: (channel: Channel) => sent.filter((s) => s.channel === channel).map((s) => s.input),
     /** Every call in the order it was made. */
     calls: () => [...sent],
@@ -227,6 +247,11 @@ function fakeMain() {
     picks(path: string | null) {
       picked = path;
     },
+    /** The operating system asks to open path, which main keeps under request. */
+    asks(request: string, path: string) {
+      requests.set(request, path);
+    },
+    requests,
     closeFails(error: Error | null) {
       closing = error;
     },
@@ -943,6 +968,55 @@ describe('quitting', () => {
   });
 });
 
+describe('archiving the open project', () => {
+  it('closes it as Close does first, every change in its file, then archives it and shows the start screen (4.1)', async () => {
+    const threadId = await ready();
+    await store.actions.saveProject(false);
+    await store.actions.estimate(threadId, spec(['educ']));
+    const { project, path, log } = session();
+    // An edit still on its way to the working copy when Archive is picked.
+    const renaming = store.actions.renameProject('Archived mid-edit');
+    await store.actions.archiveProject(project.id, true);
+    await renaming;
+    const order = main.calls().map((c) => c.channel);
+    expect(order.lastIndexOf('project:close')).toBeLessThan(order.indexOf('project:archive'));
+    expect(main.sent('project:archive')).toEqual([{ projectId: project.id, archived: true }]);
+    expect(main.files.get(path ?? '')?.project.name).toBe('Archived mid-edit');
+    expect(main.files.get(path ?? '')?.log).toEqual(log);
+    expect(store.useSession()).toBeNull();
+    expect(store.useRoute()).toEqual({ screen: 'start', groupId: null });
+  });
+
+  it('leaves the project open and unarchived when its close fails, and says why', async () => {
+    await ready();
+    const { project } = session();
+    main.groups.push({ id: 'g', name: 'Dissertation', projects: [], archived: false });
+    await store.actions.moveToGroup(project.id, 'g');
+    main.closeFails(new Error('Ceteris couldn’t write returns.ctrs: the disk is full.'));
+    await expect(store.actions.archiveProject(project.id, true)).rejects.toThrow('the disk is full');
+    await expect(store.actions.archiveGroup('g', true)).rejects.toThrow('the disk is full');
+    expect(main.sent('project:archive')).toEqual([]);
+    expect(main.sent('groups:archive')).toEqual([]);
+    expect(store.useSession()?.project.id).toBe(project.id);
+  });
+
+  it('Archive group closes the open project when the group holds it, then archives the group', async () => {
+    await ready();
+    const { project } = session();
+    main.groups.push({ id: 'g', name: 'Dissertation', projects: [], archived: false }, { id: 'k', name: 'Coursework', projects: [], archived: false });
+    await store.actions.moveToGroup(project.id, 'g');
+    await store.actions.archiveGroup('k', true);
+    expect(store.useSession()).not.toBeNull();
+    await store.actions.archiveGroup('g', true);
+    const order = main.calls().map((c) => c.channel);
+    expect(order.indexOf('project:close')).toBeGreaterThan(order.indexOf('groups:archive'));
+    expect(order.lastIndexOf('project:close')).toBeLessThan(order.lastIndexOf('groups:archive'));
+    expect(main.sent('groups:archive')).toEqual([{ groupId: 'k', archived: true }, { groupId: 'g', archived: true }]);
+    expect(store.useSession()).toBeNull();
+    expect(store.useRoute()).toEqual({ screen: 'start', groupId: null });
+  });
+});
+
 describe('the library and settings', () => {
   it('shows a recent list main can’t read as a failure, with the list empty so the samples show', async () => {
     const fail = main.hold('project:recent', () => true);
@@ -1089,6 +1163,50 @@ describe('saving and reopening', () => {
     const order = main.calls().map((c) => c.channel).filter((c) => ['project:pick', 'project:close', 'project:open'].includes(c));
     expect(order).toEqual(['project:pick', 'project:pick', 'project:close', 'project:open']);
     expect(main.sent('project:open').at(-1)).toMatchObject({ path, groupId: 'g1' });
+  });
+
+  it('opens files asked for back to back one at a time, each closed as File › Open closes it, the last one left open', async () => {
+    const saved = async (text: string) => {
+      await store.actions.start({ question: text, dataset: null, groupId: null });
+      await store.actions.saveProject(false);
+      const { project, path } = session();
+      return { id: project.id, path: path ?? '' };
+    };
+    const a = await saved('First question?');
+    const b = await saved('Second question?');
+    const c = await saved('Third question?');
+    await store.actions.closeProject();
+    main.asks('ra', a.path);
+    main.asks('rb', b.path);
+    await Promise.all([store.actions.openRequested('ra'), store.actions.openProject(c.path), store.actions.openRequested('rb')]);
+    expect(session().path).toBe(b.path);
+    const order = main
+      .calls()
+      .filter((c) => ['app:openRequested', 'project:open', 'project:close'].includes(c.channel))
+      .slice(-5)
+      .map((c) => [c.channel, c.input.request ?? c.input.path ?? c.input.projectId]);
+    expect(order).toEqual([
+      ['app:openRequested', 'ra'],
+      ['project:close', a.id],
+      ['project:open', c.path],
+      ['project:close', c.id],
+      ['app:openRequested', 'rb'],
+    ]);
+    expect(main.copies.has(a.id)).toBe(false);
+    expect(main.copies.has(c.id)).toBe(false);
+  });
+
+  it('leaves the project open and drops the request when it can’t close, saying why', async () => {
+    await ready();
+    await store.actions.saveProject(false);
+    const open = session().project.id;
+    main.closeFails(new Error('Ceteris couldn’t write the file: the disk is full.'));
+    main.asks('r1', '/projects/other.ctrs');
+    await expect(store.actions.openRequested('r1')).rejects.toThrow('the disk is full');
+    expect(session().project.id).toBe(open);
+    expect(main.sent('app:openRequested')).toEqual([]);
+    expect(main.sent('app:openDropped')).toEqual([{ request: 'r1' }]);
+    expect(main.requests.size).toBe(0);
   });
 
   it('keeps the warnings a project opened with dismissed on every step once the user dismisses them', async () => {

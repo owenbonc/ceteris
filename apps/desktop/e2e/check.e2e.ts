@@ -97,9 +97,7 @@ async function seed(name: string, switched: boolean): Promise<string> {
 
 /** Opens the project, which lands on the furthest step its estimand reached. */
 async function open(file: string) {
-  await ceteris.evaluate(({ BrowserWindow }, target) => {
-    BrowserWindow.getAllWindows()[0]?.webContents.send('ceteris:project:openRequested', { path: target });
-  }, file);
+  await support.openFile(ceteris, file);
 }
 
 async function size(width: number, height: number) {

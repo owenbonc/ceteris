@@ -109,14 +109,20 @@ export const channels = {
   'project:delete': { input: projectId, output: z.boolean() },
   // The ids of archived projects, which the sidebar leaves out and Search lists under Archived (4.1).
   'project:archived': { input: none, output: z.array(id) },
-  // Archives a project in the recent list that isn't open, or brings it back; its file is never read or written.
+  // Archives a project in the recent list that isn't open (the renderer closes the open one first), or brings it back with
+  // its group's row; its file is never read or written.
   'project:archive': { input: projectId.extend({ archived: z.boolean() }), output: done },
+  // Shows a project's .ctrs file in the system's file manager, found by its id in main's own list, never a path the
+  // renderer sends; a project with no file, or whose file has gone, answers why.
+  'project:reveal': { input: projectId, output: done },
   'sidebar:get': { input: none, output: sidebarLayout },
   'sidebar:set': { input: sidebarLayout, output: done },
   // Project groups live beside the recent projects list, never in a .ctrs file (§7).
   'groups:list': { input: none, output: z.array(projectGroup) },
   'groups:create': { input: z.strictObject({ name: id }), output: projectGroup },
   'groups:rename': { input: z.strictObject({ groupId: id, name: id }), output: done },
+  // Archive group: every project in it (none of them open) and the group's row; false brings them all back (4.1).
+  'groups:archive': { input: z.strictObject({ groupId: id, archived: z.boolean() }), output: done },
   // Its projects move back to the ungrouped list.
   'groups:delete': { input: z.strictObject({ groupId: id }), output: done },
   // groupId null: out of every group. A project is in at most one group.
@@ -127,6 +133,11 @@ export const channels = {
   'project:pick': { input: none, output: id.nullable() },
   // groupId files it there; null keeps its group.
   'project:open': { input: z.strictObject({ path: id, groupId: id.nullable(), versions }), output: openedProject },
+  // A .ctrs file the operating system asked to open, by the request id main sent with it: main keeps its path, and
+  // opens it as project:open does, keeping its group. Each request opens once.
+  'app:openRequested': { input: z.strictObject({ request: id, versions }), output: openedProject },
+  // The renderer won't open that request, because the open project couldn't close: main forgets it.
+  'app:openDropped': { input: z.strictObject({ request: id }), output: done },
   // Renames a project in the list that isn't open, in its .ctrs file (if it has one), its working copy and the list; the
   // open one renames through project:write.
   'project:rename': { input: projectId.extend({ name: id }), output: done },
@@ -170,23 +181,22 @@ export type ExportKind = z.infer<typeof exportKind>;
 
 /**
  * A File or View menu command, which the renderer carries out as its own buttons do. sample: File › Open sample dataset.
- * The View menu's are the sidebar's menu's second route (4.1): moveSections swaps Groups and Projects.
+ * The View menu's are the sidebar's menu's second route (4.1): moveSections swaps Groups and Projects. openRequested: a
+ * .ctrs file the operating system asked to open (a double-click), by its request id; openFailed: one it couldn't, and why.
  */
 export const menuCommand = z.union([
   z.strictObject({ command: z.enum(['new', 'import', 'save', 'saveAs', 'close', 'moveSections', 'collapseAll', 'expandAll']) }),
   z.strictObject({ command: z.literal('sample'), sample: sampleName }),
   z.strictObject({ command: z.literal('export'), export: exportKind }),
   z.strictObject({ command: z.literal('sort'), sort: sidebarLayout.shape.sort }),
+  z.strictObject({ command: z.literal('openRequested'), request: id }),
+  z.strictObject({ command: z.literal('openFailed'), message: id }),
 ]);
 export type MenuCommand = z.infer<typeof menuCommand>;
 
-/**
- * Messages main sends unprompted: a .ctrs opened from the OS, a File menu command, and the window closing or the app
- * quitting while a project is open.
- */
+/** Messages main sends unprompted: a menu command, and the window closing or the app quitting while a project is open. */
 export const events = {
   'app:menu': menuCommand,
-  'project:openRequested': z.strictObject({ path: id }),
   // The store closes the project as Close does, once every change is written, then sends app:quit (5.11).
   'app:closeRequested': z.undefined(),
 } satisfies Record<string, z.ZodType>;

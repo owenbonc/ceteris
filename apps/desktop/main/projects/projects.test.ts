@@ -12,7 +12,8 @@ import { projectFiles, type ProjectChannel } from './index';
 import { engine, python, unzipTo } from './rerun.test-util';
 
 const dialog = vi.hoisted(() => ({ showSaveDialog: vi.fn(), showOpenDialog: vi.fn(), showMessageBox: vi.fn() }));
-vi.mock('electron', () => ({ ipcMain: {}, dialog }));
+const shell = vi.hoisted(() => ({ showItemInFolder: vi.fn() }));
+vi.mock('electron', () => ({ ipcMain: {}, dialog, shell }));
 // Lets a test stop a save between writing its temporary file and renaming it over the old one, as a kill would, and
 // hold a read to interleave two jobs.
 vi.mock('node:fs/promises', async (original) => {
@@ -690,11 +691,12 @@ describe('the recent list', () => {
     await writeFile(settings, JSON.stringify(before));
     expect(await invoke('project:recent')).toEqual(before.recent);
     expect(await invoke('project:archived')).toEqual(['p2']);
-    expect(await invoke('groups:list')).toEqual(before.groups);
+    const flagged = before.groups.map((g) => ({ ...g, archived: false }));
+    expect(await invoke('groups:list')).toEqual(flagged);
     const unfolded = { ...before.sidebar, folded: { groups: false, projects: false } };
     expect(await invoke('sidebar:get')).toEqual(unfolded);
     await invoke('project:archive', { projectId: 'p2', archived: false });
-    expect(JSON.parse(await readFile(settings, 'utf8'))).toEqual({ ...before, archived: [], sidebar: unfolded });
+    expect(JSON.parse(await readFile(settings, 'utf8'))).toEqual({ ...before, archived: [], groups: flagged, sidebar: unfolded });
     expect(await readdir(userData)).toEqual(['projects.json']);
   });
 
@@ -979,6 +981,71 @@ describe('archiving and the sidebar’s layout', () => {
     await expect(invoke('project:archive', { projectId: 'p1', archived: true })).rejects.toThrow('close it before archiving');
     await expect(invoke('project:archive', { projectId: 'gone', archived: true })).rejects.toThrow('isn’t in the list');
     expect(await invoke('project:archived')).toEqual([]);
+  });
+
+  it('Archive group archives every project in it and the group’s row, touching no file; restoring one project brings the row back', async () => {
+    const [returns = '', houses = ''] = await two();
+    const group = await invoke('groups:create', { name: 'Dissertation' });
+    const empty = await invoke('groups:create', { name: 'Coursework' });
+    await invoke('groups:move', { projectId: 'p1', groupId: group.id });
+    await invoke('groups:move', { projectId: 'p2', groupId: group.id });
+    const before = [await untouched(returns), await untouched(houses)];
+    vi.mocked(readFile).mockClear();
+    await invoke('groups:archive', { groupId: group.id, archived: true });
+    await invoke('groups:archive', { groupId: empty.id, archived: true });
+    expect((await invoke('project:archived')).toSorted()).toEqual(['p1', 'p2']);
+    expect(await invoke('groups:list')).toEqual([
+      { ...group, projects: ['p1', 'p2'], archived: true },
+      { ...empty, archived: true },
+    ]);
+    expect(vi.mocked(readFile).mock.calls.map(([target]) => target)).not.toContain(returns);
+    expect([await untouched(returns), await untouched(houses)]).toEqual(before);
+
+    await invoke('project:archive', { projectId: 'p2', archived: false });
+    expect(await invoke('project:archived')).toEqual(['p1']);
+    expect((await invoke('groups:list'))[0]).toEqual({ ...group, projects: ['p1', 'p2'], archived: false });
+
+    await invoke('groups:archive', { groupId: group.id, archived: true });
+    await invoke('project:open', { path: returns, groupId: null, versions });
+    expect(await invoke('project:archived')).toEqual(['p2']);
+    expect((await invoke('groups:list'))[0]).toMatchObject({ projects: ['p1', 'p2'], archived: false });
+  });
+
+  it('restores a whole group with every project in it, and refuses a group holding the open project or a group that is gone', async () => {
+    const [returns = ''] = await two();
+    const group = await invoke('groups:create', { name: 'Dissertation' });
+    await invoke('groups:move', { projectId: 'p1', groupId: group.id });
+    await invoke('groups:archive', { groupId: group.id, archived: true });
+    await invoke('groups:archive', { groupId: group.id, archived: false });
+    expect(await invoke('project:archived')).toEqual([]);
+    expect(await invoke('groups:list')).toEqual([{ ...group, projects: ['p1'], archived: false }]);
+
+    await invoke('project:open', { path: returns, groupId: null, versions });
+    await expect(invoke('groups:archive', { groupId: group.id, archived: true })).rejects.toThrow('close it before archiving');
+    await expect(invoke('groups:archive', { groupId: 'gone', archived: true })).rejects.toThrow('That group no longer exists');
+    expect(await invoke('project:archived')).toEqual([]);
+    expect(await invoke('groups:list')).toEqual([{ ...group, projects: ['p1'], archived: false }]);
+  });
+
+  it('Show in Finder reveals the file main has listed for the project, open or not, and never takes a path from the renderer', async () => {
+    const [returns = ''] = await two();
+    await invoke('project:reveal', { projectId: 'p1' });
+    expect(shell.showItemInFolder).toHaveBeenLastCalledWith(returns);
+    await invoke('project:open', { path: returns, groupId: null, versions });
+    await invoke('project:reveal', { projectId: 'p1' });
+    expect(shell.showItemInFolder).toHaveBeenLastCalledWith(returns);
+    await expect(invoke('project:reveal', { projectId: 'p1', path: '/etc/passwd' } as never)).rejects.toThrow();
+    expect(shell.showItemInFolder).toHaveBeenCalledTimes(2);
+  });
+
+  it('Show in Finder says so plainly for a file that has gone, a project with no file and one not in the list', async () => {
+    const [, houses = ''] = await two();
+    await rm(houses);
+    await expect(invoke('project:reveal', { projectId: 'p2' })).rejects.toThrow('houses.ctrs is no longer where Ceteris last saw it');
+    await started('p3');
+    await expect(invoke('project:reveal', { projectId: 'p3' })).rejects.toThrow('That project has no file yet');
+    await expect(invoke('project:reveal', { projectId: 'gone' })).rejects.toThrow('isn’t in the list');
+    expect(shell.showItemInFolder).not.toHaveBeenCalled();
   });
 
   it('keeps the section order, sort and folds across a restart, and accepts only the choices the sidebar offers', async () => {

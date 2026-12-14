@@ -161,8 +161,10 @@ export type SearchTab = 'all' | 'project' | 'group' | 'estimand' | 'dataset' | '
 
 /** A Search result (4.1); an estimand or dataset names its project, which opening it opens there. */
 export type SearchResult = { key: string; name: string } & (
-  | { kind: 'project' | 'archived'; project: ProjectRow; openedAt: string | null }
+  | { kind: 'project'; project: ProjectRow; openedAt: string | null }
+  | { kind: 'archived'; project: ProjectRow; openedAt: string | null; group: string | null }
   | { kind: 'group'; groupId: string }
+  | { kind: 'archivedGroup'; groupId: string }
   | { kind: 'estimand'; project: ProjectRow; threadId: string }
   | { kind: 'dataset'; project: ProjectRow; hash: string }
 );
@@ -170,8 +172,8 @@ export type SearchResult = { key: string; name: string } & (
 /**
  * Every project in the sidebar by name, its estimands by question and its datasets by name, and the groups by name: a
  * plain case-insensitive substring, never a dataset's contents (rule 1). Most recent first: the open project, then by
- * when each was last opened; a group ranks with its most recent project. Archived projects show only under Archived,
- * by name (4.1).
+ * when each was last opened; a group ranks with its most recent project. Archived groups and projects show only under
+ * Archived, by name, the groups first and each project with its group's name (4.1). groups: archived ones too.
  */
 export function searchResults(
   recent: RecentProject[],
@@ -185,9 +187,15 @@ export function searchResults(
   const hit = (text: string) => text.toLocaleLowerCase().includes(needle);
   const all = rows(recent, open);
   if (tab === 'archived')
-    return all
-      .filter((r) => archived.includes(r.id) && hit(r.name))
-      .map(({ openedAt, ...project }) => ({ kind: 'archived', key: `a:${project.id}`, name: project.name, project, openedAt }));
+    return [
+      ...groups.filter((g) => g.archived && hit(g.name)).map((g): SearchResult => ({ kind: 'archivedGroup', key: `ag:${g.id}`, name: g.name, groupId: g.id })),
+      ...all
+        .filter((r) => archived.includes(r.id) && hit(r.name))
+        .map(({ openedAt, ...project }): SearchResult => {
+          const group = groups.find((g) => g.projects.includes(project.id))?.name ?? null;
+          return { kind: 'archived', key: `a:${project.id}`, name: project.name, project, openedAt, group };
+        }),
+    ];
   const projects = all.filter((r) => !archived.includes(r.id));
   const ranked: [number, SearchResult][] = [];
   projects.forEach(({ openedAt, ...project }, rank) => {
@@ -195,7 +203,7 @@ export function searchResults(
     for (const e of project.estimands) if (hit(e.question)) ranked.push([rank, { kind: 'estimand', key: `e:${project.id}:${e.id}`, name: e.question, project, threadId: e.id }]);
     for (const d of project.datasets) if (hit(d.name)) ranked.push([rank, { kind: 'dataset', key: `d:${project.id}:${d.hash}`, name: d.name, project, hash: d.hash }]);
   });
-  for (const group of groups) {
+  for (const group of groups.filter((g) => !g.archived)) {
     const rank = Math.min(projects.length, ...group.projects.map((id) => projects.findIndex((p) => p.id === id)).filter((i) => i !== -1));
     if (hit(group.name)) ranked.push([rank, { kind: 'group', key: `g:${group.id}`, name: group.name, groupId: group.id }]);
   }

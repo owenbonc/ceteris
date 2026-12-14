@@ -26,6 +26,8 @@ import { ExportMenu } from './report/exports';
 import { SEARCH_KEY, SearchPalette, isSearchKey, mac } from './SidebarSearch';
 import { STAGES, STEP_NAMES, datasetChip, foldedTo, library, projectTree, type EstimandEntry, type ProjectRow } from './tree';
 
+const SHOW_FILE = mac ? 'Show in Finder' : navigator.userAgent.includes('Windows') ? 'Show in Explorer' : 'Show in folder';
+
 /** Import project's words (4.1): it opens a saved file where it is, so it never says Open project or Open file. */
 export const IMPORT_TIP = 'Open a saved Ceteris file (.ctrs)';
 
@@ -314,23 +316,25 @@ function ProjectItem({
               <ExportMenu session={session} threadId={route.screen === 'estimand' ? route.threadId : null} />
             </>
           )}
-          {!row.open && (
-            <>
-              <MenuSeparator />
-              <MenuItem icon="archive" hint="Find it in Search, under Archived" onClick={() => { attempt(actions.archiveProject(row.id, true)); }}>
-                Archive
-              </MenuItem>
-              {row.path ? (
-                <MenuItem icon="x" hint="Keeps the project file" onClick={() => { attempt(actions.forgetProject(row.id)); }}>
-                  Remove from the list
-                </MenuItem>
-              ) : (
-                <MenuItem icon="trash" hint="Asks first; it can’t be undone" onClick={() => { attempt(actions.deleteProject(row.id)); }}>
-                  Delete project…
-                </MenuItem>
-              )}
-            </>
+          {row.path && (
+            <MenuItem icon="folder" onClick={() => { attempt(actions.revealProject(row.id)); }}>
+              {SHOW_FILE}
+            </MenuItem>
           )}
+          <MenuSeparator />
+          <MenuItem icon="archive" hint={row.open ? 'Closes it; find it in Search, under Archived' : 'Find it in Search, under Archived'} onClick={() => { attempt(actions.archiveProject(row.id, true)); }}>
+            Archive
+          </MenuItem>
+          {!row.open &&
+            (row.path ? (
+              <MenuItem icon="x" hint="Keeps the project file" onClick={() => { attempt(actions.forgetProject(row.id)); }}>
+                Remove from the list
+              </MenuItem>
+            ) : (
+              <MenuItem icon="trash" hint="Asks first; it can’t be undone" onClick={() => { attempt(actions.deleteProject(row.id)); }}>
+                Delete project…
+              </MenuItem>
+            ))}
         </Menu>
       </div>
       {row.open && !folded && !dragging && <ProjectTree />}
@@ -620,12 +624,15 @@ function Expanded({
                         label="Group menu"
                         open={groupMenu === group.id}
                         onOpenChange={(next) => { setGroupMenu(next ? group.id : null); }}
-                        trigger={<IconButton icon="dotsv" size="sm" label={`${group.name}: group menu, rename or delete`} className="hv ov ov-group" />}
+                        trigger={<IconButton icon="dotsv" size="sm" label={`${group.name}: group menu, rename, archive or delete`} className="hv ov ov-group" />}
                       >
                         <MenuItem icon="pen" onClick={() => { setNaming({ kind: 'renameGroup', groupId: group.id }); }}>
                           Rename
                         </MenuItem>
                         <MenuSeparator />
+                        <MenuItem icon="archive" hint="With every project in it, closing the open one if it is here; find them in Search, under Archived" onClick={() => { attempt(actions.archiveGroup(group.id, true)); }}>
+                          Archive group
+                        </MenuItem>
                         <MenuItem icon="trash" hint="Its projects move to Projects" onClick={() => { setDeleting(group); }}>
                           Delete group…
                         </MenuItem>

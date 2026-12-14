@@ -30,8 +30,8 @@ const crime = project('c', 'Crime and police', 1);
 const houses = project('h', 'House prices', 2);
 const rents = project('r', 'Rents', 3);
 const groups: ProjectGroup[] = [
-  { id: 'g', name: 'Dissertation', projects: ['h', 'r'] },
-  { id: 'k', name: 'Coursework', projects: [] },
+  { id: 'g', name: 'Dissertation', projects: ['h', 'r'], archived: false },
+  { id: 'k', name: 'Coursework', projects: [], archived: false },
 ];
 const unfolded = { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } } as const;
 

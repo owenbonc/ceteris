@@ -30,7 +30,7 @@ const houses: RecentProject = {
   datasets: [{ hash: 'b'.repeat(64), name: 'HPRICE1' }],
   estimands: [],
 };
-const groups: ProjectGroup[] = [{ id: 'g', name: 'Dissertation', projects: ['h'] }];
+const groups: ProjectGroup[] = [{ id: 'g', name: 'Dissertation', projects: ['h'], archived: false }];
 
 beforeEach(async () => {
   // jsdom lays nothing out, so it has no scrollIntoView.
