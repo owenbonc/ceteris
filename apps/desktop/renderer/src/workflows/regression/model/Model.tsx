@@ -458,7 +458,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
       </CardNote>
     );
 
-  const results = run && (
+  const results = run && runNow && (
     <Card
       className="res-card"
       title={
@@ -513,7 +513,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           runs={[shown]}
           focus={[runFocus]}
           classical={classical}
-          controls={<SeChip value={choiceOf(runNow ?? run.spec)} columns={clusterColumns} disabled={busy} onChange={(next) => void changeSe(next)} />}
+          controls={<SeChip value={choiceOf(runNow)} columns={clusterColumns} disabled={busy} onChange={(next) => void changeSe(next)} />}
           footer={
             <Helpers
               helpers={helpers}
@@ -672,14 +672,14 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
               change for a 1 percent change. The helper gives the exact figure.
             </Teach>
           )}
-          {run && (
+          {runNow && (
             <Teach title="Standard errors">
-              {runNow?.se === 'cluster'
+              {runNow.se === 'cluster'
                 ? `Clustered by ${runNow.clusterBy}: the errors of rows in one group may move together, and these standard errors allow for it.`
-                : run.spec.se === 'classical'
+                : runNow.se === 'classical'
                   ? 'Classical standard errors assume the errors spread the same in every row. Robust ones don’t, which is why HC1 is the default.'
-                  : `${run.spec.se} standard errors stay valid when the errors spread more in some rows than others; HC1 matches Stata’s , robust.`}{' '}
-              {run.spec.se !== 'cluster' && 'Under 250 rows an HC3 column joins, the more cautious one. '}
+                  : `${runNow.se} standard errors stay valid when the errors spread more in some rows than others; HC1 matches Stata’s , robust.`}{' '}
+              {runNow.se !== 'cluster' && 'Under 250 rows an HC3 column joins, the more cautious one. '}
               <InfoLink entry="se" />
             </Teach>
           )}
