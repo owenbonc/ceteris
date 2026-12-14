@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { invoke, launch, pickVariable, saveTo } from './support';
+import { invoke, launch, openFile, pickVariable, saveTo } from './support';
 
 // Untracked: every state of the Estimand page, the builder and the details card at both window sizes (SPEC section 10).
 const shots = path.join(import.meta.dirname, 'screenshots');
@@ -214,9 +214,7 @@ test('an estimand started after another’s look says it is exploratory while it
   await saveTo(ceteris, file);
   await invoke(page, 'project:save', { projectId: 'later', as: false, analysis: '', versions });
   await invoke(page, 'project:close', { projectId: 'later', analysis: '', versions, place: null });
-  await ceteris.evaluate(({ BrowserWindow }, target) => {
-    BrowserWindow.getAllWindows()[0]?.webContents.send('ceteris:project:openRequested', { path: target });
-  }, file);
+  await openFile(ceteris, file);
   // It opens on its latest estimand, the one being written.
   await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue('Is the return to education higher for women?', { timeout: 60_000 });
   await expect(page.getByRole('note')).toContainText('Exploratory. This estimand was started after seeing the result of “What is the effect of education on wages?”.');

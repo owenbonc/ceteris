@@ -3,8 +3,10 @@ import type { RunResults } from '@ceteris/contracts/engine';
 import { addDataset, createProject, newEstimand, recordRun } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { unzipSync } from 'fflate';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as support from './support';
@@ -101,10 +103,8 @@ test('after the app is killed, the working copy is offered and restores with eve
 test('quitting closes the open project: its file gets the session’s log and the engine’s versions, and no restore is offered', async () => {
   const file = path.join(dir, 'synthetic.ctrs');
   await invoke('project:close', { projectId: 'e2e', analysis: '', versions, place: null });
-  // The store opens it, as a double-click on the file does; main takes the session's entries once it is open.
-  await ceteris.evaluate(({ BrowserWindow }, target) => {
-    BrowserWindow.getAllWindows()[0]?.webContents.send('ceteris:project:openRequested', { path: target });
-  }, file);
+  // Opened as a double-click opens it; main takes the session's entries once it is open.
+  await support.openFile(ceteris, file);
   const look: LogEntry = { type: 'look', at: at(10), runId: 'A', threadId: 't1' };
   const appended = () => invoke('project:appendLog', { projectId: 'e2e', entries: [look] }).then(() => true, () => false);
   await expect.poll(appended, { timeout: 60_000 }).toBe(true);
@@ -117,6 +117,43 @@ test('quitting closes the open project: its file gets the session’s log and th
   await launch();
   expect(await invoke('project:recoverable')).toEqual([]);
   expect((await invoke('project:open', { path: file, groupId: null, versions })).warnings).toEqual([]);
+});
+
+test('a double-clicked .ctrs opens in the one running app, and a file that isn’t a project opens nothing and says so', async () => {
+  const file = path.join(dir, 'synthetic.ctrs');
+  const userData = path.join(dir, 'user-data');
+  await invoke('project:close', { projectId: 'e2e', analysis: '', versions, place: null });
+  await ceteris.close();
+  const sidebar = () => page.getByRole('complementary', { name: 'Sidebar', exact: true });
+  const opened = () => sidebar().locator('.sess[aria-expanded]');
+  const startScreen = () => page.getByRole('heading', { name: 'What do you want to find out?' });
+  /** A second launch, as Windows and Linux start one for a double-click: it hands its file to this app and quits. */
+  const launchAgain = async (target: string) => {
+    const second = spawn(support.packaged, ['--test-hooks', target], { env: { ...process.env, CETERIS_USER_DATA: userData }, stdio: 'ignore' });
+    expect(await once(second, 'exit')).toEqual([0, null]);
+  };
+
+  // Windows and Linux pass the file as the launch's argument.
+  ({ ceteris, page } = await support.launch(userData, {}, [file]));
+  await expect(opened()).toContainText('Synthetic wages', { timeout: 60_000 });
+  await launchAgain(path.join(dir, 'missing.ctrs'));
+  await expect(page.getByText('Ceteris couldn’t open “missing.ctrs”: it doesn’t exist.')).toBeVisible();
+  await expect(opened()).toContainText('Synthetic wages');
+
+  await ceteris.evaluate(({ Menu }) => {
+    const close = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu?.items.find((m) => m.label === 'Close Project');
+    (close?.click as () => void)();
+  });
+  await expect(startScreen()).toBeVisible({ timeout: 30_000 });
+  // macOS sends open-file to the running app.
+  await mkdir(path.join(dir, 'folder.ctrs'));
+  await support.openFile(ceteris, path.join(dir, 'folder.ctrs'));
+  await expect(page.getByText('Ceteris couldn’t open “folder.ctrs”: it isn’t a file.')).toBeVisible();
+  await support.openFile(ceteris, path.join(dir, 'notes.txt'));
+  await expect(page.getByText('Ceteris couldn’t open “notes.txt”: it isn’t a Ceteris project (.ctrs).')).toBeVisible();
+  await expect(startScreen()).toBeVisible();
+  await launchAgain(file);
+  await expect(opened()).toContainText('Synthetic wages', { timeout: 60_000 });
 });
 
 test.describe('autosave (5.11)', () => {

@@ -6,7 +6,7 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { invoke, launch, openSample, pickVariable, saveTo } from './support';
+import { invoke, launch, openFile, openSample, pickVariable, saveTo } from './support';
 
 // Untracked: every state at Owen's full screen and at the smallest window (SPEC section 10).
 const shots = path.join(import.meta.dirname, 'screenshots');
@@ -160,9 +160,7 @@ async function saved(file: string, change?: (opened: OpenedProject) => Promise<v
 }
 
 const reopen = async (file: string) => {
-  await ceteris.evaluate(({ BrowserWindow }, target) => {
-    BrowserWindow.getAllWindows()[0]?.webContents.send('ceteris:project:openRequested', { path: target });
-  }, file);
+  await openFile(ceteris, file);
   await expect(sidebar().getByRole('button', { name: 'Datasets', exact: true })).toBeVisible({ timeout: 60_000 });
 };
 

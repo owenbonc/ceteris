@@ -29,14 +29,20 @@ export function setExports(now: ChannelInput<'menu:exports'>): void {
   }
 }
 
-// A command picked before the renderer has subscribed would be dropped, so it waits here for menuListening.
+// A command given before the renderer has subscribed would be dropped, so it waits here for menuListening.
 let listening = false;
 const held: MenuCommand[] = [];
 
-/** The renderer's word that it has subscribed to the menu's commands: those picked before then reach it now, in order. */
+/** Gives the renderer a command: a menu pick, or a file the operating system asked to open; held until it listens. */
+export function command(window: BrowserWindow | null, given: MenuCommand): void {
+  if (listening) window?.webContents.send('ceteris:app:menu', given);
+  else held.push(given);
+}
+
+/** The renderer's word that it has subscribed to app:menu: the commands given before then reach it now, in order. */
 export function menuListening(window: BrowserWindow | null): void {
   listening = true;
-  for (const command of held.splice(0)) window?.webContents.send('ceteris:app:menu', command);
+  for (const given of held.splice(0)) window?.webContents.send('ceteris:app:menu', given);
 }
 
 /** A reloaded or crashed page has no subscriber, so commands wait again until the new page calls menuListening. */
@@ -50,9 +56,8 @@ export function holdMenuWhileReloading(contents: WebContents): void {
 
 /** layout: the sidebar's as stored, which the View menu's ticked sort and its move follow; main rebuilds it on each change. */
 export function appMenu(window: () => BrowserWindow | null, layout: SidebarLayout): Menu {
-  const send = (command: MenuCommand) => () => {
-    if (listening) window()?.webContents.send('ceteris:app:menu', command);
-    else held.push(command);
+  const send = (given: MenuCommand) => () => {
+    command(window(), given);
   };
   const file: MenuItemConstructorOptions[] = [
     { label: 'New Project', accelerator: 'CmdOrCtrl+N', click: send({ command: 'new' }) },

@@ -168,7 +168,6 @@ let loading = false;
 function load(): void {
   if (loading) return;
   loading = true;
-  api().on('project:openRequested', ({ path }) => void actions.openProject(path));
   api().on('app:closeRequested', () => void quit());
   void Promise.all([api().invoke('settings:get'), api().invoke('sidebar:get'), refreshLibrary(), api().invoke('project:recoverable')]).then(
     ([settings, sidebar, , recoverable]) => {
@@ -466,6 +465,13 @@ export const actions = {
     await close();
     const opened = await api().invoke('project:open', { path: file, groupId, versions: await versions() });
     enter(opened, landing(opened.project, place ?? opened.place));
+  },
+
+  /** A .ctrs file the operating system asked to open, as Import project opens one: main keeps its path, by request. */
+  async openRequested(request: string): Promise<void> {
+    await close();
+    const opened = await api().invoke('app:openRequested', { request, versions: await versions() });
+    enter(opened, landing(opened.project, opened.place));
   },
 
   /** Opens a project from its working copy: a crash's leftover, or one with no file; place as for openProject. */

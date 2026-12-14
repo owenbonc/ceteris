@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { invoke, launch, saveTo } from './support';
+import { invoke, launch, openFile, saveTo } from './support';
 
 const shots = path.join(import.meta.dirname, 'screenshots');
 const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
@@ -20,7 +20,6 @@ let dir: string;
 let userData: string;
 let ceteris: ElectronApplication;
 let page: Page;
-const files: Record<string, string> = {};
 
 const sidebar = () => page.getByRole('complementary', { name: 'Sidebar', exact: true });
 const heading = (name: 'Groups' | 'Projects') => sidebar().getByRole('button', { name, exact: true });
@@ -64,14 +63,11 @@ async function seed(id: string, name: string, groupId: string | null, checked: b
   await saveTo(ceteris, file);
   await invoke(page, 'project:save', { projectId: id, as: false, analysis: '', versions });
   await invoke(page, 'project:close', { projectId: id, analysis: '', versions, place: null });
-  files[id] = file;
 }
 
 /** Opens a seeded project as a double-click on its file would. */
 async function open(id: string) {
-  await ceteris.evaluate(({ BrowserWindow }, target) => {
-    BrowserWindow.getAllWindows()[0]?.webContents.send('ceteris:project:openRequested', { path: target });
-  }, files[id]);
+  await openFile(ceteris, path.join(dir, `${id}.ctrs`));
   await expect(sidebar().locator('.sess[aria-expanded]')).toContainText(id === 'wages' ? 'Returns to education' : 'House prices', { timeout: 60_000 });
 }
 
