@@ -84,7 +84,9 @@ describe('the Estimand page', () => {
     await user.click(screen.getByRole('button', { name: 'Variable of interest: choose a variable' }));
     await user.click(await screen.findByRole('menuitem', { name: /^educ/ }));
     expect(store.project().threads[0]?.estimand.focus).toEqual({ column: 'educ' });
-    await user.click(await screen.findByRole('button', { name: 'No others' }));
+    const answer = await screen.findByRole('button', { name: 'No others' });
+    expect(next()).toBeNull();
+    await user.click(answer);
     const button = await screen.findByRole('button', { name: 'Next: Model' });
     await user.click(button);
     await waitFor(() => {
@@ -205,7 +207,9 @@ describe('other terms built from the variable of interest', () => {
     return userEvent.setup();
   };
   const section = () => screen.getByRole('region', { name: /^Are there other terms built from/ });
-  const rows = async () => (await within(section()).findByRole('list', { name: /^Terms built from/ })).querySelectorAll('li');
+  /** Each row as its name and its reason. */
+  const rows = async () =>
+    [...(await within(section()).findByRole('list', { name: /^Terms built from/ })).querySelectorAll('li')].map((li) => [...li.querySelectorAll('span')].map((part) => part.textContent).join(': '));
 
   test('asks with the variable’s name, lists what is known with its reason, and no row can be removed', async () => {
     engine({ female: ['marrfem'] });
@@ -215,7 +219,7 @@ describe('other terms built from the variable of interest', () => {
     expect(within(section()).getByText(/Their results stay hidden with female’s until you lock the model\./)).toBeTruthy();
     expect(within(section()).getByRole('button', { name: 'Why: Terms built from your variable of interest' })).toBeTruthy();
     await waitFor(async () => {
-      expect([...(await rows())].map((li) => li.textContent)).toEqual(['exper_femaleexper × female', 'marrfemfound in the data', 'singfemadded by you']);
+      expect(await rows()).toEqual(['exper_female: exper × female', 'marrfem: found in the data', 'singfem: added by you']);
     });
     expect(within(within(section()).getByRole('list')).queryAllByRole('button')).toHaveLength(0);
     expect(within(section()).queryByText('expersq')).toBeNull();
@@ -252,7 +256,7 @@ describe('other terms built from the variable of interest', () => {
     expect(store.actions.setColumnRecipe).toHaveBeenCalledWith(hash, 'expersq', { kind: 'other', inputs: ['exper', 'educ'], params: {} });
     expect(store.project().datasets[0]?.recipeHistory).toEqual([{ column: 'expersq', recipe: { kind: 'power', inputs: ['exper'], params: { power: 2 } } }]);
     await waitFor(async () => {
-      expect([...(await rows())].map((li) => li.textContent)).toEqual(['expersqadded by you']);
+      expect(await rows()).toEqual(['expersq: added by you']);
     });
     expect(next()).toBeNull();
     expect(await screen.findByRole('button', { name: 'No others' })).toBeTruthy();
@@ -273,7 +277,7 @@ describe('other terms built from the variable of interest', () => {
     });
     page(ready({ column: 'female' }));
     expect(await within(section()).findByText(/Couldn’t check the data, so only recorded recipes are listed: The engine stopped\./)).toBeTruthy();
-    expect([...(await rows())].map((li) => li.textContent)).toEqual(['singfemadded by you']);
+    expect(await rows()).toEqual(['singfem: added by you']);
     expect(await screen.findByRole('button', { name: 'No others' })).toBeTruthy();
   });
 
