@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { Session } from '../state';
+import { focusedMenu } from '../ui/menu.testing';
 
 const open = vi.hoisted(() => ({ session: null as Session | null }));
 vi.mock('../state', async (original) => ({ ...(await original<typeof import('../state')>()), useSession: () => open.session }));
@@ -166,7 +167,7 @@ test('a folded section’s plus and menus still work: the plus unfolds Groups to
   await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
 
   fireEvent.contextMenu(heading('Projects'));
-  expect(await screen.findByRole('menu', { name: 'Sidebar menu' })).toBeTruthy();
+  await focusedMenu('Sidebar menu');
   await user.keyboard('{Escape}');
   await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
 
