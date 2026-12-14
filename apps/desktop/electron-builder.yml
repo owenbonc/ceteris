@@ -27,4 +27,6 @@ win:
   target: nsis
 linux:
   target: AppImage
+  # The name e2e/support.ts launches from release/linux-unpacked.
+  executableName: ceteris
   category: Education

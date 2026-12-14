@@ -1,7 +1,7 @@
 import type { LogEntry, RecentProject } from '@ceteris/contracts';
 import { addDataset, createProject, newEstimand, pickDataset, reach } from '@ceteris/project';
 import { describe, expect, test } from 'vitest';
-import { library, projectTree, searchResults } from './tree';
+import { foldedTo, library, projectTree, searchResults } from './tree';
 
 const time = (minute: number) => `2026-12-13T10:${String(minute).padStart(2, '0')}:00.000Z`;
 const recent = (id: string, minute: number): RecentProject => ({ id, path: `/p/${id}.ctrs`, name: `Project ${id}`, openedAt: time(minute), createdAt: time(0), stage: 'datasets', datasets: [], estimands: [] });
@@ -57,6 +57,51 @@ describe('the projects list', () => {
     const list = library([recent('a', 2), recent('b', 1), recent('c', 0)], groups, null, { sort: 'recent', archived: ['a', 'c'] });
     expect(list.groups[0]?.projects).toEqual([]);
     expect(list.loose.map((p) => p.id)).toEqual(['b']);
+  });
+});
+
+describe('a folded section shows only what the user is working in', () => {
+  const groups = [
+    { id: 'g', name: 'Dissertation', projects: ['a', 'b'] },
+    { id: 'h', name: 'Coursework', projects: ['c'] },
+  ];
+  const projects = [recent('a', 4), recent('b', 3), recent('c', 2), recent('d', 1), recent('e', 0)];
+  const open = (id: string) => ({ id, name: `Project ${id}`, path: `/p/${id}.ctrs`, createdAt: time(0), stage: 'datasets' as const, datasets: [], estimands: [] });
+  const both = { groups: true, projects: true };
+  /** Each section's rows: a group as its id, its projects and the number it holds. */
+  const rows = (openId: string | null, folded: { groups: boolean; projects: boolean }) => {
+    const list = foldedTo(library(projects, groups, openId === null ? null : open(openId), shown), folded);
+    return { groups: list.groups.map((g) => [g.group.id, g.projects.map((p) => p.id), g.count]), loose: list.loose.map((p) => p.id) };
+  };
+
+  test('the open project in no group: it alone under Projects, nothing under Groups', () => {
+    expect(rows('d', both)).toEqual({ groups: [], loose: ['d'] });
+  });
+
+  test('the open project in a group: its group with it alone, still counting all the group holds, and nothing under Projects', () => {
+    expect(rows('b', both)).toEqual({ groups: [['g', ['b'], 2]], loose: [] });
+  });
+
+  test('no project open: nothing under either heading', () => {
+    expect(rows(null, both)).toEqual({ groups: [], loose: [] });
+  });
+
+  test('a section left open lists everything, whatever the other one does', () => {
+    expect(rows('b', { groups: true, projects: false })).toEqual({ groups: [['g', ['b'], 2]], loose: ['d', 'e'] });
+    expect(rows('d', { groups: false, projects: true })).toEqual({ groups: [['g', ['a', 'b'], 2], ['h', ['c'], 1]], loose: ['d'] });
+    expect(rows('d', { groups: false, projects: false })).toEqual({ groups: [['g', ['a', 'b'], 2], ['h', ['c'], 1]], loose: ['d', 'e'] });
+  });
+
+  test('opening another project swaps the one shown', () => {
+    expect(rows('c', both)).toEqual({ groups: [['h', ['c'], 1]], loose: [] });
+    expect(rows('e', both)).toEqual({ groups: [], loose: ['e'] });
+  });
+
+  test('an open project with no file shows like any other, listed or not yet', () => {
+    const fileless = [...projects.slice(0, 4), { ...recent('e', 0), path: null }];
+    const shownFolded = (openId: string) => foldedTo(library(fileless, groups, { ...open(openId), path: null }, shown), both).loose.map((p) => [p.id, p.open]);
+    expect(shownFolded('e')).toEqual([['e', true]]);
+    expect(shownFolded('new')).toEqual([['new', true]]);
   });
 });
 

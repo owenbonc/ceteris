@@ -23,11 +23,11 @@ beforeEach(() => {
         return Promise.resolve(groups.at(-1));
       }
       const answers: Record<string, unknown> = {
-        'settings:get': { explanations: 'concise', tipsDone: [] },
+        'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null },
         'project:recent': [],
         'groups:list': groups,
         'project:archived': [],
-        'sidebar:get': { first: 'groups', sort: 'recent' },
+        'sidebar:get': { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } },
         'project:recoverable': [],
       };
       return Promise.resolve(answers[channel]);

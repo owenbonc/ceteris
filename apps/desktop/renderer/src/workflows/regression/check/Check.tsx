@@ -1,7 +1,7 @@
 // Check (5.6): the assumption cards as rows, each opening in the side peek, and the decision bar with the model's
 // precision beside Lock and see result, the app's one reveal path from a step (rule 5). Nothing here reads a hidden
 // number: the run's view carries none before the lock, and only actions.lock reveals.
-import type { Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TestKind, Thread } from '@ceteris/contracts';
+import type { CleanBlock, Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TermRecipe, TestKind, Thread } from '@ceteris/contracts';
 import { builtFrom, columnName, columnRecipes, datasetColumns, variableName } from '@ceteris/project';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { actions, engine, useSession, useSettings, useShownRun } from '../../../state';
@@ -31,12 +31,15 @@ export function Check({ threadId }: { threadId: string }) {
   const dataset = session?.project.datasets.find((d) => d.meta.hash === thread?.dataset);
   // During a step transition the old route draws for a frame with its thread gone: draw nothing.
   if (!session || !thread || !dataset) return null;
-  if (!run)
+  const clean = run && (session.project.pipelines[run.pipelineHash] ?? dataset.clean);
+  const recipes = run && (session.project.recipes[run.recipeHash] ?? dataset.terms);
+  const focus = clean && recipes && thread.estimand.focus && variableName(thread.estimand.focus, clean, recipes);
+  if (!run || !clean || !recipes || !focus)
     return (
       <StepBody>
         <EmptyState
           icon="eqn"
-          title="Estimate a model first"
+          title={run ? 'The variable of interest can’t be found' : 'Estimate a model first'}
           action={
             <Button
               onClick={() => {
@@ -46,10 +49,24 @@ export function Check({ threadId }: { threadId: string }) {
               Go to Model
             </Button>
           }
-        />
+        >
+          {run && 'The built variable it names no longer exists.'}
+        </EmptyState>
       </StepBody>
     );
-  return <CheckStep key={`${run.id}:${String(thread.smallSample)}`} project={session.project} log={session.log} thread={thread} dataset={dataset} run={run} />;
+  return (
+    <CheckStep
+      key={`${run.id}:${String(thread.smallSample)}`}
+      project={session.project}
+      log={session.log}
+      thread={thread}
+      dataset={dataset}
+      run={run}
+      clean={clean}
+      recipes={recipes}
+      focus={focus}
+    />
+  );
 }
 
 /** "Smallest effect this model could detect …": the minimum detectable effect and the SE it comes from (5.5). */
@@ -70,10 +87,26 @@ function MdeLine({ precision, outcome, focus, digits }: { precision: { mde: numb
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
-function CheckStep({ project, log, thread, dataset, run }: { project: Project; log: LogEntry[]; thread: Thread; dataset: Dataset; run: Run }) {
-  const clean = project.pipelines[run.pipelineHash] ?? dataset.clean;
-  const recipes = project.recipes[run.recipeHash] ?? dataset.terms;
-  const focus = (thread.estimand.focus && variableName(thread.estimand.focus, clean, recipes)) ?? run.spec.regressors[0] ?? '';
+/** clean, recipes: the run's snapshots, the ones focus was named from. */
+function CheckStep({
+  project,
+  log,
+  thread,
+  dataset,
+  run,
+  clean,
+  recipes,
+  focus,
+}: {
+  project: Project;
+  log: LogEntry[];
+  thread: Thread;
+  dataset: Dataset;
+  run: Run;
+  clean: CleanBlock[];
+  recipes: TermRecipe[];
+  focus: string;
+}) {
   const outcome = run.spec.outcome;
   const [view, setView] = useState<RunView | null>(null);
   const [tests, setTests] = useState<Tests>({});

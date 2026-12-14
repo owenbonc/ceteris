@@ -5,7 +5,7 @@ import { Start } from './Start';
 
 test('the samples wait for the recent list, so a returning user never sees them flash', async () => {
   const recent = Promise.withResolvers<unknown[]>();
-  const answers: Record<string, unknown> = { 'settings:get': { explanations: 'concise', tipsDone: [] }, 'groups:list': [], 'project:archived': [], 'sidebar:get': { first: 'groups', sort: 'recent' }, 'project:recoverable': [] };
+  const answers: Record<string, unknown> = { 'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null }, 'groups:list': [], 'project:archived': [], 'sidebar:get': { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } }, 'project:recoverable': [] };
   vi.stubGlobal('ceteris', {
     invoke: (channel: string) => (channel === 'project:recent' ? recent.promise : Promise.resolve(answers[channel])),
     on: () => () => undefined,

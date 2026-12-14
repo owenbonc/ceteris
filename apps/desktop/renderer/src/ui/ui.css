@@ -483,6 +483,8 @@
   z-index: 40;
 }
 .menu {
+  /* A menu pushed up over the title strip still takes its clicks. */
+  -webkit-app-region: no-drag;
   min-width: 220px;
   max-width: 340px;
   max-height: var(--available-height);
@@ -554,7 +556,7 @@
 /* ---------- overlays: the screen behind blurs and dims; both fade, and can be reversed mid-way ---------- */
 .scrim {
   position: fixed;
-  inset: 0;
+  inset: var(--title-strip) 0 0;
   z-index: 30;
   background: rgb(79 63 99 / 20%);
   backdrop-filter: blur(7px);
@@ -576,7 +578,7 @@
 .xcard {
   position: fixed;
   z-index: 31;
-  top: 50%;
+  top: calc(50% + var(--title-strip) / 2);
   left: 50%;
   translate: -50% -50%;
   background: var(--surface);
@@ -632,7 +634,7 @@
   position: fixed;
   z-index: 31;
   right: 0;
-  top: 0;
+  top: var(--title-strip);
   bottom: 0;
   width: max(50%, 600px);
   background: var(--surface);

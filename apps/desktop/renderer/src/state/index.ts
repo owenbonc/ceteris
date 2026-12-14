@@ -88,7 +88,7 @@ type State = {
 /** bytes: the file's size, null for a bundled sample. */
 export type LoadingDataset = { name: string; format: DatasetMeta['format']; bytes: number | null };
 
-const concise: Settings = { explanations: 'concise', tipsDone: [] };
+const concise: Settings = { explanations: 'concise', tipsDone: [], updateDismissed: null };
 
 let state: State = {
   route: { screen: 'start', groupId: null },
@@ -96,7 +96,7 @@ let state: State = {
   recent: null,
   archived: [],
   groups: [],
-  sidebar: { first: 'groups', sort: 'recent' },
+  sidebar: { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } },
   recoverable: [],
   settings: null,
   engine: { state: 'starting' },
@@ -125,6 +125,8 @@ export const useSidebarLayout = () => useStore((s) => s.sidebar);
 export const useRecoverable = () => useStore((s) => s.recoverable);
 export const useSettings = () => useStore((s) => s.settings ?? concise);
 export const useTipsDone = () => useStore((s) => s.settings?.tipsDone ?? null);
+/** undefined until the settings have loaded, so a dismissed release never shows for a moment. */
+export const useUpdateDismissed = () => useStore((s) => s.settings?.updateDismissed);
 export const useEngineStatus = () => useStore((s) => s.engine);
 export const useFailure = () => useStore((s) => s.failure);
 export const useLoadingDataset = () => useStore((s) => s.loading);

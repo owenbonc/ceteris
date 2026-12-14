@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { invoke, launch, saveTo } from './support';
+import { invoke, launch, pickVariable, saveTo } from './support';
 
 // Untracked: every state of the Estimand page, the builder and the details card at both window sizes (SPEC section 10).
 const shots = path.join(import.meta.dirname, 'screenshots');
@@ -61,7 +61,7 @@ test('a question with WAGE1 opens its Estimand page, picked to WAGE1, with Next 
   await expect(page.locator('.crumb')).toHaveText('Datasets · WAGE1', { timeout: 60_000 });
   await sidebar().getByRole('button', { name: 'Estimands' }).click();
   await sidebar().getByRole('button', { name: 'New estimand, being written' }).click();
-  await expect(page.locator('.crumb')).toHaveText('Estimands');
+  await expect(page.locator('.crumb')).toHaveText('Is the return to education higher for women?');
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
   await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue('Is the return to education higher for women?');
   await expect(page.getByText('the only dataset in this project')).toBeVisible();
@@ -71,8 +71,7 @@ test('a question with WAGE1 opens its Estimand page, picked to WAGE1, with Next 
 
 test('the outcome and the variable of interest are picked from menus that end with Build a term', async () => {
   await page.getByRole('button', { name: 'Outcome: choose a variable' }).click();
-  await page.getByRole('menuitem', { name: /^lwage( |$)/ }).click();
-  await expect(page.getByRole('menuitem', { name: /^lwage( |$)/ })).toHaveCount(0);
+  await pickVariable(page, 'lwage');
   await expect(page.getByRole('button', { name: 'Outcome: lwage' })).toBeVisible();
   await page.getByRole('button', { name: 'Variable of interest: choose a variable' }).click();
   await expect(page.getByRole('menuitem', { name: /Build a term/ })).toBeVisible();
@@ -95,10 +94,9 @@ test('a log of a variable with zeros is refused with both ways on and no shift',
 test('combination dummies from female and married name single men as the base group', async () => {
   await builder().getByRole('tab', { name: 'Dummies' }).click();
   await builder().getByRole('button', { name: 'Choose a column' }).click();
-  await page.getByRole('menuitem', { name: /^female( |$)/ }).click();
-  await expect(page.getByRole('menuitem', { name: /^female( |$)/ })).toHaveCount(0);
+  await pickVariable(page, 'female');
   await builder().getByRole('button', { name: 'Add a column' }).click();
-  await page.getByRole('menuitem', { name: /^married( |$)/ }).click();
+  await pickVariable(page, 'married');
   await expect(builder().getByText('Base group: female = 0, married = 0')).toBeVisible({ timeout: 30_000 });
   await expect(builder().getByRole('textbox', { name: 'Name of the dummy for female = 0, married = 1' })).toHaveValue('female0_married1');
   await shot('builder-dummies');
@@ -137,7 +135,8 @@ test('Next to Model appears once the reading and the expected sign are set, and 
   await expect(next()).toBeVisible();
   await shot('complete');
   await next().click();
-  await expect(page.locator('.crumb')).toHaveText('Is the return to education higher for women? · Specify');
+  await expect(page.locator('.top-title')).toHaveText('Model');
+  await expect(page.locator('.crumb')).toHaveText('Is the return to education higher for women?');
   expect(errors).toEqual([]);
 });
 
