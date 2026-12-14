@@ -4,10 +4,10 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
-import { builtFrom, columnName, frameLogs, logColumns, refOf, runName, sameRef, sameValue, variableName } from '@ceteris/project';
+import { builtFrom, changedSince, columnName, frameLogs, logColumns, refOf, runName, sameRef, sameValue, termsNow, variableName } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, useSession, useShownRun } from '../../../state';
-import { Button, IconButton, Tip, cx } from '../../../ui/buttons';
+import { Button, IconButton, Tip } from '../../../ui/buttons';
 import { Card, DecisionBar, Skeleton, StepBody } from '../../../ui/card';
 import { Hint, Margin, Teach, useHintDone } from '../../../ui/explain';
 import { attempt } from '../../../ui/failure';
@@ -19,6 +19,7 @@ import { Compare } from '../../../shell/history/Compare';
 import { History } from '../../../shell/history/History';
 import {
   ASKS,
+  CardNote,
   Helpers,
   ResultsTable,
   SeChip,
@@ -27,7 +28,6 @@ import {
   helperRequests,
   isRestrictionTest,
   listed,
-  seChoiceLabel,
   seName,
   termsOf,
   type Ask,
@@ -57,8 +57,6 @@ export function Model({ threadId }: { threadId: string }) {
 }
 
 const choiceOf = (spec: ModelSpec): SeChoice => (spec.se === 'cluster' ? { se: 'cluster', clusterBy: spec.clusterBy } : { se: spec.se });
-const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
-const matches = (terms: string[], se: SeChoice, run: Run) => sameSet(terms, run.spec.regressors) && seChoiceLabel(se) === seChoiceLabel(choiceOf(run.spec));
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 // A drag starts after 4px, so a click still opens the details card. Stable, so dnd-kit keeps one sensor per drag.
 const LIFT = { activationConstraint: { distance: 4 } };
@@ -153,7 +151,9 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
 
   const estimated = runs.length > 0 && run !== null;
-  const stale = run === null || !matches(terms, se, run);
+  const specOf = (regressors: string[], choice: SeChoice): ModelSpec => ({ outcome, regressors, ...choice });
+  const since = run && changedSince(project, dataset, run, specOf(terms, se));
+  const stale = !since || since.equation || since.data;
   const shown = view?.runId === run?.id ? view : null;
   const looked = runs.some((r) => r.lookedAt !== undefined);
   const number = (r: Run) => runs.indexOf(r) + 1;
@@ -239,9 +239,9 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     setSaid(said === words ? `${words}\u00a0` : words);
   };
 
-  /** Changing a locked model unlocks it (4.3); reordering keeps the same model. Estimating never unlocks. */
+  /** Changing a locked model unlocks it (4.3); reordering keeps the same model. */
   const changed = (nextTerms: string[], nextSe: SeChoice) => {
-    if (locked && !matches(nextTerms, nextSe, locked)) attempt(actions.unlock(thread.id));
+    if (locked && changedSince(project, dataset, locked, specOf(nextTerms, nextSe)).equation) attempt(actions.unlock(thread.id));
   };
   const setModel = (next: string[]) => {
     latestTerms.current = next;
@@ -273,14 +273,21 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     announce(`Moved ${term} to place ${String(next.indexOf(term) + 1)} of ${String(next.length)}.`);
   };
 
-  /** Estimates the model; its triggers wait while it runs. True when it succeeded. */
+  /**
+   * Estimates the model; its triggers wait while it runs. True when it succeeded. A locked model whose data changed
+   * unlocks once the estimate succeeds, so a failed one keeps the lock (5.5); the new run starts hidden either way (rule 5).
+   */
   const estimate = async (regressors: string[], choice: SeChoice): Promise<boolean> => {
     const first = runs.length === 0;
     if (first && card.current) top.current = card.current.getBoundingClientRect().top;
     setBusy(true);
     try {
-      const spec: ModelSpec = { outcome, regressors, ...choice };
+      const spec = specOf(regressors, choice);
       const result = await actions.estimate(thread.id, spec, run?.id);
+      if (locked && changedSince(project, dataset, locked, spec).data) {
+        await actions.unlock(thread.id);
+        actions.showRun(thread.id, result.run.id);
+      }
       setReopened(result.reopened ? result.run.id : null);
       setView(result.view);
       setWarnings(result.warnings);
@@ -378,7 +385,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     grouping: clusterable.filter((c) => grouping.has(c.kind)).map((c) => c.name),
     other: clusterable.filter((c) => !grouping.has(c.kind)).map((c) => c.name),
   };
-  const change = run ? describeChange(terms, run.spec.regressors) : '';
+  const change = run ? describeChange(terms, termsNow(project, dataset, run)) : '';
 
   const equationCard = (
     <section ref={card} className="card eq-card" aria-label="Equation">
@@ -419,11 +426,11 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   );
 
   let notice: ReactNode = null;
-  if (run && stale)
+  if (since && stale)
     notice = (
       <CardNote>
-        Equation changed since Run {number(run)}
-        {change && ` (${change})`}. Showing Run {number(run)}.
+        {since.equation && since.data ? 'Equation and data' : since.data ? 'Data' : 'Equation'} changed since Run {number(run)}
+        {since.equation && change && ` (${change})`}. Showing Run {number(run)}.
       </CardNote>
     );
   else if (shown?.visibility === 'estimate')
@@ -781,17 +788,6 @@ function describeChange(terms: string[], before: string[]): string {
 }
 
 const dragLabel = (id: string, items: TrayItem[]) => (id.startsWith('tray:') ? (items.find((i) => `tray:${i.key}` === id)?.name ?? '') : id.slice(3));
-
-/** What the user should know about a card's content, as a line at its top: a divider and space, not a box in the box. */
-function CardNote({ tone = 'info', actions, children }: { tone?: 'warn' | 'info'; actions?: ReactNode; children: ReactNode }) {
-  return (
-    <div className={cx('card-note', tone === 'warn' && 'card-note-warn')} role={tone === 'warn' ? 'alert' : 'status'}>
-      <Icon name={tone === 'warn' ? 'alert' : 'info'} small />
-      <span className="card-note-text">{children}</span>
-      {actions && <span className="card-note-actions">{actions}</span>}
-    </div>
-  );
-}
 
 /**
  * Why estimation stopped, in the engine's plain words, with its fixes under them: collinear terms can each be left out
