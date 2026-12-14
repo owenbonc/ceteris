@@ -5,7 +5,7 @@ import { variableRef, type CardState, type ColumnRecipe, type Dataset, type Esti
 import { columnName, estimandMarking, sameRef, variableName } from '@ceteris/project';
 import { z } from 'zod';
 import { formatPercent } from '../../ui/format';
-import { groupText, recipeText, variablesOf } from '../../workflows/regression/model/terms/recipes';
+import { groupText, recipeText, variablesOf, type Variable } from '../../workflows/regression/model/terms/recipes';
 import { builtText } from '../datasets/builtFrom';
 import { datasetLabel } from '../tree';
 
@@ -24,7 +24,7 @@ export function builtTerms(dataset: Dataset, focus: string, hidden: ReadonlySet<
   return [...variables.filter((v) => v.kind === 'built'), ...variables.filter((v) => v.kind !== 'built')].map((v) => ({ name: v.name, ref: v.ref, reason: reasonOf(dataset, v, hidden) }));
 }
 
-function reasonOf(dataset: Dataset, v: ReturnType<typeof variablesOf>[number], hidden: ReadonlySet<string>): string {
+function reasonOf(dataset: Dataset, v: Variable, hidden: ReadonlySet<string>): string {
   if (v.recipe) {
     const { ref, recipe } = v;
     const dummy = recipe.kind === 'dummies' && 'dummy' in ref && recipe.params.dummies.find((d) => d.id === ref.dummy);
