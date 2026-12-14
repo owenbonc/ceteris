@@ -594,26 +594,26 @@ const frameOf = (project: Project, dataset: Dataset, run: Run): Dataset => ({
 });
 
 /**
- * Named by what changed from its parent under today's names, for example "+ tenure, tenursq" or "SE: HC3" (5.10); a
- * first run by its terms. A Rename is no change.
+ * Named by what changed from its parent, under its own names, for example "+ tenure, tenursq" or "SE: HC3" (5.10); a
+ * first run by its terms. A Rename of a name the parent reads is a Clean change; of another column, none.
  */
 export function runName(project: Project, run: Run): string {
+  const terms = run.spec.regressors.join(', ');
+  const parent = project.runs.find((r) => r.id === run.parentId);
+  if (!parent) return terms;
   const hash = threadOf(project, run.threadId).dataset;
   if (hash === null) throw new Error(`Run ${run.id} belongs to no estimand with a dataset.`);
   const dataset = datasetOf(project, hash);
-  const now = specNow(project, dataset, run);
-  const terms = now.regressors.join(', ');
-  const parent = project.runs.find((r) => r.id === run.parentId);
-  if (!parent) return terms;
-  const then = specNow(project, dataset, parent);
   const [frame, parentFrame] = [frameOf(project, dataset, run), frameOf(project, dataset, parent)];
+  const now = run.spec;
+  const then = specNow(project, frame, parent);
   const added = now.regressors.filter((r) => !then.regressors.includes(r));
   const removed = then.regressors.filter((r) => !now.regressors.includes(r));
   const dropped = sortedRows(now).filter((row) => !sortedRows(then).includes(row));
   const restored = sortedRows(then).filter((row) => !sortedRows(now).includes(row));
-  const recipes = now.regressors.filter((r, i) => {
+  const recipes = now.regressors.filter((r) => {
     const j = then.regressors.indexOf(r);
-    return j >= 0 && !sameValue(recipesRead(frame, [run.spec.regressors[i] ?? r]), recipesRead(parentFrame, [parent.spec.regressors[j] ?? r]));
+    return j >= 0 && !sameValue(recipesRead(frame, [r]), recipesRead(parentFrame, [parent.spec.regressors[j] ?? r]));
   });
   const changes = [
     added.length > 0 && `+ ${added.join(', ')}`,
@@ -621,7 +621,7 @@ export function runName(project: Project, run: Run): string {
     dropped.length > 0 && `Without ${plural(dropped.length, 'influential point')}`,
     restored.length > 0 && `With ${plural(restored.length, 'point')} back`,
     seLabel(now) !== seLabel(then) && `SE: ${seLabel(now)}`,
-    !sameValue(rowsWork(frame), rowsWork(parentFrame)) && 'Clean changed',
+    (!sameValue(then, parent.spec) || !sameValue(rowsWork(frame), rowsWork(parentFrame))) && 'Clean changed',
     recipes.length > 0 && `Recipe changed: ${recipes.join(', ')}`,
   ].filter((change) => change !== false);
   return changes.join('; ') || terms;
@@ -654,9 +654,10 @@ function recipesRead(dataset: Dataset, names: string[]): Record<string, unknown>
 
 /**
  * What differs between the run on screen and the model as it now stands (5.5). equation: its outcome and terms, as a
- * set under today's names, or SE type; data: the enabled Clean blocks that work on rows, in order, each column named as
- * loaded, or what makes a recipe the run's outcome or terms are built from, against the run's snapshots. A Rename, a
- * disabled block, a block's id, a recipe's note or a built variable's name changes no row or value.
+ * set under today's names, or SE type; data: a name the run reads (its outcome, a term, its cluster column) called
+ * otherwise now, the enabled Clean blocks that work on rows, in order, each column named as loaded, or what makes a
+ * recipe the run's outcome or terms are built from, against the run's snapshots. A Rename of another column, a disabled
+ * block, a block's id or a recipe's note changes nothing the run reads.
  */
 export function changedSince(project: Project, dataset: Dataset, run: Run, spec: ModelSpec): { equation: boolean; data: boolean } {
   const clean = project.pipelines[run.pipelineHash];
@@ -667,6 +668,7 @@ export function changedSince(project: Project, dataset: Dataset, run: Run, spec:
     equation: now.outcome !== spec.outcome || asSet(spec.regressors) !== asSet(now.regressors) || seLabel(spec) !== seLabel(now),
     data:
       !then ||
+      !sameValue(now, run.spec) ||
       !sameValue(rowsWork(then), rowsWork(dataset)) ||
       !sameValue(recipesRead(then, [run.spec.outcome, ...run.spec.regressors]), recipesRead(dataset, [now.outcome, ...now.regressors])),
   };
@@ -681,7 +683,7 @@ export function specNow(project: Project, dataset: Dataset, run: Run): ModelSpec
 
 /**
  * Run identity on the data as it stands (5.10): the estimand's run whose data hasn't changed since (5.5), with the
- * same terms under today's names, SE type and rows left out, so estimating after a Rename alone reopens it.
+ * same terms, SE type and rows left out, so estimating after a Rename of a column it doesn't read reopens it.
  */
 export function findRunNow(project: Project, dataset: Dataset, threadId: string, spec: ModelSpec): Run | undefined {
   return project.runs.find((r) => {

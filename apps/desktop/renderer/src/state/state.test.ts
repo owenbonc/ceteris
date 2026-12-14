@@ -488,18 +488,21 @@ describe('runs', () => {
     expect(main.copies.get(session().project.id)?.results).toHaveProperty(run.id);
   });
 
-  it('reopens the run after a Rename alone, under the new names; a recode makes a new run (5.5, 5.10)', async () => {
+  it('reopens the run after a Rename of a column it doesn’t read; a Rename of one it reads, or a recode, makes a new run (5.5, 5.10)', async () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
-    await store.actions.changeClean(file, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]);
+    await store.actions.changeClean(file, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'tenure_years' } }]);
     const before = session().log.length;
-    const again = await store.actions.estimate(threadId, spec(['schooling', 'exper']));
+    const again = await store.actions.estimate(threadId, spec(['educ', 'exper']));
     expect(again).toMatchObject({ run, reopened: true });
     expect(session().log).toHaveLength(before);
     expect(session().project.runs).toHaveLength(1);
-    await store.actions.changeClean(file, (clean) => [...clean, { id: 'm1', enabled: true, kind: 'markMissing', params: { columns: ['exper'], values: [-99] } }]);
+    await store.actions.changeClean(file, (clean) => [...clean, { id: 'r2', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]);
     expect(await store.actions.estimate(threadId, spec(['schooling', 'exper']))).toMatchObject({ reopened: false });
     expect(session().project.runs).toHaveLength(2);
+    await store.actions.changeClean(file, (clean) => [...clean, { id: 'm1', enabled: true, kind: 'markMissing', params: { columns: ['exper'], values: [-99] } }]);
+    expect(await store.actions.estimate(threadId, spec(['schooling', 'exper']))).toMatchObject({ reopened: false });
+    expect(session().project.runs).toHaveLength(3);
   });
 
   it('turns on the HC3 rule once a run has under 250 observations, and refits under it (rule 10)', async () => {

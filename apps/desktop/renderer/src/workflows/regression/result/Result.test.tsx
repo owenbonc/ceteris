@@ -94,15 +94,17 @@ describe('Result', () => {
     for (const secret of [...secrets, '0.1234', '0.001234']) expect(page()).not.toContain(secret);
   });
 
-  test('5.7: data changed since the lock says so in Check’s words and points to Model, still showing the locked run; a Rename alone says nothing', async () => {
+  test('5.7: data changed since the lock says so in Check’s words and points to Model, still showing the locked run; a Rename of a column it doesn’t read says nothing', async () => {
     const { threadId } = await locked();
     showResult(threadId);
     await waitFor(() => {
       expect(page()).toContain('0.4321');
     });
-    await act(() => kit.store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'tenure_years' } }]));
+    await act(() => kit.store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'female', to: 'woman' } }]));
     expect(screen.queryByText(/changed since Run/)).toBeNull();
-    await act(() => kit.store.actions.changeClean(hash, (clean) => [...clean, { id: 'f1', enabled: true, kind: 'filter', params: { column: 'female', op: '==', value: 1 } }]));
+    await act(() => kit.store.actions.changeClean(hash, (clean) => [...clean, { id: 'r2', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'tenure_years' } }]));
+    expect(screen.getByText('Data changed since Run 1. Showing Run 1.')).toBeTruthy();
+    await act(() => kit.store.actions.changeClean(hash, (clean) => [...clean.filter((b) => b.id !== 'r2'), { id: 'f1', enabled: true, kind: 'filter', params: { column: 'woman', op: '==', value: 1 } }]));
     expect(screen.getByText('Data changed since Run 1. Showing Run 1.')).toBeTruthy();
     expect(page()).toContain('0.4321');
     const navigate = vi.spyOn(kit.store.actions, 'navigate');
