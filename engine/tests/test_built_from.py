@@ -1,5 +1,7 @@
+import time
 from collections import Counter
 from collections.abc import Callable
+from itertools import permutations
 
 import numpy as np
 import pandas as pd
@@ -244,6 +246,40 @@ def flag(rows: list[int]) -> Build:
     return build
 
 
+def multiples(**scales: float) -> Build:
+    """y, a number to 2 decimals from 1 to 1,000, and z; then each new column round(scale * y)."""
+    y = pd.Series(rng(43).uniform(1, 1000, ROWS)).round(2)
+    made = {name: (lambda f, k=k: (k * f.y).round()) for name, k in scales.items()}
+    return synthetic(y=lambda _: y, **made)
+
+
+def split_into(count: int, text: bool) -> Build:
+    """20,000 rows: a 0/1 sex and a column of count categories, each held by one sex only."""
+
+    def build(_: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+        cell = rng(44).integers(0, count, 20_000)
+        return pd.DataFrame(
+            {"female": cell % 2, "cell": [f"c{i}" for i in cell] if text else cell, "x": rng(45).normal(size=cell.size)}
+        )
+
+    return build
+
+
+def with_smsa(**made: Callable[[pd.DataFrame], object]) -> Build:
+    def build(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+        frame = data("wage1")[[*MAIN, "smsa"]].copy()
+        for name, make in made.items():
+            frame[name] = make(frame)
+        return frame
+
+    return build
+
+
+WOMEN_WAGE = wage1_with(
+    fw=lambda f: f.female * f.wage, lfw=lambda f: np.log(f.fw.where(f.fw > 0)), lwage=lambda f: np.log(f.wage)
+)
+
+
 def others(focus: str, *more: str) -> list[str]:
     return [c for c in MAIN if c != focus] + list(more)
 
@@ -345,16 +381,14 @@ CASES: list[tuple[str, Build, str | list[str], list[str], bool]] = [
     ("the focus sales, its log", ceosal1, "sales", ["lsales"], True),
     (
         "female times wage and its log, on women only",
-        wage1_with(fw=lambda f: f.female * f.wage, lfw=lambda f: np.log(f.fw.where(f.fw > 0))),
+        WOMEN_WAGE,
         "female",
         ["fw", "lfw"],
         True,
     ),
     (
         "wage and its log beside the log of female times wage",
-        wage1_with(
-            fw=lambda f: f.female * f.wage, lfw=lambda f: np.log(f.fw.where(f.fw > 0)), lwage=lambda f: np.log(f.wage)
-        ),
+        WOMEN_WAGE,
         "female",
         ["wage", "lwage"],
         False,
@@ -384,10 +418,10 @@ CASES: list[tuple[str, Build, str | list[str], list[str], bool]] = [
     ),
     ("sex as text", wage1_with(sex=lambda f: np.where(f.female == 1, "F", "M")), "female", ["sex"], True),
     (
-        "a region's dummy, 0 where the text region focus is missing",
+        "a region's dummy, 0 where the text region focus is missing, and the loaded regions",
         wage1_with(region=lambda f: pd.Series(regions(f)).where(f.index % 9 != 0), r_south=lambda f: f.south),
         "region",
-        ["r_south"],
+        ["r_south", "south", "west", "northcen"],
         True,
     ),
     (
@@ -533,7 +567,100 @@ CASES: list[tuple[str, Build, str | list[str], list[str], bool]] = [
         ["yr"],
         False,
     ),
+    # A rounded multiple by any constant, the constant found from the data.
+    (
+        "round(k * y) for k = 12, 7, 2.5, 0.3 and -12",
+        multiples(y12=12, y7=7, y25=2.5, y03=0.3, ym12=-12),
+        "y",
+        ["y12", "y7", "y25", "y03", "ym12"],
+        True,
+    ),
+    (
+        "round(y / k) for k = 12, 7, 2.5, 0.3",
+        multiples(d12=1 / 12, d7=1 / 7, d25=1 / 2.5, d03=1 / 0.3),
+        "y",
+        ["d12", "d7", "d25", "d03"],
+        True,
+    ),
+    (
+        "round(7 * log y), round(y squared / 7)",
+        lambda d: multiples()(d).assign(l7=lambda f: (7 * np.log(f.y)).round(), q7=lambda f: (f.y**2 / 7).round()),
+        "y",
+        ["l7", "q7"],
+        True,
+    ),
+    ("round(12 * wage)", wage1_with(w12=lambda f: (12 * f.wage).round()), "wage", ["w12"], True),
+    (
+        "round(12 * y) off by 1 on one row",
+        lambda d: multiples(y12=12)(d).assign(y12=lambda f: one_row_off(f.y12)),
+        "y",
+        ["y12"],
+        False,
+    ),
+    # Category columns of any size that split the focus.
+    ("51 text categories, each held by one sex", split_into(51, text=True), "female", ["cell"], True),
+    ("51 whole-number codes, each held by one sex", split_into(51, text=False), "female", ["cell"], True),
+    ("200 text categories, each held by one sex", split_into(200, text=True), "female", ["cell"], True),
+    ("2000 text categories, each held by one sex", split_into(2000, text=True), "female", ["cell"], True),
+    ("educ as text", wage1_with(educ_text=lambda f: [f"y{e}" for e in f.educ]), "educ", ["educ_text"], True),
+    # Narrowing: some row of the group where the dummy is 0 must have the narrowing column present.
+    (
+        "married women, with married missing on single women",
+        wage1_with(
+            mf=lambda f: f.married * f.female, married=lambda f: f.married.where((f.female == 0) | (f.married == 1))
+        ),
+        "female",
+        ["mf"],
+        False,
+    ),
+    ("a one-row flag under educ, narrowed by a value only it has in its group", flag([5]), "educ", ["flag"], True),
+    # Not inferred (SPEC 5.1): each shows until its recipe is named.
+    (
+        "single women with only married loaded",
+        wage1_with(sf=lambda f: f.female * (1 - f.married)),
+        "female",
+        ["sf"],
+        False,
+    ),
+    ("a bin: round(educ / 4)", wage1_with(e4=lambda f: (f.educ / 4).round()), "educ", ["e4"], False),
+    ("a rounded line: round(2 * wage) + 5", wage1_with(r=lambda f: (2 * f.wage).round() + 5), "wage", ["r"], False),
+    ("a centred interaction", wage1_with(ce=lambda f: (f.educ - 12) * f.exper), "educ", ["ce"], False),
+    ("a threshold dummy", wage1_with(hs=lambda f: (f.educ >= 12).astype(int)), "educ", ["hs"], False),
+    (
+        "a product with a factor that isn't loaded",
+        wage1_with(
+            ez=lambda f: f.educ * pd.Series(rng(46).normal(size=len(f))).round(2), e2t=lambda f: f.educ**2 * f.tenure
+        ),
+        "educ",
+        ["ez", "e2t"],
+        False,
+    ),
+    ("a triple product", wage1_with(eet=lambda f: f.educ * f.exper * f.tenure), "educ", ["eet"], False),
+    (
+        "a combination across two other columns",
+        with_smsa(fms=lambda f: f.female * f.married * f.smsa),
+        "female",
+        ["fms"],
+        False,
+    ),
+    (
+        "a reciprocal and a fourth power of a number with decimals",
+        wage1_with(inv=lambda f: 1 / f.wage, w4=lambda f: f.wage**4),
+        "wage",
+        ["inv", "w4"],
+        False,
+    ),
+    ("a status coded with fractions", wage1_with(st=lambda f: 1.5 + f.female * 2 + f.married), "female", ["st"], False),
 ]
+
+
+# Per frame and focus, every column a hide row lists: anything else hidden in that frame is a false hide.
+HIDDEN = {
+    (id(build), str(focus)): {
+        c for b, f, columns, hide in (row[1:] for row in CASES) if hide and (b, f) == (build, focus) for c in columns
+    }
+    for _, build, focus, _, _ in CASES
+}
 
 
 @pytest.mark.parametrize(("build", "focus", "columns", "hide"), [pytest.param(*c[1:], id=c[0]) for c in CASES])
@@ -542,6 +669,26 @@ def test_battery(build: Build, focus: str | list[str], columns: list[str], hide:
     assert set(columns) <= set(frame.columns)
     hidden = set(built_from(frame, focus if isinstance(focus, list) else [focus]))
     assert {c: c in hidden for c in columns} == dict.fromkeys(columns, hide)
+    assert hidden <= HIDDEN[id(build), str(focus)]
+
+
+def test_the_hidden_set_is_the_same_whatever_the_order_of_the_columns():
+    """Three women narrowed by a yes/no column, beside a near-unique text column narrowing them on too few rows."""
+    female = np.r_[np.ones(30), np.zeros(30)].astype(int)
+    g2 = np.zeros(60, dtype=int)
+    g2[[0, 1, 2, *range(30, 45)]] = 1
+    g1 = np.arange(60) + 1
+    g1[[0, 1, 2, 30]] = 0
+    frame = pd.DataFrame(
+        {
+            "female": female,
+            "g1": [f"v{v}" for v in g1],
+            "g2": np.where(g2 == 1, "yes", "no"),
+            "c": female * g2,
+            "x": rng(6).normal(size=60),
+        }
+    )
+    assert {tuple(built_from(frame[list(order)], ["female"])) for order in permutations(frame.columns)} == {("c",)}
 
 
 def test_a_combination_dummy_is_built_from_the_focus_whatever_categorical_could_also_name_it(wage1):
@@ -613,7 +760,7 @@ def test_affine_forms_of_the_focus_and_of_its_log_square_or_cube_are_built_from_
     assert built_from(frame, ["educ"]) == ["months", "shifted", "short", "educsq_100", "educcu", "leduc10"]
 
 
-def test_the_focus_its_log_square_or_cube_at_a_power_of_ten_rounded_to_whole_numbers_are_built_from_it(wage1):
+def test_the_focus_its_log_square_or_cube_times_a_constant_rounded_to_whole_numbers_are_built_from_it(wage1):
     frame = wage1.assign(
         esq10=(wage1.exper**2 / 10).round(),
         ecu1000=(wage1.exper**3 / 1000).round(),
@@ -624,7 +771,8 @@ def test_the_focus_its_log_square_or_cube_at_a_power_of_ten_rounded_to_whole_num
     assert built_from(frame, ["wage"]) == ["lwage", "lw100", "wage10"]
     near = frame.esq10.copy()
     near[wage1.index[wage1.exper == 10][-1]] += 1
-    assert built_from(frame.assign(esq10=near), ["exper"]) == ["expersq", "ecu1000"]
+    # Without the rounded cube, which the near miss still splits.
+    assert built_from(frame.assign(esq10=near).drop(columns="ecu1000"), ["exper"]) == ["expersq"]
 
 
 def test_whole_number_controls_ids_counts_and_a_controls_rounded_square_are_not_rounded_forms_of_the_focus(wage1):
@@ -756,3 +904,28 @@ def test_ten_hidden_dummies_beside_forty_eight_very_sparse_ones_read_every_row_a
     assert built_from(frame, [f"h{i}" for i in range(10)]) == []
     assert counts["pairs"] == 48 * 10
     assert counts["full passes"] <= 2 * counts["pairs"]
+
+
+def one_sided_dummies(both_sexes: bool) -> pd.DataFrame:
+    """100,000 rows: female and 49 occupation dummies, each held by one sex, by women only unless both_sexes."""
+    occupation = rng(25).integers(0, 49, 100_000)
+    female = occupation % 2 if both_sexes else rng(26).integers(0, 2, occupation.size)
+    held = occupation if both_sexes else np.where(female == 1, occupation, -1)
+    return pd.DataFrame({"female": female, **{f"occ{i}": (held == i).astype(int) for i in range(49)}})
+
+
+@pytest.mark.parametrize("both_sexes", [False, True])
+def test_forty_nine_one_sided_dummies_cost_no_square_of_their_number(both_sexes):
+    frame = one_sided_dummies(both_sexes)
+    start = time.perf_counter()
+    hidden = built_from(frame, ["female"])
+    elapsed = time.perf_counter() - start
+    assert hidden == ([f"occ{i}" for i in range(49)] if both_sexes else [])
+    # Over ten times the 0.3 s this takes; reading every sibling once per dummy took 26 s.
+    assert elapsed < 5.0
+
+
+def test_seventy_one_sided_dummies_beyond_one_word_of_bits_code_a_category_that_splits_sex():
+    occupation = rng(27).integers(0, 70, 20_000)
+    frame = pd.DataFrame({"female": occupation % 2, **{f"occ{i}": (occupation == i).astype(int) for i in range(70)}})
+    assert built_from(frame, ["female"]) == [f"occ{i}" for i in range(70)]

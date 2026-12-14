@@ -401,6 +401,13 @@ describe('the engine in Pyodide', () => {
       expect(view.coefs.find((c) => c.term === 'esq10')).not.toHaveProperty('estimate');
     });
 
+    it('hides round(12 × wage) and a 60-category column that splits sex, and shows a control rounded at 2.5 times', async () => {
+      const csv = wage1((r, i) => ({ ...r, w12: Math.round(12 * num(r.wage)), e25: Math.round(2.5 * num(r.educ)), cell: `${num(r.female) ? 'F' : 'M'}${String(i % 30)}` }));
+      const { states, builtFrom } = await estimated(csv, 'wage', 'educ', ['wage', 'w12', 'e25', 'exper']);
+      expect(states).toEqual({ const: 'shown', wage: 'hidden', w12: 'hidden', e25: 'shown', exper: 'shown' });
+      expect(await builtFrom(['female'])).toEqual(['cell']);
+    });
+
     it('hides a product with the 65th of 70 number columns', async () => {
       let seed = 7;
       const draw = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648).toFixed(3);

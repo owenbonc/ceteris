@@ -1,26 +1,22 @@
-"""Which columns of a built frame the data show, row by row, are built from the columns rule 5 hides (5.1).
+"""Which columns of a built frame the data show, row by row, are built from the columns rule 5 hides: SPEC 5.1's
+closed list, and nothing else.
 
 The hidden set starts at the names asked about and grows to a fixpoint. A column c joins it when, on the rows where it
 and a hidden column h are both present, c is:
-- a line in h: a + b*f(h), with b not 0 and f the identity, log, square or cube; or h is a + b*f(c); or c holds at
-  least ten whole numbers, each a power of ten times f(h), rounded;
-- a product: h times another varying number column, and not merely equal to that column;
-- a dummy: 1 exactly where h takes one category; or where h takes category A and another category column a category B
-  it names (a 0/1 column's 1, any value of any other), when A without B, B without A, and neither all occur (married
-  women, when married men, single women and single men exist);
-- a category column, h being 0/1 or text: every category of c sits inside one of h's, and c renames h's categories or
-  splits at least two of them (status splits sex). A 0/1 c whose 1s are some of one of h's categories counts as the
-  category column it codes with the other such 0/1 columns that are never 1 where it is.
-A relation counts only on ten rows more than the values it fits by itself, two for a line and one per combination of
-categories for a dummy or a category column, so a column present on a few rows is built from nothing. Nor does it count
-when c has a value where h, or the form of h compared, has none, on a row a name asked about is present on: there c
-carries something h doesn't (the log of a women-only wage doesn't hide wage).
-
-Where the data can't tell a built column from a control, the rule shows it, because 5.1 shows a category only one group
-holds and these data are the same: a category only one of h's groups holds (a nurse, when only women are nurses; west
-under south, beside north), a group's rows where a 0/1 column is 0 (single women as women times one minus married),
-a product whose other factor isn't loaded, and a rounded form with fewer than ten values (a bin). The user names those
-by hand. Columns are compared with columns only, never with an outcome (rule 4).
+- a line: a + b*f(h), or h is a + b*f(c), with f the identity, log, square or cube and b not 0, on 12 rows or more;
+- a rounded multiple: whole numbers round(s*f(h)) for one constant s the data fix, with 10 distinct values or more;
+- a product: h times another varying number column, on 10 rows or more, and not merely equal to that column;
+- a dummy: 1 exactly where h takes one value; or where h takes one value and a category column g one value w (a 0/1
+  g's 1), when inside h's value no 0 row has w and some has g, and outside it both w and another value occur; or one
+  of the 0/1 columns inside one of h's values that, never 1 where it is, code by their patterns a category that splits
+  h;
+- a category column (text, dates or whole numbers) that isn't 0/1: each of its values inside one of h's, and either
+  at least two of h's values split or each of at least two renamed.
+A dummy or category relation counts only on ten rows more than the combinations of values it fits. Nor does c join
+when it has a value where h, or the form of h compared, has none, on a row a name asked about is present on: there c
+carries something h doesn't (the log of a women-only wage doesn't hide wage). Every form is checked against every
+column, so the set doesn't depend on column order. Columns are compared with columns only, never with an outcome (rule
+4).
 """
 
 from collections.abc import Callable
@@ -28,17 +24,16 @@ from collections.abc import Callable
 import numpy as np
 import pandas as pd
 
-from .io import _FEW_CATEGORIES, _SINGLE, _decimal_places, _error, _matches, _power, _screen
+from .io import _SINGLE, _decimal_places, _error, _matches, _power, _screen
 
 type _Rows = np.ndarray | slice
 type _Form = Callable[[np.ndarray, float], tuple[np.ndarray, np.ndarray]]
 _ALL = slice(None)
-_SCALES = 10.0 ** np.arange(-3, 4)
 # A product's first pass reads every this-many-th row of its support, which rules out most columns at little cost.
 _QUICK = 16
 # Rows a relation must hold on beyond those that fix it, before it can't be chance.
 _ROWS = 10
-# A whole-number column needs this many values where it is compared before matching a rounded form can't be chance.
+# A whole-number column needs this many values where it is compared before matching a rounded multiple can't be chance.
 _ROUNDED_VALUES = 10
 
 
@@ -99,10 +94,35 @@ def _affine(y: np.ndarray, y_error: np.ndarray, u: np.ndarray, u_error: np.ndarr
     return True if abs(b) > b_error else None
 
 
-def _distinct(codes: np.ndarray) -> int:
-    """How many categories the codes hold, counting two for more than one; -1 is missing."""
+def _one_value(codes: np.ndarray) -> bool:
     present = codes[codes >= 0]
-    return 0 if not present.size else 1 if present.min() == present.max() else 2
+    return bool(present.size) and present.min() == present.max()
+
+
+def _several_values(codes: np.ndarray) -> bool:
+    present = codes[codes >= 0]
+    return bool(present.size) and present.min() != present.max()
+
+
+def _scaled(y: np.ndarray, u: np.ndarray, u_error: np.ndarray) -> bool:
+    """Whether one s > 0 puts every y within a half of s*u, allowing for u's rounding and y's storage."""
+    reach = 0.5 + _SINGLE * np.abs(y)
+    # s(u - e) <= y + reach and s(u + e) >= y - reach, each a bound a*s <= b on s.
+    a = np.concatenate([u - u_error, -(u + u_error)])
+    b = np.concatenate([y + reach, reach - y])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        bound = b / a
+    low, high = bound[a < 0].max(initial=0.0), bound[a > 0].min(initial=np.inf)
+    # With no upper bound every u is within its rounding of 0, which any s fits.
+    return bool((b[a == 0] >= 0).all() and low <= high and 0 < high < np.inf)
+
+
+def _bits(flags: np.ndarray) -> np.ndarray:
+    """Each row's flags packed into 64-bit words, so a set of columns is a mask."""
+    packed = np.packbits(flags, axis=1, bitorder="little")
+    words = np.zeros((flags.shape[0], 8 * ((packed.shape[1] + 7) // 8)), dtype=np.uint8)
+    words[:, : packed.shape[1]] = packed
+    return words.view(np.uint64)
 
 
 def _enough(*codes: np.ndarray) -> bool:
@@ -133,14 +153,10 @@ class _Columns:
         present = {name: self.values[:, i][np.isfinite(self.values[:, i])] for name, i in self.index.items()}
         whole = {name: bool((values % 1 == 0).all()) for name, values in present.items()}
         self.binary = [name for name in self.varying if name in self.index and np.isin(present[name], (0, 1)).all()]
-        self.groups = [
-            name
-            for name in frame.columns
-            if name not in self.index or (whole[name] and counts[name] <= _FEW_CATEGORIES)
-        ]
+        self.groups = [name for name in frame.columns if name not in self.index or whole[name]]
         self.codes: dict[str, np.ndarray] = {}
         self.support: dict[str, np.ndarray] = {}
-        self.one_sided: dict[str, list[str]] = {}
+        self.one_sided: dict[str, tuple[list[str], np.ndarray, np.ndarray]] = {}
 
     def built(self, c: str, h: str) -> bool:
         if (self._present(c) & self.seen & ~self._present(h)).any():
@@ -150,8 +166,7 @@ class _Columns:
             return True
         if c in self.binary:
             return self._dummy(c, h)
-        categories = h in self.binary or (h in self.groups and h not in self.index)
-        return categories and c in self.groups and self.counts[c] <= _FEW_CATEGORIES and self._splits(c, h)
+        return c in self.groups and self._splits(c, h)
 
     def _present(self, name: str) -> np.ndarray:
         if name not in self.present:
@@ -186,27 +201,22 @@ class _Columns:
         return on(self.probe) is not False and on(_ALL) is True
 
     def _rounded(self, c: str, h: str) -> bool:
-        """c holds whole numbers: h, or its log, square or cube, times a power of ten, rounded on every row."""
-        if self.places[self.index[c]] != 0 or min(self.counts[c], self.counts[h]) < _ROUNDED_VALUES:
+        """c holds whole numbers: h, or its log, square or cube, times one constant, rounded on every row."""
+        if self.places[self.index[c]] != 0 or self.counts[c] < _ROUNDED_VALUES:
             return False
 
-        def on(rows: _Rows, form: _Form, scales: np.ndarray) -> np.ndarray:
-            """Which of the scales fit on the rows."""
+        def on(rows: _Rows, form: _Form) -> bool:
             y = self.values[rows, self.index[c]]
             u, u_error = form(self.values[rows, self.index[h]], self.places[self.index[h]])
             both = np.isfinite(y) & np.isfinite(u)
             if self._unexplained(c, rows, np.isfinite(u)) or (
                 rows is _ALL and np.unique(y[both]).size < _ROUNDED_VALUES
             ):
-                return np.zeros(scales.size, dtype=bool)
-            y, u, u_error = y[both, None], u[both, None], u_error[both, None]
-            return (np.abs(y - scales * u) <= 0.5 + scales * u_error + _SINGLE * np.abs(y)).all(axis=0)
+                return False
+            y, u, u_error = y[both], u[both], u_error[both]
+            return _scaled(y, u, u_error) or _scaled(y, -u, u_error)
 
-        for form in _FORMS:
-            scales = _SCALES[on(self.probe, form, _SCALES)]
-            if scales.size and on(_ALL, form, scales).any():
-                return True
-        return False
+        return any(on(self.probe, form) and on(_ALL, form) for form in _FORMS)
 
     def _product(self, c: str, h: str) -> bool:
         """c is h times another column, and isn't only equal to that column (as when h is 1 wherever it isn't 0)."""
@@ -243,7 +253,7 @@ class _Columns:
         category = self._codes(h)
         rows = np.isfinite(y) & (category >= 0)
         ones = rows & (y == 1)
-        if _distinct(category[ones]) != 1:
+        if not _one_value(category[ones]):
             return False
         inside = category == category[ones][0]
         if (ones == inside)[rows].all():
@@ -257,7 +267,7 @@ class _Columns:
         on, off, outside = np.flatnonzero(ones), np.flatnonzero(rows & inside & ~ones), rows & ~inside
         for group in self.groups:
             codes = self._codes(group)
-            if group in (c, h) or _distinct(codes[on[_screen(on.size)]]) == 2 or _distinct(codes[on]) != 1:
+            if group in (c, h) or _several_values(codes[on[_screen(on.size)]]) or not _one_value(codes[on]):
                 continue
             row = on[codes[on] >= 0][0]
             if group in self.binary and self.values[row, self.index[group]] != 1:
@@ -266,33 +276,46 @@ class _Columns:
             if (codes[off] == value).any() or (codes[off] < 0).all():
                 continue
             beside = codes[outside]
-            if (beside == value).any() and ((beside >= 0) & (beside != value)).any():
-                both = rows & (codes >= 0)
-                return _enough(self._codes(h)[both], codes[both])
+            both = rows & (codes >= 0)
+            if (
+                (beside == value).any()
+                and ((beside >= 0) & (beside != value)).any()
+                and _enough(self._codes(h)[both], codes[both])
+            ):
+                return True
         return False
 
     def _coded(self, c: str, h: str, rows: np.ndarray, ones: np.ndarray) -> bool:
         """c and the other 0/1 columns inside one of h's categories that are never 1 where it is code, by each row's
         pattern of them, a category column that splits h's."""
-        category = self._codes(h)
-        siblings = [d for d in self._one_sided(h) if d != c and not (self.values[ones, self.index[d]] == 1).any()]
-        coded = self.values[:, [self.index[name] for name in (c, *siblings)]]
-        rows = rows & np.isfinite(coded).all(axis=1)
-        if _distinct(category[rows & ~(coded == 1).any(axis=1)]) == 2:
+        names, bits, missing = self._one_sided(h)
+        own = _bits(np.array([[name == c for name in names]]))[0]
+        mask = ~np.bitwise_or.reduce(bits[ones], axis=0) | own
+        rows = rows & ~(missing & mask).any(axis=1)
+        pattern = bits[rows] & mask
+        category = self._codes(h)[rows]
+        if _several_values(category[~pattern.any(axis=1)]):
             return False
-        pattern = np.unique(coded[rows], axis=0, return_inverse=True)[1].ravel()
-        return _splits_codes(pattern, category[rows]) and _enough(pattern)
+        codes = (
+            pd.factorize(pattern[:, 0])[0]
+            if pattern.shape[1] == 1
+            else np.unique(pattern, axis=0, return_inverse=True)[1].ravel()
+        )
+        return _splits_codes(codes, category) and _enough(codes)
 
-    def _one_sided(self, h: str) -> list[str]:
-        """The 0/1 columns whose 1s are some, not all, of one of h's categories."""
+    def _one_sided(self, h: str) -> tuple[list[str], np.ndarray, np.ndarray]:
+        """The 0/1 columns whose 1s are some, not all, of one of h's categories, with each row's 1s and missing values
+        among them as bits, read once for every c compared with h."""
         if h not in self.one_sided:
             category = self._codes(h)
-            self.one_sided[h] = []
+            names = []
             for d in self.binary:
                 y = self.values[:, self.index[d]]
                 ones = (y == 1) & (category >= 0)
-                if _distinct(category[ones]) == 1 and ((category == category[ones][0]) & (y == 0)).any():
-                    self.one_sided[h].append(d)
+                if _one_value(category[ones]) and ((category == category[ones][0]) & (y == 0)).any():
+                    names.append(d)
+            columns = self.values[:, [self.index[d] for d in names]]
+            self.one_sided[h] = names, _bits(columns == 1), _bits(np.isnan(columns))
         return self.one_sided[h]
 
     def _splits(self, c: str, h: str) -> bool:
