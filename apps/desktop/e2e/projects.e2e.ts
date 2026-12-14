@@ -6,7 +6,7 @@ import { unzipSync } from 'fflate';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as support from './support';
@@ -154,6 +154,37 @@ test('a double-clicked .ctrs opens in the one running app, and a file that isnâ€
   await expect(startScreen()).toBeVisible();
   await launchAgain(file);
   await expect(opened()).toContainText('Synthetic wages', { timeout: 60_000 });
+});
+
+test('files asked to open back to back open one at a time: the last is open and every earlier one is closed, so none is offered for restore', async () => {
+  const sidebar = () => page.getByRole('complementary', { name: 'Sidebar', exact: true });
+  const opened = () => sidebar().locator('.sess[aria-expanded]');
+  await ceteris.evaluate(({ Menu }) => {
+    const close = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu?.items.find((m) => m.label === 'Close Project');
+    (close?.click as () => void)();
+  });
+  await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible({ timeout: 30_000 });
+  const files = { a: path.join(dir, 'alpha.ctrs'), b: path.join(dir, 'beta.ctrs') };
+  for (const [id, name] of [['a', 'Alpha'], ['b', 'Beta']] as const) {
+    const meta = { name: 'synthetic.csv', format: 'csv' as const, rows: 4, hash, columns: [] };
+    const added = addDataset(createProject({ id, name, track: 'data-first', now: at(0) }), { dataset: { meta, clean: [], terms: [], overlap: [], logHistory: [] }, now: at(1) });
+    await invoke('project:create', { project: createProject({ id, name, track: 'data-first', now: at(0) }), groupId: null });
+    await invoke('project:addData', { projectId: id, hash, name: 'synthetic.csv', bytes: csv });
+    await invoke('project:appendLog', { projectId: id, entries: added.entries });
+    await invoke('project:write', { project: added.project });
+    await saveTo(files[id]);
+    await invoke('project:save', { projectId: id, as: false, analysis: '', versions });
+    await invoke('project:close', { projectId: id, analysis: '', versions, place: null });
+  }
+
+  // The second arrives while the first loads; then, with Beta open, while the first closes it.
+  for (const [first, last, name] of [['a', 'b', 'Beta'], ['b', 'a', 'Alpha']] as const) {
+    await support.openFile(ceteris, files[first]);
+    await support.openFile(ceteris, files[last]);
+    await expect(opened()).toContainText(name, { timeout: 60_000 });
+    await expect.poll(() => readdir(path.join(dir, 'user-data', 'working')), { timeout: 30_000 }).toEqual([last]);
+    expect(await invoke('project:recoverable')).toEqual([]);
+  }
 });
 
 test.describe('autosave (5.11)', () => {

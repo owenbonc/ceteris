@@ -197,6 +197,8 @@ function queue(): <T>(job: () => Promise<T>) => Promise<T> {
   };
 }
 const queued = queue();
+// Opening closes the open project then opens another, one open at a time, so none is left half open by the next.
+const queuedOpen = queue();
 const queuedSettings = queue();
 const queuedSidebar = queue();
 
@@ -397,7 +399,8 @@ async function close(): Promise<void> {
  */
 async function quit(): Promise<void> {
   try {
-    // A project still starting is open once its turn is done, so the close waits for it.
+    // A project still starting or opening is open once its turn is done, so the close waits for it.
+    await queuedOpen(() => Promise.resolve());
     await queued(() => Promise.resolve());
     await close();
   } catch (error) {
@@ -462,23 +465,36 @@ export const actions = {
   async openProject(path: string | null, { groupId = null, place }: { groupId?: string | null; place?: ProjectPlace } = {}): Promise<void> {
     const file = path ?? (await api().invoke('project:pick'));
     if (file === null) return;
-    await close();
-    const opened = await api().invoke('project:open', { path: file, groupId, versions: await versions() });
-    enter(opened, landing(opened.project, place ?? opened.place));
+    await queuedOpen(async () => {
+      await close();
+      const opened = await api().invoke('project:open', { path: file, groupId, versions: await versions() });
+      enter(opened, landing(opened.project, place ?? opened.place));
+    });
   },
 
   /** A .ctrs file the operating system asked to open, as Import project opens one: main keeps its path, by request. */
   async openRequested(request: string): Promise<void> {
-    await close();
-    const opened = await api().invoke('app:openRequested', { request, versions: await versions() });
-    enter(opened, landing(opened.project, opened.place));
+    await queuedOpen(async () => {
+      let running: InitResult['versions'];
+      try {
+        await close();
+        running = await versions();
+      } catch (error) {
+        await api().invoke('app:openDropped', { request });
+        throw error;
+      }
+      const opened = await api().invoke('app:openRequested', { request, versions: running });
+      enter(opened, landing(opened.project, opened.place));
+    });
   },
 
   /** Opens a project from its working copy: a crash's leftover, or one with no file; place as for openProject. */
   async restoreProject(projectId: string, { place }: { place?: ProjectPlace } = {}): Promise<void> {
-    await close();
-    const opened = await api().invoke('project:restore', { projectId });
-    enter(opened, landing(opened.project, place ?? opened.place));
+    await queuedOpen(async () => {
+      await close();
+      const opened = await api().invoke('project:restore', { projectId });
+      enter(opened, landing(opened.project, place ?? opened.place));
+    });
   },
 
   /** A project from the sidebar or Search: from its file, or from its working copy when it has none (5.11). */

@@ -111,6 +111,8 @@ function fakeMain() {
   let closing: Error | null = null;
   let opensWith: string[] = [];
   let picked: string | null = null;
+  // The files the operating system asked to open, by request id, as main keeps them.
+  const requests = new Map<string, string>();
   let held: { channel: Channel; when: (input: Record<string, unknown>) => boolean; until: Promise<undefined> } | undefined;
   const copy = (projectId: string) => {
     const found = copies.get(projectId);
@@ -185,6 +187,15 @@ function fakeMain() {
         return undefined;
       case 'project:pick':
         return picked;
+      case 'app:openDropped':
+        requests.delete(input.request as string);
+        return undefined;
+      case 'app:openRequested': {
+        const path = requests.get(input.request as string);
+        if (path === undefined) throw new Error('That file was already opened, or was never asked for.');
+        requests.delete(input.request as string);
+        return answer('project:open', { path });
+      }
       case 'project:open': {
         const saved = files.get(input.path as string);
         if (!saved) throw new Error(`no file ${input.path as string}`);
@@ -225,6 +236,11 @@ function fakeMain() {
     picks(path: string | null) {
       picked = path;
     },
+    /** The operating system asks to open path, which main keeps under request. */
+    asks(request: string, path: string) {
+      requests.set(request, path);
+    },
+    requests,
     closeFails(error: Error | null) {
       closing = error;
     },
@@ -1073,6 +1089,50 @@ describe('saving and reopening', () => {
     const order = main.calls().map((c) => c.channel).filter((c) => ['project:pick', 'project:close', 'project:open'].includes(c));
     expect(order).toEqual(['project:pick', 'project:pick', 'project:close', 'project:open']);
     expect(main.sent('project:open').at(-1)).toMatchObject({ path, groupId: 'g1' });
+  });
+
+  it('opens files asked for back to back one at a time, each closed as File › Open closes it, the last one left open', async () => {
+    const saved = async (text: string) => {
+      await store.actions.start({ question: text, dataset: null, groupId: null });
+      await store.actions.saveProject(false);
+      const { project, path } = session();
+      return { id: project.id, path: path ?? '' };
+    };
+    const a = await saved('First question?');
+    const b = await saved('Second question?');
+    const c = await saved('Third question?');
+    await store.actions.closeProject();
+    main.asks('ra', a.path);
+    main.asks('rb', b.path);
+    await Promise.all([store.actions.openRequested('ra'), store.actions.openProject(c.path), store.actions.openRequested('rb')]);
+    expect(session().path).toBe(b.path);
+    const order = main
+      .calls()
+      .filter((c) => ['app:openRequested', 'project:open', 'project:close'].includes(c.channel))
+      .slice(-5)
+      .map((c) => [c.channel, c.input.request ?? c.input.path ?? c.input.projectId]);
+    expect(order).toEqual([
+      ['app:openRequested', 'ra'],
+      ['project:close', a.id],
+      ['project:open', c.path],
+      ['project:close', c.id],
+      ['app:openRequested', 'rb'],
+    ]);
+    expect(main.copies.has(a.id)).toBe(false);
+    expect(main.copies.has(c.id)).toBe(false);
+  });
+
+  it('leaves the project open and drops the request when it can’t close, saying why', async () => {
+    await ready();
+    await store.actions.saveProject(false);
+    const open = session().project.id;
+    main.closeFails(new Error('Ceteris couldn’t write the file: the disk is full.'));
+    main.asks('r1', '/projects/other.ctrs');
+    await expect(store.actions.openRequested('r1')).rejects.toThrow('the disk is full');
+    expect(session().project.id).toBe(open);
+    expect(main.sent('app:openRequested')).toEqual([]);
+    expect(main.sent('app:openDropped')).toEqual([{ request: 'r1' }]);
+    expect(main.requests.size).toBe(0);
   });
 
   it('keeps the warnings a project opened with dismissed on every step once the user dismisses them', async () => {

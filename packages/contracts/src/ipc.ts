@@ -130,6 +130,8 @@ export const channels = {
   // A .ctrs file the operating system asked to open, by the request id main sent with it: main keeps its path, and
   // opens it as project:open does, keeping its group. Each request opens once.
   'app:openRequested': { input: z.strictObject({ request: id, versions }), output: openedProject },
+  // The renderer won't open that request, because the open project couldn't close: main forgets it.
+  'app:openDropped': { input: z.strictObject({ request: id }), output: done },
   // Renames a project in the list that isn't open, in its .ctrs file (if it has one), its working copy and the list; the
   // open one renames through project:write.
   'project:rename': { input: projectId.extend({ name: id }), output: done },
