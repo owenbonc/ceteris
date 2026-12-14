@@ -2,7 +2,7 @@ import { settings, type Settings } from '@ceteris/contracts';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-const defaults: Settings = { explanations: 'concise', tipsDone: [] };
+const defaults: Settings = { explanations: 'concise', tipsDone: [], updateDismissed: null };
 
 export function settingsFile(userData: string) {
   const file = path.join(userData, 'settings.json');

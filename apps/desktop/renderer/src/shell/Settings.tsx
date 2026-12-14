@@ -8,6 +8,7 @@ import { Menu, MenuItem } from '../ui/menu';
 import { usePlaceKey, useScrollPlace } from '../ui/place';
 import { attempt } from '../ui/failure';
 import { TopBar } from './StepFrame';
+import { UpdateLine } from './UpdateNotice';
 
 const PAGES: [SettingsPage, string][] = [
   ['about', 'About'],
@@ -67,7 +68,7 @@ function AboutPage() {
       : engine.state === 'failed'
         ? `Couldn't start: ${engine.message}`
         : null;
-  return <About version={version} engine={running} />;
+  return <About version={version} engine={running} update={<UpdateLine />} />;
 }
 
 /** Every rule entry on one page; the entry an info link opened is scrolled to, focused and marked. */

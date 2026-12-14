@@ -173,14 +173,14 @@ describe('Panel', () => {
 });
 
 describe('Hint', () => {
-  let saved: { explanations: string; tipsDone: string[] }[];
+  let saved: { explanations: string; tipsDone: string[]; updateDismissed: string | null }[];
   beforeEach(() => {
     saved = [];
     vi.stubGlobal('ceteris', {
       invoke: (channel: string, input: unknown) => {
         if (channel === 'settings:set') saved.push(input as (typeof saved)[number]);
         const answers: Record<string, unknown> = {
-          'settings:get': { explanations: 'concise', tipsDone: ['press-plus'] },
+          'settings:get': { explanations: 'concise', tipsDone: ['press-plus'], updateDismissed: null },
           'project:recent': [],
           'groups:list': [],
           'project:archived': [],
@@ -200,7 +200,7 @@ describe('Hint', () => {
     render(<Hint id="drag-variable">Drag a variable in</Hint>);
     expect(screen.queryByText('Drag a variable in')).toBeNull();
     await act(async () => {
-      settings.resolve({ explanations: 'concise', tipsDone: ['press-plus'] });
+      settings.resolve({ explanations: 'concise', tipsDone: ['press-plus'], updateDismissed: null });
       await settings.promise;
     });
     expect(screen.getByText('Drag a variable in')).toBeTruthy();
@@ -228,7 +228,7 @@ describe('Hint', () => {
       add.click();
       await Promise.resolve();
     });
-    expect(saved).toEqual([{ explanations: 'concise', tipsDone: ['press-plus', 'drag-variable'] }]);
+    expect(saved).toEqual([{ explanations: 'concise', tipsDone: ['press-plus', 'drag-variable'], updateDismissed: null }]);
     expect(screen.queryByText('Drag a variable in')).toBeNull();
     await act(async () => {
       add.click();

@@ -1,6 +1,6 @@
 // The app menu. File's and View's commands go to the renderer, which carries them out as its own buttons do (4.1, 5.1).
 import { SAMPLES, sampleName, type ChannelInput, type ExportKind, type MenuCommand, type SidebarLayout } from '@ceteris/contracts';
-import { Menu, type BrowserWindow, type MenuItemConstructorOptions } from 'electron';
+import { Menu, type BrowserWindow, type MenuItemConstructorOptions, type WebContents } from 'electron';
 
 const SORTS = [
   { sort: 'recent', label: 'Recent' },
@@ -29,9 +29,31 @@ export function setExports(now: ChannelInput<'menu:exports'>): void {
   }
 }
 
+// A command picked before the renderer has subscribed would be dropped, so it waits here for menuListening.
+let listening = false;
+const held: MenuCommand[] = [];
+
+/** The renderer's word that it has subscribed to the menu's commands: those picked before then reach it now, in order. */
+export function menuListening(window: BrowserWindow | null): void {
+  listening = true;
+  for (const command of held.splice(0)) window?.webContents.send('ceteris:app:menu', command);
+}
+
+/** A reloaded or crashed page has no subscriber, so commands wait again until the new page calls menuListening. */
+export function holdMenuWhileReloading(contents: WebContents): void {
+  const hold = () => {
+    listening = false;
+  };
+  contents.on('did-start-loading', hold);
+  contents.on('render-process-gone', hold);
+}
+
 /** layout: the sidebar's as stored, which the View menu's ticked sort and its move follow; main rebuilds it on each change. */
 export function appMenu(window: () => BrowserWindow | null, layout: SidebarLayout): Menu {
-  const send = (command: MenuCommand) => () => window()?.webContents.send('ceteris:app:menu', command);
+  const send = (command: MenuCommand) => () => {
+    if (listening) window()?.webContents.send('ceteris:app:menu', command);
+    else held.push(command);
+  };
   const file: MenuItemConstructorOptions[] = [
     { label: 'New Project', accelerator: 'CmdOrCtrl+N', click: send({ command: 'new' }) },
     { label: 'Import Project…', accelerator: 'CmdOrCtrl+O', toolTip: 'Open a saved Ceteris file (.ctrs)', click: send({ command: 'import' }) },

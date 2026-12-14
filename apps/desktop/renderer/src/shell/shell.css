@@ -25,6 +25,14 @@
   padding: var(--space-3) var(--space-5) 0;
   flex: none;
 }
+.frame-notices:empty {
+  display: none;
+}
+.update-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
 .work {
   flex: 1;
   min-height: 0;

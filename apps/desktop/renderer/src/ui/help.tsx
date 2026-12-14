@@ -1,4 +1,5 @@
 // Help's entries (SPEC 5.13), written once and shared by Help and the info links beside each rule, so the two can't drift.
+import type { ReactNode } from 'react';
 import { actions } from '../state';
 import { Icon } from './icons';
 import { Tip } from './buttons';
@@ -229,8 +230,8 @@ const NOTICES: [string, string, string][] = [
   ['Google Sans Flex, Google Sans Code', 'typefaces', 'SIL Open Font Licence 1.1'],
 ];
 
-/** version: the app's; engine: the library versions the engine reported, once it is ready. */
-export function About({ version, engine }: { version: string | null; engine: string | null }) {
+/** version: the app's; engine: the library versions the engine reported, once it is ready; update: a newer release, under the version. */
+export function About({ version, engine, update }: { version: string | null; engine: string | null; update: ReactNode }) {
   return (
     <div className="stack doc-stack">
       <p className="read measure">
@@ -243,7 +244,10 @@ export function About({ version, engine }: { version: string | null; engine: str
       </p>
       <dl className="rule">
         <dt>Version</dt>
-        <dd className="tn">{version ?? '…'}</dd>
+        <dd>
+          <span className="tn">{version ?? '…'}</span>
+          {update}
+        </dd>
         <dt>Engine</dt>
         <dd className="tn" role="status">
           {engine ?? 'Starting…'}

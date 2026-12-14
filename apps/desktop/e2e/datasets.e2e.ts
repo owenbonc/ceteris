@@ -6,7 +6,7 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { invoke, launch, openSample, saveTo } from './support';
+import { invoke, launch, openSample, pickVariable, saveTo } from './support';
 
 // Untracked: every state at Owen's full screen and at the smallest window (SPEC section 10).
 const shots = path.join(import.meta.dirname, 'screenshots');
@@ -181,10 +181,9 @@ test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean c
   await next('Next: Estimand');
   await page.getByRole('textbox', { name: 'Question' }).fill('What is the return to a year of education?');
   await page.getByRole('button', { name: 'Outcome: choose a variable' }).click();
-  await page.getByRole('menuitem', { name: /^lwage( |$)/ }).click();
-  await expect(page.getByRole('menuitem', { name: /^lwage( |$)/ })).toHaveCount(0);
+  await pickVariable(page, 'lwage');
   await page.getByRole('button', { name: 'Variable of interest: choose a variable' }).click();
-  await page.getByRole('menuitem', { name: /^educ( |$)/ }).click();
+  await pickVariable(page, 'educ');
   await page.getByRole('combobox', { name: 'Unit of observation' }).fill('person');
   await page.getByRole('radio', { name: 'Causal effect' }).click();
   await page.getByRole('radio', { name: 'Positive' }).click();

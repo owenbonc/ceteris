@@ -1,6 +1,7 @@
 import { defineConfig } from '@playwright/test';
 
-// Drives the production build in out/ (pnpm build first), never a dev server.
+// Drives the packaged app, which pnpm e2e packages from the production build in out/ (pnpm build first): never a dev
+// server or the unpackaged build (criterion 25).
 export default defineConfig({
   testDir: '.',
   testMatch: '*.e2e.ts',

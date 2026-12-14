@@ -2,7 +2,6 @@ import type { ChannelInput, ChannelOutput, LogEntry, Project, ProjectGroup, Test
 import type { RunResults } from '@ceteris/contracts/engine';
 import { addDataset, createProject, newEstimand, recordRun } from '@ceteris/project';
 import { unzipSync, zipSync } from 'fflate';
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -10,6 +9,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { call } from '../ipc';
 import { projectFiles, type ProjectChannel } from './index';
+import { engine, python, unzipTo } from './rerun.test-util';
 
 const dialog = vi.hoisted(() => ({ showSaveDialog: vi.fn(), showOpenDialog: vi.fn(), showMessageBox: vi.fn() }));
 vi.mock('electron', () => ({ ipcMain: {}, dialog }));
@@ -226,9 +226,6 @@ describe('the replication package', () => {
   });
 
   it('reruns outside the app: unzipped, its analysis.py run by the engine’s own Python reproduces WAGE1’s educ estimate', { timeout: 120_000 }, async () => {
-    const engine = path.resolve(import.meta.dirname, '../../../../engine');
-    const python = (args: string[], options: { cwd?: string; input?: string } = {}) =>
-      execFileSync('uv', ['run', '--frozen', '--project', engine, 'python', ...args], { ...options, encoding: 'utf8' });
     const wage1 = new Uint8Array(await readFile(path.join(engine, 'ceteris_engine', 'samples', 'wage1.csv')));
     const data = sha(wage1);
     const meta = { name: 'WAGE1', format: 'sample' as const, rows: 526, hash: data, columns: [] };
@@ -252,10 +249,7 @@ describe('the replication package', () => {
     saveTo(file);
     await invoke('project:exportPackage', { projectId: 'p1', report, analysis, versions });
     const folder = path.join(dir, 'unzipped');
-    for (const [name, bytes] of Object.entries(await unzipped(file))) {
-      await mkdir(path.dirname(path.join(folder, name)), { recursive: true });
-      await writeFile(path.join(folder, name), bytes);
-    }
+    await unzipTo(file, folder);
     // Wooldridge Example 3.2 (equation 3.19): log(wage) on educ, exper and tenure gives educ .092.
     expect(python(['-I', 'analysis.py'], { cwd: folder })).toMatch(/\beduc\b.*0\.09203/);
   });
