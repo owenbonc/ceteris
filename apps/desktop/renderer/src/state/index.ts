@@ -751,8 +751,8 @@ export const actions = {
   /**
    * Runs, through the bridge: an existing run of this model whose data hasn't changed, names aside, reopens, with no new
    * run and no new look (5.10), except that one the app made for a standard robustness row becomes the user's, as a new
-   * run would (5.10). Estimating never unlocks: Model unlocks a locked estimand when its model changes. warnings: the engine's notes on
-   * the built terms, such as rows a log left out (5.5); reopened: an existing run came back.
+   * run would (5.10). Estimating never unlocks: Model unlocks a locked estimand when its equation or data changes. warnings:
+   * the engine's notes on the built terms, such as rows a log left out (5.5); reopened: an existing run came back.
    */
   async estimate(threadId: string, spec: ModelSpec, parentId?: string): Promise<{ run: Run; view: RunView; warnings: string[]; reopened: boolean }> {
     const { dataset } = domain.threadOf(current().project, threadId);

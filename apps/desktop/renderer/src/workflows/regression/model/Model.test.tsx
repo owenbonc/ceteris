@@ -717,6 +717,85 @@ describe('Model', () => {
     expect(screen.queryByText(/changed since Run/)).toBeNull();
   });
 
+  test('a run shown after its variable of interest is renamed, or swapped with a control, keeps the focus row on its own focus (rule 5)', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    first.unmount();
+    const focusRow = async () => {
+      await screen.findByRole('table');
+      const row = document.querySelector('tr.res-focus');
+      if (!row) throw new Error('no focus row');
+      return within(row as HTMLElement)
+        .getAllByRole('cell')
+        .map((c) => c.textContent);
+    };
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]));
+    const renamed = show(threadId);
+    expect(await focusRow()).toEqual(['shows at the lock', '0.007400', '', '', '']);
+    renamed.unmount();
+    await act(() =>
+      store.actions.changeClean(hash, () => [
+        { id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'tmp' } },
+        { id: 'r2', enabled: true, kind: 'rename', params: { from: 'exper', to: 'educ' } },
+        { id: 'r3', enabled: true, kind: 'rename', params: { from: 'tmp', to: 'exper' } },
+      ]),
+    );
+    show(threadId);
+    expect(line()).toEqual(['exper', 'educ']);
+    expect(await focusRow()).toEqual(['shows at the lock', '0.007400', '', '', '']);
+    expect(screen.queryByText(/changed since Run/)).toBeNull();
+    // The test builder offers the run's control, under its name in the run, never its variable of interest.
+    await userEvent.setup().click(screen.getByRole('button', { name: /Do several terms matter together/ }));
+    const builder = screen.getByRole('dialog', { name: 'New test' });
+    await userEvent.setup().click(within(builder).getByRole('button', { name: 'exper' }));
+    await userEvent.setup().click(within(builder).getByRole('button', { name: /Run test/ }));
+    await waitFor(() => {
+      expect(asked.findLast((a) => a.type === 'runTest')?.payload.test).toEqual({ kind: 'joint', terms: ['exper'] });
+    });
+    for (const secret of secrets) expect(page()).not.toContain(secret);
+  });
+
+  test('after a Rename of a term, the SE chip estimates the model on screen under today’s names and offers no regressor to cluster by', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    first.unmount();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'exper', to: 'experience' } }]));
+    show(threadId);
+    await screen.findByRole('table');
+    const user = userEvent.setup();
+    await user.click(seChip());
+    await user.click(await screen.findByRole('menuitem', { name: 'Cluster by' }));
+    const menu = await screen.findByRole('menu', { name: 'Cluster by' });
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['female', 'wage', 'tenure']);
+    await user.keyboard('{Escape}');
+    await user.keyboard('{Escape}');
+    await pickSe('HC0');
+    await waitFor(() => {
+      expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ regressors: ['educ', 'experience'], se: 'HC0' });
+    });
+  });
+
+  test('a run clustered by a column renamed since reads under its new name: no notice, and the chip names it', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    await pickSe('Cluster by', 'female');
+    await waitFor(() => {
+      expect(seChip().getAttribute('aria-label')).toMatch(/female/);
+    });
+    first.unmount();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'female', to: 'woman' } }]));
+    show(threadId);
+    await screen.findByRole('table');
+    expect(seChip().getAttribute('aria-label')).toMatch(/woman/);
+    expect(screen.queryByText(/changed since Run/)).toBeNull();
+  });
+
   test('estimating on the same data never unlocks: a locked estimand stays locked when another model is estimated', async () => {
     const threadId = await ready();
     const first = show(threadId);

@@ -507,7 +507,7 @@ export function editEstimand(project: Project, { threadId, estimand }: { threadI
 
 const sortedRows = (spec: ModelSpec) => [...(spec.excludeRows ?? [])].sort((a, b) => a - b);
 const asSet = (values: readonly (string | number)[] = []) => JSON.stringify([...values].sort());
-const seLabel = (spec: ModelSpec, name = (column: string) => column) => (spec.se === 'cluster' ? `clustered by ${name(spec.clusterBy)}` : spec.se);
+const seLabel = (spec: ModelSpec) => (spec.se === 'cluster' ? `clustered by ${spec.clusterBy}` : spec.se);
 
 type ModelKey = Pick<Run, 'threadId' | 'spec' | 'pipelineHash' | 'recipeHash'>;
 
@@ -584,29 +584,44 @@ export function claimRun(project: Project, { runId, n, now }: { runId: string; n
   return { project: smallFrom(project, run.threadId, n), entries: [runEntry(run, now)] };
 }
 
-const recipeFor = (recipes: TermRecipe[] | undefined, name: string) => recipes?.find((r) => termNames(r).includes(name)) ?? null;
 const plural = (count: number, word: string) => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
 
-/** Named by what changed from its parent, for example "+ tenure, tenursq" or "SE: HC3" (5.10); a first run by its terms. */
+/** The dataset as the run's snapshots built it: its Clean pipeline and term recipes then. */
+const frameOf = (project: Project, dataset: Dataset, run: Run): Dataset => ({
+  ...dataset,
+  clean: project.pipelines[run.pipelineHash] ?? dataset.clean,
+  terms: project.recipes[run.recipeHash] ?? dataset.terms,
+});
+
+/**
+ * Named by what changed from its parent under today's names, for example "+ tenure, tenursq" or "SE: HC3" (5.10); a
+ * first run by its terms. A Rename is no change.
+ */
 export function runName(project: Project, run: Run): string {
+  const hash = threadOf(project, run.threadId).dataset;
+  if (hash === null) throw new Error(`Run ${run.id} belongs to no estimand with a dataset.`);
+  const dataset = datasetOf(project, hash);
+  const now = specNow(project, dataset, run);
+  const terms = now.regressors.join(', ');
   const parent = project.runs.find((r) => r.id === run.parentId);
-  const terms = run.spec.regressors.join(', ');
   if (!parent) return terms;
-  const [now, then] = [run.spec, parent.spec];
+  const then = specNow(project, dataset, parent);
+  const [frame, parentFrame] = [frameOf(project, dataset, run), frameOf(project, dataset, parent)];
   const added = now.regressors.filter((r) => !then.regressors.includes(r));
   const removed = then.regressors.filter((r) => !now.regressors.includes(r));
   const dropped = sortedRows(now).filter((row) => !sortedRows(then).includes(row));
   const restored = sortedRows(then).filter((row) => !sortedRows(now).includes(row));
-  const recipes = now.regressors.filter(
-    (r) => then.regressors.includes(r) && !sameValue(recipeFor(project.recipes[run.recipeHash], r), recipeFor(project.recipes[parent.recipeHash], r)),
-  );
+  const recipes = now.regressors.filter((r, i) => {
+    const j = then.regressors.indexOf(r);
+    return j >= 0 && !sameValue(recipesRead(frame, [run.spec.regressors[i] ?? r]), recipesRead(parentFrame, [parent.spec.regressors[j] ?? r]));
+  });
   const changes = [
     added.length > 0 && `+ ${added.join(', ')}`,
     removed.length > 0 && `Without ${removed.join(', ')}`,
     dropped.length > 0 && `Without ${plural(dropped.length, 'influential point')}`,
     restored.length > 0 && `With ${plural(restored.length, 'point')} back`,
     seLabel(now) !== seLabel(then) && `SE: ${seLabel(now)}`,
-    run.pipelineHash !== parent.pipelineHash && 'Clean changed',
+    !sameValue(rowsWork(frame), rowsWork(parentFrame)) && 'Clean changed',
     recipes.length > 0 && `Recipe changed: ${recipes.join(', ')}`,
   ].filter((change) => change !== false);
   return changes.join('; ') || terms;
@@ -614,10 +629,9 @@ export function runName(project: Project, run: Run): string {
 
 /** A run's name for a variable under the dataset's names as they stand: renamed since the run, in Clean or as a built variable, by its new name. */
 function nameNow(project: Project, dataset: Dataset, run: Run): (name: string) => string {
-  const clean = project.pipelines[run.pipelineHash] ?? dataset.clean;
-  const recipes = project.recipes[run.recipeHash] ?? dataset.terms;
+  const { clean, terms } = frameOf(project, dataset, run);
   return (name) => {
-    const ref = refOf(name, dataset.meta.columns, clean, recipes);
+    const ref = refOf(name, dataset.meta.columns, clean, terms);
     return (ref && variableName(ref, dataset.clean, dataset.terms)) ?? name;
   };
 }
@@ -647,18 +661,22 @@ function recipesRead(dataset: Dataset, names: string[]): Record<string, unknown>
 export function changedSince(project: Project, dataset: Dataset, run: Run, spec: ModelSpec): { equation: boolean; data: boolean } {
   const clean = project.pipelines[run.pipelineHash];
   const recipes = project.recipes[run.recipeHash];
-  const now = nameNow(project, dataset, run);
-  const names = [run.spec.outcome, ...run.spec.regressors];
+  const now = specNow(project, dataset, run);
   const then = clean && recipes && { ...dataset, clean, terms: recipes };
   return {
-    equation: now(run.spec.outcome) !== spec.outcome || asSet(spec.regressors) !== asSet(termsNow(project, dataset, run)) || seLabel(spec) !== seLabel(run.spec, now),
-    data: !then || !sameValue(rowsWork(then), rowsWork(dataset)) || !sameValue(recipesRead(then, names), recipesRead(dataset, names.map(now))),
+    equation: now.outcome !== spec.outcome || asSet(spec.regressors) !== asSet(now.regressors) || seLabel(spec) !== seLabel(now),
+    data:
+      !then ||
+      !sameValue(rowsWork(then), rowsWork(dataset)) ||
+      !sameValue(recipesRead(then, [run.spec.outcome, ...run.spec.regressors]), recipesRead(dataset, [now.outcome, ...now.regressors])),
   };
 }
 
-/** The run's terms under the dataset's names as they stand: a column renamed in Clean since the run by its new name. */
-export function termsNow(project: Project, dataset: Dataset, run: Run): string[] {
-  return run.spec.regressors.map(nameNow(project, dataset, run));
+/** The run's spec under the dataset's names as they stand: its outcome, terms and cluster column renamed since by their new names. */
+export function specNow(project: Project, dataset: Dataset, run: Run): ModelSpec {
+  const now = nameNow(project, dataset, run);
+  const spec = { ...run.spec, outcome: now(run.spec.outcome), regressors: run.spec.regressors.map(now) };
+  return spec.se === 'cluster' ? { ...spec, clusterBy: now(spec.clusterBy) } : spec;
 }
 
 /**

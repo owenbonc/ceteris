@@ -29,7 +29,7 @@ import {
   setCard,
   setColumnType,
   setSource,
-  termsNow,
+  specNow,
   type ColumnType,
 } from './index';
 
@@ -306,7 +306,7 @@ describe('runs', () => {
       run('D', ['educ', 'exper', 'expersq'], { parentId: 'B', spec: spec(['educ', 'exper', 'expersq'], { excludeRows: [3, 17, 40] }) }),
       run('E', ['educ', 'exper', 'expersq'], { parentId: 'A', spec: spec(['educ', 'exper', 'expersq'], { se: 'cluster', clusterBy: 'region' }), pipelineHash: hash('d'), recipeHash: hash('e') }),
     ];
-    for (const r of runs) story.apply(record(story, r, 526, [], recipes(r.id === 'E' ? 3 : 2)));
+    for (const r of runs) story.apply(record(story, r, 526, r.id === 'E' ? clean : [], recipes(r.id === 'E' ? 3 : 2)));
     expect(runs.map((r) => runName(story.project, r))).toEqual([
       'educ, exper, expersq',
       '+ tenure, tenursq',
@@ -358,7 +358,44 @@ describe('runs', () => {
     const dataset = { ...story.project.datasets[0], clean: renamed, terms } as Dataset;
     expect(changedSince(story.project, dataset, a, spec(['schooling', 'expersq']))).toEqual({ equation: false, data: false });
     expect(changedSince(story.project, dataset, a, spec(['schooling']))).toEqual({ equation: true, data: false });
-    expect(termsNow(story.project, dataset, a)).toEqual(['schooling', 'expersq']);
+    expect(specNow(story.project, dataset, a)).toEqual(spec(['schooling', 'expersq']));
+  });
+
+  it('reads a run’s outcome and cluster column under today’s names too, so renaming either changes nothing (5.5)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const clustered = spec(['educ'], { se: 'cluster', clusterBy: 'female' });
+    story.apply(record(story, run('A', ['educ'], { spec: clustered }), 526, clean, terms));
+    const [a] = story.project.runs;
+    if (!a) throw new Error('no run');
+    const dataset = { ...story.project.datasets[0], clean: [...clean, rename('b2', 'lwage', 'logwage'), rename('b3', 'female', 'woman')], terms } as Dataset;
+    const today = spec(['educ'], { outcome: 'logwage', se: 'cluster', clusterBy: 'woman' });
+    expect(specNow(story.project, dataset, a)).toEqual(today);
+    expect(changedSince(story.project, dataset, a, today)).toEqual({ equation: false, data: false });
+    expect(changedSince(story.project, dataset, a, clustered).equation).toBe(true);
+  });
+
+  it('counts two blocks on rows swapped, where their order matters, as a data change (5.5)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const filter: CleanBlock = { id: 'f1', enabled: true, kind: 'filter', params: { column: 'tenure', op: '>', value: 0 } };
+    const missing: CleanBlock = { id: 'm1', enabled: true, kind: 'markMissing', params: { columns: ['tenure'], values: [-99] } };
+    story.apply(record(story, run('A', ['educ']), 526, [filter, missing], terms));
+    const [a] = story.project.runs;
+    if (!a) throw new Error('no run');
+    const now = (order: CleanBlock[]) => changedSince(story.project, { ...story.project.datasets[0], clean: order, terms } as Dataset, a, spec(['educ'])).data;
+    expect(now([filter, missing])).toBe(false);
+    expect(now([missing, filter])).toBe(true);
+  });
+
+  it('names a run made after a Rename under today’s names, and a Rename alone as no change (5.10)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const renamed = [rename('b2', 'educ', 'schooling')];
+    story.apply(record(story, run('A', ['educ', 'exper'], { pipelineHash: hash('d') }), 526, [], terms));
+    story.apply(record(story, run('B', ['schooling', 'exper', 'tenure'], { parentId: 'A', pipelineHash: hash('e') }), 526, renamed, terms));
+    story.apply(record(story, run('C', ['schooling', 'exper'], { parentId: 'B', pipelineHash: hash('f'), spec: spec(['schooling', 'exper'], { se: 'HC3' }) }), 526, [...renamed, block('b3')], terms));
+    story.project = { ...story.project, datasets: [{ ...wage1, clean: renamed, terms }] };
+    const [a, b, c] = story.project.runs;
+    if (!a || !b || !c) throw new Error('no run');
+    expect([a, b, c].map((r) => runName(story.project, r))).toEqual(['schooling, exper', '+ tenure', 'Without tenure; SE: HC3; Clean changed']);
   });
 
   it('counts a Rename, a recipe’s note or a built variable’s new name as no data change, and anything touching rows or values as one, on any column (5.5)', () => {

@@ -4,7 +4,7 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
-import { builtFrom, changedSince, columnName, frameLogs, logColumns, refOf, runName, sameRef, sameValue, termsNow, variableName } from '@ceteris/project';
+import { builtFrom, changedSince, columnName, frameLogs, logColumns, refOf, runName, sameRef, sameValue, specNow, variableName } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, useSession, useShownRun } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
@@ -17,6 +17,7 @@ import { ExpandView } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Compare } from '../../../shell/history/Compare';
 import { History } from '../../../shell/history/History';
+import { focusIn, frameOf } from '../result/locked';
 import {
   ASKS,
   CardNote,
@@ -101,6 +102,8 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const runs = project.runs.filter((r) => r.threadId === thread.id);
   const locked = runs.find((r) => r.id === thread.lockedRunId) ?? null;
   const run = useShownRun(thread.id);
+  // The run on screen under today's names, for what is estimated next from it.
+  const runNow = run && specNow(project, dataset, run);
   const { outcome: outcomeRef, focus: focusRef } = thread.estimand;
   // A line from before the estimand's outcome or variable of interest changed starts again.
   const current = (line: VariableRef[]) => sameRef(line[0] ?? null, focusRef) && !line.some((ref) => sameRef(ref, outcomeRef));
@@ -113,10 +116,17 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const setTerms = (names: string[]) => {
     setLine(names.flatMap((name) => refOf(name, dataset.meta.columns, dataset.clean, dataset.terms) ?? []));
   };
-  const [se, setSe] = useDraft<SeChoice>(key, 'se', run ? choiceOf(run.spec) : { se: 'HC1' });
+  // The draft names its cluster column as loaded, so a Rename since leaves it on the same column.
+  const loaded = (choice: SeChoice): SeChoice =>
+    choice.se === 'cluster' ? { se: 'cluster', clusterBy: dataset.meta.columns.find((c) => columnName(c.name, dataset.clean) === choice.clusterBy)?.name ?? choice.clusterBy } : choice;
+  const [draftSe, setDraftSe] = useDraft<SeChoice>(key, 'se', loaded(runNow ? choiceOf(runNow) : { se: 'HC1' }));
+  const se: SeChoice = draftSe.se === 'cluster' ? { se: 'cluster', clusterBy: columnName(draftSe.clusterBy, dataset.clean) } : draftSe;
+  const setSe = (choice: SeChoice) => {
+    setDraftSe(loaded(choice));
+  };
   if (!current(line) && !sameValue(line, fresh)) {
     setLine(fresh);
-    setSe(run ? choiceOf(run.spec) : { se: 'HC1' });
+    setSe(runNow ? choiceOf(runNow) : { se: 'HC1' });
   }
   const [classical, setClassical] = useDraft(key, 'classical', false);
   const [compared, setCompared] = useDraft<string[] | null>(key, 'compare', null);
@@ -146,6 +156,10 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const sensors = useSensors(useSensor(PointerSensor, LIFT));
 
   const focusTerms = builtFrom(focus, dataset.terms, frameLogs(dataset, dataset.clean));
+  // The run's results, tests and helpers name its variables as its own frame does, so they are matched by those names.
+  const frame = run && frameOf(project, dataset, run);
+  const runFocus = (run && focusIn(project, thread, dataset, run)) ?? focus;
+  const runFocusTerms = frame ? builtFrom(runFocus, frame.recipes, frameLogs(dataset, frame.clean)) : focusTerms;
   const logged = new Set([...logColumns(dataset.meta.columns, dataset.clean).map((l) => l.name), ...dataset.terms.filter((r) => r.kind === 'log').map((r) => r.name)]);
   const items = trayItems(dataset, outcome).filter((item) => !item.terms.every((t) => terms.includes(t)));
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
@@ -174,7 +188,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     setTests([]);
     if (!run) return;
     let live = true;
-    const asked = run.tests.filter(isRestrictionTest).filter((t) => !termsOf(t).some((term) => focusTerms.has(term)));
+    const asked = run.tests.filter(isRestrictionTest).filter((t) => !termsOf(t).some((term) => runFocusTerms.has(term)));
     Promise.all(
       asked.map(async (request) => ({
         request,
@@ -192,12 +206,9 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   // The run's interpretation helpers, read from its own recipe snapshot; again once its look reveals the withheld ones.
   useEffect(() => {
     setHelpers([]);
-    if (!run || !shown) return;
+    if (!run || !frame || !shown) return;
     let live = true;
-    const clean = project.pipelines[run.pipelineHash] ?? dataset.clean;
-    const recipes = project.recipes[run.recipeHash] ?? dataset.terms;
-    const runFocus = (thread.estimand.focus && variableName(thread.estimand.focus, clean, recipes)) ?? focus;
-    const requests = helperRequests(run.spec, recipes, logColumns(dataset.meta.columns, clean), runFocus);
+    const requests = helperRequests(run.spec, frame.recipes, logColumns(dataset.meta.columns, frame.clean), runFocus);
     void Promise.allSettled(
       requests.map(async (request) => ({
         request,
@@ -309,8 +320,9 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const startFrom = (from: Run) => {
     actions.showRun(thread.id, from.id);
     setReopened(null);
-    setTerms(from.spec.regressors.map((t) => columnName(t, dataset.clean)));
-    setSe(choiceOf(from.spec));
+    const now = specNow(project, dataset, from);
+    setTerms(now.regressors);
+    setSe(choiceOf(now));
     setWarnings([]);
     setFailure(null);
     setCompared(null);
@@ -318,8 +330,8 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
 
   /** A new SE type for the model on screen; a failure leaves the chip and the card on the run shown. */
   const changeSe = async (next: SeChoice) => {
-    if (!run) return;
-    if (await estimate(run.spec.regressors, next)) changed(run.spec.regressors, next);
+    if (!runNow) return;
+    if (await estimate(runNow.regressors, next)) changed(runNow.regressors, next);
   };
 
   const runTest = async (test: TestRequest) => {
@@ -374,18 +386,18 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     }, 100);
   };
 
-  const specTerms = (run?.spec.regressors ?? terms).filter((t) => !focusTerms.has(t));
+  const specTerms = run?.spec.regressors.filter((t) => !runFocusTerms.has(t)) ?? [];
   // Never the outcome, a regressor or a log: grouping columns first, then the rest (5.6).
   const clusterable = dataset.meta.columns
     .filter((c) => c.kind !== 'log')
     .map((c) => ({ kind: c.kind, name: columnName(c.name, dataset.clean) }))
-    .filter((c) => c.name !== outcome && !(run?.spec.regressors ?? terms).includes(c.name));
+    .filter((c) => c.name !== outcome && !(runNow?.regressors ?? terms).includes(c.name));
   const grouping = new Set(['categorical', 'text', 'binary']);
   const clusterColumns: ClusterColumns = {
     grouping: clusterable.filter((c) => grouping.has(c.kind)).map((c) => c.name),
     other: clusterable.filter((c) => !grouping.has(c.kind)).map((c) => c.name),
   };
-  const change = run ? describeChange(terms, termsNow(project, dataset, run)) : '';
+  const change = runNow ? describeChange(terms, runNow.regressors) : '';
 
   const equationCard = (
     <section ref={card} className="card eq-card" aria-label="Equation">
@@ -499,9 +511,9 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
       {shown ? (
         <ResultsTable
           runs={[shown]}
-          focus={[focus]}
+          focus={[runFocus]}
           classical={classical}
-          controls={<SeChip value={choiceOf(run.spec)} columns={clusterColumns} disabled={busy} onChange={(next) => void changeSe(next)} />}
+          controls={<SeChip value={choiceOf(runNow ?? run.spec)} columns={clusterColumns} disabled={busy} onChange={(next) => void changeSe(next)} />}
           footer={
             <Helpers
               helpers={helpers}
@@ -662,8 +674,8 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           )}
           {run && (
             <Teach title="Standard errors">
-              {run.spec.se === 'cluster'
-                ? `Clustered by ${run.spec.clusterBy}: the errors of rows in one group may move together, and these standard errors allow for it.`
+              {runNow?.se === 'cluster'
+                ? `Clustered by ${runNow.clusterBy}: the errors of rows in one group may move together, and these standard errors allow for it.`
                 : run.spec.se === 'classical'
                   ? 'Classical standard errors assume the errors spread the same in every row. Robust ones don’t, which is why HC1 is the default.'
                   : `${run.spec.se} standard errors stay valid when the errors spread more in some rows than others; HC1 matches Stata’s , robust.`}{' '}
@@ -762,7 +774,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           }}
           title={`Results · Run ${String(number(run))}`}
         >
-          <ResultsTable runs={[shown]} focus={[focus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} precision="full" />} />
+          <ResultsTable runs={[shown]} focus={[runFocus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} precision="full" />} />
         </ExpandView>
       )}
       {run && (
