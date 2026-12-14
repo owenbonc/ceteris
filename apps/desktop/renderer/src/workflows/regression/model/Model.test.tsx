@@ -795,7 +795,7 @@ describe('Model', () => {
     show(threadId);
     await screen.findByRole('table');
     expect(seChip().getAttribute('aria-label')).toMatch(/woman/);
-    expect(screen.getByText(/^Data changed since Run 2\./)).toBeTruthy();
+    expect(document.querySelector('.res-card .card-note-text')?.textContent).toMatch(/^Data changed since Run 2\./);
   });
 
   test('estimating the locked model after a Rename of a term it reads makes a new run and unlocks it (5.5)', async () => {
