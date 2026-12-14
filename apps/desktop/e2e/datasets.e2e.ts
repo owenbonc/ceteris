@@ -239,6 +239,21 @@ test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean c
   });
   await reopen(file);
 
+  // A Rename after the lock touches no row or value: Model shows the locked run with no notice (5.5).
+  await toDataset('WAGE1', 'Clean');
+  await page.getByRole('button', { name: 'Add a block' }).click();
+  await page.getByRole('menuitem', { name: /^Rename/ }).click();
+  await page.getByRole('combobox', { name: 'Column to rename' }).click();
+  await page.getByRole('option', { name: /^tenure/ }).click();
+  await page.getByRole('textbox', { name: 'New name' }).fill('tenure_years');
+  await page.getByRole('button', { name: 'Add block' }).click();
+  await expect(pipeline().locator('.cl-block')).toHaveCount(2);
+  await unfold('Estimands');
+  await sidebar().getByRole('button', { name: /^What is the return to a year of education\?/ }).click();
+  await page.locator('.steps').getByRole('button', { name: 'Model', exact: true }).click();
+  await expect(page.locator('.res-run')).toHaveText(/^Run 1:/, { timeout: 60_000 });
+  await expect(page.getByText(/changed since Run/)).toHaveCount(0);
+
   await toDataset('WAGE1', 'Clean');
   await page.getByRole('button', { name: 'Add a block' }).click();
   await page.getByRole('menuitem', { name: /^Drop duplicates/ }).click();
@@ -247,7 +262,7 @@ test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean c
   await expect(question).toContainText('the report will list this change as a sample change');
   await shoot('clean-rule3');
   await question.getByRole('button', { name: 'Apply change' }).click();
-  await expect(pipeline().locator('.cl-block')).toHaveCount(2);
+  await expect(pipeline().locator('.cl-block')).toHaveCount(3);
 
   await fileMenu('Save');
   await fileMenu('Close Project');

@@ -507,7 +507,7 @@ export function editEstimand(project: Project, { threadId, estimand }: { threadI
 
 const sortedRows = (spec: ModelSpec) => [...(spec.excludeRows ?? [])].sort((a, b) => a - b);
 const asSet = (values: readonly (string | number)[] = []) => JSON.stringify([...values].sort());
-const seLabel = (spec: ModelSpec) => (spec.se === 'cluster' ? `clustered by ${spec.clusterBy}` : spec.se);
+const seLabel = (spec: ModelSpec, name = (column: string) => column) => (spec.se === 'cluster' ? `clustered by ${name(spec.clusterBy)}` : spec.se);
 
 type ModelKey = Pick<Run, 'threadId' | 'spec' | 'pipelineHash' | 'recipeHash'>;
 
@@ -612,29 +612,64 @@ export function runName(project: Project, run: Run): string {
   return changes.join('; ') || terms;
 }
 
+/** A run's name for a variable under the dataset's names as they stand: renamed since the run, in Clean or as a built variable, by its new name. */
+function nameNow(project: Project, dataset: Dataset, run: Run): (name: string) => string {
+  const clean = project.pipelines[run.pipelineHash] ?? dataset.clean;
+  const recipes = project.recipes[run.recipeHash] ?? dataset.terms;
+  return (name) => {
+    const ref = refOf(name, dataset.meta.columns, clean, recipes);
+    return (ref && variableName(ref, dataset.clean, dataset.terms)) ?? name;
+  };
+}
+
+/** The enabled blocks that work on rows, without their ids, each column named as loaded. */
+const rowsWork = (dataset: Dataset) => rowWork(dataset, dataset.clean).flatMap(({ id: _id, ...block }) => (block.enabled ? [block] : []));
+
+/** What makes each recipe the named variables are built from, however indirectly: by id, names and notes aside. */
+function recipesRead(dataset: Dataset, names: string[]): Record<string, unknown> {
+  const read: Record<string, unknown> = {};
+  const visit = (name: string) => {
+    const recipe = recipeOf(dataset, name);
+    if (!recipe || recipe.id in read) return;
+    read[recipe.id] = meaning(dataset, recipe);
+    recipe.inputs.forEach(visit);
+  };
+  names.forEach(visit);
+  return read;
+}
+
 /**
- * What differs between the run on screen and the model as it now stands (5.5). equation: its terms, as a set under
- * today's names, or SE type; data: the enabled Clean blocks, in order and without their ids, or the recipe of the run's
- * outcome or one of its terms, against the run's snapshots. A disabled block or a block's id changes no row or value.
+ * What differs between the run on screen and the model as it now stands (5.5). equation: its outcome and terms, as a
+ * set under today's names, or SE type; data: the enabled Clean blocks that work on rows, in order, each column named as
+ * loaded, or what makes a recipe the run's outcome or terms are built from, against the run's snapshots. A Rename, a
+ * disabled block, a block's id, a recipe's note or a built variable's name changes no row or value.
  */
 export function changedSince(project: Project, dataset: Dataset, run: Run, spec: ModelSpec): { equation: boolean; data: boolean } {
+  const clean = project.pipelines[run.pipelineHash];
   const recipes = project.recipes[run.recipeHash];
-  const rows = (clean: CleanBlock[] | undefined) => clean?.flatMap(({ id: _id, ...block }) => (block.enabled ? [block] : []));
+  const now = nameNow(project, dataset, run);
+  const names = [run.spec.outcome, ...run.spec.regressors];
+  const then = clean && recipes && { ...dataset, clean, terms: recipes };
   return {
-    equation: asSet(spec.regressors) !== asSet(termsNow(project, dataset, run)) || seLabel(spec) !== seLabel(run.spec),
-    data:
-      !sameValue(rows(project.pipelines[run.pipelineHash]), rows(dataset.clean)) ||
-      [run.spec.outcome, ...run.spec.regressors].some((term) => !sameValue(recipeFor(recipes, term), recipeFor(dataset.terms, term))),
+    equation: now(run.spec.outcome) !== spec.outcome || asSet(spec.regressors) !== asSet(termsNow(project, dataset, run)) || seLabel(spec) !== seLabel(run.spec, now),
+    data: !then || !sameValue(rowsWork(then), rowsWork(dataset)) || !sameValue(recipesRead(then, names), recipesRead(dataset, names.map(now))),
   };
 }
 
 /** The run's terms under the dataset's names as they stand: a column renamed in Clean since the run by its new name. */
 export function termsNow(project: Project, dataset: Dataset, run: Run): string[] {
-  const clean = project.pipelines[run.pipelineHash] ?? dataset.clean;
-  const recipes = project.recipes[run.recipeHash] ?? dataset.terms;
-  return run.spec.regressors.map((term) => {
-    const ref = refOf(term, dataset.meta.columns, clean, recipes);
-    return (ref && variableName(ref, dataset.clean, dataset.terms)) ?? term;
+  return run.spec.regressors.map(nameNow(project, dataset, run));
+}
+
+/**
+ * Run identity on the data as it stands (5.10): the estimand's run whose data hasn't changed since (5.5), with the
+ * same terms under today's names, SE type and rows left out, so estimating after a Rename alone reopens it.
+ */
+export function findRunNow(project: Project, dataset: Dataset, threadId: string, spec: ModelSpec): Run | undefined {
+  return project.runs.find((r) => {
+    if (r.threadId !== threadId || asSet(r.spec.excludeRows) !== asSet(spec.excludeRows)) return false;
+    const since = changedSince(project, dataset, r, spec);
+    return !since.equation && !since.data;
   });
 }
 

@@ -4,7 +4,7 @@
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { MAIN, fakeBridge, page, ready, secrets, setUp, show, state, type Kit } from './fake';
+import { MAIN, fakeBridge, hash, page, ready, secrets, setUp, show, state, type Kit } from './fake';
 
 vi.mock('@ceteris/engine-bridge', (original) => fakeBridge(original as never));
 
@@ -92,6 +92,22 @@ describe('Result', () => {
     await settle();
     expect(screen.getByText('No locked model')).toBeTruthy();
     for (const secret of [...secrets, '0.1234', '0.001234']) expect(page()).not.toContain(secret);
+  });
+
+  test('5.7: data changed since the lock says so in Check’s words and points to Model, still showing the locked run; a Rename alone says nothing', async () => {
+    const { threadId } = await locked();
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('0.4321');
+    });
+    await act(() => kit.store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'tenure_years' } }]));
+    expect(screen.queryByText(/changed since Run/)).toBeNull();
+    await act(() => kit.store.actions.changeClean(hash, (clean) => [...clean, { id: 'f1', enabled: true, kind: 'filter', params: { column: 'female', op: '==', value: 1 } }]));
+    expect(screen.getByText('Data changed since Run 1. Showing Run 1.')).toBeTruthy();
+    expect(page()).toContain('0.4321');
+    const navigate = vi.spyOn(kit.store.actions, 'navigate');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate on Model' }));
+    expect(navigate).toHaveBeenCalledWith({ screen: 'estimand', threadId, step: 'model' });
   });
 
   test('criterion 5: the reading leads with the size, and the expected sign shows beside the found one', async () => {

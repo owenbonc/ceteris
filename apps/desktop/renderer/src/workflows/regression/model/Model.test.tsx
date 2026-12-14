@@ -507,7 +507,7 @@ describe('Model', () => {
     expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ outcome: 'wage', regressors: ['exper'] });
   });
 
-  test('a Rename added after the starting run shows its new name in the line, and an estimate sends it', async () => {
+  test('a Rename added after the starting run shows its new name in the line, and the next estimate sends it', async () => {
     const threadId = await ready();
     const first = show(threadId);
     await add('exper');
@@ -516,9 +516,10 @@ describe('Model', () => {
     await store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]);
     show(threadId);
     expect(line()).toEqual(['schooling', 'exper']);
+    await add('tenure');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
     await waitFor(() => {
-      expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ regressors: ['schooling', 'exper'] });
+      expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ regressors: ['schooling', 'exper', 'tenure'] });
     });
   });
 
@@ -674,7 +675,7 @@ describe('Model', () => {
     expect(written?.threads[0]?.lockedRunId).toBe(runId);
   });
 
-  test('a column the run uses renamed in Clean reads as a data change, not an equation change (5.5)', async () => {
+  test('a column the run uses renamed in Clean changes neither its data nor its equation: no notice (5.5)', async () => {
     const threadId = await ready();
     const first = show(threadId);
     await add('exper');
@@ -683,7 +684,37 @@ describe('Model', () => {
     await act(() => store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'exper', to: 'experience' } }]));
     show(threadId);
     expect(line()).toEqual(['educ', 'experience']);
-    expect(screen.getByText(/^Data changed since Run 1\. Showing Run 1\./)).toBeTruthy();
+    expect(screen.queryByText(/changed since Run/)).toBeNull();
+    expect(screen.getByRole('button', { name: /Next: Check/ })).toBeTruthy();
+  });
+
+  test('estimating the locked model after a Rename alone reopens the locked run and keeps the lock (5.5, 5.10)', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    await add('tenure');
+    await estimate();
+    const [lockedId, otherId] = written?.runs.map((r) => r.id) ?? [];
+    await act(() => store.actions.lock(threadId, lockedId ?? '', []));
+    act(() => {
+      store.actions.showRun(threadId, otherId ?? '');
+    });
+    first.unmount();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'exper', to: 'experience' } }]));
+    show(threadId);
+    expect(line()).toEqual(['educ', 'experience', 'tenure']);
+    within(equation())
+      .getByRole('button', { name: /^tenure\./ })
+      .focus();
+    await userEvent.setup().keyboard('{Delete}');
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Estimate' }));
+    await waitFor(() => {
+      expect(document.querySelector('.res-run')?.textContent).toMatch(/^Run 1:/);
+    });
+    expect(written?.threads[0]?.lockedRunId).toBe(lockedId);
+    expect(written?.runs).toHaveLength(2);
+    expect(screen.queryByText(/changed since Run/)).toBeNull();
   });
 
   test('estimating on the same data never unlocks: a locked estimand stays locked when another model is estimated', async () => {
