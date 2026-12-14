@@ -1,4 +1,4 @@
-import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectPlace, type TermRecipe, type TestRequest } from '@ceteris/contracts';
+import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectGroup, type ProjectPlace, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import { EngineError, type Bridge, type Restore } from '@ceteris/engine-bridge';
 import { modelLabel } from '@ceteris/project';
 import { createHash } from 'node:crypto';
@@ -106,6 +106,7 @@ function fakeMain() {
   const copies = new Map<string, Copy>();
   const files = new Map<string, Copy>();
   const places = new Map<string, ProjectPlace>();
+  const groups: ProjectGroup[] = [];
   const sent: { channel: Channel; input: Record<string, unknown> }[] = [];
   const listeners = new Map<AppEvent, (payload: unknown) => void>();
   let closing: Error | null = null;
@@ -127,11 +128,18 @@ function fakeMain() {
         return undefined;
       case 'sidebar:get':
         return { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } };
+      case 'groups:list':
+        return groups;
       case 'project:recent':
       case 'project:archived':
-      case 'groups:list':
       case 'project:recoverable':
         return [];
+      case 'project:archive':
+      case 'groups:archive':
+        return undefined;
+      case 'groups:move':
+        for (const g of groups) g.projects = g.id === input.groupId ? [...g.projects, input.projectId as string] : g.projects.filter((p) => p !== input.projectId);
+        return undefined;
       case 'project:create': {
         const project = input.project as Project;
         copies.set(project.id, { project, log: [], data: new Map(), results: {}, path: null });
@@ -223,6 +231,7 @@ function fakeMain() {
     copies,
     files,
     places,
+    groups,
     sent: (channel: Channel) => sent.filter((s) => s.channel === channel).map((s) => s.input),
     /** Every call in the order it was made. */
     calls: () => [...sent],
@@ -940,6 +949,42 @@ describe('quitting', () => {
     main.closeFails(null);
     await store.actions.closeProject();
     expect(store.useSession()).toBeNull();
+  });
+});
+
+describe('archiving the open project', () => {
+  it('closes it as Close does first, every change in its file, then archives it and shows the start screen (4.1)', async () => {
+    const threadId = await ready();
+    await store.actions.saveProject(false);
+    await store.actions.estimate(threadId, spec(['educ']));
+    const { project, path, log } = session();
+    // An edit still on its way to the working copy when Archive is picked.
+    const renaming = store.actions.renameProject('Archived mid-edit');
+    await store.actions.archiveProject(project.id, true);
+    await renaming;
+    const order = main.calls().map((c) => c.channel);
+    expect(order.lastIndexOf('project:close')).toBeLessThan(order.indexOf('project:archive'));
+    expect(main.sent('project:archive')).toEqual([{ projectId: project.id, archived: true }]);
+    expect(main.files.get(path ?? '')?.project.name).toBe('Archived mid-edit');
+    expect(main.files.get(path ?? '')?.log).toEqual(log);
+    expect(store.useSession()).toBeNull();
+    expect(store.useRoute()).toEqual({ screen: 'start', groupId: null });
+  });
+
+  it('Archive group closes the open project when the group holds it, then archives the group', async () => {
+    await ready();
+    const { project } = session();
+    main.groups.push({ id: 'g', name: 'Dissertation', projects: [], archived: false }, { id: 'k', name: 'Coursework', projects: [], archived: false });
+    await store.actions.moveToGroup(project.id, 'g');
+    await store.actions.archiveGroup('k', true);
+    expect(store.useSession()).not.toBeNull();
+    await store.actions.archiveGroup('g', true);
+    const order = main.calls().map((c) => c.channel);
+    expect(order.indexOf('project:close')).toBeGreaterThan(order.indexOf('groups:archive'));
+    expect(order.lastIndexOf('project:close')).toBeLessThan(order.lastIndexOf('groups:archive'));
+    expect(main.sent('groups:archive')).toEqual([{ groupId: 'k', archived: true }, { groupId: 'g', archived: true }]);
+    expect(store.useSession()).toBeNull();
+    expect(store.useRoute()).toEqual({ screen: 'start', groupId: null });
   });
 });
 

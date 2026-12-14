@@ -251,8 +251,11 @@ export const run = z.strictObject({
 });
 export type Run = z.infer<typeof run>;
 
-/** Kept in the app's settings folder, never in a .ctrs file (§7); projects: project ids. */
-export const projectGroup = z.strictObject({ id: name, name, projects: z.array(name) });
+/**
+ * Kept in the app's settings folder, never in a .ctrs file (§7); projects: project ids; archived: Archive group took its
+ * row out of the sidebar until it or one of its projects is restored (4.1).
+ */
+export const projectGroup = z.strictObject({ id: name, name, projects: z.array(name), archived: z.boolean().default(false) });
 export type ProjectGroup = z.infer<typeof projectGroup>;
 
 export const project = z.strictObject({

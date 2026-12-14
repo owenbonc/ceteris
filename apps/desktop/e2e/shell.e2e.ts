@@ -267,7 +267,7 @@ test('Move to group › New group opens the folded Groups section, and the field
 test('renaming a group hands focus back to its row; collapsing the sidebar focuses Expand', async () => {
   const group = sidebar().getByRole('button', { name: 'Chapter 2', exact: true });
   await group.hover();
-  await sidebar().getByRole('button', { name: 'Chapter 2: group menu, rename or delete' }).click();
+  await sidebar().getByRole('button', { name: 'Chapter 2: group menu, rename, archive or delete' }).click();
   await page.getByRole('menuitem', { name: 'Rename' }).click();
   const field = page.getByRole('textbox', { name: 'Rename the group Chapter 2' });
   await field.fill('Chapter two');
@@ -443,7 +443,7 @@ test('the column holds while the list overflows and shows its scrollbar', async 
   for (const group of added) await invoke(page, 'groups:delete', { groupId: group.id });
   const last = sidebar().getByRole('button', { name: 'Seminar week 24', exact: true });
   await last.hover();
-  await sidebar().getByRole('button', { name: 'Seminar week 24: group menu, rename or delete' }).click();
+  await sidebar().getByRole('button', { name: 'Seminar week 24: group menu, rename, archive or delete' }).click();
   await page.getByRole('menuitem', { name: /Delete group/ }).click();
   await page.getByRole('button', { name: 'Delete group' }).click();
   await expect(sidebar().getByRole('button', { name: 'Seminar week 1', exact: true })).toHaveCount(0);
@@ -610,7 +610,7 @@ test('dragging a heading onto the other section swaps them, and Alt with the arr
   await expect(sidebar().locator('.sr-said')).toHaveText('Groups moved above Projects.');
 });
 
-test('a project archived from its menu leaves the sidebar with its file untouched, shows under Archived, and comes back', async () => {
+test('a project archived from its menu, the open one too, leaves the sidebar with its file untouched, shows under Archived, and comes back; so does a whole group', async () => {
   const target = path.join(dir, 'houses.ctrs');
   const untouched = async () => {
     const { ino, mtimeMs } = await stat(target);
@@ -653,13 +653,44 @@ test('a project archived from its menu leaves the sidebar with its file untouche
   await expect(page.locator('.crumb')).toBeVisible({ timeout: 60_000 });
   await expect(sidebar().getByRole('button', { name: 'House prices', exact: true })).toBeVisible();
   expect(await invoke(page, 'project:archived')).toEqual([]);
-  // The open project offers no Archive: it leaves the sidebar only once closed.
+
+  // The open project archives too: it closes as Close does, writing its file, and the start screen shows.
   const open = sidebar().locator('.sess[aria-expanded]');
   await open.hover();
   await open.locator('xpath=..').locator('.hv').click();
-  await expect(page.getByRole('menu', { name: 'Project menu' })).toBeVisible();
-  await expect(page.getByRole('menuitem', { name: /^Archive/ })).toHaveCount(0);
+  await page.getByRole('menuitem', { name: /^Archive/ }).click();
+  await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible();
+  await expect(row).toHaveCount(0);
+  expect(await invoke(page, 'project:archived')).toHaveLength(1);
+  expect(await invoke(page, 'project:recoverable')).toEqual([]);
+  await page.keyboard.press('ControlOrMeta+k');
+  await expect(palette.getByRole('combobox', { name: 'Search' })).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Shift+Enter');
+  await expect(palette.getByRole('option')).toHaveCount(0);
   await page.keyboard.press('Escape');
+  await expect(row).toBeVisible();
+
+  // Archive group takes the group and its projects out of the sidebar; Search lists them under Archived, by group.
+  const chapter = sidebar().getByRole('button', { name: 'Chapter two', exact: true });
+  const houses = (await invoke(page, 'project:recent')).find((r) => r.name === 'House prices');
+  const chapterId = (await invoke(page, 'groups:list')).find((g) => g.name === 'Chapter two')?.id;
+  await invoke(page, 'groups:move', { projectId: houses?.id ?? '', groupId: chapterId ?? '' });
+  await chapter.hover();
+  await sidebar().getByRole('button', { name: 'Chapter two: group menu, rename, archive or delete' }).click();
+  await page.getByRole('menuitem', { name: /^Archive group/ }).click();
+  await expect(chapter).toHaveCount(0);
+  expect((await invoke(page, 'groups:list')).find((g) => g.name === 'Chapter two')?.archived).toBe(true);
+  await page.keyboard.press('ControlOrMeta+k');
+  await expect(palette.getByRole('combobox', { name: 'Search' })).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(palette.getByRole('option')).toHaveText([/^Chapter two/, /^House prices.*Chapter two/]);
+  await page.keyboard.press('Shift+Enter');
+  await expect(palette.getByRole('option')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(chapter).toBeVisible();
+  await expect(row).toBeVisible();
+  expect(await invoke(page, 'project:archived')).toEqual([]);
   expect(errors).toEqual([]);
 });
 

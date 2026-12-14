@@ -109,14 +109,20 @@ export const channels = {
   'project:delete': { input: projectId, output: z.boolean() },
   // The ids of archived projects, which the sidebar leaves out and Search lists under Archived (4.1).
   'project:archived': { input: none, output: z.array(id) },
-  // Archives a project in the recent list that isn't open, or brings it back; its file is never read or written.
+  // Archives a project in the recent list that isn't open (the renderer closes the open one first), or brings it back with
+  // its group's row; its file is never read or written.
   'project:archive': { input: projectId.extend({ archived: z.boolean() }), output: done },
+  // Shows a project's .ctrs file in the system's file manager, found by its id in main's own list, never a path the
+  // renderer sends; a project with no file, or whose file has gone, answers why.
+  'project:reveal': { input: projectId, output: done },
   'sidebar:get': { input: none, output: sidebarLayout },
   'sidebar:set': { input: sidebarLayout, output: done },
   // Project groups live beside the recent projects list, never in a .ctrs file (§7).
   'groups:list': { input: none, output: z.array(projectGroup) },
   'groups:create': { input: z.strictObject({ name: id }), output: projectGroup },
   'groups:rename': { input: z.strictObject({ groupId: id, name: id }), output: done },
+  // Archive group: every project in it (none of them open) and the group's row; false brings them all back (4.1).
+  'groups:archive': { input: z.strictObject({ groupId: id, archived: z.boolean() }), output: done },
   // Its projects move back to the ungrouped list.
   'groups:delete': { input: z.strictObject({ groupId: id }), output: done },
   // groupId null: out of every group. A project is in at most one group.
