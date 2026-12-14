@@ -134,6 +134,7 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   await page.getByRole('combobox', { name: 'Unit of observation' }).fill('person');
   await page.getByRole('radio', { name: 'Causal effect' }).click();
   await page.getByRole('radio', { name: 'Positive' }).click();
+  await button('No others').click();
   await button('Next: Model').click();
   await expect(heading('Model')).toBeVisible({ timeout: 60_000 });
 

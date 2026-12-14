@@ -126,12 +126,18 @@ test('the details card opens on a click, shows the recipe and summary, and Escap
   await expect(card).toHaveCount(0);
 });
 
-test('Next to Model appears once the reading and the expected sign are set, and opens Model', async () => {
+test('Next to Model appears once the reading and the expected sign are set and No others answers what is built from educ_female, and opens Model', async () => {
   await page.getByRole('combobox', { name: 'Unit of observation' }).fill('person');
   await page.getByRole('radio', { name: 'Causal effect' }).click();
   await expect(next()).toHaveCount(0);
   await page.getByRole('radio', { name: 'Positive' }).click();
   await page.getByRole('textbox', { name: /Why/ }).fill('Women gained more from schooling in the labour market of the 1970s.');
+  const built = page.getByRole('region', { name: 'Are there other terms built from educ_female?' });
+  await expect(built.getByText('Their results stay hidden with educ_female’s until you lock the model.')).toBeVisible();
+  await expect(built.getByText('None found in this dataset.')).toBeVisible({ timeout: 30_000 });
+  await expect(built.getByRole('combobox', { name: 'Add a term built from educ_female' })).toBeVisible();
+  await expect(next()).toHaveCount(0);
+  await built.getByRole('button', { name: 'No others' }).click();
   await expect(next()).toBeVisible();
   await shot('complete');
   await next().click();
@@ -244,6 +250,8 @@ test('after the first estimate the outcome, the variable of interest, the readin
   );
   await expect(page.getByRole('button', { name: 'Variable of interest: educ' })).toBeVisible();
   await expect(page.getByRole('radio', { name: 'Causal effect' })).toBeChecked();
+  await expect(next()).toHaveCount(0);
+  await page.getByRole('button', { name: 'No others' }).click();
   await expect(next()).toBeVisible();
   await shot('asked');
   expect(errors).toEqual([]);

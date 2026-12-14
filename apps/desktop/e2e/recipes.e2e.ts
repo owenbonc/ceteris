@@ -67,6 +67,7 @@ test('with exper as the variable of interest, the loaded expersq is hidden befor
   await page.getByRole('radio', { name: 'Causal effect' }).click();
   await page.getByRole('radio', { name: 'Positive' }).click();
   await page.getByRole('textbox', { name: /Why/ }).fill('Experience builds skills employers pay for.');
+  await page.getByRole('button', { name: 'No others' }).click();
   await page.getByRole('button', { name: 'Next: Model' }).click();
   await expect(page.locator('.top-title')).toHaveText('Model', { timeout: 60_000 });
 

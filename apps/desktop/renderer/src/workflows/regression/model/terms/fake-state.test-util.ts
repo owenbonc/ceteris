@@ -1,6 +1,6 @@
 // A stand-in for the renderer store in component tests: the session and its changes go through @ceteris/project's own
 // operations, and the engine answers from a handler each test sets. Tests mock '../state' with this module.
-import type { Estimand, LogEntry, Project, TermRecipe } from '@ceteris/contracts';
+import type { CardState, ColumnRecipe, Estimand, LogEntry, Project, TermRecipe } from '@ceteris/contracts';
 import * as domain from '@ceteris/project';
 import { useSyncExternalStore } from 'react';
 import { vi } from 'vitest';
@@ -81,6 +81,8 @@ export const actions = {
       update(change.project, change.entries);
     }),
   ),
+  setColumnRecipe: vi.fn((dataset: string, column: string, recipe: ColumnRecipe | null) => run(() => { update(domain.setColumnRecipe(current(), { dataset, column, recipe })); })),
+  setCard: vi.fn((threadId: string, card: CardState) => run(() => { update(domain.setCard(current(), { threadId, card })); })),
   describeColumn: vi.fn((dataset: string, column: string, description: string) => run(() => { update(domain.describeColumn(current(), { dataset, column, description })); })),
   reach: vi.fn((route: { threadId: string; step: 'model' }) => run(() => { update(domain.reach(current(), { threadId: route.threadId, step: route.step })); })),
 };

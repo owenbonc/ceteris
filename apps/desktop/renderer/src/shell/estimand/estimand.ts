@@ -1,12 +1,58 @@
-// The Estimand page's domain (5.4): when the page is complete, and how it says whether the estimand is planned or
-// exploratory, worked out from log.jsonl alone, as the report's marking is.
-import type { Estimand, LogEntry, Project, Thread } from '@ceteris/contracts';
-import { estimandMarking, variableName } from '@ceteris/project';
+// The Estimand page's domain (5.4): when the page is complete, the terms built from the variable of interest it asks
+// about, and how it says whether the estimand is planned or exploratory, worked out from log.jsonl alone, as the
+// report's marking is.
+import { variableRef, type CardState, type ColumnRecipe, type Dataset, type Estimand, type LogEntry, type Project, type Thread, type VariableRef } from '@ceteris/contracts';
+import { columnName, estimandMarking, sameRef, variableName } from '@ceteris/project';
+import { z } from 'zod';
 import { formatPercent } from '../../ui/format';
+import { groupText, recipeText, variablesOf } from '../../workflows/regression/model/terms/recipes';
+import { builtText } from '../datasets/builtFrom';
 import { datasetLabel } from '../tree';
 
 /** Model opens once the outcome, the variable of interest, the reading and the expected sign are set (criterion 5). */
 export const complete = (e: Estimand): boolean => e.outcome !== null && e.focus !== null && e.reading !== null && e.expected !== null;
+
+/** A term the page lists as built from the variable of interest: its name in the frame, and why, where that is known. */
+export type BuiltTerm = { name: string; ref: VariableRef; reason: string };
+
+/**
+ * What the app knows is built from the variable of interest (focus, its frame name), from rule 5's hidden set: terms
+ * built in Ceteris first, then loaded columns in file order, each by its recorded recipe, else as the data showed it.
+ */
+export function builtTerms(dataset: Dataset, focus: string, hidden: ReadonlySet<string>): BuiltTerm[] {
+  const variables = variablesOf(dataset).filter((v) => v.name !== focus && hidden.has(v.name));
+  return [...variables.filter((v) => v.kind === 'built'), ...variables.filter((v) => v.kind !== 'built')].map((v) => ({ name: v.name, ref: v.ref, reason: reasonOf(dataset, v, hidden) }));
+}
+
+function reasonOf(dataset: Dataset, v: ReturnType<typeof variablesOf>[number], hidden: ReadonlySet<string>): string {
+  if (v.recipe) {
+    const { ref, recipe } = v;
+    const dummy = recipe.kind === 'dummies' && 'dummy' in ref && recipe.params.dummies.find((d) => d.id === ref.dummy);
+    return dummy ? groupText(recipe.inputs, dummy.values) : recipeText(recipe);
+  }
+  const column = 'column' in v.ref ? v.ref.column : v.name;
+  const current = dataset.meta.columns.find((c) => c.name === column)?.recipe;
+  const before = dataset.recipeHistory.filter((h) => h.column === column).map((h) => h.recipe).reverse();
+  const recorded = [current, ...before].find((r) => r?.inputs.some((input) => hidden.has(columnName(input, dataset.clean))));
+  if (!recorded) return 'found in the data';
+  return recorded.kind === 'other' ? 'added by you' : builtText(recorded);
+}
+
+/** Another column built from the variable of interest, as Data's Other form of names it (5.1): its inputs gain input. */
+export const addedRecipe = (recipe: ColumnRecipe | undefined, input: string): ColumnRecipe => ({ kind: 'other', inputs: [...new Set([...(recipe?.inputs ?? []), input])], params: {} });
+
+const CONFIRMED = 'built-from';
+const confirmation = z.object({ focus: variableRef, terms: z.array(variableRef) });
+
+/** No others, kept with the estimand's reasoning answers: the variable of interest and the terms listed when it was pressed. */
+export const confirmCard = (focus: VariableRef, terms: readonly BuiltTerm[]): CardState => ({ card: CONFIRMED, status: 'reasoned', answers: { focus, terms: terms.map((t) => t.ref) } });
+
+/** Whether No others still holds: pressed for this variable of interest, and no term has joined the list since. */
+export function confirmed(thread: Thread, terms: readonly BuiltTerm[]): boolean {
+  const parsed = confirmation.safeParse(thread.cards.find((c) => c.card === CONFIRMED)?.answers);
+  if (!parsed.success || !sameRef(parsed.data.focus, thread.estimand.focus)) return false;
+  return terms.every((t) => parsed.data.terms.some((ref) => sameRef(ref, t.ref)));
+}
 
 export type MarkingNote = { exploratory: boolean; text: string };
 

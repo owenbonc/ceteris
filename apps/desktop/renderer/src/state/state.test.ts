@@ -1,6 +1,7 @@
 import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectGroup, type ProjectPlace, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import { EngineError, type Bridge, type Restore } from '@ceteris/engine-bridge';
 import { modelLabel } from '@ceteris/project';
+import { addedRecipe } from '../shell/estimand/estimand';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -485,6 +486,17 @@ describe('a column’s type', () => {
     expect(session().project.runs).toBe(runs);
     expect(session().log).toHaveLength(entries);
     expect(main.copies.get(session().project.id)?.project).toEqual(session().project);
+  });
+});
+
+describe('the Estimand page’s Add a term', () => {
+  it('hides the column it names with the variable of interest until the lock (rule 5, 5.4)', async () => {
+    const threadId = await ready();
+    await store.actions.setColumnRecipe(file, 'exper', addedRecipe(undefined, 'educ'));
+    const { run, view } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    expect(view.coefs.find((c) => c.term === 'exper')).toMatchObject({ state: 'hidden' });
+    const shown = await store.actions.lock(threadId, run.id, []);
+    expect(shown.coefs.find((c) => c.term === 'exper')).toMatchObject({ state: 'shown' });
   });
 });
 

@@ -17,7 +17,7 @@ import type {
   Visibility,
 } from '@ceteris/contracts';
 import type { EstimateResult, HelperResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
-import { builtFrom, columnRecipes, datasetColumns, datasetOf, sameValue, variableName, type BuiltColumn } from '@ceteris/project';
+import { columnRecipes, datasetColumns, datasetOf, hiddenFrom, sameValue, variableName, type BuiltColumn } from '@ceteris/project';
 import type { EngineClient } from './client';
 import { helperTerms, helperView, runView, testTerms, testView, visibility } from './mask';
 
@@ -213,15 +213,9 @@ export class Bridge {
     if (session !== this.#session) throw new Error('Another project was opened before this finished.');
   }
 
-  /**
-   * Rule 5's hidden set for a run: the focus and what the recorded recipes build from it, then every column of the run's
-   * frame the data show is built from those, row by row, and the terms built from that, until nothing new is found.
-   */
+  /** Rule 5's hidden set for a run, on the run's own frame. */
   async #hidden(context: RunContext, session: number): Promise<Set<string>> {
-    const found: BuiltColumn[] = [];
-    for (;;) {
-      const hidden = builtFrom(context.focus, context.recipes, [...context.columns, ...found]);
-      const focus = [...hidden].sort();
+    const found = async (focus: string[]) => {
       const id = JSON.stringify([context.key, focus]);
       let columns = this.#builtFromFocus.get(id);
       if (!columns) {
@@ -229,10 +223,9 @@ export class Bridge {
         this.#live(session);
         this.#builtFromFocus.set(id, columns);
       }
-      const fresh = columns.filter((name) => !hidden.has(name));
-      if (fresh.length === 0) return hidden;
-      found.push(...fresh.map((name) => ({ name, inputs: [context.focus] })));
-    }
+      return columns;
+    };
+    return (await hiddenFrom(context.focus, context.recipes, context.columns, found)).hidden;
   }
 
   async #view(context: RunContext, held: Held, session: number): Promise<RunView> {

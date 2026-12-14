@@ -152,6 +152,7 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
   await page.getByRole('combobox', { name: 'Unit of observation' }).fill('person');
   await page.getByRole('radio', { name: 'Causal effect' }).click();
   await page.getByRole('radio', { name: 'Positive' }).click();
+  await page.getByRole('button', { name: 'No others' }).click();
   await page.getByRole('button', { name: 'Next: Model' }).click();
   await expect(page.locator('.top-title')).toHaveText('Model', { timeout: 60_000 });
   // Built and estimated on Model, which hands over to Check.
