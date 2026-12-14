@@ -1,5 +1,5 @@
 import type { Dataset, LogEntry, Project } from '@ceteris/contracts';
-import { addDataset, createProject, editEstimand, lock, newEstimand, reach, recordRun, type Change } from '@ceteris/project';
+import { addDataset, confirmCard, createProject, editEstimand, lock, newEstimand, reach, recordRun, setCard, threadOf, type Change } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -138,6 +138,8 @@ test('Next to Model appears once the reading and the expected sign are set and N
   await expect(built.getByRole('combobox', { name: 'Add a term built from educ_female' })).toBeVisible();
   await expect(next()).toHaveCount(0);
   await built.getByRole('button', { name: 'No others' }).click();
+  await expect(built.getByRole('status')).toHaveText('No others, confirmed');
+  await expect(built.getByRole('status')).toBeFocused();
   await expect(next()).toBeVisible();
   await shot('complete');
   await next().click();
@@ -193,6 +195,7 @@ function story(): { project: Project; entries: LogEntry[] } {
       expected: { sign: '+', why: 'Schooling raises productivity.', at: at(4) },
     },
   });
+  project = setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) });
   project = reach(project, { threadId: 't1', step: 'model' });
   const run = { id: 'A', threadId: 't1', createdAt: at(5), spec: { outcome: 'wage', regressors: ['educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
   apply(recordRun(project, { run, clean: [], terms: [], n: 5, now: at(5) }));

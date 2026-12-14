@@ -1,7 +1,7 @@
 // The top bar's order, the sidebar's two folding sections and the macOS title strip (SPEC 4.1, §6), on three projects
 // seeded with the domain's own functions: one in a group with a run to check, two in no group.
 import type { ColumnMeta, LogEntry, Project } from '@ceteris/contracts';
-import { addDataset, createProject, editEstimand, newEstimand, reach, recordRun } from '@ceteris/project';
+import { addDataset, confirmCard, createProject, editEstimand, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -53,7 +53,7 @@ async function seed(id: string, name: string, groupId: string | null, checked: b
     });
     const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], se: 'HC1' as const }, pipelineHash: empty, recipeHash: empty, tests: [] };
     project = step(recordRun(project, { run, clean: [], terms: [], n: 526, now: at(4) }));
-    project = reach(reach(project, { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
+    project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
   }
   await invoke(page, 'project:create', { project: created, groupId });
   await invoke(page, 'project:addData', { projectId: id, hash, name: 'wage1.csv', bytes: new Uint8Array(bytes) });

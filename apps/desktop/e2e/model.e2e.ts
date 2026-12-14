@@ -2,7 +2,7 @@
 // test, change the SE type, and fold a long equation. The estimand page is another builder's, so the project is seeded
 // with the domain's own functions and opened as a double-click on its file would.
 import type { Channel, ChannelInput, ColumnMeta, Project, TermRecipe } from '@ceteris/contracts';
-import { addDataset, createProject, editEstimand, newEstimand, reach, recordRun } from '@ceteris/project';
+import { addDataset, confirmCard, createProject, editEstimand, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -85,7 +85,9 @@ async function seed(): Promise<string> {
     reading: 'causal' as const,
     expected: { sign: '+' as const, at: at(3) },
   };
-  const women = newEstimand(reach(editEstimand(asked.project, { threadId: 't1', estimand }), { threadId: 't1', step: 'model' }), {
+  /** No others on the estimand's page (5.4), as the user presses it before Model. */
+  const confirmed = (p: Project) => setCard(p, { threadId: 't1', card: confirmCard(threadOf(p, 't1')) });
+  const women = newEstimand(reach(confirmed(editEstimand(asked.project, { threadId: 't1', estimand })), { threadId: 't1', step: 'model' }), {
     threadId: 't2',
     text: 'Is the return to education higher for women?',
     dataset: hash,

@@ -1,6 +1,6 @@
 import type { Channel, ChannelInput, ColumnMeta, Project } from '@ceteris/contracts';
 import type { RunResults } from '@ceteris/contracts/engine';
-import { addDataset, createProject, editEstimand, newEstimand, reach } from '@ceteris/project';
+import { addDataset, confirmCard, createProject, editEstimand, newEstimand, reach, setCard, threadOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { unzipSync } from 'fflate';
 import { createHash } from 'node:crypto';
@@ -29,7 +29,9 @@ async function seed(file: string): Promise<void> {
   const added = addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
   const asked = newEstimand(added.project, { threadId: 't1', text: question, dataset: hash, now: at(2) });
   const estimand = { text: question, outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal' as const, expected: { sign: '+' as const, at: at(3) } };
-  const project: Project = reach(editEstimand(asked.project, { threadId: 't1', estimand }), { threadId: 't1', step: 'model' });
+  /** No others on the estimand's page (5.4), as the user presses it before Model. */
+  const confirmed = (p: Project) => setCard(p, { threadId: 't1', card: confirmCard(threadOf(p, 't1')) });
+  const project: Project = reach(confirmed(editEstimand(asked.project, { threadId: 't1', estimand })), { threadId: 't1', step: 'model' });
   await invoke('project:create', { project: created, groupId: null });
   await invoke('project:addData', { projectId: created.id, hash, name: 'wage1.csv', bytes: new Uint8Array(bytes) });
   await invoke('project:appendLog', { projectId: created.id, entries: [...added.entries, ...asked.entries] });

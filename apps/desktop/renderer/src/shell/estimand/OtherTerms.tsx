@@ -1,5 +1,5 @@
 // The Estimand page's question about terms built from the variable of interest (5.4): what the app knows, Add a term
-// for a column it can't know, and No others, which the page needs before Model while the estimand isn't locked.
+// for a column it can't know, and No others, which the page needs before Model.
 import type { Dataset, Thread, VariableRef } from '@ceteris/contracts';
 import { builtFrom, columnName, confirmCard, datasetColumns, hiddenFrom } from '@ceteris/project';
 import { useEffect, useRef, useState } from 'react';

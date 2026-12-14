@@ -3,7 +3,7 @@
 // opened as a double-click on its file would; the app's engine refits both runs. Then read Result, add a hypothesis
 // test, see the standard robustness rows fill in, add a run from History through the real menu, and unlock.
 import type { CeterisApi, ChannelInput, ColumnMeta, DatasetMeta, LogEntry, ModelSpec, Project, TermRecipe } from '@ceteris/contracts';
-import { addDataset, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun } from '@ceteris/project';
+import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -88,7 +88,9 @@ async function seed(): Promise<string> {
     reading: 'causal' as const,
     expected: { sign: '+' as const, at: at(3) },
   };
-  let project: Project = reach(reach(editEstimand(asked.project, { threadId: 't1', estimand }), { threadId: 't1', step: 'model' }), {
+  /** No others on the estimand's page (5.4), as the user presses it before Model. */
+  const confirmed = (p: Project) => setCard(p, { threadId: 't1', card: confirmCard(threadOf(p, 't1')) });
+  let project: Project = reach(reach(confirmed(editEstimand(asked.project, { threadId: 't1', estimand })), { threadId: 't1', step: 'model' }), {
     threadId: 't1',
     step: 'check',
   });
