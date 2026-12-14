@@ -1,4 +1,5 @@
 import time
+from collections.abc import Callable
 
 import numpy as np
 import pandas as pd
@@ -19,6 +20,510 @@ def one_row_off(column: pd.Series, by: float = 1) -> pd.Series:
     off = column.astype(float).copy()
     off[OFF] += by
     return off
+
+
+type Build = Callable[[Callable[[str], pd.DataFrame]], pd.DataFrame]
+
+
+def base(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    return data("wage1")[
+        ["wage", "educ", "exper", "tenure", "female", "married", "nonwhite", "south", "west", "northcen"]
+    ]
+
+
+def regions(frame: pd.DataFrame) -> np.ndarray:
+    return np.select([frame.south == 1, frame.west == 1, frame.northcen == 1], ["S", "W", "NC"], "NE")
+
+
+def wage1_with(**made: Callable[[pd.DataFrame], object]) -> Build:
+    """WAGE1's main columns with each new column made from them, in order."""
+
+    def build(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+        frame = base(data).copy()
+        for name, make in made.items():
+            frame[name] = make(frame)
+        return frame
+
+    return build
+
+
+def present_on(count: int, column: pd.Series) -> pd.Series:
+    return column.astype(float).where(column.index < count)
+
+
+def synthetic(**made: Callable[[pd.DataFrame], object]) -> Build:
+    """2,000 rows: x to 2 decimals, z, a 0/1 d and a three-category text g; then each new column made from them."""
+
+    def build(_: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+        frame = pd.DataFrame(
+            {
+                "x": rng(30).uniform(1, 30, ROWS).round(2),
+                "z": rng(31).normal(size=ROWS).round(2),
+                "d": rng(32).integers(0, 2, ROWS),
+                "g": np.array(["a", "b", "c"])[np.arange(ROWS) % 3],
+            }
+        )
+        for name, make in made.items():
+            frame[name] = make(frame)
+        return frame
+
+    return build
+
+
+def occupations3(text: bool) -> Build:
+    """Nurse women only, clerk both sexes, miner men only."""
+
+    def build(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+        frame = base(data).copy()
+        draw = rng(33).random(len(frame))
+        occ = np.where(
+            frame.female == 1, np.where(draw < 0.4, "nurse", "clerk"), np.where(draw < 0.5, "clerk", "miner")
+        )
+        if text:
+            frame["occ"] = occ
+        for name in ("nurse", "clerk", "miner"):
+            frame[name] = (occ == name).astype(int)
+        return frame
+
+    return build
+
+
+def regions3(text: bool) -> Build:
+    """South, west and north (WAGE1's northcen and east together), as text and as dummies."""
+
+    def build(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+        frame = base(data).drop(columns="northcen")
+        region = np.select([frame.south == 1, frame.west == 1], ["S", "W"], "N")
+        if text:
+            frame["region"] = region
+        return frame.assign(reg_W=(region == "W").astype(int), reg_N=(region == "N").astype(int))
+
+    return build
+
+
+def statuses(text: bool, dummies: bool) -> Build:
+    """Sex by marital status, which splits sex, instead of married."""
+
+    def build(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+        frame = base(data)
+        status = np.where(frame.female == 1, "F", "M") + np.where(frame.married == 1, "m", "s")
+        frame = frame.drop(columns="married")
+        if text:
+            frame["status"] = status
+        if dummies:
+            frame = frame.assign(**{f"st_{s}": (status == s).astype(int) for s in ("Mm", "Fm", "Fs")})
+        return frame
+
+    return build
+
+
+def with_rows(rows: list[int], **values: list[float]) -> Build:
+    """WAGE1's main columns and numeric columns present only on the given rows."""
+
+    def build(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+        frame = base(data).copy()
+        for name, on in values.items():
+            frame[name] = np.nan
+            frame.loc[frame.index[rows], name] = on
+        return frame
+
+    return build
+
+
+def as_shipped(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    return data("wage1")
+
+
+def ceosal1(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    return data("ceosal1")
+
+
+def first_rows_copy(count: int) -> Build:
+    return wage1_with(first=lambda f: f.educ.where(f.index < count, rng(34).integers(0, 20, len(f))))
+
+
+def rounded(top: int, missing_tenth: bool = False) -> Build:
+    """y, a number to 2 decimals, and yr, y rounded to whole numbers: top values; or top where y is present and one
+    more only where it isn't."""
+
+    def build(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+        y = pd.Series(rng(41).uniform(0.51, top + 0.49, ROWS)).round(2)
+        frame = synthetic(y=lambda _: y, yr=lambda _: y.round())(data)
+        if missing_tenth:
+            frame["y"] = y.where(y.index % 10 != 0)
+            frame["yr"] = frame.yr.where(y.index % 10 != 0, top + 1)
+        return frame
+
+    return build
+
+
+SIX_OCCUPATIONS = ["occ", "occ_clerk", "occ_labor", "occ_manager", "occ_nurse", "occ_sales", "occ_teacher"]
+
+
+def six_occupations(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    frame = base(data).copy()
+    occ = rng(35).choice(["clerk", "sales", "manager", "teacher", "labor"], size=len(frame))
+    frame["occ"] = np.where((frame.female == 1) & (rng(36).random(len(frame)) < 0.1), "nurse", occ)
+    return frame.assign(**{f"occ_{k}": (frame.occ == k).astype(int) for k in sorted(set(frame.occ))})
+
+
+def retired_men(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    frame = base(data).copy()
+    status = rng(37).choice(["employed", "unemployed", "retired"], size=len(frame))
+    women = frame.female.to_numpy() == 1
+    status[women] = np.where(rng(38).random(women.sum()) < 0.5, "employed", "unemployed")
+    return frame.assign(status=status, **{f"st_{k}": (status == k).astype(int) for k in ("employed", "retired")})
+
+
+def regions4(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    frame = base(data)
+    region = regions(frame)
+    return frame.assign(region=region, **{f"reg_{k}": (region == k).astype(int) for k in ("S", "W", "NC", "NE")})
+
+
+def one_sided_occupations(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    """Four occupations each held by one sex only, two for each: a category column that splits sex."""
+    frame = base(data).copy()
+    draw = rng(39).random(len(frame)) < 0.5
+    occ = np.where(frame.female == 1, np.where(draw, "nurse", "teacher"), np.where(draw, "miner", "driver"))
+    return frame.assign(**{name: (occ == name).astype(int) for name in ("nurse", "teacher", "miner", "driver")})
+
+
+def textbook(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    f = base(data)
+    return f.assign(
+        marrmale=(1 - f.female) * f.married, marrfem=f.female * f.married, singfem=f.female * (1 - f.married)
+    )
+
+
+def three_marital_statuses(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    """married coded 0 single, 1 married, 2 divorced; single women narrow female by married's 0."""
+    f = base(data).copy()
+    f["married"] = np.where((f.married == 0) & (rng(40).random(len(f)) < 0.3), 2, f.married)
+    return f.assign(singfem=((f.female == 1) & (f.married == 0)).astype(int))
+
+
+def coded_sex(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    sex, married = rng(5).integers(1, 3, ROWS), rng(6).integers(0, 2, ROWS)
+    return pd.DataFrame({"sex": sex, "married": married, "marrfem": ((sex == 2) & (married == 1)).astype(int)})
+
+
+def status_codes(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    f = base(data)
+    return f.assign(status=1 + f.female * 2 + f.married)
+
+
+def text_id(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    f = base(data)
+    return f.assign(person=[f"p{i:04d}" for i in range(len(f))], const=1, id=np.arange(len(f)))
+
+
+def controls(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    w = data("wage1")
+    return w.assign(
+        femeduc=w.female * w.educ,
+        id=np.arange(len(w)),
+        count=rng(24).poisson(12, len(w)),
+        tsq10=(w.tenure**2 / 10).round(),
+        tenure_exper=w.tenure * w.exper,
+        educ_like=w.educ + pd.Series(rng(12).normal(scale=0.5, size=len(w))).round(3),
+        ones=1.0,
+        lwage_copy=w.lwage,
+    )
+
+
+def flag(rows: list[int]) -> Build:
+    def build(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+        frame = base(data).copy()
+        frame["flag"] = 0
+        frame.loc[frame.index[rows], "flag"] = 1
+        return frame
+
+    return build
+
+
+EVERY_COLUMN = ["wage", "educ", "exper", "tenure", "female", "married", "nonwhite", "south", "west", "northcen"]
+
+
+def others(focus: str, *more: str) -> list[str]:
+    return [c for c in EVERY_COLUMN if c != focus] + list(more)
+
+
+# One row per case: the frame and how its columns are made, the focus, the columns, and whether rule 5 must hide them.
+# Hide rows are built columns that must not leak; show rows are controls that must not be hidden by coincidence.
+CASES: list[tuple[str, Build, str, list[str], bool]] = [
+    # Through Pyodide and the Bridge too (host.test.ts), first three of each direction.
+    (
+        "product with a dummy rare on most rows",
+        wage1_with(educ_nonwhite=lambda f: f.educ * f.nonwhite),
+        "educ",
+        ["educ_nonwhite"],
+        True,
+    ),
+    (
+        "a mutual pair and what either builds",
+        wage1_with(male=lambda f: 1 - f.female, femeduc=lambda f: f.female * f.educ),
+        "male",
+        ["female", "femeduc"],
+        True,
+    ),
+    (
+        "a copy placed first and the square",
+        lambda d: d("wage1").assign(years=lambda w: w.exper)[["years", *d("wage1").columns]],
+        "exper",
+        ["years", "expersq"],
+        True,
+    ),
+    ("a column present on 2 rows", with_rows([3, 100], sparse=[7.5, 1.25]), "educ", others("educ", "sparse"), False),
+    (
+        "west, a region, under south with 3 regions",
+        regions3(text=True),
+        "south",
+        ["west", "region", "reg_W", "reg_N"],
+        False,
+    ),
+    (
+        "3 occupations, one women only, one men only",
+        occupations3(text=True),
+        "female",
+        ["occ", "nurse", "clerk", "miner"],
+        False,
+    ),
+    # Products, powers, logs and constant multiples.
+    ("female times educ", wage1_with(fe=lambda f: f.female * f.educ), "female", ["fe"], True),
+    ("educ times exper", wage1_with(ee=lambda f: f.educ * f.exper), "educ", ["ee"], True),
+    (
+        "educ squared, educ times 10",
+        wage1_with(sq=lambda f: f.educ**2, e10=lambda f: f.educ * 10),
+        "educ",
+        ["sq", "e10"],
+        True,
+    ),
+    (
+        "log wage to 6 decimals, twice log wage",
+        wage1_with(l6=lambda f: np.log(f.wage).round(6), l2=lambda f: 2 * np.log(f.wage)),
+        "wage",
+        ["l6", "l2"],
+        True,
+    ),
+    ("WAGE1's float32 lwage", as_shipped, "wage", ["lwage"], True),
+    (
+        "wage over 1000, float32 1.07 wage",
+        wage1_with(k=lambda f: f.wage / 1000, f32=lambda f: (f.wage * 1.07).astype(np.float32).astype(float)),
+        "wage",
+        ["k", "f32"],
+        True,
+    ),
+    ("square root of wage (the focus is its square)", wage1_with(r=lambda f: np.sqrt(f.wage)), "wage", ["r"], True),
+    ("exp(educ/10)", wage1_with(e=lambda f: np.exp(f.educ / 10)), "educ", ["e"], True),
+    ("round(wage), 22 values", wage1_with(r=lambda f: f.wage.round()), "wage", ["r"], True),
+    ("round(exper squared / 10)", wage1_with(e=lambda f: (f.exper**2 / 10).round()), "exper", ["e"], True),
+    (
+        "fixpoint: educ squared times exper, its log",
+        wage1_with(
+            sq=lambda f: f.educ**2, sqx=lambda f: f.sq * f.exper, lsq=lambda f: np.log(f.sq.where(f.sq > 0)).round(6)
+        ),
+        "educ",
+        ["sq", "sqx", "lsq"],
+        True,
+    ),
+    (
+        "female times educ missing on every 7th row",
+        wage1_with(fe=lambda f: (f.female * f.educ).where(f.index % 7 != 0)),
+        "female",
+        ["fe"],
+        True,
+    ),
+    (
+        "a copy of educ present on the first 20 rows only",
+        wage1_with(c=lambda f: present_on(20, f.educ)),
+        "educ",
+        ["c"],
+        True,
+    ),
+    ("the focus a one-to-one form of exper", as_shipped, "expersq", ["exper"], True),
+    ("the focus the log of sales", ceosal1, "lsales", ["sales"], True),
+    ("the focus sales, its log", ceosal1, "sales", ["lsales"], True),
+    (
+        "female times wage and its log, on women only",
+        wage1_with(fw=lambda f: f.female * f.wage, lfw=lambda f: np.log(f.fw.where(f.fw > 0))),
+        "female",
+        ["fw", "lfw"],
+        True,
+    ),
+    (
+        "wage beside the log of female times wage",
+        wage1_with(fw=lambda f: f.female * f.wage, lfw=lambda f: np.log(f.fw.where(f.fw > 0))),
+        "female",
+        ["wage", "lwage"],
+        False,
+    ),
+    ("educ for women only", wage1_with(c=lambda f: f.educ.where(f.female == 1)), "female", ["c"], False),
+    (
+        "educ for the married only",
+        wage1_with(c=lambda f: f.educ.where(f.married == 1)),
+        "married",
+        ["c", "educ"],
+        False,
+    ),
+    # Dummies, combinations and category columns.
+    (
+        "1 + female, 1 - female",
+        wage1_with(sex=lambda f: 1 + f.female, male=lambda f: 1 - f.female),
+        "female",
+        ["sex", "male"],
+        True,
+    ),
+    ("sex as text", wage1_with(sex=lambda f: np.where(f.female == 1, "F", "M")), "female", ["sex"], True),
+    (
+        "a region's dummy, 0 where the text region focus is missing",
+        wage1_with(region=lambda f: pd.Series(regions(f)).where(f.index % 9 != 0), r_south=lambda f: f.south),
+        "region",
+        ["r_south"],
+        True,
+    ),
+    (
+        "a region's dummy and the loaded regions under a text region",
+        wage1_with(region=regions, r_south=lambda f: (f.region == "S").astype(int)),
+        "region",
+        ["r_south", "south", "west", "northcen"],
+        True,
+    ),
+    (
+        "married women, married men",
+        wage1_with(mf=lambda f: f.married * f.female, mm=lambda f: f.married * (1 - f.female)),
+        "female",
+        ["mf", "mm"],
+        True,
+    ),
+    ("single women beside married women and men", textbook, "female", ["marrmale", "marrfem", "singfem"], True),
+    ("the same under married", textbook, "married", ["marrmale", "marrfem", "singfem"], True),
+    ("single women when married has three codes", three_marital_statuses, "female", ["singfem"], True),
+    ("married women by a 1/2 sex code, under married", coded_sex, "married", ["marrfem"], True),
+    ("married women by a 1/2 sex code, under sex", coded_sex, "sex", ["marrfem"], True),
+    (
+        "a text status that splits sex",
+        statuses(text=True, dummies=True),
+        "female",
+        ["status", "st_Mm", "st_Fm", "st_Fs"],
+        True,
+    ),
+    (
+        "status dummies without the text",
+        statuses(text=False, dummies=True),
+        "female",
+        ["st_Mm", "st_Fm", "st_Fs"],
+        True,
+    ),
+    ("a status coded 1 to 4", status_codes, "female", ["status"], True),
+    (
+        "four occupations each held by one sex",
+        one_sided_occupations,
+        "female",
+        ["nurse", "teacher", "miner", "driver"],
+        True,
+    ),
+    ("6 occupations, nurse women only", six_occupations, "female", SIX_OCCUPATIONS, False),
+    ("retired men only", retired_men, "female", ["status", "st_employed", "st_retired"], False),
+    ("4 regions under south: south's copy", regions4, "south", ["reg_S"], True),
+    (
+        "4 regions under south: the others",
+        regions4,
+        "south",
+        ["region", "reg_W", "reg_NC", "reg_NE", "west", "northcen"],
+        False,
+    ),
+    ("3 regions as dummies only", regions3(text=False), "south", ["west", "reg_W", "reg_N"], False),
+    ("3 occupations as dummies only", occupations3(text=False), "female", ["nurse", "clerk", "miner"], False),
+    (
+        "west beside a south-or-west dummy",
+        wage1_with(sunbelt=lambda f: f.south | f.west),
+        "south",
+        ["west", "sunbelt"],
+        False,
+    ),
+    ("a 0/1 present on 2 rows", with_rows([3, 100], note=[0, 1]), "female", others("female", "note"), False),
+    ("a one-row flag", flag([5]), "female", ["flag"], False),
+    ("a two-row flag", flag([5, 9]), "educ", ["flag"], False),
+    # Controls.
+    (
+        "WAGE1 as shipped under female",
+        as_shipped,
+        "female",
+        others("female", "lwage", "expersq", "tenursq", "numdep", "smsa", "profocc"),
+        False,
+    ),
+    (
+        "WAGE1 as shipped under educ",
+        as_shipped,
+        "educ",
+        others("educ", "lwage", "expersq", "tenursq", "numdep", "smsa", "profocc"),
+        False,
+    ),
+    ("WAGE1 as shipped under exper: the square", as_shipped, "exper", ["expersq"], True),
+    (
+        "WAGE1 as shipped under exper: the rest",
+        as_shipped,
+        "exper",
+        others("exper", "lwage", "tenursq", "numdep"),
+        False,
+    ),
+    ("a constant, a number id and a text id", text_id, "female", ["const", "id", "person"], False),
+    ("equal to educ on the first 20 rows, random after", first_rows_copy(20), "educ", ["first"], False),
+    ("equal to educ on the first 400 rows, random after", first_rows_copy(400), "educ", ["first"], False),
+    (
+        "controls, an id, a count, a control's rounded square, a correlate",
+        controls,
+        "educ",
+        ["id", "count", "tsq10", "tenure_exper", "educ_like", "ones", "lwage_copy"],
+        False,
+    ),
+    ("the same under educ: the interaction", controls, "educ", ["femeduc"], True),
+    ("the same under female: the interaction", controls, "female", ["femeduc"], True),
+    (
+        "the same under female: the rest",
+        controls,
+        "female",
+        ["id", "count", "tsq10", "tenure_exper", "educ_like"],
+        False,
+    ),
+    # One row either side of every threshold.
+    ("a line on 12 rows", synthetic(c=lambda f: present_on(12, 3 * f.x + 1)), "x", ["c"], True),
+    ("a line on 11 rows", synthetic(c=lambda f: present_on(11, 3 * f.x + 1)), "x", ["c"], False),
+    ("a product on 10 rows", synthetic(c=lambda f: present_on(10, f.x * f.z)), "x", ["c"], True),
+    ("a product on 9 rows", synthetic(c=lambda f: present_on(9, f.x * f.z)), "x", ["c"], False),
+    (
+        "a category's dummy on 13 rows (3 categories)",
+        synthetic(c=lambda f: present_on(13, (f.g == "a").astype(int))),
+        "g",
+        ["c"],
+        True,
+    ),
+    (
+        "a category's dummy on 12 rows (3 categories)",
+        synthetic(c=lambda f: present_on(12, (f.g == "a").astype(int))),
+        "g",
+        ["c"],
+        False,
+    ),
+    ("y rounded, 10 values", rounded(10), "y", ["yr"], True),
+    ("y rounded, 9 values", rounded(9), "y", ["yr"], False),
+    (
+        "y rounded, 9 values where y is present, a tenth where it isn't",
+        rounded(9, missing_tenth=True),
+        "y",
+        ["yr"],
+        False,
+    ),
+]
+
+
+@pytest.mark.parametrize(("build", "focus", "columns", "hide"), [pytest.param(*c[1:], id=c[0]) for c in CASES])
+def test_battery(build: Build, focus: str, columns: list[str], hide: bool, wooldridge_data):
+    frame = build(wooldridge_data)
+    assert set(columns) <= set(frame.columns)
+    hidden = set(built_from(frame, [focus]))
+    assert {c: c in hidden for c in columns} == dict.fromkeys(columns, hide)
 
 
 def test_a_loaded_interaction_with_a_dummy_rare_on_a_few_rows_is_built_from_the_focus(wage1):
