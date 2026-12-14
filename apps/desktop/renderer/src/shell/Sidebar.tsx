@@ -26,7 +26,6 @@ import { ExportMenu } from './report/exports';
 import { SEARCH_KEY, SearchPalette, isSearchKey, mac } from './SidebarSearch';
 import { STAGES, STEP_NAMES, datasetChip, foldedTo, library, projectTree, type EstimandEntry, type ProjectRow } from './tree';
 
-/** Show in Finder in each system's own words (4.1). */
 const SHOW_FILE = mac ? 'Show in Finder' : navigator.userAgent.includes('Windows') ? 'Show in Explorer' : 'Show in folder';
 
 /** Import project's words (4.1): it opens a saved file where it is, so it never says Open project or Open file. */
@@ -631,7 +630,7 @@ function Expanded({
                           Rename
                         </MenuItem>
                         <MenuSeparator />
-                        <MenuItem icon="archive" hint="With every project in it; find them in Search, under Archived" onClick={() => { attempt(actions.archiveGroup(group.id, true)); }}>
+                        <MenuItem icon="archive" hint="With every project in it, closing the open one if it is here; find them in Search, under Archived" onClick={() => { attempt(actions.archiveGroup(group.id, true)); }}>
                           Archive group
                         </MenuItem>
                         <MenuItem icon="trash" hint="Its projects move to Projects" onClick={() => { setDeleting(group); }}>

@@ -971,6 +971,19 @@ describe('archiving the open project', () => {
     expect(store.useRoute()).toEqual({ screen: 'start', groupId: null });
   });
 
+  it('leaves the project open and unarchived when its close fails, and says why', async () => {
+    await ready();
+    const { project } = session();
+    main.groups.push({ id: 'g', name: 'Dissertation', projects: [], archived: false });
+    await store.actions.moveToGroup(project.id, 'g');
+    main.closeFails(new Error('Ceteris couldn’t write returns.ctrs: the disk is full.'));
+    await expect(store.actions.archiveProject(project.id, true)).rejects.toThrow('the disk is full');
+    await expect(store.actions.archiveGroup('g', true)).rejects.toThrow('the disk is full');
+    expect(main.sent('project:archive')).toEqual([]);
+    expect(main.sent('groups:archive')).toEqual([]);
+    expect(store.useSession()?.project.id).toBe(project.id);
+  });
+
   it('Archive group closes the open project when the group holds it, then archives the group', async () => {
     await ready();
     const { project } = session();

@@ -113,7 +113,6 @@ export function libraryFile(userData: string) {
         const others = l.archived.filter((id) => id !== projectId);
         return archived ? { ...l, archived: [...others, projectId] } : { ...l, archived: others, groups: unhideGroupOf(l.groups, projectId) };
       }),
-    /** Archive group: the group's row and every project in it; false brings them all back. */
     archiveGroup: (groupId: string, archived: boolean) =>
       update((l) => {
         const { projects } = groupOf(l.groups, groupId);

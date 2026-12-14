@@ -572,7 +572,6 @@ export const actions = {
     await refreshLibrary();
   },
 
-  /** Archive group, closing the open project first when the group holds it; false brings the group and its projects back. */
   async archiveGroup(groupId: string, archived: boolean): Promise<void> {
     const openId = state.session?.project.id;
     if (archived && openId !== undefined && state.groups.find((g) => g.id === groupId)?.projects.includes(openId)) await close();
@@ -580,7 +579,6 @@ export const actions = {
     await refreshLibrary();
   },
 
-  /** Show in Finder: main finds the project's file by its id. */
   async revealProject(projectId: string): Promise<void> {
     await api().invoke('project:reveal', { projectId });
   },
