@@ -168,7 +168,7 @@ test('files asked to open back to back open one at a time: the last is open and 
   for (const [id, name] of [['a', 'Alpha'], ['b', 'Beta']] as const) {
     const meta = { name: 'synthetic.csv', format: 'csv' as const, rows: 4, hash, columns: [] };
     const project = createProject({ id, name, track: 'data-first', now: at(0) });
-    const added = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], logHistory: [] }, now: at(1) });
+    const added = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
     await invoke('project:create', { project, groupId: null });
     await invoke('project:addData', { projectId: id, hash, name: 'synthetic.csv', bytes: csv });
     await invoke('project:appendLog', { projectId: id, entries: added.entries });
