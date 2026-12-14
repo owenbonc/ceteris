@@ -31,7 +31,7 @@ const at = (minute: number) => `2026-12-12T14:${String(minute).padStart(2, '0')}
 function story() {
   const meta = { name: 'synthetic.csv', format: 'csv' as const, rows: 4, hash, columns: [] };
   const added = addDataset(createProject({ id: 'e2e', name: 'Synthetic wages', track: 'data-first', now: at(0) }), {
-    dataset: { meta, clean: [], terms: [], overlap: [], logHistory: [] },
+    dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] },
     now: at(1),
   });
   const created = newEstimand(added.project, { threadId: 't1', text: 'Does schooling raise wages?', dataset: hash, now: at(2) });
@@ -168,7 +168,7 @@ test('files asked to open back to back open one at a time: the last is open and 
   for (const [id, name] of [['a', 'Alpha'], ['b', 'Beta']] as const) {
     const meta = { name: 'synthetic.csv', format: 'csv' as const, rows: 4, hash, columns: [] };
     const project = createProject({ id, name, track: 'data-first', now: at(0) });
-    const added = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], logHistory: [] }, now: at(1) });
+    const added = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
     await invoke('project:create', { project, groupId: null });
     await invoke('project:addData', { projectId: id, hash, name: 'synthetic.csv', bytes: csv });
     await invoke('project:appendLog', { projectId: id, entries: added.entries });

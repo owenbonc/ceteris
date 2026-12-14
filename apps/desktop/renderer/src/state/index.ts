@@ -8,6 +8,7 @@ import {
   type CeterisApi,
   type ChannelOutput,
   type CleanBlock,
+  type ColumnRecipe,
   type DatasetMeta,
   type DatasetStep,
   type Estimand,
@@ -442,7 +443,7 @@ async function started({ question, dataset, groupId }: StartInput): Promise<void
     await api().invoke('project:create', { project, groupId });
     if (loaded) await api().invoke('project:addData', { projectId: project.id, hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes });
     enter({ project, path: null, log: [], warnings: [], place: null }, state.route);
-    const added = loaded ? domain.addDataset(project, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [], logHistory: [] }, now: at }) : { project, entries: [] };
+    const added = loaded ? domain.addDataset(project, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }) : { project, entries: [] };
     if (!text) return save(added);
     const asked = domain.newEstimand(added.project, { threadId, text, dataset: loaded ? loaded.meta.hash : null, now: at });
     return save({ project: asked.project, entries: [...added.entries, ...asked.entries] });
@@ -655,7 +656,7 @@ export const actions = {
         );
         if (session !== sessions) return null;
         await api().invoke('project:addData', { projectId: project.id, hash: meta.hash, name, bytes });
-        await persist((latest) => domain.addDataset(latest, { dataset: { meta, clean: [], terms: [], overlap, logHistory: [] }, now: now() }));
+        await persist((latest) => domain.addDataset(latest, { dataset: { meta, clean: [], terms: [], overlap, recipeHistory: [] }, now: now() }));
       }
       actions.navigate({ screen: 'dataset', dataset: meta.hash, step: 'data' });
       return meta.hash;
@@ -696,6 +697,10 @@ export const actions = {
   /** A column's type, set on Data (5.1): a log names the variable it is the log of. It changes no data and no run. */
   setColumnType: (dataset: string, column: string, type: domain.ColumnType): Promise<void> =>
     edit((project) => domain.setColumnType(project, { dataset, column, type })),
+
+  /** What a column is built from, named on Data (5.1); null clears it. It changes no data and no run. */
+  setColumnRecipe: (dataset: string, column: string, recipe: ColumnRecipe | null): Promise<void> =>
+    edit((project) => domain.setColumnRecipe(project, { dataset, column, recipe })),
 
   /** Where the dataset came from (5.1); blank removes it. */
   setSource: (dataset: string, source: string): Promise<void> => edit((project) => domain.setSource(project, { dataset, source })),

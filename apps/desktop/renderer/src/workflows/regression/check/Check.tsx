@@ -2,7 +2,7 @@
 // precision beside Lock and see result, the app's one reveal path from a step (rule 5). Nothing here reads a hidden
 // number: the run's view carries none before the lock, and only actions.lock reveals.
 import type { CleanBlock, Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TermRecipe, TestKind, Thread } from '@ceteris/contracts';
-import { builtFrom, columnName, frameLogs, variableName } from '@ceteris/project';
+import { builtFrom, columnName, columnRecipes, datasetColumns, variableName } from '@ceteris/project';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { actions, engine, useSession, useSettings, useShownRun } from '../../../state';
 import { Button, cx, IconButton, Tip } from '../../../ui/buttons';
@@ -161,12 +161,12 @@ function CheckStep({
   const status = (card: CardId) => cardStatus(card, context);
   const locked = thread.lockedRunId === run.id;
   const columns = dataset.meta.columns.map((c) => columnName(c.name, clean));
-  const logs = frameLogs(dataset, clean);
-  const evidence: Evidence = { view, tests, diagnose, focus, outcome, related: (a, b) => pairReason(a, b, recipes, logs) };
-  const built = builtFrom(focus, recipes, logs);
+  const loaded = columnRecipes(dataset.meta.columns, clean);
+  const evidence: Evidence = { view, tests, diagnose, focus, outcome, related: (a, b) => pairReason(a, b, recipes, loaded) };
+  const built = builtFrom(focus, recipes, datasetColumns(dataset, clean));
   const controls = controlRows(
     run.spec.regressors.filter((r) => !built.has(r)),
-    { columns: dataset.meta.columns, clean, recipes, logs },
+    { columns: dataset.meta.columns, clean, recipes, loaded },
   );
   const robust = view !== null && robustSes(view);
   const reasoned = reasonedLine(thread.cards);

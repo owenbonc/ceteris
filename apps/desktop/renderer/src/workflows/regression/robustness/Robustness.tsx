@@ -2,7 +2,7 @@
 // it first opens on a locked model the app fills in the standard rows and the rows without each debatable control; the
 // user adds runs from History. Every row comes in through actions.promote, which logs its look, so it shows at once.
 import type { Dataset, ModelSpec, Project, Run, RunView, Thread, VariableRef } from '@ceteris/contracts';
-import { builtFrom, frameLogs, termNames, variableName } from '@ceteris/project';
+import { builtFrom, datasetColumns, termNames, variableName } from '@ceteris/project';
 import { useEffect, useState } from 'react';
 import { actions, engine, onProjectClosed, plainMessage, useSession } from '../../../state';
 import { Button } from '../../../ui/buttons';
@@ -133,8 +133,8 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
 
   const focus = focusIn(project, thread, dataset, locked) ?? '';
   const { clean, recipes } = frameOf(project, dataset, locked);
-  const logs = frameLogs(dataset, clean);
-  const model = { main: locked.spec, focusTerms: builtFrom(focus, recipes, logs), builtFrom: (term: string) => builtFrom(term, recipes, logs) };
+  const built = datasetColumns(dataset, clean);
+  const model = { main: locked.spec, focusTerms: builtFrom(focus, recipes, built), builtFrom: (term: string) => builtFrom(term, recipes, built) };
   const debatable = debatableControls(thread.cards).map((ref) => controlTerms(ref, clean, recipes));
   const grouping = groupingColumn(thread.cards);
 

@@ -1,4 +1,4 @@
-import type { CleanBlock, ColumnMeta, Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
+import type { CleanBlock, ColumnMeta, ColumnRecipe, Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
 
 /**
  * The name a variable has in a frame built by this Clean pipeline and recipe snapshot: a column after the enabled
@@ -43,28 +43,40 @@ export function sameRef(a: VariableRef | null, b: VariableRef | null): boolean {
 /** The names a recipe's columns take in the frame: its dummies' for a dummies recipe, else its own. */
 export const termNames = (recipe: TermRecipe): string[] => (recipe.kind === 'dummies' ? recipe.params.dummies.map((d) => d.name) : [recipe.name]);
 
-/** A column of a frame that is the log of another, both under their names in that frame. */
-export type LogColumn = { name: string; of: string };
+function recipeIn(recipe: ColumnRecipe, clean: CleanBlock[]): ColumnRecipe {
+  const named = (input: string) => columnName(input, clean);
+  switch (recipe.kind) {
+    case 'interaction':
+      return { ...recipe, inputs: [named(recipe.inputs[0]), named(recipe.inputs[1])] };
+    case 'dummies':
+    case 'other':
+      return { ...recipe, inputs: recipe.inputs.map(named) };
+    default:
+      return { ...recipe, inputs: [named(recipe.inputs[0])] };
+  }
+}
 
-/** The columns typed log (5.1), under their names after the pipeline's Rename blocks. */
-export const logColumns = (columns: ColumnMeta[], clean: CleanBlock[]): LogColumn[] =>
-  columns.flatMap((c) => (c.kind === 'log' ? [{ name: columnName(c.name, clean), of: columnName(c.logOf, clean) }] : []));
+/** The loaded columns' current recipes (5.1), by their names after the pipeline's Rename blocks, inputs renamed too. */
+export const columnRecipes = (columns: readonly ColumnMeta[], clean: CleanBlock[]): Record<string, ColumnRecipe> =>
+  Object.fromEntries(columns.flatMap((c) => (c.recipe ? [[columnName(c.name, clean), recipeIn(c.recipe, clean)]] : [])));
+
+export type BuiltColumn = { name: string; inputs: readonly string[] };
 
 /**
- * A frame's logs that rule 5 hides through: the columns typed log now and those typed log before (the dataset's
- * logHistory), under their names after this pipeline's Rename blocks.
+ * The loaded columns rule 5 hides through: each column's current recipe and every recipe it had before (the dataset's
+ * recipeHistory), under their names after this pipeline's Rename blocks.
  */
-export const frameLogs = (dataset: Pick<Dataset, 'meta' | 'logHistory'>, clean: CleanBlock[]): LogColumn[] => [
-  ...logColumns(dataset.meta.columns, clean),
-  ...dataset.logHistory.map((l) => ({ name: columnName(l.column, clean), of: columnName(l.of, clean) })),
+export const datasetColumns = (dataset: Pick<Dataset, 'meta' | 'recipeHistory'>, clean: CleanBlock[]): BuiltColumn[] => [
+  ...Object.entries(columnRecipes(dataset.meta.columns, clean)).map(([name, { inputs }]) => ({ name, inputs })),
+  ...dataset.recipeHistory.map((h) => ({ name: columnName(h.column, clean), inputs: recipeIn(h.recipe, clean).inputs })),
 ];
 
 /**
- * The focus and every term built from it, however indirectly: powers, logs (built in Model or columns that are logs,
- * 5.1), rescales, interactions, dummies. Rule 5 hides them all until the look.
+ * The focus and every term built from it, however indirectly: powers, logs, rescales, interactions and dummies, built
+ * in Model or loaded columns built from it (5.1). Rule 5 hides them all until the look.
  */
-export function builtFrom(focus: string, recipes: TermRecipe[], logs: LogColumn[]): Set<string> {
-  const edges = [...recipes.map((r) => ({ inputs: r.inputs, names: termNames(r) })), ...logs.map((l) => ({ inputs: [l.of], names: [l.name] }))];
+export function builtFrom(focus: string, recipes: TermRecipe[], columns: readonly BuiltColumn[]): Set<string> {
+  const edges = [...recipes.map((r) => ({ inputs: r.inputs, names: termNames(r) })), ...columns.map((c) => ({ inputs: c.inputs, names: [c.name] }))];
   const hidden = new Set([focus]);
   for (let grew = true; grew; ) {
     grew = false;

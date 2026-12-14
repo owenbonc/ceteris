@@ -6,7 +6,7 @@ from io import BytesIO
 import pandas as pd
 import pytest
 
-from ceteris_engine import clean, io, protocol, terms
+from ceteris_engine import built_from, clean, io, protocol, terms
 from ceteris_engine.contracts import Table
 from ceteris_engine.regression import estimate, refine
 
@@ -142,8 +142,29 @@ ASKED = {"spec": SPEC, "smallSample": False}
         ("applyPipeline", {"clean": [], "terms": [NO_POWER]}, "terms[0].params.power"),
         ("applyPipeline", {"clean": [], "terms": [NO_DUMMY_ID]}, "terms[0].params.dummies[0].id"),
         ("runTest", ASKED | {"test": {"kind": "joint", "terms": "educ"}}, "test.terms"),
-        ("helper", ASKED | {"helper": {"kind": "quadratic", "term": "educ"}, "logs": []}, "helper.square"),
-        ("helper", ASKED | {"helper": {"kind": "logs", "term": "educ"}, "logs": "lwage"}, "logs"),
+        ("helper", ASKED | {"helper": {"kind": "quadratic", "term": "educ"}, "recipes": {}}, "helper.square"),
+        ("helper", ASKED | {"helper": {"kind": "logs", "term": "educ"}, "recipes": ["lwage"]}, "recipes"),
+        (
+            "helper",
+            ASKED
+            | {
+                "helper": {"kind": "logs", "term": "educ"},
+                "recipes": {"lwage": {"kind": "log", "inputs": "wage", "params": {}}},
+            },
+            "recipes.lwage.inputs",
+        ),
+        ("builtFromFocus", {"focus": "educ"}, "focus"),
+        ("builtFromFocus", {"focus": ["educ", ""]}, "focus"),
+        ("builtFromFocus", {"focus": ["educ"], "released": "educ"}, "released"),
+        (
+            "helper",
+            ASKED
+            | {
+                "helper": {"kind": "quadratic", "term": "exper", "square": "expersq"},
+                "recipes": {"expersq": {"kind": "power", "inputs": ["exper"], "params": {}}},
+            },
+            "recipes.expersq.params.power",
+        ),
     ],
 )
 def test_a_malformed_block_recipe_test_or_helper_is_refused_before_any_module_sees_it(
@@ -157,6 +178,7 @@ def test_a_malformed_block_recipe_test_or_helper_is_refused_before_any_module_se
         raise AssertionError("a module got a malformed request")
 
     targets = [(clean, "apply_pipeline"), (terms, "build_terms"), (refine, "restriction_test"), (refine, "helper")]
+    targets += [(built_from, "built_from")]
     for module, name in targets:
         monkeypatch.setattr(module, name, unreachable)
     response = ask(type_, payload | ({"dataset": dataset} if type_ == "applyPipeline" else {"key": key}))
@@ -204,5 +226,5 @@ def test_check_follows_the_small_sample_flag_and_an_interaction_may_leave_its_va
         reset = ask("runTest", asked | {"smallSample": small, "test": {"kind": "reset"}})["result"]
         assert ("hc3" in reset) is small
     interaction = {"kind": "interaction", "term": "educ", "by": "female", "interaction": "femeduc"}
-    response = ask("helper", asked | {"smallSample": False, "helper": interaction, "logs": []})
+    response = ask("helper", asked | {"smallSample": False, "helper": interaction, "recipes": {}})
     assert [effect["at"] for effect in response["result"]["effects"]] == [pytest.approx(wage1.female.mean())]

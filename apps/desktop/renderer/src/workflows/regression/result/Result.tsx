@@ -3,7 +3,7 @@
 // full table. Only the locked run is shown, and only what its masked view carries (rule 5), with Check's line when the
 // data changed since it.
 import type { Dataset, Project, Run, RunView, TestRequest, Thread } from '@ceteris/contracts';
-import { builtFrom, frameLogs, logColumns, modelLabel } from '@ceteris/project';
+import { builtFrom, columnRecipes, datasetColumns, modelLabel } from '@ceteris/project';
 import { useEffect, useState } from 'react';
 import { actions, useSession } from '../../../state';
 import { Button, IconButton } from '../../../ui/buttons';
@@ -80,12 +80,11 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const [expanded, setExpanded] = useState<'reading' | 'tests' | 'table' | null>(null);
   const [classical, setClassical] = useDraft(key, 'classical', false);
   const { clean, recipes } = frameOf(project, dataset, locked);
-  const focusTerms = builtFrom(focus, recipes, frameLogs(dataset, clean));
+  const focusTerms = builtFrom(focus, recipes, datasetColumns(dataset, clean));
   const outcome = locked.spec.outcome;
+  const loadedOutcome = columnRecipes(dataset.meta.columns, clean)[outcome];
   const level =
-    recipes.find((r) => r.kind === 'log' && r.name === outcome)?.inputs[0] ??
-    logColumns(dataset.meta.columns, clean).find((l) => l.name === outcome)?.of ??
-    outcome;
+    recipes.find((r) => r.kind === 'log' && r.name === outcome)?.inputs[0] ?? (loadedOutcome?.kind === 'log' ? loadedOutcome.inputs[0] : outcome);
   // Only a view of the locked run is ever drawn, and it carries only what its look revealed.
   const shown = view?.runId === locked.id ? view : null;
   const coef = shown?.coefs.find((c): c is ShownCoef => c.term === focus && c.state === 'shown') ?? null;
@@ -123,7 +122,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   useEffect(() => {
     if (!shown) return;
     let live = true;
-    const requests = helperRequests(locked.spec, recipes, logColumns(dataset.meta.columns, clean), focus);
+    const requests = helperRequests(locked.spec, recipes, columnRecipes(dataset.meta.columns, clean), focus);
     void Promise.allSettled(
       requests.map(async (request) => ({
         request,

@@ -170,7 +170,7 @@ def test_a_dta_whose_value_labels_repeat_loads_its_codes_as_numbers():
 
 
 def logs(frame: pd.DataFrame) -> dict[str, str]:
-    return {column["name"]: column["logOf"] for column in io.column_meta(Table(frame, {})) if column["kind"] == "log"}
+    return {c["name"]: c["recipe"]["inputs"][0] for c in io.column_meta(Table(frame, {})) if c["kind"] == "log"}
 
 
 SAMPLE_LOGS = {
@@ -187,8 +187,8 @@ SAMPLE_LOGS = {
 def test_a_column_equal_to_the_log_of_another_row_by_row_is_a_log_of_it(name):
     _, table = io.read_sample(name)
     meta = io.column_meta(table)
-    assert {c["name"]: c["logOf"] for c in meta if c["kind"] == "log"} == SAMPLE_LOGS[name]
-    assert all(("logOf" in c) == (c["kind"] == "log") for c in meta)
+    assert {c["name"]: c["recipe"]["inputs"][0] for c in meta if c["kind"] == "log"} == SAMPLE_LOGS[name]
+    assert all((c.get("recipe", {}).get("kind") == "log") == (c["kind"] == "log") for c in meta)
 
 
 def test_a_log_rounded_as_a_spreadsheet_saves_it_is_still_a_log(wage1):
@@ -239,6 +239,186 @@ def test_a_thousand_columns_infer_their_log_within_bounded_memory():
     finally:
         tracemalloc.stop()
     assert peak < 64 * 2**20
+
+
+def recipes(frame: pd.DataFrame) -> dict[str, tuple]:
+    meta = io.column_meta(Table(frame, {}))
+    return {
+        c["name"]: (c["recipe"]["kind"], c["recipe"]["inputs"], c["recipe"]["params"]) for c in meta if "recipe" in c
+    }
+
+
+def with_marital(wage1: pd.DataFrame) -> pd.DataFrame:
+    """Example 7.6's dummies, built from female and married as the textbook does."""
+    female, married = wage1.female, wage1.married
+    return wage1.assign(marrmale=(1 - female) * married, marrfem=female * married, singfem=female * (1 - married))
+
+
+def test_wage1s_loaded_log_squares_and_marital_dummies_carry_the_recipes_they_equal_row_by_row(wage1):
+    assert recipes(with_marital(wage1)) == {
+        "lwage": ("log", ["wage"], {}),
+        "expersq": ("power", ["exper"], {"power": 2}),
+        "tenursq": ("power", ["tenure"], {"power": 2}),
+        "marrmale": ("dummies", ["female", "married"], {"values": [0, 1]}),
+        "marrfem": ("dummies", ["female", "married"], {"values": [1, 1]}),
+        "singfem": ("dummies", ["female", "married"], {"values": [1, 0]}),
+    }
+
+
+def test_forty_nine_mutually_exclusive_dummies_read_every_row_for_no_pair_of_them(monkeypatch):
+    """Every other occupation is 0 on each one's 1s, so each is a candidate single and pair: a few of the target's 0s
+    rule them all out, where reading every row for each took 57,624 passes and 25 s in Pyodide on 100,000 rows."""
+    generator = np.random.default_rng(56)
+    occupation = generator.integers(0, 49, 2000)
+    frame = pd.DataFrame(
+        {"female": generator.integers(0, 2, 2000), **{f"occ{i}": (occupation == i).astype(int) for i in range(49)}}
+    )
+    passes = 0
+    only_where = io._only_where
+
+    def counted(*args):
+        nonlocal passes
+        passes += 1
+        return only_where(*args)
+
+    monkeypatch.setattr(io, "_only_where", counted)
+    assert recipes(frame) == {}
+    assert passes < 49
+
+
+def test_each_kind_is_found_from_the_data_alone_whatever_the_columns_are_called(wage1):
+    frame = pd.DataFrame(
+        {
+            "a": wage1.exper,
+            "b": wage1.educ,
+            "c": wage1.female,
+            "d": wage1.exper**3,
+            "e": wage1.educ * wage1.exper,
+            "f": wage1.educ * 12,
+            "g": 1 - wage1.female,
+            "h": (wage1.educ == 12).astype(int),
+        }
+    )
+    assert recipes(frame) == {
+        "b": ("rescale", ["f"], {"factor": 0.0833333}),
+        "c": ("dummies", ["g"], {"values": [0]}),
+        "d": ("power", ["a"], {"power": 3}),
+        "e": ("interaction", ["a", "b"], {}),
+        "f": ("rescale", ["b"], {"factor": 12.0}),
+        "g": ("dummies", ["c"], {"values": [0]}),
+        "h": ("dummies", ["b"], {"values": [12]}),
+    }
+
+
+def test_a_near_miss_of_each_kind_carries_no_recipe(wage1):
+    def one_row_off(column: pd.Series, by: float = 1) -> pd.Series:
+        off = column.astype(float).copy()
+        off[100] += by
+        return off
+
+    def flipped(dummy: pd.Series, row: int) -> pd.Series:
+        off = dummy.copy()
+        off[row] = 1 - off[row]
+        return off
+
+    single_woman = int(wage1.index[wage1.female.eq(1) & wage1.married.eq(0)][0])
+    near = pd.DataFrame(
+        {
+            "exper": wage1.exper,
+            "educ": wage1.educ,
+            "female": wage1.female,
+            "married": wage1.married,
+            "expersq": one_row_off(wage1.exper**2),
+            "expercu": one_row_off(wage1.exper**3),
+            "educexper": one_row_off(wage1.educ * wage1.exper),
+            "educ12": one_row_off(wage1.educ * 12, by=0.5),
+            "affine": wage1.educ * 12 + 1,
+            "male": flipped(1 - wage1.female, 100),
+            "marrfem": flipped(with_marital(wage1).marrfem, single_woman),
+        }
+    )
+    assert recipes(near) == {}
+
+
+def test_a_rounded_column_still_carries_its_recipe():
+    x = pd.Series(np.random.default_rng(5).uniform(1, 40, 2000)).round(3)
+    z = pd.Series(np.random.default_rng(6).uniform(-5, 5, 2000)).round(2)
+    frame = pd.DataFrame({"x": x, "z": z, "xsq": (x**2).round(2), "xz": (x * z).round(1), "xk": (x / 1000).round(6)})
+    assert recipes(frame) == {
+        "x": ("rescale", ["xk"], {"factor": 1000.0}),
+        "xsq": ("power", ["x"], {"power": 2}),
+        "xz": ("interaction", ["x", "z"], {}),
+        "xk": ("rescale", ["x"], {"factor": 0.001}),
+    }
+
+
+def test_rows_where_an_input_is_missing_dont_count(wage1):
+    exper = wage1.exper.astype(float).where(wage1.index % 7 != 0)
+    squared = (wage1.exper**2).where(wage1.index % 11 != 0)
+    squared[wage1.index % 7 == 0] = -1.0
+    assert recipes(pd.DataFrame({"exper": exper, "expersq": squared})) == {
+        "expersq": ("power", ["exper"], {"power": 2})
+    }
+
+
+def test_tiny_unrelated_columns_carry_no_recipe():
+    generator = np.random.default_rng(15)
+    tiny = {"x": generator.uniform(1e-5, 3e-4, 2000), "y": generator.uniform(1e-9, 9e-8, 2000)}
+    assert recipes(pd.DataFrame(tiny | {"z": generator.uniform(1e-9, 9e-8, 2000)})) == {}
+
+
+def test_a_constant_column_or_one_equal_to_another_carries_no_recipe(wage1):
+    frame = pd.DataFrame(
+        {"female": wage1.female, "female_sq": wage1.female**2, "copy": wage1.educ, "educ": wage1.educ, "ones": 1.0}
+    )
+    assert recipes(frame) == {}
+
+
+def test_two_columns_each_built_from_the_other_both_carry_their_recipe(wage1):
+    frame = pd.DataFrame(
+        {"female": wage1.female, "male": 1 - wage1.female, "exper": wage1.exper, "months": wage1.exper * 12}
+    )
+    assert recipes(frame) == {
+        "female": ("dummies", ["male"], {"values": [0]}),
+        "male": ("dummies", ["female"], {"values": [0]}),
+        "exper": ("rescale", ["months"], {"factor": pytest.approx(1 / 12, rel=1e-6)}),
+        "months": ("rescale", ["exper"], {"factor": 12.0}),
+    }
+
+
+def test_a_file_with_no_number_columns_but_dummies_still_loads(wage1):
+    frame = pd.DataFrame(
+        {"female": wage1.female, "male": 1 - wage1.female, "town": np.where(wage1.smsa, "city", "rural")}
+    )
+    assert recipes(frame) == {
+        "female": ("dummies", ["male"], {"values": [0]}),
+        "male": ("dummies", ["female"], {"values": [0]}),
+    }
+
+
+def test_a_product_with_a_dummy_rare_on_most_rows_is_an_interaction(wage1):
+    found = recipes(wage1.assign(educ_nonwhite=wage1.educ * wage1.nonwhite))
+    assert found["educ_nonwhite"] == ("interaction", ["educ", "nonwhite"], {})
+
+
+def test_a_square_filled_only_in_the_last_rows_is_a_square(wage1):
+    late = (wage1.exper**2).where(wage1.index >= len(wage1) * 0.95)
+    assert recipes(pd.DataFrame({"exper": wage1.exper, "late": late}))["late"] == ("power", ["exper"], {"power": 2})
+
+
+def test_a_clean_filter_that_keeps_no_row_or_a_file_of_headers_only_answers_zero_rows():
+    meta = ask("loadDataset", {"name": "t.csv", "format": "csv"}, b"x,xsq\n1,1\n2,4\n3,9\n")["result"]
+    nothing = {"id": "b1", "enabled": True, "kind": "filter", "params": {"column": "x", "op": ">", "value": 10}}
+    built = ask("applyPipeline", {"dataset": meta["hash"], "clean": [nothing], "terms": []})
+    assert built["result"]["meta"]["rows"] == 0
+    key = {
+        "dataset": meta["hash"],
+        "pipeline": built["result"]["pipelineHash"],
+        "recipes": built["result"]["recipeHash"],
+    }
+    expected = {"id": "r1", "ok": True, "result": {"built": [], "releasable": []}}
+    assert ask("builtFromFocus", {"key": key, "focus": ["x"], "released": []}) == expected
+    assert ask("loadDataset", {"name": "e.csv", "format": "csv"}, b"x,xsq\n")["result"]["rows"] == 0
 
 
 @pytest.mark.parametrize("name", protocol.SAMPLES)

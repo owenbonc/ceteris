@@ -44,11 +44,12 @@ function show(focus: VariableRef | null, { clean = [] as CleanBlock[], snapshots
     lockLog: [],
     cards: [],
     robustness: {},
+    released: [],
   };
   store.session = {
     project: {
       ...createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-12-13T09:00:00.000Z' }),
-      datasets: [{ meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns: ['lwage', 'exper', 'educ'].map((name) => ({ name, kind: 'numeric' as const })) }, clean, terms: [], overlap: [], logHistory: [] }],
+      datasets: [{ meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns: ['lwage', 'exper', 'educ'].map((name) => ({ name, kind: 'numeric' as const })) }, clean, terms: [], overlap: [], recipeHistory: [] }],
       threads: [thread],
       runs: [run],
       pipelines: snapshots ? { [run.pipelineHash]: [] } : {},

@@ -1,11 +1,11 @@
 // Data (5.1): the loaded dataset, its source line, each column's type and description, its row overlap with the
 // project's other datasets, and the rows as loaded. Types come from the project, never from the engine's re-inference.
 import type { ColumnKind, ColumnMeta, Dataset } from '@ceteris/contracts';
-import { columnName } from '@ceteris/project';
+import { columnName, sameValue } from '@ceteris/project';
 import { useState } from 'react';
 import { actions, useLoadingDataset, useSession } from '../../state';
 import { Button, IconButton } from '../../ui/buttons';
-import { Card, DecisionBar, Notice, Skeleton, StepBody } from '../../ui/card';
+import { Card, Chip, DecisionBar, Notice, Skeleton, StepBody } from '../../ui/card';
 import { Teach } from '../../ui/explain';
 import { attempt } from '../../ui/failure';
 import { Select } from '../../ui/fields';
@@ -15,6 +15,7 @@ import { Icon } from '../../ui/icons';
 import { Table, Td, Th } from '../../ui/table';
 import { overlapLines, pastTarget, typeOptions, type OverlapLine } from './logic';
 import { useAsLoaded, useRequest } from './requests';
+import { BUILT_KINDS, builtText, draftOf, inputCount, recipeOf, type BuiltDraft } from './builtFrom';
 import { RowsGrid } from './RowsGrid';
 import { datasetLabel } from '../tree';
 import './datasets.css';
@@ -188,7 +189,10 @@ function Variables({ dataset, counts, loadedKinds }: { dataset: Dataset; counts:
                 </span>
               </Td>
               <Td>
-                <TypePicker dataset={dataset} column={column} loadedKind={loadedKinds?.get(column.name) ?? null} />
+                <span className="ds-typecell">
+                  <TypePicker dataset={dataset} column={column} loadedKind={loadedKinds?.get(column.name) ?? null} />
+                  {column.kind !== 'log' && <BuiltFrom key={JSON.stringify(column.recipe ?? null)} dataset={dataset} column={column} />}
+                </span>
               </Td>
               <Td>
                 <Description hash={dataset.meta.hash} column={column} />
@@ -214,14 +218,14 @@ function TypePicker({ dataset, column, loadedKind }: { dataset: Dataset; column:
   const [typing, setTyping] = useState<string | null>(null);
   const hash = dataset.meta.hash;
   const kind = choosingLog ? 'log' : column.kind;
-  const logOf = column.kind === 'log' ? column.logOf : null;
+  const logOf = column.kind === 'log' ? column.recipe.inputs[0] : null;
   const others = dataset.meta.columns.filter((c) => c.name !== column.name);
   const inFile = logOf !== null && others.some((c) => c.name === logOf);
   const options = typeOptions(loadedKind ?? (column.kind === 'log' ? 'numeric' : column.kind)).map((value) => ({ value, label: value }));
   const setLog = (of: string) => {
     setChoosingLog(false);
     setTyping(null);
-    attempt(actions.setColumnType(hash, column.name, { kind: 'log', logOf: of }));
+    attempt(actions.setColumnType(hash, column.name, { kind: 'log', of }));
   };
   return (
     <span className="ds-type">
@@ -285,6 +289,104 @@ function TypePicker({ dataset, column, loadedKind }: { dataset: Dataset; column:
           }}
         />
       )}
+    </span>
+  );
+}
+
+/**
+ * What the column is built from (5.1): the recipe inferred or named, as a quiet choice beside its type; a column with
+ * none offers a hover or focus plus. The kind comes first, then its columns; a complete choice is saved at once, and
+ * changes no data and no run.
+ */
+function BuiltFrom({ dataset, column }: { dataset: Dataset; column: ColumnMeta }) {
+  const hash = dataset.meta.hash;
+  const { recipe } = column;
+  const [draft, setDraft] = useState<BuiltDraft | null>(recipe ? draftOf(recipe) : null);
+  const [naming, setNaming] = useState(false);
+  const [factor, setFactor] = useState(draft?.factor ?? '');
+  const columns = dataset.meta.columns
+    .filter((c) => c.name !== column.name)
+    .map((c) => {
+      const now = columnName(c.name, dataset.clean);
+      return { value: c.name, label: c.name, ...(now !== c.name && { hint: `now ${now}` }) };
+    });
+  const change = (next: BuiltDraft) => {
+    setDraft(next);
+    const named = recipeOf(next);
+    if (named && !sameValue(named, recipe)) attempt(actions.setColumnRecipe(hash, column.name, named));
+    else if (!next.inputs.length && recipe) attempt(actions.setColumnRecipe(hash, column.name, null));
+  };
+  const clear = () => {
+    setNaming(false);
+    setDraft(null);
+    if (recipe) attempt(actions.setColumnRecipe(hash, column.name, null));
+  };
+  const remove = <IconButton icon="x" size="sm" label={`${column.name} isn’t built from other columns`} onClick={clear} />;
+
+  if (!recipe && !naming) {
+    return <IconButton className="ds-built-add" icon="plus" size="sm" label={`Name what ${column.name} is built from`} onClick={() => { setNaming(true); }} />;
+  }
+  if (recipe && !draft) {
+    return (
+      <span className="ds-built">
+        <span className="muted small">{builtText(recipe)}</span>
+        {remove}
+      </span>
+    );
+  }
+  const count = draft ? inputCount(draft.kind) : 1;
+  const inputs = draft?.inputs ?? [];
+  const at = (i: number, input: string) => {
+    if (draft) change({ ...draft, inputs: Object.assign([...inputs], { [i]: input }) });
+  };
+  return (
+    <span className="ds-built">
+      <Select
+        label={`What ${column.name} is built from`}
+        value={draft?.kind ?? null}
+        placeholder="Built from…"
+        options={BUILT_KINDS}
+        onChange={(kind) => { change({ kind, inputs: inputs.slice(0, inputCount(kind) ?? inputs.length), factor }); }}
+      />
+      {draft && count !== null &&
+        Array.from({ length: count }, (_, i) => (
+          <Select key={i} label={`${column.name} is built from, column ${String(i + 1)}`} value={inputs[i] ?? null} placeholder="Which column?" options={columns} onChange={(input) => { at(i, input); }} />
+        ))}
+      {draft && count === null && (
+        <>
+          {inputs.map((input) => (
+            <Chip key={input} size="xs" className="ds-built-input">
+              {input}
+              <IconButton icon="x" size="sm" label={`Not built from ${input}`} onClick={() => { change({ ...draft, inputs: inputs.filter((i) => i !== input) }); }} />
+            </Chip>
+          ))}
+          <Select
+            label={`Add a column ${column.name} is built from`}
+            value={null}
+            placeholder={inputs.length ? 'And…' : 'Which columns?'}
+            options={columns.filter((c) => !inputs.includes(c.value))}
+            onChange={(input) => { change({ ...draft, inputs: [...inputs, input] }); }}
+          />
+        </>
+      )}
+      {draft?.kind === 'multiple' && (
+        <input
+          className="field-input ds-factor"
+          aria-label={`${column.name} is how many times ${inputs[0] ?? 'the column'}`}
+          placeholder="times"
+          inputMode="decimal"
+          value={factor}
+          onChange={(event) => { setFactor(event.target.value); }}
+          onBlur={() => { change({ ...draft, factor }); }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              change({ ...draft, factor });
+            }
+          }}
+        />
+      )}
+      {remove}
     </span>
   );
 }

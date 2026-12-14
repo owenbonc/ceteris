@@ -19,7 +19,7 @@ const wage1: Dataset = {
     hash,
     columns: [
       { name: 'wage', kind: 'numeric', description: 'average hourly earnings' },
-      { name: 'lwage', kind: 'log', logOf: 'wage' },
+      { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },
       { name: 'educ', kind: 'numeric', description: 'years of education' },
       { name: 'exper', kind: 'numeric' },
       { name: 'tenure', kind: 'numeric' },
@@ -31,7 +31,7 @@ const wage1: Dataset = {
   clean: [],
   terms: [],
   overlap: [],
-  logHistory: [],
+  recipeHistory: [],
 };
 
 const terms = () => store.project().datasets[0]?.terms ?? [];
@@ -109,7 +109,7 @@ describe('the term builder', () => {
   test('a term built from the variable of interest, however indirectly, says its result waits for the lock', async () => {
     const sq: TermRecipe = { id: 'sq', name: 'educ_sq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
     const project = store.project();
-    const thread = { id: 't', dataset: hash, estimand: { text: 'q', outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: null, reading: null, expected: null }, smallSample: false, lockedRunId: null, reached: ['estimand' as const], lockLog: [], cards: [], robustness: {} };
+    const thread = { id: 't', dataset: hash, estimand: { text: 'q', outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: null, reading: null, expected: null }, smallSample: false, lockedRunId: null, reached: ['estimand' as const], lockLog: [], cards: [], robustness: {}, released: [] };
     store.seed({ ...project, datasets: project.datasets.map((d) => ({ ...d, terms: [sq] })), threads: [thread] });
     const user = userEvent.setup();
     await open();
@@ -233,5 +233,54 @@ describe('the term builder', () => {
     const [recipe] = terms();
     const dummy = recipe?.kind === 'dummies' ? recipe.params.dummies.find((d) => d.name === 'female1_married1') : undefined;
     expect(onDone).toHaveBeenCalledWith({ term: recipe?.id, dummy: dummy?.id });
+  });
+});
+
+describe('the term builder offers what exists (5.5)', () => {
+  /** WAGE1 with exper's square loaded as expersq, and the product educ × exper built earlier as educ_exper. */
+  function seedExisting() {
+    const project = store.project();
+    const expersq = { name: 'expersq', kind: 'numeric' as const, recipe: { kind: 'power' as const, inputs: ['exper'] as [string], params: { power: 2 as const } } };
+    const product: TermRecipe = { id: 'ix', name: 'educ_exper', kind: 'interaction', inputs: ['educ', 'exper'], params: {} };
+    store.seed({ ...project, datasets: project.datasets.map((d) => ({ ...d, meta: { ...d.meta, columns: [...d.meta.columns, expersq] }, terms: [product] })) });
+  }
+
+  test('a loaded column with the recipe asked for is named, and Done uses it with no copy made', async () => {
+    seedExisting();
+    const user = userEvent.setup();
+    const { onDone } = await open();
+    await user.click(screen.getByRole('tab', { name: 'Power' }));
+    await pick(user, panel('Power'), 'Variable to raise to the power', 'exper');
+    expect(within(panel('Power')).queryByRole('status')?.textContent).toBe('Already exists as expersq');
+    expect(within(panel('Power')).queryByRole('textbox', { name: 'Name' })).toBeNull();
+    await user.click(within(panel('Power')).getByRole('button', { name: 'Add to tray' }));
+    expect(onDone).toHaveBeenCalledWith({ column: 'expersq' });
+    expect(terms()).toHaveLength(1);
+  });
+
+  test('a term built earlier with the same recipe, its inputs in either order, is offered; another power is built', async () => {
+    seedExisting();
+    const user = userEvent.setup();
+    const { onDone } = await open();
+    await user.click(screen.getByRole('tab', { name: 'Interaction' }));
+    await pick(user, panel('Interaction'), 'First variable', 'exper');
+    await pick(user, panel('Interaction'), 'Second variable', 'educ');
+    expect(within(panel('Interaction')).queryByRole('status')?.textContent).toBe('Already exists as educ_exper');
+    await user.click(within(panel('Interaction')).getByRole('button', { name: 'Add to tray' }));
+    expect(onDone).toHaveBeenCalledWith({ term: 'ix' });
+    await user.click(screen.getByRole('tab', { name: 'Power' }));
+    await user.click(within(panel('Power')).getByRole('radio', { name: 'Cube' }));
+    await pick(user, panel('Power'), 'Variable to raise to the power', 'exper');
+    expect(within(panel('Power')).queryByRole('status')).toBeNull();
+    expect(within(panel('Power')).getByRole('textbox', { name: 'Name' })).toHaveProperty('value', 'exper_cu');
+  });
+
+  test('a loaded log column is the log asked for', async () => {
+    const user = userEvent.setup();
+    const { onDone } = await open(true);
+    await pick(user, panel('Log'), 'Variable to log', 'wage');
+    expect(within(panel('Log')).queryByRole('status')?.textContent).toBe('Already exists as lwage');
+    await user.click(within(panel('Log')).getByRole('button', { name: 'Use as variable of interest' }));
+    expect(onDone).toHaveBeenCalledWith({ column: 'lwage' });
   });
 });

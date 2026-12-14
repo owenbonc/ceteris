@@ -61,7 +61,7 @@ async function seed(name: string, switched: boolean): Promise<string> {
   const hash = createHash('sha256').update(bytes).digest('hex');
   const names = new TextDecoder().decode(bytes).split('\n')[0]?.trim().split(',') ?? [];
   const numeric = new Set(['wage', 'educ', 'exper', 'tenure', 'numdep', 'expersq', 'tenursq']);
-  const columns = names.map((n): ColumnMeta => (n === 'lwage' ? { name: n, kind: 'log', logOf: 'wage' } : { name: n, kind: numeric.has(n) ? 'numeric' : 'binary' }));
+  const columns = names.map((n): ColumnMeta => (n === 'lwage' ? { name: n, kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } } : { name: n, kind: numeric.has(n) ? 'numeric' : 'binary' }));
   const id = `check-${name}`;
   const created = createProject({ id, name: question, track: 'data-first', now: at(0) });
   const entries: LogEntry[] = [];
@@ -69,7 +69,7 @@ async function seed(name: string, switched: boolean): Promise<string> {
     entries.push(...change.entries);
     return change.project;
   };
-  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [marital], overlap: [], logHistory: [] }, now: at(1) }));
+  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [marital], overlap: [], recipeHistory: [] }, now: at(1) }));
   project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
   if (switched) {
     project = editEstimand(project, {

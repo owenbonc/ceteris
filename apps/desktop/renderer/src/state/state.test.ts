@@ -1,4 +1,4 @@
-import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectGroup, type ProjectPlace, type TermRecipe, type TestRequest } from '@ceteris/contracts';
+import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectGroup, type ProjectPlace, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import { EngineError, type Bridge, type Restore } from '@ceteris/engine-bridge';
 import { modelLabel } from '@ceteris/project';
 import { createHash } from 'node:crypto';
@@ -53,6 +53,8 @@ function fakeEngine() {
         const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001], conclusion: { significant: true, borderline: payload.smallSample === true }, ...hc3 }));
         return { n, df: n - coefs.length, rowsLost: {}, coefs, r2: 1000, adjR2: 1000, f: { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length], robust: true }, seType: spec.se, mde: payload.smallSample ? 0.03 : 0.02 };
       }
+      case 'builtFromFocus':
+        return { built: [], releasable: [] };
       case 'runTest': {
         const test = payload.test as TestRequest;
         const result = { test: test.kind, statistic: 1000, p: 1000, reading: 'reading', conclusion: { significant: true, borderline: false } };
@@ -463,12 +465,26 @@ describe('a column’s type', () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
     const entries = session().log.length;
-    await store.actions.setColumnType(file, 'lwage', { kind: 'log', logOf: 'wage' });
-    expect(session().project.datasets[0]?.meta.columns[0]).toEqual({ name: 'lwage', kind: 'log', logOf: 'wage' });
+    await store.actions.setColumnType(file, 'lwage', { kind: 'log', of: 'wage' });
+    expect(session().project.datasets[0]?.meta.columns[0]).toEqual({ name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } });
     expect(main.copies.get(session().project.id)?.project).toEqual(session().project);
     expect(session().log).toHaveLength(entries);
     expect(await store.actions.runHelper(run.id, { kind: 'logs', term: 'exper' })).toMatchObject({ state: 'shown', form: 'log-level' });
-    expect(engine.of('helper')).toMatchObject([{ helper: { kind: 'logs', term: 'exper' }, logs: ['lwage'] }]);
+    expect(engine.of('helper')).toMatchObject([{ helper: { kind: 'logs', term: 'exper' }, recipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} } } }]);
+  });
+
+  it('names what a column is built from with no log entry and no run touched, and remembers it once cleared (5.1)', async () => {
+    await ready();
+    const { runs } = session().project;
+    const entries = session().log.length;
+    const square: ColumnRecipe = { kind: 'power', inputs: ['wage'], params: { power: 2 } };
+    await store.actions.setColumnRecipe(file, 'lwage', square);
+    await store.actions.setColumnRecipe(file, 'lwage', null);
+    expect(session().project.datasets[0]?.meta.columns[0]).toEqual({ name: 'lwage', kind: 'numeric' });
+    expect(session().project.datasets[0]?.recipeHistory).toEqual([{ column: 'lwage', recipe: square }]);
+    expect(session().project.runs).toBe(runs);
+    expect(session().log).toHaveLength(entries);
+    expect(main.copies.get(session().project.id)?.project).toEqual(session().project);
   });
 });
 

@@ -9,7 +9,7 @@ from scipy import stats
 from statsmodels.regression.linear_model import RegressionResultsWrapper
 
 from .. import EngineError
-from ..contracts import HelperRequest, HelperResult, ModelSpec, TermRecipe, TestRequest, TestResult
+from ..contracts import ColumnRecipe, HelperRequest, HelperResult, ModelSpec, TermRecipe, TestRequest, TestResult
 from .estimate import Conclusion, Fit, conclusion, fit, inference_df, listed, sample, wald
 
 
@@ -265,21 +265,26 @@ def helper(
     request: HelperRequest,
     *,
     recipes: list[TermRecipe],
-    log_columns: list[str],
+    columns: dict[str, ColumnRecipe],
     small_sample: bool,
 ) -> HelperResult:
     """Log readings, a quadratic's marginal effect and turning point (delta method), or an interaction's effect at
     values of by (its sample mean unless values are given), each with its SE and confidence interval under spec's SE
-    type. The log recipes and log_columns, the frame's columns of type log (5.1), tell which terms are logs."""
+    type. A term reads by its recipe, built in Model (recipes) or a loaded column's (columns, by frame name, 5.1)."""
     f = fit(frame, spec, small_sample=small_sample)
     exog = f.sample.exog
     absent = [request[key] for key in ("term", "square", "interaction") if key in request and request[key] not in exog]
     if absent:
         raise EngineError("bad-request", f"The model has no term called {listed(absent)}.")
     term = request["term"]
+    built = columns | {recipe["name"]: recipe for recipe in recipes if recipe["kind"] != "dummies"}
+
+    def says(name: str, kind: str, inputs: set[str]) -> bool:
+        recipe = built.get(name)
+        return recipe is not None and recipe["kind"] == kind and set(recipe["inputs"]) == inputs
 
     if request["kind"] == "logs":
-        logs = {recipe["name"] for recipe in recipes if recipe["kind"] == "log"}.union(log_columns)
+        logs = {name for name, recipe in built.items() if recipe["kind"] == "log"}
         form = _LOG_FORMS.get((spec["outcome"] in logs, term in logs))
         if form is None:
             raise EngineError("bad-request", f"Neither {term} nor the outcome is a log, so there is no log reading.")
@@ -290,7 +295,8 @@ def helper(
 
     if request["kind"] == "quadratic":
         square, x = request["square"], exog[term]
-        if not np.allclose(exog[square], x**2):
+        said = says(square, "power", {term}) and built[square]["params"]["power"] == 2
+        if not said and not np.allclose(exog[square], x**2):
             raise EngineError("bad-request", f"{square} isn't the square of {term}, so there is no quadratic reading.")
         at = float(request.get("at", x.mean()))
         turning = _with_ci(f, _turning_point(term, square))
@@ -303,7 +309,9 @@ def helper(
         }
 
     by, product = request["by"], request["interaction"]
-    if by not in frame or not np.allclose(exog[product], exog[term] * frame.loc[exog.index, by]):
+    if by not in frame or not (
+        says(product, "interaction", {term, by}) or np.allclose(exog[product], exog[term] * frame.loc[exog.index, by])
+    ):
         raise EngineError("bad-request", f"{product} isn't {term} times {by}, so there is no interaction reading.")
     values = request.get("at", [float(frame.loc[exog.index, by].mean())])
     effects = [{"at": value, **_with_ci(f, _combination({term: 1.0, product: value}))} for value in values]

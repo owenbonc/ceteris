@@ -2,6 +2,7 @@
 // through reveal(runId), after the look is in the log.
 import type {
   CleanBlock,
+  ColumnRecipe,
   FrameKey,
   HelperRequest,
   HelperView,
@@ -16,7 +17,7 @@ import type {
   Visibility,
 } from '@ceteris/contracts';
 import type { EstimateResult, HelperResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
-import { builtFrom, datasetOf, frameLogs, logColumns, sameValue, variableName, type LogColumn } from '@ceteris/project';
+import { builtFrom, columnRecipes, datasetColumns, datasetOf, sameValue, variableName, type BuiltColumn } from '@ceteris/project';
 import type { EngineClient } from './client';
 import { helperTerms, helperView, runView, testTerms, testView, visibility } from './mask';
 
@@ -33,10 +34,7 @@ export type BridgeOptions = {
   now?: () => string;
 };
 
-/**
- * A run as the bridge fetches and masks it, from the project as it is now, never from what a caller passes. logs: the
- * columns typed log now, which the helpers read.
- */
+/** A run as the bridge fetches and masks it, from the project as it is now, never from what a caller passes. */
 type RunContext = {
   run: Run;
   key: FrameKey;
@@ -44,10 +42,12 @@ type RunContext = {
   clean: CleanBlock[];
   recipes: TermRecipe[];
   smallSample: boolean;
-  /** The columns typed log now, which the helper reads as logs. */
-  logs: LogColumn[];
-  /** Those and the columns typed log before, which rule 5 hides through. */
-  frameLogs: LogColumn[];
+  /** The loaded columns' recipes now, in frame names, which the engine reads them by. */
+  recipesNow: Record<string, ColumnRecipe>;
+  /** Those and every recipe the columns had before, which rule 5 hides through. */
+  columns: BuiltColumn[];
+  /** The columns the user released in the confirm step (5.1). */
+  released: string[];
 };
 
 function contextOf(project: Project, runId: string): RunContext {
@@ -70,15 +70,14 @@ function contextOf(project: Project, runId: string): RunContext {
     clean,
     recipes,
     smallSample: thread.smallSample,
-    logs: logColumns(dataset.meta.columns, clean),
-    frameLogs: frameLogs(dataset, clean),
+    recipesNow: columnRecipes(dataset.meta.columns, clean),
+    columns: datasetColumns(dataset, clean),
+    released: thread.released,
   };
 }
 
 type Held = {
   context: RunContext;
-  /** The logs the engine finds in the run's frame row by row, whatever their types say. */
-  logs: LogColumn[];
   result: EstimateResult;
   tests: Map<string, { request: TestRequest; result: TestResult }>;
   helpers: Map<string, HelperResult>;
@@ -91,8 +90,8 @@ export class Bridge {
   // Runs whose look is logged, kept whole so a model differing only in SE type can show its estimates (rule 10).
   readonly #revealed = new Map<string, Run>();
   readonly #revealing = new Map<string, Promise<void>>();
-  // By frame key: a built frame's content never changes.
-  readonly #frameLogs = new Map<string, LogColumn[]>();
+  // By frame key, hidden set and releases: a built frame's content never changes.
+  readonly #builtFromFocus = new Map<string, string[]>();
   // Bumped by open: work started under an earlier project is dropped when it finishes.
   #session = 0;
 
@@ -125,8 +124,9 @@ export class Bridge {
   }
 
   async estimate(project: Project, runId: string): Promise<RunView> {
+    const session = this.#session;
     const context = contextOf(project, runId);
-    return this.#view(context, await this.#hold(context, this.#session));
+    return this.#view(context, await this.#hold(context, session), session);
   }
 
   async test(project: Project, runId: string, test: TestRequest): Promise<TestView> {
@@ -145,22 +145,24 @@ export class Bridge {
         held.tests.set(key, { request: test, result });
       }
     }
-    return testView(testTerms(context.run, test), this.visibility(context.run), result, this.#hidden(context, held));
+    const hidden = await this.#hidden(context, session);
+    return testView(testTerms(context.run, test), this.visibility(context.run), result, hidden);
   }
 
   async helper(project: Project, runId: string, helper: HelperRequest): Promise<HelperView> {
     const session = this.#session;
     const context = contextOf(project, runId);
     const held = await this.#hold(context, session);
-    const logs = context.logs.map((l) => l.name);
-    const key = JSON.stringify([helper, logs]);
+    const recipes = context.recipesNow;
+    const key = JSON.stringify([helper, recipes]);
     let result = held.helpers.get(key);
     if (!result) {
-      result = await this.#options.engine.request('helper', { ...keyed(held.context), helper, logs });
+      result = await this.#options.engine.request('helper', { ...keyed(held.context), helper, recipes });
       this.#live(session);
       held.helpers.set(key, result);
     }
-    return helperView(helperTerms(helper), this.visibility(context.run), result, this.#hidden(context, held));
+    const hidden = await this.#hidden(context, session);
+    return helperView(helperTerms(helper), this.visibility(context.run), result, hidden);
   }
 
   /** The only way a hidden number reaches the UI: logs the run's first look, then returns its full view. */
@@ -185,14 +187,13 @@ export class Bridge {
       await logging;
       this.#live(session);
     }
-    return this.#view(held.context, held);
+    return this.#view(held.context, held, session);
   }
 
   async #hold(context: RunContext, session: number): Promise<Held> {
     const held = this.#held.get(context.run.id);
     // A run's spec and snapshots never change; only the estimand's small-sample rule can, and only on (rule 10).
     if (held && (held.context.smallSample || !context.smallSample)) return held;
-    const logs = await this.#logsIn(context);
     const result = await this.#options.engine.request('estimate', { ...keyed(context), focus: context.focus });
     this.#live(session);
     // Under the rule, the run's tests, with any the replaced fit ran that the project hasn't recorded yet, are run
@@ -206,7 +207,7 @@ export class Bridge {
     }
     await this.#options.record(context.run.id, { result, tests });
     this.#live(session);
-    const fresh: Held = { context, logs, result, tests: new Map(tests.map((t) => [JSON.stringify(t.request), t])), helpers: new Map() };
+    const fresh: Held = { context, result, tests: new Map(tests.map((t) => [JSON.stringify(t.request), t])), helpers: new Map() };
     this.#held.set(context.run.id, fresh);
     return fresh;
   }
@@ -215,23 +216,31 @@ export class Bridge {
     if (session !== this.#session) throw new Error('Another project was opened before this finished.');
   }
 
-  async #logsIn({ key, clean, recipes }: RunContext): Promise<LogColumn[]> {
-    const id = JSON.stringify(key);
-    let logs = this.#frameLogs.get(id);
-    if (!logs) {
-      const { meta } = await this.#options.engine.request('applyPipeline', { dataset: key.dataset, clean, terms: recipes });
-      logs = logColumns(meta.columns, []);
-      this.#frameLogs.set(id, logs);
+  /**
+   * Rule 5's hidden set for a run: the focus and what the recorded recipes build from it, then every column of the run's
+   * frame the data show is built from those, row by row, after the estimand's releases, and the terms built from that,
+   * until nothing new is found.
+   */
+  async #hidden(context: RunContext, session: number): Promise<Set<string>> {
+    const found: BuiltColumn[] = [];
+    for (;;) {
+      const hidden = builtFrom(context.focus, context.recipes, [...context.columns, ...found]);
+      const focus = [...hidden].sort();
+      const id = JSON.stringify([context.key, focus, context.released]);
+      let built = this.#builtFromFocus.get(id);
+      if (!built) {
+        ({ built } = await this.#options.engine.request('builtFromFocus', { key: context.key, focus, released: context.released }));
+        this.#live(session);
+        this.#builtFromFocus.set(id, built);
+      }
+      const fresh = built.filter((name) => !hidden.has(name));
+      if (fresh.length === 0) return hidden;
+      found.push(...fresh.map((name) => ({ name, inputs: [context.focus] })));
     }
-    return logs;
   }
 
-  #hidden(context: RunContext, held: Held): Set<string> {
-    return builtFrom(context.focus, context.recipes, [...context.frameLogs, ...held.logs]);
-  }
-
-  #view(context: RunContext, held: Held): RunView {
-    return runView(context.run, this.visibility(context.run), held.result, this.#hidden(context, held));
+  async #view(context: RunContext, held: Held, session: number): Promise<RunView> {
+    return runView(context.run, this.visibility(context.run), held.result, await this.#hidden(context, session));
   }
 }
 

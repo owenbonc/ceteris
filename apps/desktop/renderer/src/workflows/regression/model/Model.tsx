@@ -4,7 +4,7 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
-import { builtFrom, changedSince, columnName, frameLogs, logColumns, refOf, runName, sameRef, sameValue, specNow, variableName } from '@ceteris/project';
+import { builtFrom, changedSince, columnName, columnRecipes, datasetColumns, refOf, runName, sameRef, sameValue, specNow, variableName } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, useSession, useShownRun } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
@@ -155,12 +155,12 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const built = useHintDone('model-build');
   const sensors = useSensors(useSensor(PointerSensor, LIFT));
 
-  const focusTerms = builtFrom(focus, dataset.terms, frameLogs(dataset, dataset.clean));
+  const focusTerms = builtFrom(focus, dataset.terms, datasetColumns(dataset, dataset.clean));
   // The run's results, tests and helpers name its variables as its own frame does, so they are matched by those names.
   const frame = run && frameOf(project, dataset, run);
   const runFocus = (run && focusIn(project, thread, dataset, run)) ?? focus;
-  const runFocusTerms = frame ? builtFrom(runFocus, frame.recipes, frameLogs(dataset, frame.clean)) : focusTerms;
-  const logged = new Set([...logColumns(dataset.meta.columns, dataset.clean).map((l) => l.name), ...dataset.terms.filter((r) => r.kind === 'log').map((r) => r.name)]);
+  const runFocusTerms = frame ? builtFrom(runFocus, frame.recipes, datasetColumns(dataset, frame.clean)) : focusTerms;
+  const logged = new Set([...Object.entries(columnRecipes(dataset.meta.columns, dataset.clean)).flatMap(([name, r]) => (r.kind === 'log' ? [name] : [])), ...dataset.terms.filter((r) => r.kind === 'log').map((r) => r.name)]);
   const items = trayItems(dataset, outcome).filter((item) => !item.terms.every((t) => terms.includes(t)));
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
 
@@ -208,7 +208,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     setHelpers([]);
     if (!run || !frame || !shown) return;
     let live = true;
-    const requests = helperRequests(run.spec, frame.recipes, logColumns(dataset.meta.columns, frame.clean), runFocus);
+    const requests = helperRequests(run.spec, frame.recipes, columnRecipes(dataset.meta.columns, frame.clean), runFocus);
     void Promise.allSettled(
       requests.map(async (request) => ({
         request,

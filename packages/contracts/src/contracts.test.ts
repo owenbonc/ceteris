@@ -46,7 +46,8 @@ const wage1Project = {
         hash: hash('a'),
         columns: [
           { name: 'wage', kind: 'numeric', description: 'average hourly earnings' },
-          { name: 'lwage', kind: 'log', logOf: 'wage' },
+          { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },
+          { name: 'expersq', kind: 'numeric', recipe: { kind: 'power', inputs: ['exper'], params: { power: 2 } } },
           { name: 'female', kind: 'binary' },
         ],
         source: 'CPS 1976',
@@ -54,7 +55,7 @@ const wage1Project = {
       clean: [{ id: 'b1', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } }],
       terms: wage1Terms,
       overlap: [],
-      logHistory: [],
+      recipeHistory: [{ column: 'lwage', recipe: { kind: 'other', inputs: ['wage'], params: {} } }],
     },
   ],
   pipelines: { [hash('b')]: [] },
@@ -77,6 +78,7 @@ const wage1Project = {
       lockLog: [{ at, runId: 'run1', openCards: ['mlr4'] }],
       cards: [{ card: 'mlr4', status: 'reasoned', answers: { omitted: 'ability' } }],
       robustness: {},
+      released: ['nonwhite'],
     },
   ],
   reached: { [hash('a')]: ['data', 'clean', 'summary'] },
@@ -99,6 +101,11 @@ describe('the project model', () => {
     expect(project.parse(wage1Project)).toEqual(wage1Project);
   });
 
+  it('reads a thread saved before any release as releasing nothing', () => {
+    const saved = wage1Project.threads.map((t) => ({ ...t, released: undefined }));
+    expect(project.parse({ ...wage1Project, threads: saved }).threads[0]?.released).toEqual([]);
+  });
+
   it('rejects unknown fields, so a misspelt key fails at the boundary', () => {
     expect(project.safeParse({ ...wage1Project, colour: 'blue' }).success).toBe(false);
   });
@@ -117,11 +124,27 @@ describe('the project model', () => {
     expect(project.safeParse(withFocus({ column: 'educ', term: 'r2' })).success).toBe(false);
   });
 
-  it('names what a column of type log is the log of, and gives no other column one', () => {
-    expect(columnMeta.safeParse({ name: 'lwage', kind: 'log', logOf: 'wage', description: 'log(wage)' }).success).toBe(true);
+  it('gives a log column its log recipe, and a log recipe to no other column', () => {
+    const log = { kind: 'log', inputs: ['wage'], params: {} };
+    expect(columnMeta.safeParse({ name: 'lwage', kind: 'log', recipe: log, description: 'log(wage)' }).success).toBe(true);
     expect(columnMeta.safeParse({ name: 'lwage', kind: 'log' }).success).toBe(false);
-    expect(columnMeta.safeParse({ name: 'lwage', kind: 'log', logOf: '' }).success).toBe(false);
-    expect(columnMeta.safeParse({ name: 'wage', kind: 'numeric', logOf: 'wage' }).success).toBe(false);
+    expect(columnMeta.safeParse({ name: 'lwage', kind: 'log', recipe: { ...log, inputs: [''] } }).success).toBe(false);
+    expect(columnMeta.safeParse({ name: 'lwage', kind: 'numeric', recipe: log }).success).toBe(false);
+    expect(columnMeta.safeParse({ name: 'lwage', kind: 'log', recipe: { kind: 'other', inputs: ['wage'], params: {} } }).success).toBe(false);
+  });
+
+  it('records what a column is built from, each kind with its own inputs and params', () => {
+    const built = (recipe: unknown) => columnMeta.safeParse({ name: 'x', kind: 'numeric', recipe }).success;
+    expect(built({ kind: 'power', inputs: ['exper'], params: { power: 2 } })).toBe(true);
+    expect(built({ kind: 'power', inputs: ['exper'], params: { power: 4 } })).toBe(false);
+    expect(built({ kind: 'interaction', inputs: ['educ', 'female'], params: {} })).toBe(true);
+    expect(built({ kind: 'interaction', inputs: ['educ'], params: {} })).toBe(false);
+    expect(built({ kind: 'dummies', inputs: ['female', 'married'], params: { values: [0, 1] } })).toBe(true);
+    expect(built({ kind: 'dummies', inputs: ['female', 'married'], params: { values: [0] } })).toBe(false);
+    expect(built({ kind: 'rescale', inputs: ['exper'], params: { factor: 12 } })).toBe(true);
+    expect(built({ kind: 'rescale', inputs: ['exper'], params: { factor: 0 } })).toBe(false);
+    expect(built({ kind: 'other', inputs: ['exper', 'educ'], params: {} })).toBe(true);
+    expect(built({ kind: 'other', inputs: [], params: {} })).toBe(false);
   });
 
   it('groups projects by id, outside any project file; a group kept before Archive group loads as not archived', () => {
@@ -186,11 +209,15 @@ describe('engine messages', () => {
         spec: example86,
         smallSample: true,
         helper: { kind: 'quadratic', term: 'exper', square: 'expersq' },
-        logs: ['lwage'],
+        recipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} }, expersq: { kind: 'power', inputs: ['exper'], params: { power: 2 } } },
       }).success,
     ).toBe(true);
     expect(requests.loadDataset.payload.safeParse({ name: 'wage1.csv', format: 'csv', bytes: new Uint8Array([97]) }).success).toBe(true);
     expect(requests.loadSample.payload.safeParse({ name: 'wage1' }).success).toBe(true);
+    expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ', 'educsq'], released: ['size'] }).success).toBe(true);
+    expect(requests.builtFromFocus.result.safeParse({ built: ['educ_nonwhite'], releasable: [] }).success).toBe(true);
+    expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ'] }).success).toBe(false);
+    expect(requests.builtFromFocus.result.safeParse({ built: ['educ_nonwhite'] }).success).toBe(false);
   });
 
   it('rejects payloads with the wrong shape', () => {
@@ -198,6 +225,13 @@ describe('engine messages', () => {
     expect(requests.loadDataset.payload.safeParse({ name: 'x', format: 'sav', bytes: new Uint8Array() }).success).toBe(false);
     expect(requests.compareRows.payload.safeParse({ a: 'not-a-hash', b: hash('a') }).success).toBe(false);
     expect(requests.rows.payload.safeParse({ key, offset: 0, limit: 5000 }).success).toBe(false);
+  });
+
+  it('asks which columns are built from the focus without the model, so the outcome can’t take part (rule 4)', () => {
+    expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ'], released: [], spec: example86 }).success).toBe(false);
+    expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ'], released: [], outcome: 'lwage' }).success).toBe(false);
+    expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ'], released: [], unknown: true }).success).toBe(false);
+    expect(requests.builtFromFocus.payload.safeParse({ key, focus: [''], released: [] }).success).toBe(false);
   });
 
   it('hands back a sample file’s bytes exactly, from the base64 JSON carries', () => {

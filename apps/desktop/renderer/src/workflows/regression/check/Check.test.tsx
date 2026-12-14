@@ -12,12 +12,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 const hash = 'a'.repeat(64);
 const columns = [
   { name: 'wage', kind: 'numeric' },
-  { name: 'lwage', kind: 'log', logOf: 'wage' },
+  { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },
   { name: 'educ', kind: 'numeric' },
   { name: 'exper', kind: 'numeric' },
   { name: 'tenure', kind: 'numeric' },
   { name: 'firm', kind: 'categorical' },
-  { name: 'leduc', kind: 'log', logOf: 'educ' },
+  { name: 'leduc', kind: 'log', recipe: { kind: 'log', inputs: ['educ'], params: {} } },
 ];
 // Numbers rule 5 hides, each written so its 4-significant-figure form can be searched for in the page.
 const SECRET = { educ: 0.4321, educT: 43.21, educP: 0.03217, ci: [0.3123, 0.5123], r2: 0.6543, adjR2: 0.6432, f: 65.43 };
@@ -68,6 +68,8 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
         mde: payload.smallSample ? 0.03108 : 0.02072,
       };
     }
+    case 'builtFromFocus':
+      return { built: [], releasable: [] };
     case 'runTest': {
       const test = payload.test as TestRequest;
       if (checking) await checking;

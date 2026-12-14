@@ -26,8 +26,8 @@ import statsmodels.api  # noqa: E402  loaded here so init reports what the libra
 
 _LOAD_MS = (time.perf_counter() - _started) * 1000
 
-from . import EngineError, clean, export, io, summary, terms  # noqa: E402
-from .contracts import CleanBlock, Table, TermRecipe  # noqa: E402
+from . import EngineError, built_from, clean, export, io, summary, terms  # noqa: E402
+from .contracts import BuiltFromFocusResult, CleanBlock, ColumnRecipe, Table, TermRecipe  # noqa: E402
 from .regression import diagnose, estimate, refine  # noqa: E402
 
 FORMATS = ("csv", "xlsx", "dta")
@@ -211,6 +211,10 @@ def _summarize(p: dict[str, Any]) -> Any:
     return summary.summarize(_frame(p).frame, columns, correlate, [(x, y) for x, y in pairs])
 
 
+def _built_from_focus(p: dict[str, Any]) -> BuiltFromFocusResult:
+    return built_from.built_from(_frame(p).frame, _names(p, "focus"), _names(p, "released"))
+
+
 def _estimate(p: dict[str, Any]) -> Any:
     return estimate.estimate(
         _frame(p).frame, _spec(p, "spec"), focus=_text(p, "focus"), small_sample=_flag(p, "smallSample")
@@ -241,8 +245,8 @@ def _run_test(p: dict[str, Any]) -> Any:
 
 def _helper(p: dict[str, Any]) -> Any:
     request = _item(p.get("helper"), "helper", _HELPERS)
-    spec, small_sample, logs, held = _spec(p, "spec"), _flag(p, "smallSample"), _names(p, "logs"), _frame(p)
-    return refine.helper(held.frame, spec, request, recipes=held.recipes, log_columns=logs, small_sample=small_sample)
+    spec, small_sample, columns, held = _spec(p, "spec"), _flag(p, "smallSample"), _column_recipes(p), _frame(p)
+    return refine.helper(held.frame, spec, request, recipes=held.recipes, columns=columns, small_sample=small_sample)
 
 
 def _diagnose(p: dict[str, Any]) -> Any:
@@ -262,6 +266,7 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "healthCheck": _health_check,
     "rows": _rows,
     "summarize": _summarize,
+    "builtFromFocus": _built_from_focus,
     "estimate": _estimate,
     "runTest": _run_test,
     "helper": _helper,
@@ -415,6 +420,15 @@ _RECIPES: dict[str, dict[str, _Shape]] = {
     "dummies": _RECIPE | {"inputs": _Each(_NAME), "params": {"dummies": _Each(_DUMMY), "base": _Each(_CELL)}},
     "rescale": _RECIPE | {"inputs": _exactly(1), "params": {"factor": _NONZERO}},
 }
+# model.ts's columnRecipe, by kind.
+_COLUMN_RECIPES: dict[str, dict[str, _Shape]] = {
+    "log": {"inputs": _exactly(1), "params": {}},
+    "power": {"inputs": _exactly(1), "params": {"power": _one_of(2, 3)}},
+    "interaction": {"inputs": _exactly(2), "params": {}},
+    "dummies": {"inputs": _Each(_NAME), "params": {"values": _Each(_CELL)}},
+    "rescale": {"inputs": _exactly(1), "params": {"factor": _NONZERO}},
+    "other": {"inputs": _Each(_NAME), "params": {}},
+}
 _TESTS: dict[str, dict[str, _Shape]] = {kind: {} for kind in DIAGNOSTICS} | {
     "joint": {"terms": _Each(_NAME)},
     "linear": {"combination": _COMBINATION, "value": _NUMBER, "direction?": _one_of("+", "-")},
@@ -460,6 +474,14 @@ def _kinds(p: dict[str, Any], field: str, shapes: dict[str, dict[str, _Shape]]) 
     for i, item in enumerate(items):
         _item(item, f"{field}[{i}]", shapes)
     return items
+
+
+def _column_recipes(p: dict[str, Any]) -> dict[str, ColumnRecipe]:
+    """The request's recipes: the frame's columns that have recipes, by name, each with its recipe (5.1)."""
+    recipes = _object(p, "recipes")
+    for name, recipe in recipes.items():
+        _item(recipe, f"recipes.{name}", _COLUMN_RECIPES)
+    return recipes
 
 
 def _spec(p: dict[str, Any], field: str) -> dict[str, Any]:

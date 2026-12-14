@@ -24,9 +24,9 @@ async function seed(file: string): Promise<void> {
   const hash = createHash('sha256').update(bytes).digest('hex');
   const names = new TextDecoder().decode(bytes).split('\n')[0]?.trim().split(',') ?? [];
   const numeric = new Set(['wage', 'educ', 'exper', 'tenure', 'numdep', 'expersq', 'tenursq']);
-  const columns = names.map((name): ColumnMeta => (name === 'lwage' ? { name, kind: 'log', logOf: 'wage' } : { name, kind: numeric.has(name) ? 'numeric' : 'binary' }));
+  const columns = names.map((name): ColumnMeta => (name === 'lwage' ? { name, kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } } : { name, kind: numeric.has(name) ? 'numeric' : 'binary' }));
   const created = createProject({ id: 'report-e2e', name: 'Returns to education', track: 'data-first', now: at(0) });
-  const added = addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [], overlap: [], logHistory: [] }, now: at(1) });
+  const added = addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
   const asked = newEstimand(added.project, { threadId: 't1', text: question, dataset: hash, now: at(2) });
   const estimand = { text: question, outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal' as const, expected: { sign: '+' as const, at: at(3) } };
   const project: Project = reach(editEstimand(asked.project, { threadId: 't1', estimand }), { threadId: 't1', step: 'model' });

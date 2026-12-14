@@ -36,14 +36,14 @@ async function seed(id: string, name: string, groupId: string | null, checked: b
   const hash = createHash('sha256').update(bytes).digest('hex');
   const names = new TextDecoder().decode(bytes).split('\n')[0]?.trim().split(',') ?? [];
   const numeric = new Set(['wage', 'educ', 'exper', 'tenure', 'numdep', 'expersq', 'tenursq']);
-  const columns = names.map((n): ColumnMeta => (n === 'lwage' ? { name: n, kind: 'log', logOf: 'wage' } : { name: n, kind: numeric.has(n) ? 'numeric' : 'binary' }));
+  const columns = names.map((n): ColumnMeta => (n === 'lwage' ? { name: n, kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } } : { name: n, kind: numeric.has(n) ? 'numeric' : 'binary' }));
   const created = createProject({ id, name, track: 'data-first', now: at(0) });
   const entries: LogEntry[] = [];
   const step = (change: { project: Project; entries: LogEntry[] }): Project => {
     entries.push(...change.entries);
     return change.project;
   };
-  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [], overlap: [], logHistory: [] }, now: at(1) }));
+  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) }));
   project = reach(reach(project, { dataset: hash, step: 'clean' }), { dataset: hash, step: 'summary' });
   if (checked) {
     project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));

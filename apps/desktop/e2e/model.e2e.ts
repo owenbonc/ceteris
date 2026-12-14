@@ -52,7 +52,7 @@ async function seed(): Promise<string> {
   const names = new TextDecoder().decode(bytes).split('\n')[0]?.trim().split(',') ?? [];
   const numeric = new Set(['wage', 'educ', 'exper', 'tenure', 'numdep', 'expersq', 'tenursq']);
   const columns = names.map((name): ColumnMeta =>
-    name === 'lwage' ? { name, kind: 'log', logOf: 'wage' } : { name, kind: numeric.has(name) ? 'numeric' : 'binary' },
+    name === 'lwage' ? { name, kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } } : { name, kind: numeric.has(name) ? 'numeric' : 'binary' },
   );
   const meta = {
     name: 'WAGE1',
@@ -68,7 +68,7 @@ async function seed(): Promise<string> {
     now: at(0),
   });
   const added = addDataset(created, {
-    dataset: { meta, clean: [], terms: [marital, educFemale], overlap: [], logHistory: [] },
+    dataset: { meta, clean: [], terms: [marital, educFemale], overlap: [], recipeHistory: [] },
     now: at(1),
   });
   const asked = newEstimand(added.project, {

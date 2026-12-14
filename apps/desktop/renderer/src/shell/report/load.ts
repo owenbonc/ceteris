@@ -1,7 +1,7 @@
 // What a report shows, read through the store's run actions: every run as its masked view, with the tests run on it,
 // so a run not looked at carries no hidden number into the report or its file (rule 5).
 import type { LogEntry, Project, Run, RunView, Thread } from '@ceteris/contracts';
-import { logColumns, threadOf, type ReportedResult } from '@ceteris/project';
+import { columnRecipes, threadOf, type ReportedResult } from '@ceteris/project';
 import { actions } from '../../state';
 import { helperRequests, type HelperItem, type TestItem } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
@@ -27,7 +27,7 @@ async function estimandData(project: Project, thread: Thread): Promise<EstimandD
   if (!locked || !dataset || !focus) return { thread, runs, helpers: [] };
   const clean = project.pipelines[locked.pipelineHash] ?? dataset.clean;
   const recipes = project.recipes[locked.recipeHash] ?? dataset.terms;
-  const requests = helperRequests(locked.spec, recipes, logColumns(dataset.meta.columns, clean), focus);
+  const requests = helperRequests(locked.spec, recipes, columnRecipes(dataset.meta.columns, clean), focus);
   const helpers = await Promise.all(requests.map(async (request) => ({ request, view: await actions.runHelper(locked.id, request) })));
   return { thread, runs, helpers };
 }

@@ -4,6 +4,7 @@ import {
   cell,
   cleanBlock,
   columnKind,
+  columnRecipe,
   datasetMeta,
   fileFormat,
   frameKey,
@@ -212,6 +213,8 @@ export const runResults = z.strictObject({ result: estimateResult, tests: z.arra
 export type RunResults = z.infer<typeof runResults>;
 
 const keyed = { key: frameKey, spec: modelSpec, smallSample: z.boolean() };
+// The run's frame names of the dataset's columns that have recipes, each with its recipe in frame names (5.1).
+const recipes = z.record(name, columnRecipe);
 // JSON carries a file's bytes as base64.
 const fileBytes = z.base64().transform(z.util.base64ToUint8Array);
 
@@ -241,10 +244,17 @@ export const requests = {
     }),
     result: summaryResult,
   },
+  // focus: the frame's names rule 5 already hides; released: the estimand's releases. built: every other column the data
+  // show is built from them, row by row, after the releases; releasable: those only the releasable rule hides with
+  // nothing released (5.1). No outcome: what is inferred about columns never involves it (rule 4).
+  builtFromFocus: {
+    payload: z.strictObject({ key: frameKey, focus: z.array(name), released: z.array(name) }),
+    result: z.strictObject({ built: z.array(name), releasable: z.array(name) }),
+  },
   estimate: { payload: z.strictObject({ ...keyed, focus: name }), result: estimateResult },
   runTest: { payload: z.strictObject({ ...keyed, test: testRequest }), result: testResult },
-  // logs: the frame's columns of type log (5.1), which the logs helper reads like logs built in Model.
-  helper: { payload: z.strictObject({ ...keyed, helper: helperRequest, logs: z.array(name) }), result: helperResult },
+  // recipes: the helpers read a loaded column by its recipe, like the same recipe built in Model (5.5).
+  helper: { payload: z.strictObject({ ...keyed, helper: helperRequest, recipes }), result: helperResult },
   diagnose: { payload: z.strictObject({ key: frameKey, spec: modelSpec }), result: diagnoseResult },
   exportPython: { payload: z.strictObject({ project }), result: z.strictObject({ script: z.string() }) },
 } satisfies Record<string, { payload: z.ZodType; result: z.ZodType }>;

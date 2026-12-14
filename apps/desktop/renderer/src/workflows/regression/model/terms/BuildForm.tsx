@@ -1,7 +1,7 @@
 // The five builds of 5.5 as one form: the builder shows it under its tabs, and the details card shows one kind of it to
 // change a built variable's recipe. It makes a recipe, never a column of numbers, and the engine checks it first.
-import type { Cell, Dataset, Project, TermRecipe } from '@ceteris/contracts';
-import { builtFrom, frameLogs, sameRef, sameValue, termNames } from '@ceteris/project';
+import type { Cell, Dataset, Project, TermRecipe, VariableRef } from '@ceteris/contracts';
+import { builtFrom, datasetColumns, sameRef, sameValue, termNames } from '@ceteris/project';
 import { useEffect, useId, useState } from 'react';
 import { plainMessage } from '../../../../state';
 import { Button, IconButton } from '../../../../ui/buttons';
@@ -18,6 +18,7 @@ import {
   blankDraft,
   draftOf,
   dummiesRecipe,
+  existingVariable,
   groupKey,
   groupText,
   groupsOf,
@@ -53,8 +54,8 @@ function estimandNames(project: Project, dataset: Dataset, field: 'outcome' | 'f
 
 /** The variables of interest of the estimands on this dataset and every term built from them, however indirectly (rule 5). */
 function focusTerms(project: Project, dataset: Dataset): Set<string> {
-  const logs = frameLogs(dataset, dataset.clean);
-  return new Set([...estimandNames(project, dataset, 'focus')].flatMap((focus) => [...builtFrom(focus, dataset.terms, logs)]));
+  const built = datasetColumns(dataset, dataset.clean);
+  return new Set([...estimandNames(project, dataset, 'focus')].flatMap((focus) => [...builtFrom(focus, dataset.terms, built)]));
 }
 
 const pickOptions = (variables: Variable[]) => variables.map((v) => ({ value: v.name, label: v.name, ...(v.description ? { hint: v.description } : {}) }));
@@ -68,6 +69,7 @@ export function BuildForm({
   submitIcon = 'plus',
   asFocus = false,
   onSubmit,
+  onExisting,
   onLevels,
 }: {
   project: Project;
@@ -84,6 +86,8 @@ export function BuildForm({
   asFocus?: boolean;
   /** Saves the checked recipe, with the dummy chosen as the variable of interest; a failure shows under the form. */
   onSubmit: (recipe: TermRecipe, dummy?: string) => Promise<void>;
+  /** Uses the variable the recipe already is, built earlier or loaded with that recipe, instead of a copy (5.5). */
+  onExisting?: (variable: VariableRef) => void;
   /** Keep the variable in levels: the log is refused and nothing is built. */
   onLevels: () => void;
 }) {
@@ -144,6 +148,7 @@ export function BuildForm({
         onChange={update}
         onName={setTyped}
         onSubmit={(recipe) => void submit(recipe)}
+        onExisting={onExisting}
         onLevels={onLevels}
       />
     );
@@ -169,6 +174,7 @@ function SingleForm({
   onChange,
   onName,
   onSubmit,
+  onExisting,
   onLevels,
 }: {
   project: Project;
@@ -184,6 +190,7 @@ function SingleForm({
   onChange: (draft: Draft) => void;
   onName: (name: string) => void;
   onSubmit: (recipe: TermRecipe) => void;
+  onExisting: ((variable: VariableRef) => void) | undefined;
   onLevels: () => void;
 }) {
   const options = pickOptions(inputsFor(draft.kind, variables));
@@ -192,6 +199,7 @@ function SingleForm({
   const refused = useRefusedRows(dataset, draft.kind === 'log' ? draft.input : null);
   const logRefused = draft.kind === 'log' && typeof refused === 'number';
   const recipe = singleRecipe(draft, newId(), name, note);
+  const existing = onExisting && recipe && existingVariable(recipe, dataset);
   const hidden = focusTerms(project, dataset);
   const outcomes = estimandNames(project, dataset, 'outcome');
 
@@ -258,7 +266,7 @@ function SingleForm({
     <>
       {fields}
       {draft.kind === 'log' && refused === 'checking' && <Skeleton width="60%" />}
-      {draft.kind === 'log' && logRefused && !draft.dropNonPositive && draft.input && (
+      {!existing && draft.kind === 'log' && logRefused && !draft.dropNonPositive && draft.input && (
         <LogRefused input={draft.input} rows={refused} outcome={outcomes.has(draft.input)} onLeaveOut={() => { onChange({ ...draft, dropNonPositive: true }); }} onLevels={onLevels} />
       )}
       {draft.kind === 'log' && logRefused && draft.dropNonPositive && draft.input && (
@@ -275,8 +283,19 @@ function SingleForm({
           <InfoLink entry="lockrule" />
         </p>
       )}
+      {existing && (
+        <div className="build-submit">
+          <p className="build-note small" role="status">
+            <Icon name="check" small />
+            Already exists as <b>{existing.name}</b>
+          </p>
+          <Button variant="primary" icon={submitIcon} onClick={() => { onExisting(existing.ref); }}>
+            {submitLabel}
+          </Button>
+        </div>
+      )}
       {/* Drawn once the recipe can be made (Show it when it's needed). */}
-      {recipe && !(logRefused && !draft.dropNonPositive) && (
+      {!existing && recipe && !(logRefused && !draft.dropNonPositive) && (
         <div className="build-submit">
           <TextField
             label="Name"

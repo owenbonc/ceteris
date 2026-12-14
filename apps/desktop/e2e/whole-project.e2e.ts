@@ -11,7 +11,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { builtFrom, frameLogs } from '@ceteris/project';
+import { builtFrom, datasetColumns } from '@ceteris/project';
 import { python, unzipTo } from '../main/projects/rerun.test-util';
 import { formatFull, formatP, formatValue } from '../renderer/src/ui/format';
 import { launch, openFile, pickVariable, saveTo } from './support';
@@ -245,7 +245,7 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   const unrevealed = project.runs.filter((r) => r.createdAt < lockedAt);
   expect(unrevealed.map((r) => r.spec.se)).toEqual(['HC1', 'HC1', 'classical']);
   expect(locked.spec.se).toBe('HC1');
-  const hiddenTerms = builtFrom('educ', dataset.terms, frameLogs(dataset, dataset.clean));
+  const hiddenTerms = builtFrom('educ', dataset.terms, datasetColumns(dataset, dataset.clean));
   const value = (x: number) => [formatValue(Math.abs(x)), formatFull(Math.abs(x))];
   const p = (x: number) => [formatP(x), formatFull(x)].filter((shown) => shown !== '< 0.0001');
   const hidden = unrevealed.flatMap((run) => {

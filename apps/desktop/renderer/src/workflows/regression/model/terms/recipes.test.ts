@@ -24,7 +24,7 @@ const wage1: Dataset = {
     hash,
     columns: [
       { name: 'wage', kind: 'numeric' },
-      { name: 'lwage', kind: 'log', logOf: 'wage' },
+      { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },
       { name: 'educ', kind: 'numeric', description: 'years of education' },
       { name: 'female', kind: 'binary' },
       { name: 'married', kind: 'binary' },
@@ -34,7 +34,7 @@ const wage1: Dataset = {
   clean: [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'wage', to: 'hourly' } }],
   terms: [],
   overlap: [],
-  logHistory: [],
+  recipeHistory: [],
 };
 
 let ids = 0;

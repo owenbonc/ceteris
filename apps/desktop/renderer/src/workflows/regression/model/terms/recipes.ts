@@ -1,5 +1,5 @@
-import type { Cell, ColumnKind, Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
-import { columnName, freeName } from '@ceteris/project';
+import type { Cell, ColumnKind, ColumnRecipe, Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
+import { columnName, columnRecipes, freeName, refOf, sameValue } from '@ceteris/project';
 
 /** A variable as the pickers, tray and details card show it. name: its name in the built frame. */
 export type Variable = {
@@ -40,6 +40,29 @@ export function variablesOf(dataset: Dataset): Variable[] {
 }
 
 const described = (description: string | undefined) => (description ? { description } : {});
+
+/**
+ * Whether two recipes build the same variable: the same kind, inputs (a product's in either order) and params. Two logs
+ * of one input are the same, since leaving out rows of zero or less only matters where a log is otherwise refused.
+ */
+function sameRecipe(a: TermRecipe | ColumnRecipe, b: TermRecipe | ColumnRecipe): boolean {
+  const inputs = (r: TermRecipe | ColumnRecipe) => (r.kind === 'interaction' ? [...r.inputs].sort() : r.inputs);
+  return a.kind === b.kind && sameValue(inputs(a), inputs(b)) && (a.kind === 'log' || sameValue(a.params, b.params));
+}
+
+/**
+ * The variable the recipe asked for already is (5.5): a term built earlier, or a loaded column with that recipe now
+ * (5.1), so the builder offers it instead of a copy; null when there is none.
+ */
+export function existingVariable(recipe: TermRecipe, dataset: Dataset): { name: string; ref: VariableRef } | null {
+  const built = dataset.terms.find((r) => r.kind !== 'dummies' && sameRecipe(r, recipe));
+  if (built) return { name: built.name, ref: { term: built.id } };
+  for (const [name, loaded] of Object.entries(columnRecipes(dataset.meta.columns, dataset.clean))) {
+    const ref = sameRecipe(loaded, recipe) && refOf(name, dataset.meta.columns, dataset.clean, dataset.terms);
+    if (ref) return { name, ref };
+  }
+  return null;
+}
 
 /** Whether a variable can be a term of a model: a number, never a categorical, text or date column (5.5). */
 export const isNumber = (v: Variable) => v.kind === 'numeric' || v.kind === 'log' || v.kind === 'binary' || v.kind === 'built';

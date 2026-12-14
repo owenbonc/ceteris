@@ -10,12 +10,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 const hash = 'a'.repeat(64);
 const columns = [
   { name: 'wage', kind: 'numeric' },
-  { name: 'lwage', kind: 'log', logOf: 'wage' },
+  { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },
   { name: 'educ', kind: 'numeric' },
   { name: 'exper', kind: 'numeric' },
   { name: 'tenure', kind: 'numeric' },
   { name: 'female', kind: 'binary' },
-  { name: 'leduc', kind: 'log', logOf: 'educ' },
+  { name: 'leduc', kind: 'log', recipe: { kind: 'log', inputs: ['educ'], params: {} } },
+  { name: 'educ2', kind: 'numeric', recipe: { kind: 'power', inputs: ['educ'], params: { power: 2 } } },
 ];
 // Numbers rule 5 hides, each written so its 4-significant-figure form can be searched for in the page.
 const SECRET = {
@@ -112,7 +113,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
               conclusion: { significant: true, borderline: false },
               ...hc3(0.0074),
             }
-          : term === 'educsq'
+          : term === 'educsq' || term === 'educ2'
             ? {
                 term,
                 estimate: SECRET.sq,
@@ -150,6 +151,8 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
         mde: 0.0207,
       };
     }
+    case 'builtFromFocus':
+      return { built: [], releasable: [] };
     case 'runTest': {
       const test = payload.test as TestRequest;
       return {
@@ -377,6 +380,21 @@ describe('Model', () => {
     await waitFor(() => {
       expect(written?.threads[0]?.lockedRunId).toBeNull();
     });
+  });
+
+  test('rule 5: a loaded square of the variable of interest shows no hidden number before the lock, in text, attributes or names', async () => {
+    const threadId = await ready();
+    show(threadId);
+    await add('educ2');
+    await add('exper');
+    await estimate();
+    expect(page()).toContain('0.02680');
+    for (const secret of secrets) expect(page()).not.toContain(secret);
+    const cells = within(screen.getByRole('row', { name: /^educ2 / }))
+      .getAllByRole('cell')
+      .map((c) => c.textContent);
+    expect(cells).toEqual(['', '0.0004100', '', '', '']);
+    expect(asked.filter((a) => a.type === 'helper').map((a) => a.payload.helper)).toContainEqual({ kind: 'quadratic', term: 'educ', square: 'educ2' });
   });
 
   test('builds by keyboard, each move announced, and the variable of interest stays put', async () => {
@@ -772,7 +790,7 @@ describe('Model', () => {
     await user.click(seChip());
     await user.click(await screen.findByRole('menuitem', { name: 'Cluster by' }));
     const menu = await screen.findByRole('menu', { name: 'Cluster by' });
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['female', 'wage', 'tenure']);
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['female', 'wage', 'tenure', 'educ2']);
     await user.keyboard('{Escape}');
     await user.keyboard('{Escape}');
     await pickSe('HC0');
@@ -944,6 +962,6 @@ describe('Model', () => {
     await user.click(seChip());
     await user.click(await screen.findByRole('menuitem', { name: 'Cluster by' }));
     const menu = await screen.findByRole('menu', { name: 'Cluster by' });
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['female', 'wage', 'tenure']);
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['female', 'wage', 'tenure', 'educ2']);
   });
 });

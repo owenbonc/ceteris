@@ -80,6 +80,8 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
         mde: 0.0207,
       };
     }
+    case 'builtFromFocus':
+      return { built: [], releasable: [] };
     case 'runTest':
       tested.push(payload.test);
       return { test: (payload.test as { kind: string }).kind, statistic: 24.61, df: [2, 520], p: 0.00002, reading: 'tenure and south matter together at the 5 percent level.', conclusion: { significant: true, borderline: false } };

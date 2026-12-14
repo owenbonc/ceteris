@@ -33,7 +33,7 @@ const recipeHash = 'c'.repeat(64);
 function story(id = 'p1'): { project: Project; entries: LogEntry[] } {
   let project = createProject({ id, name: 'Returns to education', track: 'data-first', now: at(0) });
   const meta = { name: 'wage1.csv', format: 'csv' as const, rows: 3, hash, columns: [] };
-  const added = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], logHistory: [] }, now: at(1) });
+  const added = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
   const created = newEstimand(added.project, { threadId: 't1', text: 'What is the effect of education on wages?', dataset: hash, now: at(2) });
   const run = { id: 'A', threadId: 't1', createdAt: at(3), spec: { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
   const recorded = recordRun(created.project, { run, clean: [], terms: [], n: 3, now: at(3) });
@@ -253,7 +253,7 @@ describe('the replication package', () => {
     const data = sha(wage1);
     const meta = { name: 'WAGE1', format: 'sample' as const, rows: 526, hash: data, columns: [] };
     const created = createProject({ id: 'p1', name: 'Returns to education', track: 'data-first', now: at(0) });
-    const added = addDataset(created, { dataset: { meta, clean: [], terms: [], overlap: [], logHistory: [] }, now: at(1) });
+    const added = addDataset(created, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
     const asked = newEstimand(added.project, { threadId: 't1', text: 'What is the effect of education on wages?', dataset: data, now: at(2) });
     const thread = asked.project.threads[0];
     if (!thread) throw new Error('No estimand.');

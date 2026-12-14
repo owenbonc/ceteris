@@ -9,7 +9,7 @@ const dataset = (h: string, name: string, columns: string[], overlap: Dataset['o
   clean: [],
   terms: [],
   overlap,
-  logHistory: [],
+  recipeHistory: [],
 });
 const thread = (id: string, data: string, outcome: string | null, focus: string | null): Thread => ({
   id,
@@ -21,6 +21,7 @@ const thread = (id: string, data: string, outcome: string | null, focus: string 
   lockLog: [],
   cards: [],
   robustness: {},
+  released: [],
 });
 const project = (datasets: Dataset[], threads: Thread[] = []): Project => ({
   ...createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-12-13T00:00:00.000Z' }),
@@ -101,12 +102,12 @@ describe('Clean', () => {
     const built = project([data], [{ ...thread('t1', hash('a'), null, 'educ'), estimand: { ...thread('t1', hash('a'), null, 'educ').estimand, outcome: { term: 'lw' } } }]);
     expect(filtersOutcome(built, hash('a'), filter('wage'), 0)).toBe(true);
     expect(filtersOutcome(built, hash('a'), filter('educ'), 1)).toBe(false);
-    const typed = { ...data, terms: [], meta: { ...data.meta, columns: [{ name: 'wage', kind: 'numeric' as const }, { name: 'lwage', kind: 'log' as const, logOf: 'wage' }, { name: 'educ', kind: 'numeric' as const }] } };
+    const typed = { ...data, terms: [], meta: { ...data.meta, columns: [{ name: 'wage', kind: 'numeric' as const }, { name: 'lwage', kind: 'log' as const, recipe: { kind: 'log' as const, inputs: ['wage'] as [string], params: {} } }, { name: 'educ', kind: 'numeric' as const }] } };
     expect(filtersOutcome(project([typed], [thread('t1', hash('a'), 'lwage', 'educ')]), hash('a'), filter('pay'), 1)).toBe(true);
   });
 
   it('warns of selection on a filter on a column built from the outcome: a loaded log of the outcome', () => {
-    const columns: Dataset['meta']['columns'] = [{ name: 'wage', kind: 'numeric' }, { name: 'lwage', kind: 'log', logOf: 'wage' }, { name: 'educ', kind: 'numeric' }];
+    const columns: Dataset['meta']['columns'] = [{ name: 'wage', kind: 'numeric' }, { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } }, { name: 'educ', kind: 'numeric' }];
     const data: Dataset = { ...dataset(hash('a'), 'A', []), meta: { ...dataset(hash('a'), 'A', []).meta, columns } };
     const p = project([data], [thread('t1', hash('a'), 'wage', 'educ')]);
     expect(filtersOutcome(p, hash('a'), filter('lwage'), 0)).toBe(true);
