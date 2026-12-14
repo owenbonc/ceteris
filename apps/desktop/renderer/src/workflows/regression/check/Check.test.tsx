@@ -602,6 +602,19 @@ describe('Check', () => {
     expect(lock.mock.calls[0]?.[1]).toBe(a);
   });
 
+  test('5.6: after a Clean change Check says its run is on the old data, in Model’s words, and points to Model', async () => {
+    const threadId = await ready();
+    show(threadId);
+    await settled();
+    expect(screen.queryByText(/changed since Run/)).toBeNull();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'f1', enabled: true, kind: 'filter', params: { column: 'wage', op: '>', value: 0 } }]));
+    expect(screen.getByText('Data changed since Run 1. Showing Run 1.')).toBeTruthy();
+    for (const secret of secrets) expect(page()).not.toContain(secret);
+    const navigate = vi.spyOn(store.actions, 'navigate');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate on Model' }));
+    expect(navigate).toHaveBeenCalledWith({ screen: 'estimand', threadId, step: 'model' });
+  });
+
   test('when the small-sample rule switches on, the step reloads the run on screen under it', async () => {
     const threadId = await ready();
     show(threadId);
