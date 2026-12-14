@@ -23,7 +23,7 @@ const crime = project('c', 'Crime and police', 1, '2026-12-03T09:00:00.000Z');
 const houses = project('h', 'House prices', 2, '2026-12-02T09:00:00.000Z');
 // Never saved: it lives as its working copy (5.11).
 const draft: RecentProject = { ...project('n', 'Draft question', 3, '2026-12-04T09:00:00.000Z'), path: null };
-const groups: ProjectGroup[] = [{ id: 'g', name: 'Dissertation', projects: ['h', 'n'] }];
+const groups: ProjectGroup[] = [{ id: 'g', name: 'Dissertation', projects: ['h', 'n'], archived: false }];
 
 const answers: Record<string, unknown> = {};
 const invoke = vi.fn((channel: string, _input?: unknown) => Promise.resolve(answers[channel]));

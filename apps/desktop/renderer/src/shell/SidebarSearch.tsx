@@ -1,7 +1,7 @@
 import { Dialog } from '@base-ui/react/dialog';
 import { projectSummary } from '@ceteris/project';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import { actions, useArchived, useGroups, useRecentProjects, useSession } from '../state';
+import { actions, useArchived, useArchivedGroups, useGroups, useRecentProjects, useSession } from '../state';
 import { IconButton, cx } from '../ui/buttons';
 import { attempt } from '../ui/failure';
 import { Icon, type IconName } from '../ui/icons';
@@ -38,6 +38,7 @@ function icon(result: SearchResult): IconName {
     case 'archived':
       return STAGES[result.project.stage].icon;
     case 'group':
+    case 'archivedGroup':
       return 'folder';
     case 'estimand':
       return 'help';
@@ -47,18 +48,23 @@ function icon(result: SearchResult): IconName {
 }
 
 function meta(result: SearchResult, now: number): string | null {
-  if (result.kind === 'group') return null;
+  if (result.kind === 'group' || result.kind === 'archivedGroup') return null;
   if (result.kind !== 'project' && result.kind !== 'archived') return result.project.name;
-  return result.project.open ? 'Open now' : result.openedAt && whenOpened(result.openedAt, now);
+  const when = result.project.open ? 'Open now' : result.openedAt && whenOpened(result.openedAt, now);
+  return result.kind === 'archived' && result.group !== null ? [result.group, when].filter(Boolean).join(' · ') : when;
 }
 
 /**
  * Opens a result: an estimand or dataset opens its project there; a group opens in the sidebar through onGroup; an
- * archived project opens and so comes back to the sidebar (4.1).
+ * archived project opens and so comes back to the sidebar, and an archived group is restored and opens there (4.1).
  */
 function choose(result: SearchResult, onGroup: (groupId: string) => void): void {
   if (result.kind === 'group') {
     onGroup(result.groupId);
+    return;
+  }
+  if (result.kind === 'archivedGroup') {
+    attempt(actions.archiveGroup(result.groupId, false).then(() => { onGroup(result.groupId); }));
     return;
   }
   const { project } = result;
@@ -76,6 +82,7 @@ function choose(result: SearchResult, onGroup: (groupId: string) => void): void 
 export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; onOpenChange: (open: boolean) => void; onGroup: (groupId: string) => void }) {
   const recent = useRecentProjects();
   const groups = useGroups();
+  const archivedGroups = useArchivedGroups();
   const archived = useArchived();
   const session = useSession();
   const [query, setQuery] = useState('');
@@ -87,7 +94,7 @@ export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; 
   const id = useId();
 
   const openProject = session && { id: session.project.id, name: session.project.name, path: session.path, createdAt: session.project.createdAt, ...projectSummary(session.project) };
-  const results = open ? searchResults(recent ?? [], groups, openProject, archived, tab, query) : [];
+  const results = open ? searchResults(recent ?? [], [...groups, ...archivedGroups], openProject, archived, tab, query) : [];
   const current = results[Math.min(active, results.length - 1)];
   const now = Date.now();
 
@@ -102,11 +109,14 @@ export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; 
     returnFocus.current = true;
   };
   const pick = (result: SearchResult) => {
-    returnFocus.current = result.kind !== 'group';
+    returnFocus.current = result.kind !== 'group' && result.kind !== 'archivedGroup';
     onOpenChange(false);
     choose(result, onGroup);
   };
-  const restore = (projectId: string) => { attempt(actions.archiveProject(projectId, false)); };
+  const restore = (result: SearchResult) => {
+    if (result.kind === 'archived') attempt(actions.archiveProject(result.project.id, false));
+    else if (result.kind === 'archivedGroup') attempt(actions.archiveGroup(result.groupId, false));
+  };
   const moveTab = (by: number) => {
     const at = TABS.findIndex((t) => t.tab === tab);
     setTab(TABS[(at + by + TABS.length) % TABS.length]?.tab ?? 'all');
@@ -120,9 +130,9 @@ export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; 
     } else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && plain) {
       event.preventDefault();
       moveTab(event.key === 'ArrowRight' ? 1 : -1);
-    } else if (event.key === 'Enter' && event.shiftKey && current?.kind === 'archived') {
+    } else if (event.key === 'Enter' && event.shiftKey && (current?.kind === 'archived' || current?.kind === 'archivedGroup')) {
       event.preventDefault();
-      restore(current.project.id);
+      restore(current);
     } else if (event.key === 'Enter' && !event.nativeEvent.isComposing && current) {
       event.preventDefault();
       pick(current);
@@ -199,7 +209,7 @@ export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; 
                 <Icon name={icon(result)} />
                 <span className="nm">{result.name}</span>
                 <span className="pal-meta">{meta(result, now)}</span>
-                {result.kind === 'archived' && (
+                {(result.kind === 'archived' || result.kind === 'archivedGroup') && (
                   // Shift+Enter does the same from the keyboard, as the footer says.
                   <IconButton
                     icon="unarchive"
@@ -210,7 +220,7 @@ export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; 
                     className="pal-restore"
                     onClick={(event) => {
                       event.stopPropagation();
-                      restore(result.project.id);
+                      restore(result);
                     }}
                   />
                 )}
@@ -224,7 +234,7 @@ export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; 
           </ul>
           {results.length === 0 && (
             <p className="pal-empty muted" role="status">
-              {query.trim() ? `Nothing matches “${query.trim()}”.` : tab === 'archived' ? 'No archived projects.' : 'No projects, groups, estimands or data yet.'}
+              {query.trim() ? `Nothing matches “${query.trim()}”.` : tab === 'archived' ? 'Nothing archived.' : 'No projects, groups, estimands or data yet.'}
             </p>
           )}
           <footer className="pal-foot" id={`${id}-keys`}>

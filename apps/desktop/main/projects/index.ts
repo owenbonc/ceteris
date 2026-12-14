@@ -1,9 +1,9 @@
 // Project files (5.11) and the recent list with its groups, which live in the settings folder (§7).
 import type { ChannelInput } from '@ceteris/contracts';
 import { renameProject } from '@ceteris/project';
-import { dialog, type BrowserWindow, type MessageBoxOptions, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
+import { dialog, shell, type BrowserWindow, type MessageBoxOptions, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Handlers } from '../ipc';
 import { pack, readme, renamed, replicationReadme, unpack, versionWarnings } from './ctrs';
@@ -138,10 +138,26 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
       });
     },
     'project:archived': () => library.archived(),
-    // Not the open project: it leaves the sidebar only once it is closed, so archiving never has to close it (4.1).
+    // The renderer closes the open project first, as Close does, so its file has every change before it is archived (4.1).
     'project:archive': async ({ projectId, archived }) => {
       if (archived && projectId === current) throw new Error('That project is open: close it before archiving it.');
       await library.archive(projectId, archived);
+    },
+    'groups:archive': async ({ groupId, archived }) => {
+      if (archived && current !== null && (await library.group(groupId)).projects.includes(current)) throw new Error('A project in that group is open: close it before archiving the group.');
+      await library.archiveGroup(groupId, archived);
+    },
+    // The path comes from main's own list, so the renderer can only ever reveal a project's own file.
+    async 'project:reveal'({ projectId }) {
+      const entry = await library.entry(projectId);
+      if (!entry) throw new Error('That project isn’t in the list.');
+      if (entry.path === null) throw new Error('That project has no file yet: File › Save gives it one.');
+      try {
+        await access(entry.path);
+      } catch (error) {
+        throw new Error(`${path.basename(entry.path)} is no longer where Ceteris last saw it, in ${path.dirname(entry.path)}: it was moved or deleted. Import it from where it is now.`, { cause: error });
+      }
+      shell.showItemInFolder(entry.path);
     },
     'sidebar:get': () => library.sidebar(),
     'sidebar:set': (layout) => library.setSidebar(layout),

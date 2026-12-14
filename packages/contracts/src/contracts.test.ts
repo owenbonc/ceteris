@@ -124,9 +124,10 @@ describe('the project model', () => {
     expect(columnMeta.safeParse({ name: 'wage', kind: 'numeric', logOf: 'wage' }).success).toBe(false);
   });
 
-  it('groups projects by id, outside any project file', () => {
+  it('groups projects by id, outside any project file; a group kept before Archive group loads as not archived', () => {
     const group = { id: 'g1', name: 'Dissertation', projects: ['p1'] };
-    expect(projectGroup.parse(group)).toEqual(group);
+    expect(projectGroup.parse(group)).toEqual({ ...group, archived: false });
+    expect(projectGroup.parse({ ...group, archived: true })).toEqual({ ...group, archived: true });
     expect(projectGroup.safeParse({ ...group, projects: [''] }).success).toBe(false);
   });
 

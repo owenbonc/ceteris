@@ -70,7 +70,9 @@ type State = {
   /** null until main has answered, so nothing that depends on an empty list shows early. */
   recent: RecentProject[] | null;
   archived: string[];
+  /** The groups in the sidebar; archivedGroups: those Archive group took out of it, which Search lists under Archived. */
   groups: ProjectGroup[];
+  archivedGroups: ProjectGroup[];
   sidebar: SidebarLayout;
   recoverable: Recoverable[];
   /** null until main has answered, so no how-to hint flashes for a returning user. */
@@ -95,6 +97,7 @@ let state: State = {
   recent: null,
   archived: [],
   groups: [],
+  archivedGroups: [],
   sidebar: { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } },
   recoverable: [],
   settings: null,
@@ -120,6 +123,7 @@ export const useSession = () => useStore((s) => s.session);
 export const useRecentProjects = () => useStore((s) => s.recent);
 export const useArchived = () => useStore((s) => s.archived);
 export const useGroups = () => useStore((s) => s.groups);
+export const useArchivedGroups = () => useStore((s) => s.archivedGroups);
 export const useSidebarLayout = () => useStore((s) => s.sidebar);
 export const useRecoverable = () => useStore((s) => s.recoverable);
 export const useSettings = () => useStore((s) => s.settings ?? concise);
@@ -180,7 +184,7 @@ function load(): void {
 async function refreshLibrary(): Promise<void> {
   try {
     const [recent, archived, groups] = await Promise.all([api().invoke('project:recent'), api().invoke('project:archived'), api().invoke('groups:list')]);
-    set({ recent, archived, groups });
+    set({ recent, archived, groups: groups.filter((g) => !g.archived), archivedGroups: groups.filter((g) => g.archived) });
   } catch (error) {
     set({ recent: state.recent ?? [] });
     actions.fail(error);
@@ -561,9 +565,22 @@ export const actions = {
     if (await api().invoke('project:delete', { projectId })) await refreshLibrary();
   },
 
+  /** Archiving the open project closes it first, as Close does, so every change reaches its file (4.1). */
   async archiveProject(projectId: string, archived: boolean): Promise<void> {
+    if (archived && state.session?.project.id === projectId) await close();
     await api().invoke('project:archive', { projectId, archived });
     await refreshLibrary();
+  },
+
+  async archiveGroup(groupId: string, archived: boolean): Promise<void> {
+    const openId = state.session?.project.id;
+    if (archived && openId !== undefined && state.groups.find((g) => g.id === groupId)?.projects.includes(openId)) await close();
+    await api().invoke('groups:archive', { groupId, archived });
+    await refreshLibrary();
+  },
+
+  async revealProject(projectId: string): Promise<void> {
+    await api().invoke('project:reveal', { projectId });
   },
 
   async setSidebarLayout(change: Partial<SidebarLayout>): Promise<void> {
