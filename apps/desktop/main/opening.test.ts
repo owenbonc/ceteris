@@ -32,10 +32,10 @@ async function harness() {
     },
   });
   const window = { webContents: contents } as never;
+  menu.holdMenuWhileReloading(contents as never);
   const requests = opening.fileRequests((given) => {
     menu.command(window, given);
   });
-  menu.holdMenuWhileReloading(contents as never);
   opening.holdRequestsWhileReloading(contents as never, requests);
   const listen = () => {
     menu.menuListening(window);
