@@ -30,7 +30,7 @@ export function useBuiltTerms(dataset: Dataset | undefined, focus: string | unde
   useEffect(() => {
     if (id === null || !key || !dataset || focus === undefined) return;
     let live = true;
-    hiddenFrom(focus, dataset.terms, columns, async (hidden) => (await engine.request('builtFromFocus', { key, focus: hidden })).columns).then(
+    hiddenFrom(focus, dataset.terms, columns, async (hidden) => (await engine.request('builtFromFocus', { key, focus: hidden, released: [] })).built).then(
       (hidden) => {
         if (live) setFound({ id, focus, hidden });
       },

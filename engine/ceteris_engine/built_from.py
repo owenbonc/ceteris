@@ -1,33 +1,21 @@
-"""Which columns of a built frame the data show, row by row, are built from the columns rule 5 hides: SPEC 5.1's
-closed list, and nothing else.
-
-The hidden set starts at the names asked about and grows to a fixpoint. A column c joins it when, on the rows where it
-and a hidden column h are both present, c is:
-- a line: a + b*f(h), or h is a + b*f(c), with f the identity, log, square or cube and b not 0, on 12 rows or more;
-- a rounded multiple: whole numbers round(s*f(h)) for one constant s the data fix, with 10 distinct values or more;
-- a product: h times another varying number column, on 10 rows or more, and not merely equal to that column;
-- a dummy: 1 exactly where h takes one value; or where h takes one value and a category column g one value w (a 0/1
-  g's 1), when inside h's value no 0 row has w and some has g, and outside it both w and another value occur; or one
-  of the 0/1 columns inside one of h's values that, never 1 where it is, code by their patterns a category that splits
-  h;
-- a category column (text, dates or whole numbers) that isn't 0/1: each of its values inside one of h's, and either
-  at least two of h's values split or each of at least two renamed.
-A dummy or category relation counts only on ten rows more than the combinations of values it fits. Nor does c join
-when it has a value where h, or the form of h compared, has none, on a row a name asked about is present on: there c
-carries something h doesn't (the log of a women-only wage doesn't hide wage). Every form is checked against every
-column, so the set doesn't depend on column order. Columns are compared with columns only, never with an outcome (rule
-4).
+"""Which columns of a built frame the data show, row by row, are built from the columns rule 5 hides, and which of
+them the user may release: SPEC 5.1's closed list, and nothing else. Columns are compared with columns only, never with
+an outcome (rule 4).
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from typing import Literal
 
 import numpy as np
 import pandas as pd
 
+from .contracts import BuiltFromFocusResult
 from .io import _SINGLE, _decimal_places, _error, _matches, _power, _screen
 
 type _Rows = np.ndarray | slice
 type _Form = Callable[[np.ndarray, float], tuple[np.ndarray, np.ndarray]]
+# exact: a form on the list other than a nesting, never releasable; nested: a nesting or a coded category (5.1).
+type _Kind = Literal["exact", "nested"] | None
 _ALL = slice(None)
 # A product's first pass reads every this-many-th row of its support, which rules out most columns at little cost.
 _QUICK = 16
@@ -37,18 +25,22 @@ _ROWS = 10
 _ROUNDED_VALUES = 10
 
 
-def built_from(frame: pd.DataFrame, focus: list[str]) -> list[str]:
-    """The frame's other columns, in its order, built from focus or from a column found built from it, by the rule
-    above."""
+def built_from(frame: pd.DataFrame, focus: list[str], released: Iterable[str] = ()) -> BuiltFromFocusResult:
+    """built: the frame's other columns, in its order, built from focus or from a column found built from it, after the
+    releases; releasable: those only the releasable rule hides with nothing released (5.1)."""
     seeds = [name for name in focus if name in frame.columns]
     columns = _Columns(frame, seeds)
-    hidden = set(seeds)
-    fresh = list(hidden)
-    while fresh:
-        found = [c for c in columns.varying if c not in hidden and any(columns.built(c, h) for h in fresh)]
-        hidden.update(found)
-        fresh = found
-    return [name for name in frame.columns if name in hidden and name not in focus]
+    exact = columns.grow(set(seeds), lambda c, h: columns.kind(c, h) == "exact")
+    hidden = columns.grow(exact, lambda c, h: columns.kind(c, h) is not None)
+    # A release can't touch what exact forms hide: they join whatever is released.
+    free = set(released)
+    after = columns.grow(
+        set(seeds), lambda c, h: columns.kind(c, h) == "exact" or (c not in free and columns.kind(c, h))
+    )
+    return {
+        "built": [name for name in frame.columns if name in after and name not in focus],
+        "releasable": [name for name in frame.columns if name in hidden and name not in exact],
+    }
 
 
 def _same(x: np.ndarray, places: float) -> tuple[np.ndarray, np.ndarray]:
@@ -152,16 +144,30 @@ class _Columns:
         self.codes: dict[str, np.ndarray] = {}
         self.support: dict[str, np.ndarray] = {}
         self.one_sided: dict[str, tuple[list[str], np.ndarray, np.ndarray]] = {}
+        self.kinds: dict[tuple[str, str], _Kind] = {}
 
-    def built(self, c: str, h: str) -> bool:
+    def grow(self, start: set[str], joins: Callable[[str, str], object]) -> set[str]:
+        """start and every varying column that joins through a column already in, until none does."""
+        hidden, fresh = set(start), list(start)
+        while fresh:
+            fresh = [c for c in self.varying if c not in hidden and any(joins(c, h) for h in fresh)]
+            hidden.update(fresh)
+        return hidden
+
+    def kind(self, c: str, h: str) -> _Kind:
+        if (c, h) not in self.kinds:
+            self.kinds[c, h] = self.built(c, h)
+        return self.kinds[c, h]
+
+    def built(self, c: str, h: str) -> _Kind:
         if (self._present(c) & self.seen & ~self._present(h)).any():
-            return False
+            return None
         numbers = c in self.index and h in self.index
         if numbers and (self._one_input(c, h) or self._rounded(c, h) or self._product(c, h)):
-            return True
+            return "exact"
         if c in self.binary:
             return self._dummy(c, h)
-        return c in self.groups and self._splits(c, h)
+        return self._splits(c, h) if c in self.groups else None
 
     def _present(self, name: str) -> np.ndarray:
         if name not in self.present:
@@ -241,7 +247,7 @@ class _Columns:
             self.support[c] = rows[_screen(rows.size)]
         return self.support[c]
 
-    def _dummy(self, c: str, h: str) -> bool:
+    def _dummy(self, c: str, h: str) -> _Kind:
         """c is 1 exactly where h takes one category, alone or with a category another column names, or is coded with
         its siblings as a category column that splits h's."""
         y = self.values[:, self.index[c]]
@@ -249,20 +255,21 @@ class _Columns:
         rows = np.isfinite(y) & (category >= 0)
         ones = rows & (y == 1)
         if not _one_value(category[ones]):
-            return False
+            return None
         inside = category == category[ones][0]
         if (ones == inside)[rows].all():
-            return _enough(category[rows])
-        return self._narrowed(c, h, rows, ones, inside) or self._coded(c, h, rows, ones)
+            return "exact" if _enough(category[rows]) else None
+        if self._narrowed(c, h, rows, ones, inside):
+            return "exact"
+        return "nested" if self._coded(c, h, rows, ones) else None
 
     def _narrowed(self, c: str, h: str, rows: np.ndarray, ones: np.ndarray, inside: np.ndarray) -> bool:
-        """c is 1 where h takes its category and another column a category it names, each occurring without the other,
-        and rows outside both occur too."""
-        # Outside h's category c is 0 already, so only the rows inside it tell a combination apart.
+        """c's 1s are where h takes its category and another column g one value w: no 0 inside h's category has w and
+        some has g, and outside it g takes both w and another value."""
         on, off, outside = np.flatnonzero(ones), np.flatnonzero(rows & inside & ~ones), rows & ~inside
         for group in self.groups:
             codes = self._codes(group)
-            if not _one_value(codes[on]):
+            if (codes[on] < 0).any() or not _one_value(codes[on]):
                 continue
             row = on[codes[on] >= 0][0]
             if group in self.binary and self.values[row, self.index[group]] != 1:
@@ -294,7 +301,7 @@ class _Columns:
             if pattern.shape[1] == 1
             else np.unique(pattern, axis=0, return_inverse=True)[1].ravel()
         )
-        return _splits_codes(codes, category) and _enough(codes)
+        return _nests(codes, category) is not None and _enough(codes)
 
     def _one_sided(self, h: str) -> tuple[list[str], np.ndarray, np.ndarray]:
         """The 0/1 columns whose 1s are some, not all, of one of h's categories, with each row's 1s and missing values
@@ -311,10 +318,14 @@ class _Columns:
             self.one_sided[h] = names, _bits(columns == 1), _bits(np.isnan(columns))
         return self.one_sided[h]
 
-    def _splits(self, c: str, h: str) -> bool:
+    def _splits(self, c: str, h: str) -> _Kind:
+        """A one-to-one recode of a category column h renames it; a split, or a recode of decimals, nests in it."""
         g, k = self._codes(c), self._codes(h)
         rows = (g >= 0) & (k >= 0)
-        return _splits_codes(g[rows], k[rows]) and _enough(g[rows])
+        nests = _nests(g[rows], k[rows])
+        if nests is None or not _enough(g[rows]):
+            return None
+        return "exact" if nests == "recode" and h in self.groups else "nested"
 
     def _codes(self, name: str) -> np.ndarray:
         if name not in self.codes:
@@ -322,11 +333,15 @@ class _Columns:
         return self.codes[name]
 
 
-def _splits_codes(g: np.ndarray, k: np.ndarray) -> bool:
-    """Every category of g sits inside one of k's, and g renames k's or splits at least two of them."""
+def _nests(g: np.ndarray, k: np.ndarray) -> Literal["split", "recode"] | None:
+    """Whether every category of g sits inside one of k's and splits at least two of them, or recodes k's one to one."""
     width = int(k.max()) + 1 if k.size else 1
     pairs = np.unique(g * width + k)
     inner, outer = pairs // width, pairs % width
     held = np.bincount(outer)
     held = held[held > 0]
-    return np.unique(inner).size == inner.size and ((held > 1).sum() >= 2 or (held.size > 1 and (held == 1).all()))
+    if np.unique(inner).size != inner.size:
+        return None
+    if (held > 1).sum() >= 2:
+        return "split"
+    return "recode" if held.size > 1 and (held == 1).all() else None

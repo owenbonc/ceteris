@@ -24,7 +24,9 @@ type ColumnRef = dict[str, Any]  # {name, kind}
 type ColumnMeta = dict[str, Any]  # {name, kind, recipe? (a log recipe exactly when kind is "log"), description?}
 # {kind, inputs, params}: what a column is built from (5.1), its inputs in the frame's or the loaded file's names.
 type ColumnRecipe = dict[str, Any]
-type BuiltFromFocusResult = dict[str, Any]  # {columns}: the frame's other columns built from the focus row by row
+# {built, releasable}: the frame's other columns built from the focus row by row after the releases, and those only
+# the releasable rule hides (5.1)
+type BuiltFromFocusResult = dict[str, Any]
 type BlockEffect = dict[str, Any]  # {block, dropped, changed, kept}
 type HealthReport = dict[str, Any]
 type RowsResult = dict[str, Any]

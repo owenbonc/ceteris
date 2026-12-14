@@ -1,6 +1,5 @@
 """Reading datasets (5.1), comparing their rows (5.4) and paging the data grid."""
 
-import itertools
 import json
 import math
 from io import BytesIO
@@ -166,25 +165,47 @@ def _dummies(frame: pd.DataFrame, kinds: dict[str, ColumnKind], targets: list[st
         for name, kind in kinds.items()
         if kind in ("categorical", "binary", "numeric") and 1 < frame[name].nunique() <= _FEW_CATEGORIES
     ]
+    if not sources:
+        return {}
     codes = {name: pd.factorize(frame[name]) for name in sources}
+    position = {name: i for i, name in enumerate(sources)}
+    matrix = np.column_stack([codes[name][0] for name in sources])
     found: dict[str, ColumnRecipe] = {}
     for target in targets:
         y = frame[target].to_numpy(dtype=float, na_value=np.nan)
-        one = y == 1
         # The category each source takes on every row where the target is 1, when it takes only one there.
-        held = {}
-        for name in sources:
-            on = codes[name][0][one]
-            on = on[on >= 0]
-            if name != target and on.size and (on == on[0]).all():
-                held[name] = on[0]
+        on = matrix[y == 1]
+        low = on.min(axis=0, where=on >= 0, initial=np.iinfo(on.dtype).max)
+        high = on.max(axis=0, where=on >= 0, initial=-1)
+        held = {
+            name: high[i] for i, name in enumerate(sources) if name != target and high[i] >= 0 and low[i] == high[i]
+        }
+        if not held:
+            continue
+        # A row where the target is 0 and its inputs take the held categories rules a candidate out: a few of those
+        # rows rule out most candidates, and only the rest are read on every row.
+        names = list(held)
+        zeros = np.flatnonzero(y == 0)
+        rows = zeros[_screen(zeros.size)]
+        hits = (matrix[np.ix_(rows, [position[name] for name in names])] == [held[name] for name in names]).astype(
+            np.float32
+        )
+        clear = hits.T @ hits == 0
+        index = {name: i for i, name in enumerate(names)}
         # A binary column's own 1 would make the target equal to it, which is no recipe (5.1).
-        singles = [(name,) for name in held if not (kinds[name] == "binary" and codes[name][1][held[name]] == 1)]
-        pairs = itertools.combinations([name for name in held if kinds[name] != "numeric"], 2)
-        for names in [*singles, *pairs]:
-            if _only_where(y, [(codes[name][0], held[name]) for name in names]):
-                values = [_plain(codes[name][1][held[name]]) for name in names]
-                found[target] = {"kind": "dummies", "inputs": list(names), "params": {"values": values}}
+        singles = [
+            (name,)
+            for name in held
+            if not (kinds[name] == "binary" and codes[name][1][held[name]] == 1) and clear[index[name], index[name]]
+        ]
+        paired = [index[name] for name in held if kinds[name] != "numeric"]
+        pairs = [
+            (names[paired[i]], names[paired[j]]) for i, j in np.argwhere(np.triu(clear[np.ix_(paired, paired)], 1))
+        ]
+        for chosen in [*singles, *pairs]:
+            if _only_where(y, [(codes[name][0], held[name]) for name in chosen]):
+                values = [_plain(codes[name][1][held[name]]) for name in chosen]
+                found[target] = {"kind": "dummies", "inputs": list(chosen), "params": {"values": values}}
                 break
     return found
 

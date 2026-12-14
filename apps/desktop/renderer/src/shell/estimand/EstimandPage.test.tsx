@@ -56,7 +56,7 @@ const noOthers = () => screen.queryByRole('button', { name: 'No others' });
 const engine = (inferred: Record<string, string[]> = {}) => {
   store.answer((type, payload) => {
     if (type === 'applyPipeline') return { meta: wage1.meta, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), effects: [], warnings: [] };
-    if (type === 'builtFromFocus') return { columns: (payload.focus as string[]).flatMap((name) => inferred[name] ?? []) };
+    if (type === 'builtFromFocus') return { built: (payload.focus as string[]).flatMap((name) => inferred[name] ?? []), releasable: [] };
     throw new Error(`The test engine has no answer for ${type}.`);
   });
 };

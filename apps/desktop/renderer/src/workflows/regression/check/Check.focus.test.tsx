@@ -44,6 +44,7 @@ function show(focus: VariableRef | null, { clean = [] as CleanBlock[], snapshots
     lockLog: [],
     cards: [],
     robustness: {},
+    released: [],
   };
   store.session = {
     project: {

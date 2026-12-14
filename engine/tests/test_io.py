@@ -265,6 +265,27 @@ def test_wage1s_loaded_log_squares_and_marital_dummies_carry_the_recipes_they_eq
     }
 
 
+def test_forty_nine_mutually_exclusive_dummies_read_every_row_for_no_pair_of_them(monkeypatch):
+    """Every other occupation is 0 on each one's 1s, so each is a candidate single and pair: a few of the target's 0s
+    rule them all out, where reading every row for each took 57,624 passes and 25 s in Pyodide on 100,000 rows."""
+    generator = np.random.default_rng(56)
+    occupation = generator.integers(0, 49, 2000)
+    frame = pd.DataFrame(
+        {"female": generator.integers(0, 2, 2000), **{f"occ{i}": (occupation == i).astype(int) for i in range(49)}}
+    )
+    passes = 0
+    only_where = io._only_where
+
+    def counted(*args):
+        nonlocal passes
+        passes += 1
+        return only_where(*args)
+
+    monkeypatch.setattr(io, "_only_where", counted)
+    assert recipes(frame) == {}
+    assert passes < 49
+
+
 def test_each_kind_is_found_from_the_data_alone_whatever_the_columns_are_called(wage1):
     frame = pd.DataFrame(
         {
@@ -395,7 +416,8 @@ def test_a_clean_filter_that_keeps_no_row_or_a_file_of_headers_only_answers_zero
         "pipeline": built["result"]["pipelineHash"],
         "recipes": built["result"]["recipeHash"],
     }
-    assert ask("builtFromFocus", {"key": key, "focus": ["x"]}) == {"id": "r1", "ok": True, "result": {"columns": []}}
+    expected = {"id": "r1", "ok": True, "result": {"built": [], "releasable": []}}
+    assert ask("builtFromFocus", {"key": key, "focus": ["x"], "released": []}) == expected
     assert ask("loadDataset", {"name": "e.csv", "format": "csv"}, b"x,xsq\n")["result"]["rows"] == 0
 
 

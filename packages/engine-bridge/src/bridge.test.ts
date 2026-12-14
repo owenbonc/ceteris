@@ -84,6 +84,7 @@ function makeProject(runs: Run[], { focus = { column: 'educ' }, smallSample = tr
     lockLog: [],
     cards: [],
     robustness: {},
+    released: [],
   });
   return {
     id: 'p1',
@@ -133,19 +134,22 @@ const testResult = (test: TestResult['test'], terms?: string[]): TestResult => (
 
 /**
  * built: the columns the data show are built from others in a run's frame, each with its inputs, under its names
- * there. The fake answers one step from the focus it is sent, so depth comes from the bridge asking again.
+ * there. The fake answers one step from the focus it is sent, so depth comes from the bridge asking again; it calls
+ * every one releasable and leaves out those released.
  */
 function fakeEngine(built: Record<string, string[]>) {
   const calls: RequestType[] = [];
   const focuses: string[] = [];
   const hiddenSets: string[][] = [];
+  const releases: string[][] = [];
   const helperRecipes: Record<string, ColumnRecipe>[] = [];
   const gates = new Map<RequestType, Promise<undefined>>();
   const handlers: { [T in RequestType]?: (payload: Payload<T>) => Result<T> } = {
-    builtFromFocus: ({ focus }) => {
+    builtFromFocus: ({ focus, released }) => {
       hiddenSets.push(focus);
-      const columns = Object.entries(built).filter(([name, inputs]) => !focus.includes(name) && inputs.some((input) => focus.includes(input)));
-      return { columns: columns.map(([name]) => name) };
+      releases.push(released);
+      const found = Object.entries(built).flatMap(([name, inputs]) => (!focus.includes(name) && inputs.some((input) => focus.includes(input)) ? [name] : []));
+      return { built: found.filter((name) => !released.includes(name)), releasable: found };
     },
     estimate: ({ spec, focus, smallSample }): EstimateResult => {
       focuses.push(focus);
@@ -181,6 +185,7 @@ function fakeEngine(built: Record<string, string[]>) {
     calls,
     focuses,
     hiddenSets,
+    releases,
     helperRecipes,
     /** Holds the next answers of this type until the returned function is called. */
     gate(type: RequestType): () => void {
@@ -325,6 +330,23 @@ describe('a rename', () => {
     );
     expect(states(await bridge.estimate(project, 'A'))).toMatchObject({ educ_female: 'hidden', educ: 'shown' });
     expect(states(await bridge.estimate(project, 'B'))).toMatchObject({ educ_x_female: 'hidden', educ_x_female_sq: 'hidden', educ: 'shown' });
+  });
+
+  it('keeps a run’s focus hidden under its own name after a Rename of it, or a swap with a control, since the run', async () => {
+    const run = makeRun('A', { spec: { regressors: ['educ', 'exper'] } });
+    const renames = (...pairs: [string, string][]): CleanBlock[] => pairs.map(([from, to], i) => ({ id: `r${String(i)}`, enabled: true, kind: 'rename', params: { from, to } }));
+    const columns = ['lwage', 'educ', 'exper'].map((name): ColumnMeta => ({ name, kind: 'numeric' }));
+    for (const clean of [renames(['educ', 'schooling']), renames(['educ', 'tmp'], ['exper', 'educ'], ['tmp', 'exper'])]) {
+      const { bridge, engine } = setup();
+      const base = makeProject([run], { columns, terms: [] });
+      const project = { ...base, datasets: base.datasets.map((d) => ({ ...d, clean })) };
+      const view = await bridge.estimate(project, 'A');
+      expect(engine.focuses).toEqual(['educ']);
+      expect(leaks(view)).toEqual([]);
+      expect(states(view)).toEqual({ const: 'shown', educ: 'hidden', exper: 'shown' });
+      expect((await bridge.test(project, 'A', joint(['educ']))).state).toBe('withheld');
+      expect((await bridge.test(project, 'A', joint(['exper']))).state).toBe('shown');
+    }
   });
 
   it('masks by the run’s own snapshots, whatever the dataset’s current recipes say', async () => {
@@ -606,6 +628,16 @@ describe('a loaded column built from the focus', () => {
   it('shows a column built only from controls, by its recipe now and before', async () => {
     const project = ageProject(columnsOf({ incsq: power('inc'), agebin: other('inc') }), [{ column: 'binsq', recipe: other('inc') }]);
     expect(states(await setup().bridge.estimate(project, 'A'))).toMatchObject({ age: 'hidden', agebin: 'shown', binsq: 'shown', incsq: 'shown' });
+  });
+
+  it('masks by what stays built after the estimand’s releases, which it sends, never by what the engine calls releasable', async () => {
+    const project = ageProject(columnsOf({}));
+    const { bridge, engine } = setup({ built: { agebin: ['age'], binsq: ['agebin'] } });
+    expect(states(await bridge.estimate(project, 'A'))).toMatchObject({ age: 'hidden', agebin: 'hidden', binsq: 'hidden', inc: 'shown' });
+    const released = { ...project, threads: project.threads.map((t) => ({ ...t, released: ['agebin'] })) };
+    const after = setup({ built: { agebin: ['age'], binsq: ['agebin'] } });
+    expect(states(await after.bridge.estimate(released, 'A'))).toMatchObject({ age: 'hidden', agebin: 'shown', binsq: 'shown', inc: 'shown' });
+    expect([engine.releases, after.engine.releases]).toEqual([[[], [], []], [['agebin']]]);
   });
 
   it('sends the engine the loaded columns’ recipes now, under the run’s frame names', async () => {

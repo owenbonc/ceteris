@@ -109,7 +109,7 @@ describe('the term builder', () => {
   test('a term built from the variable of interest, however indirectly, says its result waits for the lock', async () => {
     const sq: TermRecipe = { id: 'sq', name: 'educ_sq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
     const project = store.project();
-    const thread = { id: 't', dataset: hash, estimand: { text: 'q', outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: null, reading: null, expected: null }, smallSample: false, lockedRunId: null, reached: ['estimand' as const], lockLog: [], cards: [], robustness: {} };
+    const thread = { id: 't', dataset: hash, estimand: { text: 'q', outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: null, reading: null, expected: null }, smallSample: false, lockedRunId: null, reached: ['estimand' as const], lockLog: [], cards: [], robustness: {}, released: [] };
     store.seed({ ...project, datasets: project.datasets.map((d) => ({ ...d, terms: [sq] })), threads: [thread] });
     const user = userEvent.setup();
     await open();

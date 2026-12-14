@@ -70,6 +70,7 @@ async function ceoProject(engineClient: EngineClient, meta: DatasetMeta): Promis
         lockLog: [],
         cards: [],
         robustness: {},
+        released: [],
       },
     ],
     reached: {},
@@ -293,13 +294,14 @@ describe('the engine in Pyodide', () => {
     const wage1 = (remake: (row: Row, i: number) => Row) => csvOf(wage1Rows.map(remake));
 
     /** Loads the CSV with every recipe the label search found cleared, so only rule 5's own check can tell, and estimates run A. */
-    async function estimated(csv: string, focus: string, outcome: string, regressors: string[]) {
+    async function estimated(csv: string, focus: string, outcome: string, regressors: string[], released: string[] = []) {
       const loaded = await engineClient.request('loadDataset', { name: 'built.csv', format: 'csv', bytes: new TextEncoder().encode(csv) });
       const meta: DatasetMeta = { ...loaded, columns: loaded.columns.map((c) => ({ name: c.name, kind: c.kind === 'log' ? 'numeric' : c.kind })) };
       let project = createProject({ id: 'p', name: 'Built', track: 'data-first', now: at });
       project = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }).project;
       project = newEstimand(project, { threadId: 't', text: 'q', dataset: meta.hash, now: at }).project;
       project = editEstimand(project, { threadId: 't', estimand: { text: 'q', outcome: { column: outcome }, focus: { column: focus }, unit: 'u', reading: 'causal', expected: null } });
+      project = { ...project, threads: project.threads.map((t) => ({ ...t, released })) };
       const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
       const run = { id: 'A', threadId: 't', createdAt: at, spec: { outcome, regressors, se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
       project = recordRun(project, { run, clean: [], terms: [], n: meta.rows, now: at }).project;
@@ -307,7 +309,7 @@ describe('the engine in Pyodide', () => {
       const view = await bridge.estimate(project, 'A');
       const states = Object.fromEntries(view.coefs.map((c) => [c.term, c.state]));
       const builtFrom = async (hidden: string[]) =>
-        (await engineClient.request('builtFromFocus', { key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash }, focus: hidden })).columns;
+        (await engineClient.request('builtFromFocus', { key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash }, focus: hidden, released })).built;
       return { project, bridge, view, states, builtFrom };
     }
 
@@ -438,6 +440,30 @@ describe('the engine in Pyodide', () => {
       const csv = wage1((r, i) => ({ ...r, tenure_educ: num(r.tenure) * num(r.educ), near: num(r.expersq) + (i === last ? 1 : 0) }));
       const { states } = await estimated(csv, 'exper', 'lwage', ['exper', 'tenure', 'tenursq', 'tenure_educ', 'near', 'educ']);
       expect(states).toMatchObject({ exper: 'hidden', tenure: 'shown', tenursq: 'shown', tenure_educ: 'shown', near: 'shown', educ: 'shown' });
+    });
+
+    it('shows a released nested control before the lock, and keeps hiding an unreleased one and a log whose release is ignored', async () => {
+      // Twenty states in ten pairs that share a minimum wage: each pair's capital code and each state's population nest in it.
+      let seed = 11;
+      const draw = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+      const capitals = [7, 2, 9, 4, 1, 10, 5, 3, 8, 6];
+      const populations = Array.from({ length: 20 }, () => 500_000 + Math.floor(draw() * 29_500_000));
+      const rows = Array.from({ length: 600 }, (_, i) => {
+        const state = Math.floor(i / 30);
+        const minwage = 7.25 + 0.35 * Math.floor(state / 2);
+        return { minwage: minwage.toFixed(2), lminwage: Math.log(minwage).toFixed(6), pop: populations[state] ?? 0, capital: capitals[Math.floor(state / 2)] ?? 0, hours: (30 + 20 * draw()).toFixed(1) };
+      });
+      const regressors = ['minwage', 'lminwage', 'pop', 'capital'];
+      const kept = await estimated(csvOf(rows), 'minwage', 'hours', regressors);
+      expect(kept.states).toEqual({ const: 'shown', minwage: 'hidden', lminwage: 'hidden', pop: 'hidden', capital: 'hidden' });
+      const { states, view, bridge, project } = await estimated(csvOf(rows), 'minwage', 'hours', regressors, ['pop', 'lminwage']);
+      expect(states).toEqual({ const: 'shown', minwage: 'hidden', lminwage: 'hidden', pop: 'shown', capital: 'hidden' });
+      expect(view.coefs.find((c) => c.term === 'pop')).toHaveProperty('estimate');
+      expect(view.coefs.find((c) => c.term === 'capital')).not.toHaveProperty('estimate');
+      expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['pop'] })).state).toBe('shown');
+      expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['lminwage'] })).state).toBe('withheld');
+      const asked = await engineClient.request('builtFromFocus', { key: { dataset: project.threads[0]?.dataset ?? '', pipeline: project.runs[0]?.pipelineHash ?? '', recipes: project.runs[0]?.recipeHash ?? '' }, focus: ['minwage'], released: ['pop', 'lminwage'] });
+      expect(asked).toEqual({ built: ['lminwage', 'capital'], releasable: ['pop', 'capital'] });
     });
 
     it('answers zero rows for a Clean filter that keeps none', async () => {

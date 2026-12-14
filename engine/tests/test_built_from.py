@@ -15,6 +15,10 @@ ROWS = 2000
 OFF = ROWS - 2
 
 
+def built(frame: pd.DataFrame, focus: list[str]) -> list[str]:
+    return built_from(frame, focus)["built"]
+
+
 def rng(seed: int) -> np.random.Generator:
     return np.random.default_rng(seed)
 
@@ -308,6 +312,43 @@ def with_smsa(**made: Callable[[pd.DataFrame], object]) -> Build:
 WOMEN_WAGE = wage1_with(
     fw=lambda f: f.female * f.wage, lfw=lambda f: np.log(f.fw.where(f.fw > 0)), lwage=lambda f: np.log(f.wage)
 )
+
+
+def four_educ_values(_: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    """educ in {8, 12, 16, 20} and in {10, 12, 16}, with round(educ / 4) and round(1.3 * educ) one value per educ."""
+    educ = np.array([8, 12, 16, 20])[np.arange(ROWS) % 4]
+    other = np.array([10, 12, 16])[np.arange(ROWS) % 3]
+    return pd.DataFrame(
+        {
+            "educ": educ,
+            "e4": np.round(educ / 4),
+            "x": rng(50).normal(size=ROWS),
+            "e3": other,
+            "e13": np.round(1.3 * other),
+        }
+    )
+
+
+def narrowed_by_text(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    """Married women, with married as text, so only the narrowing builds them."""
+    frame = base(data).copy()
+    frame["mar"] = np.where(frame.married == 1, "yes", "no")
+    frame["fm"] = frame.female * frame.married
+    return frame.drop(columns="married")
+
+
+def group_missing_on_a_one(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    """Married women, with married as text and missing on one of them, so not all their 1s lie where it is yes."""
+    frame = narrowed_by_text(data)
+    frame.loc[frame.index[(frame.fm == 1).to_numpy()][0], "mar"] = None
+    return frame
+
+
+def single_precision_multiple(_: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    """c = round(1e8 * log h) stored as float32, each row off by more than 28: only 2^-22 of c covers it. Too few rows
+    for a line."""
+    h = np.array([303, 4045, 7737, 11033, 14550, 18142, 21671, 25515, 29347, 33040, 36611])
+    return pd.DataFrame({"h": h, "c": np.round(1e8 * np.log(h)).astype(np.float32)})
 
 
 def others(focus: str, *more: str) -> list[str]:
@@ -713,6 +754,17 @@ CASES: list[tuple[str, Build, str | list[str], list[str], bool]] = [
         ["fw", "lfw"],
         True,
     ),
+    # A one-to-one recode of a whole-number column is a rename, whatever its form or count (5.1).
+    ("a fourth power of a whole-number educ", wage1_with(e4p=lambda f: f.educ**4), "educ", ["e4p"], True),
+    (
+        "round(educ / 4) and round(1.3 * educ) giving each educ value its own",
+        four_educ_values,
+        ["educ", "e3"],
+        ["e4", "e13"],
+        True,
+    ),
+    ("a narrowed dummy whose group is missing on one of its 1s", group_missing_on_a_one, "female", ["fm"], False),
+    ("a rounded multiple stored in single precision, on 11 rows", single_precision_multiple, "h", ["c"], True),
     # Not inferred (SPEC 5.1): each shows until its recipe is named.
     (
         "single women with only married loaded",
@@ -766,7 +818,7 @@ HIDDEN = {
 def test_battery(build: Build, focus: str | list[str], columns: list[str], hide: bool, wooldridge_data):
     frame = build(wooldridge_data)
     assert set(columns) <= set(frame.columns)
-    hidden = set(built_from(frame, focus if isinstance(focus, list) else [focus]))
+    hidden = set(built(frame, focus if isinstance(focus, list) else [focus]))
     assert {c: c in hidden for c in columns} == dict.fromkeys(columns, hide)
     assert hidden <= HIDDEN[id(build), str(focus)]
 
@@ -787,14 +839,14 @@ def test_the_hidden_set_is_the_same_whatever_the_order_of_the_columns():
             "x": rng(6).normal(size=60),
         }
     )
-    assert {tuple(built_from(frame[list(order)], ["female"])) for order in permutations(frame.columns)} == {("c",)}
-    assert built_from(frame.drop(columns="g2"), ["female"]) == []
+    assert {tuple(built(frame[list(order)], ["female"])) for order in permutations(frame.columns)} == {("c",)}
+    assert built(frame.drop(columns="g2"), ["female"]) == []
 
 
 def test_a_combination_dummy_is_built_from_the_focus_whatever_categorical_could_also_name_it(wage1):
     status = np.where(wage1.female == 1, "fem", "male") + np.where(wage1.married == 1, "-married", "-single")
     frame = wage1.assign(status=status, marrfem=wage1.female * wage1.married)
-    assert built_from(frame, ["female"]) == ["status", "marrfem"]
+    assert built(frame, ["female"]) == ["status", "marrfem"]
 
 
 def test_a_category_that_splits_the_focus_has_its_dummies_and_their_products_built_from_it(wage1):
@@ -807,7 +859,7 @@ def test_a_category_that_splits_the_focus_has_its_dummies_and_their_products_bui
         st_Fs=(status == "Fs").astype(int),
     )
     frame["Fs_educ"] = frame.st_Fs * frame.educ
-    assert built_from(frame, ["female"]) == ["status", "st_Mm", "st_Fm", "st_Fs", "Fs_educ"]
+    assert built(frame, ["female"]) == ["status", "st_Mm", "st_Fm", "st_Fs", "Fs_educ"]
 
 
 def occupations(female: pd.Series, count: int, seed: int) -> pd.Series:
@@ -821,26 +873,26 @@ def occupations(female: pd.Series, count: int, seed: int) -> pd.Series:
 def test_an_occupation_only_men_hold_and_its_siblings_are_controls(wage1):
     occ = occupations(wage1.female, 4, 20)
     frame = wage1.assign(occ=occ, **{name: (occ == name).astype(int) for name in sorted(occ.unique())})
-    assert built_from(frame, ["female"]) == []
+    assert built(frame, ["female"]) == []
 
 
 def test_forty_five_occupations_one_held_only_by_men_on_a_hundred_thousand_rows_are_controls():
     female = pd.Series(rng(21).integers(0, 2, 100_000))
     occ = occupations(female, 45, 22)
     frame = pd.DataFrame({"female": female, "occ": occ, **{name: (occ == name).astype(int) for name in occ.unique()}})
-    assert built_from(frame, ["female"]) == []
+    assert built(frame, ["female"]) == []
 
 
 def test_a_product_with_any_column_of_a_wide_frame_is_built_from_the_focus():
     frame = pd.DataFrame({f"x{i}": rng(i).normal(size=ROWS).round(3) for i in range(70)})
     frame["x0_x64"] = frame.x0 * frame.x64
-    assert built_from(frame, ["x0"]) == ["x0_x64"]
+    assert built(frame, ["x0"]) == ["x0_x64"]
 
 
 def test_a_square_filled_only_in_the_last_rows_is_built_from_the_focus():
     x = pd.Series(rng(1).uniform(1, 30, ROWS).round(2))
     square = (x**2).where(x.index >= ROWS * 0.95)
-    assert built_from(pd.DataFrame({"x": x, "z": rng(2).normal(size=ROWS), "xsq": square}), ["x"]) == ["xsq"]
+    assert built(pd.DataFrame({"x": x, "z": rng(2).normal(size=ROWS), "xsq": square}), ["x"]) == ["xsq"]
 
 
 def test_affine_forms_of_the_focus_and_of_its_log_square_or_cube_are_built_from_it(wage1):
@@ -857,7 +909,7 @@ def test_affine_forms_of_the_focus_and_of_its_log_square_or_cube_are_built_from_
             "exper": wage1.exper,
         }
     )
-    assert built_from(frame, ["educ"]) == ["months", "shifted", "short", "educsq_100", "educcu", "leduc10"]
+    assert built(frame, ["educ"]) == ["months", "shifted", "short", "educsq_100", "educcu", "leduc10"]
 
 
 def test_the_focus_its_log_square_or_cube_times_a_constant_rounded_to_whole_numbers_are_built_from_it(wage1):
@@ -867,12 +919,12 @@ def test_the_focus_its_log_square_or_cube_times_a_constant_rounded_to_whole_numb
         lw100=(100 * wage1.lwage).round(),
         wage10=(10 * wage1.wage).round(),
     )
-    assert built_from(frame, ["exper"]) == ["expersq", "esq10", "ecu1000"]
-    assert built_from(frame, ["wage"]) == ["lwage", "lw100", "wage10"]
+    assert built(frame, ["exper"]) == ["expersq", "esq10", "ecu1000"]
+    assert built(frame, ["wage"]) == ["lwage", "lw100", "wage10"]
     near = frame.esq10.copy()
     near[wage1.index[wage1.exper == 10][-1]] += 1
     # Without the rounded cube, which the near miss still splits.
-    assert built_from(frame.assign(esq10=near).drop(columns="ecu1000"), ["exper"]) == ["expersq"]
+    assert built(frame.assign(esq10=near).drop(columns="ecu1000"), ["exper"]) == ["expersq"]
 
 
 def test_whole_number_controls_ids_counts_and_a_controls_rounded_square_are_not_rounded_forms_of_the_focus(wage1):
@@ -882,16 +934,16 @@ def test_whole_number_controls_ids_counts_and_a_controls_rounded_square_are_not_
         count=rng(24).poisson(12, len(wage1)),
         tsq10=(wage1.tenure**2 / 10).round(),
     )
-    assert built_from(frame, ["female"]) == ["femeduc"]
-    assert built_from(frame, ["femeduc"]) == []
-    assert built_from(frame, ["exper"]) == ["expersq"]
-    assert built_from(frame, ["wage"]) == ["lwage"]
+    assert built(frame, ["female"]) == ["femeduc"]
+    assert built(frame, ["femeduc"]) == []
+    assert built(frame, ["exper"]) == ["expersq"]
+    assert built(frame, ["wage"]) == ["lwage"]
 
 
 def test_a_cube_of_a_loaded_square_is_found_through_the_square():
     x = pd.Series(rng(3).uniform(-3, 3, ROWS).round(2))
     frame = pd.DataFrame({"sqcube": (x**2) ** 3, "x": x, "sq": x**2})
-    assert built_from(frame, ["x"]) == ["sqcube", "sq"]
+    assert built(frame, ["x"]) == ["sqcube", "sq"]
 
 
 def test_a_rounded_column_still_counts_and_rows_with_a_missing_input_dont():
@@ -901,7 +953,7 @@ def test_a_rounded_column_still_counts_and_rows_with_a_missing_input_dont():
     square = (x**2).round(2)
     square[x.index % 7 == 0] = -1.0
     frame = pd.DataFrame({"x": gappy, "z": z, "xsq": square, "xz": (x * z).round(1), "xk": (x / 1000).round(6)})
-    assert built_from(frame, ["x"]) == ["xsq", "xz", "xk"]
+    assert built(frame, ["x"]) == ["xsq", "xz", "xk"]
 
 
 def flipped(dummy: pd.Series) -> pd.Series:
@@ -930,15 +982,15 @@ def test_a_near_miss_of_each_kind_off_on_one_row_only_is_not_built_from_the_focu
     x[OFF], d[OFF] = 10, 1
     near = NEAR_MISSES[kind](x, z, d)
     frame = pd.DataFrame({"x": x, "z": z, "d": d, "near": near})
-    assert built_from(frame, ["x"]) == []
-    assert built_from(frame.assign(near=near.drop(OFF)), ["x"]) == ["near"]
+    assert built(frame, ["x"]) == []
+    assert built(frame.assign(near=near.drop(OFF)), ["x"]) == ["near"]
 
 
 def test_a_copy_of_a_control_that_is_zero_where_the_focus_is_is_not_built_from_the_focus():
     focus = pd.Series(rng(13).integers(0, 2, ROWS))
     leave = (focus * rng(14).uniform(1, 9, ROWS)).round(1)
     frame = pd.DataFrame({"focus": focus, "leave": leave, "leave_copy": leave})
-    assert built_from(frame, ["focus"]) == []
+    assert built(frame, ["focus"]) == []
 
 
 def test_tiny_unrelated_columns_are_not_squares_or_products_of_each_other():
@@ -949,15 +1001,15 @@ def test_tiny_unrelated_columns_are_not_squares_or_products_of_each_other():
             "z": rng(17).uniform(1e-9, 9e-8, ROWS),
         }
     )
-    assert built_from(frame, ["x"]) == []
+    assert built(frame, ["x"]) == []
 
 
 def test_a_column_never_present_with_the_focus_and_an_empty_frame_have_nothing_built():
     x = pd.Series(rng(18).uniform(1, 9, ROWS)).round(1)
     frame = pd.DataFrame({"x": x.where(x.index < ROWS / 2), "xsq": (x**2).where(x.index >= ROWS / 2)})
-    assert built_from(frame, ["x"]) == []
-    assert built_from(frame.iloc[:0], ["x"]) == []
-    assert built_from(frame, ["not a column"]) == []
+    assert built(frame, ["x"]) == []
+    assert built(frame.iloc[:0], ["x"]) == []
+    assert built(frame, ["not a column"]) == []
 
 
 def costs(monkeypatch: pytest.MonkeyPatch, rows: int) -> Counter[str]:
@@ -989,7 +1041,7 @@ def test_a_hundred_thousand_rows_by_fifty_columns_read_every_row_only_for_what_t
     frame["x0sq"] = frame.x0**2
     frame["x0d0"] = frame.x0 * frame.d0
     counts = costs(monkeypatch, len(frame))
-    assert built_from(frame, ["x0"]) == ["x0sq", "x0d0"]
+    assert built(frame, ["x0"]) == ["x0sq", "x0d0"]
     # Each column against x0, then the rest against each of the two found; only the finds read every row.
     assert counts == {"pairs": 49 + 47 * 2, "full passes": 3}
 
@@ -1001,7 +1053,7 @@ def test_ten_hidden_dummies_beside_forty_eight_very_sparse_ones_read_every_row_a
         frame[f"s{i}"] = 0
         frame.loc[generator.choice(100_000, 3, replace=False), f"s{i}"] = 1
     counts = costs(monkeypatch, len(frame))
-    assert built_from(frame, [f"h{i}" for i in range(10)]) == []
+    assert built(frame, [f"h{i}" for i in range(10)]) == []
     assert counts["pairs"] == 48 * 10
     assert counts["full passes"] <= 2 * counts["pairs"]
 
@@ -1018,7 +1070,7 @@ def one_sided_dummies(both_sexes: bool) -> pd.DataFrame:
 def test_forty_nine_one_sided_dummies_cost_no_square_of_their_number(both_sexes):
     frame = one_sided_dummies(both_sexes)
     start = time.perf_counter()
-    hidden = built_from(frame, ["female"])
+    hidden = built(frame, ["female"])
     elapsed = time.perf_counter() - start
     assert hidden == ([f"occ{i}" for i in range(49)] if both_sexes else [])
     # Over ten times the 0.3 s this takes; reading every sibling once per dummy took 26 s.
@@ -1028,4 +1080,115 @@ def test_forty_nine_one_sided_dummies_cost_no_square_of_their_number(both_sexes)
 def test_seventy_one_sided_dummies_beyond_one_word_of_bits_code_a_category_that_splits_sex():
     occupation = rng(27).integers(0, 70, 20_000)
     frame = pd.DataFrame({"female": occupation % 2, **{f"occ{i}": (occupation == i).astype(int) for i in range(70)}})
-    assert built_from(frame, ["female"]) == [f"occ{i}" for i in range(70)]
+    assert built(frame, ["female"]) == [f"occ{i}" for i in range(70)]
+
+
+def schools(name: bool) -> pd.DataFrame:
+    """Six schools of 100 pupils, three treated: each school's size, and its name when asked, nest in the treatment."""
+    school = np.arange(600) // 100
+    frame = pd.DataFrame({"treat": (school < 3).astype(int), "size": np.array([420, 515, 380, 610, 290, 455])[school]})
+    if name:
+        frame["name"] = [f"school{i}" for i in school]
+    return frame.assign(score=rng(51).normal(size=600).round(2))
+
+
+def states() -> pd.DataFrame:
+    """Twenty states of 30 rows: a state minimum wage, a distinct decimal for each, and each state's population."""
+    state = np.arange(600) // 30
+    wage = (7.25 + 0.35 * np.arange(20))[state]
+    population = rng(52).integers(500_000, 30_000_000, 20)[state]
+    return pd.DataFrame({"minwage": wage, "pop": population, "hours": rng(53).normal(40, 5, 600).round(1)})
+
+
+def status_with_dummies_and_occupation(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    """A status that splits sex, two of its dummies that alone code nothing about sex, and occupations one sex holds."""
+    frame = statuses(text=True, dummies=False)(data)
+    draw = rng(54).random(len(frame)) < 0.5
+    occ = np.where(frame.female == 1, np.where(draw, "nurse", "teacher"), np.where(draw, "miner", "driver"))
+    return frame.assign(st_Fm=(frame.status == "Fm").astype(int), st_Ms=(frame.status == "Ms").astype(int), occ=occ)
+
+
+RELEASABLE: list[tuple[str, Callable[[Callable[[str], pd.DataFrame]], pd.DataFrame], str, str]] = [
+    (
+        "a nested whole-number control: school size under a school-level treatment",
+        lambda _: schools(False),
+        "treat",
+        "size",
+    ),
+    ("a nested text control: a school's name under a school-level treatment", lambda _: schools(True), "treat", "name"),
+    ("state population under a state minimum wage", lambda _: states(), "minwage", "pop"),
+    ("a status that splits sex", statuses(text=True, dummies=False), "female", "status"),
+    ("a dummy hidden only through a status", status_with_dummies_and_occupation, "female", "st_Fm"),
+    ("status dummies that code a category splitting sex", statuses(text=False, dummies=True), "female", "st_Fm"),
+]
+
+NOT_RELEASABLE: list[tuple[str, Callable[[Callable[[str], pd.DataFrame]], pd.DataFrame], str, str]] = [
+    ("a log", wage1_with(lw=lambda f: np.log(f.wage)), "wage", "lw"),
+    ("a square", wage1_with(esq=lambda f: f.exper**2), "exper", "esq"),
+    ("a product", wage1_with(femeduc=lambda f: f.female * f.educ), "female", "femeduc"),
+    ("a group's dummy", wage1_with(e12=lambda f: (f.educ == 12).astype(int)), "educ", "e12"),
+    ("a narrowed dummy: married women, married as text", narrowed_by_text, "female", "fm"),
+    ("a rename", wage1_with(etext=lambda f: "e" + f.educ.astype(str)), "educ", "etext"),
+    ("a rename by a fourth power", wage1_with(e4p=lambda f: f.educ**4), "educ", "e4p"),
+]
+
+
+@pytest.mark.parametrize(("build", "focus", "column"), [pytest.param(*c[1:], id=c[0]) for c in RELEASABLE])
+def test_a_column_the_data_cant_tell_from_a_nested_control_is_releasable(build, focus, column, wooldridge_data):
+    frame = build(wooldridge_data)
+    found = built_from(frame, [focus])
+    assert column in found["built"]
+    assert column in found["releasable"]
+    assert set(found["releasable"]) <= set(found["built"])
+
+
+@pytest.mark.parametrize(("build", "focus", "column"), [pytest.param(*c[1:], id=c[0]) for c in NOT_RELEASABLE])
+def test_an_exact_form_is_never_releasable_and_its_release_is_ignored(build, focus, column, wooldridge_data):
+    frame = build(wooldridge_data)
+    found = built_from(frame, [focus])
+    assert column in found["built"]
+    assert column not in found["releasable"]
+    assert built_from(frame, [focus], [column]) == found
+
+
+def test_a_column_recorded_as_built_from_the_focus_is_never_releasable(wooldridge_data):
+    frame = status_with_dummies_and_occupation(wooldridge_data)
+    found = built_from(frame, ["female", "status"])
+    assert found == {"built": ["st_Fm", "st_Ms", "occ"], "releasable": ["occ"]}
+    assert built_from(frame, ["female", "status"], ["status", "st_Fm"]) == found
+
+
+def test_releasing_a_status_shows_the_dummies_hidden_only_through_it_and_nothing_else(wooldridge_data):
+    frame = status_with_dummies_and_occupation(wooldridge_data)
+    releasable = ["status", "st_Fm", "st_Ms", "occ"]
+    assert built_from(frame, ["female"]) == {"built": releasable, "releasable": releasable}
+    assert built_from(frame, ["female"], ["status"]) == {"built": ["occ"], "releasable": releasable}
+    # A dummy of a status still hidden is a dummy of a hidden column, so its own release changes nothing.
+    assert built_from(frame, ["female"], ["st_Fm"])["built"] == releasable
+    assert built_from(frame, ["female"], releasable)["built"] == []
+
+
+def test_two_nested_renames_of_each_other_show_only_when_both_are_released():
+    frame = schools(True)
+    assert built_from(frame, ["treat"]) == {"built": ["size", "name"], "releasable": ["size", "name"]}
+    assert built_from(frame, ["treat"], ["size"])["built"] == ["size", "name"]
+    assert built_from(frame, ["treat"], ["size", "name"])["built"] == []
+    assert built_from(schools(False), ["treat"], ["size"]) == {"built": [], "releasable": ["size"]}
+
+
+def test_a_release_of_what_isnt_releasable_changes_nothing(wooldridge_data):
+    frame = status_with_dummies_and_occupation(wooldridge_data).assign(lw=lambda f: np.log(f.wage))
+    found = built_from(frame, ["female"])
+    for released in (["educ"], ["not a column"], ["female"], []):
+        assert built_from(frame, ["female"], released) == found
+
+
+def test_releases_give_the_same_sets_whatever_the_order_of_the_columns(wooldridge_data):
+    frame = status_with_dummies_and_occupation(wooldridge_data)
+    generator = rng(55)
+    for released in ([], ["status"], ["occ", "st_Ms"]):
+        expected = built_from(frame, ["female"], released)
+        for _ in range(12):
+            order = list(generator.permutation(frame.columns))
+            found = built_from(frame[order], ["female"], released)
+            assert {name: sorted(found[name]) for name in found} == {name: sorted(expected[name]) for name in expected}

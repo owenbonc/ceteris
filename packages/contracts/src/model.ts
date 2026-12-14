@@ -249,6 +249,8 @@ export const thread = z.strictObject({
   cards: z.array(cardState),
   // Robustness rows by the locked run they were added under (5.8); standard: a row the app filled in, not yet the user's.
   robustness: z.record(name, z.array(z.strictObject({ runId: name, standard: z.literal(true).optional() }))),
+  // The columns released in the confirm step, in the variable of interest's frame names (5.1).
+  released: z.array(name).default([]),
 });
 export type Thread = z.infer<typeof thread>;
 

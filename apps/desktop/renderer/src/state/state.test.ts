@@ -54,7 +54,7 @@ function fakeEngine() {
         return { n, df: n - coefs.length, rowsLost: {}, coefs, r2: 1000, adjR2: 1000, f: { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length], robust: true }, seType: spec.se, mde: payload.smallSample ? 0.03 : 0.02 };
       }
       case 'builtFromFocus':
-        return { columns: [] };
+        return { built: [], releasable: [] };
       case 'runTest': {
         const test = payload.test as TestRequest;
         const result = { test: test.kind, statistic: 1000, p: 1000, reading: 'reading', conclusion: { significant: true, borderline: false } };
@@ -516,6 +516,23 @@ describe('runs', () => {
     expect(session().log).toHaveLength(before);
     expect(session().project.runs).toHaveLength(1);
     expect(main.copies.get(session().project.id)?.results).toHaveProperty(run.id);
+  });
+
+  it('reopens the run after a Rename of a column it doesn’t read; a Rename of one it reads, or a recode, makes a new run (5.5, 5.10)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await store.actions.changeClean(file, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'tenure_years' } }]);
+    const before = session().log.length;
+    const again = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    expect(again).toMatchObject({ run, reopened: true });
+    expect(session().log).toHaveLength(before);
+    expect(session().project.runs).toHaveLength(1);
+    await store.actions.changeClean(file, (clean) => [...clean, { id: 'r2', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]);
+    expect(await store.actions.estimate(threadId, spec(['schooling', 'exper']))).toMatchObject({ reopened: false });
+    expect(session().project.runs).toHaveLength(2);
+    await store.actions.changeClean(file, (clean) => [...clean, { id: 'm1', enabled: true, kind: 'markMissing', params: { columns: ['exper'], values: [-99] } }]);
+    expect(await store.actions.estimate(threadId, spec(['schooling', 'exper']))).toMatchObject({ reopened: false });
+    expect(session().project.runs).toHaveLength(3);
   });
 
   it('turns on the HC3 rule once a run has under 250 observations, and refits under it (rule 10)', async () => {

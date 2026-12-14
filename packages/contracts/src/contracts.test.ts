@@ -78,6 +78,7 @@ const wage1Project = {
       lockLog: [{ at, runId: 'run1', openCards: ['mlr4'] }],
       cards: [{ card: 'mlr4', status: 'reasoned', answers: { omitted: 'ability' } }],
       robustness: {},
+      released: ['nonwhite'],
     },
   ],
   reached: { [hash('a')]: ['data', 'clean', 'summary'] },
@@ -98,6 +99,11 @@ const wage1Project = {
 describe('the project model', () => {
   it('accepts the WAGE1 project of Examples 7.6 and 8.1', () => {
     expect(project.parse(wage1Project)).toEqual(wage1Project);
+  });
+
+  it('reads a thread saved before any release as releasing nothing', () => {
+    const saved = wage1Project.threads.map((t) => ({ ...t, released: undefined }));
+    expect(project.parse({ ...wage1Project, threads: saved }).threads[0]?.released).toEqual([]);
   });
 
   it('rejects unknown fields, so a misspelt key fails at the boundary', () => {
@@ -208,8 +214,10 @@ describe('engine messages', () => {
     ).toBe(true);
     expect(requests.loadDataset.payload.safeParse({ name: 'wage1.csv', format: 'csv', bytes: new Uint8Array([97]) }).success).toBe(true);
     expect(requests.loadSample.payload.safeParse({ name: 'wage1' }).success).toBe(true);
-    expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ', 'educsq'] }).success).toBe(true);
-    expect(requests.builtFromFocus.result.safeParse({ columns: ['educ_nonwhite'] }).success).toBe(true);
+    expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ', 'educsq'], released: ['size'] }).success).toBe(true);
+    expect(requests.builtFromFocus.result.safeParse({ built: ['educ_nonwhite'], releasable: [] }).success).toBe(true);
+    expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ'] }).success).toBe(false);
+    expect(requests.builtFromFocus.result.safeParse({ built: ['educ_nonwhite'] }).success).toBe(false);
   });
 
   it('rejects payloads with the wrong shape', () => {
@@ -220,10 +228,10 @@ describe('engine messages', () => {
   });
 
   it('asks which columns are built from the focus without the model, so the outcome can’t take part (rule 4)', () => {
-    expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ'], spec: example86 }).success).toBe(false);
-    expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ'], outcome: 'lwage' }).success).toBe(false);
-    expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ'], unknown: true }).success).toBe(false);
-    expect(requests.builtFromFocus.payload.safeParse({ key, focus: [''] }).success).toBe(false);
+    expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ'], released: [], spec: example86 }).success).toBe(false);
+    expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ'], released: [], outcome: 'lwage' }).success).toBe(false);
+    expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ'], released: [], unknown: true }).success).toBe(false);
+    expect(requests.builtFromFocus.payload.safeParse({ key, focus: [''], released: [] }).success).toBe(false);
   });
 
   it('hands back a sample file’s bytes exactly, from the base64 JSON carries', () => {

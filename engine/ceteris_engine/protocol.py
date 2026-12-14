@@ -212,7 +212,7 @@ def _summarize(p: dict[str, Any]) -> Any:
 
 
 def _built_from_focus(p: dict[str, Any]) -> BuiltFromFocusResult:
-    return {"columns": built_from.built_from(_frame(p).frame, _names(p, "focus"))}
+    return built_from.built_from(_frame(p).frame, _names(p, "focus"), _names(p, "released"))
 
 
 def _estimate(p: dict[str, Any]) -> Any:

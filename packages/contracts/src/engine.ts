@@ -244,9 +244,13 @@ export const requests = {
     }),
     result: summaryResult,
   },
-  // focus: the frame's names rule 5 already hides; columns: every other column the data show is built from them, row by
-  // row (5.1). No outcome: what is inferred about columns never involves it (rule 4).
-  builtFromFocus: { payload: z.strictObject({ key: frameKey, focus: z.array(name) }), result: z.strictObject({ columns: z.array(name) }) },
+  // focus: the frame's names rule 5 already hides; released: the estimand's releases. built: every other column the data
+  // show is built from them, row by row, after the releases; releasable: those only the releasable rule hides with
+  // nothing released (5.1). No outcome: what is inferred about columns never involves it (rule 4).
+  builtFromFocus: {
+    payload: z.strictObject({ key: frameKey, focus: z.array(name), released: z.array(name) }),
+    result: z.strictObject({ built: z.array(name), releasable: z.array(name) }),
+  },
   estimate: { payload: z.strictObject({ ...keyed, focus: name }), result: estimateResult },
   runTest: { payload: z.strictObject({ ...keyed, test: testRequest }), result: testResult },
   // recipes: the helpers read a loaded column by its recipe, like the same recipe built in Model (5.5).

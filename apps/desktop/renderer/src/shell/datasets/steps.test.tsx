@@ -121,6 +121,7 @@ const thread = (outcome: string, focus: string): Thread => ({
   lockLog: [],
   cards: [],
   robustness: {},
+  released: [],
 });
 
 beforeEach(() => {
