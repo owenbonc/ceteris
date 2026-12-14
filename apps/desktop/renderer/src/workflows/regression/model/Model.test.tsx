@@ -725,11 +725,7 @@ describe('Model', () => {
     first.unmount();
     const focusRow = async () => {
       await screen.findByRole('table');
-      const row = document.querySelector('tr.res-focus');
-      if (!row) throw new Error('no focus row');
-      return within(row as HTMLElement)
-        .getAllByRole('cell')
-        .map((c) => c.textContent);
+      return [...(document.querySelector('tr.res-focus')?.querySelectorAll('td') ?? [])].map((c) => c.textContent);
     };
     await act(() => store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]));
     const renamed = show(threadId);
@@ -749,7 +745,9 @@ describe('Model', () => {
     // The test builder offers the run's control, under its name in the run, never its variable of interest.
     await userEvent.setup().click(screen.getByRole('button', { name: /Do several terms matter together/ }));
     const builder = screen.getByRole('dialog', { name: 'New test' });
-    await userEvent.setup().click(within(builder).getByRole('button', { name: 'exper' }));
+    const terms = within(within(builder).getByRole('group', { name: 'Terms' })).getAllByRole('button');
+    expect(terms.map((b) => b.textContent)).toEqual(['exper']);
+    await userEvent.setup().click(terms[0] as HTMLElement);
     await userEvent.setup().click(within(builder).getByRole('button', { name: /Run test/ }));
     await waitFor(() => {
       expect(asked.findLast((a) => a.type === 'runTest')?.payload.test).toEqual({ kind: 'joint', terms: ['exper'] });

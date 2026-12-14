@@ -240,7 +240,7 @@ test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean c
   await reopen(file);
 
   // A Rename after the lock touches no row or value: Model shows the locked run with no notice (5.5), and a new SE type
-  // estimates it under its new name on the engine.
+  // estimates it under its new name.
   await toDataset('WAGE1', 'Clean');
   await page.getByRole('button', { name: 'Add a block' }).click();
   await page.getByRole('menuitem', { name: /^Rename/ }).click();
@@ -256,8 +256,8 @@ test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean c
   await expect(page.getByText(/changed since Run/)).toHaveCount(0);
   await page.getByRole('button', { name: /^Standard error type: HC1/ }).click();
   await page.getByRole('menuitemradio', { name: /HC3/ }).click();
-  await expect(page.locator('.res-table').getByRole('columnheader', { name: 'SE (HC3)' })).toBeVisible({ timeout: 60_000 });
-  await expect(page.locator('.res-run')).toHaveText(/^Run 3: SE: HC3$/);
+  // The new run joins History once the engine has estimated it; unlocking then shows the locked run again.
+  await expect(page.locator('.hist-name').filter({ hasText: 'HC3' })).toHaveText('SE: HC3', { timeout: 60_000 });
 
   await toDataset('WAGE1', 'Clean');
   await page.getByRole('button', { name: 'Add a block' }).click();
