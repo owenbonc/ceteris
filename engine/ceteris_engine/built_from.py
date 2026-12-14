@@ -267,7 +267,7 @@ class _Columns:
         on, off, outside = np.flatnonzero(ones), np.flatnonzero(rows & inside & ~ones), rows & ~inside
         for group in self.groups:
             codes = self._codes(group)
-            if group in (c, h) or _several_values(codes[on[_screen(on.size)]]) or not _one_value(codes[on]):
+            if group in (c, h) or not _one_value(codes[on]):
                 continue
             row = on[codes[on] >= 0][0]
             if group in self.binary and self.values[row, self.index[group]] != 1:

@@ -253,6 +253,14 @@ def multiples(**scales: float) -> Build:
     return synthetic(y=lambda _: y, **made)
 
 
+def twelve_just_beyond_half(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    """round(12 * y), one more on a row where 12y is 0.4 past a whole number, so 0.6 from it."""
+    frame = multiples(y12=12)(data)
+    row = frame.index[(frame.y < 100) & ((12 * frame.y % 1).between(0.38, 0.4))][0]
+    frame.loc[row, "y12"] += 1
+    return frame
+
+
 def split_into(count: int, text: bool) -> Build:
     """20,000 rows: a 0/1 sex and a column of count categories, each held by one sex only."""
 
@@ -597,6 +605,7 @@ CASES: list[tuple[str, Build, str | list[str], list[str], bool]] = [
         ["y12"],
         False,
     ),
+    ("round(12 * y) 0.6 off on one row, beyond a half and y's rounding", twelve_just_beyond_half, "y", ["y12"], False),
     # Category columns of any size that split the focus.
     ("51 text categories, each held by one sex", split_into(51, text=True), "female", ["cell"], True),
     ("51 whole-number codes, each held by one sex", split_into(51, text=False), "female", ["cell"], True),
