@@ -152,7 +152,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       };
     }
     case 'builtFromFocus':
-      return { columns: [] };
+      return { built: [], releasable: [] };
     case 'runTest': {
       const test = payload.test as TestRequest;
       return {
@@ -790,7 +790,7 @@ describe('Model', () => {
     await user.click(seChip());
     await user.click(await screen.findByRole('menuitem', { name: 'Cluster by' }));
     const menu = await screen.findByRole('menu', { name: 'Cluster by' });
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['female', 'wage', 'tenure']);
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['female', 'wage', 'tenure', 'educ2']);
     await user.keyboard('{Escape}');
     await user.keyboard('{Escape}');
     await pickSe('HC0');
