@@ -8,6 +8,7 @@ import {
   addTest,
   askOnAnotherDataset,
   changeClean,
+  changedSince,
   claimRun,
   describeColumn,
   editEstimand,
@@ -308,6 +309,23 @@ describe('runs', () => {
       'Without tenure, tenursq; Without 3 influential points',
       'SE: clustered by region; Clean changed; Recipe changed: expersq',
     ]);
+  });
+
+  it('says what changed since a run: its equation or SE type, and the Clean pipeline or the recipes of its terms (5.5)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const unused: TermRecipe = { id: 'r2', name: 'tenursq', kind: 'power', inputs: ['tenure'], params: { power: 2 } };
+    story.apply(record(story, run('A', ['educ', 'expersq']), 526, clean, terms));
+    const [a] = story.project.runs;
+    if (!a) throw new Error('no run');
+    const now = (change: Partial<Dataset>) => ({ ...story.project.datasets[0], clean, terms, ...change }) as Dataset;
+    const since = (data: Dataset, model = spec(['expersq', 'educ'])) => changedSince(story.project, data, a, model);
+    expect(since(now({}))).toEqual({ equation: false, data: false });
+    expect(since(now({}), spec(['educ']))).toEqual({ equation: true, data: false });
+    expect(since(now({}), spec(['educ', 'expersq'], { se: 'HC3' }))).toEqual({ equation: true, data: false });
+    expect(since(now({ clean: [block('b1', { enabled: false })] }))).toEqual({ equation: false, data: true });
+    expect(since(now({ terms: [{ ...terms[0], params: { power: 3 } } as TermRecipe] }))).toEqual({ equation: false, data: true });
+    expect(since(now({ terms: [...terms, unused] }))).toEqual({ equation: false, data: false });
+    expect(since(now({ clean: [] }), spec(['educ']))).toEqual({ equation: true, data: true });
   });
 
   it('keeps notes and tests on a run, each test once', () => {

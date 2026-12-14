@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 // Model over the real store and bridge, with the engine's far side faked: rule 5 in the page (criterion 7), building by
 // keyboard (criterion 4), the HC3 column (criterion 6) and the specification test builder's terms.
-import { channels, type Channel, type ModelSpec, type Project, type TestRequest } from '@ceteris/contracts';
+import { channels, type Channel, type CleanBlock, type FrameKey, type ModelSpec, type Project, type TestRequest } from '@ceteris/contracts';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 const hash = 'a'.repeat(64);
@@ -31,6 +32,9 @@ const SECRET = {
 const secrets = ['0.4321', '43.21', '0.03217', '0.3123', '0.5123', '0.002345', '0.6543', '0.6432', '65.43', '12.34'];
 
 let n = 526;
+const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+// The pipelines with a Clean filter on, whose frames hold 100 rows fewer.
+const filtered = new Set<string>();
 let explanations: 'concise' | 'detailed' = 'concise';
 let written: Project | undefined;
 let writes = 0;
@@ -57,6 +61,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
     case 'loadDataset':
       return { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns };
     case 'applyPipeline': {
+      if ((payload.clean as CleanBlock[]).some((b) => b.kind === 'filter' && b.enabled)) filtered.add(digest(payload.clean));
       const terms = (payload.terms as { name: string }[]).map((t) => ({
         name: t.name,
         kind: 'numeric',
@@ -69,8 +74,8 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
           hash,
           columns: [...columns, ...terms],
         },
-        pipelineHash: 'b'.repeat(64),
-        recipeHash: 'c'.repeat(64),
+        pipelineHash: digest(payload.clean),
+        recipeHash: digest(payload.terms),
         effects: [],
         warnings: [],
       };
@@ -126,14 +131,15 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
                 ...hc3(0.0052),
               };
       const coefs = [...spec.regressors, 'const'].map(coef);
+      const rows = filtered.has((payload.key as FrameKey).pipeline) ? n - 100 : n;
       return {
-        n,
-        df: n - coefs.length,
+        n: rows,
+        df: rows - coefs.length,
         rowsLost: {},
         coefs,
         r2: SECRET.r2,
         adjR2: SECRET.adjR2,
-        f: { stat: SECRET.f, p: 0.00001, df: [coefs.length - 1, n - coefs.length], robust: true },
+        f: { stat: SECRET.f, p: 0.00001, df: [coefs.length - 1, rows - coefs.length], robust: true },
         seType: spec.se,
         ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy }),
         mde: 0.0207,
@@ -551,6 +557,67 @@ describe('Model', () => {
       .getAllByRole('button')
       .map((b) => b.textContent);
     expect(offered).toEqual(['exper']);
+  });
+
+  test('a Clean change since the run on screen says so and offers Estimate; the old data reopens its run', async () => {
+    const threadId = await ready();
+    const setFilter = (enabled: boolean) =>
+      act(() => store.actions.changeClean(hash, () => [{ id: 'f1', enabled, kind: 'filter', params: { column: 'wage', op: '>', value: 0 } }]));
+    const rows = () => document.querySelector('.res-stats')?.firstElementChild?.textContent;
+    await setFilter(true);
+    show(threadId);
+    await add('exper');
+    await estimate();
+    expect(rows()).toBe('n = 426');
+    expect(screen.queryByText(/changed since Run/)).toBeNull();
+
+    await setFilter(false);
+    expect(screen.getByText(/Data changed since Run 1\. Showing Run 1\./)).toBeTruthy();
+    for (const secret of secrets) expect(page()).not.toContain(secret);
+    await estimate();
+    await waitFor(() => {
+      expect(rows()).toBe('n = 526');
+    });
+    expect(written?.runs).toHaveLength(2);
+    expect(screen.queryByText(/changed since Run/)).toBeNull();
+
+    await setFilter(true);
+    expect(screen.getByText(/Data changed since Run 2\./)).toBeTruthy();
+    await estimate();
+    await waitFor(() => {
+      expect(rows()).toBe('n = 426');
+    });
+    expect(written?.runs).toHaveLength(2);
+    expect(document.querySelector('.res-run')?.textContent).toMatch(/^Run 1:/);
+    expect(screen.queryByText(/changed since Run/)).toBeNull();
+    expect(screen.getByRole('button', { name: /Next: Check/ })).toBeTruthy();
+  });
+
+  test('a changed equation on changed data is one notice; estimating a locked model on changed data unlocks it and keeps the locked run', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    const runId = written?.runs[0]?.id ?? '';
+    await act(() => store.actions.lock(threadId, runId, []));
+    first.unmount();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'f1', enabled: true, kind: 'filter', params: { column: 'wage', op: '>', value: 0 } }]));
+    show(threadId);
+    await waitFor(() => {
+      expect(screen.getByText(/Data changed since Run 1\./)).toBeTruthy();
+    });
+    expect(written?.threads[0]?.lockedRunId).toBe(runId);
+    await add('tenure');
+    expect(screen.getAllByText(/changed since Run 1/)).toHaveLength(1);
+    expect(screen.getByText(/Equation and data changed since Run 1 \(\+ tenure\)\./)).toBeTruthy();
+    await act(() => store.actions.unlock(threadId));
+    await act(() => store.actions.lock(threadId, runId, []));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await waitFor(() => {
+      expect(written?.threads[0]?.lockedRunId).toBeNull();
+    });
+    expect(written?.runs.map((r) => r.id)).toContain(runId);
   });
 
   test('estimating never unlocks: a locked estimand stays locked when another model is estimated', async () => {

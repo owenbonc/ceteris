@@ -612,6 +612,21 @@ export function runName(project: Project, run: Run): string {
   return changes.join('; ') || terms;
 }
 
+/**
+ * What differs between the run on screen and the model as it now stands (5.5). equation: its terms, as a set, or SE type;
+ * data: the dataset's Clean pipeline or the recipe of one of the run's terms, against the run's snapshots. The snapshots
+ * are what the engine's hashes are taken of, so comparing them is comparing the hashes.
+ */
+export function changedSince(project: Project, dataset: Dataset, run: Run, spec: ModelSpec): { equation: boolean; data: boolean } {
+  const recipes = project.recipes[run.recipeHash];
+  return {
+    equation: asSet(spec.regressors) !== asSet(run.spec.regressors) || seLabel(spec) !== seLabel(run.spec),
+    data:
+      !sameValue(project.pipelines[run.pipelineHash], dataset.clean) ||
+      [run.spec.outcome, ...run.spec.regressors].some((term) => !sameValue(recipeFor(recipes, term), recipeFor(dataset.terms, term))),
+  };
+}
+
 export function noteRun(project: Project, { runId, note }: { runId: string; note: string }): Project {
   const trimmed = note.trim();
   return updateRun(project, runId, ({ note: _old, ...run }) => (trimmed ? { ...run, note: trimmed } : run));

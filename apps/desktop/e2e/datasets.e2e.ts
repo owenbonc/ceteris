@@ -166,12 +166,12 @@ const reopen = async (file: string) => {
   await expect(sidebar().getByRole('button', { name: 'Datasets', exact: true })).toBeVisible({ timeout: 60_000 });
 };
 
+// The dataset's entry comes after the project's own row, which may share its name.
+const unfold = async (label: string) => {
+  const button = sidebar().getByRole('button', { name: label, exact: true }).last();
+  if ((await button.getAttribute('aria-expanded')) !== 'true') await button.click();
+};
 const toDataset = async (name: string, step: string) => {
-  // The dataset's entry comes after the project's own row, which may share its name.
-  const unfold = async (label: string) => {
-    const button = sidebar().getByRole('button', { name: label, exact: true }).last();
-    if ((await button.getAttribute('aria-expanded')) !== 'true') await button.click();
-  };
   await unfold('Datasets');
   await unfold(name);
   await sidebar().getByRole('button', { name: step, exact: true }).first().click();
@@ -200,6 +200,28 @@ test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean c
   await page.getByRole('button', { name: 'Next: Model' }).click();
   await page.getByRole('button', { name: 'Estimate', exact: true }).click();
   await expect(page.locator('.res-table')).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator('.res-stats')).toContainText('n = 526');
+
+  // A Clean change after a run: Model says so and estimates on the new data; the old data reopens its run (5.5).
+  const toggleFilter = async () => {
+    await toDataset('WAGE1', 'Clean');
+    await page.getByRole('switch', { name: 'Filter on' }).click();
+    await unfold('Estimands');
+    await sidebar().getByRole('button', { name: /^What is the return to a year of education\?/ }).click();
+    await page.locator('.steps').getByRole('button', { name: 'Model', exact: true }).click();
+  };
+  await toggleFilter();
+  await expect(page.getByText('Data changed since Run 1. Showing Run 1.')).toBeVisible();
+  await page.getByRole('button', { name: 'Estimate', exact: true }).click();
+  await expect(page.locator('.res-stats')).toContainText('n = 520', { timeout: 60_000 });
+  await expect(page.getByText(/changed since Run/)).toHaveCount(0);
+  await toggleFilter();
+  await expect(page.getByText('Data changed since Run 2. Showing Run 2.')).toBeVisible();
+  await shoot('model-data-changed');
+  await page.getByRole('button', { name: 'Estimate', exact: true }).click();
+  await expect(page.locator('.res-stats')).toContainText('n = 526', { timeout: 60_000 });
+  await expect(page.locator('.res-run')).toHaveText(/^Run 1:/);
+  await expect(page.getByText(/changed since Run/)).toHaveCount(0);
 
   // Locked and looked at as the store's lock records it, on the saved file, since Check's Lock lives in another worktree.
   const file = path.join(dir, 'wage1.ctrs');

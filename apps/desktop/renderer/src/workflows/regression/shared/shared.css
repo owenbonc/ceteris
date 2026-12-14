@@ -313,3 +313,46 @@
   max-height: min(320px, 50vh);
   overflow: auto;
 }
+/* A note at the top of a card: a line over a divider, not a box inside the box. */
+.card-note {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2) 18px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: var(--text-sm);
+}
+.card-note > .icon {
+  flex: none;
+  align-self: center;
+  color: var(--action);
+}
+.card-note-warn > .icon {
+  color: var(--amber);
+}
+.card-note-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Fixes go under the words, so a long list never squeezes the explanation. */
+.card-note-warn .card-note-actions {
+  flex-basis: 100%;
+  padding-left: calc(var(--space-2) + 15px);
+}
+.card-note-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+.card-note-name {
+  display: inline-block;
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
