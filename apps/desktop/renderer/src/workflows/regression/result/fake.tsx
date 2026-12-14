@@ -146,7 +146,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
       };
     }
     case 'builtFromFocus':
-      return { columns: [] };
+      return { built: [], releasable: [] };
     case 'runTest': {
       const test = payload.test as TestRequest;
       return {

@@ -69,7 +69,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
       };
     }
     case 'builtFromFocus':
-      return { columns: [] };
+      return { built: [], releasable: [] };
     case 'runTest': {
       const test = payload.test as TestRequest;
       if (checking) await checking;

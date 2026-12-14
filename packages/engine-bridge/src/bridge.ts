@@ -46,6 +46,8 @@ type RunContext = {
   recipesNow: Record<string, ColumnRecipe>;
   /** Those and every recipe the columns had before, which rule 5 hides through. */
   columns: BuiltColumn[];
+  /** The columns the user released in the confirm step (5.1). */
+  released: string[];
 };
 
 function contextOf(project: Project, runId: string): RunContext {
@@ -70,6 +72,7 @@ function contextOf(project: Project, runId: string): RunContext {
     smallSample: thread.smallSample,
     recipesNow: columnRecipes(dataset.meta.columns, clean),
     columns: datasetColumns(dataset, clean),
+    released: thread.released,
   };
 }
 
@@ -87,7 +90,7 @@ export class Bridge {
   // Runs whose look is logged, kept whole so a model differing only in SE type can show its estimates (rule 10).
   readonly #revealed = new Map<string, Run>();
   readonly #revealing = new Map<string, Promise<void>>();
-  // By frame key and hidden set: a built frame's content never changes.
+  // By frame key, hidden set and releases: a built frame's content never changes.
   readonly #builtFromFocus = new Map<string, string[]>();
   // Bumped by open: work started under an earlier project is dropped when it finishes.
   #session = 0;
@@ -215,21 +218,22 @@ export class Bridge {
 
   /**
    * Rule 5's hidden set for a run: the focus and what the recorded recipes build from it, then every column of the run's
-   * frame the data show is built from those, row by row, and the terms built from that, until nothing new is found.
+   * frame the data show is built from those, row by row, after the estimand's releases, and the terms built from that,
+   * until nothing new is found.
    */
   async #hidden(context: RunContext, session: number): Promise<Set<string>> {
     const found: BuiltColumn[] = [];
     for (;;) {
       const hidden = builtFrom(context.focus, context.recipes, [...context.columns, ...found]);
       const focus = [...hidden].sort();
-      const id = JSON.stringify([context.key, focus]);
-      let columns = this.#builtFromFocus.get(id);
-      if (!columns) {
-        ({ columns } = await this.#options.engine.request('builtFromFocus', { key: context.key, focus }));
+      const id = JSON.stringify([context.key, focus, context.released]);
+      let built = this.#builtFromFocus.get(id);
+      if (!built) {
+        ({ built } = await this.#options.engine.request('builtFromFocus', { key: context.key, focus, released: context.released }));
         this.#live(session);
-        this.#builtFromFocus.set(id, columns);
+        this.#builtFromFocus.set(id, built);
       }
-      const fresh = columns.filter((name) => !hidden.has(name));
+      const fresh = built.filter((name) => !hidden.has(name));
       if (fresh.length === 0) return hidden;
       found.push(...fresh.map((name) => ({ name, inputs: [context.focus] })));
     }

@@ -35,6 +35,7 @@ const thread = (text: string): Thread => ({
   lockLog: [],
   cards: [],
   robustness: {},
+  released: [],
 });
 
 function show(route: Parameters<typeof StepFrame>[0]['route'], question = 'Does education raise wages?') {

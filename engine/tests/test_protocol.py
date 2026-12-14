@@ -155,6 +155,7 @@ ASKED = {"spec": SPEC, "smallSample": False}
         ),
         ("builtFromFocus", {"focus": "educ"}, "focus"),
         ("builtFromFocus", {"focus": ["educ", ""]}, "focus"),
+        ("builtFromFocus", {"focus": ["educ"], "released": "educ"}, "released"),
         (
             "helper",
             ASKED

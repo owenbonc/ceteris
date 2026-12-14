@@ -273,6 +273,16 @@ describe('estimands', () => {
     expect(editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, expected: reordered } }).threads[0]?.estimand.expected).toEqual(page.expected);
   });
 
+  it('keeps its releases while its variable of interest and dataset stay, and drops them when either changes', () => {
+    const story = new Story().dataset().dataset({ ...wage1, meta: { ...wage1.meta, hash: hash('d') } }, 2).estimand('t1', 3);
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: page });
+    const released = (project: Project) => project.threads[0]?.released;
+    const withRelease = { ...story.project, threads: story.project.threads.map((t) => ({ ...t, released: ['nonwhite'] })) };
+    expect(released(editEstimand(withRelease, { threadId: 't1', estimand: { ...page, unit: 'worker' } }))).toEqual(['nonwhite']);
+    expect(released(editEstimand(withRelease, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } } }))).toEqual([]);
+    expect(released(pickDataset(withRelease, { threadId: 't1', dataset: hash('d'), now: at(4) }).project)).toEqual([]);
+  });
+
   it('keeps its dataset once estimated', () => {
     const story = new Story().dataset().dataset({ ...wage1, meta: { ...wage1.meta, hash: hash('d') } }, 2).estimand('t1', 3);
     story.apply(pickDataset(story.project, { threadId: 't1', dataset: hash('d'), now: at(4) }));

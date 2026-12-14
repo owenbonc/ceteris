@@ -92,7 +92,7 @@ export const estimated = (project: Project, threadId: string) => project.runs.so
 const blankEstimand: Estimand = { text: '', outcome: null, focus: null, unit: null, reading: null, expected: null };
 
 function freshThread(id: string, dataset: string | null, estimand: Estimand): Thread {
-  return { id, dataset, estimand, smallSample: false, lockedRunId: null, reached: ['estimand'], lockLog: [], cards: [], robustness: {} };
+  return { id, dataset, estimand, smallSample: false, lockedRunId: null, reached: ['estimand'], lockLog: [], cards: [], robustness: {}, released: [] };
 }
 
 export function createProject({ id, name, track, now }: { id: string; name: string; track: Project['track']; now: string }): Project {
@@ -512,7 +512,8 @@ export function pickDataset(project: Project, { threadId, dataset, now }: { thre
   if (estimated(project, threadId)) throw new Error('An estimand keeps its dataset once it has been estimated (5.4).');
   datasetOf(project, dataset);
   return {
-    project: updateThread(project, threadId, (t) => ({ ...t, dataset })),
+    // Releases name columns of the old dataset's frame (5.1).
+    project: updateThread(project, threadId, (t) => ({ ...t, dataset, released: [] })),
     entries: [{ type: 'datasetPicked', at: now, threadId, dataset }],
   };
 }
@@ -528,7 +529,8 @@ export function editEstimand(project: Project, { threadId, estimand }: { threadI
   if (fixed && estimated(project, threadId)) {
     throw new Error('The outcome, variable of interest, reading and expected sign are fixed at the estimand’s first estimate (5.4).');
   }
-  return updateThread(project, threadId, (t) => ({ ...t, estimand }));
+  // Releases were confirmed for the variable of interest they were made under (5.1).
+  return updateThread(project, threadId, (t) => ({ ...t, estimand, released: sameRef(before.focus, estimand.focus) ? t.released : [] }));
 }
 
 const sortedRows = (spec: ModelSpec) => [...(spec.excludeRows ?? [])].sort((a, b) => a - b);

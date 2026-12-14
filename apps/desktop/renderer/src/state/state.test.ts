@@ -54,7 +54,7 @@ function fakeEngine() {
         return { n, df: n - coefs.length, rowsLost: {}, coefs, r2: 1000, adjR2: 1000, f: { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length], robust: true }, seType: spec.se, mde: payload.smallSample ? 0.03 : 0.02 };
       }
       case 'builtFromFocus':
-        return { columns: [] };
+        return { built: [], releasable: [] };
       case 'runTest': {
         const test = payload.test as TestRequest;
         const result = { test: test.kind, statistic: 1000, p: 1000, reading: 'reading', conclusion: { significant: true, borderline: false } };
