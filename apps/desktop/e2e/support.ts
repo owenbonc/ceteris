@@ -7,7 +7,7 @@ import path from 'node:path';
 type PageGlobal = typeof globalThis & { ceteris: CeterisApi };
 export type Launched = { ceteris: ElectronApplication; page: Page };
 
-const packaged = path.join(
+export const packaged = path.join(
   import.meta.dirname,
   '../release',
   { darwin: `mac${process.arch === 'arm64' ? '-arm64' : ''}/Ceteris.app/Contents/MacOS/Ceteris`, win32: 'win-unpacked/Ceteris.exe' }[process.platform as string] ??
@@ -16,13 +16,14 @@ const packaged = path.join(
 
 /**
  * The packaged app under --test-hooks, its settings in userData; env adds harness hooks such as CETERIS_REQUEST_LOG and
- * CETERIS_UPDATE_FEED. Without a feed it makes no update check, so no test reaches the real one.
+ * CETERIS_UPDATE_FEED. Without a feed it makes no update check, so no test reaches the real one. files: what the
+ * operating system passes a launch for a double-click on Windows and Linux.
  */
-export const start = (userData: string, env: Record<string, string> = {}) =>
-  electron.launch({ executablePath: packaged, args: ['--test-hooks'], env: { ...process.env, CETERIS_USER_DATA: userData, ...env } });
+export const start = (userData: string, env: Record<string, string> = {}, files: string[] = []) =>
+  electron.launch({ executablePath: packaged, args: ['--test-hooks', ...files], env: { ...process.env, CETERIS_USER_DATA: userData, ...env } });
 
-export async function launch(userData: string, env: Record<string, string> = {}): Promise<Launched> {
-  const ceteris = await start(userData, env);
+export async function launch(userData: string, env: Record<string, string> = {}, files: string[] = []): Promise<Launched> {
+  const ceteris = await start(userData, env, files);
   const page = await ceteris.firstWindow();
   await page.waitForFunction(() => 'ceteris' in globalThis);
   return { ceteris, page };
@@ -46,6 +47,12 @@ export async function pickVariable(page: Page, name: string): Promise<void> {
   await item.click();
   await expect(menu).toHaveCount(0);
 }
+
+/** Asks the app to open file as macOS does for a double-click on it, through main's own check and hold. */
+export const openFile = (ceteris: ElectronApplication, file: string) =>
+  ceteris.evaluate(({ app }, target) => {
+    app.emit('open-file', { preventDefault: () => undefined }, target);
+  }, file);
 
 /** The next save dialog answers with file. */
 export const saveTo = (ceteris: ElectronApplication, file: string) =>

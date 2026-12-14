@@ -6,7 +6,8 @@ import path from 'node:path';
 import { pickDataset } from './dataset';
 import { serve } from './ipc';
 import { testHooks } from './hooks';
-import { appMenu, holdMenuWhileReloading, menuListening, setExports } from './menu';
+import { appMenu, command, holdMenuWhileReloading, menuListening, setExports } from './menu';
+import { fileRequests, holdRequestsWhileReloading, launchPaths, receiveOpenFile } from './opening';
 import { projectFiles } from './projects';
 import { saveFile } from './save';
 import { settingsFile } from './settings';
@@ -85,6 +86,7 @@ function openWindow(hold: ReturnType<typeof holdFor>) {
   });
   const contents = window.webContents;
   holdMenuWhileReloading(contents);
+  holdRequestsWhileReloading(contents, requests);
   contents.on('will-navigate', (event) => {
     event.preventDefault();
   });
@@ -97,8 +99,18 @@ function openWindow(hold: ReturnType<typeof holdFor>) {
   void window.loadURL(`${ORIGIN}index.html`);
 }
 
-if (!app.requestSingleInstanceLock()) app.quit();
-app.on('second-instance', () => {
+const requests = fileRequests((given) => {
+  command(window, given);
+});
+const requestAll = (argv: string[]) => {
+  for (const file of launchPaths(argv, process.defaultApp)) void requests.request(file);
+};
+receiveOpenFile(app, requests);
+// One app: a second launch, as Windows and Linux start one for a double-click, hands its files to this one and quits.
+if (app.requestSingleInstanceLock()) requestAll(process.argv);
+else app.quit();
+app.on('second-instance', (_event, argv) => {
+  requestAll(argv);
   if (window?.isMinimized()) window.restore();
   window?.focus();
 });
@@ -156,6 +168,7 @@ void app.whenReady().then(async () => {
     },
     'app:listening': () => {
       menuListening(window);
+      requests.listening();
     },
     'settings:get': () => settings.get(),
     'settings:set': (value) => settings.set(value),
@@ -166,6 +179,10 @@ void app.whenReady().then(async () => {
     'file:save': (input) => saveFile(window, input),
     'clipboard:table': ({ html, text }) => clipboard.write([new ClipboardItem({ 'text/html': html, 'text/plain': text })]),
     ...projects.handlers,
+    'app:openRequested': ({ request, versions }) => projects.handlers['project:open']({ path: requests.take(request), groupId: null, versions }),
+    'app:openDropped': ({ request }) => {
+      requests.drop(request);
+    },
     'sidebar:set': async (layout) => {
       await projects.handlers['sidebar:set'](layout);
       Menu.setApplicationMenu(appMenu(() => window, layout));
