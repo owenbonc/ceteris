@@ -80,8 +80,7 @@ test('a send that throws doesn’t stop the files asked for after it', async () 
   const { requests, listen, breakSends, requested } = await harness();
   listen();
   breakSends(1);
-  await requests.request(path.join(dir, 'gone.ctrs'));
-  await requests.request(path.join(dir, 'wages.ctrs'));
+  await Promise.allSettled([requests.request(path.join(dir, 'gone.ctrs')), requests.request(path.join(dir, 'wages.ctrs'))]);
   expect(requested().map((r) => requests.take(r))).toEqual([path.join(dir, 'wages.ctrs')]);
 });
 
