@@ -1,7 +1,7 @@
 import type { Dataset, Estimand, LogEntry, Project } from '@ceteris/contracts';
 import { addDataset, askOnAnotherDataset, createProject, editEstimand, newEstimand, type Change } from '@ceteris/project';
 import { describe, expect, it } from 'vitest';
-import { complete, markingNote } from './estimand';
+import { markingNote } from './estimand';
 
 const at = (minute: number) => `2026-12-13T14:${String(minute).padStart(2, '0')}:00.000Z`;
 const dataset = (name: string, c: string, overlap: Dataset['overlap'] = [], columns = ['lwage', 'educ']): Dataset => ({
@@ -56,15 +56,5 @@ describe('the planned-or-exploratory note', () => {
 
   it('asks for a variable the new dataset lacks', () => {
     expect(note(copied(0, ['lwage']))?.text).toContain('lwage matched by name. second.csv has no educ: pick it below.');
-  });
-});
-
-describe('completeness', () => {
-  it('needs the outcome, the variable of interest, the reading and the expected sign; the unit and the why are optional', () => {
-    expect(complete({ ...estimand, unit: null })).toBe(true);
-    expect(complete({ ...estimand, reading: null })).toBe(false);
-    expect(complete({ ...estimand, expected: null })).toBe(false);
-    expect(complete({ ...estimand, focus: null })).toBe(false);
-    expect(complete({ ...estimand, outcome: null })).toBe(false);
   });
 });

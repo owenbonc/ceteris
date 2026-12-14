@@ -96,20 +96,19 @@ export function builtFrom(focus: string, recipes: TermRecipe[], columns: readonl
 
 /**
  * Rule 5's hidden set: builtFrom's, then every column the data show is built from it row by row (`found`, the engine's
- * builtFromFocus on the frame), and what recipes build from those, until nothing new joins. inferred: the columns only
- * the data showed.
+ * builtFromFocus on the frame), and what recipes build from those, until nothing new joins.
  */
 export async function hiddenFrom(
   focus: string,
   recipes: TermRecipe[],
   columns: readonly BuiltColumn[],
   found: (hidden: string[]) => Promise<string[]>,
-): Promise<{ hidden: Set<string>; inferred: string[] }> {
+): Promise<Set<string>> {
   const inferred: string[] = [];
   for (;;) {
     const hidden = builtFrom(focus, recipes, [...columns, ...inferred.map((name) => ({ name, inputs: [focus] }))]);
     const fresh = (await found([...hidden].sort())).filter((name) => !hidden.has(name));
-    if (fresh.length === 0) return { hidden, inferred };
+    if (fresh.length === 0) return hidden;
     inferred.push(...fresh);
   }
 }

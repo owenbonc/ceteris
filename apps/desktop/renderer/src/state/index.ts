@@ -115,7 +115,15 @@ const subscribe = (listener: () => void) => {
 };
 function set(next: Partial<State>) {
   state = { ...state, ...next };
+  state.route = opened(state.route, state.session);
   for (const listener of listeners) listener();
+}
+
+/** The one guard on every route to a step: an estimand's later steps open only once its page is complete (4.2, 5.4). */
+function opened(route: Route, session: Session | null): Route {
+  if (route.screen !== 'estimand' || route.step === 'estimand') return route;
+  const thread = session?.project.threads.find((t) => t.id === route.threadId);
+  return !thread || domain.pageComplete(thread) ? route : { ...route, step: 'estimand' };
 }
 const useStore = <T>(select: (current: State) => T): T => useSyncExternalStore(subscribe, () => select(state));
 
@@ -701,6 +709,9 @@ export const actions = {
   /** What a column is built from, named on Data (5.1); null clears it. It changes no data and no run. */
   setColumnRecipe: (dataset: string, column: string, recipe: ColumnRecipe | null): Promise<void> =>
     edit((project) => domain.setColumnRecipe(project, { dataset, column, recipe })),
+
+  /** The Estimand page's Add a term (5.4): column is built from input too, keeping its type and form. */
+  addBuiltFrom: (dataset: string, column: string, input: string): Promise<void> => edit((project) => domain.addBuiltFrom(project, { dataset, column, input })),
 
   /** Where the dataset came from (5.1); blank removes it. */
   setSource: (dataset: string, source: string): Promise<void> => edit((project) => domain.setSource(project, { dataset, source })),

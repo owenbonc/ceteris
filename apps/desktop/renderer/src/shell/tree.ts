@@ -14,7 +14,7 @@ import {
   type SidebarLayout,
   type SidebarSort,
 } from '@ceteris/contracts';
-import { datasetLabel, estimandMarking } from '@ceteris/project';
+import { datasetLabel, estimandMarking, openSteps } from '@ceteris/project';
 import type { IconName } from '../ui/icons';
 import type { Route } from '../state';
 
@@ -149,7 +149,7 @@ export function projectTree(project: Project, log: LogEntry[], route: Route): Pr
               ? `Exploratory: started after seeing the result of “${questionText(marking.after)}”`
               : `Exploratory: its data shares ${String(Math.round(marking.overlap.share * 100))}% of its rows with the data of “${questionText(marking.overlap.from)}”`,
         writing: !movedOn,
-        steps: estimandStep.options.filter((s) => s !== 'estimand' && thread.reached.includes(s)),
+        steps: estimandStep.options.filter((s) => s !== 'estimand' && openSteps(thread).includes(s)),
         here: route.screen === 'estimand' && route.threadId === thread.id,
       };
     }),

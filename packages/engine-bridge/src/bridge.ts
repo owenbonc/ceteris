@@ -225,7 +225,7 @@ export class Bridge {
       }
       return columns;
     };
-    return (await hiddenFrom(context.focus, context.recipes, context.columns, found)).hidden;
+    return hiddenFrom(context.focus, context.recipes, context.columns, found);
   }
 
   async #view(context: RunContext, held: Held, session: number): Promise<RunView> {

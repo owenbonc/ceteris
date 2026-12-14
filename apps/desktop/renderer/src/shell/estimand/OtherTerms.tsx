@@ -1,7 +1,7 @@
 // The Estimand page's question about terms built from the variable of interest (5.4): what the app knows, Add a term
 // for a column it can't know, and No others, which the page needs before Model while the estimand isn't locked.
 import type { Dataset, Thread, VariableRef } from '@ceteris/contracts';
-import { builtFrom, columnName, datasetColumns, hiddenFrom } from '@ceteris/project';
+import { builtFrom, columnName, confirmCard, datasetColumns, hiddenFrom } from '@ceteris/project';
 import { useEffect, useRef, useState } from 'react';
 import { actions, engine, plainMessage } from '../../state';
 import { Button } from '../../ui/buttons';
@@ -11,7 +11,7 @@ import { Select } from '../../ui/fields';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { useRequest } from '../datasets/requests';
-import { addedRecipe, builtTerms, confirmCard, type BuiltTerm } from './estimand';
+import { builtTerms, type BuiltTerm } from './estimand';
 
 /** terms: null until first known; pending: the list shown may still grow, so No others waits. */
 export type Built = { terms: BuiltTerm[] | null; error: string | null; pending: boolean };
@@ -31,7 +31,7 @@ export function useBuiltTerms(dataset: Dataset | undefined, focus: string | unde
     if (id === null || !key || !dataset || focus === undefined) return;
     let live = true;
     hiddenFrom(focus, dataset.terms, columns, async (hidden) => (await engine.request('builtFromFocus', { key, focus: hidden })).columns).then(
-      ({ hidden }) => {
+      (hidden) => {
         if (live) setFound({ id, focus, hidden });
       },
       (error: unknown) => {
@@ -41,19 +41,18 @@ export function useBuiltTerms(dataset: Dataset | undefined, focus: string | unde
     return () => {
       live = false;
     };
-    // The id stands for the frame, the variable of interest and the recorded recipes.
   }, [id]);
   if (!dataset || focus === undefined) return { terms: null, error: null, pending: true };
   const recorded = builtFrom(focus, dataset.terms, columns);
   const error = frame.error ?? (found?.id === id && 'error' in found ? found.error : null);
   if (error !== null) return { terms: builtTerms(dataset, focus, recorded), error, pending: false };
   if (found && 'hidden' in found && found.id === id) return { terms: builtTerms(dataset, focus, found.hidden), error: null, pending: false };
-  // Until the data are checked again, the last answer for this variable stays on screen with what is recorded now.
-  if (found && 'hidden' in found && found.focus === focus) return { terms: builtTerms(dataset, focus, new Set([...found.hidden, ...recorded])), error: null, pending: true };
+  const staleForFocus = found && 'hidden' in found && found.focus === focus ? found.hidden : null;
+  if (staleForFocus) return { terms: builtTerms(dataset, focus, new Set([...staleForFocus, ...recorded])), error: null, pending: true };
   return { terms: null, error: null, pending: true };
 }
 
-/** The section under the variable of interest. asks: No others is still to press; the estimand is neither confirmed nor locked. */
+/** The section under the variable of interest. asks: No others is still to press for this variable on this dataset. */
 export function OtherTerms({ dataset, thread, focus, focusRef, built, asks }: { dataset: Dataset; thread: Thread; focus: string; focusRef: VariableRef; built: Built; asks: boolean }) {
   const { terms, error } = built;
   const listed = new Set(terms?.map((t) => t.name));
@@ -64,11 +63,9 @@ export function OtherTerms({ dataset, thread, focus, focusRef, built, asks }: { 
     return name === focus || listed.has(name) ? [] : [{ value: c.name, label: name, ...(c.description && { hint: c.description }) }];
   });
   const add = (column: string) => {
-    const recipe = dataset.meta.columns.find((c) => c.name === column)?.recipe;
-    attempt(actions.setColumnRecipe(dataset.meta.hash, column, addedRecipe(recipe, input)));
+    attempt(actions.addBuiltFrom(dataset.meta.hash, column, input));
   };
   const heading = `${thread.id}-built`;
-  // No others leaves as it is answered: the focus moves to the line that says so, not to the page.
   const [pressed, setPressed] = useState(false);
   const done = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -118,16 +115,16 @@ export function OtherTerms({ dataset, thread, focus, focusRef, built, asks }: { 
           <Button
             onClick={() => {
               setPressed(true);
-              attempt(actions.setCard(thread.id, confirmCard(focusRef, terms)));
+              attempt(actions.setCard(thread.id, confirmCard(thread)));
             }}
           >
             No others
           </Button>
         )}
-        {!asks && terms !== null && thread.lockedRunId === null && (
-          <span className="est-built-done small muted" tabIndex={-1} ref={done}>
+        {!asks && (
+          <span className="est-built-done small muted" role="status" tabIndex={-1} ref={done}>
             <Icon name="check" small />
-            No others
+            No others, confirmed
           </span>
         )}
       </div>
