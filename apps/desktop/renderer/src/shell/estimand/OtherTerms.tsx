@@ -26,13 +26,20 @@ export function useBuiltTerms(dataset: Dataset | undefined, focus: string | unde
   const columns = dataset ? datasetColumns(dataset, dataset.clean) : [];
   const key = asking && frame.data ? { dataset: dataset.meta.hash, pipeline: frame.data.pipelineHash, recipes: frame.data.recipeHash } : null;
   const id = key ? JSON.stringify([key, focus, columns]) : null;
-  const [found, setFound] = useState<{ id: string; focus: string; hidden: Set<string> } | { id: string; error: string } | null>(null);
+  const [found, setFound] = useState<{ id: string; focus: string; hidden: Set<string>; releasable: Set<string> } | { id: string; error: string } | null>(null);
   useEffect(() => {
     if (id === null || !key || !dataset || focus === undefined) return;
     let live = true;
-    hiddenFrom(focus, dataset.terms, columns, async (hidden) => (await engine.request('builtFromFocus', { key, focus: hidden, released: [] })).built).then(
+    // Asked with no releases, so a released row stays listed; the last answer is the one for the whole set.
+    let releasable: string[] = [];
+    const ask = async (hidden: string[]) => {
+      const answer = await engine.request('builtFromFocus', { key, focus: hidden, released: [] });
+      releasable = answer.releasable;
+      return answer.built;
+    };
+    hiddenFrom(focus, dataset.terms, columns, ask).then(
       (hidden) => {
-        if (live) setFound({ id, focus, hidden });
+        if (live) setFound({ id, focus, hidden, releasable: new Set(releasable) });
       },
       (error: unknown) => {
         if (live) setFound({ id, error: plainMessage(error) });
@@ -46,9 +53,9 @@ export function useBuiltTerms(dataset: Dataset | undefined, focus: string | unde
   const recorded = builtFrom(focus, dataset.terms, columns);
   const error = frame.error ?? (found?.id === id && 'error' in found ? found.error : null);
   if (error !== null) return { terms: builtTerms(dataset, focus, recorded), error, pending: false };
-  if (found && 'hidden' in found && found.id === id) return { terms: builtTerms(dataset, focus, found.hidden), error: null, pending: false };
-  const staleForFocus = found && 'hidden' in found && found.focus === focus ? found.hidden : null;
-  if (staleForFocus) return { terms: builtTerms(dataset, focus, new Set([...staleForFocus, ...recorded])), error: null, pending: true };
+  if (found && 'hidden' in found && found.id === id) return { terms: builtTerms(dataset, focus, found.hidden, found.releasable), error: null, pending: false };
+  const staleForFocus = found && 'hidden' in found && found.focus === focus ? found : null;
+  if (staleForFocus) return { terms: builtTerms(dataset, focus, new Set([...staleForFocus.hidden, ...recorded]), staleForFocus.releasable), error: null, pending: true };
   return { terms: null, error: null, pending: true };
 }
 
@@ -99,6 +106,17 @@ export function OtherTerms({ dataset, thread, focus, focusRef, built, asks }: { 
         <ul className="est-built-list" aria-label={`Terms built from ${focus}`} tabIndex={0}>
           {terms.map((t) => (
             <li key={t.name}>
+              {t.releasable && (
+                <input
+                  type="checkbox"
+                  className="est-built-tick"
+                  aria-label={`Hide ${t.name} with ${focus} until the lock`}
+                  checked={!thread.released.includes(t.name)}
+                  onChange={(event) => {
+                    attempt(actions.release(thread.id, t.name, !event.currentTarget.checked));
+                  }}
+                />
+              )}
               <span className="nm" title={t.name}>
                 {t.name}
               </span>

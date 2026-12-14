@@ -7,16 +7,23 @@ import { groupText, recipeText, variablesOf, type Variable } from '../../workflo
 import { builtText } from '../datasets/builtFrom';
 import { datasetLabel } from '../tree';
 
-/** A term the page lists as built from the variable of interest: its name in the frame, and why, where that is known. */
-export type BuiltTerm = { name: string; ref: VariableRef; reason: string };
+/**
+ * A term the page lists as built from the variable of interest: its name in the frame, and why, where that is known.
+ * releasable: the data show it only by nesting, so the user may release it (5.1).
+ */
+export type BuiltTerm = { name: string; ref: VariableRef; reason: string; releasable: boolean };
 
 /**
  * What the app knows is built from the variable of interest (focus, its frame name), from rule 5's hidden set: terms
  * built in Ceteris first, then loaded columns in file order, each by its recorded recipe, else as the data showed it.
  */
-export function builtTerms(dataset: Dataset, focus: string, hidden: ReadonlySet<string>): BuiltTerm[] {
+export function builtTerms(dataset: Dataset, focus: string, hidden: ReadonlySet<string>, releasable: ReadonlySet<string> = new Set()): BuiltTerm[] {
   const variables = variablesOf(dataset).filter((v) => v.name !== focus && hidden.has(v.name));
-  return [...variables.filter((v) => v.kind === 'built'), ...variables.filter((v) => v.kind !== 'built')].map((v) => ({ name: v.name, ref: v.ref, reason: reasonOf(dataset, v, hidden) }));
+  return [...variables.filter((v) => v.kind === 'built'), ...variables.filter((v) => v.kind !== 'built')].map((v) =>
+    releasable.has(v.name)
+      ? { name: v.name, ref: v.ref, reason: `every value falls inside one group of ${focus}`, releasable: true }
+      : { name: v.name, ref: v.ref, reason: reasonOf(dataset, v, hidden), releasable: false },
+  );
 }
 
 function reasonOf(dataset: Dataset, v: Variable, hidden: ReadonlySet<string>): string {

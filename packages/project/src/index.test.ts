@@ -34,8 +34,10 @@ import {
   setCard,
   setColumnRecipe,
   setColumnType,
+  setReleased,
   setSource,
   specNow,
+  threadOf,
   type ColumnType,
 } from './index';
 
@@ -336,6 +338,25 @@ describe('estimands', () => {
     story.lock('t1', 'A', 5).unlock('t1', 6);
     expect(openSteps(thread())).toBe(thread().reached);
     expect(thread().reached).toContain('model');
+  });
+
+  it('releases a column and ticks it back, each logged once, leaving No others as it is (5.4)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: page });
+    story.project = setCard(story.project, { threadId: 't1', card: confirmCard(threadOf(story.project, 't1')) });
+    const tick = (column: string, released: boolean, minute: number) => setReleased(story.project, { threadId: 't1', column, released, now: at(minute) });
+    story.apply(tick('size', true, 3));
+    expect(threadOf(story.project, 't1').released).toEqual(['size']);
+    expect(tick('size', true, 4)).toEqual({ project: story.project, entries: [] });
+    story.apply(tick('nonwhite', true, 4)).apply(tick('size', false, 5));
+    expect(threadOf(story.project, 't1').released).toEqual(['nonwhite']);
+    expect(tick('size', false, 6).entries).toEqual([]);
+    expect(story.log.slice(-3)).toEqual([
+      { type: 'release', at: at(3), threadId: 't1', column: 'size', released: true },
+      { type: 'release', at: at(4), threadId: 't1', column: 'nonwhite', released: true },
+      { type: 'release', at: at(5), threadId: 't1', column: 'size', released: false },
+    ]);
+    expect(pageComplete(threadOf(story.project, 't1'))).toBe(true);
   });
 
   it('keeps its releases while its variable of interest and dataset stay, and drops them when either changes', () => {

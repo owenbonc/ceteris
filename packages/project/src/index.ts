@@ -836,6 +836,15 @@ export const pageComplete = (thread: Thread): boolean => {
 /** The estimand's steps that open: those reached, though only its page until the page is complete (4.2, 5.4). */
 export const openSteps = (thread: Thread): EstimandStep[] => (pageComplete(thread) ? thread.reached : thread.reached.filter((s) => s === 'estimand'));
 
+/** The Estimand page's tick (5.4): a released column shows before the lock (5.1), one ticked back is hidden again. */
+export function setReleased(project: Project, { threadId, column, released, now }: { threadId: string; column: string; released: boolean; now: string }): Change {
+  if (threadOf(project, threadId).released.includes(column) === released) return unchanged(project);
+  return {
+    project: updateThread(project, threadId, (t) => ({ ...t, released: released ? [...t.released, column] : t.released.filter((c) => c !== column) })),
+    entries: [{ type: 'release', at: now, threadId, column, released }],
+  };
+}
+
 /** Adds a step to the sidebar's reached steps (4.2). */
 export function reach(
   project: Project,

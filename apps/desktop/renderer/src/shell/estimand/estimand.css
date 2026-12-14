@@ -194,7 +194,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.est-built-list > li > .nm:first-child {
+.est-built-tick {
+  flex: none;
+  margin: 0;
+  accent-color: var(--action);
+  align-self: center;
+}
+.est-built-list > li > .nm:first-of-type {
   font-weight: 500;
   flex: none;
   max-width: 60%;

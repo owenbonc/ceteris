@@ -491,6 +491,19 @@ describe('a column’s type', () => {
   });
 });
 
+describe('the Estimand page’s release', () => {
+  it('writes the release and its log entry in one action, and the tick back the same way (5.4)', async () => {
+    const threadId = await ready();
+    await store.actions.release(threadId, 'exper', true);
+    expect(threadOf(session().project, threadId).released).toEqual(['exper']);
+    expect(main.copies.get(session().project.id)?.log.at(-1)).toMatchObject({ type: 'release', threadId, column: 'exper', released: true });
+    await store.actions.release(threadId, 'exper', false);
+    expect(threadOf(session().project, threadId).released).toEqual([]);
+    expect(session().log.at(-1)).toMatchObject({ type: 'release', threadId, column: 'exper', released: false });
+    expect(main.copies.get(session().project.id)?.log.filter((e) => e.type === 'release')).toHaveLength(2);
+  });
+});
+
 describe('the Estimand page’s Add a term', () => {
   it('hides the column it names with the variable of interest until the lock (rule 5, 5.4)', async () => {
     const threadId = await ready();

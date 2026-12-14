@@ -26,6 +26,7 @@ const wage1: Dataset = {
       { name: 'married', kind: 'binary' },
       { name: 'marrfem', kind: 'binary' },
       { name: 'singfem', kind: 'binary', recipe: { kind: 'other', inputs: ['female'], params: {} } },
+      { name: 'status', kind: 'categorical' },
     ],
   },
   clean: [],
@@ -52,11 +53,17 @@ function story(build: (apply: (change: Change) => Project, project: () => Projec
 const unchanged = (project: Project): Change => ({ project, entries: [] });
 const next = () => screen.queryByRole('button', { name: 'Next: Model' });
 const noOthers = () => screen.queryByRole('button', { name: 'No others' });
-/** The engine for these tests: the dataset's frame, and the columns the data show are built from each hidden name. */
-const engine = (inferred: Record<string, string[]> = {}) => {
+/**
+ * The engine for these tests: the dataset's frame, the columns the data show are built from each hidden name, and those
+ * of them found only by nesting.
+ */
+const engine = (inferred: Record<string, string[]> = {}, releasable: string[] = []) => {
   store.answer((type, payload) => {
     if (type === 'applyPipeline') return { meta: wage1.meta, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), effects: [], warnings: [] };
-    if (type === 'builtFromFocus') return { built: (payload.focus as string[]).flatMap((name) => inferred[name] ?? []), releasable: [] };
+    if (type === 'builtFromFocus') {
+      const built = (payload.focus as string[]).flatMap((name) => inferred[name] ?? []);
+      return { built, releasable: built.filter((name) => releasable.includes(name)) };
+    }
     throw new Error(`The test engine has no answer for ${type}.`);
   });
 };
@@ -282,6 +289,38 @@ describe('other terms built from the variable of interest', () => {
     expect(await within(section()).findByText(/Couldn’t check the data, so only recorded recipes are listed: The engine stopped\./)).toBeTruthy();
     expect(await rows()).toEqual(['singfem: built from female']);
     expect(await screen.findByRole('button', { name: 'No others' })).toBeTruthy();
+  });
+
+  test('a row found only by nesting carries a tick: unticked it is released and stays listed, ticked back it hides again, and No others holds', async () => {
+    engine({ female: ['marrfem', 'status'] }, ['status']);
+    const user = page(ready({ column: 'female' }));
+    await waitFor(async () => {
+      expect(await rows()).toEqual(['marrfem: found in the data', 'singfem: built from female', 'status: every value falls inside one group of female']);
+    });
+    const list = within(section()).getByRole('list');
+    expect(within(list).getAllByRole('checkbox')).toHaveLength(1);
+    const tick = () => within(section()).getByRole<HTMLInputElement>('checkbox', { name: 'Hide status with female until the lock' });
+    expect(tick().checked).toBe(true);
+    await user.click(await screen.findByRole('button', { name: 'No others' }));
+    expect(await screen.findByRole('button', { name: 'Next: Model' })).toBeTruthy();
+
+    await user.click(tick());
+    expect(store.actions.release).toHaveBeenLastCalledWith('t1', 'status', true);
+    expect(store.project().threads[0]?.released).toEqual(['status']);
+    await waitFor(() => {
+      expect(tick().checked).toBe(false);
+    });
+    expect(await rows()).toHaveLength(3);
+    expect(next()).toBeTruthy();
+    expect(noOthers()).toBeNull();
+
+    await user.click(tick());
+    expect(store.actions.release).toHaveBeenLastCalledWith('t1', 'status', false);
+    expect(store.project().threads[0]?.released).toEqual([]);
+    await waitFor(() => {
+      expect(tick().checked).toBe(true);
+    });
+    expect(next()).toBeTruthy();
   });
 
   test('locking and unlocking ask nothing again', async () => {

@@ -25,8 +25,8 @@ export const WHY: HelpEntry[] = [
     title: "Terms built from your variable of interest",
     rule: "A term is built from your variable of interest when its values come from it: its log, its square, its product with another column, or a group it splits. Its result stays hidden with your variable's until you lock the model; a column built only from controls shows.",
     why: "A term built from your variable carries its effect in another form. With female as the variable of interest, married women (marrfem) and single women (singfem) split female in two, so their coefficients would show the gap between women and men before the lock.",
-    means: "A term you build in Ceteris carries its recipe, so the app knows it. A column that arrives already built in your file is found only when the data show it, row by row, so the Estimand page lists what it knows and asks about the rest: add any it missed, or say there are no others. A column you add stays built from your variable for good.",
-    source: "SPEC rule 5 and section 5.1.",
+    means: "A term you build in Ceteris carries its recipe, so the app knows it. A column that arrives already built in your file is found only when the data show it, row by row, so the Estimand page lists what it knows and asks about the rest: add any it missed, or say there are no others. A column you add stays built from your variable for good. A column whose every value falls inside one group of your variable may be an ordinary control instead: with a school-level treatment as your variable, each school's size sits inside one group of it, just as a term built from it would. Such a row carries a tick; untick it to release the column, so its result shows before the lock. The release is logged and listed in the report, and you can tick it back.",
+    source: "SPEC rule 5 and sections 5.1 and 5.4.",
   },
   {
     id: 'question',

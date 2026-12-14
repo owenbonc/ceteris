@@ -82,6 +82,12 @@ export const actions = {
     }),
   ),
   addBuiltFrom: vi.fn((dataset: string, column: string, input: string) => run(() => { update(domain.addBuiltFrom(current(), { dataset, column, input })); })),
+  release: vi.fn((threadId: string, column: string, released: boolean) =>
+    run(() => {
+      const change = domain.setReleased(current(), { threadId, column, released, now: new Date().toISOString() });
+      update(change.project, change.entries);
+    }),
+  ),
   setCard: vi.fn((threadId: string, card: CardState) => run(() => { update(domain.setCard(current(), { threadId, card })); })),
   describeColumn: vi.fn((dataset: string, column: string, description: string) => run(() => { update(domain.describeColumn(current(), { dataset, column, description })); })),
   reach: vi.fn((route: { threadId: string; step: 'model' }) => run(() => { update(domain.reach(current(), { threadId: route.threadId, step: route.step })); })),

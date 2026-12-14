@@ -433,6 +433,18 @@ describe('Report', () => {
     expect(changes?.textContent).toContain('Renamed: south → region_south');
   });
 
+  test('each release on the Estimand page and each tick back is listed in the report (5.4)', async () => {
+    const threadId = await ready();
+    await report(threadId);
+    expect(screen.queryByRole('heading', { name: 'Columns released before the lock' })).toBeNull();
+    cleanup();
+    await store.actions.release(threadId, 'married', true);
+    await store.actions.release(threadId, 'married', false);
+    await report(threadId);
+    const released = screen.getByRole('heading', { name: 'Columns released before the lock' }).parentElement;
+    expect(within(released as HTMLElement).getAllByRole('listitem').map((li) => li.textContent.split(' at ')[0])).toEqual(['married released', 'married hidden again']);
+  });
+
   test('criterion 7: the report and its exported file hold the locked run’s hidden numbers and none of a run not looked at', async () => {
     const threadId = await ready();
     const a = await run(threadId, ['educ', 'exper']);
