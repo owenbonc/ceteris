@@ -525,7 +525,7 @@ describe('Model', () => {
     expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ outcome: 'wage', regressors: ['exper'] });
   });
 
-  test('a Rename added after the starting run shows its new name in the line, and an estimate sends it', async () => {
+  test('a Rename added after the starting run shows its new name in the line, and the next estimate sends it', async () => {
     const threadId = await ready();
     const first = show(threadId);
     await add('exper');
@@ -534,9 +534,10 @@ describe('Model', () => {
     await store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]);
     show(threadId);
     expect(line()).toEqual(['schooling', 'exper']);
+    await add('tenure');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
     await waitFor(() => {
-      expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ regressors: ['schooling', 'exper'] });
+      expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ regressors: ['schooling', 'exper', 'tenure'] });
     });
   });
 
@@ -692,7 +693,91 @@ describe('Model', () => {
     expect(written?.threads[0]?.lockedRunId).toBe(runId);
   });
 
-  test('a column the run uses renamed in Clean reads as a data change, not an equation change (5.5)', async () => {
+  test('a column the run doesn’t read renamed in Clean says nothing; one it reads says Data changed, the line under its new name (5.5)', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    first.unmount();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'tenure_years' } }]));
+    const quiet = show(threadId);
+    expect(screen.queryByText(/changed since Run/)).toBeNull();
+    expect(screen.getByRole('button', { name: /Next: Check/ })).toBeTruthy();
+    quiet.unmount();
+    await act(() => store.actions.changeClean(hash, (clean) => [...clean, { id: 'r2', enabled: true, kind: 'rename', params: { from: 'exper', to: 'experience' } }]));
+    show(threadId);
+    expect(line()).toEqual(['educ', 'experience']);
+    expect(screen.getByText(/^Data changed since Run 1\. Showing Run 1\./)).toBeTruthy();
+  });
+
+  test('estimating the locked model after a Rename of a column it doesn’t read reopens the locked run and keeps the lock (5.5, 5.10)', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    await add('tenure');
+    await estimate();
+    const [lockedId, otherId] = written?.runs.map((r) => r.id) ?? [];
+    await act(() => store.actions.lock(threadId, lockedId ?? '', []));
+    act(() => {
+      store.actions.showRun(threadId, otherId ?? '');
+    });
+    first.unmount();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'tenure_years' } }]));
+    show(threadId);
+    expect(line()).toEqual(['educ', 'exper', 'tenure_years']);
+    within(equation())
+      .getByRole('button', { name: /^tenure_years\./ })
+      .focus();
+    await userEvent.setup().keyboard('{Delete}');
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Estimate' }));
+    await waitFor(() => {
+      expect(document.querySelector('.res-run')?.textContent).toMatch(/^Run 1:/);
+    });
+    expect(written?.threads[0]?.lockedRunId).toBe(lockedId);
+    expect(written?.runs).toHaveLength(2);
+    expect(screen.queryByText(/changed since Run/)).toBeNull();
+  });
+
+  test('a run shown after its variable of interest is renamed, or swapped with a control, keeps the focus row on its own focus (rule 5)', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    first.unmount();
+    const focusRow = async () => {
+      await screen.findByRole('table');
+      return [...(document.querySelector('tr.res-focus')?.querySelectorAll('td') ?? [])].map((c) => c.textContent);
+    };
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]));
+    const renamed = show(threadId);
+    expect(await focusRow()).toEqual(['shows at the lock', '0.007400', '', '', '']);
+    renamed.unmount();
+    await act(() =>
+      store.actions.changeClean(hash, () => [
+        { id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'tmp' } },
+        { id: 'r2', enabled: true, kind: 'rename', params: { from: 'exper', to: 'educ' } },
+        { id: 'r3', enabled: true, kind: 'rename', params: { from: 'tmp', to: 'exper' } },
+      ]),
+    );
+    show(threadId);
+    expect(line()).toEqual(['exper', 'educ']);
+    expect(await focusRow()).toEqual(['shows at the lock', '0.007400', '', '', '']);
+    expect(screen.getByText(/^Data changed since Run 1\./)).toBeTruthy();
+    // The test builder offers the run's control, under its name in the run, never its variable of interest.
+    await userEvent.setup().click(screen.getByRole('button', { name: /Do several terms matter together/ }));
+    const builder = screen.getByRole('dialog', { name: 'New test' });
+    const terms = within(within(builder).getByRole('group', { name: 'Terms' })).getAllByRole('button');
+    expect(terms.map((b) => b.textContent)).toEqual(['exper']);
+    await userEvent.setup().click(terms[0] as HTMLElement);
+    await userEvent.setup().click(within(builder).getByRole('button', { name: /Run test/ }));
+    await waitFor(() => {
+      expect(asked.findLast((a) => a.type === 'runTest')?.payload.test).toEqual({ kind: 'joint', terms: ['exper'] });
+    });
+    for (const secret of secrets) expect(page()).not.toContain(secret);
+  });
+
+  test('after a Rename of a term, the SE chip estimates the model on screen under today’s names and offers no regressor to cluster by', async () => {
     const threadId = await ready();
     const first = show(threadId);
     await add('exper');
@@ -700,8 +785,54 @@ describe('Model', () => {
     first.unmount();
     await act(() => store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'exper', to: 'experience' } }]));
     show(threadId);
-    expect(line()).toEqual(['educ', 'experience']);
-    expect(screen.getByText(/^Data changed since Run 1\. Showing Run 1\./)).toBeTruthy();
+    await screen.findByRole('table');
+    const user = userEvent.setup();
+    await user.click(seChip());
+    await user.click(await screen.findByRole('menuitem', { name: 'Cluster by' }));
+    const menu = await screen.findByRole('menu', { name: 'Cluster by' });
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['female', 'wage', 'tenure']);
+    await user.keyboard('{Escape}');
+    await user.keyboard('{Escape}');
+    await pickSe('HC0');
+    await waitFor(() => {
+      expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ regressors: ['educ', 'experience'], se: 'HC0' });
+    });
+  });
+
+  test('a run clustered by a column renamed since says Data changed, not Equation, and the chip names its new name', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    await pickSe('Cluster by', 'female');
+    await waitFor(() => {
+      expect(seChip().getAttribute('aria-label')).toMatch(/female/);
+    });
+    first.unmount();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'female', to: 'woman' } }]));
+    show(threadId);
+    await screen.findByRole('table');
+    expect(seChip().getAttribute('aria-label')).toMatch(/woman/);
+    expect(document.querySelector('.res-card .card-note-text')?.textContent).toMatch(/^Data changed since Run 2\./);
+  });
+
+  test('estimating the locked model after a Rename of a term it reads makes a new run and unlocks it (5.5)', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    const lockedId = written?.runs[0]?.id ?? '';
+    await act(() => store.actions.lock(threadId, lockedId, []));
+    first.unmount();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'exper', to: 'experience' } }]));
+    show(threadId);
+    expect(screen.getByText(/^Data changed since Run 1\./)).toBeTruthy();
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Estimate' }));
+    await waitFor(() => {
+      expect(written?.threads[0]?.lockedRunId).toBeNull();
+    });
+    expect(written?.runs).toHaveLength(2);
+    expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ regressors: ['educ', 'experience'] });
   });
 
   test('estimating on the same data never unlocks: a locked estimand stays locked when another model is estimated', async () => {

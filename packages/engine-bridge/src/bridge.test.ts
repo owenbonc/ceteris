@@ -327,6 +327,23 @@ describe('a rename', () => {
     expect(states(await bridge.estimate(project, 'B'))).toMatchObject({ educ_x_female: 'hidden', educ_x_female_sq: 'hidden', educ: 'shown' });
   });
 
+  it('keeps a run’s focus hidden under its own name after a Rename of it, or a swap with a control, since the run', async () => {
+    const run = makeRun('A', { spec: { regressors: ['educ', 'exper'] } });
+    const renames = (...pairs: [string, string][]): CleanBlock[] => pairs.map(([from, to], i) => ({ id: `r${String(i)}`, enabled: true, kind: 'rename', params: { from, to } }));
+    const columns = ['lwage', 'educ', 'exper'].map((name): ColumnMeta => ({ name, kind: 'numeric' }));
+    for (const clean of [renames(['educ', 'schooling']), renames(['educ', 'tmp'], ['exper', 'educ'], ['tmp', 'exper'])]) {
+      const { bridge, engine } = setup();
+      const base = makeProject([run], { columns, terms: [] });
+      const project = { ...base, datasets: base.datasets.map((d) => ({ ...d, clean })) };
+      const view = await bridge.estimate(project, 'A');
+      expect(engine.focuses).toEqual(['educ']);
+      expect(leaks(view)).toEqual([]);
+      expect(states(view)).toEqual({ const: 'shown', educ: 'hidden', exper: 'shown' });
+      expect((await bridge.test(project, 'A', joint(['educ']))).state).toBe('withheld');
+      expect((await bridge.test(project, 'A', joint(['exper']))).state).toBe('shown');
+    }
+  });
+
   it('masks by the run’s own snapshots, whatever the dataset’s current recipes say', async () => {
     const { bridge } = setup();
     const current = fromSchooling(recipes.filter((r) => r.id !== '1'));

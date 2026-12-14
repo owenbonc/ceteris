@@ -2,7 +2,7 @@
 // precision beside Lock and see result, the app's one reveal path from a step (rule 5). Nothing here reads a hidden
 // number: the run's view carries none before the lock, and only actions.lock reveals.
 import type { CleanBlock, Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TermRecipe, TestKind, Thread } from '@ceteris/contracts';
-import { builtFrom, changedSince, columnName, columnRecipes, datasetColumns, variableName } from '@ceteris/project';
+import { builtFrom, columnName, columnRecipes, datasetColumns, variableName } from '@ceteris/project';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { actions, engine, useSession, useSettings, useShownRun } from '../../../state';
 import { Button, cx, IconButton, Tip } from '../../../ui/buttons';
@@ -15,7 +15,7 @@ import { Icon } from '../../../ui/icons';
 import { ExpandView, SidePeek } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { STATUS, StatusLegend, StatusSymbol, type Status } from '../../../ui/status';
-import { CardNote, formats, pText, seName, type Precision } from '../shared';
+import { DataChanged, formats, pText, seName, type Precision } from '../shared';
 import { asksWhySwitch, CARDS, cardStatus, DIAGNOSTICS, firstLook, GROUPS, labelIfLocked, openCards, ORDER, REASONING, reasonedLine, rejects, type CardId, type ReasoningId, type Verdicts } from './cards';
 import { controlRows, pairReason, type ControlRow } from './controls';
 import { LockDialog, type OpenCard } from './LockDialog';
@@ -238,8 +238,6 @@ function CheckStep({
   const fixInModel = () => {
     actions.navigate({ screen: 'estimand', threadId: thread.id, step: 'model' });
   };
-  const number = project.runs.filter((r) => r.threadId === thread.id).indexOf(run) + 1;
-  const dataChanged = changedSince(project, dataset, run, run.spec).data;
 
   // The statuses as known now: a testable card whose test hasn't answered is recorded open, as still checking.
   const stillOpen = openCards(context);
@@ -282,11 +280,7 @@ function CheckStep({
               setExpanded('list');
             }}
           >
-            {dataChanged && (
-              <CardNote actions={<Button variant="quiet" onClick={fixInModel}>Estimate on Model</Button>}>
-                Data changed since Run {number}. Showing Run {number}.
-              </CardNote>
-            )}
+            <DataChanged project={project} dataset={dataset} run={run} />
             <div className="check-legend">
               <StatusLegend />
               <InfoLink entry="status" />
