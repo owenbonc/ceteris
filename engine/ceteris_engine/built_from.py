@@ -99,11 +99,6 @@ def _one_value(codes: np.ndarray) -> bool:
     return bool(present.size) and present.min() == present.max()
 
 
-def _several_values(codes: np.ndarray) -> bool:
-    present = codes[codes >= 0]
-    return bool(present.size) and present.min() != present.max()
-
-
 def _scaled(y: np.ndarray, u: np.ndarray, u_error: np.ndarray) -> bool:
     """Whether one s > 0 puts every y within a half of s*u, allowing for u's rounding and y's storage."""
     reach = 0.5 + _SINGLE * np.abs(y)
@@ -267,7 +262,7 @@ class _Columns:
         on, off, outside = np.flatnonzero(ones), np.flatnonzero(rows & inside & ~ones), rows & ~inside
         for group in self.groups:
             codes = self._codes(group)
-            if group in (c, h) or not _one_value(codes[on]):
+            if not _one_value(codes[on]):
                 continue
             row = on[codes[on] >= 0][0]
             if group in self.binary and self.values[row, self.index[group]] != 1:
@@ -294,8 +289,6 @@ class _Columns:
         rows = rows & ~(missing & mask).any(axis=1)
         pattern = bits[rows] & mask
         category = self._codes(h)[rows]
-        if _several_values(category[~pattern.any(axis=1)]):
-            return False
         codes = (
             pd.factorize(pattern[:, 0])[0]
             if pattern.shape[1] == 1

@@ -261,6 +261,28 @@ def twelve_just_beyond_half(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame
     return frame
 
 
+def status_rows(count: int) -> Build:
+    """count rows of sex and its three status dummies beside single men, cycling through the four statuses."""
+
+    def build(_: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+        status = np.array(["Mm", "Ms", "Fm", "Fs"])[np.arange(count) % 4]
+        frame = pd.DataFrame({"female": (np.char.startswith(status, "F")).astype(int)})
+        return frame.assign(**{f"st_{s}": (status == s).astype(int) for s in ("Mm", "Fm", "Fs")})
+
+    return build
+
+
+def nurses_and_status(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    frame = statuses(text=False, dummies=True)(data)
+    return frame.assign(nurse=((frame.female == 1) & (rng(48).random(len(frame)) < 0.3)).astype(int))
+
+
+SEX_MISSING_FIFTH = wage1_with(
+    sex=lambda f: f.female.astype(float).where(f.index % 5 != 0),
+    tag=lambda f: np.where(f.index % 5 == 0, "u", np.where(f.female == 1, "w", None)),
+)
+
+
 def split_into(count: int, text: bool) -> Build:
     """20,000 rows: a 0/1 sex and a column of count categories, each held by one sex only."""
 
@@ -577,10 +599,10 @@ CASES: list[tuple[str, Build, str | list[str], list[str], bool]] = [
     ),
     # A rounded multiple by any constant, the constant found from the data.
     (
-        "round(k * y) for k = 12, 7, 2.5, 0.3 and -12",
-        multiples(y12=12, y7=7, y25=2.5, y03=0.3, ym12=-12),
+        "round(k * y) for k = 12, 7, 2.5, 0.3",
+        multiples(y12=12, y7=7, y25=2.5, y03=0.3),
         "y",
-        ["y12", "y7", "y25", "y03", "ym12"],
+        ["y12", "y7", "y25", "y03"],
         True,
     ),
     (
@@ -597,6 +619,7 @@ CASES: list[tuple[str, Build, str | list[str], list[str], bool]] = [
         ["l7", "q7"],
         True,
     ),
+    ("round(-12 * y)", multiples(ym12=-12), "y", ["ym12"], True),
     ("round(12 * wage)", wage1_with(w12=lambda f: (12 * f.wage).round()), "wage", ["w12"], True),
     (
         "round(12 * y) off by 1 on one row",
@@ -623,6 +646,64 @@ CASES: list[tuple[str, Build, str | list[str], list[str], bool]] = [
         False,
     ),
     ("a one-row flag under educ, narrowed by a value only it has in its group", flag([5]), "educ", ["flag"], True),
+    (
+        "the square of x taking three values with decimals",
+        synthetic(x3=lambda f: 0.5 + f.index % 3, sq=lambda f: f.x3**2),
+        "x3",
+        ["sq", "g"],
+        True,
+    ),
+    (
+        "a column of 1s present on women only",
+        wage1_with(w1=lambda f: f.female.where(f.female == 1)),
+        "female",
+        ["w1"],
+        False,
+    ),
+    (
+        "a line in x on its rows, something else on a second name's rows where x is missing",
+        synthetic(
+            xh=lambda f: f.x.where(f.index % 2 == 1),
+            w=lambda f: f.z.where(f.index % 2 == 0),
+            c=lambda f: (3 * f.x + 1).where(f.index % 2 == 1, rng(47).normal(size=ROWS).round(2)),
+        ),
+        ["xh", "w"],
+        ["c"],
+        False,
+    ),
+    ("women in the south or west", wage1_with(sw=lambda f: f.female * (f.south | f.west)), "female", ["sw"], False),
+    ("female under sex, missing on every fifth row", SEX_MISSING_FIFTH, "sex", ["female"], True),
+    ("one text value on women, another only where sex is missing", SEX_MISSING_FIFTH, "sex", ["tag"], False),
+    (
+        "status dummies beside a women-only occupation: the dummies",
+        nurses_and_status,
+        "female",
+        ["st_Mm", "st_Fm", "st_Fs"],
+        True,
+    ),
+    ("status dummies beside a women-only occupation: the occupation", nurses_and_status, "female", ["nurse"], False),
+    (
+        "status dummies, one missing on every tenth row",
+        lambda d: statuses(text=False, dummies=True)(d).assign(st_Fs=lambda f: f.st_Fs.where(f.index % 10 != 0)),
+        "female",
+        ["st_Mm", "st_Fm", "st_Fs"],
+        True,
+    ),
+    (
+        "status dummies on 13 rows, one too few for their 4 patterns",
+        status_rows(13),
+        "female",
+        ["st_Mm", "st_Fm", "st_Fs"],
+        False,
+    ),
+    ("status dummies on 14 rows", status_rows(14), "female", ["st_Mm", "st_Fm", "st_Fs"], True),
+    (
+        "the log of female times wage, minus infinity for men",
+        wage1_with(fw=lambda f: f.female * f.wage, lfw=lambda f: np.log(f.fw.where(f.fw > 0)).fillna(-np.inf)),
+        "female",
+        ["fw", "lfw"],
+        True,
+    ),
     # Not inferred (SPEC 5.1): each shows until its recipe is named.
     (
         "single women with only married loaded",
@@ -698,6 +779,7 @@ def test_the_hidden_set_is_the_same_whatever_the_order_of_the_columns():
         }
     )
     assert {tuple(built_from(frame[list(order)], ["female"])) for order in permutations(frame.columns)} == {("c",)}
+    assert built_from(frame.drop(columns="g2"), ["female"]) == []
 
 
 def test_a_combination_dummy_is_built_from_the_focus_whatever_categorical_could_also_name_it(wage1):
