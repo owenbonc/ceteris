@@ -329,13 +329,19 @@ def four_educ_values(_: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
     )
 
 
-def group_missing_on_a_one(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
-    """Married women, with married as text and missing on one of them, so not all their 1s lie where it is yes."""
+def narrowed_by_text(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    """Married women, with married as text, so only the narrowing builds them."""
     frame = base(data).copy()
     frame["mar"] = np.where(frame.married == 1, "yes", "no")
     frame["fm"] = frame.female * frame.married
-    frame.loc[frame.index[(frame.fm == 1).to_numpy()][0], "mar"] = None
     return frame.drop(columns="married")
+
+
+def group_missing_on_a_one(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
+    """Married women, with married as text and missing on one of them, so not all their 1s lie where it is yes."""
+    frame = narrowed_by_text(data)
+    frame.loc[frame.index[(frame.fm == 1).to_numpy()][0], "mar"] = None
+    return frame
 
 
 def single_precision_multiple(_: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
@@ -1121,6 +1127,7 @@ NOT_RELEASABLE: list[tuple[str, Callable[[Callable[[str], pd.DataFrame]], pd.Dat
     ("a square", wage1_with(esq=lambda f: f.exper**2), "exper", "esq"),
     ("a product", wage1_with(femeduc=lambda f: f.female * f.educ), "female", "femeduc"),
     ("a group's dummy", wage1_with(e12=lambda f: (f.educ == 12).astype(int)), "educ", "e12"),
+    ("a narrowed dummy: married women, married as text", narrowed_by_text, "female", "fm"),
     ("a rename", wage1_with(etext=lambda f: "e" + f.educ.astype(str)), "educ", "etext"),
     ("a rename by a fourth power", wage1_with(e4p=lambda f: f.educ**4), "educ", "e4p"),
 ]

@@ -32,7 +32,8 @@ def built_from(frame: pd.DataFrame, focus: list[str], released: Iterable[str] = 
     columns = _Columns(frame, seeds)
     exact = columns.grow(set(seeds), lambda c, h: columns.kind(c, h) == "exact")
     hidden = columns.grow(exact, lambda c, h: columns.kind(c, h) is not None)
-    free = hidden.difference(exact).intersection(released)
+    # A release can't touch what exact forms hide: they start the growth and still join through any column in it.
+    free = set(released)
     after = columns.grow(exact, lambda c, h: columns.kind(c, h) == "exact" or (c not in free and columns.kind(c, h)))
     return {
         "built": [name for name in frame.columns if name in after and name not in focus],
