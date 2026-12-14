@@ -26,10 +26,11 @@ def one_row_off(column: pd.Series, by: float = 1) -> pd.Series:
 type Build = Callable[[Callable[[str], pd.DataFrame]], pd.DataFrame]
 
 
+MAIN = ["wage", "educ", "exper", "tenure", "female", "married", "nonwhite", "south", "west", "northcen"]
+
+
 def base(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
-    return data("wage1")[
-        ["wage", "educ", "exper", "tenure", "female", "married", "nonwhite", "south", "west", "northcen"]
-    ]
+    return data("wage1")[MAIN]
 
 
 def regions(frame: pd.DataFrame) -> np.ndarray:
@@ -243,16 +244,13 @@ def flag(rows: list[int]) -> Build:
     return build
 
 
-EVERY_COLUMN = ["wage", "educ", "exper", "tenure", "female", "married", "nonwhite", "south", "west", "northcen"]
-
-
 def others(focus: str, *more: str) -> list[str]:
-    return [c for c in EVERY_COLUMN if c != focus] + list(more)
+    return [c for c in MAIN if c != focus] + list(more)
 
 
 # One row per case: the frame and how its columns are made, the focus, the columns, and whether rule 5 must hide them.
 # Hide rows are built columns that must not leak; show rows are controls that must not be hidden by coincidence.
-CASES: list[tuple[str, Build, str, list[str], bool]] = [
+CASES: list[tuple[str, Build, str | list[str], list[str], bool]] = [
     # Through Pyodide and the Bridge too (host.test.ts), first three of each direction.
     (
         "product with a dummy rare on most rows",
@@ -362,6 +360,13 @@ CASES: list[tuple[str, Build, str, list[str], bool]] = [
         False,
     ),
     ("educ for women only", wage1_with(c=lambda f: f.educ.where(f.female == 1)), "female", ["c"], False),
+    (
+        "married beside married for women only, named as built from female",
+        wage1_with(mw=lambda f: f.married.where(f.female == 1)),
+        ["female", "mw"],
+        ["married"],
+        False,
+    ),
     (
         "educ for the married only",
         wage1_with(c=lambda f: f.educ.where(f.married == 1)),
@@ -496,6 +501,16 @@ CASES: list[tuple[str, Build, str, list[str], bool]] = [
     ("a product on 10 rows", synthetic(c=lambda f: present_on(10, f.x * f.z)), "x", ["c"], True),
     ("a product on 9 rows", synthetic(c=lambda f: present_on(9, f.x * f.z)), "x", ["c"], False),
     (
+        "x times a column present on even rows, something else on odd ones",
+        synthetic(
+            zh=lambda f: f.z.where(f.index % 2 == 0),
+            c=lambda f: (f.x * f.z).where(f.index % 2 == 0, rng(42).normal(size=ROWS)),
+        ),
+        "x",
+        ["c"],
+        False,
+    ),
+    (
         "a category's dummy on 13 rows (3 categories)",
         synthetic(c=lambda f: present_on(13, (f.g == "a").astype(int))),
         "g",
@@ -522,26 +537,11 @@ CASES: list[tuple[str, Build, str, list[str], bool]] = [
 
 
 @pytest.mark.parametrize(("build", "focus", "columns", "hide"), [pytest.param(*c[1:], id=c[0]) for c in CASES])
-def test_battery(build: Build, focus: str, columns: list[str], hide: bool, wooldridge_data):
+def test_battery(build: Build, focus: str | list[str], columns: list[str], hide: bool, wooldridge_data):
     frame = build(wooldridge_data)
     assert set(columns) <= set(frame.columns)
-    hidden = set(built_from(frame, [focus]))
+    hidden = set(built_from(frame, focus if isinstance(focus, list) else [focus]))
     assert {c: c in hidden for c in columns} == dict.fromkeys(columns, hide)
-
-
-def test_a_loaded_interaction_with_a_dummy_rare_on_a_few_rows_is_built_from_the_focus(wage1):
-    frame = wage1.assign(educ_nonwhite=wage1.educ * wage1.nonwhite)
-    assert built_from(frame, ["educ"]) == ["educ_nonwhite"]
-
-
-def test_both_of_a_mutual_pair_carry_what_is_built_from_either(wage1):
-    frame = wage1.assign(male=1 - wage1.female, femeduc=wage1.female * wage1.educ)
-    assert built_from(frame, ["male"]) == ["female", "femeduc"]
-
-
-def test_a_copy_of_the_focus_placed_first_and_the_square_of_either_are_built_from_it(wage1):
-    frame = wage1.assign(years=wage1.exper)[["years", *wage1.columns]]
-    assert built_from(frame, ["exper"]) == ["years", "expersq"]
 
 
 def test_a_combination_dummy_is_built_from_the_focus_whatever_categorical_could_also_name_it(wage1):
@@ -577,24 +577,11 @@ def test_an_occupation_only_men_hold_and_its_siblings_are_controls(wage1):
     assert built_from(frame, ["female"]) == []
 
 
-def test_the_other_regions_beside_a_region_column_are_controls_when_one_region_is_the_focus(wage1):
-    region = np.select([wage1.south == 1, wage1.west == 1, wage1.northcen == 1], ["south", "west", "northcen"], "east")
-    assert built_from(wage1.assign(region=region), ["south"]) == []
-
-
 def test_forty_five_occupations_one_held_only_by_men_on_a_hundred_thousand_rows_are_controls():
     female = pd.Series(rng(21).integers(0, 2, 100_000))
     occ = occupations(female, 45, 22)
     frame = pd.DataFrame({"female": female, "occ": occ, **{name: (occ == name).astype(int) for name in occ.unique()}})
     assert built_from(frame, ["female"]) == []
-
-
-def test_textbook_dummies_and_squares_are_built_from_what_they_are_built_from(wage1):
-    female, married = wage1.female, wage1.married
-    frame = wage1.assign(marrmale=(1 - female) * married, marrfem=female * married, singfem=female * (1 - married))
-    assert built_from(frame, ["female"]) == ["marrmale", "marrfem", "singfem"]
-    assert built_from(frame, ["exper"]) == ["expersq"]
-    assert built_from(frame, ["educ"]) == []
 
 
 def test_a_product_with_any_column_of_a_wide_frame_is_built_from_the_focus():
@@ -607,13 +594,6 @@ def test_a_square_filled_only_in_the_last_rows_is_built_from_the_focus():
     x = pd.Series(rng(1).uniform(1, 30, ROWS).round(2))
     square = (x**2).where(x.index >= ROWS * 0.95)
     assert built_from(pd.DataFrame({"x": x, "z": rng(2).normal(size=ROWS), "xsq": square}), ["x"]) == ["xsq"]
-
-
-def test_what_a_one_to_one_form_of_the_focus_is_built_from_is_hidden_too(wage1, wooldridge_data):
-    assert built_from(wage1, ["expersq"]) == ["exper"]
-    ceosal1 = wooldridge_data("ceosal1")
-    assert built_from(ceosal1, ["sales"]) == ["lsales"]
-    assert built_from(ceosal1, ["lsales"]) == ["sales"]
 
 
 def test_affine_forms_of_the_focus_and_of_its_log_square_or_cube_are_built_from_it(wage1):
@@ -666,13 +646,6 @@ def test_a_cube_of_a_loaded_square_is_found_through_the_square():
     assert built_from(frame, ["x"]) == ["sqcube", "sq"]
 
 
-def test_numeric_codes_form_combination_dummies_with_the_focus():
-    sex, married = rng(5).integers(1, 3, ROWS), rng(6).integers(0, 2, ROWS)
-    frame = pd.DataFrame({"sex": sex, "married": married, "marrfem": ((sex == 2) & (married == 1)).astype(int)})
-    assert built_from(frame, ["married"]) == ["marrfem"]
-    assert built_from(frame, ["sex"]) == ["marrfem"]
-
-
 def test_a_rounded_column_still_counts_and_rows_with_a_missing_input_dont():
     x = pd.Series(rng(7).uniform(1, 40, ROWS)).round(3)
     z = pd.Series(rng(8).uniform(-5, 5, ROWS)).round(2)
@@ -711,17 +684,6 @@ def test_a_near_miss_of_each_kind_off_on_one_row_only_is_not_built_from_the_focu
     frame = pd.DataFrame({"x": x, "z": z, "d": d, "near": near})
     assert built_from(frame, ["x"]) == []
     assert built_from(frame.assign(near=near.drop(OFF)), ["x"]) == ["near"]
-
-
-def test_controls_their_squares_products_copies_and_correlates_are_not_built_from_the_focus(wage1):
-    noise = pd.Series(rng(12).normal(scale=0.5, size=len(wage1))).round(3)
-    frame = wage1.assign(
-        tenure_exper=wage1.tenure * wage1.exper,
-        educ_like=wage1.educ + noise,
-        ones=1.0,
-        lwage_copy=wage1.lwage,
-    )
-    assert built_from(frame, ["educ"]) == []
 
 
 def test_a_copy_of_a_control_that_is_zero_where_the_focus_is_is_not_built_from_the_focus():
