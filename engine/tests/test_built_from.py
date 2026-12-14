@@ -1113,6 +1113,7 @@ RELEASABLE: list[tuple[str, Callable[[Callable[[str], pd.DataFrame]], pd.DataFra
     ("state population under a state minimum wage", lambda _: states(), "minwage", "pop"),
     ("a status that splits sex", statuses(text=True, dummies=False), "female", "status"),
     ("a dummy hidden only through a status", status_with_dummies_and_occupation, "female", "st_Fm"),
+    ("status dummies that code a category splitting sex", statuses(text=False, dummies=True), "female", "st_Fm"),
 ]
 
 NOT_RELEASABLE: list[tuple[str, Callable[[Callable[[str], pd.DataFrame]], pd.DataFrame], str, str]] = [
