@@ -1,0 +1,8 @@
+Source: the sqlite entry of LICENSES.chromium.html in Electron 45.7.0 (node_modules/electron/dist), Chromium's copy of SQLite's public-domain dedication. Pyodide links SQLite 3.39.0.
+
+The author disclaims copyright to this source code.  In place of
+a legal notice, here is a blessing:
+
+   May you do good and not evil.
+   May you find forgiveness for yourself and forgive others.
+   May you share freely, never taking more than you give.

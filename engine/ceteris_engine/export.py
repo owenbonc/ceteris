@@ -27,6 +27,8 @@ from .clean import _OPS
 from .contracts import CleanBlock, Project, TermRecipe
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
+# Pyodide loads python-calamine only for an XLSX file, so the engine can't report it; tests/test_pins.py checks it.
+CALAMINE = "0.6.2"
 
 # What every script runs before its runs: the version check, then the engine's semantics as plain functions.
 _PRELUDE = Template('''\
@@ -35,7 +37,7 @@ $title
 #
 # Ceteris wrote this from the project file. It reads each dataset from data/ exactly as Ceteris loaded it, rebuilds
 # each run's Clean pipeline and built terms from the recipes that run used, re-estimates every run, reruns its tests
-# and prints the results run by run. It needs only pandas and statsmodels.
+# and prints the results run by run. It needs only the libraries below.
 #
 # Ceteris ran Python $python with these libraries; other versions can change the last digits of a result:
 #     pip install $pins
@@ -352,7 +354,7 @@ def export_python(project: Project) -> str:
     versions = {"python": platform.python_version()} | {name: lib.__version__ for name, lib in _LIBRARIES.items()}
     pins = " ".join(f"{name}=={version}" for name, version in versions.items() if name != "python")
     if any(dataset["meta"]["format"] == "xlsx" for dataset in project["datasets"]):
-        pins += " python-calamine"
+        pins += f" python-calamine=={CALAMINE}"
     parts = [
         _PRELUDE.substitute(
             title=_comment(f"Ceteris analysis script for the project {project['name']}."),
