@@ -1010,6 +1010,16 @@ describe('saving and reopening', () => {
     expect(engine.of('estimate')).toHaveLength(fits + 1);
   });
 
+  it('still saves when the engine’s message spans lines, every line of it a comment, so no text of it runs as Python', async () => {
+    await ready();
+    engine.intercept((type) => type === 'exportPython', () => Promise.reject(new Error('first\r\nsecond\rthird\nprint("ran")')));
+    await store.actions.saveProject(false);
+    expect(main.sent('project:save')).toMatchObject([
+      { analysis: '# Ceteris couldn\'t write this script: first\n# second\n# third\n# print("ran")\n' },
+    ]);
+    expect(session().path).toBe(`/projects/${question}.ctrs`);
+  });
+
   it('reads a run’s first look from the log when the project was saved between the look and its lookedAt', async () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));

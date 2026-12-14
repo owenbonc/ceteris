@@ -328,7 +328,9 @@ async function script(project: Project): Promise<string> {
   try {
     return (await engine.request('exportPython', { project })).script;
   } catch (error) {
-    return `# Ceteris couldn't write this script: ${error instanceof Error ? error.message : String(error)}\n`;
+    // Python ends a line at \r\n, \r or \n, so each line of the message is commented, or its text would run.
+    const note = `Ceteris couldn't write this script: ${error instanceof Error ? error.message : String(error)}`;
+    return `${note.split(/\r\n|\r|\n/).map((line) => `# ${line}`).join('\n')}\n`;
   }
 }
 

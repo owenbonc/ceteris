@@ -11,6 +11,7 @@ files:
 extraResources:
   - from: out/web
     to: web
+afterPack: scripts/after-pack.mjs
 # The 1024 px master of SPEC §10's icon, which electron-builder converts to .icns and .ico.
 icon: ../../docs/design/app-icon.png
 mac:
