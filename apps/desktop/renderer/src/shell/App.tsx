@@ -13,6 +13,7 @@ import { SettingsScreen } from './Settings';
 import { Sidebar } from './Sidebar';
 import { PickDataset, Start } from './Start';
 import { StepFrame } from './StepFrame';
+import { UpdateNotice } from './UpdateNotice';
 import { DatasetLoading } from './datasets/Data';
 
 /** Carries out a File menu command as the matching button would. */
@@ -89,7 +90,12 @@ export function App() {
 
   const latest = useRef({ session, route });
   latest.current = { session, route };
-  useEffect(() => window.ceteris.on('app:menu', (command) => { onMenu(menuCommand.parse(command), latest.current.session, latest.current.route); }), []);
+  useEffect(() => {
+    const off = window.ceteris.on('app:menu', (command) => { onMenu(menuCommand.parse(command), latest.current.session, latest.current.route); });
+    // The sidebar's subscription, a child's effect, is already on.
+    attempt(window.ceteris.invoke('app:listening'));
+    return off;
+  }, []);
   const estimandOpen = session !== null && route.screen === 'estimand';
   const estimands = (session?.project.threads.length ?? 0) > 0;
   useEffect(() => {
@@ -105,22 +111,21 @@ export function App() {
         <div className="app">
           <Sidebar />
           <main className={screen.screen === 'start' || (screen.screen === 'estimand' && session?.project.datasets.length === 0) ? 'main main-glow' : 'main'}>
-            {(failure || engine.state === 'failed') && (
-              <div className="frame-notices">
-                {engine.state === 'failed' && <Notice>The engine couldn't start: {engine.message}</Notice>}
-                {failure && (
-                  <Notice
-                    actions={
-                      <Button variant="quiet" onClick={actions.dismissFailure}>
-                        Dismiss
-                      </Button>
-                    }
-                  >
-                    {failure}
-                  </Notice>
-                )}
-              </div>
-            )}
+            <div className="frame-notices">
+              {engine.state === 'failed' && <Notice>The engine couldn't start: {engine.message}</Notice>}
+              {failure && (
+                <Notice
+                  actions={
+                    <Button variant="quiet" onClick={actions.dismissFailure}>
+                      Dismiss
+                    </Button>
+                  }
+                >
+                  {failure}
+                </Notice>
+              )}
+              <UpdateNotice />
+            </div>
             <PlaceContext value={key}>
               <FailureBoundary key={key}>
                 <Screen route={screen} />

@@ -39,10 +39,6 @@ test.beforeAll(async () => {
     if (message.type() === 'error') errors.push(message.text());
   });
   page.on('pageerror', (error) => errors.push(error.message));
-  // Closing an unsaved project asks Save, Don't save or Cancel: these tests answer Don't save.
-  await ceteris.evaluate(({ dialog }) => {
-    Object.assign(dialog, { showMessageBox: () => Promise.resolve({ response: 1, checkboxChecked: false }) });
-  });
   await size(1512, 945);
 });
 
@@ -677,6 +673,6 @@ test('the section order and sort survive a restart', async () => {
   ({ ceteris, page } = await launch(path.join(dir, 'user-data')));
   await size(1512, 945);
   await expect(sidebar().locator('[data-section]').first()).toHaveAttribute('data-section', 'projects');
-  expect(await invoke(page, 'sidebar:get')).toEqual({ first: 'projects', sort: 'name' });
+  expect(await invoke(page, 'sidebar:get')).toEqual({ first: 'projects', sort: 'name', folded: { groups: false, projects: false } });
   await page.locator('.side').screenshot({ path: path.join(shots, 'sidebar-after-restart-1512.png') });
 });

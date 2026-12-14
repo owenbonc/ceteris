@@ -30,7 +30,7 @@ type Library = z.infer<typeof library>;
 
 const ungroup = (groups: ProjectGroup[], projectId: string) => groups.map((g) => ({ ...g, projects: g.projects.filter((p) => p !== projectId) }));
 
-const entryOf = (project: Project, file: string, openedAt: string): RecentProject => ({
+const entryOf = (project: Project, file: string | null, openedAt: string): RecentProject => ({
   id: project.id,
   path: file,
   name: project.name,
@@ -47,7 +47,7 @@ function groupOf(groups: ProjectGroup[], groupId: string): ProjectGroup {
 
 export function libraryFile(userData: string) {
   const file = path.join(userData, 'projects.json');
-  const fresh: Library = { recent: [], archived: [], groups: [], places: {}, sidebar: { first: 'groups', sort: 'recent' } };
+  const fresh: Library = { recent: [], archived: [], groups: [], places: {}, sidebar: { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } } };
   /** A list Ceteris can't read is set aside under a dated name, never overwritten, and the app starts a fresh one. */
   const read = async (): Promise<Library> => {
     const text = await readText(file);
@@ -71,10 +71,11 @@ export function libraryFile(userData: string) {
     recent: async (): Promise<RecentProject[]> => (await serial(file, read)).recent.toSorted((a, b) => b.openedAt.localeCompare(a.openedAt)),
     groups: async (): Promise<ProjectGroup[]> => (await serial(file, read)).groups,
     group: async (groupId: string): Promise<ProjectGroup> => groupOf((await serial(file, read)).groups, groupId),
-    /** Opening an archived project brings it back (4.1). */
-    opened: (project: Project, file: string, openedAt: string) =>
+    entry: async (projectId: string): Promise<RecentProject | undefined> => (await serial(file, read)).recent.find((r) => r.id === projectId),
+    /** Opening an archived project brings it back (4.1); file: null for a project with no file. */
+    opened: (project: Project, file: string | null, openedAt: string) =>
       update((l) => {
-        const recent = [entryOf(project, file, openedAt), ...l.recent.filter((r) => r.id !== project.id && r.path !== file)];
+        const recent = [entryOf(project, file, openedAt), ...l.recent.filter((r) => r.id !== project.id && (file === null || r.path !== file))];
         return { ...l, recent, archived: l.archived.filter((id) => id !== project.id && recent.some((r) => r.id === id)) };
       }),
     wrote: (project: Project) =>
@@ -88,9 +89,10 @@ export function libraryFile(userData: string) {
     closedAt: (projectId: string, place: ProjectPlace | null) =>
       update((l) => (place === null ? l : { ...l, places: { ...l.places, [projectId]: place } })),
     /** Remove from list: the file stays on disk, and in its group should it be opened again. */
-    forget: (file: string) =>
+    forget: (projectId: string) =>
       update((l) => {
-        const recent = l.recent.filter((r) => r.path !== file);
+        if (l.recent.some((r) => r.id === projectId && r.path === null)) throw new Error('That project has no file, so removing it from the list would lose it: delete it instead.');
+        const recent = l.recent.filter((r) => r.id !== projectId);
         return { ...l, recent, archived: l.archived.filter((id) => recent.some((r) => r.id === id)) };
       }),
     discard: (projectId: string) =>

@@ -94,9 +94,9 @@ function fakeMain() {
   const answer = (channel: Channel, input: unknown): unknown => {
     switch (channel) {
       case 'settings:get':
-        return { explanations: 'concise', tipsDone: [] };
+        return { explanations: 'concise', tipsDone: [], updateDismissed: null };
       case 'sidebar:get':
-        return { first: 'groups', sort: 'recent' };
+        return { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } };
       case 'project:recent':
       case 'project:archived':
       case 'groups:list':
@@ -111,7 +111,7 @@ function fakeMain() {
         packaged.push(input as (typeof packaged)[number]);
         return '/tmp/package.zip';
       case 'project:close':
-        return 'closed';
+        return undefined;
       case 'clipboard:table':
         copied.push(input as (typeof copied)[number]);
         return undefined;

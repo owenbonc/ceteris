@@ -25,6 +25,14 @@
   padding: var(--space-3) var(--space-5) 0;
   flex: none;
 }
+.frame-notices:empty {
+  display: none;
+}
+.update-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
 .work {
   flex: 1;
   min-height: 0;
@@ -737,7 +745,6 @@ h2.hf {
 .crumb {
   color: var(--ink-2);
   font-size: var(--text-sm);
-  max-width: 56ch;
 }
 .top-title {
   font-size: var(--text-title);
@@ -834,7 +841,7 @@ h2.hf {
 .palette {
   position: fixed;
   z-index: 31;
-  top: 14vh;
+  top: calc(var(--title-strip) + 14vh);
   left: 50%;
   translate: -50% 0;
   width: min(680px, calc(100vw - 64px));

@@ -1,15 +1,17 @@
 // Electron main: serves the app from app://ceteris/ under a strict CSP, refuses every other request, and answers IPC.
-import { app, BrowserWindow, ClipboardItem, Menu, clipboard, protocol, session } from 'electron';
+import { app, BrowserWindow, ClipboardItem, Menu, clipboard, nativeTheme, protocol, session, shell } from 'electron';
 import { appendFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pickDataset } from './dataset';
 import { serve } from './ipc';
-import { appMenu, setExports } from './menu';
+import { testHooks } from './hooks';
+import { appMenu, holdMenuWhileReloading, menuListening, setExports } from './menu';
 import { projectFiles } from './projects';
 import { saveFile } from './save';
 import { settingsFile } from './settings';
-import { checkUpdate } from './update';
+import { checkUpdate, openRelease } from './update';
+import { MODE, windowOptions } from './window';
 
 // Only the app's own origin, plus compiling WebAssembly for Pyodide: nothing inline, no eval, no other origin.
 const CSP = [
@@ -40,9 +42,17 @@ const MIME: Record<string, string> = {
   '.png': 'image/png',
 };
 
-// Test harness hooks, unset in normal use: a throwaway settings folder, and a file listing every request the session makes.
-const { CETERIS_USER_DATA, CETERIS_REQUEST_LOG } = process.env;
-if (CETERIS_USER_DATA) app.setPath('userData', CETERIS_USER_DATA);
+const hooks = testHooks(app.commandLine.hasSwitch('test-hooks'), process.env);
+if (hooks.userData) app.setPath('userData', hooks.userData);
+const { requestLog } = hooks;
+if (requestLog) {
+  const send = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    appendFileSync(requestLog, `main ${JSON.stringify({ url, headers: init?.headers ?? null, body: init?.body ?? null })}\n`);
+    return send(input, init);
+  };
+}
 
 // The engine worker must keep full speed when the window is behind another app (SPEC §6).
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -55,7 +65,7 @@ let window: BrowserWindow | null = null;
 // Set by app:quit, the renderer's word that its project is closed: nothing holds the quit after it.
 let quitting = false;
 
-/** While a project is open, a close or quit waits for the renderer to close it, which may ask to save (5.11). */
+/** While a project is open, a close or quit waits for the renderer to flush its changes and close it (5.11). */
 function holdFor(isOpen: () => boolean) {
   return (event: { preventDefault(): void }) => {
     if (quitting || !isOpen() || !window || window.webContents.isCrashed()) return;
@@ -70,9 +80,11 @@ function openWindow(hold: ReturnType<typeof holdFor>) {
     height: 820,
     show: false,
     title: 'Ceteris',
+    ...windowOptions(process.platform),
     webPreferences: { preload: path.join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, sandbox: true },
   });
   const contents = window.webContents;
+  holdMenuWhileReloading(contents);
   contents.on('will-navigate', (event) => {
     event.preventDefault();
   });
@@ -95,6 +107,7 @@ app.on('window-all-closed', () => {
 });
 
 void app.whenReady().then(async () => {
+  nativeTheme.themeSource = MODE;
   protocol.handle('app', async (request) => {
     const answer = (status: number, body: Uint8Array | string, type = 'text/plain') =>
       new Response(body, { status, headers: { 'content-type': type, 'content-security-policy': CSP } });
@@ -114,7 +127,7 @@ void app.whenReady().then(async () => {
   // Main's own requests (Node's fetch, for the update check) don't pass through this filter.
   const ses = session.defaultSession;
   ses.webRequest.onBeforeRequest((details, callback) => {
-    if (CETERIS_REQUEST_LOG) appendFileSync(CETERIS_REQUEST_LOG, `${details.url.slice(0, 300)}\n`);
+    if (requestLog) appendFileSync(requestLog, `${details.url.slice(0, 300)}\n`);
     callback({ cancel: !details.url.startsWith(ORIGIN) });
   });
   ses.setPermissionRequestHandler((_contents, _permission, callback) => {
@@ -131,10 +144,18 @@ void app.whenReady().then(async () => {
       chrome: process.versions.chrome,
       node: process.versions.node,
     }),
-    'app:checkUpdate': () => checkUpdate(app.getVersion()),
+    'app:checkUpdate': async () => {
+      const found = hooks.feed ? await checkUpdate(app.getVersion(), hooks.feed) : null;
+      if (requestLog) appendFileSync(requestLog, `answered app:checkUpdate ${JSON.stringify(found)}\n`);
+      return found;
+    },
+    'app:openUpdate': ({ url }) => openRelease(url, (page) => shell.openExternal(page)),
     'app:quit': () => {
       quitting = true;
       app.quit();
+    },
+    'app:listening': () => {
+      menuListening(window);
     },
     'settings:get': () => settings.get(),
     'settings:set': (value) => settings.set(value),

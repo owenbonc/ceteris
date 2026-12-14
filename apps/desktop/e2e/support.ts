@@ -7,9 +7,22 @@ import path from 'node:path';
 type PageGlobal = typeof globalThis & { ceteris: CeterisApi };
 export type Launched = { ceteris: ElectronApplication; page: Page };
 
-/** The built app (pnpm build first), its settings in userData; env adds harness hooks such as CETERIS_REQUEST_LOG. */
+const packaged = path.join(
+  import.meta.dirname,
+  '../release',
+  { darwin: `mac${process.arch === 'arm64' ? '-arm64' : ''}/Ceteris.app/Contents/MacOS/Ceteris`, win32: 'win-unpacked/Ceteris.exe' }[process.platform as string] ??
+    `linux${process.arch === 'arm64' ? '-arm64' : ''}-unpacked/ceteris`,
+);
+
+/**
+ * The packaged app under --test-hooks, its settings in userData; env adds harness hooks such as CETERIS_REQUEST_LOG and
+ * CETERIS_UPDATE_FEED. Without a feed it makes no update check, so no test reaches the real one.
+ */
+export const start = (userData: string, env: Record<string, string> = {}) =>
+  electron.launch({ executablePath: packaged, args: ['--test-hooks'], env: { ...process.env, CETERIS_USER_DATA: userData, ...env } });
+
 export async function launch(userData: string, env: Record<string, string> = {}): Promise<Launched> {
-  const ceteris = await electron.launch({ args: [path.join(import.meta.dirname, '..')], env: { ...process.env, CETERIS_USER_DATA: userData, ...env } });
+  const ceteris = await start(userData, env);
   const page = await ceteris.firstWindow();
   await page.waitForFunction(() => 'ceteris' in globalThis);
   return { ceteris, page };
@@ -25,6 +38,15 @@ export const invoke = <C extends Channel>(page: Page, channel: C, input?: Channe
     [channel, input, input && typeof input === 'object' && 'bytes' in input ? [...input.bytes] : null] as const,
   ) as Promise<ChannelOutput<C>>;
 
+/** Picks the column `name` from the open variable menu, returning once that menu has closed, so the next menu opened is the only one. */
+export async function pickVariable(page: Page, name: string): Promise<void> {
+  const item = page.getByRole('menuitem', { name: new RegExp(`^${name}( |$)`) });
+  const menu = page.getByRole('menu').filter({ has: item });
+  await expect(menu).toBeVisible();
+  await item.click();
+  await expect(menu).toHaveCount(0);
+}
+
 /** The next save dialog answers with file. */
 export const saveTo = (ceteris: ElectronApplication, file: string) =>
   ceteris.evaluate(({ dialog }, target) => {
@@ -37,6 +59,8 @@ export const saveTo = (ceteris: ElectronApplication, file: string) =>
  */
 export async function openSample({ ceteris, page }: Launched, name: SampleName): Promise<void> {
   const label = name.toUpperCase();
+  // The menu's command reaches only a shell already on screen, which listens for it.
+  await expect(page.getByRole('main')).toBeVisible({ timeout: 60_000 });
   await ceteris.evaluate(({ Menu }, item) => {
     const file = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu;
     const samples = file?.items.find((m) => m.label === 'Open Sample Dataset')?.submenu;
@@ -45,5 +69,5 @@ export async function openSample({ ceteris, page }: Launched, name: SampleName):
     // Electron types click loosely; the menu's handlers ignore their arguments.
     (sample.click as () => void)();
   }, label);
-  await expect(page.locator('.crumb')).toHaveText(`Datasets · ${label}`, { timeout: 60_000 });
+  await expect(page.getByRole('region', { name: `Rows of ${label} as loaded` })).toBeVisible({ timeout: 60_000 });
 }

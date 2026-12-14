@@ -11,6 +11,7 @@ import {
   type ProjectStage,
   type ProjectSummary,
   type RecentProject,
+  type SidebarLayout,
   type SidebarSort,
 } from '@ceteris/contracts';
 import { datasetLabel, estimandMarking } from '@ceteris/project';
@@ -22,7 +23,8 @@ export { datasetLabel };
 /** The open project as the sidebar shows it; path: null before its first save, which the recent list doesn't hold yet. */
 export type OpenProject = { id: string; name: string; path: string | null; createdAt: string } & ProjectSummary;
 export type ProjectRow = OpenProject & { open: boolean };
-export type Library = { groups: { group: ProjectGroup; projects: ProjectRow[] }[]; loose: ProjectRow[]; empty: boolean };
+/** count: the projects a group holds, which a folded Groups section doesn't all list. */
+export type Library = { groups: { group: ProjectGroup; projects: ProjectRow[]; count: number }[]; loose: ProjectRow[]; empty: boolean };
 
 export const STAGES: Record<ProjectStage, { name: string; icon: IconName }> = {
   datasets: { name: 'Datasets', icon: 'tbl' },
@@ -70,9 +72,24 @@ export function library(
   });
   const grouped = new Set(filed.flatMap(({ ids }) => [...ids]));
   return {
-    groups: filed.map(({ group, ids }) => ({ group, projects: all.filter((r) => ids.has(r.id)) })),
+    groups: filed.map(({ group, ids }) => {
+      const projects = all.filter((r) => ids.has(r.id));
+      return { group, projects, count: projects.length };
+    }),
     loose: all.filter((r) => !grouped.has(r.id)),
     empty: all.length === 0 && groups.length === 0,
+  };
+}
+
+/**
+ * A folded section shows only what the user is working in (4.1): under Groups, the open project's group with that
+ * project alone; under Projects, the open project when no group holds it.
+ */
+export function foldedTo(list: Library, folded: SidebarLayout['folded']): Library {
+  return {
+    ...list,
+    groups: folded.groups ? list.groups.map((g) => ({ ...g, projects: g.projects.filter((p) => p.open) })).filter((g) => g.projects.length > 0) : list.groups,
+    loose: folded.projects ? list.loose.filter((p) => p.open) : list.loose,
   };
 }
 

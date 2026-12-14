@@ -1,5 +1,5 @@
 // Help's entries (SPEC 5.13), written once and shared by Help and the info links beside each rule, so the two can't drift.
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { actions, plainMessage } from '../state';
 import { Button, Tip } from './buttons';
 import { Skeleton } from './card';
@@ -299,8 +299,8 @@ function FullNotices() {
   );
 }
 
-/** version: the app's; engine: the library versions the engine reported, once it is ready. */
-export function About({ version, engine }: { version: string | null; engine: string | null }) {
+/** version: the app's; engine: the library versions the engine reported, once it is ready; update: a newer release, under the version. */
+export function About({ version, engine, update }: { version: string | null; engine: string | null; update: ReactNode }) {
   return (
     <div className="stack doc-stack">
       <p className="read measure">
@@ -313,7 +313,10 @@ export function About({ version, engine }: { version: string | null; engine: str
       </p>
       <dl className="rule">
         <dt>Version</dt>
-        <dd className="tn">{version ?? '…'}</dd>
+        <dd>
+          <span className="tn">{version ?? '…'}</span>
+          {update}
+        </dd>
         <dt>Engine</dt>
         <dd className="tn" role="status">
           {engine ?? 'Starting…'}

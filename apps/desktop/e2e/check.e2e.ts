@@ -148,9 +148,9 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
   // The estimand written on its page: the outcome and the variable of interest from their menus, the reading and the sign.
   await open(await seed('first', false));
   await page.getByRole('button', { name: 'Outcome: choose a variable' }).click({ timeout: 60_000 });
-  await page.getByRole('menuitem', { name: /^lwage( |$)/ }).click();
+  await support.pickVariable(page, 'lwage');
   await page.getByRole('button', { name: 'Variable of interest: choose a variable' }).click();
-  await page.getByRole('menuitem', { name: /^educ( |$)/ }).click();
+  await support.pickVariable(page, 'educ');
   await page.getByRole('combobox', { name: 'Unit of observation' }).fill('person');
   await page.getByRole('radio', { name: 'Causal effect' }).click();
   await page.getByRole('radio', { name: 'Positive' }).click();

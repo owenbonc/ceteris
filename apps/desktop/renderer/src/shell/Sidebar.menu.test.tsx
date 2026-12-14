@@ -20,7 +20,9 @@ const project = (id: string, name: string, daysAgo: number, created: string): Re
 const wages = project('w', 'Returns to education', 0, '2026-12-01T09:00:00.000Z');
 const crime = project('c', 'Crime and police', 1, '2026-12-03T09:00:00.000Z');
 const houses = project('h', 'House prices', 2, '2026-12-02T09:00:00.000Z');
-const groups: ProjectGroup[] = [{ id: 'g', name: 'Dissertation', projects: ['h'] }];
+// Never saved: it lives as its working copy (5.11).
+const draft: RecentProject = { ...project('n', 'Draft question', 3, '2026-12-04T09:00:00.000Z'), path: null };
+const groups: ProjectGroup[] = [{ id: 'g', name: 'Dissertation', projects: ['h', 'n'] }];
 
 const answers: Record<string, unknown> = {};
 const invoke = vi.fn((channel: string, _input?: unknown) => Promise.resolve(answers[channel]));
@@ -31,9 +33,9 @@ const fromMenu = (command: unknown) => { act(() => { for (const listener of menu
 beforeEach(async () => {
   Element.prototype.scrollIntoView = () => undefined;
   Object.assign(answers, {
-    'settings:get': { explanations: 'concise', tipsDone: [] },
-    'sidebar:get': { first: 'groups', sort: 'recent' },
-    'project:recent': [wages, crime, houses],
+    'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null },
+    'sidebar:get': { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } },
+    'project:recent': [wages, crime, houses, draft],
     'project:archived': [],
     'groups:list': groups,
     'project:recoverable': [],
@@ -57,7 +59,7 @@ beforeEach(async () => {
 afterEach(async () => {
   cleanup();
   // The store outlives each render: put the layout back as main would have kept it.
-  await act(() => actions.setSidebarLayout({ first: 'groups', sort: 'recent' }));
+  await act(() => actions.setSidebarLayout({ first: 'groups', sort: 'recent', folded: { groups: false, projects: false } }));
   invoke.mockClear();
   vi.restoreAllMocks();
 });
@@ -118,7 +120,7 @@ test('Sort by shows the current choice and orders each group and Projects, kept 
   // jsdom lays nothing out, so the pointer's path to the submenu can't be followed: the choice is clicked where it is.
   fireEvent.click(screen.getByRole('menuitemradio', { name: 'Name' }));
   expect(loose()).toEqual(['Crime and police', 'Returns to education']);
-  await waitFor(() => { expect(invoke).toHaveBeenCalledWith('sidebar:set', { first: 'groups', sort: 'name' }); });
+  await waitFor(() => { expect(invoke).toHaveBeenCalledWith('sidebar:set', { first: 'groups', sort: 'name', folded: { groups: false, projects: false } }); });
 });
 
 test('Move Groups below Projects swaps the sections, and the menu then offers the way back', async () => {
@@ -127,7 +129,7 @@ test('Move Groups below Projects swaps the sections, and the menu then offers th
   fireEvent.contextMenu(screen.getByRole('navigation', { name: 'Projects' }));
   await user.click(await screen.findByRole('menuitem', { name: 'Move Groups below Projects' }));
   expect(sections()).toEqual(['projects', 'groups']);
-  await waitFor(() => { expect(invoke).toHaveBeenCalledWith('sidebar:set', { first: 'projects', sort: 'recent' }); });
+  await waitFor(() => { expect(invoke).toHaveBeenCalledWith('sidebar:set', { first: 'projects', sort: 'recent', folded: { groups: false, projects: false } }); });
   fireEvent.contextMenu(screen.getByRole('navigation', { name: 'Projects' }));
   expect(await screen.findByRole('menuitem', { name: 'Move Groups above Projects' })).toBeTruthy();
 });
@@ -153,12 +155,10 @@ test('Alt with the arrows on a focused heading swaps the sections, keeps the foc
   expect(side().querySelector('.sr-said')?.textContent).toBe('Groups moved above Projects.');
 });
 
-test('Collapse all folds every group; Expand all opens the Groups section and every group', async () => {
+test('Collapse all folds every group; Expand all opens every group', async () => {
   const user = userEvent.setup();
-  await user.click(screen.getByRole('button', { name: 'Groups' }));
   fireEvent.contextMenu(screen.getByRole('navigation', { name: 'Projects' }));
   await user.click(await screen.findByRole('menuitem', { name: 'Expand all' }));
-  expect(screen.getByRole('button', { name: 'Groups' }).getAttribute('aria-expanded')).toBe('true');
   expect(screen.getByRole('button', { name: 'Dissertation' }).getAttribute('aria-expanded')).toBe('true');
   expect(screen.getByRole('button', { name: 'House prices' })).toBeTruthy();
   fireEvent.contextMenu(screen.getByRole('navigation', { name: 'Projects' }));
@@ -170,7 +170,7 @@ test('Collapse all folds every group; Expand all opens the Groups section and ev
 test('the View menu’s commands do what the sidebar’s menu does: sort, move the sections, collapse and expand all', async () => {
   fromMenu({ command: 'sort', sort: 'created' });
   expect(loose()).toEqual(['Crime and police', 'Returns to education']);
-  await waitFor(() => { expect(invoke).toHaveBeenCalledWith('sidebar:set', { first: 'groups', sort: 'created' }); });
+  await waitFor(() => { expect(invoke).toHaveBeenCalledWith('sidebar:set', { first: 'groups', sort: 'created', folded: { groups: false, projects: false } }); });
   fromMenu({ command: 'moveSections' });
   expect(sections()).toEqual(['projects', 'groups']);
   expect(side().querySelector('.sr-said')?.textContent).toBe('Groups moved below Projects.');
@@ -223,3 +223,28 @@ test('Archive leaves the sidebar; Search lists the project under Archived, where
   expect(open).toHaveBeenCalledWith('/p/c.ctrs', undefined);
 });
 
+test('a project with no file offers Delete project… and never Remove from the list; one with a file the other way round', async () => {
+  const user = userEvent.setup();
+  const remove = vi.spyOn(actions, 'deleteProject').mockResolvedValue();
+  await user.click(screen.getByRole('button', { name: 'Dissertation' }));
+  await user.click(screen.getByRole('button', { name: 'Draft question: project menu' }));
+  await screen.findByRole('menu', { name: 'Project menu' });
+  expect(menuItems('Project menu')).toEqual(expect.arrayContaining([expect.stringMatching(/^Archive/), expect.stringMatching(/^Delete project…/)] as unknown[]));
+  expect(menuItems('Project menu').some((item) => item.startsWith('Remove from the list'))).toBe(false);
+  await user.click(screen.getByRole('menuitem', { name: /^Delete project…/ }));
+  expect(remove).toHaveBeenCalledWith('n');
+  await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
+
+  await user.click(screen.getByRole('button', { name: 'Returns to education: project menu' }));
+  await screen.findByRole('menu', { name: 'Project menu' });
+  expect(menuItems('Project menu').some((item) => item.startsWith('Remove from the list'))).toBe(true);
+  expect(menuItems('Project menu').some((item) => item.startsWith('Delete project'))).toBe(false);
+});
+
+test('a project with no file opens from its row through its working copy', async () => {
+  const user = userEvent.setup();
+  const restore = vi.spyOn(actions, 'restoreProject').mockResolvedValue();
+  await user.click(screen.getByRole('button', { name: 'Dissertation' }));
+  await user.click(screen.getByRole('button', { name: 'Draft question' }));
+  expect(restore).toHaveBeenCalledWith('n', undefined);
+});
