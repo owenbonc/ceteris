@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { actions } from '../state';
 import { TipProvider } from '../ui/buttons';
+import { focusedMenu } from '../ui/menu.testing';
 import { Sidebar } from './Sidebar';
 
 const project = (id: string, name: string, daysAgo: number, created: string): RecentProject => ({
@@ -88,7 +89,7 @@ test('on a project’s or a group’s row the same gesture opens that row’s ow
   await act(() => Promise.resolve());
   expect(screen.queryByRole('menu', { name: 'Sidebar menu' })).toBeNull();
   expect(screen.queryByRole('menu', { name: 'Project menu' })).not.toBeNull();
-  expect(within(screen.getByRole('menu', { name: 'Project menu' })).getByRole('menuitem', { name: /^Archive/ })).toBeTruthy();
+  expect(within(await focusedMenu('Project menu')).getByRole('menuitem', { name: /^Archive/ })).toBeTruthy();
   await userEvent.setup().keyboard('{Escape}');
   await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
 
@@ -102,7 +103,7 @@ test('Shift+F10 opens the menu of what has focus: a row’s own, or the sidebar�
   const user = userEvent.setup();
   screen.getByRole('button', { name: 'Crime and police' }).focus();
   await user.keyboard('{Shift>}{F10}{/Shift}');
-  expect(await screen.findByRole('menu', { name: 'Project menu' })).toBeTruthy();
+  await focusedMenu('Project menu');
   await user.keyboard('{Escape}');
   await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
 
