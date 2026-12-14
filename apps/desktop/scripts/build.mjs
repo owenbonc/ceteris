@@ -1,15 +1,19 @@
-// Builds main (ESM), the sandboxed preload (CommonJS) and the renderer with Vite into out/.
+// Builds main (ESM), the sandboxed preload (CommonJS) and the renderer with Vite into out/, then the third-party notices
+// for what those bundles hold.
 // --watch rebuilds on change and restarts Electron, on the same app:// path and CSP as a release.
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
+import { BUNDLES, shipped, writeNotices } from './notices.mjs';
 
 // Under Node, the electron package exports the path to its binary.
 const electron = /** @type {string} */ (createRequire(import.meta.url)('electron'));
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const watch = process.argv.includes('--watch');
+/** @type {Map<string, Set<string>>} */
+const bundles = new Map();
 
 /** @param {string} entry @param {string} outDir @param {'es' | 'cjs'} format @param {string} fileName */
 const node = (entry, outDir, format, fileName) =>
@@ -19,6 +23,7 @@ const node = (entry, outDir, format, fileName) =>
     logLevel: 'warn',
     // Bundle everything but Electron, so the packaged app needs no node_modules.
     ssr: { noExternal: true, external: ['electron'] },
+    plugins: [shipped(entry, bundles)],
     build: {
       ssr: entry,
       outDir,
@@ -32,10 +37,17 @@ const node = (entry, outDir, format, fileName) =>
 const outputs = await Promise.all([
   node('main/index.ts', 'out/main', 'es', 'index.js'),
   node('preload/index.ts', 'out/preload', 'cjs', 'index.cjs'),
-  build({ configFile: `${root}vite.config.ts`, logLevel: 'warn', build: { watch: watch ? {} : null } }),
+  build({
+    configFile: `${root}vite.config.ts`,
+    logLevel: 'warn',
+    plugins: [shipped('renderer', bundles)],
+    worker: { plugins: () => [shipped('worker', bundles)] },
+    build: { watch: watch ? {} : null },
+  }),
 ]);
-
-if (watch) {
+if (!watch) {
+  await writeNotices(bundles);
+} else {
   /** @type {import('node:child_process').ChildProcess | undefined} */
   let app;
   /** @type {NodeJS.Timeout | undefined} */
@@ -50,7 +62,9 @@ if (watch) {
   };
   for (const watcher of outputs) {
     /** @type {import('vite').Rolldown.RolldownWatcher} */ (watcher).on('event', (event) => {
-      if (event.code === 'END') restart();
+      // Every bundle has been built once: the renderer's rebuild empties out/web, so the notices are written again.
+      if (event.code === 'END' && BUNDLES.every((name) => bundles.has(name))) void writeNotices(bundles).then(restart, console.error);
+      else if (event.code === 'END') restart();
       if (event.code === 'ERROR') console.error(event.error);
     });
   }

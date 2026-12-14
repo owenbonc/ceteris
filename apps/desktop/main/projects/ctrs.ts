@@ -89,7 +89,20 @@ export function versionWarnings(saved: Versions | null, running: Versions): stri
   return [`This project was saved with ${list(saved)}; this copy of Ceteris runs ${list(running)}, so results may differ slightly.`];
 }
 
-export const readme = (v: Versions) => `This is a Ceteris project file: a zip archive. Rename it to .zip to open it with any unzip tool.
+const runnable = /^(?!#)./m;
+
+function rerun(analysis: string): string {
+  const [, python, pins] = (runnable.test(analysis) &&/^# Ceteris ran Python (\S+) with these libraries.*\n#\s+(pip install .+)$/m.exec(analysis)) || [];
+  if (!python || !pins) return 'Ceteris couldn’t write analysis.py for this project: the file holds only the reason, so the analysis can’t be rerun without Ceteris.\n';
+  return `To rerun the analysis without Ceteris, unzip this file, install Python ${python} and the libraries Ceteris ran with:
+
+    ${pins}
+
+and run "python analysis.py" in the unzipped folder.
+`;
+}
+
+export const readme = (analysis: string) => `This is a Ceteris project file: a zip archive. Rename it to .zip to open it with any unzip tool.
 
 data/          Every dataset exactly as it was loaded, never modified, in a folder named by its SHA-256 hash.
 recipe.json    The project: Clean pipelines and term recipes by hash, estimands with their expected signs,
@@ -100,11 +113,9 @@ results.json   Every run's full results and test results, by run id. Ceteris ref
 analysis.py    A script that rebuilds each run's Clean pipeline and terms and re-estimates every run.
 versions.json  The versions of Ceteris, Python, Pyodide and the libraries that saved this file.
 
-To rerun the analysis without Ceteris, unzip this file, install the same libraries
-(pip install pandas==${v.pandas} statsmodels==${v.statsmodels}), and run "python analysis.py" in the unzipped folder.
-`;
+${rerun(analysis)}`;
 
-export const replicationReadme = (v: Versions) => `A replication package exported by Ceteris ${v.app}: everything needed to rerun the analysis without Ceteris.
+export const replicationReadme = (app: string, analysis: string) => `A replication package exported by Ceteris ${app}: everything needed to rerun the analysis without Ceteris.
 
 report.html    The combined project report: every estimand, its reported model and every model estimated. Opens in any
                browser and prints to PDF. It shows hidden numbers only for runs looked at in Ceteris.
@@ -114,6 +125,4 @@ log.jsonl      An append-only log of everything done, one JSON entry per line wi
                work; it can't prove it.
 versions.json  The versions of Ceteris, Python, Pyodide and the libraries the analysis ran with.
 
-To rerun the analysis, unzip this file, install the same libraries
-(pip install pandas==${v.pandas} statsmodels==${v.statsmodels}), and run "python analysis.py" in the unzipped folder.
-`;
+${rerun(analysis)}`;
