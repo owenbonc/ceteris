@@ -1,6 +1,7 @@
 // Result (5.7): the locked model's full result in one view. Its reading first (the size, then the significance, borderline
 // when HC1 and HC3 disagree), the expected sign beside the found one, the hypothesis tests about the estimand, then the
-// full table. Only the locked run is shown, and only what its masked view carries (rule 5).
+// full table. Only the locked run is shown, and only what its masked view carries (rule 5), with Check's line when the
+// data changed since it.
 import type { Dataset, Project, Run, RunView, TestRequest, Thread } from '@ceteris/contracts';
 import { builtFrom, frameLogs, logColumns, modelLabel } from '@ceteris/project';
 import { useEffect, useState } from 'react';
@@ -15,6 +16,7 @@ import { ExpandView } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import {
   ASKS,
+  DataChanged,
   Helpers,
   ResultsTable,
   TestBuilder,
@@ -193,6 +195,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
                 : undefined
             }
           >
+            <DataChanged project={project} dataset={dataset} run={locked} />
             {!shown ? (
               <div className="result-wait" aria-label="Loading the result">
                 <Skeleton width="48%" height={22} />

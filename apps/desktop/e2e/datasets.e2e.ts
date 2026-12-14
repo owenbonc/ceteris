@@ -239,6 +239,31 @@ test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean c
   });
   await reopen(file);
 
+  // After the lock, a Rename of a column the run doesn't read says nothing on Model; one of a column it reads says Data
+  // changed (5.5), and a new SE type estimates it under the new name.
+  const renameTo = async (column: RegExp, name: string, blocks: number) => {
+    await toDataset('WAGE1', 'Clean');
+    await page.getByRole('button', { name: 'Add a block' }).click();
+    await page.getByRole('menuitem', { name: /^Rename/ }).click();
+    await page.getByRole('combobox', { name: 'Column to rename' }).click();
+    await page.getByRole('option', { name: column }).click();
+    await page.getByRole('textbox', { name: 'New name' }).fill(name);
+    await page.getByRole('button', { name: 'Add block' }).click();
+    await expect(pipeline().locator('.cl-block')).toHaveCount(blocks);
+    await unfold('Estimands');
+    await sidebar().getByRole('button', { name: /^What is the return to a year of education\?/ }).click();
+    await page.locator('.steps').getByRole('button', { name: 'Model', exact: true }).click();
+    await expect(page.locator('.res-run')).toHaveText(/^Run 1:/, { timeout: 60_000 });
+  };
+  await renameTo(/^tenure/, 'tenure_years', 2);
+  await expect(page.getByText(/changed since Run/)).toHaveCount(0);
+  await renameTo(/^educ/, 'schooling', 3);
+  await expect(page.getByText('Data changed since Run 1. Showing Run 1.')).toBeVisible();
+  await page.getByRole('button', { name: /^Standard error type: HC1/ }).click();
+  await page.getByRole('menuitemradio', { name: /HC3/ }).click();
+  // The new run joins History once the engine has estimated it.
+  await expect(page.locator('.hist-name').filter({ hasText: 'HC3' })).toHaveText('SE: HC3; Clean changed', { timeout: 60_000 });
+
   await toDataset('WAGE1', 'Clean');
   await page.getByRole('button', { name: 'Add a block' }).click();
   await page.getByRole('menuitem', { name: /^Drop duplicates/ }).click();
@@ -247,7 +272,7 @@ test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean c
   await expect(question).toContainText('the report will list this change as a sample change');
   await shoot('clean-rule3');
   await question.getByRole('button', { name: 'Apply change' }).click();
-  await expect(pipeline().locator('.cl-block')).toHaveCount(2);
+  await expect(pipeline().locator('.cl-block')).toHaveCount(4);
 
   await fileMenu('Save');
   await fileMenu('Close Project');
