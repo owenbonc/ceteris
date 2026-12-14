@@ -194,6 +194,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* a row with a tick takes the whole line, so its longer reason reads in full */
+.est-built-list > li:has(.est-built-tick) {
+  grid-column: 1 / -1;
+}
 .est-built-tick {
   flex: none;
   margin: 0;

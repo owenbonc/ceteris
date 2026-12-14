@@ -259,3 +259,78 @@ test('after the first estimate the outcome, the variable of interest, the readin
   await shot('asked');
   expect(errors).toEqual([]);
 });
+
+// Eight schools of five pupils in four funding groups: spend per pupil is the group-level variable of interest, size an
+// ordinary control nested inside its groups (one size per school), lspend its log to 6 places.
+const SPEND = [4.15, 4.15, 6.08, 6.08, 8.27, 8.27, 10.84, 10.84];
+const SIZE = [312, 540, 275, 688, 430, 615, 350, 505];
+const schools = new TextEncoder().encode(
+  `score,spend,size,lspend,hours\n${SPEND.flatMap((spend, s) =>
+    [0, 1, 2, 3, 4].map((p) => {
+      const hours = ((s * 7 + p * 3) % 11) + 2;
+      const score = 50 + 2 * spend + 0.01 * (SIZE[s] ?? 0) + hours + (((s * 5 + p) * 37) % 13) * 0.5 - 3;
+      return `${score.toFixed(2)},${String(spend)},${String(SIZE[s])},${Math.log(spend).toFixed(6)},${String(hours)}`;
+    }),
+  ).join('\n')}\n`,
+);
+
+test('releasing a nested control shows its result before the lock, through the engine; a log of the variable of interest stays hidden', async () => {
+  await ceteris.evaluate(({ Menu }) => {
+    const close = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu?.items.find((m) => m.label === 'Close Project');
+    if (!close) throw new Error('The File menu has no Close Project.');
+    (close.click as () => void)();
+  });
+  await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible();
+  const hash = sha(schools);
+  const empty = createHash('sha256').update('[]').digest('hex');
+  const columns = ['score', 'spend', 'size', 'lspend', 'hours'].map((name) => ({ name, kind: 'numeric' as const }));
+  const text = 'Does spending per pupil raise scores?';
+  let project = createProject({ id: 'schools', name: 'Schools', track: 'data-first', now: at(0) });
+  const entries: LogEntry[] = [];
+  const apply = (change: Change) => {
+    project = change.project;
+    entries.push(...change.entries);
+  };
+  apply(addDataset(project, { dataset: { meta: { name: 'schools.csv', format: 'csv', rows: 40, hash, columns }, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) }));
+  apply(newEstimand(project, { threadId: 's1', text, dataset: hash, now: at(2) }));
+  project = editEstimand(project, {
+    threadId: 's1',
+    estimand: { text, outcome: { column: 'score' }, focus: { column: 'spend' }, unit: 'pupil', reading: 'causal', expected: { sign: '+', at: at(3) } },
+  });
+  project = reach(setCard(project, { threadId: 's1', card: confirmCard(threadOf(project, 's1')) }), { threadId: 's1', step: 'model' });
+  const run = { id: 'S', threadId: 's1', createdAt: at(4), spec: { outcome: 'score', regressors: ['spend', 'size', 'lspend', 'hours'], se: 'HC1' as const }, pipelineHash: empty, recipeHash: empty, tests: [] };
+  apply(recordRun(project, { run, clean: [], terms: [], n: 40, now: at(4) }));
+  await invoke(page, 'project:create', { project: createProject({ id: 'schools', name: project.name, track: 'data-first', now: at(0) }), groupId: null });
+  await invoke(page, 'project:addData', { projectId: 'schools', hash, name: 'schools.csv', bytes: schools });
+  await invoke(page, 'project:appendLog', { projectId: 'schools', entries });
+  await invoke(page, 'project:write', { project });
+  const file = path.join(dir, 'schools.ctrs');
+  await saveTo(ceteris, file);
+  await invoke(page, 'project:save', { projectId: 'schools', as: false, analysis: '', versions });
+  await invoke(page, 'project:close', { projectId: 'schools', analysis: '', versions, place: null });
+  await openFile(ceteris, file);
+
+  // It opens on Model, the furthest step reached, with every school-level column hidden.
+  // A row's first cell is its estimate, empty while rule 5 hides it.
+  const estimate = (name: string) => page.locator('.res-table').getByRole('row', { name: new RegExp(`^${name} `) }).getByRole('cell').first();
+  await expect(estimate('hours')).toHaveText(/\d/, { timeout: 60_000 });
+  for (const name of ['size', 'lspend']) await expect(estimate(name)).toHaveText('');
+
+  await sidebar().getByRole('button', { name: `${text} On schools.csv.` }).click();
+  const built = page.getByRole('region', { name: 'Are there other terms built from spend?' });
+  await expect(built.getByRole('listitem').filter({ hasText: 'size' })).toContainText('every value falls inside one group of spend', { timeout: 30_000 });
+  await expect(built.getByRole('listitem').filter({ hasText: 'lspend' }).getByRole('checkbox')).toHaveCount(0);
+  const tick = built.getByRole('checkbox', { name: 'Hide size with spend until the lock' });
+  await expect(tick).toBeChecked();
+  await tick.click();
+  await expect(tick).not.toBeChecked();
+  await expect(built.getByRole('status')).toHaveText('No others, confirmed');
+  await built.scrollIntoViewIfNeeded();
+  await shot('release');
+
+  await next().click();
+  await expect(estimate('size')).toHaveText(/\d/, { timeout: 60_000 });
+  await expect(estimate('spend')).toHaveText(/^shows at the lock/);
+  await expect(estimate('lspend')).toHaveText('');
+  expect(errors).toEqual([]);
+});

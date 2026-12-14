@@ -30,11 +30,12 @@ export function useBuiltTerms(dataset: Dataset | undefined, focus: string | unde
   useEffect(() => {
     if (id === null || !key || !dataset || focus === undefined) return;
     let live = true;
-    // Asked with no releases, so a released row stays listed; the last answer is the one for the whole set.
-    let releasable: string[] = [];
+    // Asked with no releases, so a released row stays listed. A column is new in one answer only, then sent back as a
+    // seed, so each answer's releasable columns are its own new ones.
+    const releasable: string[] = [];
     const ask = async (hidden: string[]) => {
       const answer = await engine.request('builtFromFocus', { key, focus: hidden, released: [] });
-      releasable = answer.releasable;
+      releasable.push(...answer.releasable);
       return answer.built;
     };
     hiddenFrom(focus, dataset.terms, columns, ask).then(

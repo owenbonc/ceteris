@@ -61,7 +61,9 @@ const engine = (inferred: Record<string, string[]> = {}, releasable: string[] = 
   store.answer((type, payload) => {
     if (type === 'applyPipeline') return { meta: wage1.meta, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), effects: [], warnings: [] };
     if (type === 'builtFromFocus') {
-      const built = (payload.focus as string[]).flatMap((name) => inferred[name] ?? []);
+      // As the engine does, a name sent back as a seed is never new again.
+      const focus = payload.focus as string[];
+      const built = focus.flatMap((name) => inferred[name] ?? []).filter((name) => !focus.includes(name));
       return { built, releasable: built.filter((name) => releasable.includes(name)) };
     }
     throw new Error(`The test engine has no answer for ${type}.`);
