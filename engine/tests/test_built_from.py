@@ -1,10 +1,11 @@
-import time
+from collections import Counter
 from collections.abc import Callable
 
 import numpy as np
 import pandas as pd
 import pytest
 
+import ceteris_engine.built_from as check
 from ceteris_engine.built_from import built_from
 
 ROWS = 2000
@@ -352,8 +353,10 @@ CASES: list[tuple[str, Build, str, list[str], bool]] = [
         True,
     ),
     (
-        "wage beside the log of female times wage",
-        wage1_with(fw=lambda f: f.female * f.wage, lfw=lambda f: np.log(f.fw.where(f.fw > 0))),
+        "wage and its log beside the log of female times wage",
+        wage1_with(
+            fw=lambda f: f.female * f.wage, lfw=lambda f: np.log(f.fw.where(f.fw > 0)), lwage=lambda f: np.log(f.wage)
+        ),
         "female",
         ["wage", "lwage"],
         False,
@@ -544,7 +547,7 @@ def test_a_copy_of_the_focus_placed_first_and_the_square_of_either_are_built_fro
 def test_a_combination_dummy_is_built_from_the_focus_whatever_categorical_could_also_name_it(wage1):
     status = np.where(wage1.female == 1, "fem", "male") + np.where(wage1.married == 1, "-married", "-single")
     frame = wage1.assign(status=status, marrfem=wage1.female * wage1.married)
-    assert built_from(frame, ["female"]) == ["marrfem"]
+    assert built_from(frame, ["female"]) == ["status", "marrfem"]
 
 
 def test_a_category_that_splits_the_focus_has_its_dummies_and_their_products_built_from_it(wage1):
@@ -557,7 +560,7 @@ def test_a_category_that_splits_the_focus_has_its_dummies_and_their_products_bui
         st_Fs=(status == "Fs").astype(int),
     )
     frame["Fs_educ"] = frame.st_Fs * frame.educ
-    assert built_from(frame, ["female"]) == ["st_Mm", "st_Fm", "st_Fs", "Fs_educ"]
+    assert built_from(frame, ["female"]) == ["status", "st_Mm", "st_Fm", "st_Fs", "Fs_educ"]
 
 
 def occupations(female: pd.Series, count: int, seed: int) -> pd.Series:
@@ -747,24 +750,47 @@ def test_a_column_never_present_with_the_focus_and_an_empty_frame_have_nothing_b
     assert built_from(frame, ["not a column"]) == []
 
 
-def test_a_hundred_thousand_rows_by_fifty_columns_are_checked_in_seconds():
+def costs(monkeypatch: pytest.MonkeyPatch, rows: int) -> Counter[str]:
+    """Counts the pairs of columns the check compares and the passes it makes over every row, which set its cost."""
+    counts: Counter[str] = Counter()
+    for name in ("_affine", "_matches"):
+        original = getattr(check, name)
+
+        def counted(y: np.ndarray, *args, original=original, **kwargs):
+            counts["full passes"] += y.shape[0] == rows
+            return original(y, *args, **kwargs)
+
+        monkeypatch.setattr(check, name, counted)
+    built = check._Columns.built
+
+    def pair(self: check._Columns, c: str, h: str) -> bool:
+        counts["pairs"] += 1
+        return built(self, c, h)
+
+    monkeypatch.setattr(check._Columns, "built", pair)
+    return counts
+
+
+def test_a_hundred_thousand_rows_by_fifty_columns_read_every_row_only_for_what_they_find(monkeypatch):
     generator = rng(19)
     frame = pd.DataFrame({f"x{i}": generator.normal(size=100_000).round(4) for i in range(30)})
     for i in range(18):
         frame[f"d{i}"] = generator.integers(0, 2, 100_000)
     frame["x0sq"] = frame.x0**2
     frame["x0d0"] = frame.x0 * frame.d0
-    started = time.perf_counter()
+    counts = costs(monkeypatch, len(frame))
     assert built_from(frame, ["x0"]) == ["x0sq", "x0d0"]
-    assert time.perf_counter() - started < 2
+    # Each column against x0, then the rest against each of the two found; only the finds read every row.
+    assert counts == {"pairs": 49 + 47 * 2, "full passes": 3}
 
 
-def test_ten_hidden_dummies_beside_forty_eight_very_sparse_ones_on_a_hundred_thousand_rows_are_checked_in_seconds():
+def test_ten_hidden_dummies_beside_forty_eight_very_sparse_ones_read_every_row_at_most_twice_a_pair(monkeypatch):
     generator = rng(23)
     frame = pd.DataFrame({f"h{i}": generator.integers(0, 2, 100_000) for i in range(10)})
     for i in range(48):
         frame[f"s{i}"] = 0
         frame.loc[generator.choice(100_000, 3, replace=False), f"s{i}"] = 1
-    started = time.perf_counter()
+    counts = costs(monkeypatch, len(frame))
     assert built_from(frame, [f"h{i}" for i in range(10)]) == []
-    assert time.perf_counter() - started < 2
+    assert counts["pairs"] == 48 * 10
+    assert counts["full passes"] <= 2 * counts["pairs"]

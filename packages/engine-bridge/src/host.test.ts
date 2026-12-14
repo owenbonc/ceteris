@@ -349,7 +349,7 @@ describe('the engine in Pyodide', () => {
         return { ...r, status, st_Mm: Number(status === 'Mm'), st_Fm: Number(status === 'Fm'), st_Fs: Number(status === 'Fs'), Fs_educ: Number(status === 'Fs') * num(r.educ) };
       });
       const { project, bridge, view, states, builtFrom } = await estimated(csv, 'female', 'lwage', ['female', 'st_Mm', 'st_Fm', 'Fs_educ', 'educ']);
-      expect(await builtFrom(['female'])).toEqual(['st_Mm', 'st_Fm', 'st_Fs', 'Fs_educ']);
+      expect(await builtFrom(['female'])).toEqual(['status', 'st_Mm', 'st_Fm', 'st_Fs', 'Fs_educ']);
       expect(states).toEqual({ const: 'shown', female: 'hidden', st_Mm: 'hidden', st_Fm: 'hidden', Fs_educ: 'hidden', educ: 'shown' });
       expect(view.fit.state).toBe('hidden');
       expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['st_Mm', 'st_Fm'] })).state).toBe('withheld');
@@ -373,6 +373,25 @@ describe('the engine in Pyodide', () => {
       const byRegion = await estimated(wage1((r) => ({ ...r, region: region(r) })), 'south', 'lwage', ['south', 'west', 'northcen', 'educ']);
       expect(byRegion.states).toEqual({ const: 'shown', south: 'hidden', west: 'shown', northcen: 'shown', educ: 'shown' });
       expect(await byRegion.builtFrom(['south'])).toEqual([]);
+    });
+
+    it('shows every control beside a column present on 2 rows, which fits any line there', async () => {
+      const csv = wage1((r, i) => ({ ...r, sparse: i === 3 ? 7.5 : i === 100 ? 1.25 : '' }));
+      const { states, builtFrom } = await estimated(csv, 'educ', 'lwage', ['educ', 'exper', 'tenure', 'female']);
+      expect(states).toEqual({ const: 'shown', educ: 'hidden', exper: 'shown', tenure: 'shown', female: 'shown' });
+      expect(await builtFrom(['educ'])).toEqual([]);
+    });
+
+    it('shows west beside three regions when south is the focus, and occupations one sex holds beside a mixed one', async () => {
+      const region = (r: Row) => (num(r.south) ? 'S' : num(r.west) ? 'W' : 'N');
+      const byRegion = await estimated(wage1(({ northcen: _, ...r }) => ({ ...r, region: region(r), reg_N: Number(region(r) === 'N') })), 'south', 'lwage', ['south', 'west', 'educ']);
+      expect(byRegion.states).toEqual({ const: 'shown', south: 'hidden', west: 'shown', educ: 'shown' });
+      expect(await byRegion.builtFrom(['south'])).toEqual([]);
+      const occupation = (r: Row, i: number) => (num(r.female) ? (i % 5 < 2 ? 'nurse' : 'clerk') : i % 2 ? 'clerk' : 'miner');
+      const csv = wage1((r, i) => ({ ...r, nurse: Number(occupation(r, i) === 'nurse'), clerk: Number(occupation(r, i) === 'clerk'), miner: Number(occupation(r, i) === 'miner') }));
+      const byOccupation = await estimated(csv, 'female', 'lwage', ['female', 'nurse', 'miner', 'educ']);
+      expect(byOccupation.states).toEqual({ const: 'shown', female: 'hidden', nurse: 'shown', miner: 'shown', educ: 'shown' });
+      expect(await byOccupation.builtFrom(['female'])).toEqual([]);
     });
 
     it('hides the focus’s square at a tenth rounded to whole numbers, and shows a control’s', async () => {
