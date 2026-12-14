@@ -1,12 +1,65 @@
-// The Estimand page's domain (5.4): when the page is complete, and how it says whether the estimand is planned or
-// exploratory, worked out from log.jsonl alone, as the report's marking is.
-import type { Estimand, LogEntry, Project, Thread } from '@ceteris/contracts';
-import { estimandMarking, variableName } from '@ceteris/project';
+// The Estimand page's domain (5.4): the terms built from the variable of interest it asks about, and how it says
+// whether the estimand is planned or exploratory, worked out from log.jsonl alone, as the report's marking is.
+import type { Dataset, LogEntry, Project, Thread, VariableRef } from '@ceteris/contracts';
+import { columnName, estimandMarking, variableName } from '@ceteris/project';
 import { formatPercent } from '../../ui/format';
+import { groupText, recipeText, variablesOf, type Variable } from '../../workflows/regression/model/terms/recipes';
+import { builtText } from '../datasets/builtFrom';
 import { datasetLabel } from '../tree';
 
-/** Model opens once the outcome, the variable of interest, the reading and the expected sign are set (criterion 5). */
-export const complete = (e: Estimand): boolean => e.outcome !== null && e.focus !== null && e.reading !== null && e.expected !== null;
+/**
+ * A term the page lists as built from the variable of interest: its name in the frame, and why, where that is known.
+ * releasable: the data show it only by nesting, so the user may release it (5.1).
+ */
+export type BuiltTerm = { name: string; ref: VariableRef; reason: string; releasable: boolean };
+
+/** The releasable columns, each with null when its own release shows it, else the column it stays hidden with. */
+export type Releasable = ReadonlyMap<string, string | null>;
+
+/**
+ * Which releasable columns a release of their own shows (hiddenWith: the hidden set after releasing one column). One
+ * that stays hidden is hidden with a parent whose release shows it, else with another column like it, as a nested
+ * rename pair is: it then offers no tick, which keeps both hidden (shortcut: no joint release, add one if Owen asks).
+ */
+export async function parents(releasable: readonly string[], hiddenWith: (column: string) => Promise<ReadonlySet<string>>): Promise<Releasable> {
+  const after = new Map(await Promise.all(releasable.map(async (c) => [c, await hiddenWith(c)] as const)));
+  const own = releasable.filter((c) => !after.get(c)?.has(c));
+  const ownParent = (c: string) => own.find((p) => !after.get(p)?.has(c));
+  const parent = (c: string) => ownParent(c) ?? releasable.find((p) => p !== c && !own.includes(p) && !ownParent(p));
+  const found = new Map<string, string | null>();
+  for (const c of releasable) {
+    const p = own.includes(c) ? null : parent(c);
+    // One with neither stays off the map, so it reads as found in the data, with no tick.
+    if (p !== undefined) found.set(c, p);
+  }
+  return found;
+}
+
+/**
+ * What the app knows is built from the variable of interest (focus, its frame name), from rule 5's hidden set: terms
+ * built in Ceteris first, then loaded columns in file order, each by its recorded recipe, else as the data showed it.
+ */
+export function builtTerms(dataset: Dataset, focus: string, hidden: ReadonlySet<string>, releasable: Releasable = new Map()): BuiltTerm[] {
+  const variables = variablesOf(dataset).filter((v) => v.name !== focus && hidden.has(v.name));
+  return [...variables.filter((v) => v.kind === 'built'), ...variables.filter((v) => v.kind !== 'built')].map((v) => {
+    const parent = releasable.get(v.name);
+    if (parent === null) return { name: v.name, ref: v.ref, reason: `every value falls inside one group of ${focus}`, releasable: true };
+    return { name: v.name, ref: v.ref, reason: parent === undefined ? reasonOf(dataset, v, hidden) : `hidden with ${parent}`, releasable: false };
+  });
+}
+
+function reasonOf(dataset: Dataset, v: Variable, hidden: ReadonlySet<string>): string {
+  if (v.recipe) {
+    const { ref, recipe } = v;
+    const dummy = recipe.kind === 'dummies' && 'dummy' in ref && recipe.params.dummies.find((d) => d.id === ref.dummy);
+    return dummy ? groupText(recipe.inputs, dummy.values) : recipeText(recipe);
+  }
+  const column = 'column' in v.ref ? v.ref.column : v.name;
+  const current = dataset.meta.columns.find((c) => c.name === column)?.recipe;
+  const before = dataset.recipeHistory.filter((h) => h.column === column).map((h) => h.recipe).reverse();
+  const recorded = [current, ...before].find((r) => r?.inputs.some((input) => hidden.has(columnName(input, dataset.clean))));
+  return recorded ? builtText(recorded) : 'found in the data';
+}
 
 export type MarkingNote = { exploratory: boolean; text: string };
 

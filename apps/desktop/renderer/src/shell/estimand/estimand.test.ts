@@ -1,7 +1,7 @@
 import type { Dataset, Estimand, LogEntry, Project } from '@ceteris/contracts';
 import { addDataset, askOnAnotherDataset, createProject, editEstimand, newEstimand, type Change } from '@ceteris/project';
 import { describe, expect, it } from 'vitest';
-import { complete, markingNote } from './estimand';
+import { markingNote, parents } from './estimand';
 
 const at = (minute: number) => `2026-12-13T14:${String(minute).padStart(2, '0')}:00.000Z`;
 const dataset = (name: string, c: string, overlap: Dataset['overlap'] = [], columns = ['lwage', 'educ']): Dataset => ({
@@ -59,12 +59,16 @@ describe('the planned-or-exploratory note', () => {
   });
 });
 
-describe('completeness', () => {
-  it('needs the outcome, the variable of interest, the reading and the expected sign; the unit and the why are optional', () => {
-    expect(complete({ ...estimand, unit: null })).toBe(true);
-    expect(complete({ ...estimand, reading: null })).toBe(false);
-    expect(complete({ ...estimand, expected: null })).toBe(false);
-    expect(complete({ ...estimand, focus: null })).toBe(false);
-    expect(complete({ ...estimand, outcome: null })).toBe(false);
+describe('which releasable columns a release of their own shows (5.4)', () => {
+  it('ticks a column its release shows, names the parent of one hidden with it, and pairs a nested rename pair', async () => {
+    // status nests in female, singmale is status's dummy; a and b are nested renames of each other.
+    const after: Record<string, string[]> = { status: ['a', 'b'], singmale: ['singmale', 'status', 'a', 'b'], a: ['a', 'b', 'status', 'singmale'], b: ['a', 'b', 'status', 'singmale'] };
+    const found = await parents(['status', 'singmale', 'a', 'b'], (column) => Promise.resolve(new Set(after[column])));
+    expect([...found]).toEqual([
+      ['status', null],
+      ['singmale', 'status'],
+      ['a', 'b'],
+      ['b', 'a'],
+    ]);
   });
 });

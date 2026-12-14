@@ -195,6 +195,7 @@ test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean c
   await shoot('summary-lead');
 
   await next('Next: Estimand');
+  await page.getByRole('button', { name: 'No others' }).click();
   await page.getByRole('button', { name: 'Next: Model' }).click();
   await page.getByRole('button', { name: 'Estimate', exact: true }).click();
   await expect(page.locator('.res-table')).toBeVisible({ timeout: 60_000 });

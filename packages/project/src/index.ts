@@ -3,6 +3,7 @@
 import {
   columnRecipe,
   termRecipe,
+  variableRef,
   type CardState,
   type CleanBlock,
   type ColumnKind,
@@ -24,7 +25,7 @@ import {
 } from '@ceteris/contracts';
 import { columnName, refOf, sameRef, termNames, variableName } from './variables';
 
-export { builtFrom, columnName, columnRecipes, datasetColumns, refOf, sameRef, termNames, variableName, type BuiltColumn } from './variables';
+export { builtFrom, columnName, columnRecipes, datasetColumns, hiddenFrom, refOf, sameRef, termNames, variableName, type BuiltColumn } from './variables';
 export { datasetLabel, projectStage, projectSummary } from './summary';
 export {
   appMade,
@@ -406,6 +407,19 @@ export function setColumnRecipe(project: Project, { dataset, column, recipe }: {
   });
 }
 
+/**
+ * Add a term (5.4): column is built from input too, adding to what it has. With no recipe, or an Other form of, input
+ * joins its inputs, as Data's Other form of names it; a column with another form keeps its type and form, and the
+ * built-from record joins the recipes the dataset keeps for good (5.1), which rule 5 reads.
+ */
+export function addBuiltFrom(project: Project, { dataset, column, input }: { dataset: string; column: string; input: string }): Project {
+  const { recipe } = datasetOf(project, dataset).meta.columns.find((c) => c.name === column) ?? {};
+  if (!recipe || recipe.kind === 'other') return setColumnRecipe(project, { dataset, column, recipe: { kind: 'other', inputs: [...new Set([...(recipe?.inputs ?? []), input])], params: {} } });
+  if (input === column) throw new Error(`${column} can't be built from itself.`);
+  const record = { column, recipe: columnRecipe.parse({ kind: 'other', inputs: [input], params: {} }) };
+  return updateDataset(project, dataset, (d) => (d.recipeHistory.some((h) => sameValue(h, record)) ? d : { ...d, recipeHistory: [...d.recipeHistory, record] }));
+}
+
 /** Where the dataset came from, shown in every report beside its row count (5.1); blank removes it. */
 export function setSource(project: Project, { dataset, source }: { dataset: string; source: string }): Project {
   const trimmed = source.trim();
@@ -512,7 +526,6 @@ export function pickDataset(project: Project, { threadId, dataset, now }: { thre
   if (estimated(project, threadId)) throw new Error('An estimand keeps its dataset once it has been estimated (5.4).');
   datasetOf(project, dataset);
   return {
-    // Releases name columns of the old dataset's frame (5.1).
     project: updateThread(project, threadId, (t) => ({ ...t, dataset, released: [] })),
     entries: [{ type: 'datasetPicked', at: now, threadId, dataset }],
   };
@@ -529,7 +542,6 @@ export function editEstimand(project: Project, { threadId, estimand }: { threadI
   if (fixed && estimated(project, threadId)) {
     throw new Error('The outcome, variable of interest, reading and expected sign are fixed at the estimand’s first estimate (5.4).');
   }
-  // Releases were confirmed for the variable of interest they were made under (5.1).
   return updateThread(project, threadId, (t) => ({ ...t, estimand, released: sameRef(before.focus, estimand.focus) ? t.released : [] }));
 }
 
@@ -799,6 +811,36 @@ export function markLooked(project: Project, { runId, at }: { runId: string; at:
 
 export function setCard(project: Project, { threadId, card }: { threadId: string; card: CardState }): Project {
   return updateThread(project, threadId, (t) => ({ ...t, cards: [...t.cards.filter((c) => c.card !== card.card), card] }));
+}
+
+const BUILT_FROM = 'built-from';
+
+/** No others (5.4), kept with the estimand's reasoning answers: for its variable of interest on its dataset. */
+export const confirmCard = (thread: Thread): CardState => ({ card: BUILT_FROM, status: 'reasoned', answers: { focus: thread.estimand.focus, dataset: thread.dataset } });
+
+/** Whether No others holds: pressed for the estimand's variable of interest on its dataset. */
+export function confirmed(thread: Thread): boolean {
+  const answers = thread.cards.find((c) => c.card === BUILT_FROM)?.answers;
+  const focus = variableRef.safeParse(answers?.focus);
+  return focus.success && sameRef(focus.data, thread.estimand.focus) && thread.dataset !== null && answers?.dataset === thread.dataset;
+}
+
+/** The page is complete: outcome, variable of interest, reading and expected sign set, and No others pressed (5.4). */
+export const pageComplete = (thread: Thread): boolean => {
+  const e = thread.estimand;
+  return e.outcome !== null && e.focus !== null && e.reading !== null && e.expected !== null && confirmed(thread);
+};
+
+/** The estimand's steps that open: those reached, though only its page until the page is complete (4.2, 5.4). */
+export const openSteps = (thread: Thread): EstimandStep[] => (pageComplete(thread) ? thread.reached : thread.reached.filter((s) => s === 'estimand'));
+
+/** The Estimand page's tick (5.4): a released column shows before the lock (5.1), one ticked back is hidden again. */
+export function setReleased(project: Project, { threadId, column, released, now }: { threadId: string; column: string; released: boolean; now: string }): Change {
+  if (threadOf(project, threadId).released.includes(column) === released) return unchanged(project);
+  return {
+    project: updateThread(project, threadId, (t) => ({ ...t, released: released ? [...t.released, column] : t.released.filter((c) => c !== column) })),
+    entries: [{ type: 'release', at: now, threadId, column, released }],
+  };
 }
 
 /** Adds a step to the sidebar's reached steps (4.2). */

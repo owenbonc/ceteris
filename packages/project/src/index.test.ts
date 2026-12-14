@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { at, hash, Story, wage1 } from './fixtures.test-util';
 import {
   renameLine,
+  addBuiltFrom,
   addDataset,
   addRun,
   addTest,
@@ -10,6 +11,8 @@ import {
   changeClean,
   changedSince,
   claimRun,
+  confirmCard,
+  datasetColumns,
   describeColumn,
   editEstimand,
   findRun,
@@ -18,6 +21,8 @@ import {
   markLooked,
   nests,
   noteRun,
+  openSteps,
+  pageComplete,
   pickDataset,
   promote,
   reach,
@@ -29,8 +34,10 @@ import {
   setCard,
   setColumnRecipe,
   setColumnType,
+  setReleased,
   setSource,
   specNow,
+  threadOf,
   type ColumnType,
 } from './index';
 
@@ -240,6 +247,22 @@ describe('what a column is built from', () => {
     expect(history(logged)).toEqual([{ column: 'expersq', recipe: { kind: 'power', inputs: ['exper'], params: { power: 2 } } }]);
   });
 
+  it('Add a term adds built from to what a column has, never changing its type or dropping its form (5.4)', () => {
+    const project = story();
+    const added = (p: Project, column: string, input = 'educ') => addBuiltFrom(p, { dataset: hash('a'), column, input });
+    const logged = added(project, 'lexper');
+    expect(column(logged, 'lexper')).toEqual(column(project, 'lexper'));
+    expect(history(logged)).toEqual([{ column: 'lexper', recipe: { kind: 'other', inputs: ['educ'], params: {} } }]);
+    expect(datasetColumns(logged.datasets[0] ?? wage1, [])).toContainEqual({ name: 'lexper', inputs: ['educ'] });
+    expect(history(added(logged, 'lexper'))).toEqual(history(logged));
+    expect(column(added(project, 'expersq'), 'expersq')).toEqual(column(project, 'expersq'));
+    const bins = added(project, 'bins');
+    expect(column(bins, 'bins')).toEqual({ name: 'bins', kind: 'numeric', recipe: { kind: 'other', inputs: ['educ'], params: {} }, description: 'tenure in bands' });
+    expect(column(added(bins, 'bins', 'female'), 'bins')).toMatchObject({ recipe: { kind: 'other', inputs: ['educ', 'female'], params: {} } });
+    expect(() => added(project, 'exper', 'exper')).toThrow('itself');
+    expect(() => added(project, 'salary')).toThrow('no column salary');
+  });
+
   it('refuses a column built from itself, a malformed recipe and a column the dataset lacks', () => {
     const project = story();
     expect(() => named(project, 'bins', { kind: 'other', inputs: ['bins'], params: {} })).toThrow('itself');
@@ -271,6 +294,69 @@ describe('estimands', () => {
     expect(() => editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, reading: 'association' } })).toThrow('fixed');
     const reordered = { at: at(2), why: 'Schooling raises productivity.', sign: '+' as const };
     expect(editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, expected: reordered } }).threads[0]?.estimand.expected).toEqual(page.expected);
+  });
+
+  it('completes the page with the outcome, the variable of interest, the reading, the expected sign and No others; the unit and the why are optional', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const thread = (estimand: Estimand) => {
+      const filled = editEstimand(story.project, { threadId: 't1', estimand });
+      const confirmed = filled.threads[0] && setCard(filled, { threadId: 't1', card: confirmCard(filled.threads[0]) }).threads[0];
+      if (!confirmed) throw new Error('The story has no estimand.');
+      return confirmed;
+    };
+    expect(pageComplete(thread({ ...page, unit: null, expected: { sign: '+', at: at(2) } }))).toBe(true);
+    for (const missing of ['reading', 'expected', 'focus', 'outcome'] as const) expect(pageComplete(thread({ ...page, [missing]: null }))).toBe(false);
+  });
+
+  it('No others holds for its variable of interest on its dataset, through built terms, a lock and an unlock (5.4)', () => {
+    const story = new Story().dataset().dataset({ ...wage1, meta: { ...wage1.meta, hash: hash('d') } }, 2).estimand('t1', 3);
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: page });
+    const thread = () => {
+      const found = story.project.threads[0];
+      if (!found) throw new Error('The story has no estimand.');
+      return found;
+    };
+    const confirm = () => setCard(story.project, { threadId: 't1', card: confirmCard(thread()) });
+    story.project = reach(story.project, { threadId: 't1', step: 'model' });
+    expect(openSteps(thread())).toEqual(['estimand']);
+    story.project = confirm();
+    expect(openSteps(thread())).toEqual(['estimand', 'model']);
+
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } } });
+    expect(openSteps(thread())).toEqual(['estimand']);
+    story.project = confirm();
+    story.apply(pickDataset(story.project, { threadId: 't1', dataset: hash('d'), now: at(4) }));
+    expect(openSteps(thread())).toEqual(['estimand']);
+    story.project = confirm();
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, expected: null } });
+    expect(openSteps(thread())).toEqual(['estimand']);
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } } });
+
+    const square: TermRecipe = { id: 'r1', name: 'exper_sq', kind: 'power', inputs: ['exper'], params: { power: 2 } };
+    story.project = { ...story.project, datasets: story.project.datasets.map((d) => (d.meta.hash === hash('d') ? { ...d, terms: [square] } : d)) };
+    story.apply(record(story, run('A', ['exper'])));
+    story.lock('t1', 'A', 5).unlock('t1', 6);
+    expect(openSteps(thread())).toBe(thread().reached);
+    expect(thread().reached).toContain('model');
+  });
+
+  it('releases a column and ticks it back, each logged once, leaving No others as it is (5.4)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: page });
+    story.project = setCard(story.project, { threadId: 't1', card: confirmCard(threadOf(story.project, 't1')) });
+    const tick = (column: string, released: boolean, minute: number) => setReleased(story.project, { threadId: 't1', column, released, now: at(minute) });
+    story.apply(tick('size', true, 3));
+    expect(threadOf(story.project, 't1').released).toEqual(['size']);
+    expect(tick('size', true, 4)).toEqual({ project: story.project, entries: [] });
+    story.apply(tick('nonwhite', true, 4)).apply(tick('size', false, 5));
+    expect(threadOf(story.project, 't1').released).toEqual(['nonwhite']);
+    expect(tick('size', false, 6).entries).toEqual([]);
+    expect(story.log.slice(-3)).toEqual([
+      { type: 'release', at: at(3), threadId: 't1', column: 'size', released: true },
+      { type: 'release', at: at(4), threadId: 't1', column: 'nonwhite', released: true },
+      { type: 'release', at: at(5), threadId: 't1', column: 'size', released: false },
+    ]);
+    expect(pageComplete(threadOf(story.project, 't1'))).toBe(true);
   });
 
   it('keeps its releases while its variable of interest and dataset stay, and drops them when either changes', () => {

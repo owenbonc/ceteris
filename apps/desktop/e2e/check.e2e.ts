@@ -3,7 +3,7 @@
 // different model after a look and meet Why switch. Each project is seeded with the domain's own functions (the switch
 // one with its estimand and runs too) and opened as a double-click on its file would.
 import type { Channel, ChannelInput, ColumnMeta, LogEntry, Project, Run, TermRecipe } from '@ceteris/contracts';
-import { addDataset, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, unlock } from '@ceteris/project';
+import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf, unlock } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -82,7 +82,7 @@ async function seed(name: string, switched: boolean): Promise<string> {
     project = markLooked(project, { runId: 'A', at: at(5) });
     project = step(unlock(project, { threadId: 't1', now: at(6) }));
     project = step(recordRun(project, { run: { ...run('B', [...MODEL, 'nonwhite'], 7), parentId: 'A' }, clean: [], terms: [], n: 526, now: at(7) }));
-    project = reach(reach(project, { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
+    project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
   }
   await invoke('project:create', { project: created, groupId: null });
   await invoke('project:addData', { projectId: id, hash, name: 'wage1.csv', bytes: new Uint8Array(bytes) });
@@ -152,6 +152,7 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
   await page.getByRole('combobox', { name: 'Unit of observation' }).fill('person');
   await page.getByRole('radio', { name: 'Causal effect' }).click();
   await page.getByRole('radio', { name: 'Positive' }).click();
+  await page.getByRole('button', { name: 'No others' }).click();
   await page.getByRole('button', { name: 'Next: Model' }).click();
   await expect(page.locator('.top-title')).toHaveText('Model', { timeout: 60_000 });
   // Built and estimated on Model, which hands over to Check.

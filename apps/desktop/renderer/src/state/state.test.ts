@@ -1,6 +1,6 @@
 import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectGroup, type ProjectPlace, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import { EngineError, type Bridge, type Restore } from '@ceteris/engine-bridge';
-import { modelLabel } from '@ceteris/project';
+import { confirmCard, modelLabel, threadOf } from '@ceteris/project';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -323,8 +323,11 @@ async function ready() {
     reading: 'causal',
     expected: { sign: '+', at: '2026-12-12T14:00:00.000Z' },
   });
+  await confirm(threadId);
   return threadId;
 }
+/** No others on the estimand's page (5.4). */
+const confirm = (threadId: string) => store.actions.setCard(threadId, confirmCard(threadOf(session().project, threadId)));
 const spec = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, se: 'HC1' });
 const types = (log: LogEntry[]) => log.map((e) => e.type);
 
@@ -485,6 +488,30 @@ describe('a column’s type', () => {
     expect(session().project.runs).toBe(runs);
     expect(session().log).toHaveLength(entries);
     expect(main.copies.get(session().project.id)?.project).toEqual(session().project);
+  });
+});
+
+describe('the Estimand page’s release', () => {
+  it('writes the release and its log entry in one action, and the tick back the same way (5.4)', async () => {
+    const threadId = await ready();
+    await store.actions.release(threadId, 'exper', true);
+    expect(threadOf(session().project, threadId).released).toEqual(['exper']);
+    expect(main.copies.get(session().project.id)?.log.at(-1)).toMatchObject({ type: 'release', threadId, column: 'exper', released: true });
+    await store.actions.release(threadId, 'exper', false);
+    expect(threadOf(session().project, threadId).released).toEqual([]);
+    expect(session().log.at(-1)).toMatchObject({ type: 'release', threadId, column: 'exper', released: false });
+    expect(main.copies.get(session().project.id)?.log.filter((e) => e.type === 'release')).toHaveLength(2);
+  });
+});
+
+describe('the Estimand page’s Add a term', () => {
+  it('hides the column it names with the variable of interest until the lock (rule 5, 5.4)', async () => {
+    const threadId = await ready();
+    await store.actions.addBuiltFrom(file, 'exper', 'educ');
+    const { run, view } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    expect(view.coefs.find((c) => c.term === 'exper')).toMatchObject({ state: 'hidden' });
+    const shown = await store.actions.lock(threadId, run.id, []);
+    expect(shown.coefs.find((c) => c.term === 'exper')).toMatchObject({ state: 'shown' });
   });
 });
 
@@ -1152,6 +1179,31 @@ describe('saving and reopening', () => {
     await store.actions.closeProject();
     main.places.set(project.id, { screen: 'estimand', threadId, step: 'result' });
     await store.actions.openProject(path);
+    expect(store.useRoute()).toEqual({ screen: 'estimand', threadId, step: 'model' });
+  });
+
+  it('opens no step after the page while the page is not complete, by any route: a Next, the sidebar, Search or reopening (4.2, 5.4)', async () => {
+    const threadId = await ready();
+    await store.actions.reach({ screen: 'estimand', threadId, step: 'model' });
+    expect(store.useRoute()).toEqual({ screen: 'estimand', threadId, step: 'model' });
+    const page = threadOf(session().project, threadId).estimand;
+    await store.actions.editEstimand(threadId, { ...page, focus: { column: 'exper' } });
+    expect(store.useRoute()).toEqual({ screen: 'estimand', threadId, step: 'estimand' });
+    store.actions.navigate({ screen: 'estimand', threadId, step: 'model' });
+    expect(store.useRoute()).toEqual({ screen: 'estimand', threadId, step: 'estimand' });
+
+    await store.actions.saveProject(false);
+    const { path, project } = session();
+    await store.actions.closeProject();
+    main.places.set(project.id, { screen: 'estimand', threadId, step: 'model' });
+    await store.actions.openProject(path);
+    expect(store.useRoute()).toEqual({ screen: 'estimand', threadId, step: 'estimand' });
+    await store.actions.closeProject();
+    await store.actions.openProject(path, { place: { screen: 'estimand', threadId, step: 'model' } });
+    expect(store.useRoute()).toEqual({ screen: 'estimand', threadId, step: 'estimand' });
+
+    await confirm(threadId);
+    store.actions.navigate({ screen: 'estimand', threadId, step: 'model' });
     expect(store.useRoute()).toEqual({ screen: 'estimand', threadId, step: 'model' });
   });
 

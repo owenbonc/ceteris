@@ -1,7 +1,8 @@
 // The report (5.10), drawn from what loadReport read: the project's context, then each estimand's question, reported
-// model with its label, result, robustness, open cards, sample changes and every model estimated. Every number comes
+// model with its label, result, robustness, open cards, sample changes, columns released and every model
+// estimated. Every number comes
 // from a masked view through the shared pieces, so a run not looked at shows none of its hidden numbers (rule 5).
-import type { Dataset } from '@ceteris/contracts';
+import type { Dataset, LogEntry } from '@ceteris/contracts';
 import { chanceLines, countLine, estimandMarking, modelLabel, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
 import type { ReactNode } from 'react';
 import { Teach } from '../../ui/explain';
@@ -229,6 +230,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
 function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData }) {
   const { thread } = estimand;
   const changes = sampleChanges(data.log, thread.id);
+  const releases = data.log.filter((e): e is Extract<LogEntry, { type: 'release' }> => e.type === 'release' && e.threadId === thread.id);
   const dataset = data.project.datasets.find((d) => d.meta.hash === thread.dataset);
   const renamed = dataset && renameLine(dataset.clean);
   const open = thread.lockLog.filter((entry) => entry.runId === thread.lockedRunId).at(-1)?.openCards ?? [];
@@ -253,6 +255,19 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
         <Teach>Clean changes made after the first look can change the sample, so the report lists them (rule 3).</Teach>
         {renamed && <p className="small">{renamed}</p>}
       </section>
+      {releases.length > 0 && (
+        <section className="rep-sec">
+          <h3>Columns released before the lock</h3>
+          {list(
+            releases.map((r, i) => (
+              <li key={i}>
+                {r.column} {r.released ? 'released' : 'hidden again'} at {clock(r.at)}
+              </li>
+            )),
+          )}
+          <Teach>A column found only because it nests inside the variable of interest’s groups can be released on the Estimand page, so its result shows before the lock (5.4).</Teach>
+        </section>
+      )}
     </>
   );
 }

@@ -17,7 +17,7 @@ import type {
   Visibility,
 } from '@ceteris/contracts';
 import type { EstimateResult, HelperResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
-import { builtFrom, columnRecipes, datasetColumns, datasetOf, sameValue, variableName, type BuiltColumn } from '@ceteris/project';
+import { columnName, columnRecipes, datasetColumns, datasetOf, hiddenFrom, sameValue, variableName, type BuiltColumn } from '@ceteris/project';
 import type { EngineClient } from './client';
 import { helperTerms, helperView, runView, testTerms, testView, visibility } from './mask';
 
@@ -46,7 +46,7 @@ type RunContext = {
   recipesNow: Record<string, ColumnRecipe>;
   /** Those and every recipe the columns had before, which rule 5 hides through. */
   columns: BuiltColumn[];
-  /** The columns the user released in the confirm step (5.1). */
+  /** The columns the user released in the confirm step (5.1), under the run's frame names. */
   released: string[];
 };
 
@@ -72,7 +72,7 @@ function contextOf(project: Project, runId: string): RunContext {
     smallSample: thread.smallSample,
     recipesNow: columnRecipes(dataset.meta.columns, clean),
     columns: datasetColumns(dataset, clean),
-    released: thread.released,
+    released: thread.released.map((column) => columnName(column, clean)),
   };
 }
 
@@ -216,16 +216,9 @@ export class Bridge {
     if (session !== this.#session) throw new Error('Another project was opened before this finished.');
   }
 
-  /**
-   * Rule 5's hidden set for a run: the focus and what the recorded recipes build from it, then every column of the run's
-   * frame the data show is built from those, row by row, after the estimand's releases, and the terms built from that,
-   * until nothing new is found.
-   */
+  /** Rule 5's hidden set for a run, on the run's own frame, after the estimand's releases. */
   async #hidden(context: RunContext, session: number): Promise<Set<string>> {
-    const found: BuiltColumn[] = [];
-    for (;;) {
-      const hidden = builtFrom(context.focus, context.recipes, [...context.columns, ...found]);
-      const focus = [...hidden].sort();
+    const found = async (focus: string[]) => {
       const id = JSON.stringify([context.key, focus, context.released]);
       let built = this.#builtFromFocus.get(id);
       if (!built) {
@@ -233,10 +226,9 @@ export class Bridge {
         this.#live(session);
         this.#builtFromFocus.set(id, built);
       }
-      const fresh = built.filter((name) => !hidden.has(name));
-      if (fresh.length === 0) return hidden;
-      found.push(...fresh.map((name) => ({ name, inputs: [context.focus] })));
-    }
+      return built;
+    };
+    return hiddenFrom(context.focus, context.recipes, context.columns, found);
   }
 
   async #view(context: RunContext, held: Held, session: number): Promise<RunView> {

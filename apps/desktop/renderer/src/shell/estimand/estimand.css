@@ -138,3 +138,86 @@
   padding: 7px 10px;
   border-color: var(--nc);
 }
+/* Other terms built from the variable of interest (5.4): the card's last row, under a divider, across both columns. */
+.est-built {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.est-built-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.est-built-why {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.est-built-error {
+  margin: 0;
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+.est-built-error > .icon {
+  color: var(--amber);
+  margin-top: 3px;
+  flex: none;
+}
+/* many rows flow into columns and scroll inside the card past six lines */
+.est-built-list {
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--space-2) var(--space-5);
+  max-height: calc(6 * 1.5em + 5 * var(--space-2));
+  overflow: auto;
+}
+.est-built-list > li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.est-built-list .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* a row with a tick takes the whole line, so its longer reason reads in full */
+.est-built-list > li:has(.est-built-tick) {
+  grid-column: 1 / -1;
+}
+.est-built-tick {
+  flex: none;
+  margin: 0;
+  accent-color: var(--action);
+  align-self: center;
+}
+.est-built-list > li > .nm:first-of-type {
+  font-weight: 500;
+  flex: none;
+  max-width: 60%;
+}
+.est-built-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.est-built-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--r-chip);
+}

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { Dataset, Estimand, LogEntry, Project } from '@ceteris/contracts';
-import { addDataset, createProject, editEstimand, lock, newEstimand, recordRun, type Change } from '@ceteris/project';
+import { addDataset, confirmCard, createProject, editEstimand, lock, newEstimand, recordRun, setCard, threadOf, unlock, type Change } from '@ceteris/project';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -21,6 +21,13 @@ const wage1: Dataset = {
       { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },
       { name: 'educ', kind: 'numeric', description: 'years of education' },
       { name: 'female', kind: 'binary' },
+      { name: 'exper', kind: 'numeric' },
+      { name: 'expersq', kind: 'numeric', recipe: { kind: 'power', inputs: ['exper'], params: { power: 2 } } },
+      { name: 'married', kind: 'binary' },
+      { name: 'marrfem', kind: 'binary' },
+      { name: 'singfem', kind: 'binary', recipe: { kind: 'other', inputs: ['female'], params: {} } },
+      { name: 'status', kind: 'categorical' },
+      { name: 'singmale', kind: 'binary' },
     ],
   },
   clean: [],
@@ -46,6 +53,26 @@ function story(build: (apply: (change: Change) => Project, project: () => Projec
 }
 const unchanged = (project: Project): Change => ({ project, entries: [] });
 const next = () => screen.queryByRole('button', { name: 'Next: Model' });
+const noOthers = () => screen.queryByRole('button', { name: 'No others' });
+/**
+ * The engine for these tests: the dataset's frame, the columns the data show are built from each hidden name, those of
+ * them found only by nesting, and those an exact form builds from another, so a release of them alone does nothing.
+ */
+const engine = (inferred: Record<string, string[]> = {}, releasable: string[] = [], exactFrom: Record<string, string> = {}) => {
+  store.answer((type, payload) => {
+    if (type === 'applyPipeline') return { meta: wage1.meta, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), effects: [], warnings: [] };
+    if (type === 'builtFromFocus') {
+      // As the engine does, a name sent back as a seed is never new again.
+      const focus = payload.focus as string[];
+      const released = payload.released as string[];
+      const joins = (name: string) => !released.includes(name) || focus.includes(exactFrom[name] ?? '');
+      const built = focus.flatMap((name) => inferred[name] ?? []).filter((name) => !focus.includes(name) && joins(name));
+      return { built, releasable: built.filter((name) => releasable.includes(name)) };
+    }
+    throw new Error(`The test engine has no answer for ${type}.`);
+  });
+};
+const ready = (focus: Estimand['focus']): Estimand => ({ ...filled, focus, reading: 'causal', expected: { sign: '+', at: at(2) } });
 
 afterEach(() => {
   cleanup();
@@ -53,7 +80,7 @@ afterEach(() => {
 });
 
 describe('the Estimand page', () => {
-  test('offers Next to Model only once the outcome, variable of interest, reading and expected sign are set', async () => {
+  test('offers Next to Model only once the outcome, variable of interest, reading and expected sign are set, and No others is pressed', async () => {
     const { project, log } = story((apply, current) => {
       apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
       apply(unchanged(editEstimand(current(), { threadId: 't1', estimand: { ...filled, focus: null } })));
@@ -69,6 +96,9 @@ describe('the Estimand page', () => {
     await user.click(screen.getByRole('button', { name: 'Variable of interest: choose a variable' }));
     await user.click(await screen.findByRole('menuitem', { name: /^educ/ }));
     expect(store.project().threads[0]?.estimand.focus).toEqual({ column: 'educ' });
+    const answer = await screen.findByRole('button', { name: 'No others' });
+    expect(next()).toBeNull();
+    await user.click(answer);
     const button = await screen.findByRole('button', { name: 'Next: Model' });
     await user.click(button);
     await waitFor(() => {
@@ -176,3 +206,161 @@ describe('the Estimand page', () => {
     expect(screen.getByRole('button', { name: 'Variable of interest: educ_female' })).toBeTruthy();
   });
 });
+
+describe('other terms built from the variable of interest', () => {
+  const page = (estimand: Estimand, more: (apply: (change: Change) => Project, current: () => Project) => void = () => undefined, dataset: Partial<Dataset> = {}) => {
+    const { project, log } = story((apply, current) => {
+      apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
+      apply(unchanged(editEstimand(current(), { threadId: 't1', estimand })));
+      more(apply, current);
+    });
+    store.seed({ ...project, datasets: project.datasets.map((d) => ({ ...d, ...dataset })) }, log);
+    render(<EstimandPage threadId="t1" />);
+    return userEvent.setup();
+  };
+  const section = () => screen.getByRole('region', { name: /^Are there other terms built from/ });
+  /** Each row as its name and its reason. */
+  const rows = async () =>
+    [...(await within(section()).findByRole('list', { name: /^Terms built from/ })).querySelectorAll('li')].map((li) => [...li.querySelectorAll('span')].map((part) => part.textContent).join(': '));
+
+  test('asks with the variable’s name, lists what is known with its reason, and no row can be removed', async () => {
+    engine({ female: ['marrfem'] });
+    const term = { id: 'i1', name: 'exper_female', kind: 'interaction' as const, inputs: ['exper', 'female'] as [string, string], params: {} };
+    page(ready({ column: 'female' }), undefined, { terms: [term] });
+    expect(screen.getByRole('heading', { level: 2, name: 'Are there other terms built from female?' })).toBeTruthy();
+    expect(within(section()).getByText(/Their results stay hidden with female’s until you lock the model\./)).toBeTruthy();
+    expect(within(section()).getByRole('button', { name: 'Why: Terms built from your variable of interest' })).toBeTruthy();
+    await waitFor(async () => {
+      expect(await rows()).toEqual(['exper_female: exper × female', 'marrfem: found in the data', 'singfem: built from female']);
+    });
+    expect(within(within(section()).getByRole('list')).queryAllByRole('button')).toHaveLength(0);
+    expect(within(section()).queryByText('expersq')).toBeNull();
+  });
+
+  test('No others completes the page; another variable of interest asks again', async () => {
+    engine({ female: ['marrfem'] });
+    const user = page(ready({ column: 'female' }));
+    expect(next()).toBeNull();
+    await user.click(await screen.findByRole('button', { name: 'No others' }));
+    expect(store.project().threads[0]?.cards).toEqual([{ card: 'built-from', status: 'reasoned', answers: { focus: { column: 'female' }, dataset: hash } }]);
+    expect(await screen.findByRole('button', { name: 'Next: Model' })).toBeTruthy();
+    expect(noOthers()).toBeNull();
+    expect(document.activeElement).toBe(within(section()).getByRole('status'));
+    expect(document.activeElement?.textContent).toBe('No others, confirmed');
+
+    await user.click(screen.getByRole('button', { name: 'Variable of interest: female' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^educ/ }));
+    expect(await screen.findByText('None found in this dataset.')).toBeTruthy();
+    expect(next()).toBeNull();
+    expect(await screen.findByRole('button', { name: 'No others' })).toBeTruthy();
+  });
+
+  test('Add a term adds built from to what a column has, never its type or form, the outcome included, and asks nothing again', async () => {
+    engine();
+    const user = page(ready({ column: 'educ' }));
+    expect(await screen.findByText('None found in this dataset.')).toBeTruthy();
+    await user.click(await screen.findByRole('button', { name: 'No others' }));
+    expect(await screen.findByRole('button', { name: 'Next: Model' })).toBeTruthy();
+    const column = (name: string) => store.project().datasets[0]?.meta.columns.find((c) => c.name === name);
+
+    await user.click(within(section()).getByRole('combobox', { name: 'Add a term built from educ' }));
+    await user.click(await screen.findByRole('option', { name: /^lwage/ }));
+    expect(store.actions.addBuiltFrom).toHaveBeenCalledWith(hash, 'lwage', 'educ');
+    expect(column('lwage')).toEqual({ name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } });
+    await user.click(within(section()).getByRole('combobox', { name: 'Add a term built from educ' }));
+    await user.click(await screen.findByRole('option', { name: /^married/ }));
+    expect(column('married')).toEqual({ name: 'married', kind: 'binary', recipe: { kind: 'other', inputs: ['educ'], params: {} } });
+    await waitFor(async () => {
+      expect(await rows()).toEqual(['lwage: built from educ', 'married: built from educ']);
+    });
+    expect(next()).toBeTruthy();
+    expect(noOthers()).toBeNull();
+  });
+
+  test('a built term as the variable of interest: an added column is built from it by its name', async () => {
+    engine();
+    const term = { id: 'i1', name: 'educ_female', kind: 'interaction' as const, inputs: ['educ', 'female'] as [string, string], params: {} };
+    const user = page(ready({ term: 'i1' }), undefined, { terms: [term] });
+    await user.click(await within(section()).findByRole('combobox', { name: 'Add a term built from educ_female' }));
+    await user.click(await screen.findByRole('option', { name: /^married/ }));
+    expect(store.actions.addBuiltFrom).toHaveBeenCalledWith(hash, 'married', 'educ_female');
+  });
+
+  test('when the engine can’t check the data, the recorded recipes are listed with why, and No others still answers', async () => {
+    store.answer(() => {
+      throw new Error('The engine stopped.');
+    });
+    page(ready({ column: 'female' }));
+    expect(await within(section()).findByText(/Couldn’t check the data, so only recorded recipes are listed: The engine stopped\./)).toBeTruthy();
+    expect(await rows()).toEqual(['singfem: built from female']);
+    expect(await screen.findByRole('button', { name: 'No others' })).toBeTruthy();
+  });
+
+  test('a row found only by nesting carries a tick: unticked it is released and stays listed, ticked back it hides again, and No others holds', async () => {
+    engine({ female: ['marrfem', 'status'] }, ['status']);
+    const user = page(ready({ column: 'female' }));
+    await waitFor(async () => {
+      expect(await rows()).toEqual(['marrfem: found in the data', 'singfem: built from female', 'status: every value falls inside one group of female']);
+    });
+    const list = within(section()).getByRole('list');
+    expect(within(list).getAllByRole('checkbox')).toHaveLength(1);
+    const tick = () => within(section()).getByRole<HTMLInputElement>('checkbox', { name: 'Hide status with female until the lock' });
+    expect(tick().checked).toBe(true);
+    await user.click(await screen.findByRole('button', { name: 'No others' }));
+    expect(await screen.findByRole('button', { name: 'Next: Model' })).toBeTruthy();
+
+    await user.click(tick());
+    expect(store.actions.release).toHaveBeenLastCalledWith('t1', 'status', true);
+    expect(store.project().threads[0]?.released).toEqual(['status']);
+    await waitFor(() => {
+      expect(tick().checked).toBe(false);
+    });
+    expect(await rows()).toHaveLength(3);
+    expect(next()).toBeTruthy();
+    expect(noOthers()).toBeNull();
+
+    await user.click(tick());
+    expect(store.actions.release).toHaveBeenLastCalledWith('t1', 'status', false);
+    expect(store.project().threads[0]?.released).toEqual([]);
+    await waitFor(() => {
+      expect(tick().checked).toBe(true);
+    });
+    expect(next()).toBeTruthy();
+  });
+
+  test('a release is kept by the column’s loaded-file name, so a Rename keeps it on the same column', async () => {
+    engine({ female: ['marital'] }, ['marital']);
+    const rename = { id: 'r1', enabled: true, kind: 'rename' as const, params: { from: 'status', to: 'marital' } };
+    const user = page(ready({ column: 'female' }), undefined, { clean: [rename] });
+    await user.click(await within(section()).findByRole('checkbox', { name: 'Hide marital with female until the lock' }));
+    expect(store.actions.release).toHaveBeenLastCalledWith('t1', 'status', true);
+    await waitFor(() => {
+      expect(within(section()).getByRole<HTMLInputElement>('checkbox', { name: 'Hide marital with female until the lock' }).checked).toBe(false);
+    });
+  });
+
+  test('a row whose release alone changes nothing while its parent stays hidden has no tick and reads hidden with it', async () => {
+    engine({ female: ['status'], status: ['singmale'] }, ['status', 'singmale'], { singmale: 'status' });
+    page(ready({ column: 'female' }));
+    await waitFor(async () => {
+      expect(await rows()).toEqual(['singfem: built from female', 'status: every value falls inside one group of female', 'singmale: hidden with status']);
+    });
+    expect(within(within(section()).getByRole('list')).getAllByRole('checkbox').map((box) => box.getAttribute('aria-label'))).toEqual(['Hide status with female until the lock']);
+  });
+
+  test('locking and unlocking ask nothing again', async () => {
+    engine({ female: ['marrfem'] });
+    page(ready({ column: 'female' }), (apply, current) => {
+      apply(unchanged(setCard(current(), { threadId: 't1', card: confirmCard(threadOf(current(), 't1')) })));
+      const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['female'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+      apply(recordRun(current(), { run, clean: [], terms: [], n: 526, now: at(4) }));
+      apply(lock(current(), { threadId: 't1', runId: 'A', openCards: [], now: at(5) }));
+      apply(unlock(current(), { threadId: 't1', now: at(6) }));
+    });
+    expect(await rows()).toHaveLength(2);
+    expect(next()).toBeTruthy();
+    expect(noOthers()).toBeNull();
+    expect(within(section()).getByRole('status').textContent).toBe('No others, confirmed');
+  });
+});
+

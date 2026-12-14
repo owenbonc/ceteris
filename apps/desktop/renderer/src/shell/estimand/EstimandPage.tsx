@@ -1,8 +1,9 @@
 // The Estimand page (5.4): the estimand defined in one place, what is asked on the left and how it is read on the
-// right. Pickers store VariableRefs, never names. Model opens once the page is complete; the outcome, the variable of
-// interest, the reading and the expected sign are fixed at the first estimate.
+// right. Pickers store VariableRefs, never names. Model opens once the page is complete, No others on the terms built
+// from the variable of interest included; the outcome, the variable of interest, the reading and the expected sign are
+// fixed at the first estimate.
 import type { Dataset, Estimand, Project, Thread, VariableRef } from '@ceteris/contracts';
-import { estimated, sameRef } from '@ceteris/project';
+import { confirmed, estimated, pageComplete, sameRef } from '@ceteris/project';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, useSession } from '../../state';
 import { Button, IconButton, Tip, cx } from '../../ui/buttons';
@@ -18,7 +19,8 @@ import { useDraft, usePlaceKey } from '../../ui/place';
 import { TermBuilder, VariableDetails, useVariableDetails } from '../../workflows/regression/model/terms';
 import { isNumber, variableHint, variablesOf, type Variable } from '../../workflows/regression/model/terms/recipes';
 import { datasetLabel } from '../tree';
-import { complete, markingNote } from './estimand';
+import { markingNote } from './estimand';
+import { OtherTerms, useBuiltTerms } from './OtherTerms';
 import './estimand.css';
 
 const SIGNS: { value: NonNullable<Estimand['expected']>['sign']; label: string; icon: IconName }[] = [
@@ -86,10 +88,11 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
   }, [thread.dataset, thread.id, only]);
 
   const note = !thread.reached.includes('model') ? markingNote(project, log, thread) : null;
-  const done = complete(estimand);
   const firstRun = project.runs.find((r) => r.threadId === thread.id);
   const others = project.datasets.filter((d) => d.meta.hash !== thread.dataset);
   const focusName = variables.find((v) => estimand.focus && sameRef(v.ref, estimand.focus))?.name;
+  const built = useBuiltTerms(dataset, focusName);
+  const done = pageComplete(thread);
   const outcomeVariable = variables.find((v) => estimand.outcome && sameRef(v.ref, estimand.outcome));
   const outcomeName = outcomeVariable?.name;
   const selects = outcomeVariable?.recipe?.kind === 'log' && outcomeVariable.recipe.params.dropNonPositive ? outcomeVariable.recipe.inputs[0] : null;
@@ -284,6 +287,9 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                   )}
                 </label>
               </div>
+              {dataset && estimand.focus && focusName !== undefined && (
+                <OtherTerms dataset={dataset} thread={thread} focus={focusName} focusRef={estimand.focus} built={built} asks={!confirmed(thread)} />
+              )}
             </section>
           </div>
         </StepBody>

@@ -640,6 +640,24 @@ describe('a loaded column built from the focus', () => {
     expect([engine.releases, after.engine.releases]).toEqual([[[], [], []], [['agebin']]]);
   });
 
+  it('keeps a release on its column through a Rename, and never releases another column renamed onto its old name (5.1)', async () => {
+    const rename = (id: string, from: string, to: string): CleanBlock => ({ id, enabled: true, kind: 'rename', params: { from, to } });
+    const run = (id: string, pipelineHash: string, regressors: string[]) => makeRun(id, { pipelineHash, spec: { outcome: 'pira', regressors } });
+    const pipelines = { [hash('h')]: [rename('r1', 'agebin', 'bins')], [hash('i')]: [rename('r1', 'agebin', 'bins'), rename('r2', 'inc', 'agebin')] };
+    const project = makeProject([run('A', hash('h'), ['age', 'inc', 'bins']), run('B', hash('i'), ['age', 'agebin', 'bins'])], {
+      focus: { column: 'age' },
+      columns: columnsOf({}),
+      terms: [],
+      pipelines,
+      recipes: { [hash('c')]: [] },
+    });
+    const released = { ...project, threads: project.threads.map((t) => ({ ...t, released: ['agebin'] })) };
+    const { bridge, engine } = setup({ built: { bins: ['age'], agebin: ['age'] } });
+    expect(states(await bridge.estimate(released, 'A'))).toMatchObject({ age: 'hidden', bins: 'shown', inc: 'shown' });
+    expect(states(await bridge.estimate(released, 'B'))).toMatchObject({ age: 'hidden', bins: 'shown', agebin: 'hidden' });
+    expect(engine.releases.every((r) => r.length === 1 && r[0] === 'bins')).toBe(true);
+  });
+
   it('sends the engine the loaded columns’ recipes now, under the run’s frame names', async () => {
     const { bridge, engine } = setup();
     const toYears: CleanBlock = { id: 'b9', enabled: true, kind: 'rename', params: { from: 'age', to: 'years' } };
