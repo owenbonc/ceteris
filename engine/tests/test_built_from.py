@@ -647,10 +647,10 @@ CASES: list[tuple[str, Build, str | list[str], list[str], bool]] = [
     ),
     ("a one-row flag under educ, narrowed by a value only it has in its group", flag([5]), "educ", ["flag"], True),
     (
-        "the square of x taking three values with decimals",
-        synthetic(x3=lambda f: 0.5 + f.index % 3, sq=lambda f: f.x3**2),
+        "the log of x taking three values with decimals",
+        synthetic(x3=lambda f: 0.5 + f.index % 3, lx=lambda f: np.log(f.x3)),
         "x3",
-        ["sq", "g"],
+        ["lx", "g"],
         True,
     ),
     (
@@ -682,6 +682,15 @@ CASES: list[tuple[str, Build, str | list[str], list[str], bool]] = [
         True,
     ),
     ("status dummies beside a women-only occupation: the occupation", nurses_and_status, "female", ["nurse"], False),
+    (
+        "status dummies, one infinite on every tenth row",
+        lambda d: statuses(text=False, dummies=True)(d).assign(
+            st_Fs=lambda f: f.st_Fs.where(f.index % 10 != 0, np.inf)
+        ),
+        "female",
+        ["st_Mm", "st_Fm", "st_Fs"],
+        True,
+    ),
     (
         "status dummies, one missing on every tenth row",
         lambda d: statuses(text=False, dummies=True)(d).assign(st_Fs=lambda f: f.st_Fs.where(f.index % 10 != 0)),
