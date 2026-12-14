@@ -11,7 +11,7 @@ import { Select } from '../../ui/fields';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { useRequest } from '../datasets/requests';
-import { builtTerms, type BuiltTerm } from './estimand';
+import { builtTerms, parents, type BuiltTerm, type Releasable } from './estimand';
 
 /** terms: null until first known; pending: the list shown may still grow, so No others waits. */
 export type Built = { terms: BuiltTerm[] | null; error: string | null; pending: boolean };
@@ -26,26 +26,31 @@ export function useBuiltTerms(dataset: Dataset | undefined, focus: string | unde
   const columns = dataset ? datasetColumns(dataset, dataset.clean) : [];
   const key = asking && frame.data ? { dataset: dataset.meta.hash, pipeline: frame.data.pipelineHash, recipes: frame.data.recipeHash } : null;
   const id = key ? JSON.stringify([key, focus, columns]) : null;
-  const [found, setFound] = useState<{ id: string; focus: string; hidden: Set<string>; releasable: Set<string> } | { id: string; error: string } | null>(null);
+  const [found, setFound] = useState<{ id: string; focus: string; hidden: Set<string>; releasable: Releasable } | { id: string; error: string } | null>(null);
   useEffect(() => {
     if (id === null || !key || !dataset || focus === undefined) return;
     let live = true;
-    // Asked with no releases, so a released row stays listed. A column is new in one answer only, then sent back as a
-    // seed, so each answer's releasable columns are its own new ones.
-    const releasable: string[] = [];
-    const ask = async (hidden: string[]) => {
-      const answer = await engine.request('builtFromFocus', { key, focus: hidden, released: [] });
-      releasable.push(...answer.releasable);
-      return answer.built;
+    // A column is new in one answer only, then sent back as a seed, so each answer's releasable columns are its own.
+    const hiddenWith = async (released: string[]) => {
+      const releasable: string[] = [];
+      const ask = async (hidden: string[]) => {
+        const answer = await engine.request('builtFromFocus', { key, focus: hidden, released });
+        releasable.push(...answer.releasable);
+        return answer.built;
+      };
+      return { hidden: await hiddenFrom(focus, dataset.terms, columns, ask), releasable };
     };
-    hiddenFrom(focus, dataset.terms, columns, ask).then(
-      (hidden) => {
-        if (live) setFound({ id, focus, hidden, releasable: new Set(releasable) });
-      },
-      (error: unknown) => {
-        if (live) setFound({ id, error: plainMessage(error) });
-      },
-    );
+    // Asked with no releases, so a released row stays listed.
+    hiddenWith([])
+      .then(async ({ hidden, releasable }) => ({ hidden, releasable: await parents(releasable, async (column) => (await hiddenWith([column])).hidden) }))
+      .then(
+        (answer) => {
+          if (live) setFound({ id, focus, ...answer });
+        },
+        (error: unknown) => {
+          if (live) setFound({ id, error: plainMessage(error) });
+        },
+      );
     return () => {
       live = false;
     };
@@ -59,6 +64,9 @@ export function useBuiltTerms(dataset: Dataset | undefined, focus: string | unde
   if (staleForFocus) return { terms: builtTerms(dataset, focus, new Set([...staleForFocus.hidden, ...recorded]), staleForFocus.releasable), error: null, pending: true };
   return { terms: null, error: null, pending: true };
 }
+
+// A release is kept by the column's loaded-file name, as the variable of interest is, so a Rename keeps it (5.1).
+const loadedName = (t: BuiltTerm) => ('column' in t.ref ? t.ref.column : t.name);
 
 /** The section under the variable of interest. asks: No others is still to press for this variable on this dataset. */
 export function OtherTerms({ dataset, thread, focus, focusRef, built, asks }: { dataset: Dataset; thread: Thread; focus: string; focusRef: VariableRef; built: Built; asks: boolean }) {
@@ -112,9 +120,9 @@ export function OtherTerms({ dataset, thread, focus, focusRef, built, asks }: { 
                   type="checkbox"
                   className="est-built-tick"
                   aria-label={`Hide ${t.name} with ${focus} until the lock`}
-                  checked={!thread.released.includes(t.name)}
+                  checked={!thread.released.includes(loadedName(t))}
                   onChange={(event) => {
-                    attempt(actions.release(thread.id, t.name, !event.currentTarget.checked));
+                    attempt(actions.release(thread.id, loadedName(t), !event.currentTarget.checked));
                   }}
                 />
               )}

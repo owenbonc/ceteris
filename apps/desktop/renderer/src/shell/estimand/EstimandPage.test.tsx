@@ -27,6 +27,7 @@ const wage1: Dataset = {
       { name: 'marrfem', kind: 'binary' },
       { name: 'singfem', kind: 'binary', recipe: { kind: 'other', inputs: ['female'], params: {} } },
       { name: 'status', kind: 'categorical' },
+      { name: 'singmale', kind: 'binary' },
     ],
   },
   clean: [],
@@ -54,16 +55,18 @@ const unchanged = (project: Project): Change => ({ project, entries: [] });
 const next = () => screen.queryByRole('button', { name: 'Next: Model' });
 const noOthers = () => screen.queryByRole('button', { name: 'No others' });
 /**
- * The engine for these tests: the dataset's frame, the columns the data show are built from each hidden name, and those
- * of them found only by nesting.
+ * The engine for these tests: the dataset's frame, the columns the data show are built from each hidden name, those of
+ * them found only by nesting, and those an exact form builds from another, so a release of them alone does nothing.
  */
-const engine = (inferred: Record<string, string[]> = {}, releasable: string[] = []) => {
+const engine = (inferred: Record<string, string[]> = {}, releasable: string[] = [], exactFrom: Record<string, string> = {}) => {
   store.answer((type, payload) => {
     if (type === 'applyPipeline') return { meta: wage1.meta, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), effects: [], warnings: [] };
     if (type === 'builtFromFocus') {
       // As the engine does, a name sent back as a seed is never new again.
       const focus = payload.focus as string[];
-      const built = focus.flatMap((name) => inferred[name] ?? []).filter((name) => !focus.includes(name));
+      const released = payload.released as string[];
+      const joins = (name: string) => !released.includes(name) || focus.includes(exactFrom[name] ?? '');
+      const built = focus.flatMap((name) => inferred[name] ?? []).filter((name) => !focus.includes(name) && joins(name));
       return { built, releasable: built.filter((name) => releasable.includes(name)) };
     }
     throw new Error(`The test engine has no answer for ${type}.`);
@@ -323,6 +326,26 @@ describe('other terms built from the variable of interest', () => {
       expect(tick().checked).toBe(true);
     });
     expect(next()).toBeTruthy();
+  });
+
+  test('a release is kept by the column’s loaded-file name, so a Rename keeps it on the same column', async () => {
+    engine({ female: ['marital'] }, ['marital']);
+    const rename = { id: 'r1', enabled: true, kind: 'rename' as const, params: { from: 'status', to: 'marital' } };
+    const user = page(ready({ column: 'female' }), undefined, { clean: [rename] });
+    await user.click(await within(section()).findByRole('checkbox', { name: 'Hide marital with female until the lock' }));
+    expect(store.actions.release).toHaveBeenLastCalledWith('t1', 'status', true);
+    await waitFor(() => {
+      expect(within(section()).getByRole<HTMLInputElement>('checkbox', { name: 'Hide marital with female until the lock' }).checked).toBe(false);
+    });
+  });
+
+  test('a row whose release alone changes nothing while its parent stays hidden has no tick and reads hidden with it', async () => {
+    engine({ female: ['status'], status: ['singmale'] }, ['status', 'singmale'], { singmale: 'status' });
+    page(ready({ column: 'female' }));
+    await waitFor(async () => {
+      expect(await rows()).toEqual(['singfem: built from female', 'status: every value falls inside one group of female', 'singmale: hidden with status']);
+    });
+    expect(within(within(section()).getByRole('list')).getAllByRole('checkbox').map((box) => box.getAttribute('aria-label'))).toEqual(['Hide status with female until the lock']);
   });
 
   test('locking and unlocking ask nothing again', async () => {

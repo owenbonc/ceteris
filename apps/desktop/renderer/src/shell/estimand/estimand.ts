@@ -13,17 +13,39 @@ import { datasetLabel } from '../tree';
  */
 export type BuiltTerm = { name: string; ref: VariableRef; reason: string; releasable: boolean };
 
+/** The releasable columns, each with null when its own release shows it, else the column it stays hidden with. */
+export type Releasable = ReadonlyMap<string, string | null>;
+
+/**
+ * Which releasable columns a release of their own shows (hiddenWith: the hidden set after releasing one column). One
+ * that stays hidden is hidden with a parent whose release shows it, else with another column like it, as a nested
+ * rename pair is: it then offers no tick, which keeps both hidden (shortcut: no joint release, add one if Owen asks).
+ */
+export async function parents(releasable: readonly string[], hiddenWith: (column: string) => Promise<ReadonlySet<string>>): Promise<Releasable> {
+  const after = new Map(await Promise.all(releasable.map(async (c) => [c, await hiddenWith(c)] as const)));
+  const own = releasable.filter((c) => !after.get(c)?.has(c));
+  const ownParent = (c: string) => own.find((p) => !after.get(p)?.has(c));
+  const parent = (c: string) => ownParent(c) ?? releasable.find((p) => p !== c && !own.includes(p) && !ownParent(p));
+  const found = new Map<string, string | null>();
+  for (const c of releasable) {
+    const p = own.includes(c) ? null : parent(c);
+    // One with neither stays off the map, so it reads as found in the data, with no tick.
+    if (p !== undefined) found.set(c, p);
+  }
+  return found;
+}
+
 /**
  * What the app knows is built from the variable of interest (focus, its frame name), from rule 5's hidden set: terms
  * built in Ceteris first, then loaded columns in file order, each by its recorded recipe, else as the data showed it.
  */
-export function builtTerms(dataset: Dataset, focus: string, hidden: ReadonlySet<string>, releasable: ReadonlySet<string> = new Set()): BuiltTerm[] {
+export function builtTerms(dataset: Dataset, focus: string, hidden: ReadonlySet<string>, releasable: Releasable = new Map()): BuiltTerm[] {
   const variables = variablesOf(dataset).filter((v) => v.name !== focus && hidden.has(v.name));
-  return [...variables.filter((v) => v.kind === 'built'), ...variables.filter((v) => v.kind !== 'built')].map((v) =>
-    releasable.has(v.name)
-      ? { name: v.name, ref: v.ref, reason: `every value falls inside one group of ${focus}`, releasable: true }
-      : { name: v.name, ref: v.ref, reason: reasonOf(dataset, v, hidden), releasable: false },
-  );
+  return [...variables.filter((v) => v.kind === 'built'), ...variables.filter((v) => v.kind !== 'built')].map((v) => {
+    const parent = releasable.get(v.name);
+    if (parent === null) return { name: v.name, ref: v.ref, reason: `every value falls inside one group of ${focus}`, releasable: true };
+    return { name: v.name, ref: v.ref, reason: parent === undefined ? reasonOf(dataset, v, hidden) : `hidden with ${parent}`, releasable: false };
+  });
 }
 
 function reasonOf(dataset: Dataset, v: Variable, hidden: ReadonlySet<string>): string {

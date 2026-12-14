@@ -414,7 +414,7 @@ type Thread = {
   lockLog: { at: string; runId: string | null; openCards: string[]; reason?: string }[];  // runId null = unlocked; reason: the answer to Why switch (4.3)
   cards: CardState[];           // reasoning answers, and the Estimand page's confirmation of the terms built from the variable of interest, for that variable on that dataset (5.4); testable statuses come from the current run's tests
   robustness: Record<string, { runId: string; standard?: true }[]>;  // rows by the locked run they were added under (5.8); standard: a row the app filled in that the user hasn't promoted themselves
-  released: string[];           // the columns the user released in the confirm step, by their names in the variable of interest's frame (5.1)
+  released: string[];           // the columns the user released in the confirm step, by their names in the loaded file, before any Rename, as the variable of interest is (5.1)
 };
 type Estimand = { text: string; outcome: VariableRef | null; focus: VariableRef | null; unit: string | null; reading: "causal" | "association" | null; expected: { sign: "+" | "-" | "0" | "?"; why?: string; at: string } | null };  // text: its question in one line; reading: null until chosen; focus: the variable of interest, a column or a built term (5.4)
 type VariableRef = { column: string } | { term: string; dummy?: string };  // column: its name in the loaded file, before any Rename; term: a built term's recipe id, which survives renaming the term; dummy: for a dummies recipe, the id of the one dummy the estimand is about (5.4: one coefficient). A rename never changes which variable an estimand is about, so rule 5 keeps hiding it under its new name

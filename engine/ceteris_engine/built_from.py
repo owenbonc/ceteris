@@ -14,7 +14,6 @@ from .io import _SINGLE, _decimal_places, _error, _matches, _power, _screen
 
 type _Rows = np.ndarray | slice
 type _Form = Callable[[np.ndarray, float], tuple[np.ndarray, np.ndarray]]
-# exact: a form on the list other than a nesting, never releasable; nested: a nesting or a coded category (5.1).
 type _Kind = Literal["exact", "nested"] | None
 _ALL = slice(None)
 # A product's first pass reads every this-many-th row of its support, which rules out most columns at little cost.
@@ -32,11 +31,12 @@ def built_from(frame: pd.DataFrame, focus: list[str], released: Iterable[str] = 
     columns = _Columns(frame, seeds)
     exact = columns.grow(set(seeds), lambda c, h: columns.kind(c, h) == "exact")
     hidden = columns.grow(exact, lambda c, h: columns.kind(c, h) is not None)
-    # A release can't touch what exact forms hide: they join whatever is released.
     free = set(released)
-    after = columns.grow(
-        set(seeds), lambda c, h: columns.kind(c, h) == "exact" or (c not in free and columns.kind(c, h))
-    )
+
+    def joins_after_release(c: str, h: str) -> bool:
+        return columns.kind(c, h) == "exact" or (c not in free and columns.kind(c, h) is not None)
+
+    after = columns.grow(set(seeds), joins_after_release)
     return {
         "built": [name for name in frame.columns if name in after and name not in focus],
         "releasable": [name for name in frame.columns if name in hidden and name not in exact],
@@ -147,7 +147,6 @@ class _Columns:
         self.kinds: dict[tuple[str, str], _Kind] = {}
 
     def grow(self, start: set[str], joins: Callable[[str, str], object]) -> set[str]:
-        """start and every varying column that joins through a column already in, until none does."""
         hidden, fresh = set(start), list(start)
         while fresh:
             fresh = [c for c in self.varying if c not in hidden and any(joins(c, h) for h in fresh)]

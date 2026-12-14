@@ -182,25 +182,25 @@ def _dummies(frame: pd.DataFrame, kinds: dict[str, ColumnKind], targets: list[st
         }
         if not held:
             continue
-        # A row where the target is 0 and its inputs take the held categories rules a candidate out: a few of those
-        # rows rule out most candidates, and only the rest are read on every row.
         names = list(held)
         zeros = np.flatnonzero(y == 0)
         rows = zeros[_screen(zeros.size)]
         hits = (matrix[np.ix_(rows, [position[name] for name in names])] == [held[name] for name in names]).astype(
             np.float32
         )
-        clear = hits.T @ hits == 0
+        never_together = hits.T @ hits == 0
         index = {name: i for i, name in enumerate(names)}
         # A binary column's own 1 would make the target equal to it, which is no recipe (5.1).
         singles = [
             (name,)
             for name in held
-            if not (kinds[name] == "binary" and codes[name][1][held[name]] == 1) and clear[index[name], index[name]]
+            if not (kinds[name] == "binary" and codes[name][1][held[name]] == 1)
+            and never_together[index[name], index[name]]
         ]
         paired = [index[name] for name in held if kinds[name] != "numeric"]
         pairs = [
-            (names[paired[i]], names[paired[j]]) for i, j in np.argwhere(np.triu(clear[np.ix_(paired, paired)], 1))
+            (names[paired[i]], names[paired[j]])
+            for i, j in np.argwhere(np.triu(never_together[np.ix_(paired, paired)], 1))
         ]
         for chosen in [*singles, *pairs]:
             if _only_where(y, [(codes[name][0], held[name]) for name in chosen]):

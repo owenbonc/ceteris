@@ -17,7 +17,7 @@ import type {
   Visibility,
 } from '@ceteris/contracts';
 import type { EstimateResult, HelperResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
-import { columnRecipes, datasetColumns, datasetOf, hiddenFrom, sameValue, variableName, type BuiltColumn } from '@ceteris/project';
+import { columnName, columnRecipes, datasetColumns, datasetOf, hiddenFrom, sameValue, variableName, type BuiltColumn } from '@ceteris/project';
 import type { EngineClient } from './client';
 import { helperTerms, helperView, runView, testTerms, testView, visibility } from './mask';
 
@@ -46,7 +46,7 @@ type RunContext = {
   recipesNow: Record<string, ColumnRecipe>;
   /** Those and every recipe the columns had before, which rule 5 hides through. */
   columns: BuiltColumn[];
-  /** The columns the user released in the confirm step (5.1). */
+  /** The columns the user released in the confirm step (5.1), under the run's frame names. */
   released: string[];
 };
 
@@ -72,7 +72,7 @@ function contextOf(project: Project, runId: string): RunContext {
     smallSample: thread.smallSample,
     recipesNow: columnRecipes(dataset.meta.columns, clean),
     columns: datasetColumns(dataset, clean),
-    released: thread.released,
+    released: thread.released.map((column) => columnName(column, clean)),
   };
 }
 
