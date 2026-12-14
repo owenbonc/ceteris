@@ -35,6 +35,8 @@ let n = 526;
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 // The pipelines with a Clean filter on, whose frames hold 100 rows fewer.
 const filtered = new Set<string>();
+// The pipelines with a Clean filter on female, whose estimates the engine refuses.
+const refused = new Set<string>();
 let explanations: 'concise' | 'detailed' = 'concise';
 let written: Project | undefined;
 let writes = 0;
@@ -42,6 +44,7 @@ let asked: { type: string; payload: Record<string, unknown> }[] = [];
 // An estimate held until the test lets it finish, to see the step while it runs.
 let held: Promise<void> | null = null;
 const FAILS = { kind: 'bad-request' as const, message: 'Cluster-robust SEs need more clusters than slopes.' };
+const REFUSED = { kind: 'bad-request' as const, message: 'female is the same for every row left.' };
 function engine(type: string, payload: Record<string, unknown>): unknown {
   asked.push({ type, payload });
   switch (type) {
@@ -62,6 +65,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       return { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns };
     case 'applyPipeline': {
       if ((payload.clean as CleanBlock[]).some((b) => b.kind === 'filter' && b.enabled)) filtered.add(digest(payload.clean));
+      if ((payload.clean as CleanBlock[]).some((b) => b.kind === 'filter' && b.enabled && b.params.column === 'female')) refused.add(digest(payload.clean));
       const terms = (payload.terms as { name: string }[]).map((t) => ({
         name: t.name,
         kind: 'numeric',
@@ -83,6 +87,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
     case 'estimate': {
       const spec = payload.spec as ModelSpec;
       if (spec.se === 'cluster' && spec.clusterBy === 'wage') return { failure: FAILS };
+      if (refused.has((payload.key as FrameKey).pipeline)) return { failure: REFUSED };
       const hc3 = (se: number) =>
         payload.smallSample && spec.se !== 'cluster'
           ? {
@@ -618,9 +623,70 @@ describe('Model', () => {
       expect(written?.threads[0]?.lockedRunId).toBeNull();
     });
     expect(written?.runs.map((r) => r.id)).toContain(runId);
+    await waitFor(() => {
+      expect(document.querySelector('.res-run')?.textContent).toMatch(/^Run 2:/);
+    });
+    for (const secret of secrets) expect(page()).not.toContain(secret);
   });
 
-  test('estimating never unlocks: a locked estimand stays locked when another model is estimated', async () => {
+  test('an estimate on changed data that fails leaves the lock as it was, from Estimate and from the SE chip (5.5)', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    const runId = written?.runs[0]?.id ?? '';
+    await act(() => store.actions.lock(threadId, runId, []));
+    first.unmount();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'f1', enabled: true, kind: 'filter', params: { column: 'female', op: '>', value: 0 } }]));
+    show(threadId);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Estimate' }));
+    await screen.findByText(REFUSED.message);
+    expect(written?.threads[0]?.lockedRunId).toBe(runId);
+    const tries = asked.filter((a) => a.type === 'estimate').length;
+    await pickSe('HC0');
+    await waitFor(() => {
+      expect(asked.filter((a) => a.type === 'estimate').length).toBeGreaterThan(tries);
+    });
+    await waitFor(() => {
+      expect(seChip()).toHaveProperty('disabled', false);
+    });
+    expect(written?.threads[0]?.lockedRunId).toBe(runId);
+    expect(written?.runs).toHaveLength(1);
+  });
+
+  test('an edit that leaves the locked equation as it was keeps the lock on changed data, until it is estimated (4.3, 5.5)', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    await add('tenure');
+    const runId = written?.runs[0]?.id ?? '';
+    await act(() => store.actions.lock(threadId, runId, []));
+    first.unmount();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'f1', enabled: true, kind: 'filter', params: { column: 'wage', op: '>', value: 0 } }]));
+    show(threadId);
+    within(equation())
+      .getByRole('button', { name: /^tenure\./ })
+      .focus();
+    await userEvent.setup().keyboard('{Delete}');
+    expect(line()).toEqual(['educ', 'exper']);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(written?.threads[0]?.lockedRunId).toBe(runId);
+  });
+
+  test('a column the run uses renamed in Clean reads as a data change, not an equation change (5.5)', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    first.unmount();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'exper', to: 'experience' } }]));
+    show(threadId);
+    expect(line()).toEqual(['educ', 'experience']);
+    expect(screen.getByText(/^Data changed since Run 1\. Showing Run 1\./)).toBeTruthy();
+  });
+
+  test('estimating on the same data never unlocks: a locked estimand stays locked when another model is estimated', async () => {
     const threadId = await ready();
     const first = show(threadId);
     await add('exper');

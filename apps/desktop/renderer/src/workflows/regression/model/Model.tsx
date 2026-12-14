@@ -4,7 +4,7 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
-import { builtFrom, changedSince, columnName, frameLogs, logColumns, refOf, runName, sameRef, sameValue, variableName } from '@ceteris/project';
+import { builtFrom, changedSince, columnName, frameLogs, logColumns, refOf, runName, sameRef, sameValue, termsNow, variableName } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, useSession, useShownRun } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
@@ -153,7 +153,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const estimated = runs.length > 0 && run !== null;
   const specOf = (regressors: string[], choice: SeChoice): ModelSpec => ({ outcome, regressors, ...choice });
   const since = run && changedSince(project, dataset, run, specOf(terms, se));
-  const stale = since === null || since.equation || since.data;
+  const stale = !since || since.equation || since.data;
   const shown = view?.runId === run?.id ? view : null;
   const looked = runs.some((r) => r.lookedAt !== undefined);
   const number = (r: Run) => runs.indexOf(r) + 1;
@@ -273,15 +273,21 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     announce(`Moved ${term} to place ${String(next.indexOf(term) + 1)} of ${String(next.length)}.`);
   };
 
-  /** Estimates the model; its triggers wait while it runs. True when it succeeded. A locked model whose data changed unlocks (5.5). */
+  /**
+   * Estimates the model; its triggers wait while it runs. True when it succeeded. A locked model whose data changed
+   * unlocks once the estimate succeeds, so a failed one keeps the lock (5.5); the new run starts hidden either way (rule 5).
+   */
   const estimate = async (regressors: string[], choice: SeChoice): Promise<boolean> => {
     const first = runs.length === 0;
     if (first && card.current) top.current = card.current.getBoundingClientRect().top;
     setBusy(true);
     try {
       const spec = specOf(regressors, choice);
-      if (locked && changedSince(project, dataset, locked, spec).data) await actions.unlock(thread.id);
       const result = await actions.estimate(thread.id, spec, run?.id);
+      if (locked && changedSince(project, dataset, locked, spec).data) {
+        await actions.unlock(thread.id);
+        actions.showRun(thread.id, result.run.id);
+      }
       setReopened(result.reopened ? result.run.id : null);
       setView(result.view);
       setWarnings(result.warnings);
@@ -379,7 +385,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     grouping: clusterable.filter((c) => grouping.has(c.kind)).map((c) => c.name),
     other: clusterable.filter((c) => !grouping.has(c.kind)).map((c) => c.name),
   };
-  const change = run ? describeChange(terms, run.spec.regressors) : '';
+  const change = run ? describeChange(terms, termsNow(project, dataset, run)) : '';
 
   const equationCard = (
     <section ref={card} className="card eq-card" aria-label="Equation">
@@ -420,7 +426,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   );
 
   let notice: ReactNode = null;
-  if (run && since && stale)
+  if (since && stale)
     notice = (
       <CardNote>
         {since.equation && since.data ? 'Equation and data' : since.data ? 'Data' : 'Equation'} changed since Run {number(run)}

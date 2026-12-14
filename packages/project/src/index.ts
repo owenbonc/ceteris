@@ -20,7 +20,7 @@ import {
   type Thread,
   type VariableRef,
 } from '@ceteris/contracts';
-import { columnName, refOf, sameRef, termNames } from './variables';
+import { columnName, refOf, sameRef, termNames, variableName } from './variables';
 
 export { builtFrom, columnName, frameLogs, logColumns, refOf, sameRef, termNames, variableName, type LogColumn } from './variables';
 export { datasetLabel, projectStage, projectSummary } from './summary';
@@ -613,18 +613,29 @@ export function runName(project: Project, run: Run): string {
 }
 
 /**
- * What differs between the run on screen and the model as it now stands (5.5). equation: its terms, as a set, or SE type;
- * data: the dataset's Clean pipeline or the recipe of one of the run's terms, against the run's snapshots. The snapshots
- * are what the engine's hashes are taken of, so comparing them is comparing the hashes.
+ * What differs between the run on screen and the model as it now stands (5.5). equation: its terms, as a set under
+ * today's names, or SE type; data: the enabled Clean blocks, in order and without their ids, or the recipe of the run's
+ * outcome or one of its terms, against the run's snapshots. A disabled block or a block's id changes no row or value.
  */
 export function changedSince(project: Project, dataset: Dataset, run: Run, spec: ModelSpec): { equation: boolean; data: boolean } {
   const recipes = project.recipes[run.recipeHash];
+  const rows = (clean: CleanBlock[] | undefined) => clean?.flatMap(({ id: _id, ...block }) => (block.enabled ? [block] : []));
   return {
-    equation: asSet(spec.regressors) !== asSet(run.spec.regressors) || seLabel(spec) !== seLabel(run.spec),
+    equation: asSet(spec.regressors) !== asSet(termsNow(project, dataset, run)) || seLabel(spec) !== seLabel(run.spec),
     data:
-      !sameValue(project.pipelines[run.pipelineHash], dataset.clean) ||
+      !sameValue(rows(project.pipelines[run.pipelineHash]), rows(dataset.clean)) ||
       [run.spec.outcome, ...run.spec.regressors].some((term) => !sameValue(recipeFor(recipes, term), recipeFor(dataset.terms, term))),
   };
+}
+
+/** The run's terms under the dataset's names as they stand: a column renamed in Clean since the run by its new name. */
+export function termsNow(project: Project, dataset: Dataset, run: Run): string[] {
+  const clean = project.pipelines[run.pipelineHash] ?? dataset.clean;
+  const recipes = project.recipes[run.recipeHash] ?? dataset.terms;
+  return run.spec.regressors.map((term) => {
+    const ref = refOf(term, dataset.meta.columns, clean, recipes);
+    return (ref && variableName(ref, dataset.clean, dataset.terms)) ?? term;
+  });
 }
 
 export function noteRun(project: Project, { runId, note }: { runId: string; note: string }): Project {
