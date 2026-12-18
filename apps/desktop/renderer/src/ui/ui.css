@@ -173,7 +173,6 @@
 .kbd {
   display: inline-block;
   border: 1px solid var(--nc);
-  border-bottom-width: 2px;
   border-radius: 6px;
   padding: 0 6px;
   font: inherit;

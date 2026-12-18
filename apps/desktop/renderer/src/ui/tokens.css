@@ -21,6 +21,9 @@
   --rz: #3f4aa8;
   --nc: #857c93;
   --mark: #5b6bd0;
+  /* The variable of interest's name, as gradient text on white only (DESIGN.md, the No-Text Rule's exception). */
+  --focus-from: #b0327c;
+  --focus-to: #6b3fa0;
   --aurora: linear-gradient(115deg, var(--pink), var(--lav) 33%, var(--peri) 66%, var(--blue));
   /* Each lit element shows one stretched section of the aurora, never the full sweep. The selected slice stays light
      pink for most of the element and turns toward lavender only in its last part (Owen, December 13). */
@@ -41,14 +44,14 @@
   --ease-flip: cubic-bezier(0.2, 0.8, 0.2, 1);
 
   /* Type scale (DESIGN.md Typography). */
-  --text-xs: 12px;
-  --text-sm: 13px;
-  --text-md: 14px;
-  --text-lg: 16px;
-  --text-composer: 17px;
-  --text-title: 18px;
-  --text-headline: 20px;
-  --text-display: 32px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-lg: 14px;
+  --text-composer: 16px;
+  --text-title: 17px;
+  --text-headline: 18px;
+  --text-display: 28px;
 
   /* Spacing steps; control paddings between them (7, 9, 10, 14, 18px) are optical and stay in their rules. */
   --space-1: 4px;
