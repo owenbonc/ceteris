@@ -200,7 +200,7 @@ test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean c
   await page.getByRole('button', { name: 'Next: Model' }).click();
   await page.getByRole('button', { name: 'Estimate', exact: true }).click();
   await expect(page.locator('.res-table')).toBeVisible({ timeout: 60_000 });
-  await expect(page.locator('.res-stats')).toContainText('n = 526');
+  await expect(page.locator('.res-pairs dd').first()).toHaveText('526');
 
   // A Clean change after a run: Model says so and estimates on the new data; the old data reopens its run (5.5).
   const toggleFilter = async () => {
@@ -213,13 +213,13 @@ test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean c
   await toggleFilter();
   await expect(page.getByText('Data changed since Run 1. Showing Run 1.')).toBeVisible();
   await page.getByRole('button', { name: 'Estimate', exact: true }).click();
-  await expect(page.locator('.res-stats')).toContainText('n = 520', { timeout: 60_000 });
+  await expect(page.locator('.res-pairs dd').first()).toHaveText('520', { timeout: 60_000 });
   await expect(page.getByText(/changed since Run/)).toHaveCount(0);
   await toggleFilter();
   await expect(page.getByText('Data changed since Run 2. Showing Run 2.')).toBeVisible();
   await shoot('model-data-changed');
   await page.getByRole('button', { name: 'Estimate', exact: true }).click();
-  await expect(page.locator('.res-stats')).toContainText('n = 526', { timeout: 60_000 });
+  await expect(page.locator('.res-pairs dd').first()).toHaveText('526', { timeout: 60_000 });
   await expect(page.locator('.res-run')).toHaveText(/^Run 1:/);
   await expect(page.getByText(/changed since Run/)).toHaveCount(0);
 

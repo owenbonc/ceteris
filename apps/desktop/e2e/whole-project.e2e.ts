@@ -192,14 +192,14 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   await look('the lock dialog');
   await dialog.getByRole('button', { name: /^Lock/ }).click();
   await expect(heading('Result')).toBeVisible({ timeout: 60_000 });
-  await expect(page.locator('.result-numbers')).toContainText('educ', { timeout: 60_000 });
+  await expect(page.locator('.result-row')).toContainText('educ', { timeout: 60_000 });
   afterLock = `${await page.content()}\n${await page.locator('body').ariaSnapshot()}`;
   await page.getByRole('button', { name: /^Is a coefficient different from a value/ }).click();
   await tester.getByRole('combobox', { name: 'Coefficient' }).click();
   await page.getByRole('option', { name: 'educ', exact: true }).click();
   await tester.getByRole('textbox', { name: 'Value' }).fill('0.1');
   await tester.getByRole('button', { name: 'Run test' }).click();
-  await expect(page.locator('.tl-item')).toContainText('one-sided p', { timeout: 60_000 });
+  await expect(page.locator('.tl-item')).toContainText('One-sided p', { timeout: 60_000 });
 
   await button(/Next: Robustness/).click();
   await expect(heading('Robustness')).toBeVisible();
@@ -235,7 +235,7 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   await expect(heading('Model')).toBeVisible();
   for (const [i] of project.runs.entries()) await expect(history.getByRole('checkbox', { name: `Compare Run ${String(i + 1)}` })).toBeVisible({ timeout: 60_000 });
   await step('Result').click();
-  await expect(page.locator('.result-numbers')).toContainText('educ', { timeout: 60_000 });
+  await expect(page.locator('.result-row')).toContainText('educ', { timeout: 60_000 });
 
   // Rule 5: before the lock no run's hidden numbers were on Model, History, Check or the dialog, in text, attributes or
   // accessible names, in either format the UI prints them; after it Result shows the locked run's.

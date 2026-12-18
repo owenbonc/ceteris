@@ -191,7 +191,7 @@ test('Example 7.6 locked: read Result, test a hypothesis about educ, the standar
   await shoot('test-builder');
   await builder.getByRole('button', { name: 'Run test' }).click();
   await expect(page.locator('.tl-item')).toContainText('educ', { timeout: 60_000 });
-  await expect(page.locator('.tl-item')).toContainText('one-sided p');
+  await expect(page.locator('.tl-item')).toContainText('One-sided p');
   await shoot('tested');
 
   await page.getByRole('button', { name: /Next: Robustness/ }).click();
