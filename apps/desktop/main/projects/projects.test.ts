@@ -368,6 +368,19 @@ describe('opening a project', () => {
     await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toThrow('doesn’t open as a zip');
   });
 
+  it('reopens a project saved with no dataset, as it was saved', async () => {
+    const project = createProject({ id: 'q1', name: 'Untitled', track: 'question-first', now: at(0) });
+    await invoke('project:create', { project, groupId: null });
+    const file = path.join(dir, 'q.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'q1', as: false, analysis: '', versions });
+    await invoke('project:close', { projectId: 'q1', analysis: '', versions, place: null });
+    expect(await readdir(path.join(userData, 'working'))).toEqual([]);
+    main = handlers();
+    await expect(invoke('project:open', { path: file, groupId: null, versions })).resolves.toMatchObject({ project, path: file, log: [] });
+    expect(projects.isOpen()).toBe(true);
+  });
+
   it('warns when the file was saved with other library versions', async () => {
     const file = await saved();
     const opened = await invoke('project:open', { path: file, groupId: null, versions: { ...versions, pandas: '3.1.0' } });
