@@ -315,7 +315,7 @@ A project is saved as one file, `.ctrs`, built the way careful empirical work is
 | --- | --- |
 | `data/` | Every dataset of the project exactly as loaded, never modified, each with its SHA-256 hash |
 | `recipe.json` | The Clean pipeline and term recipe snapshots by hash, estimands with expected signs, model specs, card answers |
-| `log.jsonl` | Append-only log of every dataset added, estimand started, dataset picked for an estimand, run, look, lock, unlock, promotion to a robustness row (marked standard when the app added it, 5.8), sample change, and release, tick back or clearing of a column on an Estimand page (5.4), with timestamps. Entries are never edited. |
+| `log.jsonl` | Append-only log of every dataset added, estimand started, dataset picked for an estimand, run, look, lock, unlock, promotion to a robustness row (marked standard when the app added it, 5.8), sample change, and release, tick back or clearing of a column on an Estimand page (5.4), each naming the dataset whose column it is, so the report names it by that dataset's names, with timestamps. Entries are never edited. |
 | `results.json` | Every run's full results and test results, by run id, for anyone checking the file without Ceteris: its `EstimateResult` and its tests as `{ request, result }` pairs. The app refits instead of reading them. When the small-sample rule switches on for an estimand, the refit runs each run's recorded tests again, so the file never holds a test computed under the earlier setting (rule 10). |
 | `analysis.py` | The exported script (5.10), regenerated on every save |
 | `versions.json` | The app's version and every library version the engine reports (Python, Pyodide, NumPy, SciPy, pandas, statsmodels, patsy) |
