@@ -464,14 +464,18 @@ def test_a_clustered_models_marginal_effect_mde_follows_the_cluster_se_in_a_smal
     detects(result, 100 * np.expm1(2.8 * combined_se(reference, {"exper": 1, "expersq": 2 * mean})), "percent", mean)
 
 
-def test_the_mde_reads_no_estimate(wage1):
-    # Flipping the outcome's sign flips every estimate and leaves every SE, so the mde can't change (rule 5).
+@pytest.mark.parametrize("shift", [-50.0, 50.0])
+def test_the_mde_reads_no_estimate(wage1, shift):
+    # y + c·x moves x's estimate by c and leaves the residuals, so every SE stays and the mde can't change (rule 5).
     columns = {"expersq": {"kind": "power", "inputs": ["exper"], "params": {"power": 2}}}
-    regressors = ["educ", "exper", "expersq"]
-    model = {"outcome": "wage", "regressors": regressors, "se": "HC1"}
-    up = estimate(wage1, model, focus="exper", small_sample=False, columns=columns)
-    down = estimate(wage1.assign(wage=-wage1.wage), model, focus="exper", small_sample=False, columns=columns)
-    assert up["mde"] | {"value": pytest.approx(down["mde"]["value"], rel=1e-12)} == down["mde"]
+    model = {"outcome": "wage", "regressors": ["educ", "exper", "expersq"], "se": "HC1"}
+    before = estimate(wage1, model, focus="exper", small_sample=False, columns=columns)
+    after = estimate(
+        wage1.assign(wage=wage1.wage + shift * wage1.exper), model, focus="exper", small_sample=False, columns=columns
+    )
+    moved = [next(c["estimate"] for c in result["coefs"] if c["term"] == "exper") for result in (before, after)]
+    assert moved[1] - moved[0] == pytest.approx(shift)
+    assert after["mde"] == before["mde"] | {"value": pytest.approx(before["mde"]["value"], rel=1e-12)}
 
 
 def test_with_a_square_and_an_interaction_the_effect_is_at_both_means_and_names_no_single_one(wage1):
