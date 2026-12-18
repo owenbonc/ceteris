@@ -1,6 +1,6 @@
 // The testable cards' bodies (MLR.1, MLR.3, MLR.5, MLR.6) and the influential points, from the run's masked view, its
-// diagnostics and the engine's diagnose result. Each leads with a short line in words; numbers follow, at 4 significant
-// figures or at full precision in the expanded view. A long table scrolls inside itself under its pinned headings.
+// diagnostics and the engine's diagnose result. Each leads with a short line in words; numbers follow, in section 10's
+// formats or to 8 significant digits in the expanded view. A long table scrolls inside itself under its pinned headings.
 import type { DiagnoseResult, RunView, TestKind, TestView } from '@ceteris/contracts';
 import { Skeleton } from '../../../ui/card';
 import { Teach } from '../../../ui/explain';

@@ -146,11 +146,18 @@
   margin: 0 var(--space-3) 0 0;
   text-align: right;
 }
-.res-ftable :is(th, td) {
+.res-ftable {
+  width: auto;
+}
+.res-fit .res-ftable :is(th, td) {
   padding-block: 0 2px;
   border-bottom: 0;
+  line-height: inherit;
 }
-.res-ftable th[scope='row'] {
+.res-fit .res-ftable td {
+  font-size: inherit;
+}
+.res-fit .res-ftable th[scope='row'] {
   font-size: inherit;
   font-weight: 400;
   color: var(--ink-2);
@@ -297,6 +304,8 @@
 }
 /* A test's statistics: one row per SE type, as Check's own test table. */
 .tl-stats {
+  align-self: flex-start;
+  width: auto;
   margin-top: var(--space-1);
 }
 .tl-stats :is(th, td) {
