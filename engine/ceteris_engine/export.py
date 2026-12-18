@@ -27,7 +27,7 @@ from .clean import _OPS
 from .contracts import CleanBlock, Project, TermRecipe
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
-# Pyodide loads python-calamine only for an XLSX file, so the engine can't report it; tests/test_pins.py checks it.
+# Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
 
 # What every script runs before its runs: the version check, then the engine's semantics as plain functions.
@@ -92,7 +92,7 @@ def load(hash, name, fmt):
         except UnicodeDecodeError:
             # Excel on Windows saves CSV in its own code page.
             frame = read_csv(data, "cp1252")
-    elif fmt == "xlsx":
+    elif fmt in ("xlsx", "xls"):
         frame = pd.read_excel(BytesIO(data), engine="calamine", keep_default_na=False, na_values=[""])
     else:
         try:
@@ -353,7 +353,7 @@ def export_python(project: Project) -> str:
     re-estimates every run, pinned to the library versions the app uses."""
     versions = {"python": platform.python_version()} | {name: lib.__version__ for name, lib in _LIBRARIES.items()}
     pins = " ".join(f"{name}=={version}" for name, version in versions.items() if name != "python")
-    if any(dataset["meta"]["format"] == "xlsx" for dataset in project["datasets"]):
+    if any(dataset["meta"]["format"] in ("xlsx", "xls") for dataset in project["datasets"]):
         pins += f" python-calamine=={CALAMINE}"
     parts = [
         _PRELUDE.substitute(

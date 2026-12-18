@@ -16,7 +16,7 @@ import pytest
 import scipy
 import statsmodels
 from regression.reference import EXAMPLE_76
-from test_io import dta, xlsx
+from test_io import XLS, dta, xlsx
 
 from ceteris_engine import EngineError, protocol
 from ceteris_engine.export import CALAMINE, export_python
@@ -382,7 +382,14 @@ def test_dta_and_xlsx_datasets_load_as_the_engine_reads_them(tmp_path):
     assert re.search(r"^#     pip install .* python-calamine==\d", check(f), re.M)
 
 
-def test_only_a_project_with_an_xlsx_dataset_pins_python_calamine(tmp_path):
+def test_an_xls_dataset_loads_as_the_engine_reads_it(tmp_path):
+    f = Fixture(tmp_path)
+    thread = f.thread(f.dataset("synthetic.xls", "xls", XLS.read_bytes()), {"column": "educ"}, small_sample=True)
+    f.run(thread, "educ", {"outcome": "wage", "regressors": ["educ"], "se": "HC1"})
+    assert re.search(r"^#     pip install .* python-calamine==\d", check(f), re.M)
+
+
+def test_only_a_project_with_an_excel_dataset_pins_python_calamine(tmp_path):
     f = Fixture(tmp_path)
     data = f.dataset("synthetic.csv", "csv", synthetic().to_csv(index=False).encode())
     f.run(
