@@ -51,7 +51,7 @@ const results: RunResults = {
     adjR2: 0.312,
     f: { stat: 80.4, p: 0.0001, df: [1, 0], robust: true },
     seType: 'HC1',
-    mde: 0.0213,
+    mde: { value: 0.0213, se: 0.0074, unit: 'level' },
   },
   tests: [],
 };
@@ -328,7 +328,7 @@ describe('results.json', () => {
     const record = (result: RunResults['result'], tests: RunResults['tests']) => invoke('project:recordResults', { projectId: 'p1', runId: 'A', results: { result, tests } });
     await record(results.result, [{ request: reset, result: outcome('reset', 1) }]);
     await record(results.result, [{ request: linear, result: outcome('linear', 2) }]);
-    const refit = { ...results.result, mde: 0.03 };
+    const refit = { ...results.result, mde: { value: 0.03, se: 0.0074, unit: 'level' as const } };
     await record(refit, []);
     await record(refit, [{ request: { value: 0, combination: [{ weight: 1, term: 'educ' }], kind: 'linear' }, result: outcome('linear', 3) }]);
 

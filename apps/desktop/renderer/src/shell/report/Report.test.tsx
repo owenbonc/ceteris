@@ -80,7 +80,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
         adjR2: s.r2 - 0.001,
         f: { stat: 65.43 * k, p: 0.00001, df: [k, 520], robust: true },
         seType: spec.se,
-        mde: 0.0207,
+        mde: { value: 0.0207, se: 0.0074, unit: 'level' },
       };
     }
     case 'builtFromFocus':

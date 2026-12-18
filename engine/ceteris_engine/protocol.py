@@ -216,8 +216,14 @@ def _built_from_focus(p: dict[str, Any]) -> BuiltFromFocusResult:
 
 
 def _estimate(p: dict[str, Any]) -> Any:
+    held = _frame(p)
     return estimate.estimate(
-        _frame(p).frame, _spec(p, "spec"), focus=_text(p, "focus"), small_sample=_flag(p, "smallSample")
+        held.frame,
+        _spec(p, "spec"),
+        focus=_text(p, "focus"),
+        small_sample=_flag(p, "smallSample"),
+        recipes=held.recipes,
+        columns=_column_recipes(p),
     )
 
 
