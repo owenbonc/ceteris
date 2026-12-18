@@ -3,7 +3,7 @@
 // full table. Only the locked run is shown, and only what its masked view carries (rule 5), with Check's line when the
 // data changed since it.
 import type { Dataset, Project, Run, RunView, TestRequest, Thread } from '@ceteris/contracts';
-import { builtFrom, columnRecipes, datasetColumns, modelLabel } from '@ceteris/project';
+import { builtFrom, columnRecipes, datasetColumns, frameOf, modelLabel } from '@ceteris/project';
 import { useEffect, useState } from 'react';
 import { actions, useSession } from '../../../state';
 import { Button, IconButton } from '../../../ui/buttons';
@@ -34,7 +34,7 @@ import {
   type TestItem,
   type TestOf,
 } from '../shared';
-import { LockedBar, NoLockedModel, focusIn, frameOf, seOf } from './locked';
+import { LockedBar, NoLockedModel, focusIn, seOf } from './locked';
 import { conclusionOf, foundSign, signWord, sizeOf } from './reading';
 
 export function Result({ threadId }: { threadId: string }) {
@@ -79,7 +79,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const [builder, setBuilder] = useState<Ask | null>(null);
   const [expanded, setExpanded] = useState<'reading' | 'tests' | 'table' | null>(null);
   const [classical, setClassical] = useDraft(key, 'classical', false);
-  const { clean, recipes } = frameOf(project, dataset, locked);
+  const { clean, terms: recipes } = frameOf(project, dataset, locked);
   const focusTerms = builtFrom(focus, recipes, datasetColumns(dataset, clean));
   const outcome = locked.spec.outcome;
   const loadedOutcome = columnRecipes(dataset.meta.columns, clean)[outcome];

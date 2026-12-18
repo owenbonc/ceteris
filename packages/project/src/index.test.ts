@@ -538,6 +538,20 @@ describe('runs', () => {
     expect(runName(story.project, story.project.runs[1] as Run)).toBe('SE: HC3; Renamed: expersq → exper2');
   });
 
+  it('counts a run whose Clean or recipe snapshot the project lost as on changed data, so it never reopens (5.5)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.apply(record(story, run('A', ['educ']), 526, [], terms));
+    const [a] = story.project.runs;
+    if (!a) throw new Error('no run');
+    const dataset = { ...story.project.datasets[0], clean: [], terms } as Dataset;
+    expect(changedSince(story.project, dataset, a, spec(['educ'])).data).toBe(false);
+    for (const lost of [{ pipelines: {} }, { recipes: {} }]) {
+      const project = { ...story.project, ...lost };
+      expect(changedSince(project, dataset, a, spec(['educ'])).data).toBe(true);
+      expect(findRunNow(project, dataset, 't1', spec(['educ']))).toBeUndefined();
+    }
+  });
+
   it('counts two blocks on rows swapped, where their order matters, as a data change (5.5)', () => {
     const story = new Story().dataset().estimand('t1', 2);
     const filter: CleanBlock = { id: 'f1', enabled: true, kind: 'filter', params: { column: 'tenure', op: '>', value: 0 } };

@@ -627,7 +627,7 @@ export function claimRun(project: Project, { runId, n, now }: { runId: string; n
 const plural = (count: number, word: string) => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
 
 /** The dataset as the run's snapshots built it: its Clean pipeline and term recipes then. */
-const frameOf = (project: Project, dataset: Dataset, run: Run): Dataset => ({
+export const frameOf = (project: Project, dataset: Dataset, run: Run): Dataset => ({
   ...dataset,
   clean: project.pipelines[run.pipelineHash] ?? dataset.clean,
   terms: project.recipes[run.recipeHash] ?? dataset.terms,
@@ -713,11 +713,12 @@ export function changedSince(project: Project, dataset: Dataset, run: Run, spec:
   const clean = project.pipelines[run.pipelineHash];
   const recipes = project.recipes[run.recipeHash];
   const now = specNow(project, dataset, run);
-  const then = clean && recipes && { ...dataset, clean, terms: recipes };
+  const then = { ...dataset, clean: clean ?? [], terms: recipes ?? [] };
   return {
     equation: now.outcome !== spec.outcome || asSet(spec.regressors) !== asSet(now.regressors) || seLabel(spec) !== seLabel(now),
     data:
-      !then ||
+      !clean ||
+      !recipes ||
       !sameValue(now, run.spec) ||
       !sameValue(rowsWork(then), rowsWork(dataset)) ||
       !sameValue(recipesRead(then, [run.spec.outcome, ...run.spec.regressors]), recipesRead(dataset, [now.outcome, ...now.regressors])),

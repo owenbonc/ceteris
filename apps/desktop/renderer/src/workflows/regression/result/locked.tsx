@@ -1,7 +1,7 @@
 // What Result and Robustness share: they show the estimand's locked model (thread.lockedRunId) and nothing else, say
 // what they need when there is none (4.2), and end in the same bar.
 import type { Dataset, ModelSpec, Project, Run, Thread } from '@ceteris/contracts';
-import { variableName } from '@ceteris/project';
+import { frameOf, variableName } from '@ceteris/project';
 import type { ReactNode } from 'react';
 import { actions } from '../../../state';
 import { Button } from '../../../ui/buttons';
@@ -16,16 +16,10 @@ export const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hou
 /** The model's SE type as its chip names it. */
 export const seOf = (spec: ModelSpec) => seChoiceLabel(spec.se === 'cluster' ? { se: 'cluster', clusterBy: spec.clusterBy } : { se: spec.se });
 
-/** The run's own Clean pipeline and term recipes, from its snapshots. */
-export const frameOf = (project: Project, dataset: Dataset, run: Run) => ({
-  clean: project.pipelines[run.pipelineHash] ?? dataset.clean,
-  recipes: project.recipes[run.recipeHash] ?? dataset.terms,
-});
-
 /** The variable of interest under its name in the run's frame. */
 export function focusIn(project: Project, thread: Thread, dataset: Dataset, run: Run): string | null {
-  const { clean, recipes } = frameOf(project, dataset, run);
-  return thread.estimand.focus && variableName(thread.estimand.focus, clean, recipes);
+  const { clean, terms } = frameOf(project, dataset, run);
+  return thread.estimand.focus && variableName(thread.estimand.focus, clean, terms);
 }
 
 /** Never locked, or unlocked since: the step says what it needs and shows no result of an unlocked model. */

@@ -2,7 +2,7 @@
 // it first opens on a locked model the app fills in the standard rows and the rows without each debatable control; the
 // user adds runs from History. Every row comes in through actions.promote, which logs its look, so it shows at once.
 import type { Dataset, ModelSpec, Project, Run, RunView, Thread, VariableRef } from '@ceteris/contracts';
-import { builtFrom, datasetColumns, termNames, variableName } from '@ceteris/project';
+import { builtFrom, datasetColumns, frameOf, termNames, variableName } from '@ceteris/project';
 import { useEffect, useState } from 'react';
 import { actions, engine, onProjectClosed, plainMessage, useSession } from '../../../state';
 import { Button } from '../../../ui/buttons';
@@ -16,7 +16,7 @@ import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
 import { formats, listed, robustnessSummary, rowName, type Precision, type ShownCoef } from '../shared';
-import { LockedBar, NoLockedModel, focusIn, frameOf, seOf } from '../result/locked';
+import { LockedBar, NoLockedModel, focusIn, seOf } from '../result/locked';
 import { automaticRows, leftOut, type Alternative } from './alternatives';
 import { debatableControls, groupingColumn } from '../check';
 import './robustness.css';
@@ -132,7 +132,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const summary = main.coef && ready ? robustnessSummary(main.coef, rows.flatMap((row) => (row.coef ? [row.coef] : []))) : null;
 
   const focus = focusIn(project, thread, dataset, locked) ?? '';
-  const { clean, recipes } = frameOf(project, dataset, locked);
+  const { clean, terms: recipes } = frameOf(project, dataset, locked);
   const built = datasetColumns(dataset, clean);
   const model = { main: locked.spec, focusTerms: builtFrom(focus, recipes, built), builtFrom: (term: string) => builtFrom(term, recipes, built) };
   const debatable = debatableControls(thread.cards).map((ref) => controlTerms(ref, clean, recipes));
