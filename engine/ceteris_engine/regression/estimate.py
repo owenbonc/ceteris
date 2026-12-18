@@ -202,32 +202,45 @@ _UNITS = {(False, False): "level", (True, False): "percent", (True, True): "elas
 
 
 class Held(NamedTuple):
-    """A term whose coefficient joins the focus's marginal effect with weight factor * mean(variable) ** power."""
+    """A term whose coefficient joins the focus's marginal effect with weight factor * prod(mean(v) ** k for v, k in
+    powers)."""
 
     term: str
-    variable: str
     factor: float
-    power: int
+    powers: dict[str, int]
 
 
 def mde_form(
     spec: ModelSpec, focus: str, *, recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]
 ) -> tuple[str, list[Held]]:
-    """The minimum detectable effect's unit, and the powers of focus and interactions with it the model holds, read
-    from the recipes built in Model and the loaded columns' (by frame name, 5.1), never from the data or a fit."""
+    """The minimum detectable effect's unit, and each term built from focus with its weight in focus's derivative,
+    read from the recipes built in Model and the loaded columns' (by frame name, 5.1), never from the data or a fit."""
     built = columns | {recipe["name"]: recipe for recipe in recipes if recipe["kind"] != "dummies"}
     logged = {name for name, recipe in built.items() if recipe["kind"] == "log"}
+
+    def product(name: str, inside: tuple[str, ...]) -> tuple[float, dict[str, int]]:
+        """name as factor * prod(v ** k): powers, interactions and rescales opened down to focus and other variables."""
+        recipe = built.get(name)
+        if name == focus or recipe is None or recipe["kind"] not in {"power", "interaction", "rescale"}:
+            return 1.0, {name: 1}
+        if name in inside:
+            raise EngineError("bad-request", f"The recipe of {name} is built from {name} itself.")
+        parts = [product(source, (*inside, name)) for source in recipe["inputs"]]
+        if recipe["kind"] == "power":
+            factor, powers = parts[0]
+            p = recipe["params"]["power"]
+            return factor**p, {v: k * p for v, k in powers.items()}
+        if recipe["kind"] == "rescale":
+            return recipe["params"]["factor"] * parts[0][0], parts[0][1]
+        (a, first), (b, second) = parts
+        return a * b, {v: first.get(v, 0) + second.get(v, 0) for v in first | second}
+
     held = []
     for term in spec["regressors"]:
-        recipe = built.get(term)
-        if recipe is None or focus not in recipe["inputs"]:
-            continue
-        if recipe["kind"] == "power":
-            p = recipe["params"]["power"]
-            held.append(Held(term, focus, p, p - 1))
-        elif recipe["kind"] == "interaction":
-            others = [name for name in recipe["inputs"] if name != focus]
-            held.append(Held(term, others[0], 1, 1) if others else Held(term, focus, 2, 1))
+        factor, powers = product(term, ())
+        k = powers.pop(focus, 0)
+        if term != focus and k:
+            held.append(Held(term, factor * k, {focus: k - 1} | powers if k > 1 else powers))
     return _UNITS[(spec["outcome"] in logged, focus in logged)], held
 
 
@@ -235,10 +248,10 @@ def mde(results: RegressionResultsWrapper, rows: pd.DataFrame, focus: str, unit:
     """2.8 times the SE of focus's marginal effect at the means over the estimation sample's rows of the held
     variables (the coefficient itself when nothing is held), in unit (5.5): results' covariance alone, so it reveals
     neither the sign nor the size of the estimate. at: the mean, when one variable is held."""
-    means = {h.variable: float(rows[h.variable].mean()) for h in held}
+    means = {v: float(rows[v].mean()) for h in held for v in h.powers}
     weights = dict.fromkeys(results.model.exog_names, 0.0) | {focus: 1.0}
     for h in held:
-        weights[h.term] += h.factor * means[h.variable] ** h.power
+        weights[h.term] += h.factor * np.prod([means[v] ** k for v, k in h.powers.items()])
     se = float(np.squeeze(results.t_test(np.array([list(weights.values())])).sd))
     detectable = 2.8 * se
     value = {"percent": 100 * np.expm1(detectable), "perPercent": detectable / 100}.get(unit, detectable)

@@ -494,3 +494,41 @@ def test_with_a_square_and_an_interaction_the_effect_is_at_both_means_and_names_
     )
     weights = {"educ": 1, "educfem": frame["female"].mean(), "educsq": 2 * frame["educ"].mean()}
     detects(result, 2.8 * combined_se(native(frame, "wage", regressors, "HC1"), weights), "level")
+
+
+def test_an_interaction_with_a_term_built_from_x_enters_the_marginal_effect(wage1):
+    # sqfem is educsq times female, so the derivative in educ holds 2·educ·female times its coefficient.
+    frame = wage1.assign(educsq=wage1.educ**2, sqfem=wage1.educ**2 * wage1.female)
+    built = [
+        {"id": "r1", "name": "educsq", "kind": "power", "inputs": ["educ"], "params": {"power": 2}},
+        {"id": "r2", "name": "sqfem", "kind": "interaction", "inputs": ["educsq", "female"], "params": {}},
+    ]
+    regressors = ["educ", "educsq", "female", "sqfem"]
+    model = {"outcome": "wage", "regressors": regressors, "se": "HC1"}
+    result = estimate(frame, model, focus="educ", small_sample=False, recipes=built)
+    educ, female = frame["educ"].mean(), frame["female"].mean()
+    weights = {"educ": 1, "educsq": 2 * educ, "sqfem": 2 * educ * female}
+    detects(result, 2.8 * combined_se(native(frame, "wage", regressors, "HC1"), weights), "level")
+
+
+def test_a_rescale_inside_an_interaction_carries_its_factor(wage1):
+    frame = wage1.assign(educ10=wage1.educ * 10, e10fem=wage1.educ * 10 * wage1.female)
+    built = [
+        {"id": "r1", "name": "educ10", "kind": "rescale", "inputs": ["educ"], "params": {"factor": 10}},
+        {"id": "r2", "name": "e10fem", "kind": "interaction", "inputs": ["educ10", "female"], "params": {}},
+    ]
+    regressors = ["educ", "female", "e10fem"]
+    model = {"outcome": "wage", "regressors": regressors, "se": "HC1"}
+    result = estimate(frame, model, focus="educ", small_sample=False, recipes=built)
+    mean = frame["female"].mean()
+    se = combined_se(native(frame, "wage", regressors, "HC1"), {"educ": 1, "e10fem": 10 * mean})
+    detects(result, 2.8 * se, "level", mean)
+
+
+def test_a_recipe_built_from_itself_is_refused(wage1):
+    frame = wage1.assign(educfem=wage1.educ * wage1.female)
+    columns = {"educfem": {"kind": "interaction", "inputs": ["educfem", "educ"], "params": {}}}
+    model = {"outcome": "wage", "regressors": ["educ", "educfem"], "se": "HC1"}
+    with pytest.raises(EngineError, match="built from educfem itself") as raised:
+        estimate(frame, model, focus="educ", small_sample=False, columns=columns)
+    assert raised.value.kind == "bad-request"

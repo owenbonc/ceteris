@@ -213,14 +213,14 @@ def concluded(test):
 
 def mde(run, focus, unit, held):
     """2.8 times the SE, under the SEs the conclusion follows, of the variable of interest's effect: its coefficient
-    plus each held term's times factor * mean(variable) ** power, the means over the run's rows. The effect the model
+    plus each held term's times factor * prod(mean(v) ** k), the means over the run's rows. The effect the model
     has an 80 percent chance to detect at 5 percent, in the units of the result's reading."""
     results = run.model if run.hc3 is None else run.hc3
-    means = {variable: float(run.frame.loc[run.x.index, variable].mean()) for _, variable, _, _ in held}
+    means = {v: float(run.frame.loc[run.x.index, v].mean()) for _, _, powers in held for v in powers}
     weights = pd.Series(0, index=run.x.columns, dtype=float)
     weights[focus] = 1
-    for term, variable, factor, power in held:
-        weights[term] += factor * means[variable] ** power
+    for term, factor, powers in held:
+        weights[term] += factor * np.prod([means[v] ** k for v, k in powers.items()])
     detectable = 2.8 * float(np.squeeze(results.t_test(weights.to_numpy()[None, :]).sd))
     value = {"percent": 100 * np.expm1(detectable), "perPercent": detectable / 100}.get(unit, detectable)
     return {"value": float(value), "unit": unit, **({"at": next(iter(means.values()))} if len(means) == 1 else {})}
