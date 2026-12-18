@@ -36,7 +36,7 @@ Projects hold datasets (Data, Clean, Summary) and estimands (the Estimand page, 
 - Data never leaves the device. Phase 1 makes no network request except the update check, and the content security policy blocks every other origin.
 - Ten non-negotiable rules (SPEC §3) override convenience everywhere: the look on purpose (rule 5), robust SEs by default (rule 10), untestable never shows as passed (rule 7), and every run kept (rule 6).
 - Explanations switch: Concise (the default) or Detailed. Neither hides a number, a warning, a rule's effect or an info link.
-- Numbers show 4 significant figures, p values below 0.0001 as "< 0.0001", and counts as whole numbers. Every card that reports numbers expands to full precision.
+- Numbers follow Stata's format: fixed decimals per column so decimal points line up, p values below 0.001 as "< 0.001", and counts as whole numbers. Every card that reports numbers expands to 8 significant digits.
 - The terms are the SPEC's: project, group, dataset, estimand, run, model, look, lock, Concise, Detailed.
 
 ## Brand Commitments
