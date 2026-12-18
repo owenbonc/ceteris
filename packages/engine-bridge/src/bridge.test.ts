@@ -671,6 +671,17 @@ describe('a loaded column built from the focus', () => {
     expect(engine.helperRecipes).toEqual([{ agesq: power('years') }]);
     expect(engine.estimateRecipes).toEqual([{ agesq: power('years') }]);
   });
+
+  it('asks the engine again once a loaded column is retyped mid-session, so the detectable effect’s unit follows its recipe now', async () => {
+    const { bridge, engine } = setup();
+    const before = ageProject(columnsOf({ agesq: power('age') }));
+    await bridge.estimate(before, 'A');
+    await bridge.estimate(before, 'A');
+    expect(engine.estimateRecipes).toEqual([{ agesq: power('age') }]);
+    const pira: ColumnRecipe = { kind: 'log', inputs: ['wealth'], params: {} };
+    await bridge.estimate(ageProject(columnsOf({ agesq: power('age'), pira })), 'A');
+    expect(engine.estimateRecipes).toEqual([{ agesq: power('age') }, { agesq: power('age'), pira }]);
+  });
 });
 
 describe('reveal', () => {
