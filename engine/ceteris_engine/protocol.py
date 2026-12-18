@@ -30,7 +30,7 @@ from . import EngineError, built_from, clean, export, io, summary, terms  # noqa
 from .contracts import BuiltFromFocusResult, CleanBlock, ColumnRecipe, Table, TermRecipe  # noqa: E402
 from .regression import diagnose, estimate, refine  # noqa: E402
 
-FORMATS = ("csv", "xlsx", "dta")
+FORMATS = ("csv", "xlsx", "xls", "dta")
 SAMPLES = ("wage1", "wage2", "gpa1", "hprice1", "ceosal1", "401ksubs")
 SE_TYPES = ("classical", "HC0", "HC1", "HC2", "HC3", "cluster")
 DIAGNOSTICS = ("reset", "breuschPagan", "white", "jarqueBera")

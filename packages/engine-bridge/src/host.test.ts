@@ -3,7 +3,7 @@ import type { DatasetMeta, Estimand, Project, TermRecipe } from '@ceteris/contra
 import { requestEnvelope } from '@ceteris/contracts/engine';
 import { addDataset, changeTerms, createProject, editEstimand, newEstimand, pickDataset, recordRun, setColumnRecipe, setColumnType, threadOf } from '@ceteris/project';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadPyodide, type PyodideAPI } from 'pyodide';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -98,6 +98,22 @@ describe('the engine in Pyodide', () => {
         { name: 'educ', kind: 'numeric' },
       ],
     });
+  });
+
+  it('loads an .xls file’s first sheet as its CSV copy loads, error cells and empty cells missing and "None" kept', async () => {
+    const engineClient = client(noRestore);
+    const xls = new Uint8Array(readFileSync(new URL('../../../engine/tests/fixtures/synthetic.xls', import.meta.url)));
+    const copy = 'id,wage,educ,region,note,ratio\n1,12.5,12,north,None,0.25\n2,9.75,10,south,,1.5\n3,20,16,north,x,\n4,7.25,8,west,None,\n5,15,14,south,y,2\n6,11,,west,z,0.5\n';
+    const loaded = await engineClient.request('loadDataset', { name: 'synthetic.xls', format: 'xls', bytes: xls });
+    const fromCsv = await engineClient.request('loadDataset', { name: 'synthetic.csv', format: 'csv', bytes: new TextEncoder().encode(copy) });
+    expect(loaded).toEqual({ ...fromCsv, name: 'synthetic.xls', format: 'xls', hash: createHash('sha256').update(xls).digest('hex') });
+    const health = async (dataset: string) => {
+      const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset, clean: [], terms: [] });
+      return engineClient.request('healthCheck', { key: { dataset, pipeline: pipelineHash, recipes: recipeHash } });
+    };
+    const report = await health(loaded.hash);
+    expect(report).toEqual(await health(fromCsv.hash));
+    expect(report.missing.map(({ column, count }) => [column, count])).toEqual([['educ', 1], ['note', 1], ['ratio', 2]]);
   });
 
   it('loads a bundled sample whose hash is the SHA-256 of the bytes it returns', async () => {

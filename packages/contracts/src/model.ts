@@ -9,7 +9,7 @@ const name = z.string().min(1);
 export const cell = z.union([z.string(), z.number()]);
 export type Cell = z.infer<typeof cell>;
 
-export const fileFormat = z.enum(['csv', 'xlsx', 'dta']);
+export const fileFormat = z.enum(['csv', 'xlsx', 'xls', 'dta']);
 export type FileFormat = z.infer<typeof fileFormat>;
 
 export const sampleName = z.enum(['wage1', 'wage2', 'gpa1', 'hprice1', 'ceosal1', '401ksubs']);

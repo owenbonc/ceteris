@@ -146,7 +146,7 @@ export function Start({ groupId }: { groupId: string | null }) {
         <h1 className="start-title">What do you want to find out?</h1>
         <div className={cx('box', busy && 'box-busy')} aria-busy={busy}>
           <div className="box-row">
-            <IconButton icon="clip" label="Attach a dataset: CSV, XLSX or Stata .dta" onClick={() => void attach()} disabled={busy} />
+            <IconButton icon="clip" label="Attach a dataset: CSV, XLSX, XLS or Stata .dta" onClick={() => void attach()} disabled={busy} />
             <textarea
               ref={box}
               rows={1}
