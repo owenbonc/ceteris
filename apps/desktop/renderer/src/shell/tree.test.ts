@@ -124,7 +124,8 @@ describe("the open project's tree", () => {
     const filled = editEstimand(created.project, {
       threadId: 't',
       estimand: { text: 'Does schooling raise wages?', outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: null, reading: 'causal', expected: { sign: '+', at } },
-    });
+      now: at,
+    }).project;
     const moved = reach(confirm(filled), { threadId: 't', step: 'model' });
     expect(projectTree(moved, [...added.entries, ...created.entries], route).estimands[0]).toMatchObject({ writing: false, steps: ['model'], exploratory: null });
   });
@@ -132,10 +133,10 @@ describe("the open project's tree", () => {
   test('Model leaves the sidebar while the page is not complete, as after another variable of interest (5.4)', () => {
     const created = newEstimand(added.project, { threadId: 't', text: 'Q?', dataset: hash, now: at });
     const page = { text: 'Q?', outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: null, reading: 'causal' as const, expected: { sign: '+' as const, at } };
-    const filled = editEstimand(created.project, { threadId: 't', estimand: page });
+    const filled = editEstimand(created.project, { threadId: 't', estimand: page, now: at }).project;
     const moved = reach(confirm(filled), { threadId: 't', step: 'model' });
     const route = { screen: 'estimand', threadId: 't', step: 'estimand' } as const;
-    const refocused = editEstimand(moved, { threadId: 't', estimand: { ...page, focus: { column: 'exper' } } });
+    const refocused = editEstimand(moved, { threadId: 't', estimand: { ...page, focus: { column: 'exper' } }, now: at }).project;
     expect(projectTree(refocused, created.entries, route).estimands[0]?.steps).toEqual([]);
   });
 

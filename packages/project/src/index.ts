@@ -520,20 +520,26 @@ export function askOnAnotherDataset(
   };
 }
 
+/** The estimand's releases, cleared by a new variable of interest or dataset: each logged as hidden again (5.4). */
+const cleared = (thread: Thread, now: string, by: 'focus' | 'dataset'): LogEntry[] =>
+  thread.released.map((column) => ({ type: 'release', at: now, threadId: thread.id, column, released: false, cleared: by }));
+
 /** An estimand picks or changes its dataset on its page, before its first estimate. */
 export function pickDataset(project: Project, { threadId, dataset, now }: { threadId: string; dataset: string; now: string }): Change {
-  if (threadOf(project, threadId).dataset === dataset) return unchanged(project);
+  const thread = threadOf(project, threadId);
+  if (thread.dataset === dataset) return unchanged(project);
   if (estimated(project, threadId)) throw new Error('An estimand keeps its dataset once it has been estimated (5.4).');
   datasetOf(project, dataset);
   return {
     project: updateThread(project, threadId, (t) => ({ ...t, dataset, released: [] })),
-    entries: [{ type: 'datasetPicked', at: now, threadId, dataset }],
+    entries: [{ type: 'datasetPicked', at: now, threadId, dataset }, ...cleared(thread, now, 'dataset')],
   };
 }
 
 /** Outcome, variable of interest, reading and expected sign are fixed once the estimand has a run (5.4). */
-export function editEstimand(project: Project, { threadId, estimand }: { threadId: string; estimand: Estimand }): Project {
-  const before = threadOf(project, threadId).estimand;
+export function editEstimand(project: Project, { threadId, estimand, now }: { threadId: string; estimand: Estimand; now: string }): Change {
+  const thread = threadOf(project, threadId);
+  const before = thread.estimand;
   const fixed =
     !sameRef(before.outcome, estimand.outcome) ||
     !sameRef(before.focus, estimand.focus) ||
@@ -542,7 +548,8 @@ export function editEstimand(project: Project, { threadId, estimand }: { threadI
   if (fixed && estimated(project, threadId)) {
     throw new Error('The outcome, variable of interest, reading and expected sign are fixed at the estimand’s first estimate (5.4).');
   }
-  return updateThread(project, threadId, (t) => ({ ...t, estimand, released: sameRef(before.focus, estimand.focus) ? t.released : [] }));
+  if (sameRef(before.focus, estimand.focus)) return unchanged(updateThread(project, threadId, (t) => ({ ...t, estimand })));
+  return { project: updateThread(project, threadId, (t) => ({ ...t, estimand, released: [] })), entries: cleared(thread, now, 'focus') };
 }
 
 const sortedRows = (spec: ModelSpec) => [...(spec.excludeRows ?? [])].sort((a, b) => a - b);

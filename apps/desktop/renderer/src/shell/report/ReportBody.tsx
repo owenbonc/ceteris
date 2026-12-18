@@ -261,7 +261,8 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
           {list(
             releases.map((r, i) => (
               <li key={i}>
-                {dataset ? columnName(r.column, dataset.clean) : r.column} {r.released ? 'released' : 'hidden again'} at {clock(r.at)}
+                {dataset ? columnName(r.column, dataset.clean) : r.column} {r.released ? 'released' : 'hidden again'}
+                {r.cleared && `: the ${r.cleared === 'focus' ? 'variable of interest' : 'dataset'} changed`} at {clock(r.at)}
               </li>
             )),
           )}

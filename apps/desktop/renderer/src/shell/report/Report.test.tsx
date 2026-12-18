@@ -445,6 +445,20 @@ describe('Report', () => {
     expect(within(released as HTMLElement).getAllByRole('listitem').map((li) => li.textContent.split(' at ')[0])).toEqual(['married released', 'married hidden again']);
   });
 
+  test('a release cleared by a new variable of interest is listed with why, so the list holds only releases in force (5.4)', async () => {
+    const threadId = await ready();
+    await store.actions.release(threadId, 'married', true);
+    const { estimand } = written?.threads.find((t) => t.id === threadId) ?? {};
+    if (!estimand) throw new Error('no estimand');
+    await store.actions.editEstimand(threadId, { ...estimand, focus: { column: 'exper' } });
+    await report(threadId);
+    const released = screen.getByRole('heading', { name: 'Columns released before the lock' }).parentElement;
+    expect(within(released as HTMLElement).getAllByRole('listitem').map((li) => li.textContent.split(' at ')[0])).toEqual([
+      'married released',
+      'married hidden again: the variable of interest changed',
+    ]);
+  });
+
   test('a released column is named as it is called today, after a Clean Rename, as the Estimand page names it (5.4)', async () => {
     const threadId = await ready();
     await store.actions.release(threadId, 'married', true);

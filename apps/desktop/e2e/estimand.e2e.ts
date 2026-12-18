@@ -194,7 +194,8 @@ function story(): { project: Project; entries: LogEntry[] } {
       reading: 'causal',
       expected: { sign: '+', why: 'Schooling raises productivity.', at: at(4) },
     },
-  });
+    now: at(0),
+  }).project;
   project = setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) });
   project = reach(project, { threadId: 't1', step: 'model' });
   const run = { id: 'A', threadId: 't1', createdAt: at(5), spec: { outcome: 'wage', regressors: ['educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
@@ -296,7 +297,8 @@ test('releasing a nested control shows its result before the lock, through the e
   project = editEstimand(project, {
     threadId: 's1',
     estimand: { text, outcome: { column: 'score' }, focus: { column: 'spend' }, unit: 'pupil', reading: 'causal', expected: { sign: '+', at: at(3) } },
-  });
+    now: at(0),
+  }).project;
   project = reach(setCard(project, { threadId: 's1', card: confirmCard(threadOf(project, 's1')) }), { threadId: 's1', step: 'model' });
   const run = { id: 'S', threadId: 's1', createdAt: at(4), spec: { outcome: 'score', regressors: ['spend', 'size', 'lspend', 'hours'], se: 'HC1' as const }, pipelineHash: empty, recipeHash: empty, tests: [] };
   apply(recordRun(project, { run, clean: [], terms: [], n: 40, now: at(4) }));

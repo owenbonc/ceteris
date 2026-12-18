@@ -75,7 +75,8 @@ async function seed(name: string, switched: boolean): Promise<string> {
     project = editEstimand(project, {
       threadId: 't1',
       estimand: { text: question, outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(3) } },
-    });
+      now: at(0),
+    }).project;
     project = step(recordRun(project, { run: run('A', MODEL, 4), clean: [], terms: [], n: 526, now: at(4) }));
     project = step(lock(project, { threadId: 't1', runId: 'A', openCards: ['mlr2', 'mlr4'], now: at(5) }));
     entries.push({ type: 'look', at: at(5), runId: 'A', threadId: 't1' });

@@ -160,7 +160,7 @@ describe('the engine in Pyodide', () => {
       return changeTerms(project, { dataset: cut.hash, terms });
     }
     const estimandOn = (project: Project, threadId: string, focus: string) =>
-      editEstimand(newEstimand(project, { threadId, text: 'Do sales raise CEO pay?', dataset: cut.hash, now: at }).project, { threadId, estimand: about(focus) });
+      editEstimand(newEstimand(project, { threadId, text: 'Do sales raise CEO pay?', dataset: cut.hash, now: at }).project, { threadId, estimand: about(focus), now: at }).project;
     const declaredThenNumeric = (project: Project) => {
       const declared = setColumnType(project, { dataset: cut.hash, column: 'lsales', type: { kind: 'log', of: 'sales' } });
       return setColumnType(declared, { dataset: cut.hash, column: 'lsales', type: { kind: 'numeric' } });
@@ -183,7 +183,7 @@ describe('the engine in Pyodide', () => {
 
     it('stays hidden after the focus moves to roe and back to sales', async () => {
       const project = declaredThenNumeric(estimandOn(loaded(), 't', 'sales'));
-      const back = editEstimand(editEstimand(project, { threadId: 't', estimand: about('roe') }), { threadId: 't', estimand: about('sales') });
+      const back = editEstimand(editEstimand(project, { threadId: 't', estimand: about('roe'), now: at }).project, { threadId: 't', estimand: about('sales'), now: at }).project;
       expect(await viewsOfLsales(back, 't')).toEqual(hidden);
     });
 
@@ -226,7 +226,7 @@ describe('the engine in Pyodide', () => {
       let project = createProject({ id: 'p', name: 'Wages', track: 'data-first', now: at });
       project = change(addDataset(project, { dataset: { meta: wage1, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }).project);
       project = newEstimand(project, { threadId: 't', text: 'Does experience raise wages?', dataset: wage1.hash, now: at }).project;
-      project = editEstimand(project, { threadId: 't', estimand: { text: 'Does experience raise wages?', outcome: { column: 'lwage' }, focus: { column: 'exper' }, unit: 'worker', reading: 'causal', expected: null } });
+      project = editEstimand(project, { threadId: 't', estimand: { text: 'Does experience raise wages?', outcome: { column: 'lwage' }, focus: { column: 'exper' }, unit: 'worker', reading: 'causal', expected: null }, now: at }).project;
       const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: wage1.hash, clean: [], terms: [] });
       const run = { id: 'A', threadId: 't', createdAt: at, spec: { outcome: 'lwage', regressors, se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
       return recordRun(project, { run, clean: [], terms: [], n: wage1.rows, now: at }).project;
@@ -326,7 +326,7 @@ describe('the engine in Pyodide', () => {
       let project = createProject({ id: 'p', name: 'Built', track: 'data-first', now: at });
       project = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }).project;
       project = newEstimand(project, { threadId: 't', text: 'q', dataset: meta.hash, now: at }).project;
-      project = editEstimand(project, { threadId: 't', estimand: { text: 'q', outcome: { column: outcome }, focus: { column: focus }, unit: 'u', reading: 'causal', expected: null } });
+      project = editEstimand(project, { threadId: 't', estimand: { text: 'q', outcome: { column: outcome }, focus: { column: focus }, unit: 'u', reading: 'causal', expected: null }, now: at }).project;
       project = { ...project, threads: project.threads.map((t) => ({ ...t, released })) };
       const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
       const run = { id: 'A', threadId: 't', createdAt: at, spec: { outcome, regressors, se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };

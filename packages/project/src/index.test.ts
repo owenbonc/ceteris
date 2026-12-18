@@ -283,23 +283,23 @@ describe('estimands', () => {
 
   it('lets the page change freely until the first estimate, then fixes outcome, variable of interest, reading and expected sign', () => {
     const story = new Story().dataset().estimand('t1', 2);
-    story.project = editEstimand(story.project, { threadId: 't1', estimand: page });
-    story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } } });
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: page, now: at(0) }).project;
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } }, now: at(0) }).project;
     story.apply(record(story, run('A', ['exper'])));
-    const after = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, unit: 'worker', text: 'Returns to experience?' } });
+    const after = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, unit: 'worker', text: 'Returns to experience?' }, now: at(0) }).project;
     expect(after.threads[0]?.estimand.unit).toBe('worker');
-    expect(() => editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, outcome: { column: 'wage' } } })).toThrow('fixed');
-    expect(() => editEstimand(story.project, { threadId: 't1', estimand: page })).toThrow('fixed');
-    expect(() => editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, expected: { sign: '-', at: at(2) } } })).toThrow('fixed');
-    expect(() => editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, reading: 'association' } })).toThrow('fixed');
+    expect(() => editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, outcome: { column: 'wage' } }, now: at(0) }).project).toThrow('fixed');
+    expect(() => editEstimand(story.project, { threadId: 't1', estimand: page, now: at(0) }).project).toThrow('fixed');
+    expect(() => editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, expected: { sign: '-', at: at(2) } }, now: at(0) }).project).toThrow('fixed');
+    expect(() => editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, reading: 'association' }, now: at(0) }).project).toThrow('fixed');
     const reordered = { at: at(2), why: 'Schooling raises productivity.', sign: '+' as const };
-    expect(editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, expected: reordered } }).threads[0]?.estimand.expected).toEqual(page.expected);
+    expect(editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, expected: reordered }, now: at(0) }).project.threads[0]?.estimand.expected).toEqual(page.expected);
   });
 
   it('completes the page with the outcome, the variable of interest, the reading, the expected sign and No others; the unit and the why are optional', () => {
     const story = new Story().dataset().estimand('t1', 2);
     const thread = (estimand: Estimand) => {
-      const filled = editEstimand(story.project, { threadId: 't1', estimand });
+      const filled = editEstimand(story.project, { threadId: 't1', estimand, now: at(0) }).project;
       const confirmed = filled.threads[0] && setCard(filled, { threadId: 't1', card: confirmCard(filled.threads[0]) }).threads[0];
       if (!confirmed) throw new Error('The story has no estimand.');
       return confirmed;
@@ -310,7 +310,7 @@ describe('estimands', () => {
 
   it('No others holds for its variable of interest on its dataset, through built terms, a lock and an unlock (5.4)', () => {
     const story = new Story().dataset().dataset({ ...wage1, meta: { ...wage1.meta, hash: hash('d') } }, 2).estimand('t1', 3);
-    story.project = editEstimand(story.project, { threadId: 't1', estimand: page });
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: page, now: at(0) }).project;
     const thread = () => {
       const found = story.project.threads[0];
       if (!found) throw new Error('The story has no estimand.');
@@ -322,15 +322,15 @@ describe('estimands', () => {
     story.project = confirm();
     expect(openSteps(thread())).toEqual(['estimand', 'model']);
 
-    story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } } });
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } }, now: at(0) }).project;
     expect(openSteps(thread())).toEqual(['estimand']);
     story.project = confirm();
     story.apply(pickDataset(story.project, { threadId: 't1', dataset: hash('d'), now: at(4) }));
     expect(openSteps(thread())).toEqual(['estimand']);
     story.project = confirm();
-    story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, expected: null } });
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, expected: null }, now: at(0) }).project;
     expect(openSteps(thread())).toEqual(['estimand']);
-    story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } } });
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } }, now: at(0) }).project;
 
     const square: TermRecipe = { id: 'r1', name: 'exper_sq', kind: 'power', inputs: ['exper'], params: { power: 2 } };
     story.project = { ...story.project, datasets: story.project.datasets.map((d) => (d.meta.hash === hash('d') ? { ...d, terms: [square] } : d)) };
@@ -342,7 +342,7 @@ describe('estimands', () => {
 
   it('releases a column and ticks it back, each logged once, leaving No others as it is (5.4)', () => {
     const story = new Story().dataset().estimand('t1', 2);
-    story.project = editEstimand(story.project, { threadId: 't1', estimand: page });
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: page, now: at(0) }).project;
     story.project = setCard(story.project, { threadId: 't1', card: confirmCard(threadOf(story.project, 't1')) });
     const tick = (column: string, released: boolean, minute: number) => setReleased(story.project, { threadId: 't1', column, released, now: at(minute) });
     story.apply(tick('size', true, 3));
@@ -361,12 +361,18 @@ describe('estimands', () => {
 
   it('keeps its releases while its variable of interest and dataset stay, and drops them when either changes', () => {
     const story = new Story().dataset().dataset({ ...wage1, meta: { ...wage1.meta, hash: hash('d') } }, 2).estimand('t1', 3);
-    story.project = editEstimand(story.project, { threadId: 't1', estimand: page });
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: page, now: at(0) }).project;
     const released = (project: Project) => project.threads[0]?.released;
     const withRelease = { ...story.project, threads: story.project.threads.map((t) => ({ ...t, released: ['nonwhite'] })) };
-    expect(released(editEstimand(withRelease, { threadId: 't1', estimand: { ...page, unit: 'worker' } }))).toEqual(['nonwhite']);
-    expect(released(editEstimand(withRelease, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } } }))).toEqual([]);
-    expect(released(pickDataset(withRelease, { threadId: 't1', dataset: hash('d'), now: at(4) }).project)).toEqual([]);
+    expect(editEstimand(withRelease, { threadId: 't1', estimand: { ...page, unit: 'worker' }, now: at(4) })).toMatchObject({ entries: [] });
+    expect(released(editEstimand(withRelease, { threadId: 't1', estimand: { ...page, unit: 'worker' }, now: at(4) }).project)).toEqual(['nonwhite']);
+    const refocused = editEstimand(withRelease, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } }, now: at(4) });
+    expect(released(refocused.project)).toEqual([]);
+    expect(refocused.entries).toEqual([{ type: 'release', at: at(4), threadId: 't1', column: 'nonwhite', released: false, cleared: 'focus' }]);
+    const moved = pickDataset(withRelease, { threadId: 't1', dataset: hash('d'), now: at(4) });
+    expect(released(moved.project)).toEqual([]);
+    expect(moved.entries).toContainEqual({ type: 'release', at: at(4), threadId: 't1', column: 'nonwhite', released: false, cleared: 'dataset' });
+    expect(editEstimand(refocused.project, { threadId: 't1', estimand: page, now: at(5) }).entries).toEqual([]);
   });
 
   it('keeps its dataset once estimated', () => {
@@ -384,7 +390,7 @@ describe('estimands', () => {
       meta: { ...wage1.meta, name: 'cps.csv', hash: hash('d'), columns: ['lwage', 'schooling', 'female'].map((name) => ({ name, kind: 'numeric' as const })) },
     };
     const story = new Story().dataset().dataset(cps, 2).estimand('t1', 3);
-    story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { term: 'r1' } } });
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { term: 'r1' } }, now: at(0) }).project;
     story.project = { ...story.project, datasets: story.project.datasets.map((d) => (d.meta.hash === hash('a') ? { ...d, terms: [interaction] } : d)) };
 
     const byName = askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('d'), rename: {}, now: at(4), newId: () => 'r2' });

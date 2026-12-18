@@ -50,7 +50,8 @@ async function seed(id: string, name: string, groupId: string | null, checked: b
     project = editEstimand(project, {
       threadId: 't1',
       estimand: { text: question, outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(3) } },
-    });
+      now: at(0),
+    }).project;
     const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], se: 'HC1' as const }, pipelineHash: empty, recipeHash: empty, tests: [] };
     project = step(recordRun(project, { run, clean: [], terms: [], n: 526, now: at(4) }));
     project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });

@@ -90,7 +90,7 @@ async function seed(): Promise<string> {
   };
   /** No others on the estimand's page (5.4), as the user presses it before Model. */
   const confirmed = (p: Project) => setCard(p, { threadId: 't1', card: confirmCard(threadOf(p, 't1')) });
-  let project: Project = reach(reach(confirmed(editEstimand(asked.project, { threadId: 't1', estimand })), { threadId: 't1', step: 'model' }), {
+  let project: Project = reach(reach(confirmed(editEstimand(asked.project, { threadId: 't1', estimand, now: at(0) }).project), { threadId: 't1', step: 'model' }), {
     threadId: 't1',
     step: 'check',
   });

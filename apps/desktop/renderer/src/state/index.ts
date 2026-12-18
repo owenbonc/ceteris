@@ -746,13 +746,14 @@ export const actions = {
     const { estimand: before, dataset } = domain.threadOf(project, threadId);
     const same = domain.sameRef(before.outcome, estimand.outcome) && domain.sameRef(before.focus, estimand.focus) && before.reading === estimand.reading;
     if (!domain.estimated(project, threadId) || same) {
-      await edit((latest) => domain.editEstimand(latest, { threadId, estimand }));
+      await persist((latest) => domain.editEstimand(latest, { threadId, estimand, now: now() }));
       return;
     }
     const fresh = newId();
     await persist((latest) => {
       const created = domain.newEstimand(latest, { threadId: fresh, text: estimand.text, dataset, now: now() });
-      return { project: domain.editEstimand(created.project, { threadId: fresh, estimand: { ...estimand, expected: null } }), entries: created.entries };
+      const filled = domain.editEstimand(created.project, { threadId: fresh, estimand: { ...estimand, expected: null }, now: now() });
+      return { project: filled.project, entries: [...created.entries, ...filled.entries] };
     });
     actions.navigate({ screen: 'estimand', threadId: fresh, step: 'estimand' });
   },

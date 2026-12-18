@@ -24,7 +24,7 @@ function copied(share: number | null, columns?: string[]): { project: Project; l
   apply(addDataset(project, { dataset: dataset('first.csv', 'a'), now: at(1) }));
   apply(addDataset(project, { dataset: dataset('second.csv', 'b', [{ with: 'a'.repeat(64), share, reverse: share }], columns), now: at(2) }));
   apply(newEstimand(project, { threadId: 't1', text: estimand.text, dataset: 'a'.repeat(64), now: at(3) }));
-  project = editEstimand(project, { threadId: 't1', estimand });
+  project = editEstimand(project, { threadId: 't1', estimand, now: at(0) }).project;
   apply(askOnAnotherDataset(project, { from: 't1', threadId: 't2', dataset: 'b'.repeat(64), rename: {}, now: at(4), newId: () => 'copied' }));
   return { project, log };
 }
