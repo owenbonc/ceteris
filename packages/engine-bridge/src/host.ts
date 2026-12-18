@@ -32,8 +32,8 @@ export async function bootEngine(py: PyodideAPI): Promise<Engine> {
       // Anything malformed goes to the engine as it is, which answers bad-request.
       if (!file?.success) return respond(JSON.stringify(envelope));
       const { bytes, ...rest } = file.data;
-      // python-calamine loads on the first XLSX file only (P0.3).
-      if (rest.format === 'xlsx') await py.loadPackage('python-calamine');
+      // python-calamine loads on the first Excel file only (P0.3).
+      if (rest.format === 'xlsx' || rest.format === 'xls') await py.loadPackage('python-calamine');
       // JSON carries the envelope; the file's bytes cross beside it as a buffer.
       const data = py.toPy(bytes) as PyProxy;
       try {

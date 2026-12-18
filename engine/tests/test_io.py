@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+import python_calamine
 import wooldridge
 
 from ceteris_engine import EngineError, io, protocol
@@ -123,7 +124,9 @@ def test_a_csv_saved_in_a_windows_code_page_still_reads():
     assert frame["city"].tolist() == ["München"]
 
 
-@pytest.mark.parametrize(("data", "fmt"), [(b"", "csv"), (b"not a workbook", "xlsx"), (b"not stata", "dta")])
+@pytest.mark.parametrize(
+    ("data", "fmt"), [(b"", "csv"), (b"not a workbook", "xlsx"), (b"not a workbook", "xls"), (b"not stata", "dta")]
+)
 def test_bytes_that_are_not_that_format_are_an_unreadable_file(data, fmt):
     with pytest.raises(EngineError) as raised:
         io.read_file(data, fmt)
@@ -137,6 +140,41 @@ def test_an_xlsx_reads_its_first_sheet_with_only_empty_cells_missing():
     assert frame["wage"].tolist()[::2] == [3.1, 4.0]
     assert frame["answer"].tolist()[:2] == ["NA", "None"]
     assert frame[["wage", "answer"]].isna().sum().tolist() == [1, 1]
+
+
+XLS = Path(__file__).parent / "fixtures" / "synthetic.xls"
+# The first sheet of synthetic.xls (written by xlwt); None is an empty cell, or in ratio an error cell (#N/A, #DIV/0!).
+XLS_ROWS = [
+    ["id", "wage", "educ", "region", "note", "ratio"],
+    [1, 12.5, 12, "north", "None", 0.25],
+    [2, 9.75, 10, "south", None, 1.5],
+    [3, 20.0, 16, "north", "x", None],
+    [4, 7.25, 8, "west", "None", None],
+    [5, 15.0, 14, "south", "y", 2.0],
+    [6, 11.0, None, "west", "z", 0.5],
+]
+
+
+def test_python_calamine_reads_the_xls_fixture_natively_with_error_cells_as_empty_strings():
+    workbook = python_calamine.CalamineWorkbook.from_path(XLS)
+    assert workbook.sheet_names == ["data", "second"]
+    rows = workbook.get_sheet_by_index(0).to_python()
+    assert [row[5] for row in rows[3:5]] == ["", ""]
+    assert rows[1] == [1, 12.5, 12, "north", "None", 0.25]
+
+
+def test_an_xls_reads_its_first_sheet_as_its_xlsx_and_csv_copies_do():
+    frame = io.read_file(XLS.read_bytes(), "xls").frame
+    csv = "\n".join(",".join("" if value is None else str(value) for value in row) for row in XLS_ROWS).encode()
+    for fmt, data in [("xlsx", xlsx(XLS_ROWS)), ("csv", csv)]:
+        pd.testing.assert_frame_equal(frame, io.read_file(data, fmt).frame)
+    assert frame["note"].tolist()[::3] == ["None", "None"]
+    assert frame.isna().sum().to_dict() == {"id": 0, "wage": 0, "educ": 1, "region": 0, "note": 1, "ratio": 2}
+
+
+def test_an_xls_loads_through_the_protocol_as_its_own_format():
+    meta = ask("loadDataset", {"name": "synthetic.xls", "format": "xls"}, XLS.read_bytes())["result"]
+    assert (meta["format"], meta["rows"], len(meta["columns"])) == ("xls", 6, 6)
 
 
 def test_a_dta_file_gives_its_variable_labels_as_descriptions_and_its_value_labels_as_text():

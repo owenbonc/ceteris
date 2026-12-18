@@ -15,6 +15,7 @@ __pycache__/
 *.ctrs
 *.dta
 *.xlsx
+*.xls
 *.csv
 !engine/tests/fixtures/**
 !engine/ceteris_engine/samples/*.csv

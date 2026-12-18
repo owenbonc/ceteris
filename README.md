@@ -10,7 +10,7 @@ A project holds datasets and estimands. An estimand is the quantity you set out 
 
 Each dataset has three steps:
 
-- **Data:** load a CSV, XLSX or Stata `.dta` file from your device, or a bundled sample dataset.
+- **Data:** load a CSV, XLSX, XLS or Stata `.dta` file from your device, or a bundled sample dataset.
 - **Clean:** a data health check lists missing values, likely missing codes, duplicate rows and constant columns. Each fix is a block you can turn off, move or delete, and the original data never changes.
 - **Summary:** summary statistics per column.
 

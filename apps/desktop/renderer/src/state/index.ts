@@ -447,7 +447,7 @@ async function started({ question, dataset, groupId }: StartInput): Promise<void
     await queued(async () => {
       const at = now();
       // Named after its first dataset or estimand (4.1); with both at once, the question says more.
-      const name = text || (loaded ? loaded.meta.name.replace(/\.(csv|xlsx|dta)$/i, '') : '');
+      const name = text || (loaded ? loaded.meta.name.replace(/\.(csv|xlsx|xls|dta)$/i, '') : '');
       const project = domain.createProject({ id: newId(), name, track: loaded ? 'data-first' : 'question-first', now: at });
       await api().invoke('project:create', { project, groupId });
       if (loaded) await api().invoke('project:addData', { projectId: project.id, hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes });
