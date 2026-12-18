@@ -1,7 +1,7 @@
 // The engine inside real Pyodide, in Node: the worker's request loop and the client, without Electron.
-import type { DatasetMeta, Estimand, Project, TermRecipe } from '@ceteris/contracts';
+import type { CleanBlock, DatasetMeta, Estimand, Project, RunView, TermRecipe } from '@ceteris/contracts';
 import { requestEnvelope } from '@ceteris/contracts/engine';
-import { addDataset, changeTerms, createProject, editEstimand, newEstimand, pickDataset, recordRun, setColumnRecipe, setColumnType, threadOf } from '@ceteris/project';
+import { addDataset, changeClean, changeTerms, createProject, editEstimand, newEstimand, pickDataset, recordRun, setColumnRecipe, setColumnType, threadOf } from '@ceteris/project';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -268,6 +268,32 @@ describe('the engine in Pyodide', () => {
         expect(view.coefs.find((c) => c.term === 'experbin')).not.toHaveProperty('conclusion');
         expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['experbin', 'tenure'] })).state).toBe('withheld');
       }
+    });
+
+    it('shows a looked-at model’s estimate under another SE type after a Rename it doesn’t read, and hides it after one it reads (rule 10, 5.5)', async () => {
+      const after = async (from: string, to: string) => {
+        let project = await estimated();
+        const clean: CleanBlock[] = [{ id: 'r', enabled: true, kind: 'rename', params: { from, to } }];
+        const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: wage1.hash, clean, terms: [] });
+        project = changeClean(project, { dataset: wage1.hash, clean, pipelineHash, now: at }).project;
+        const spec = { outcome: 'lwage', regressors: regressors.map((r) => (r === from ? to : r)), se: 'HC3' as const };
+        project = recordRun(project, { run: { id: 'B', threadId: 't', createdAt: at, spec, pipelineHash, recipeHash, tests: [] }, clean, terms: [], n: wage1.rows, now: at }).project;
+        const bridge = bridgeOn();
+        await bridge.estimate(project, 'A');
+        const seen = await bridge.reveal('A');
+        return { seen, view: await bridge.estimate(project, 'B') };
+      };
+      const exper = (view: RunView) => view.coefs.find((c) => c.term === 'exper');
+      const quiet = await after('smsa', 'metro');
+      const seen = exper(quiet.seen);
+      expect(quiet.view.visibility).toBe('estimate');
+      expect(exper(quiet.view)).toMatchObject({ state: 'estimate', estimate: seen?.state === 'shown' && seen.estimate });
+      expect(exper(quiet.view)).not.toHaveProperty('t');
+      expect(quiet.view.fit).toMatchObject({ state: 'estimate', r2: quiet.seen.fit.state === 'shown' && quiet.seen.fit.r2 });
+      const read = await after('tenure', 'ten');
+      expect(read.view.visibility).toBe('hidden');
+      expect(exper(read.view)).not.toHaveProperty('estimate');
+      expect(read.view.fit.state).toBe('hidden');
     });
   });
 

@@ -42,6 +42,8 @@ const recipes: TermRecipe[] = [
   { id: '7', name: 'expersq', kind: 'power', inputs: ['exper'], params: { power: 2 } },
   marital('marrfem'),
 ];
+// The same recipes with educ's square made a cube: a recipe the runs read changed.
+const cubed = recipes.map((r): TermRecipe => (r.kind === 'power' && r.id === '1' ? { ...r, params: { power: 3 } } : r));
 const builtFromEduc = ['educ', 'educsq', 'leduc', 'educsq100', 'educ_female', 'leduc_exper', 'college16'];
 const others = ['female', 'exper', 'expersq', 'marrfem'];
 const fromSchooling = (list: TermRecipe[]) =>
@@ -72,7 +74,7 @@ type ProjectChange = {
   columns?: ColumnMeta[];
   recipeHistory?: Dataset['recipeHistory'];
 };
-/** A project holding the runs, with two estimands on educ (t1, t2); pipelines b, d (rename), g and recipes c, e, f. */
+/** A project holding the runs, with two estimands on educ (t1, t2); pipelines b, d (rename), g and recipes c, e (cubed), f. */
 function makeProject(runs: Run[], { focus = { column: 'educ' }, smallSample = true, ...change }: ProjectChange = {}): Project {
   const thread = (id: string): Thread => ({
     id,
@@ -94,7 +96,7 @@ function makeProject(runs: Run[], { focus = { column: 'educ' }, smallSample = tr
     workflow: 'regression-cross-section',
     datasets: [{ meta: { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('a'), columns: change.columns ?? [] }, clean: [], terms: change.terms ?? recipes, overlap: [], recipeHistory: change.recipeHistory ?? [] }],
     pipelines: change.pipelines ?? { [hash('b')]: [], [hash('d')]: [toSchooling], [hash('g')]: [dropMissing] },
-    recipes: change.recipes ?? { [hash('c')]: recipes, [hash('e')]: recipes, [hash('f')]: schoolingRecipes },
+    recipes: change.recipes ?? { [hash('c')]: recipes, [hash('e')]: cubed, [hash('f')]: schoolingRecipes },
     threads: [thread('t1'), thread('t2')],
     reached: {},
     runs,
@@ -825,6 +827,35 @@ describe('a model after a look', () => {
     expect(view.fit.state).toBe('estimate');
     expect(Object.keys(view.fit).sort()).toEqual(['adjR2', 'r2', 'state']);
     expect((await bridge.test(project, 'E', joint(['educ']))).state).toBe('withheld');
+  });
+
+  // The run's data as 5.5 compares it, not its snapshots' hashes, decides whether only the SE type differs (5.10).
+  const loaded = ['lwage', 'educ', 'female', 'exper', 'smsa', 'wage'].map((name): ColumnMeta => ({ name, kind: 'numeric' }));
+  const off: CleanBlock = { id: 'f1', enabled: false, kind: 'filter', params: { column: 'wage', op: '>', value: 2 } };
+  const block = (kind: string, extra: Partial<CleanBlock>): CleanBlock[] => [{ ...off, id: kind, ...extra } as CleanBlock];
+  const extraRecipe: TermRecipe = { id: '9', name: 'tenursq', kind: 'power', inputs: ['tenure'], params: { power: 2 } };
+  it.each<[string, CleanBlock[], TermRecipe[], 'estimate' | 'hidden']>([
+    ['a Rename of a column the run doesn’t read', [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'smsa', to: 'metro' } }], recipes, 'estimate'],
+    ['a disabled filter', [off], recipes, 'estimate'],
+    ['a recipe the run doesn’t read', [], [...recipes, extraRecipe], 'estimate'],
+    ['a Rename of a column it reads', [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'female', to: 'fem' } }], recipes, 'hidden'],
+    ['an enabled filter on a column it doesn’t read', block('on', { enabled: true }), recipes, 'hidden'],
+    ['a recipe it reads changed', [], cubed, 'hidden'],
+  ])('after %s, an SE-only change shows the estimate only on the same data', async (_, clean, terms, state) => {
+    const { bridge } = setup();
+    const renamed = (name: string) => (name === 'female' ? 'fem' : name);
+    const regressors = clean.some((b) => b.kind === 'rename' && b.params.from === 'female') ? [...builtFromEduc, ...others].map(renamed) : undefined;
+    const project = makeProject([makeRun('A'), makeRun('E', { pipelineHash: hash('h'), recipeHash: hash('i'), spec: { se: 'HC3', ...(regressors && { regressors }) } })], {
+      columns: loaded,
+      pipelines: { [hash('b')]: [], [hash('h')]: clean },
+      recipes: { [hash('c')]: recipes, [hash('i')]: terms },
+    });
+    await bridge.estimate(project, 'A');
+    await bridge.reveal('A');
+    const view = await bridge.estimate(project, 'E');
+    expect(view.visibility).toBe(state);
+    expect(states(view).educ).toBe(state);
+    if (state === 'hidden') expect(leaks(view)).toEqual([]);
   });
 });
 

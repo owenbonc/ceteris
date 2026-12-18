@@ -551,8 +551,8 @@ const seLabel = (spec: ModelSpec) => (spec.se === 'cluster' ? `clustered by ${sp
 
 type ModelKey = Pick<Run, 'threadId' | 'spec' | 'pipelineHash' | 'recipeHash'>;
 
-/** Same estimand, data, terms and sample, the terms as a set: only the SE type can differ. */
-export function sameModel(a: ModelKey, b: ModelKey): boolean {
+/** Same estimand, snapshots, terms and sample, the terms as a set: only the SE type can differ. */
+function sameSnapshots(a: ModelKey, b: ModelKey): boolean {
   return (
     a.threadId === b.threadId &&
     a.pipelineHash === b.pipelineHash &&
@@ -565,7 +565,7 @@ export function sameModel(a: ModelKey, b: ModelKey): boolean {
 
 /** Run identity (5.10): an existing run of the same model under the same SE type. */
 export function findRun(project: Project, key: ModelKey): Run | undefined {
-  return project.runs.find((r) => sameModel(r, key) && seLabel(r.spec) === seLabel(key.spec));
+  return project.runs.find((r) => sameSnapshots(r, key) && seLabel(r.spec) === seLabel(key.spec));
 }
 
 const runEntry = ({ id: runId, threadId, spec, pipelineHash, recipeHash, parentId }: Run, now: string, standard?: true): LogEntry => ({
@@ -712,6 +712,21 @@ export function changedSince(project: Project, dataset: Dataset, run: Run, spec:
       !sameValue(rowsWork(then), rowsWork(dataset)) ||
       !sameValue(recipesRead(then, [run.spec.outcome, ...run.spec.regressors]), recipesRead(dataset, [now.outcome, ...now.regressors])),
   };
+}
+
+/**
+ * Whether run is seen's model, the SE type aside, by 5.10's identity: the same estimand, outcome, terms as a set and
+ * rows left out, on data that hasn't changed from seen's to run's as 5.5 compares it. false when a snapshot is missing.
+ */
+export function sameModel(project: Project, seen: Run, run: Run): boolean {
+  if (seen.threadId !== run.threadId || asSet(seen.spec.excludeRows) !== asSet(run.spec.excludeRows)) return false;
+  const hash = threadOf(project, run.threadId).dataset;
+  const clean = project.pipelines[run.pipelineHash];
+  const terms = project.recipes[run.recipeHash];
+  if (hash === null || !clean || !terms) return false;
+  const frame = { ...datasetOf(project, hash), clean, terms };
+  const since = changedSince(project, frame, seen, { ...specNow(project, frame, seen), outcome: run.spec.outcome, regressors: run.spec.regressors });
+  return !since.equation && !since.data;
 }
 
 /** The run's spec under the dataset's names as they stand: its outcome, terms and cluster column renamed since by their new names. */
