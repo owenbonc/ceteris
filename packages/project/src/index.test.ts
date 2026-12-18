@@ -352,9 +352,9 @@ describe('estimands', () => {
     expect(threadOf(story.project, 't1').released).toEqual(['nonwhite']);
     expect(tick('size', false, 6).entries).toEqual([]);
     expect(story.log.slice(-3)).toEqual([
-      { type: 'release', at: at(3), threadId: 't1', column: 'size', released: true },
-      { type: 'release', at: at(4), threadId: 't1', column: 'nonwhite', released: true },
-      { type: 'release', at: at(5), threadId: 't1', column: 'size', released: false },
+      { type: 'release', at: at(3), threadId: 't1', dataset: hash('a'), column: 'size', released: true },
+      { type: 'release', at: at(4), threadId: 't1', dataset: hash('a'), column: 'nonwhite', released: true },
+      { type: 'release', at: at(5), threadId: 't1', dataset: hash('a'), column: 'size', released: false },
     ]);
     expect(pageComplete(threadOf(story.project, 't1'))).toBe(true);
   });
@@ -368,10 +368,10 @@ describe('estimands', () => {
     expect(released(editEstimand(withRelease, { threadId: 't1', estimand: { ...page, unit: 'worker' }, now: at(4) }).project)).toEqual(['nonwhite']);
     const refocused = editEstimand(withRelease, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } }, now: at(4) });
     expect(released(refocused.project)).toEqual([]);
-    expect(refocused.entries).toEqual([{ type: 'release', at: at(4), threadId: 't1', column: 'nonwhite', released: false, cleared: 'focus' }]);
+    expect(refocused.entries).toEqual([{ type: 'release', at: at(4), threadId: 't1', dataset: hash('a'), column: 'nonwhite', released: false, cleared: 'focus' }]);
     const moved = pickDataset(withRelease, { threadId: 't1', dataset: hash('d'), now: at(4) });
     expect(released(moved.project)).toEqual([]);
-    expect(moved.entries).toContainEqual({ type: 'release', at: at(4), threadId: 't1', column: 'nonwhite', released: false, cleared: 'dataset' });
+    expect(moved.entries).toContainEqual({ type: 'release', at: at(4), threadId: 't1', dataset: hash('a'), column: 'nonwhite', released: false, cleared: 'dataset' });
     expect(editEstimand(refocused.project, { threadId: 't1', estimand: page, now: at(5) }).entries).toEqual([]);
   });
 

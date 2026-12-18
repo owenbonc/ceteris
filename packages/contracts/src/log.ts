@@ -31,8 +31,8 @@ export const logEntry = z.discriminatedUnion('type', [
   // lockedRunId: the locked run the row was added under; standard: the app filled the row in (5.8), not the user.
   z.strictObject({ ...at, type: z.literal('robustness'), threadId: id, runId: id, lockedRunId: id, standard: z.literal(true).optional() }),
   // The Estimand page's tick on a column the data show only by nesting (5.4): released false is a tick back, or with
-  // cleared, the release cleared by a new variable of interest or dataset.
-  z.strictObject({ ...at, type: z.literal('release'), threadId: id, column: id, released: z.boolean(), cleared: z.enum(['focus', 'dataset']).optional() }),
+  // cleared, the release cleared by a new variable of interest or dataset. dataset: the one whose column it is.
+  z.strictObject({ ...at, type: z.literal('release'), threadId: id, dataset: sha256, column: id, released: z.boolean(), cleared: z.enum(['focus', 'dataset']).optional() }),
   z.strictObject({
     ...at,
     type: z.literal('sampleChange'),

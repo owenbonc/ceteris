@@ -296,8 +296,8 @@ describe('log.jsonl entries', () => {
         change: 'added',
         block: { id: 'b2', enabled: true, kind: 'filter', params: { column: 'age', op: '>=', value: 18 } },
       },
-      { at, type: 'release', threadId: 't1', column: 'size', released: true },
-      { at, type: 'release', threadId: 't1', column: 'size', released: false },
+      { at, type: 'release', threadId: 't1', dataset: hash('a'), column: 'size', released: true },
+      { at, type: 'release', threadId: 't1', dataset: hash('a'), column: 'size', released: false },
     ];
     for (const entry of entries) expect(logEntry.parse(entry)).toEqual(entry);
   });

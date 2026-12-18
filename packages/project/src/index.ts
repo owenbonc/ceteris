@@ -521,8 +521,9 @@ export function askOnAnotherDataset(
 }
 
 /** The estimand's releases, cleared by a new variable of interest or dataset: each logged as hidden again (5.4). */
-const cleared = (thread: Thread, now: string, by: 'focus' | 'dataset'): LogEntry[] =>
-  thread.released.map((column) => ({ type: 'release', at: now, threadId: thread.id, column, released: false, cleared: by }));
+function cleared({ id: threadId, dataset, released }: Thread, now: string, by: 'focus' | 'dataset'): LogEntry[] {
+  return dataset === null ? [] : released.map((column) => ({ type: 'release', at: now, threadId, dataset, column, released: false, cleared: by }));
+}
 
 /** An estimand picks or changes its dataset on its page, before its first estimate. */
 export function pickDataset(project: Project, { threadId, dataset, now }: { threadId: string; dataset: string; now: string }): Change {
@@ -871,10 +872,12 @@ export const openSteps = (thread: Thread): EstimandStep[] => (pageComplete(threa
 
 /** The Estimand page's tick (5.4): a released column shows before the lock (5.1), one ticked back is hidden again. */
 export function setReleased(project: Project, { threadId, column, released, now }: { threadId: string; column: string; released: boolean; now: string }): Change {
-  if (threadOf(project, threadId).released.includes(column) === released) return unchanged(project);
+  const thread = threadOf(project, threadId);
+  if (thread.released.includes(column) === released) return unchanged(project);
+  if (thread.dataset === null) throw new Error(`Estimand ${threadId} has no dataset to release a column of.`);
   return {
     project: updateThread(project, threadId, (t) => ({ ...t, released: released ? [...t.released, column] : t.released.filter((c) => c !== column) })),
-    entries: [{ type: 'release', at: now, threadId, column, released }],
+    entries: [{ type: 'release', at: now, threadId, dataset: thread.dataset, column, released }],
   };
 }
 
