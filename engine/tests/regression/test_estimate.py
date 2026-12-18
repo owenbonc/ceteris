@@ -532,3 +532,13 @@ def test_a_recipe_built_from_itself_is_refused(wage1):
     with pytest.raises(EngineError, match="built from educfem itself") as raised:
         estimate(frame, model, focus="educ", small_sample=False, columns=columns)
     assert raised.value.kind == "bad-request"
+
+
+def test_a_recipe_naming_a_variable_the_data_lacks_is_refused(wage1):
+    columns = {"exper": {"kind": "interaction", "inputs": ["educ", "gone"], "params": {}}}
+    model = {"outcome": "wage", "regressors": ["educ", "exper"], "se": "HC1"}
+    with pytest.raises(
+        EngineError, match="The recipe of exper names gone, which the data has no variable called"
+    ) as raised:
+        estimate(wage1, model, focus="educ", small_sample=False, columns=columns)
+    assert raised.value.kind == "bad-request"

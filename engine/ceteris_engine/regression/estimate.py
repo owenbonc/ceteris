@@ -248,6 +248,12 @@ def mde(results: RegressionResultsWrapper, rows: pd.DataFrame, focus: str, unit:
     """2.8 times the SE of focus's marginal effect at the means over the estimation sample's rows of the held
     variables (the coefficient itself when nothing is held), in unit (5.5): results' covariance alone, so it reveals
     neither the sign nor the size of the estimate. at: the mean, when one variable is held."""
+    for h in held:
+        absent = [v for v in h.powers if v not in rows.columns]
+        if absent:
+            raise EngineError(
+                "bad-request", f"The recipe of {h.term} names {listed(absent)}, which the data has no variable called."
+            )
     means = {v: float(rows[v].mean()) for h in held for v in h.powers}
     weights = dict.fromkeys(results.model.exog_names, 0.0) | {focus: 1.0}
     for h in held:
