@@ -144,7 +144,7 @@ export function libraryFile(userData: string) {
       update((l) => {
         if (groupId !== null) groupOf(l.groups, groupId);
         const groups = ungroup(l.groups, projectId).map((g) => (g.id === groupId ? { ...g, projects: [...g.projects, projectId] } : g));
-        return { ...l, groups };
+        return { ...l, groups: l.archived.includes(projectId) ? groups : unhideGroupOf(groups, projectId) };
       }),
   };
 }

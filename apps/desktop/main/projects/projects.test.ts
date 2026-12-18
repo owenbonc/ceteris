@@ -1046,7 +1046,19 @@ describe('archiving and the sidebar’s layout', () => {
     await invoke('project:open', { path: returns, groupId: null, versions });
     await Promise.all([invoke('groups:archive', { groupId: group.id, archived: true }), invoke('groups:move', { projectId: 'p1', groupId: group.id })]);
     expect(await invoke('project:archived')).toEqual([]);
-    expect(await invoke('groups:list')).toEqual([{ ...group, projects: ['p1'], archived: true }]);
+    expect(await invoke('groups:list')).toEqual([{ ...group, projects: ['p1'], archived: false }]);
+  });
+
+  it('brings an archived group back when a project not archived is moved into it, and keeps it hidden for an archived one', async () => {
+    await two();
+    const group = await invoke('groups:create', { name: 'Dissertation' });
+    await invoke('groups:archive', { groupId: group.id, archived: true });
+    await invoke('project:archive', { projectId: 'p2', archived: true });
+    await invoke('groups:move', { projectId: 'p2', groupId: group.id });
+    expect(await invoke('groups:list')).toEqual([{ ...group, projects: ['p2'], archived: true }]);
+    await invoke('groups:move', { projectId: 'p1', groupId: group.id });
+    expect(await invoke('groups:list')).toEqual([{ ...group, projects: ['p2', 'p1'], archived: false }]);
+    expect(await invoke('project:archived')).toEqual(['p2']);
   });
 
   it('Show in Finder reveals the file main has listed for the project, open or not, and never takes a path from the renderer', async () => {
