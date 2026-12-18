@@ -125,6 +125,22 @@ def test_a_malformed_model_spec_is_refused_in_plain_english(data_modules):
     assert response["error"]["message"].startswith("The engine got a malformed request: clusterBy should be")
 
 
+def test_a_recipe_naming_a_variable_the_data_lacks_is_a_bad_request_not_an_internal_error(data_modules):
+    rows = "\n".join(f"{3 + i % 4 * 0.7},{10 + i % 5},{i % 7}" for i in range(12))
+    dataset = ask(
+        "loadDataset", {"name": "w.csv", "format": "csv"}, data=memoryview(f"wage,educ,exper\n{rows}\n".encode())
+    )
+    held = pipeline(dataset["result"]["hash"])
+    key = {"dataset": dataset["result"]["hash"], "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
+    gone = {"exper": {"kind": "interaction", "inputs": ["educ", "gone"], "params": {}}}
+    spec = SPEC | {"regressors": ["educ", "exper"]}
+    response = ask("estimate", {"key": key, "spec": spec, "focus": "educ", "smallSample": False, "recipes": gone})
+    assert response["error"] == {
+        "kind": "bad-request",
+        "message": "The recipe of exper names gone, which the data has no variable called.",
+    }
+
+
 BAD_FILTER = {"id": "b1", "enabled": True, "kind": "filter", "params": {"column": "educ", "op": "=~", "value": 12}}
 NO_POWER = {"id": "r1", "name": "educsq", "kind": "power", "inputs": ["educ"], "params": {}}
 NO_DUMMY_ID = {
