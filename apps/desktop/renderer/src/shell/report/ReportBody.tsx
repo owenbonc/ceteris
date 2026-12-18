@@ -3,7 +3,7 @@
 // estimated. Every number comes
 // from a masked view through the shared pieces, so a run not looked at shows none of its hidden numbers (rule 5).
 import type { Dataset, LogEntry } from '@ceteris/contracts';
-import { chanceLines, countLine, estimandMarking, modelLabel, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
+import { chanceLines, columnName, countLine, estimandMarking, modelLabel, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
 import type { ReactNode } from 'react';
 import { Teach } from '../../ui/explain';
 import { formatCount, formatPercent } from '../../ui/format';
@@ -261,7 +261,7 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
           {list(
             releases.map((r, i) => (
               <li key={i}>
-                {r.column} {r.released ? 'released' : 'hidden again'} at {clock(r.at)}
+                {dataset ? columnName(r.column, dataset.clean) : r.column} {r.released ? 'released' : 'hidden again'} at {clock(r.at)}
               </li>
             )),
           )}

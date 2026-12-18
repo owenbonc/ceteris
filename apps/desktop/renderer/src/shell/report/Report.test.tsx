@@ -445,6 +445,15 @@ describe('Report', () => {
     expect(within(released as HTMLElement).getAllByRole('listitem').map((li) => li.textContent.split(' at ')[0])).toEqual(['married released', 'married hidden again']);
   });
 
+  test('a released column is named as it is called today, after a Clean Rename, as the Estimand page names it (5.4)', async () => {
+    const threadId = await ready();
+    await store.actions.release(threadId, 'married', true);
+    await store.actions.changeClean(hash, (clean) => [...clean, { id: 'r1', enabled: true, kind: 'rename', params: { from: 'married', to: 'wed' } }]);
+    await report(threadId);
+    const released = screen.getByRole('heading', { name: 'Columns released before the lock' }).parentElement;
+    expect(within(released as HTMLElement).getAllByRole('listitem').map((li) => li.textContent.split(' at ')[0])).toEqual(['wed released']);
+  });
+
   test('criterion 7: the report and its exported file hold the locked run’s hidden numbers and none of a run not looked at', async () => {
     const threadId = await ready();
     const a = await run(threadId, ['educ', 'exper']);
