@@ -878,6 +878,30 @@ describe('Model', () => {
     expect(screen.getByRole('button', { name: 'Next: Check' })).toBeTruthy();
   });
 
+  test('changing the SE type of a locked model unlocks it and shows the new run: its estimate and R², no t, p, CI or F (rule 10)', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    first.unmount();
+    show(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('43.21');
+    });
+    await pickSe('HC3');
+    await waitFor(() => {
+      expect(written?.threads[0]?.lockedRunId).toBeNull();
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/^Run \d:/).textContent).toMatch(/^Run 2:/);
+    });
+    await screen.findByText(/Only the SE type differs from a model you have seen/);
+    expect(seChip().getAttribute('aria-label')).toMatch(/^Standard error type: HC3/);
+    expect(page()).toContain('0.4321');
+    for (const secret of ['43.21', '0.03217', '0.3123', '0.5123', '65.43']) expect(page()).not.toContain(secret);
+  });
+
   test('changing the SE type estimates the model on screen, not the unsaved equation', async () => {
     show(await ready());
     await add('exper');

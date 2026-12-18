@@ -83,7 +83,7 @@ describe('the Estimand page', () => {
   test('offers Next to Model only once the outcome, variable of interest, reading and expected sign are set, and No others is pressed', async () => {
     const { project, log } = story((apply, current) => {
       apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
-      apply(unchanged(editEstimand(current(), { threadId: 't1', estimand: { ...filled, focus: null } })));
+      apply(editEstimand(current(), { threadId: 't1', estimand: { ...filled, focus: null }, now: at(0) }));
     });
     store.seed(project, log);
     const user = userEvent.setup();
@@ -110,7 +110,7 @@ describe('the Estimand page', () => {
   test('Enter in the question saves it and keeps the focus in the field, so the same key press activates nothing else', async () => {
     const { project, log } = story((apply, current) => {
       apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
-      apply(unchanged(editEstimand(current(), { threadId: 't1', estimand: { ...filled, reading: 'causal', expected: { sign: '+', at: at(2) } } })));
+      apply(editEstimand(current(), { threadId: 't1', estimand: { ...filled, reading: 'causal', expected: { sign: '+', at: at(2) } }, now: at(0) }));
     });
     store.seed(project, log);
     const user = userEvent.setup();
@@ -126,7 +126,7 @@ describe('the Estimand page', () => {
   test('after the first estimate, the outcome, variable of interest, reading and expected sign are shown, not picked', async () => {
     const { project, log } = story((apply, current) => {
       apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
-      apply(unchanged(editEstimand(current(), { threadId: 't1', estimand: { ...filled, reading: 'causal', expected: { sign: '+', at: at(3) } } })));
+      apply(editEstimand(current(), { threadId: 't1', estimand: { ...filled, reading: 'causal', expected: { sign: '+', at: at(3) } }, now: at(0) }));
       const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
       apply(recordRun(current(), { run, clean: [], terms: [], n: 526, now: at(4) }));
     });
@@ -211,7 +211,7 @@ describe('other terms built from the variable of interest', () => {
   const page = (estimand: Estimand, more: (apply: (change: Change) => Project, current: () => Project) => void = () => undefined, dataset: Partial<Dataset> = {}) => {
     const { project, log } = story((apply, current) => {
       apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
-      apply(unchanged(editEstimand(current(), { threadId: 't1', estimand })));
+      apply(editEstimand(current(), { threadId: 't1', estimand, now: at(0) }));
       more(apply, current);
     });
     store.seed({ ...project, datasets: project.datasets.map((d) => ({ ...d, ...dataset })) }, log);

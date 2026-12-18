@@ -520,20 +520,27 @@ export function askOnAnotherDataset(
   };
 }
 
+/** The estimand's releases, cleared by a new variable of interest or dataset: each logged as hidden again (5.4). */
+function cleared({ id: threadId, dataset, released }: Thread, now: string, by: 'focus' | 'dataset'): LogEntry[] {
+  return dataset === null ? [] : released.map((column) => ({ type: 'release', at: now, threadId, dataset, column, released: false, cleared: by }));
+}
+
 /** An estimand picks or changes its dataset on its page, before its first estimate. */
 export function pickDataset(project: Project, { threadId, dataset, now }: { threadId: string; dataset: string; now: string }): Change {
-  if (threadOf(project, threadId).dataset === dataset) return unchanged(project);
+  const thread = threadOf(project, threadId);
+  if (thread.dataset === dataset) return unchanged(project);
   if (estimated(project, threadId)) throw new Error('An estimand keeps its dataset once it has been estimated (5.4).');
   datasetOf(project, dataset);
   return {
     project: updateThread(project, threadId, (t) => ({ ...t, dataset, released: [] })),
-    entries: [{ type: 'datasetPicked', at: now, threadId, dataset }],
+    entries: [{ type: 'datasetPicked', at: now, threadId, dataset }, ...cleared(thread, now, 'dataset')],
   };
 }
 
 /** Outcome, variable of interest, reading and expected sign are fixed once the estimand has a run (5.4). */
-export function editEstimand(project: Project, { threadId, estimand }: { threadId: string; estimand: Estimand }): Project {
-  const before = threadOf(project, threadId).estimand;
+export function editEstimand(project: Project, { threadId, estimand, now }: { threadId: string; estimand: Estimand; now: string }): Change {
+  const thread = threadOf(project, threadId);
+  const before = thread.estimand;
   const fixed =
     !sameRef(before.outcome, estimand.outcome) ||
     !sameRef(before.focus, estimand.focus) ||
@@ -542,7 +549,8 @@ export function editEstimand(project: Project, { threadId, estimand }: { threadI
   if (fixed && estimated(project, threadId)) {
     throw new Error('The outcome, variable of interest, reading and expected sign are fixed at the estimand’s first estimate (5.4).');
   }
-  return updateThread(project, threadId, (t) => ({ ...t, estimand, released: sameRef(before.focus, estimand.focus) ? t.released : [] }));
+  if (sameRef(before.focus, estimand.focus)) return unchanged(updateThread(project, threadId, (t) => ({ ...t, estimand })));
+  return { project: updateThread(project, threadId, (t) => ({ ...t, estimand, released: [] })), entries: cleared(thread, now, 'focus') };
 }
 
 const sortedRows = (spec: ModelSpec) => [...(spec.excludeRows ?? [])].sort((a, b) => a - b);
@@ -551,8 +559,8 @@ const seLabel = (spec: ModelSpec) => (spec.se === 'cluster' ? `clustered by ${sp
 
 type ModelKey = Pick<Run, 'threadId' | 'spec' | 'pipelineHash' | 'recipeHash'>;
 
-/** Same estimand, data, terms and sample, the terms as a set: only the SE type can differ. */
-export function sameModel(a: ModelKey, b: ModelKey): boolean {
+/** Same estimand, snapshots, terms and sample, the terms as a set: only the SE type can differ. */
+function sameSnapshots(a: ModelKey, b: ModelKey): boolean {
   return (
     a.threadId === b.threadId &&
     a.pipelineHash === b.pipelineHash &&
@@ -565,7 +573,7 @@ export function sameModel(a: ModelKey, b: ModelKey): boolean {
 
 /** Run identity (5.10): an existing run of the same model under the same SE type. */
 export function findRun(project: Project, key: ModelKey): Run | undefined {
-  return project.runs.find((r) => sameModel(r, key) && seLabel(r.spec) === seLabel(key.spec));
+  return project.runs.find((r) => sameSnapshots(r, key) && seLabel(r.spec) === seLabel(key.spec));
 }
 
 const runEntry = ({ id: runId, threadId, spec, pipelineHash, recipeHash, parentId }: Run, now: string, standard?: true): LogEntry => ({
@@ -627,7 +635,7 @@ export function claimRun(project: Project, { runId, n, now }: { runId: string; n
 const plural = (count: number, word: string) => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
 
 /** The dataset as the run's snapshots built it: its Clean pipeline and term recipes then. */
-const frameOf = (project: Project, dataset: Dataset, run: Run): Dataset => ({
+export const frameOf = (project: Project, dataset: Dataset, run: Run): Dataset => ({
   ...dataset,
   clean: project.pipelines[run.pipelineHash] ?? dataset.clean,
   terms: project.recipes[run.recipeHash] ?? dataset.terms,
@@ -635,7 +643,8 @@ const frameOf = (project: Project, dataset: Dataset, run: Run): Dataset => ({
 
 /**
  * Named by what changed from its parent, under its own names, for example "+ tenure, tenursq" or "SE: HC3" (5.10); a
- * first run by its terms. A Rename of a name the parent reads is a Clean change; of another column, none.
+ * first run by its terms. A new name for a name the parent reads, in Clean or of a built variable, is "Renamed", and a
+ * Rename of another column is none.
  */
 export function runName(project: Project, run: Run): string {
   const terms = run.spec.regressors.join(', ');
@@ -651,6 +660,12 @@ export function runName(project: Project, run: Run): string {
   const removed = then.regressors.filter((r) => !now.regressors.includes(r));
   const dropped = sortedRows(now).filter((row) => !sortedRows(then).includes(row));
   const restored = sortedRows(then).filter((row) => !sortedRows(now).includes(row));
+  const read = (spec: ModelSpec) => [spec.outcome, ...spec.regressors, ...(spec.se === 'cluster' ? [spec.clusterBy] : [])];
+  const readNow = read(then);
+  const renames = read(parent.spec).flatMap((from, i) => {
+    const to = readNow[i] ?? from;
+    return from === to ? [] : [`${from} → ${to}`];
+  });
   const recipes = now.regressors.filter((r) => {
     const j = then.regressors.indexOf(r);
     return j >= 0 && !sameValue(recipesRead(frame, [r]), recipesRead(parentFrame, [parent.spec.regressors[j] ?? r]));
@@ -661,7 +676,8 @@ export function runName(project: Project, run: Run): string {
     dropped.length > 0 && `Without ${plural(dropped.length, 'influential point')}`,
     restored.length > 0 && `With ${plural(restored.length, 'point')} back`,
     seLabel(now) !== seLabel(then) && `SE: ${seLabel(now)}`,
-    (!sameValue(then, parent.spec) || !sameValue(rowsWork(frame), rowsWork(parentFrame))) && 'Clean changed',
+    !sameValue(rowsWork(frame), rowsWork(parentFrame)) && 'Clean changed',
+    renames.length > 0 && `Renamed: ${renames.join(', ')}`,
     recipes.length > 0 && `Recipe changed: ${recipes.join(', ')}`,
   ].filter((change) => change !== false);
   return changes.join('; ') || terms;
@@ -703,15 +719,35 @@ export function changedSince(project: Project, dataset: Dataset, run: Run, spec:
   const clean = project.pipelines[run.pipelineHash];
   const recipes = project.recipes[run.recipeHash];
   const now = specNow(project, dataset, run);
-  const then = clean && recipes && { ...dataset, clean, terms: recipes };
+  const then = { ...dataset, clean: clean ?? [], terms: recipes ?? [] };
   return {
     equation: now.outcome !== spec.outcome || asSet(spec.regressors) !== asSet(now.regressors) || seLabel(spec) !== seLabel(now),
     data:
-      !then ||
+      !clean ||
+      !recipes ||
       !sameValue(now, run.spec) ||
       !sameValue(rowsWork(then), rowsWork(dataset)) ||
       !sameValue(recipesRead(then, [run.spec.outcome, ...run.spec.regressors]), recipesRead(dataset, [now.outcome, ...now.regressors])),
   };
+}
+
+/**
+ * Whether run is seen's model, the SE type aside, by 5.10's identity: the same estimand, outcome, terms as a set,
+ * rows left out and cluster column (clustering drops the rows missing it, rule 10), on data that hasn't changed from
+ * seen's to run's as 5.5 compares it. false when a snapshot is missing.
+ */
+export function sameModel(project: Project, seen: Run, run: Run): boolean {
+  if (seen.threadId !== run.threadId || asSet(seen.spec.excludeRows) !== asSet(run.spec.excludeRows)) return false;
+  const hash = threadOf(project, run.threadId).dataset;
+  const clean = project.pipelines[run.pipelineHash];
+  const terms = project.recipes[run.recipeHash];
+  if (hash === null || !clean || !terms) return false;
+  const frame = { ...datasetOf(project, hash), clean, terms };
+  const seenNow = specNow(project, frame, seen);
+  const cluster = (spec: ModelSpec) => (spec.se === 'cluster' ? spec.clusterBy : null);
+  if (cluster(seenNow) !== cluster(run.spec)) return false;
+  const since = changedSince(project, frame, seen, { ...seenNow, outcome: run.spec.outcome, regressors: run.spec.regressors });
+  return !since.equation && !since.data;
 }
 
 /** The run's spec under the dataset's names as they stand: its outcome, terms and cluster column renamed since by their new names. */
@@ -836,10 +872,12 @@ export const openSteps = (thread: Thread): EstimandStep[] => (pageComplete(threa
 
 /** The Estimand page's tick (5.4): a released column shows before the lock (5.1), one ticked back is hidden again. */
 export function setReleased(project: Project, { threadId, column, released, now }: { threadId: string; column: string; released: boolean; now: string }): Change {
-  if (threadOf(project, threadId).released.includes(column) === released) return unchanged(project);
+  const thread = threadOf(project, threadId);
+  if (thread.released.includes(column) === released) return unchanged(project);
+  if (thread.dataset === null) throw new Error(`Estimand ${threadId} has no dataset to release a column of.`);
   return {
     project: updateThread(project, threadId, (t) => ({ ...t, released: released ? [...t.released, column] : t.released.filter((c) => c !== column) })),
-    entries: [{ type: 'release', at: now, threadId, column, released }],
+    entries: [{ type: 'release', at: now, threadId, dataset: thread.dataset, column, released }],
   };
 }
 

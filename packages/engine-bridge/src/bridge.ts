@@ -36,6 +36,7 @@ export type BridgeOptions = {
 
 /** A run as the bridge fetches and masks it, from the project as it is now, never from what a caller passes. */
 type RunContext = {
+  project: Project;
   run: Run;
   key: FrameKey;
   focus: string;
@@ -64,6 +65,7 @@ function contextOf(project: Project, runId: string): RunContext {
   const key = { dataset: thread.dataset, pipeline: run.pipelineHash, recipes: run.recipeHash };
   const dataset = datasetOf(project, thread.dataset);
   return {
+    project,
     run,
     key,
     focus,
@@ -119,8 +121,8 @@ export class Bridge {
     for (const run of project.runs) if (run.lookedAt !== undefined || looked.has(run.id)) this.#revealed.set(run.id, run);
   }
 
-  visibility(run: Run): Visibility {
-    return visibility(run, this.#revealed.values());
+  #visibility({ project, run }: RunContext): Visibility {
+    return visibility(project, run, this.#revealed.values());
   }
 
   async estimate(project: Project, runId: string): Promise<RunView> {
@@ -146,7 +148,7 @@ export class Bridge {
       }
     }
     const hidden = await this.#hidden(context, session);
-    return testView(testTerms(context.run, test), this.visibility(context.run), result, hidden);
+    return testView(testTerms(context.run, test), this.#visibility(context), result, hidden);
   }
 
   async helper(project: Project, runId: string, helper: HelperRequest): Promise<HelperView> {
@@ -162,7 +164,7 @@ export class Bridge {
       held.helpers.set(key, result);
     }
     const hidden = await this.#hidden(context, session);
-    return helperView(helperTerms(helper), this.visibility(context.run), result, hidden);
+    return helperView(helperTerms(helper), this.#visibility(context), result, hidden);
   }
 
   /** The only way a hidden number reaches the UI: logs the run's first look, then returns its full view. */
@@ -233,7 +235,7 @@ export class Bridge {
   }
 
   async #view(context: RunContext, held: Held, session: number): Promise<RunView> {
-    return runView(context.run, this.visibility(context.run), held.result, await this.#hidden(context, session));
+    return runView(context.run, this.#visibility(context), held.result, await this.#hidden(context, session));
   }
 }
 

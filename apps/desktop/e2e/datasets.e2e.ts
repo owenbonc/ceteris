@@ -264,7 +264,7 @@ test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean c
   await page.getByRole('button', { name: /^Standard error type: HC1/ }).click();
   await page.getByRole('menuitemradio', { name: /HC3/ }).click();
   // The new run joins History once the engine has estimated it.
-  await expect(page.locator('.hist-name').filter({ hasText: 'HC3' })).toHaveText('SE: HC3; Clean changed', { timeout: 60_000 });
+  await expect(page.locator('.hist-name').filter({ hasText: 'HC3' })).toHaveText('SE: HC3; Renamed: educ → schooling', { timeout: 60_000 });
 
   await toDataset('WAGE1', 'Clean');
   await page.getByRole('button', { name: 'Add a block' }).click();

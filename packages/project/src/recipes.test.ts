@@ -25,7 +25,7 @@ const page: Estimand = { text: 'Is the return to schooling higher for women?', o
 /** WAGE1 with educsq, educsq × female (the variable of interest) and expersq; estimated when asked. */
 function story(estimated: boolean, terms: TermRecipe[] = [educsq, educsqFemale, exper], estimand: Estimand = page): Story {
   const s = new Story().dataset({ ...wage1, terms }).estimand('t1', 2);
-  s.project = editEstimand(s.project, { threadId: 't1', estimand });
+  s.project = editEstimand(s.project, { threadId: 't1', estimand, now: at(0) }).project;
   return estimated ? s.run('t1', 'A', ['educsq_female', 'educsq', 'female'], 3) : s;
 }
 const termsOf = (project: Project) => project.datasets[0]?.terms ?? [];
@@ -207,7 +207,7 @@ describe('Ask on another dataset matches recipes by what they make, never by id 
       .dataset({ ...wage1, terms: [groups] })
       .estimand('t1', 2)
       .dataset(cps([{ ...exper, name: 'marrfem' }]), 3);
-    s.project = editEstimand(s.project, { threadId: 't1', estimand: { ...page, focus: { term: 'fm', dummy: 'd3' } } });
+    s.project = editEstimand(s.project, { threadId: 't1', estimand: { ...page, focus: { term: 'fm', dummy: 'd3' } }, now: at(0) }).project;
     const { project } = askOnAnotherDataset(s.project, { from: 't1', threadId: 't2', dataset: hash('d'), rename: {}, now: at(5), newId: () => 'new' });
     const copy = project.datasets[1]?.terms.at(-1);
     expect(copy?.id).toBe('new');

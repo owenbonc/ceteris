@@ -1,13 +1,13 @@
 // Rule 5's withholding, as pure functions from full results to the views the UI receives.
-import type { CoefView, FitView, HelperRequest, HelperView, Run, RunView, TestRequest, TestView, Visibility } from '@ceteris/contracts';
+import type { CoefView, FitView, HelperRequest, HelperView, Project, Run, RunView, TestRequest, TestView, Visibility } from '@ceteris/contracts';
 import type { EstimateResult, HelperResult, TestResult } from '@ceteris/contracts/engine';
 import { sameModel } from '@ceteris/project';
 
-export function visibility(run: Run, revealed: Iterable<Run>): Visibility {
+export function visibility(project: Project, run: Run, revealed: Iterable<Run>): Visibility {
   let estimate = false;
   for (const seen of revealed) {
     if (seen.id === run.id) return 'revealed';
-    estimate ||= sameModel(seen, run);
+    estimate ||= sameModel(project, seen, run);
   }
   return estimate ? 'estimate' : 'hidden';
 }

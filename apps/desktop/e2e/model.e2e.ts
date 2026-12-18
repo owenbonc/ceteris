@@ -87,14 +87,14 @@ async function seed(): Promise<string> {
   };
   /** No others on the estimand's page (5.4), as the user presses it before Model. */
   const confirmed = (p: Project) => setCard(p, { threadId: 't1', card: confirmCard(threadOf(p, 't1')) });
-  const women = newEstimand(reach(confirmed(editEstimand(asked.project, { threadId: 't1', estimand })), { threadId: 't1', step: 'model' }), {
+  const women = newEstimand(reach(confirmed(editEstimand(asked.project, { threadId: 't1', estimand, now: at(0) }).project), { threadId: 't1', step: 'model' }), {
     threadId: 't2',
     text: 'Is the return to education higher for women?',
     dataset: hash,
     now: at(4),
   });
   const run = { id: 'w1', threadId: 't2', createdAt: at(5), spec: { outcome: 'lwage', regressors: ['educ_female', 'educ', 'female'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
-  const ran = recordRun(editEstimand(women.project, { threadId: 't2', estimand: { ...estimand, text: 'Is the return to education higher for women?', focus: { term: 'ef' } } }), {
+  const ran = recordRun(editEstimand(women.project, { threadId: 't2', estimand: { ...estimand, text: 'Is the return to education higher for women?', focus: { term: 'ef' } }, now: at(0) }).project, {
     run,
     clean: [],
     terms: [marital, educFemale],

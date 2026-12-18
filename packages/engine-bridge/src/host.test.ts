@@ -1,7 +1,7 @@
 // The engine inside real Pyodide, in Node: the worker's request loop and the client, without Electron.
-import type { DatasetMeta, Estimand, Project, TermRecipe } from '@ceteris/contracts';
+import type { CleanBlock, DatasetMeta, Estimand, Project, RunView, TermRecipe } from '@ceteris/contracts';
 import { requestEnvelope } from '@ceteris/contracts/engine';
-import { addDataset, changeTerms, createProject, editEstimand, newEstimand, pickDataset, recordRun, setColumnRecipe, setColumnType, threadOf } from '@ceteris/project';
+import { addDataset, changeClean, changeTerms, createProject, editEstimand, newEstimand, pickDataset, recordRun, setColumnRecipe, setColumnType, threadOf } from '@ceteris/project';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -176,7 +176,7 @@ describe('the engine in Pyodide', () => {
       return changeTerms(project, { dataset: cut.hash, terms });
     }
     const estimandOn = (project: Project, threadId: string, focus: string) =>
-      editEstimand(newEstimand(project, { threadId, text: 'Do sales raise CEO pay?', dataset: cut.hash, now: at }).project, { threadId, estimand: about(focus) });
+      editEstimand(newEstimand(project, { threadId, text: 'Do sales raise CEO pay?', dataset: cut.hash, now: at }).project, { threadId, estimand: about(focus), now: at }).project;
     const declaredThenNumeric = (project: Project) => {
       const declared = setColumnType(project, { dataset: cut.hash, column: 'lsales', type: { kind: 'log', of: 'sales' } });
       return setColumnType(declared, { dataset: cut.hash, column: 'lsales', type: { kind: 'numeric' } });
@@ -199,7 +199,7 @@ describe('the engine in Pyodide', () => {
 
     it('stays hidden after the focus moves to roe and back to sales', async () => {
       const project = declaredThenNumeric(estimandOn(loaded(), 't', 'sales'));
-      const back = editEstimand(editEstimand(project, { threadId: 't', estimand: about('roe') }), { threadId: 't', estimand: about('sales') });
+      const back = editEstimand(editEstimand(project, { threadId: 't', estimand: about('roe'), now: at }).project, { threadId: 't', estimand: about('sales'), now: at }).project;
       expect(await viewsOfLsales(back, 't')).toEqual(hidden);
     });
 
@@ -242,7 +242,7 @@ describe('the engine in Pyodide', () => {
       let project = createProject({ id: 'p', name: 'Wages', track: 'data-first', now: at });
       project = change(addDataset(project, { dataset: { meta: wage1, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }).project);
       project = newEstimand(project, { threadId: 't', text: 'Does experience raise wages?', dataset: wage1.hash, now: at }).project;
-      project = editEstimand(project, { threadId: 't', estimand: { text: 'Does experience raise wages?', outcome: { column: 'lwage' }, focus: { column: 'exper' }, unit: 'worker', reading: 'causal', expected: null } });
+      project = editEstimand(project, { threadId: 't', estimand: { text: 'Does experience raise wages?', outcome: { column: 'lwage' }, focus: { column: 'exper' }, unit: 'worker', reading: 'causal', expected: null }, now: at }).project;
       const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: wage1.hash, clean: [], terms: [] });
       const run = { id: 'A', threadId: 't', createdAt: at, spec: { outcome: 'lwage', regressors, se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
       return recordRun(project, { run, clean: [], terms: [], n: wage1.rows, now: at }).project;
@@ -285,6 +285,92 @@ describe('the engine in Pyodide', () => {
         expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['experbin', 'tenure'] })).state).toBe('withheld');
       }
     });
+
+    it('shows a looked-at model’s estimate under another SE type after a Rename it doesn’t read, and hides it after one it reads (rule 10, 5.5)', async () => {
+      const after = async (from: string, to: string) => {
+        let project = await estimated();
+        const clean: CleanBlock[] = [{ id: 'r', enabled: true, kind: 'rename', params: { from, to } }];
+        const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: wage1.hash, clean, terms: [] });
+        project = changeClean(project, { dataset: wage1.hash, clean, pipelineHash, now: at }).project;
+        const spec = { outcome: 'lwage', regressors: regressors.map((r) => (r === from ? to : r)), se: 'HC3' as const };
+        project = recordRun(project, { run: { id: 'B', threadId: 't', createdAt: at, spec, pipelineHash, recipeHash, tests: [] }, clean, terms: [], n: wage1.rows, now: at }).project;
+        const bridge = bridgeOn();
+        await bridge.estimate(project, 'A');
+        const seen = await bridge.reveal('A');
+        return { seen, view: await bridge.estimate(project, 'B') };
+      };
+      const exper = (view: RunView) => view.coefs.find((c) => c.term === 'exper');
+      const quiet = await after('smsa', 'metro');
+      const seen = exper(quiet.seen);
+      expect(quiet.view.visibility).toBe('estimate');
+      expect(exper(quiet.view)).toMatchObject({ state: 'estimate', estimate: seen?.state === 'shown' && seen.estimate });
+      expect(exper(quiet.view)).not.toHaveProperty('t');
+      expect(quiet.view.fit).toMatchObject({ state: 'estimate', r2: quiet.seen.fit.state === 'shown' && quiet.seen.fit.r2 });
+      const read = await after('tenure', 'ten');
+      expect(read.view.visibility).toBe('hidden');
+      expect(exper(read.view)).not.toHaveProperty('estimate');
+      expect(read.view.fit.state).toBe('hidden');
+    });
+  });
+
+  describe('WAGE1 with grouping columns blank on a third of the rows, so clustering by one fits fewer rows (rule 5, rule 10)', () => {
+    const at = '2026-12-13T00:00:00.000Z';
+    const base = { outcome: 'lwage', regressors: ['exper', 'educ', 'tenure'] };
+    const specs = {
+      HC1: { ...base, se: 'HC1' },
+      HC3: { ...base, se: 'HC3' },
+      grpA: { ...base, se: 'cluster', clusterBy: 'grpa' },
+      grpB: { ...base, se: 'cluster', clusterBy: 'grpb' },
+    } as const;
+    let engineClient: EngineClient;
+    let wage1: DatasetMeta;
+
+    beforeAll(async () => {
+      engineClient = client(noRestore);
+      const { bytes } = await engineClient.request('loadSample', { name: 'wage1' });
+      const [header = '', ...rows] = new TextDecoder().decode(bytes).trimEnd().split('\n');
+      const group = (i: number, blank: number) => (i % 3 === blank ? '' : `g${String(i % 20)}`);
+      const grouped = rows.map((row, i) => `${row},${group(i, 0)},${group(i, 1)}`);
+      wage1 = await engineClient.request('loadDataset', { name: 'wage1-groups.csv', format: 'csv', bytes: new TextEncoder().encode([`${header},grpa,grpb`, ...grouped, ''].join('\n')) });
+    });
+
+    /** The runs of one estimand on exper, each on the loaded data; the first is revealed, the second is the one viewed. */
+    async function viewed(seen: keyof typeof specs, then: keyof typeof specs) {
+      let project = createProject({ id: 'p', name: 'Wages', track: 'data-first', now: at });
+      project = addDataset(project, { dataset: { meta: wage1, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }).project;
+      project = newEstimand(project, { threadId: 't', text: 'Does experience raise wages?', dataset: wage1.hash, now: at }).project;
+      project = editEstimand(project, { threadId: 't', estimand: { text: 'Does experience raise wages?', outcome: { column: 'lwage' }, focus: { column: 'exper' }, unit: 'worker', reading: 'causal', expected: null }, now: at }).project;
+      const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: wage1.hash, clean: [], terms: [] });
+      for (const [id, spec] of [['A', specs[seen]], ['B', specs[then]]] as const) {
+        project = recordRun(project, { run: { id, threadId: 't', createdAt: at, spec, pipelineHash, recipeHash, tests: [] }, clean: [], terms: [], n: wage1.rows, now: at }).project;
+      }
+      const bridge = new Bridge({ engine: engineClient, appendLook: () => Promise.resolve(), record: () => Promise.resolve() });
+      await bridge.estimate(project, 'A');
+      return { seen: await bridge.reveal('A'), view: await bridge.estimate(project, 'B') };
+    }
+    const exper = (view: RunView) => view.coefs.find((c) => c.term === 'exper');
+
+    it.each([
+      ['HC1', 'grpA'],
+      ['grpA', 'HC1'],
+      ['grpA', 'grpB'],
+    ] as const)('hides the estimate and fit of a model clustered differently from the one seen (%s, then %s), whose sample differs', async (seen, then) => {
+      const { seen: shown, view } = await viewed(seen, then);
+      expect(view.n).not.toBe(shown.n);
+      expect(view.visibility).toBe('hidden');
+      expect(exper(view)).toMatchObject({ state: 'hidden' });
+      expect(exper(view)).not.toHaveProperty('estimate');
+      expect(view.fit).toEqual({ state: 'hidden' });
+    });
+
+    it('keeps the estimate and R² seen when only the HC type changes, on the same sample', async () => {
+      const { seen, view } = await viewed('HC1', 'HC3');
+      const shown = exper(seen);
+      expect(view.visibility).toBe('estimate');
+      expect(view.n).toBe(seen.n);
+      expect(exper(view)).toMatchObject({ state: 'estimate', estimate: shown?.state === 'shown' && shown.estimate });
+      expect(view.fit).toMatchObject({ state: 'estimate', r2: seen.fit.state === 'shown' && seen.fit.r2 });
+    });
   });
 
   describe('loaded columns the data show are built from the variable of interest, with no recipe recorded (rule 5, 5.1)', () => {
@@ -316,7 +402,7 @@ describe('the engine in Pyodide', () => {
       let project = createProject({ id: 'p', name: 'Built', track: 'data-first', now: at });
       project = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }).project;
       project = newEstimand(project, { threadId: 't', text: 'q', dataset: meta.hash, now: at }).project;
-      project = editEstimand(project, { threadId: 't', estimand: { text: 'q', outcome: { column: outcome }, focus: { column: focus }, unit: 'u', reading: 'causal', expected: null } });
+      project = editEstimand(project, { threadId: 't', estimand: { text: 'q', outcome: { column: outcome }, focus: { column: focus }, unit: 'u', reading: 'causal', expected: null }, now: at }).project;
       project = { ...project, threads: project.threads.map((t) => ({ ...t, released })) };
       const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
       const run = { id: 'A', threadId: 't', createdAt: at, spec: { outcome, regressors, se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };

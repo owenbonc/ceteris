@@ -3,7 +3,7 @@
 // estimated. Every number comes
 // from a masked view through the shared pieces, so a run not looked at shows none of its hidden numbers (rule 5).
 import type { Dataset, LogEntry } from '@ceteris/contracts';
-import { chanceLines, countLine, estimandMarking, modelLabel, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
+import { chanceLines, columnName, countLine, estimandMarking, modelLabel, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
 import type { ReactNode } from 'react';
 import { Teach } from '../../ui/explain';
 import { formatCount, formatPercent } from '../../ui/format';
@@ -231,6 +231,10 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
   const { thread } = estimand;
   const changes = sampleChanges(data.log, thread.id);
   const releases = data.log.filter((e): e is Extract<LogEntry, { type: 'release' }> => e.type === 'release' && e.threadId === thread.id);
+  const nameIn = (hash: string, column: string) => {
+    const clean = data.project.datasets.find((d) => d.meta.hash === hash)?.clean;
+    return clean ? columnName(column, clean) : column;
+  };
   const dataset = data.project.datasets.find((d) => d.meta.hash === thread.dataset);
   const renamed = dataset && renameLine(dataset.clean);
   const open = thread.lockLog.filter((entry) => entry.runId === thread.lockedRunId).at(-1)?.openCards ?? [];
@@ -261,7 +265,8 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
           {list(
             releases.map((r, i) => (
               <li key={i}>
-                {r.column} {r.released ? 'released' : 'hidden again'} at {clock(r.at)}
+                {nameIn(r.dataset, r.column)} {r.released ? 'released' : 'hidden again'}
+                {r.cleared && `: the ${r.cleared === 'focus' ? 'variable of interest' : 'dataset'} changed`} at {clock(r.at)}
               </li>
             )),
           )}

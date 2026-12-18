@@ -75,7 +75,8 @@ async function seed(name: string, switched: boolean): Promise<string> {
     project = editEstimand(project, {
       threadId: 't1',
       estimand: { text: question, outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(3) } },
-    });
+      now: at(0),
+    }).project;
     project = step(recordRun(project, { run: run('A', MODEL, 4), clean: [], terms: [], n: 526, now: at(4) }));
     project = step(lock(project, { threadId: 't1', runId: 'A', openCards: ['mlr2', 'mlr4'], now: at(5) }));
     entries.push({ type: 'look', at: at(5), runId: 'A', threadId: 't1' });
@@ -297,4 +298,23 @@ test('WAGE1: locking a different model after a look asks Why switch, and the ans
   await shoot('why-switch');
   await dialog.getByRole('button', { name: 'Lock anyway' }).click();
   await expect(page.locator('.top-title')).toHaveText('Result', { timeout: 60_000 });
+
+  // A new SE type on the locked model unlocks it and shows the new run, its estimate kept and its t and p waiting (rule 10).
+  const steps = page.locator('.steps');
+  await steps.getByRole('button', { name: 'Model', exact: true }).click();
+  await page.getByRole('button', { name: /^Standard error type: HC1/ }).click();
+  await page.getByRole('menuitemradio', { name: /HC3/ }).click();
+  await expect(page.locator('.res-run')).toContainText('SE: HC3', { timeout: 60_000 });
+  await expect(page.getByText(/Only the SE type differs from a model you have seen/)).toBeVisible();
+  await steps.getByRole('button', { name: 'Result', exact: true }).click();
+  await expect(page.getByText('No locked model')).toBeVisible();
+
+  // Clustering fits only the rows that have the cluster column, so clustering makes a new model whose result starts hidden (rule 10).
+  await steps.getByRole('button', { name: 'Model', exact: true }).click();
+  await page.getByRole('button', { name: /^Standard error type: HC3/ }).click();
+  await page.getByRole('menuitem', { name: 'Cluster by' }).click();
+  await page.getByRole('menuitem', { name: 'wage', exact: true }).click();
+  await expect(page.locator('.res-run')).toContainText('SE: clustered by wage', { timeout: 60_000 });
+  await expect(page.getByText(/New model: its result for educ waits for the lock/)).toBeVisible();
+  await expect(page.getByText(/Only the SE type differs/)).toHaveCount(0);
 });

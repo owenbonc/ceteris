@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 const hash = 'a'.repeat(64);
+const other = 'e'.repeat(64);
 const columns = ['lwage', 'educ', 'exper', 'tenure', 'female', 'married', 'south'].map((name) => ({ name, kind: 'numeric' }));
 
 // Each run's hidden numbers depend on its number of regressors k, so a run's own can be searched for in the page.
@@ -45,11 +46,13 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
     case 'init':
       return { versions: { python: '3.14.2', pyodide: '314.0.8', numpy: '2', scipy: '1', pandas: '3', statsmodels: '0.14.6', patsy: '1' }, loadMs: 1 };
     case 'loadDataset':
-      return { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns };
+      return { name: payload.name, format: 'csv', rows: 526, hash: payload.name === 'wage2.csv' ? other : hash, columns };
+    case 'compareRows':
+      return { share: 0 };
     case 'applyPipeline': {
       const clean = payload.clean as unknown[];
       return {
-        meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns },
+        meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash: payload.dataset, columns },
         pipelineHash: (clean.length > 0 ? 'd' : 'b').repeat(64),
         recipeHash: 'c'.repeat(64),
         effects: [],
@@ -443,6 +446,43 @@ describe('Report', () => {
     await report(threadId);
     const released = screen.getByRole('heading', { name: 'Columns released before the lock' }).parentElement;
     expect(within(released as HTMLElement).getAllByRole('listitem').map((li) => li.textContent.split(' at ')[0])).toEqual(['married released', 'married hidden again']);
+  });
+
+  test('a release cleared by a new variable of interest is listed with why, so the list holds only releases in force (5.4)', async () => {
+    const threadId = await ready();
+    await store.actions.release(threadId, 'married', true);
+    const { estimand } = written?.threads.find((t) => t.id === threadId) ?? {};
+    if (!estimand) throw new Error('no estimand');
+    await store.actions.editEstimand(threadId, { ...estimand, focus: { column: 'exper' } });
+    await report(threadId);
+    const released = screen.getByRole('heading', { name: 'Columns released before the lock' }).parentElement;
+    expect(within(released as HTMLElement).getAllByRole('listitem').map((li) => li.textContent.split(' at ')[0])).toEqual([
+      'married released',
+      'married hidden again: the variable of interest changed',
+    ]);
+  });
+
+  test('a released column is named as it is called today, after a Clean Rename, as the Estimand page names it (5.4)', async () => {
+    const threadId = await ready();
+    await store.actions.release(threadId, 'married', true);
+    await store.actions.changeClean(hash, (clean) => [...clean, { id: 'r1', enabled: true, kind: 'rename', params: { from: 'married', to: 'wed' } }]);
+    await report(threadId);
+    const released = screen.getByRole('heading', { name: 'Columns released before the lock' }).parentElement;
+    expect(within(released as HTMLElement).getAllByRole('listitem').map((li) => li.textContent.split(' at ')[0])).toEqual(['wed released']);
+  });
+
+  test('a release made on an earlier dataset is named by that dataset’s names, not those of the dataset picked since (5.4)', async () => {
+    const threadId = await ready();
+    await store.actions.release(threadId, 'married', true);
+    await store.actions.addDataset({ file: { name: 'wage2.csv', format: 'csv', bytes: new Uint8Array([2]) } });
+    await store.actions.pickDataset(threadId, other);
+    await store.actions.changeClean(other, (clean) => [...clean, { id: 'r1', enabled: true, kind: 'rename', params: { from: 'married', to: 'wed' } }]);
+    await report(threadId);
+    const released = screen.getByRole('heading', { name: 'Columns released before the lock' }).parentElement;
+    expect(within(released as HTMLElement).getAllByRole('listitem').map((li) => li.textContent.split(' at ')[0])).toEqual([
+      'married released',
+      'married hidden again: the dataset changed',
+    ]);
   });
 
   test('criterion 7: the report and its exported file hold the locked run’s hidden numbers and none of a run not looked at', async () => {

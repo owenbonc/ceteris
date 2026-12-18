@@ -753,13 +753,14 @@ export const actions = {
     const { estimand: before, dataset } = domain.threadOf(project, threadId);
     const same = domain.sameRef(before.outcome, estimand.outcome) && domain.sameRef(before.focus, estimand.focus) && before.reading === estimand.reading;
     if (!domain.estimated(project, threadId) || same) {
-      await edit((latest) => domain.editEstimand(latest, { threadId, estimand }));
+      await persist((latest) => domain.editEstimand(latest, { threadId, estimand, now: now() }));
       return;
     }
     const fresh = newId();
     await persist((latest) => {
       const created = domain.newEstimand(latest, { threadId: fresh, text: estimand.text, dataset, now: now() });
-      return { project: domain.editEstimand(created.project, { threadId: fresh, estimand: { ...estimand, expected: null } }), entries: created.entries };
+      const filled = domain.editEstimand(created.project, { threadId: fresh, estimand: { ...estimand, expected: null }, now: now() });
+      return { project: filled.project, entries: [...created.entries, ...filled.entries] };
     });
     actions.navigate({ screen: 'estimand', threadId: fresh, step: 'estimand' });
   },
@@ -772,8 +773,8 @@ export const actions = {
   },
 
   /**
-   * Runs, through the bridge: an existing run of this model whose data hasn't changed, names aside, reopens, with no new
-   * run and no new look (5.10), except that one the app made for a standard robustness row becomes the user's, as a new
+   * Runs, through the bridge: an existing run of this model whose data hasn't changed as 5.5 compares it reopens, with no
+   * new run and no new look (5.10), except that one the app made for a standard robustness row becomes the user's, as a new
    * run would (5.10). Estimating never unlocks: Model unlocks a locked estimand when its equation or data changes. warnings:
    * the engine's notes on the built terms, such as rows a log left out (5.5); reopened: an existing run came back.
    */
@@ -866,7 +867,6 @@ export const actions = {
     return reveal(runId);
   },
 
-  /** The Estimand page's tick on a nested column (5.4): released shows it before the lock; logged either way. */
   async release(threadId: string, column: string, released: boolean): Promise<void> {
     await persist((project) => domain.setReleased(project, { threadId, column, released, now: now() }));
   },
