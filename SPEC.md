@@ -294,7 +294,7 @@ Deferred to a later phase (section 11). In Phase 1, an alternative that changes 
 
 ### 5.10 Report and history
 
-- Every run is kept, with its estimand, specification, the frozen Clean pipeline and term recipes it used (each stored once under its hash), and its results. It is named automatically by what changed from the run it came from (for example "+ tenure, tenursq" or "SE: HC3"), with an optional note.
+- Every run is kept, with its estimand, specification, the frozen Clean pipeline and term recipes it used (each stored once under its hash), and its results. It is named automatically by what changed from the run it came from (for example "+ tenure, tenursq", "SE: HC3", or "Renamed: educ → schooling" after a Rename of a name the parent run reads, in Clean or of a built variable), with an optional note.
 - A run is identified by its outcome, terms, SE type, the rows it leaves out, and its data as 5.5 compares it. Estimating one that already exists reopens it: no recompute, no duplicate and no new look, so estimating after a Rename of a column the run doesn't read reopens it, and after a Rename of a name it reads makes a new run. A run keeps its own names wherever it is shown, its name in History included.
 - Any run can be promoted in one click to a robustness row of the locked model, or become the starting point of the next change.
 - Up to four runs can be compared side by side in one regression table.
