@@ -30,7 +30,7 @@ _SINGLE = 2.0**-22
 
 
 def read_file(data: bytes, fmt: FileFormat) -> Table:
-    """Reads CSV, XLSX or XLS (python-calamine, first sheet) or .dta; only empty cells are missing (P0.3).
+    """Reads CSV, XLSX and XLS (python-calamine, first sheet), or .dta; only empty cells are missing (P0.3).
 
     Raises EngineError("unreadable-file") when the bytes aren't a readable file of that format.
     """
