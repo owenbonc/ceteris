@@ -1044,6 +1044,26 @@ describe('archiving the open project', () => {
     expect(store.useSession()?.project.id).toBe(project.id);
   });
 
+  it.each(['project:archive', 'groups:archive'] as const)('waits for a project still opening, then closes it before %s', async (channel) => {
+    await ready();
+    await store.actions.saveProject(false);
+    const { project, path } = session();
+    main.groups.push({ id: 'g', name: 'Dissertation', projects: [project.id], archived: false });
+    await store.actions.closeProject();
+    const release = main.hold('project:open', () => true);
+    const opening = store.actions.openProject(path);
+    await vi.waitFor(() => {
+      expect(main.sent('project:open')).toHaveLength(1);
+    });
+    const before = main.calls().length;
+    const archiving = channel === 'project:archive' ? store.actions.archiveProject(project.id, true) : store.actions.archiveGroup('g', true);
+    release();
+    await Promise.all([opening, archiving]);
+    const after = main.calls().slice(before).map((c) => c.channel).filter((c) => ['project:close', channel].includes(c));
+    expect(after).toEqual(['project:close', channel]);
+    expect(store.useSession()).toBeNull();
+  });
+
   it('Archive group closes the open project when the group holds it, then archives the group', async () => {
     await ready();
     const { project } = session();

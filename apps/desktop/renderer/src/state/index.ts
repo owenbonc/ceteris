@@ -577,17 +577,21 @@ export const actions = {
     if (await api().invoke('project:delete', { projectId })) await refreshLibrary();
   },
 
-  /** Archiving the open project closes it first, as Close does, so every change reaches its file (4.1). */
+  /** Archiving the open project closes it first, as Close does, so every change reaches its file (4.1); one still opening is open by its turn. */
   async archiveProject(projectId: string, archived: boolean): Promise<void> {
-    if (archived && state.session?.project.id === projectId) await close();
-    await api().invoke('project:archive', { projectId, archived });
+    await queuedOpen(async () => {
+      if (archived && state.session?.project.id === projectId) await close();
+      await api().invoke('project:archive', { projectId, archived });
+    });
     await refreshLibrary();
   },
 
   async archiveGroup(groupId: string, archived: boolean): Promise<void> {
-    const openId = state.session?.project.id;
-    if (archived && openId !== undefined && state.groups.find((g) => g.id === groupId)?.projects.includes(openId)) await close();
-    await api().invoke('groups:archive', { groupId, archived });
+    await queuedOpen(async () => {
+      const openId = state.session?.project.id;
+      if (archived && openId !== undefined && state.groups.find((g) => g.id === groupId)?.projects.includes(openId)) await close();
+      await api().invoke('groups:archive', { groupId, archived });
+    });
     await refreshLibrary();
   },
 
