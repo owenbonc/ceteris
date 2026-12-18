@@ -24,55 +24,55 @@ colors:
 typography:
   display:
     fontFamily: "Google Sans Flex Variable, system-ui, sans-serif"
-    fontSize: "32px"
+    fontSize: "28px"
     fontWeight: 500
     lineHeight: 1.2
     letterSpacing: "-0.01em"
   headline:
     fontFamily: "Google Sans Flex Variable, system-ui, sans-serif"
-    fontSize: "20px"
+    fontSize: "18px"
     fontWeight: 600
     lineHeight: 1.3
   title:
     fontFamily: "Google Sans Flex Variable, system-ui, sans-serif"
-    fontSize: "18px"
+    fontSize: "17px"
     fontWeight: 600
     lineHeight: 1.3
   composer:
     fontFamily: "Google Sans Flex Variable, system-ui, sans-serif"
-    fontSize: "17px"
+    fontSize: "16px"
     fontWeight: 400
     lineHeight: 1.41
   reading:
     fontFamily: "Google Sans Flex Variable, system-ui, sans-serif"
-    fontSize: "16px"
+    fontSize: "14px"
     fontWeight: 400
     lineHeight: 1.4
   body:
     fontFamily: "Google Sans Flex Variable, system-ui, sans-serif"
-    fontSize: "14px"
+    fontSize: "13px"
     fontWeight: 400
     lineHeight: 1.5
   small:
     fontFamily: "Google Sans Flex Variable, system-ui, sans-serif"
-    fontSize: "13px"
+    fontSize: "12px"
     fontWeight: 400
     lineHeight: 1.45
   label:
     fontFamily: "Google Sans Flex Variable, system-ui, sans-serif"
-    fontSize: "12px"
+    fontSize: "11px"
     fontWeight: 600
     lineHeight: 1.4
     letterSpacing: "0.06em"
   figures:
     fontFamily: "Google Sans Flex Variable, system-ui, sans-serif"
-    fontSize: "14px"
+    fontSize: "13px"
     fontWeight: 400
     lineHeight: 1.5
     fontFeature: "tnum"
   code:
     fontFamily: "Google Sans Code Variable, ui-monospace, monospace"
-    fontSize: "13px"
+    fontSize: "12px"
     fontWeight: 400
     lineHeight: 1.5
 rounded:
@@ -162,27 +162,27 @@ A restrained palette: one plum ink, one hairline, white, and the aurora used onl
 ### Charts
 Marks that fill (bars, areas, bands) take a gradient from the primary button's blue to the selected step's lavender, with an edge in **Chart mark** (#5B6BD0, 4.71:1) so every mark keeps 3:1 against white. Lines and points use Chart mark or darker aurora steps. Never a flat block of blue.
 
-**Diagrams** (the reasoning cards' pictures) are inline SVG drawn at one unit to one pixel, 340 wide: their width and height equal their viewBox, centred, shrinking only where the panel is narrower. Their labels stay on the type scale (12px for notes, 14px for node names, never above the card title), and lines use ink and soft ink, never a status colour. A name past 14 characters is cut to 13 and an ellipsis, with the full name in the SVG's `<title>` tooltip.
+**Diagrams** (the reasoning cards' pictures) are inline SVG drawn at one unit to one pixel, 340 wide: their width and height equal their viewBox, centred, shrinking only where the panel is narrower. Their labels stay on the type scale (11px for notes, 13px for node names, never above the card title), and lines use ink and soft ink, never a status colour. A name past 14 characters is cut to 13 and an ellipsis, with the full name in the SVG's `<title>` tooltip.
 
 ### Named Rules
 **The Light Rule.** The aurora marks only where the user is and what they do next. If a lit element is neither, remove the light.
-**The No-Text Rule.** No aurora hue is ever text or an essential edge.
+**The No-Text Rule.** No aurora hue is ever text or an essential edge. One named exception sets text in a gradient, and it is not the aurora: the variable of interest's name, wherever it marks the variable of interest (the equation, results tables, Check, Compare, Robustness and the Report), runs rose into plum (`--focus-from` #B0327C, 5.84:1 on white, into `--focus-to` #6B3FA0, 7.38:1) as gradient text at regular weight, on white only, never on a slice (Owen, December 13). Its row takes no fill and its numbers stay in plum ink. Under forced colours the name falls back to `CanvasText`.
 
 ## Typography
 
 **Interface font:** Google Sans Flex (variable, weights 400 to 600), bundled from `@fontsource-variable/google-sans-flex` under the SIL Open Font Licence 1.1, with `system-ui` as the fallback.
 **Code font:** Google Sans Code (variable), bundled from `@fontsource-variable/google-sans-code`, for the exported script and code views only. It is never used as a "technical" costume.
 
-One family carries the whole interface on a tight scale (about 1.15 per step), set in `tokens.css` as `--text-xs` 12, `--text-sm` 13, `--text-md` 14, `--text-lg` 16, `--text-composer` 17, `--text-title` 18, `--text-headline` 20 and `--text-display` 32px; no rule sets a size outside it. Every number uses tabular figures (`.tn`, or a table's numeric cell), and prose never does: tabular figures widen this font's spaces and punctuation, so a table of sentences stays proportional. Headings balance their lines (`text-wrap: balance`).
+One family carries the whole interface on a tight scale (about 1.15 per step), set in `tokens.css` as `--text-xs` 11, `--text-sm` 12, `--text-md` 13, `--text-lg` 14, `--text-composer` 16, `--text-title` 17, `--text-headline` 18 and `--text-display` 28px; no rule sets a size outside it. The scale sits one step below a typical desktop app's (Owen, December 13), and a size changes only through its token, never per component. Every number uses tabular figures (`.tn`, or a table's numeric cell), and prose never does: tabular figures widen this font's spaces and punctuation, so a table of sentences stays proportional. Headings balance their lines (`text-wrap: balance`).
 
 ### Hierarchy
-- **Display** (500, 32px, 1.2, -0.01em): the start screen's question only.
-- **Headline** (600, 20px, 1.3): dialog titles and the side peek's title (19px).
-- **Title** (600, 18px, 1.3): the step's name in the top bar.
-- **Body** (400, 14px, 1.5): the default for text, tables and controls. Prose stays within 65 to 75 characters.
-- **Reading** (500, 16px or 22px, 1.4 or 1.3): the plain-English reading that leads a result.
-- **Small** (400, 13px, 1.45): captions, breadcrumbs, menu descriptions and notes.
-- **Label** (600, 12px, 0.06em, uppercase): sidebar section headings (Groups, Projects, Help) only. Field labels use the same size and weight without uppercase.
+- **Display** (500, 28px, 1.2, -0.01em): the start screen's question only.
+- **Headline** (600, 18px, 1.3): dialog titles and Result's headline.
+- **Title** (600, 17px, 1.3): the step's name in the top bar and the side peek's title.
+- **Body** (400, 13px, 1.5): the default for text, tables and controls. Prose stays within 65 to 75 characters.
+- **Reading** (500, 14px, 1.4): the plain-English reading that leads a result.
+- **Small** (400, 12px, 1.45): captions, breadcrumbs, menu descriptions and notes.
+- **Label** (600, 11px, 0.06em, uppercase): sidebar section headings (Groups, Projects, Help) only. Field labels use the same size and weight without uppercase.
 
 ## Layout
 
@@ -216,7 +216,10 @@ Corners are concentric and never go below half their container's radius: cards a
 - **Disabled:** a control that can't be used yet is not drawn; it appears once it can be used (Show it when it's needed). A control that is busy for a moment, such as Start while the file is read, stays in place at 55 percent opacity.
 
 ### Chips
-White, hairline border, 8px corners, 13px text. A chip that is a choice shows a soft plum border when on. Extra-small chips (12px text, 6px corners) name a dataset on an estimand's row.
+White, hairline border, 8px corners, 12px text. A chip that is a choice shows a soft plum border when on. Extra-small chips (11px text, 6px corners) name a dataset on an estimand's row.
+
+### Key caps
+`.kbd`, everywhere a key is named (Search's ⌘K, the palette's footer, Help's Keyboard list): flat, a 1px Not-checked (#857C93) outline all round, 6px corners, 11px text, no shadow, gradient or heavier bottom edge (Owen, December 14).
 
 ### Cards
 White, hairline border, 16px corners, no shadow, never nested. A header row (title at 600, end actions) sits above a hairline divider; dividers and space separate the content. Every card that reports numbers carries the expand button in its header.
@@ -238,21 +241,21 @@ White, hairline border, 16px corners, no shadow, never nested. A header row (tit
 
 **Archive** sits beside Remove from the list in an unopened project's menu (archive icon, hint "Find it in Search, under Archived"). Search's Archived tab lists archived projects with a Restore button on each row (Shift+Enter from the keyboard, as its footer says).
 
-**Unopened project rows:** the stage icon (table for Datasets, equation for Specify, flag for Conclude) before the name, and the first dataset's name, with "+N" for more, at the row's right end in 12px soft plum; the dots show over it on hover or focus. The open project's row shows its stage icon too.
+**Unopened project rows:** the stage icon (table for Datasets, equation for Specify, flag for Conclude) before the name, and the first dataset's name, with "+N" for more, at the row's right end in 11px soft plum; the dots show over it on hover or focus. The open project's row shows its stage icon too.
 
 ### Search palette
-A 680px dialog 14 percent down the window, 20px corners, the dialog shadow, over the light scrim (the side peek's: 7 percent plum, 2.5px blur). Laid out like the Claude desktop app's palette in Ceteris's light surfaces: a 17px search field with a close button; tabs All, Projects, Groups, Estimands, Data, Archived, the current one on the selected slice at 600; 44px result rows with the kind's icon, the name, and right-aligned in 13px soft plum when a project was last opened or which project an estimand or dataset belongs to; the highlighted row fills with plum at 7 percent and shows an ↵ key cap; a footer of key hints (Close Esc, Change type ← →, on Archived Restore ⇧↵, Open ↵). It fades in from 0.98 scale over 220ms and out over 150ms; under reduced motion only the opacity changes.
+A 680px dialog 14 percent down the window, 20px corners, the dialog shadow, over the light scrim (the side peek's: 7 percent plum, 2.5px blur). Laid out like the Claude desktop app's palette in Ceteris's light surfaces: a 16px search field with a close button; tabs All, Projects, Groups, Estimands, Data, Archived, the current one on the selected slice at 600; 44px result rows with the kind's icon, the name, and right-aligned in 12px soft plum when a project was last opened or which project an estimand or dataset belongs to; the highlighted row fills with plum at 7 percent and shows an ↵ key cap; a footer of key hints (Close Esc, Change type ← →, on Archived Restore ⇧↵, Open ↵). It fades in from 0.98 scale over 220ms and out over 150ms; under reduced motion only the opacity changes.
 
 ### Group picker and Import project
 Under the composer, at its left, a quiet 32px pill (folder icon, the group's name or "No group", a chevron that turns over 180ms) like the Claude desktop app's "Project or folder" control; at its right, Import project as a quiet folder-and-words button. Both rest transparent in soft plum and take a 70 percent white face and plum ink on hover. The picker's menu is the menu surface: the groups with a tick on the current one, then New group (the pill turns into a 220px naming field) and No group once one is picked.
 
 ### Fields
 - **Select** (`Select`): a compact picker, as the wireframes' "lwage ⌄": the chosen label at 500 and a small chevron in a 10px-cornered white control with a hairline border, 5px by 10px padding. Hover and open darken the border to soft plum; the chevron turns over 180ms. Its list is the menu surface with a tick on the current choice and an optional hint per option; arrow keys, typeahead, Enter and Escape behave as the operating system's. Its accessible name is its label, for when the words beside it say what it picks.
-- **Text field** (`TextField`): the label above (12px, 600, soft plum, not uppercase), one line in a 10px-cornered field with a Not-checked (#857C93) border, an optional note below in small soft plum, and the error below in Violated red, which also turns the border red. The note and error are the field's description.
+- **Text field** (`TextField`): the label above (11px, 600, soft plum, not uppercase), one line in a 10px-cornered field with a Not-checked (#857C93) border, an optional note below in small soft plum, and the error below in Violated red, which also turns the border red. The note and error are the field's description.
 - **Choice group** (`ChoiceGroup`): a labelled row of choice chips, 8px apart, with radio semantics: the arrow keys move the choice, Tab leaves the set, and the chosen chip shows the soft plum border at 500.
 
 ### Tables
-`Table`, `Th` and `Td`: text cells read left, wrap and align to the top; a numeric cell (`num`) sits at the right edge in tabular figures and never wraps. Headers are 12px at 600 in soft plum over a hairline; rows are divided by the soft hairline (#F1EEF5); the first column has no left padding, so it lines up with the card's text. In a side panel or an expanded card, a long table scrolls inside itself with its headings pinned, so the panel around it never scrolls as a whole.
+`Table`, `Th` and `Td`: text cells read left, wrap and align to the top; a numeric cell (`num`) sits at the right edge in tabular figures and never wraps. Headers are 11px at 600 in soft plum over a hairline; rows are divided by the soft hairline (#F1EEF5); the first column has no left padding, so it lines up with the card's text. In a side panel or an expanded card, a long table scrolls inside itself with its headings pinned, so the panel around it never scrolls as a whole.
 
 ### Panels
 `Panel`: a card whose header ends in a chevron button (Hide or Show and its title, as tooltip and name) that folds it to its header, for the assumption cards, History and Robustness. The body's height eases out over 180ms (`--dur-fold`); under reduced motion it folds at once. Folded or open is remembered per screen while the project is open, and its header actions show only while it is open.
@@ -265,7 +268,7 @@ Under the composer, at its left, a quiet 32px pill (folder icon, the group's nam
 The project lifts after 4px into a flat pill under the pointer: white, a hairline-strong border and the popover shadow, so it never reads as focused. Its slot closes as its neighbours slide together over 130ms (`--dur-slot`, ease-out). A group's whole block is the drop target, open or closed, empty or not: a 1.5px chart-mark (#5B6BD0) inset outline with a 6 percent blue fill, thinner and softer than the 2px focus ring. The drop lands at once.
 
 ### Model's equation and tray
-- **The line** is one row whose text steps down from 20px (`--text-headline`) to 14px (`--text-md`) before any term folds into a group chip; chips and separators are sized in em so the whole line scales together.
+- **The line** is one row whose text steps down from 18px (`--text-headline`) to 13px (`--text-md`) before any term folds into a group chip; chips and separators are sized in em so the whole line scales together.
 - **Dragging a variable** lifts it flat; where it will land, its neighbours part around a dashed slot (1.5px action blue, 10px corners). The tray, as a drop target for a term dragged out, takes a 2px dashed action-blue outline inside its edge.
 - **Search** is a 28px pill with a magnifier that opens into a box in place on a click, Tab or "/" (width over 200ms, `--ease-turn`), and closes once empty and left.
 - **Step tokens** in `model.css`: `--tray-label` 118px (the section labels' column), `--tray-height` 210px (the tray before it scrolls), `--tray-search` 224px (the open search box).
