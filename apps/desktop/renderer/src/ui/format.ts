@@ -3,7 +3,8 @@
 const MINUS = '−';
 const SUPERSCRIPT: Record<string, string> = { '-': '⁻', 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹' };
 const grouping = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
-const decimals = [2, 3, 4].map((d) => new Intl.NumberFormat('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d }));
+const decimals = (d: number) => new Intl.NumberFormat('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d });
+const DECIMALS = { 2: decimals(2), 3: decimals(3), 4: decimals(4) };
 
 /** x to `digits` significant figures, digits grouped, with a true minus sign and "× 10ⁿ" for tiny and huge values. */
 function significant(x: number, digits: number): string {
@@ -24,7 +25,7 @@ function significant(x: number, digits: number): string {
 /** x at 2, 3 or 4 decimals, digits grouped, with a true minus sign; huge values as "× 10ⁿ". */
 function fixed(x: number, places: 2 | 3 | 4): string {
   if (!Number.isFinite(x) || Math.abs(x) >= 1e21) return significant(x, 4);
-  const shown = (decimals[places - 2] as Intl.NumberFormat).format(Math.abs(x));
+  const shown = DECIMALS[places].format(Math.abs(x));
   return x < 0 ? MINUS + shown : shown;
 }
 

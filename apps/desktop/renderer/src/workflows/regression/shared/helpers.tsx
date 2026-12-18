@@ -44,7 +44,7 @@ function readAt(request: AtRequest, at: number | undefined): AtRequest {
 /** A reading's row: its words, the figure with its SE and intervals, and a field to read it elsewhere. */
 type Reading = { key: string; name: ReactNode; x: WithCi; at?: ReactNode };
 
-export function Helpers({ helpers, precision, onAt }: HelpersProps) {
+export function Helpers({ helpers, precision = 'display', onAt }: HelpersProps) {
   const f = formats(precision);
   const readings: Reading[] = [];
   const teach: { key: string; text: ReactNode }[] = [];
@@ -177,7 +177,7 @@ export function Helpers({ helpers, precision, onAt }: HelpersProps) {
       ))}
     </>
   );
-  if (readings.length <= INLINE || (precision ?? 'display') !== 'display') return table;
+  if (readings.length <= INLINE || precision !== 'display') return table;
   return (
     <Collapsible.Root className="readings-fold">
       <Collapsible.Trigger className="readings-toggle panel-fold">
