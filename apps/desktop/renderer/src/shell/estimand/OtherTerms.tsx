@@ -65,7 +65,6 @@ export function useBuiltTerms(dataset: Dataset | undefined, focus: string | unde
   return { terms: null, error: null, pending: true };
 }
 
-// A release is kept by the column's loaded-file name, as the variable of interest is, so a Rename keeps it (5.1).
 const loadedName = (t: BuiltTerm) => ('column' in t.ref ? t.ref.column : t.name);
 
 /** The section under the variable of interest. asks: No others is still to press for this variable on this dataset. */

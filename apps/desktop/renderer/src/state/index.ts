@@ -860,7 +860,6 @@ export const actions = {
     return reveal(runId);
   },
 
-  /** The Estimand page's tick on a nested column (5.4): released shows it before the lock; logged either way. */
   async release(threadId: string, column: string, released: boolean): Promise<void> {
     await persist((project) => domain.setReleased(project, { threadId, column, released, now: now() }));
   },
