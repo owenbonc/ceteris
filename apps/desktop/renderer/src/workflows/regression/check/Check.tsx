@@ -163,6 +163,7 @@ function CheckStep({
   const locked = thread.lockedRunId === run.id;
   const columns = dataset.meta.columns.map((c) => columnName(c.name, clean));
   const loaded = columnRecipes(dataset.meta.columns, clean);
+  const binary = dataset.meta.columns.flatMap((c) => (c.kind === 'binary' ? [columnName(c.name, clean)] : []));
   const evidence: Evidence = { view, tests, diagnose, focus, outcome, related: (a, b) => pairReason(a, b, recipes, loaded) };
   const built = builtFrom(focus, recipes, datasetColumns(dataset, clean));
   const controls = controlRows(
@@ -371,7 +372,7 @@ function CheckStep({
           note={
             precision ? (
               <span className="check-mde">
-                <MdeLine precision={precision} names={mdeNames(run.spec, focus, recipes, loaded)} digits="display" />
+                <MdeLine precision={precision} names={mdeNames(run.spec, focus, recipes, loaded, binary)} digits="display" />
                 <InfoLink entry="mde" />
                 <IconButton
                   icon="expand"
@@ -518,7 +519,7 @@ function CheckStep({
         )}
         {expanded === 'mde' && precision && (
           <p className="pad">
-            <MdeLine precision={precision} names={mdeNames(run.spec, focus, recipes, loaded)} digits="full" />
+            <MdeLine precision={precision} names={mdeNames(run.spec, focus, recipes, loaded, binary)} digits="full" />
           </p>
         )}
         {expanded === 'card' && open && (

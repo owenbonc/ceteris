@@ -17,6 +17,7 @@ const columns = [
   { name: 'exper', kind: 'numeric' },
   { name: 'tenure', kind: 'numeric' },
   { name: 'firm', kind: 'categorical' },
+  { name: 'female', kind: 'binary' },
   { name: 'leduc', kind: 'log', recipe: { kind: 'log', inputs: ['educ'], params: {} } },
 ];
 // Numbers rule 5 hides, each written so its 4-significant-figure form can be searched for in the page.
@@ -302,7 +303,7 @@ describe('Check', () => {
     const readings: [RunView['mde'], string][] = [
       [{ value: 0.02072, se: 0.0074, unit: 'level' }, 'Smallest effect this model could detect: 0.02072 of lwage per one more educ'],
       [{ value: 2.0723456, se: 0.0074, unit: 'percent' }, 'Smallest effect this model could detect: about 2.072% of wage per one more educ'],
-      [{ value: 0.1234, se: 0.0074, unit: 'elasticity' }, 'Smallest effect this model could detect: an elasticity of 0.1234: a 1% rise in educ with a 0.1234% change in wage'],
+      [{ value: 0.1234, se: 0.0074, unit: 'elasticity' }, 'Smallest effect this model could detect: an elasticity of 0.1234: a 1% rise in educ goes with a 0.1234% change in wage'],
       [{ value: 0.4, se: 0.0074, unit: 'perPercent' }, 'Smallest effect this model could detect: 0.4000 of lwage per 1% more educ'],
     ];
     const threadId = await ready();
@@ -317,6 +318,13 @@ describe('Check', () => {
       unmount();
     }
     await store.actions.changeTerms(hash, () => [{ id: 'sq', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } }]);
+    // A binary column held is read at its share.
+    mde = { value: 2.0723456, se: 0.0131, unit: 'percent', at: { educ: 12.5634, female: 0.4791 } };
+    await store.actions.estimate(threadId, model(['educ', 'educsq', 'female']));
+    const both = show(threadId);
+    await settled();
+    expect(bar()).toContain('about 2.072% of wage per one more educ, at the average educ (12.56) and the share of female (0.4791)');
+    both.unmount();
     mde = { value: 2.0723456, se: 0.0131, unit: 'percent', at: { educ: 12.5634 } };
     await store.actions.estimate(threadId, model(['educ', 'educsq', 'exper']));
     show(threadId);
