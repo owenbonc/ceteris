@@ -307,4 +307,13 @@ test('WAGE1: locking a different model after a look asks Why switch, and the ans
   await expect(page.getByText(/Only the SE type differs from a model you have seen/)).toBeVisible();
   await steps.getByRole('button', { name: 'Result', exact: true }).click();
   await expect(page.getByText('No locked model')).toBeVisible();
+
+  // Clustering fits only the rows that have the cluster column, so clustering makes a new model whose result starts hidden (rule 10).
+  await steps.getByRole('button', { name: 'Model', exact: true }).click();
+  await page.getByRole('button', { name: /^Standard error type: HC3/ }).click();
+  await page.getByRole('menuitem', { name: 'Cluster by' }).click();
+  await page.getByRole('menuitem', { name: 'wage', exact: true }).click();
+  await expect(page.locator('.res-run')).toContainText('SE: clustered by wage', { timeout: 60_000 });
+  await expect(page.getByText(/New model: its result for educ waits for the lock/)).toBeVisible();
+  await expect(page.getByText(/Only the SE type differs/)).toHaveCount(0);
 });

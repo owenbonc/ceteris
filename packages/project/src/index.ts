@@ -733,8 +733,9 @@ export function changedSince(project: Project, dataset: Dataset, run: Run, spec:
 }
 
 /**
- * Whether run is seen's model, the SE type aside, by 5.10's identity: the same estimand, outcome, terms as a set and
- * rows left out, on data that hasn't changed from seen's to run's as 5.5 compares it. false when a snapshot is missing.
+ * Whether run is seen's model, the SE type aside, by 5.10's identity: the same estimand, outcome, terms as a set,
+ * rows left out and cluster column (clustering drops the rows missing it, rule 10), on data that hasn't changed from
+ * seen's to run's as 5.5 compares it. false when a snapshot is missing.
  */
 export function sameModel(project: Project, seen: Run, run: Run): boolean {
   if (seen.threadId !== run.threadId || asSet(seen.spec.excludeRows) !== asSet(run.spec.excludeRows)) return false;
@@ -743,7 +744,10 @@ export function sameModel(project: Project, seen: Run, run: Run): boolean {
   const terms = project.recipes[run.recipeHash];
   if (hash === null || !clean || !terms) return false;
   const frame = { ...datasetOf(project, hash), clean, terms };
-  const since = changedSince(project, frame, seen, { ...specNow(project, frame, seen), outcome: run.spec.outcome, regressors: run.spec.regressors });
+  const seenNow = specNow(project, frame, seen);
+  const cluster = (spec: ModelSpec) => (spec.se === 'cluster' ? spec.clusterBy : null);
+  if (cluster(seenNow) !== cluster(run.spec)) return false;
+  const since = changedSince(project, frame, seen, { ...seenNow, outcome: run.spec.outcome, regressors: run.spec.regressors });
   return !since.equation && !since.data;
 }
 

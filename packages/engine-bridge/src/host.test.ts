@@ -297,6 +297,66 @@ describe('the engine in Pyodide', () => {
     });
   });
 
+  describe('WAGE1 with grouping columns blank on a third of the rows, so clustering by one fits fewer rows (rule 5, rule 10)', () => {
+    const at = '2026-12-13T00:00:00.000Z';
+    const base = { outcome: 'lwage', regressors: ['exper', 'educ', 'tenure'] };
+    const specs = {
+      HC1: { ...base, se: 'HC1' },
+      HC3: { ...base, se: 'HC3' },
+      grpA: { ...base, se: 'cluster', clusterBy: 'grpa' },
+      grpB: { ...base, se: 'cluster', clusterBy: 'grpb' },
+    } as const;
+    let engineClient: EngineClient;
+    let wage1: DatasetMeta;
+
+    beforeAll(async () => {
+      engineClient = client(noRestore);
+      const { bytes } = await engineClient.request('loadSample', { name: 'wage1' });
+      const [header = '', ...rows] = new TextDecoder().decode(bytes).trimEnd().split('\n');
+      const group = (i: number, blank: number) => (i % 3 === blank ? '' : `g${String(i % 20)}`);
+      const grouped = rows.map((row, i) => `${row},${group(i, 0)},${group(i, 1)}`);
+      wage1 = await engineClient.request('loadDataset', { name: 'wage1-groups.csv', format: 'csv', bytes: new TextEncoder().encode([`${header},grpa,grpb`, ...grouped, ''].join('\n')) });
+    });
+
+    /** The runs of one estimand on exper, each on the loaded data; the first is revealed, the second is the one viewed. */
+    async function viewed(seen: keyof typeof specs, then: keyof typeof specs) {
+      let project = createProject({ id: 'p', name: 'Wages', track: 'data-first', now: at });
+      project = addDataset(project, { dataset: { meta: wage1, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }).project;
+      project = newEstimand(project, { threadId: 't', text: 'Does experience raise wages?', dataset: wage1.hash, now: at }).project;
+      project = editEstimand(project, { threadId: 't', estimand: { text: 'Does experience raise wages?', outcome: { column: 'lwage' }, focus: { column: 'exper' }, unit: 'worker', reading: 'causal', expected: null }, now: at }).project;
+      const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: wage1.hash, clean: [], terms: [] });
+      for (const [id, spec] of [['A', specs[seen]], ['B', specs[then]]] as const) {
+        project = recordRun(project, { run: { id, threadId: 't', createdAt: at, spec, pipelineHash, recipeHash, tests: [] }, clean: [], terms: [], n: wage1.rows, now: at }).project;
+      }
+      const bridge = new Bridge({ engine: engineClient, appendLook: () => Promise.resolve(), record: () => Promise.resolve() });
+      await bridge.estimate(project, 'A');
+      return { seen: await bridge.reveal('A'), view: await bridge.estimate(project, 'B') };
+    }
+    const exper = (view: RunView) => view.coefs.find((c) => c.term === 'exper');
+
+    it.each([
+      ['HC1', 'grpA'],
+      ['grpA', 'HC1'],
+      ['grpA', 'grpB'],
+    ] as const)('hides the estimate and fit of a model clustered differently from the one seen (%s, then %s), whose sample differs', async (seen, then) => {
+      const { seen: shown, view } = await viewed(seen, then);
+      expect(view.n).not.toBe(shown.n);
+      expect(view.visibility).toBe('hidden');
+      expect(exper(view)).toMatchObject({ state: 'hidden' });
+      expect(exper(view)).not.toHaveProperty('estimate');
+      expect(view.fit).toEqual({ state: 'hidden' });
+    });
+
+    it('keeps the estimate and R² seen when only the HC type changes, on the same sample', async () => {
+      const { seen, view } = await viewed('HC1', 'HC3');
+      const shown = exper(seen);
+      expect(view.visibility).toBe('estimate');
+      expect(view.n).toBe(seen.n);
+      expect(exper(view)).toMatchObject({ state: 'estimate', estimate: shown?.state === 'shown' && shown.estimate });
+      expect(view.fit).toMatchObject({ state: 'estimate', r2: seen.fit.state === 'shown' && seen.fit.r2 });
+    });
+  });
+
   describe('loaded columns the data show are built from the variable of interest, with no recipe recorded (rule 5, 5.1)', () => {
     const at = '2026-12-13T00:00:00.000Z';
     type Row = Record<string, number | string>;

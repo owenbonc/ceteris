@@ -53,7 +53,7 @@ const schoolingRecipes = fromSchooling(recipes);
 const toSchooling: CleanBlock = { id: 'b1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } };
 const dropMissing: CleanBlock = { id: 'b2', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } };
 
-type SpecChange = { outcome?: string; regressors?: string[]; excludeRows?: number[]; se?: 'HC1' | 'HC3' };
+type SpecChange = { outcome?: string; regressors?: string[]; excludeRows?: number[] } & ({ se?: 'HC1' | 'HC3' } | { se: 'cluster'; clusterBy: string });
 const makeRun = (id: string, { spec, ...change }: Partial<Omit<Run, 'spec'>> & { spec?: SpecChange } = {}): Run => ({
   id,
   threadId: 't1',
@@ -855,6 +855,29 @@ describe('a model after a look', () => {
     const view = await bridge.estimate(project, 'E');
     expect(view.visibility).toBe(state);
     expect(states(view).educ).toBe(state);
+    if (state === 'hidden') expect(leaks(view)).toEqual([]);
+  });
+
+  // Clustering fits only the rows that have the cluster column, so only the same cluster column keeps the sample (rule 10).
+  const bySmsa = { se: 'cluster', clusterBy: 'smsa' } as const;
+  const toMetro: CleanBlock[] = [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'smsa', to: 'metro' } }];
+  const quietRename: CleanBlock[] = [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'wage', to: 'pay' } }];
+  it.each<[string, SpecChange, SpecChange, CleanBlock[], 'estimate' | 'hidden']>([
+    ['HC1, then clustered', {}, bySmsa, [], 'hidden'],
+    ['clustered, then HC3', bySmsa, { se: 'HC3' }, [], 'hidden'],
+    ['clustered by one column, then another', bySmsa, { se: 'cluster', clusterBy: 'wage' }, [], 'hidden'],
+    ['clustered, then by the same column after a Rename of a column it doesn’t read', bySmsa, bySmsa, quietRename, 'estimate'],
+    ['clustered, then by the same column renamed', bySmsa, { se: 'cluster', clusterBy: 'metro' }, toMetro, 'hidden'],
+  ])('%s: the estimate shows only on the same cluster column', async (_, seen, then, clean, state) => {
+    const { bridge } = setup();
+    const project = makeProject([makeRun('A', { spec: seen }), makeRun('E', { pipelineHash: hash('h'), spec: then })], {
+      columns: loaded,
+      pipelines: { [hash('b')]: [], [hash('h')]: clean },
+    });
+    await bridge.estimate(project, 'A');
+    await bridge.reveal('A');
+    const view = await bridge.estimate(project, 'E');
+    expect(view.visibility).toBe(state);
     if (state === 'hidden') expect(leaks(view)).toEqual([]);
   });
 });
