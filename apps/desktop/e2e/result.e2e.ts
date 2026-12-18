@@ -213,6 +213,8 @@ test('Example 7.6 locked: read Result, test a hypothesis about educ, the standar
   await shoot('add-row');
   // Opened afresh after the screenshots' resizes.
   await page.keyboard.press('Escape');
+  // The closing menu's items match until it has gone, and a click on one lands on nothing.
+  await expect(page.getByRole('menu')).toHaveCount(0);
   await page.getByRole('button', { name: 'Add row' }).click();
   await page.getByRole('menuitem', { name: /^A run from History/ }).click();
   await page.getByRole('menuitem', { name: /^Run 1/ }).click();
