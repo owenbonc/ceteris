@@ -109,7 +109,7 @@ export function Report({ threadId }: { threadId: string }) {
                   <Popover.Close render={<IconButton icon="x" label="Close" size="sm" />} />
                 </div>
                 <Popover.Description className="small">
-                  Opens in any browser and prints to PDF. Values show 4 significant figures, as here; the file has its own Full precision switch at its top.
+                  Opens in any browser and prints to PDF. Values show as here; the file has its own Full precision switch at its top, which shows every digit.
                 </Popover.Description>
                 <Popover.Close
                   render={

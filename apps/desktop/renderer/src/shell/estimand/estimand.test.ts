@@ -42,7 +42,7 @@ describe('the planned-or-exploratory note', () => {
   it('says a copy onto new data counts as planned, and what matched by name', () => {
     expect(note(copied(0))).toEqual({
       exploratory: false,
-      text: 'Copied from “What is the effect of education on wages?” on first.csv. second.csv shares 0.000% of its rows with first.csv, so this estimand counts as planned. lwage and educ matched by name.',
+      text: 'Copied from “What is the effect of education on wages?” on first.csv. second.csv shares 0.00% of its rows with first.csv, so this estimand counts as planned. lwage and educ matched by name.',
     });
   });
 

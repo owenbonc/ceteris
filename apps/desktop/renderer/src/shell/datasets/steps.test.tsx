@@ -444,7 +444,7 @@ describe('Summary', () => {
     open([], [thread('lwage', 'educ')]);
     show(<Summary dataset={hash} />);
     await waitFor(() => {
-      expect(screen.getByText(/Raw correlation/).textContent).toContain('0.4059');
+      expect(screen.getByText(/Raw correlation/).textContent).toContain('0.406');
     });
     expect(screen.getByRole('combobox', { name: 'Vertical axis' }).textContent).toContain('lwage');
     expect(screen.getByRole('combobox', { name: 'Horizontal axis' }).textContent).toContain('educ');
@@ -481,14 +481,14 @@ describe('Summary', () => {
     });
   });
 
-  test('the distribution expands to every bar’s bounds, rows and share at full precision', async () => {
+  test('the distribution expands to every bar’s bounds, rows and share at 8 significant digits', async () => {
     const user = userEvent.setup();
     open([]);
     show(<Summary dataset={hash} />);
     const card = (await screen.findByText('Distribution')).closest('section') ?? document.body;
     await user.click(await within(card).findByRole('button', { name: 'Expand' }));
     const view = await screen.findByRole('dialog');
-    expect(view.textContent).toContain('1 to 2');
-    expect(view.textContent).toContain(String(2 / 3));
+    expect(view.textContent).toContain('1.0000000 to 2.0000000');
+    expect(view.textContent).toContain('0.66666667');
   });
 });

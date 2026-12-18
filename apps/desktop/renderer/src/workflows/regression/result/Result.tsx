@@ -16,6 +16,7 @@ import { ExpandView } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import {
   ASKS,
+  CoefTable,
   DataChanged,
   Helpers,
   ResultsTable,
@@ -154,8 +155,10 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const shownTests = tests.filter((t) => t.view.state === 'shown');
   const seLabel = seName(locked.spec.se);
   const reading = (precision: Precision) =>
+    shown &&
     coef && (
       <Reading
+        run={shown}
         coef={coef}
         size={sizeOf({ coef, helpers, focus, outcome, level })}
         focus={focus}
@@ -388,8 +391,9 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   );
 }
 
-/** The one-line reading, then the numbers it rests on, then what rule 10 did and the expected sign against the found one. */
+/** The one-line reading, then its row of the results table, then what rule 10 did and the expected sign against the found one. */
 function Reading({
+  run,
   coef,
   size,
   focus,
@@ -397,6 +401,7 @@ function Reading({
   expected,
   precision,
 }: {
+  run: RunView;
   coef: ShownCoef;
   size: string;
   focus: string;
@@ -409,24 +414,14 @@ function Reading({
   const p = (x: number) => `p ${pText(f.p(x))}`;
   const hc3 = verdict.followsHc3 ? ' (HC3)' : '';
   const significance = verdict.borderline ? 'borderline' : verdict.significant ? `${p(verdict.p)}${hc3}` : `not significant at 5% (${p(verdict.p)}${hc3})`;
-  const ci = coef.hc3?.ci ?? coef.ci;
   return (
     <div className="result-read">
       <p className="result-headline">
         {size} · {significance}
       </p>
-      <p className="result-numbers tn small">
-        {coef.hc3 ? (
-          <>
-            {focus} {f.value(coef.estimate)} · {seName(se)} ({f.value(coef.se)}) {p(coef.p)} · HC3 ({f.value(coef.hc3.se)}) {p(coef.hc3.p)} · CI{' '}
-            {f.value(ci[0])} to {f.value(ci[1])} (HC3)
-          </>
-        ) : (
-          <>
-            {focus} {f.value(coef.estimate)} ({f.value(coef.se)}) · CI {f.value(ci[0])} to {f.value(ci[1])} · {p(coef.p)} · {seName(se)}
-          </>
-        )}
-      </p>
+      <div className="result-row small">
+        <CoefTable run={run} focus={focus} only precision={precision} />
+      </div>
       <p className="result-flags small">
         {verdict.borderline && (
           <span className="result-flag result-warn">

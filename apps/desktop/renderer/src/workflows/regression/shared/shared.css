@@ -121,13 +121,59 @@
   margin: 0;
   flex: none;
 }
+/* The fit as Stata prints it: label and value pairs, two to a row, values right-aligned so their digits line up; with
+   several SE types, F and Prob > F take a small table headed by type. */
+.res-fit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-1) var(--space-6);
+  flex: none;
+}
+.res-pairs {
+  display: grid;
+  grid-template-columns: repeat(2, max-content max-content);
+  gap: 2px var(--space-3);
+  margin: 0;
+}
+.res-pairs > div {
+  display: contents;
+}
+.res-pairs dt {
+  color: var(--ink-2);
+}
+.res-pairs dd {
+  margin: 0 var(--space-3) 0 0;
+  text-align: right;
+}
+.res-ftable {
+  width: auto;
+}
+.res-fit .res-ftable :is(th, td) {
+  padding-block: 0 2px;
+  border-bottom: 0;
+  line-height: inherit;
+}
+.res-fit .res-ftable td {
+  font-size: inherit;
+}
+.res-fit .res-ftable th[scope='row'] {
+  font-size: inherit;
+  font-weight: 400;
+  color: var(--ink-2);
+  text-align: left;
+  padding-right: var(--space-3);
+}
 
-/* The null as written: β with the term as its subscript. */
-.formula {
+/* The null as written: β with the term as its subscript; "H₀:" never breaks from what follows. */
+.null {
   white-space: normal;
 }
+.null-h {
+  white-space: nowrap;
+}
 .beta sub,
-.formula > sub {
+.null-h > sub {
   font-size: 0.8em;
 }
 
@@ -227,7 +273,7 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
-.tb-formula .formula {
+.tb-formula .null {
   font-size: var(--text-lg);
 }
 .tb-actions {
@@ -256,16 +302,29 @@
 .tl-item:last-child {
   border-bottom: 0;
 }
+/* A test's statistics: one row per SE type, as Check's own test table. */
+.tl-stats {
+  align-self: flex-start;
+  width: auto;
+  margin-top: var(--space-1);
+}
+.tl-stats :is(th, td) {
+  padding-block: 3px;
+}
+.tl-stats :is(th, td):not(:first-child) {
+  padding-left: var(--space-5);
+}
 
-/* The readings: one line each under the fit, the figure first and its SE and CI after it in soft plum. More than two
-   fold behind "Readings · N"; open, the list scrolls inside the footer's 40 percent, so the table keeps its rows. */
-.readings {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+/* The readings: a small table with the results table's columns, the words first. More than two fold behind
+   "Readings · N"; open, the table scrolls inside the footer's 40 percent, so the results table keeps its rows. */
+.readings th[scope='row'] {
+  font-size: inherit;
+  font-weight: 400;
+  color: var(--ink);
+  padding-block: 3px;
+}
+.readings td {
+  padding-block: 3px;
 }
 .readings-fold {
   display: flex;

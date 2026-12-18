@@ -11,3 +11,11 @@ test('a table copies as HTML and tab-separated text, its controls left out and e
   expect(html).toContain('a &lt; b');
   expect(html).not.toContain('button');
 });
+
+test('a heading over two columns, as the interval’s, pastes as two cells, so the limits stay under it', () => {
+  document.body.innerHTML = `<table><thead><tr><th>Term</th><th>Estimate</th><th colspan="2">[95% conf. interval]</th></tr></thead>
+    <tbody><tr><th>educ</th><td>0.079</td><td>0.065</td><td>0.093</td></tr></tbody></table>`;
+  const { html, text } = tableForms(document.querySelector('table') as HTMLTableElement);
+  expect(text).toBe('Term\tEstimate\t[95% conf. interval]\t\neduc\t0.079\t0.065\t0.093');
+  expect(html).toContain('colspan="2"');
+});

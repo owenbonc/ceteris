@@ -1,27 +1,37 @@
 import { describe, expect, it } from 'vitest';
-import { formatCount, formatFull, formatP, formatPercent, formatValue } from './format';
+import { formatCount, formatExact, formatFull, formatP, formatPercent, formatPercentage, formatPercentageValue, formatR2, formatStat, formatValue } from './format';
 
-describe('formatValue: 4 significant figures (section 10)', () => {
+describe('formatValue: estimates, SEs, confidence limits and summary statistics at 3 decimals (section 10)', () => {
   it.each([
-    [0.0789103645, '0.07891'],
-    [0.0074004127, '0.007400'],
-    [10.66296809, '10.66'],
-    [-0.0005400087959, '−0.0005400'],
-    [0.4609132847, '0.4609'],
+    [0.03265, '0.033'],
+    [-0.2576, '−0.258'],
+    [0.4046, '0.405'],
+    [12.66, '12.660'],
     [1, '1.000'],
     [0, '0.000'],
-    [24.98, '24.98'],
-    [1623.4, '1,623'],
-    [9999.6, '10,000'],
-    [123456.7, '123,500'],
-    [-2584321, '−2,584,000'],
-    [0.000001234567, '0.000001235'],
-    [3.949969625e-24, '3.950 × 10⁻²⁴'],
-    [1.2345e20, '123,500,000,000,000,000,000'],
+    [-0, '0.000'],
+    [-3, '−3.000'],
+    [1623.4, '1,623.400'],
+    [-2584321.25, '−2,584,321.250'],
+    [1.2345e20, '123,450,000,000,000,000,000.000'],
     [1e21, '1.000 × 10²¹'],
     [-4.56789e25, '−4.568 × 10²⁵'],
   ])('%d shows as %s', (value, shown) => {
     expect(formatValue(value)).toBe(shown);
+  });
+
+  it.each([
+    [0.00009897, '0.000099'],
+    [-0.0004, '−0.00040'],
+    [0.000001234567, '0.0000012'],
+    [3.949969625e-24, '3.9 × 10⁻²⁴'],
+  ])('a nonzero %d that would show as 0.000 keeps 2 significant figures: %s', (value, shown) => {
+    expect(formatValue(value)).toBe(shown);
+  });
+
+  it('lines up decimal points: every value in a column has 3 decimals', () => {
+    const column = [0.07313, -0.0006514, 0.01646, -0.2576, 0.4046, 517.25].map(formatValue);
+    expect(column.every((s) => /\.\d{3}$/.test(s))).toBe(true);
   });
 
   it('shows a missing or undefined value as a dash, never a made-up number', () => {
@@ -30,22 +40,51 @@ describe('formatValue: 4 significant figures (section 10)', () => {
   });
 });
 
-describe('formatP: p values', () => {
-  it('shows a p value below 0.0001 as "< 0.0001"', () => {
-    expect(formatP(3.949969625e-24)).toBe('< 0.0001');
-    expect(formatP(0.0000999)).toBe('< 0.0001');
-  });
-
-  it('shows other p values to 4 significant figures', () => {
-    expect(formatP(0.0001)).toBe('0.0001000');
-    expect(formatP(0.0002070196)).toBe('0.0002070');
-    expect(formatP(0.02767556501)).toBe('0.02768');
-    expect(formatP(0.2111)).toBe('0.2111');
-    expect(formatP(1)).toBe('1.000');
+describe('formatStat: t, z, F, chi-squared and VIF at 2 decimals', () => {
+  it.each([
+    [7.031, '7.03'],
+    [36.8, '36.80'],
+    [-2.5, '−2.50'],
+    [0, '0.00'],
+    [1234.567, '1,234.57'],
+    [Number.NaN, '—'],
+  ])('%d shows as %s', (value, shown) => {
+    expect(formatStat(value)).toBe(shown);
   });
 });
 
-describe('formatCount: counts stay whole', () => {
+describe('formatP: p values at 3 decimals', () => {
+  it('shows a p value below 0.001 as "< 0.001"', () => {
+    expect(formatP(3.949969625e-24)).toBe('< 0.001');
+    expect(formatP(0.0000999)).toBe('< 0.001');
+    expect(formatP(0.0009996)).toBe('< 0.001');
+  });
+
+  it.each([
+    [0.001, '0.001'],
+    [0.001686, '0.002'],
+    [0.02767556501, '0.028'],
+    [0.05, '0.050'],
+    [0.2111, '0.211'],
+    [1, '1.000'],
+  ])('%d shows as %s', (p, shown) => {
+    expect(formatP(p)).toBe(shown);
+  });
+});
+
+describe('formatR2: R² and adjusted R² at 4 decimals', () => {
+  it.each([
+    [0.4606, '0.4606'],
+    [0.44671, '0.4467'],
+    [1, '1.0000'],
+    [0, '0.0000'],
+    [-0.0123, '−0.0123'],
+  ])('%d shows as %s', (r2, shown) => {
+    expect(formatR2(r2)).toBe(shown);
+  });
+});
+
+describe('formatCount: counts stay whole and grouped', () => {
   it.each([
     [526, '526'],
     [9275, '9,275'],
@@ -61,27 +100,70 @@ describe('formatCount: counts stay whole', () => {
   });
 });
 
-describe('formatPercent', () => {
-  it('shows a share as a percentage to 4 significant figures', () => {
-    expect(formatPercent(0.2813688213)).toBe('28.14%');
-    expect(formatPercent(0.02094)).toBe('2.094%');
-    expect(formatPercent(1)).toBe('100.0%');
+describe('formatPercent: a share as a percentage at 2 decimals', () => {
+  it.each([
+    [0.2813688213, '28.14%'],
+    [0.02094, '2.09%'],
+    [1, '100.00%'],
+    [0, '0.00%'],
+    [0.0000123, '0.0012%'],
+    [Number.NaN, '—'],
+  ])('%d shows as %s', (share, shown) => {
+    expect(formatPercent(share)).toBe(shown);
   });
 });
 
-describe('formatFull: the expanded view at full precision', () => {
+describe('formatPercentage: an effect in percent at 2 decimals', () => {
+  it.each([
+    [54.05, '54.05%'],
+    [7.312702196335592, '7.31%'],
+    [-12.5, '−12.50%'],
+    [0.001, '0.0010%'],
+    [Number.NaN, '—'],
+  ])('%d shows as %s', (x, shown) => {
+    expect(formatPercentage(x)).toBe(shown);
+  });
+});
+
+describe('formatPercentageValue: a percentage in a table cell or a sentence that writes its own "%", at 2 decimals', () => {
+  it.each([
+    [11.47, '11.47'],
+    [2.716, '2.72'],
+    [-0.5, '−0.50'],
+    [Number.NaN, '—'],
+  ])('%d shows as %s', (x, shown) => {
+    expect(formatPercentageValue(x)).toBe(shown);
+  });
+});
+
+describe('formatFull: the expanded view at 8 significant digits, trailing zeros kept so decimal points line up', () => {
+  it.each([
+    [0.07891036451, '0.078910365'],
+    [-0.0005400087959, '−0.00054000880'],
+    [10.66296809, '10.662968'],
+    [2.0883902871340178e-15, '2.0883903 × 10⁻¹⁵'],
+    [12345678901.5, '12,345,679,000'],
+    [0.5, '0.50000000'],
+    [0.1 + 0.2, '0.30000000'],
+    [1 / 3, '0.33333333'],
+    [1e21, '1.0000000 × 10²¹'],
+    [526, '526.00000'],
+    [Number.NaN, '—'],
+  ])('%d shows as %s', (value, shown) => {
+    expect(formatFull(value)).toBe(shown);
+  });
+});
+
+describe('formatExact: every digit the double carries, for the exported report', () => {
   it.each([
     [0.0789103645, '0.0789103645'],
     [-0.0005400087959, '−0.0005400087959'],
-    [10.66296809, '10.66296809'],
     [3.949969625e-24, '3.949969625 × 10⁻²⁴'],
     [12345678901.5, '12,345,678,901.5'],
-    [0.1, '0.1'],
     [0.1 + 0.2, '0.30000000000000004'],
     [1 / 3, '0.3333333333333333'],
-    [1e21, '1 × 10²¹'],
     [526, '526'],
   ])('%d shows as %s', (value, shown) => {
-    expect(formatFull(value)).toBe(shown);
+    expect(formatExact(value)).toBe(shown);
   });
 });

@@ -27,7 +27,7 @@ export function mdeNames(spec: Pick<ModelSpec, 'outcome'>, focus: string, recipe
   return { outcome: spec.outcome, focus, outcomeLevel: levelOf(spec.outcome, recipes, loaded), focusLevel: levelOf(focus, recipes, loaded), dummies };
 }
 
-/** "about 2.072% of wage per one more educ, at the average exper (17.02)": at the means the engine read it at. */
+/** "about 2.07% of wage per one more educ, at the average exper (17.02)": at the means the engine read it at. */
 export function mdeReading(mde: RunView['mde'], names: MdeNames, precision: Precision): string {
   const f = formats(precision);
   const v = f.value(mde.value);
@@ -35,8 +35,8 @@ export function mdeReading(mde: RunView['mde'], names: MdeNames, precision: Prec
   const per = dummies.includes(focus) ? `with ${focus} 1 against 0` : `per one more ${focus}`;
   const reading = {
     level: `${v} of ${outcome} ${per}`,
-    percent: `about ${v}% of ${outcomeLevel} ${per}`,
-    elasticity: `an elasticity of ${v}: a 1% rise in ${focusLevel} goes with a ${v}% change in ${outcomeLevel}`,
+    percent: `about ${f.percent(mde.value)}% of ${outcomeLevel} ${per}`,
+    elasticity: `an elasticity of ${v}: a 1% rise in ${focusLevel} goes with a ${f.percent(mde.value)}% change in ${outcomeLevel}`,
     perPercent: `${v} of ${outcome} per 1% more ${focusLevel}`,
   }[mde.unit];
   // A dummy's mean is the share of rows where it is 1.

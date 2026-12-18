@@ -1,5 +1,5 @@
 // The interpretation helpers (5.5): log readings, a quadratic's marginal effect and turning point, an interaction's
-// effect at a chosen value, each with its SE and CI. A withheld helper (it uses the variable of interest before the
+// effect at a chosen value, each a row with its SE and interval. A withheld helper (it uses the variable of interest before the
 // look) shows nothing, not a placeholder (rule 5).
 import { Collapsible } from '@base-ui/react/collapsible';
 import type { HelperRequest, HelperView } from '@ceteris/contracts';
@@ -8,6 +8,7 @@ import { Teach } from '../../../ui/explain';
 import { TextField } from '../../../ui/fields';
 import { formatPercent } from '../../../ui/format';
 import { Icon } from '../../../ui/icons';
+import { Table, Td, Th } from '../../../ui/table';
 import { formats, type Precision } from './ResultsTable';
 import './shared.css';
 
@@ -18,7 +19,7 @@ export type AtRequest = Extract<HelperRequest, { kind: 'quadratic' | 'interactio
 
 export type HelpersProps = {
   helpers: HelperItem[];
-  /** 'full', the expanded view, also shows every reading open. */
+  /** Beyond 'display' (the expanded view, the exported report), every reading shows open. */
   precision?: Precision;
   /** Reads a helper at another value of x: next is the request to run in place of request (no at: the sample mean). */
   onAt?: (request: AtRequest, next: AtRequest) => void;
@@ -40,15 +41,13 @@ function readAt(request: AtRequest, at: number | undefined): AtRequest {
   return { kind: 'interaction', term: request.term, by: request.by, interaction: request.interaction, ...(at !== undefined && { at: [at] }) };
 }
 
-export function Helpers({ helpers, precision, onAt }: HelpersProps) {
+/** A reading's row: its words, the figure with its SE and intervals, and a field to read it elsewhere. */
+type Reading = { key: string; name: ReactNode; x: WithCi; percent?: boolean; at?: ReactNode };
+
+export function Helpers({ helpers, precision = 'display', onAt }: HelpersProps) {
   const f = formats(precision);
-  const lead = (x: WithCi, unit = '') => `${f.value(x.estimate)}${unit}`;
-  // "SE 1.480; CI 22.12 to 27.95", with the HC3 interval when the small-sample rule applies (rule 10).
-  const spread = (x: WithCi, unit = '') =>
-    `SE ${f.value(x.se)}${unit}; CI ${f.value(x.ci[0])}${unit} to ${f.value(x.ci[1])}${unit}` +
-    (x.hc3 ? `; HC3 CI ${f.value(x.hc3.ci[0])}${unit} to ${f.value(x.hc3.ci[1])}${unit}` : '');
-  const quiet = (text: string) => <span className="muted"> ({text})</span>;
-  const readings: { key: string; line: ReactNode }[] = [];
+  const readings: Reading[] = [];
+  const teach: { key: string; text: ReactNode }[] = [];
   for (const { request, view } of helpers) {
     if (view.state !== 'shown') continue;
     const key = JSON.stringify(request);
@@ -56,101 +55,140 @@ export function Helpers({ helpers, precision, onAt }: HelpersProps) {
       readings.push(
         {
           key: `${key}:turn`,
-          line: (
+          name: (
             <>
-              Turning point of {request.term}: {lead(view.turningPoint)}, {formatPercent(view.sharePast)} of rows past it{quiet(spread(view.turningPoint))}
+              Turning point of {request.term} <span className="muted">· {formatPercent(view.sharePast)} of rows past it</span>
             </>
           ),
+          x: view.turningPoint,
         },
         {
           key,
-          line: (
+          name: (
             <>
               Effect of one more {request.term} at {request.term} = {f.value(view.at)}
-              {request.at === undefined && ' (its mean)'}: {lead(view.marginal)}
-              {quiet(spread(view.marginal))}
-              {onAt && <AtField request={request} x={request.term} onAt={onAt} />}
-              <Teach>
-                With a square, the effect of {request.term} changes with {request.term}: it is β<sub>{request.term}</sub> + 2β<sub>{request.square}</sub> ×{' '}
-                {request.term}. Past the turning point the effect changes sign.
-              </Teach>
+              {request.at === undefined && ' (its mean)'}
             </>
           ),
+          x: view.marginal,
+          at: onAt && <AtField request={request} x={request.term} onAt={onAt} />,
         },
       );
+      teach.push({
+        key,
+        text: (
+          <>
+            With a square, the effect of {request.term} changes with {request.term}: it is β<sub>{request.term}</sub> + 2β<sub>{request.square}</sub> ×{' '}
+            {request.term}. Past the turning point the effect changes sign.
+          </>
+        ),
+      });
     }
     if (view.kind === 'logs' && request.kind === 'logs') {
-      const teach = (
-        <Teach>
-          {view.form === 'log-level'
+      readings.push({
+        key,
+        name:
+          view.form === 'log-level'
+            ? `One more ${request.term}: % change in the outcome`
+            : view.form === 'log-log'
+              ? `Elasticity of the outcome to ${request.term}`
+              : `1% more ${request.term}: change in the outcome`,
+        x: view.effect,
+        percent: view.form === 'log-level',
+      });
+      if (view.exact) readings.push({ key: `${key}:exact`, name: `One more ${request.term}: exact % change`, x: view.exact, percent: true });
+      teach.push({
+        key,
+        text:
+          view.form === 'log-level'
             ? `With a logged outcome, 100 × β is close to the percent change for one more ${request.term}; the exact change is 100(e^β − 1), which matters once β is large.`
             : view.form === 'log-log'
               ? `With both logged, a 1% change in ${request.term} goes with a β% change in the outcome.`
-              : `With only ${request.term} logged, a 1% change in it goes with a change of β/100 in the outcome, in the outcome's units.`}
-        </Teach>
-      );
-      const exact = view.exact ? `; exactly ${lead(view.exact, '%')}: ${spread(view.exact, '%')}` : '';
-      readings.push({
-        key,
-        line:
-          view.form === 'log-level' ? (
-            <>
-              One more {request.term}: {lead(view.effect, '%')} in the outcome{quiet(spread(view.effect, '%') + exact)}
-              {teach}
-            </>
-          ) : view.form === 'log-log' ? (
-            <>
-              Elasticity of the outcome to {request.term}: {lead(view.effect)}
-              {quiet(spread(view.effect))}
-              {teach}
-            </>
-          ) : (
-            <>
-              1% more {request.term}: the outcome changes by {lead(view.effect)}
-              {quiet(spread(view.effect))}
-              {teach}
-            </>
-          ),
+              : `With only ${request.term} logged, a 1% change in it goes with a change of β/100 in the outcome, in the outcome's units.`,
       });
     }
-    if (view.kind === 'interaction' && request.kind === 'interaction')
+    if (view.kind === 'interaction' && request.kind === 'interaction') {
       view.effects.forEach((e, i) => {
-        const last = i === view.effects.length - 1;
         readings.push({
           key: `${key}:${String(e.at)}`,
-          line: (
+          name: (
             <>
               Effect of one more {request.term} at {request.by} = {f.value(e.at)}
-              {request.at === undefined && ' (its mean)'}: {lead(e)}
-              {quiet(spread(e))}
-              {last && onAt && <AtField request={request} x={request.by} onAt={onAt} />}
-              {last && (
-                <Teach>
-                  With an interaction, the effect of {request.term} depends on {request.by}: it is β<sub>{request.term}</sub> + β<sub>{request.interaction}</sub> ×{' '}
-                  {request.by}.
-                </Teach>
-              )}
+              {request.at === undefined && ' (its mean)'}
             </>
           ),
+          x: e,
+          at: i === view.effects.length - 1 && onAt && <AtField request={request} x={request.by} onAt={onAt} />,
         });
       });
+      teach.push({
+        key,
+        text: (
+          <>
+            With an interaction, the effect of {request.term} depends on {request.by}: it is β<sub>{request.term}</sub> + β<sub>{request.interaction}</sub> ×{' '}
+            {request.by}.
+          </>
+        ),
+      });
+    }
   }
   if (readings.length === 0) return null;
-  const list = (
-    <ul className="readings">
-      {readings.map((r) => (
-        <li key={r.key}>{r.line}</li>
+  const hc3 = readings.some((r) => r.x.hc3);
+  const table = (
+    <>
+      <Table className="readings">
+        <thead>
+          <tr>
+            <Th scope="col">Reading</Th>
+            <Th scope="col" num>
+              Estimate
+            </Th>
+            <Th scope="col" num>
+              SE
+            </Th>
+            <Th scope="col" colSpan={2} num>
+              [95% conf. interval]
+            </Th>
+            {hc3 && (
+              <Th scope="col" colSpan={2} num>
+                [95% conf. interval, HC3]
+              </Th>
+            )}
+          </tr>
+        </thead>
+        <tbody>
+          {readings.map((r) => {
+            const n = r.percent ? f.percent : f.value;
+            return (
+            <tr key={r.key}>
+              <th scope="row">
+                {r.name}
+                {r.at}
+              </th>
+              <Td num>{n(r.x.estimate)}</Td>
+              <Td num>{n(r.x.se)}</Td>
+              <Td num>{n(r.x.ci[0])}</Td>
+              <Td num>{n(r.x.ci[1])}</Td>
+              {hc3 && <Td num>{r.x.hc3 && n(r.x.hc3.ci[0])}</Td>}
+              {hc3 && <Td num>{r.x.hc3 && n(r.x.hc3.ci[1])}</Td>}
+            </tr>
+            );
+          })}
+        </tbody>
+      </Table>
+      {teach.map((t) => (
+        <Teach key={t.key}>{t.text}</Teach>
       ))}
-    </ul>
+    </>
   );
-  if (readings.length <= INLINE || precision === 'full') return list;
+  if (readings.length <= INLINE || precision !== 'display') return table;
   return (
     <Collapsible.Root className="readings-fold">
       <Collapsible.Trigger className="readings-toggle panel-fold">
         Readings · {readings.length}
         <Icon name="chevd" small />
       </Collapsible.Trigger>
-      <Collapsible.Panel className="panel-body">{list}</Collapsible.Panel>
+      <Collapsible.Panel className="panel-body">{table}</Collapsible.Panel>
     </Collapsible.Root>
   );
 }

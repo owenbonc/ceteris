@@ -16,7 +16,9 @@ export function tableForms(table: HTMLTableElement): { html: string; text: strin
   const rows = [...copy.rows].map((row) => [...row.cells].map((cell) => lines(cell)));
   for (const [r, row] of [...copy.rows].entries())
     for (const [c, cell] of [...row.cells].entries()) cell.innerHTML = (rows[r]?.[c] ?? []).map(escape).join('<br>');
-  return { html: copy.outerHTML, text: rows.map((row) => row.map((cell) => cell.join(' ')).join('\t')).join('\n') };
+  // A heading spanning columns, such as the interval's, pastes as that many cells, so the columns stay under it.
+  const text = [...copy.rows].map((row, r) => [...row.cells].flatMap((cell, c) => [(rows[r]?.[c] ?? []).join(' '), ...Array<string>(cell.colSpan - 1).fill('')]).join('\t'));
+  return { html: copy.outerHTML, text: text.join('\n') };
 }
 
 const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

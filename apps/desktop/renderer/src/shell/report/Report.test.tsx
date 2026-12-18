@@ -6,6 +6,7 @@ import { channels, type Channel, type ModelSpec, type Project } from '@ceteris/c
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { formatP, formatR2, formatStat, formatValue } from '../../ui/format';
 
 const hash = 'a'.repeat(64);
 const other = 'e'.repeat(64);
@@ -19,9 +20,10 @@ const secretsOf = (k: number) => ({
   ci: [0.1 * k + 0.0123, 0.1 * k + 0.0456] as [number, number],
   r2: 0.5 + 0.0101 * k,
 });
+// As each shows (section 10): the estimate, t, p and R².
 const shown = (k: number) => {
   const s = secretsOf(k);
-  return [s.estimate, s.t, s.p, s.r2].map((x) => x.toPrecision(4));
+  return [formatValue(s.estimate), formatStat(s.t), formatP(s.p), formatR2(s.r2)];
 };
 
 // Each SE type's own numbers for the variable of interest, and HC3's beside them in a small-sample estimand (rule 10).
@@ -524,10 +526,9 @@ describe('Report', () => {
     const row = (se: string) => section.getAllByRole('row').find((r) => r.querySelectorAll('td')[0]?.textContent === se)?.textContent ?? '';
     for (const [se, own] of Object.entries(SE_ROWS)) {
       if (!own) continue;
-      expect(row(se)).toContain(own.se.toPrecision(4));
-      expect(row(se)).toContain(own.p.toPrecision(4));
-      expect(row(se)).toContain(`${own.ci[0].toPrecision(4)} to ${own.ci[1].toPrecision(4)}`);
-      expect(row(se)).not.toContain(HC3.se.toPrecision(4));
+      const cells = section.getAllByRole('row').find((r) => r.querySelectorAll('td')[0]?.textContent === se)?.querySelectorAll('td') ?? [];
+      expect([...cells].slice(2, 6).map((c) => c.textContent)).toEqual([formatValue(own.se), formatP(own.p), formatValue(own.ci[0]), formatValue(own.ci[1])]);
+      expect(row(se)).not.toContain(formatValue(HC3.se));
     }
   });
 

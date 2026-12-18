@@ -20,9 +20,9 @@ const columns = [
   { name: 'female', kind: 'binary' },
   { name: 'leduc', kind: 'log', recipe: { kind: 'log', inputs: ['educ'], params: {} } },
 ];
-// Numbers rule 5 hides, each written so its 4-significant-figure form can be searched for in the page.
+// Numbers rule 5 hides, each chosen so the form it shows in (section 10) can be searched for in the page.
 const SECRET = { educ: 0.4321, educT: 43.21, educP: 0.03217, ci: [0.3123, 0.5123], r2: 0.6543, adjR2: 0.6432, f: 65.43 };
-const secrets = ['0.4321', '43.21', '0.03217', '0.3123', '0.5123', '0.6543', '0.6432', '65.43'];
+const secrets = ['0.432', '43.21', '0.032', '0.312', '0.512', '0.6543', '0.6432', '65.43'];
 
 /** Each diagnostic's p value and the engine's verdict on it; a test left out passes with p 0.5. */
 let p: Record<string, { p: number; rejects: boolean }> = {};
@@ -246,8 +246,8 @@ describe('Check', () => {
     const threadId = await ready();
     show(threadId);
     await settled();
-    expect(bar()).toContain('0.02072');
-    expect(bar()).toContain('0.007400');
+    expect(bar()).toContain('0.021');
+    expect(bar()).toContain('0.007');
     expect(bar()).toContain('HC1');
     const user = userEvent.setup();
     const clean = () => {
@@ -301,10 +301,10 @@ describe('Check', () => {
 
   test('5.5: the bar reads the detectable effect in the units of the result’s reading, at the mean it is read at with the SE it was made from, full in the expanded view, and shows no hidden number', async () => {
     const readings: [RunView['mde'], string][] = [
-      [{ value: 0.02072, se: 0.0074, unit: 'level' }, 'Smallest effect this model could detect: 0.02072 of lwage per one more educ'],
-      [{ value: 2.0723456, se: 0.0074, unit: 'percent' }, 'Smallest effect this model could detect: about 2.072% of wage per one more educ'],
-      [{ value: 0.1234, se: 0.0074, unit: 'elasticity' }, 'Smallest effect this model could detect: an elasticity of 0.1234: a 1% rise in educ goes with a 0.1234% change in wage'],
-      [{ value: 0.4, se: 0.0074, unit: 'perPercent' }, 'Smallest effect this model could detect: 0.4000 of lwage per 1% more educ'],
+      [{ value: 0.02072, se: 0.0074, unit: 'level' }, 'Smallest effect this model could detect: 0.021 of lwage per one more educ'],
+      [{ value: 2.0723456, se: 0.0074, unit: 'percent' }, 'Smallest effect this model could detect: about 2.07% of wage per one more educ'],
+      [{ value: 0.1234, se: 0.0074, unit: 'elasticity' }, 'Smallest effect this model could detect: an elasticity of 0.123: a 1% rise in educ goes with a 0.12% change in wage'],
+      [{ value: 0.4, se: 0.0074, unit: 'perPercent' }, 'Smallest effect this model could detect: 0.400 of lwage per 1% more educ'],
     ];
     const threadId = await ready();
     expect(sentRecipes[0]).toEqual({ lwage: { kind: 'log', inputs: ['wage'], params: {} }, leduc: { kind: 'log', inputs: ['educ'], params: {} } });
@@ -323,19 +323,19 @@ describe('Check', () => {
     await store.actions.estimate(threadId, model(['educ', 'educsq', 'female']));
     const both = show(threadId);
     await settled();
-    expect(bar()).toContain('about 2.072% of wage per one more educ, at the average educ (12.56) and the share of female (0.4791)');
+    expect(bar()).toContain('about 2.07% of wage per one more educ, at the average educ (12.563) and the share of female (0.479)');
     both.unmount();
     mde = { value: 2.0723456, se: 0.0131, unit: 'percent', at: { educ: 12.5634 } };
     await store.actions.estimate(threadId, model(['educ', 'educsq', 'exper']));
     show(threadId);
     await settled();
-    expect(bar()).toContain('about 2.072% of wage per one more educ, at the average educ (12.56)');
+    expect(bar()).toContain('about 2.07% of wage per one more educ, at the average educ (12.563)');
     // The SE beside it is the one the effect at the mean was made from, not educ's own 0.0074.
-    expect(bar()).toContain('SE of that effect 0.01310 (HC1)');
+    expect(bar()).toContain('SE of that effect 0.013 (HC1)');
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Expand the minimum detectable effect' }));
     await waitFor(() => {
-      expect(expanded()?.textContent).toContain('about 2.0723456% of wage per one more educ, at the average educ (12.5634)');
+      expect(expanded()?.textContent).toContain('about 2.0723456% of wage per one more educ, at the average educ (12.563400)');
     });
     for (const secret of secrets) expect(page(), secret).not.toContain(secret);
   });
@@ -404,8 +404,8 @@ describe('Check', () => {
     await user.click(row('MLR.3 No perfect'));
     const mlr3 = await screen.findByRole('dialog');
     expect(within(mlr3).getByRole('columnheader', { name: 'SE ×' })).toBeTruthy();
-    expect(within(mlr3).getByRole('row', { name: /exper 14.21 3.770/ })).toBeTruthy();
-    expect(within(mlr3).getByRole('row', { name: /exper, tenure 0.4991/ })).toBeTruthy();
+    expect(within(mlr3).getByRole('row', { name: /exper 14.21 3.77/ })).toBeTruthy();
+    expect(within(mlr3).getByRole('row', { name: /exper, tenure 0.499/ })).toBeTruthy();
     // No pair has a reason to move together, so there is no Why column.
     expect(within(mlr3).queryByRole('columnheader', { name: 'Why' })).toBeNull();
     expect(mlr3.querySelectorAll('svg.bar')).toHaveLength(2);
@@ -421,8 +421,8 @@ describe('Check', () => {
     await waitFor(() => {
       expect(peekTitle()).toContain('MLR.6 Normality');
     });
-    expect(within(screen.getByRole('dialog')).getByRole('row', { name: /Skewness of the residuals 0.7654/ })).toBeTruthy();
-    expect(within(screen.getByRole('dialog')).getByRole('row', { name: /Kurtosis of the residuals 5.678/ })).toBeTruthy();
+    expect(within(screen.getByRole('dialog')).getByRole('row', { name: /Skewness of the residuals 0.77/ })).toBeTruthy();
+    expect(within(screen.getByRole('dialog')).getByRole('row', { name: /Kurtosis of the residuals 5.68/ })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: /^Next card/ }));
     await waitFor(() => {
       expect(peekTitle()).toContain('Influential points');
@@ -430,9 +430,9 @@ describe('Check', () => {
     const influence = screen.getByRole('dialog');
     expect(influence.textContent).toContain('2 points above the cut-off');
     expect(within(influence).getByRole('columnheader', { name: 'Studentized residual' })).toBeTruthy();
-    expect(within(influence).getByRole('row', { name: 'row 14 0.9000 2.500 3.141' })).toBeTruthy();
-    expect(within(influence).getByRole('row', { name: /^row 12 0.2000 0.6000 .1.200$/ })).toBeTruthy();
-    expect(within(influence).getByRole('img', { name: /2 rows lie above it/ }).textContent).toContain('0.5000');
+    expect(within(influence).getByRole('row', { name: 'row 14 0.900 2.500 3.141' })).toBeTruthy();
+    expect(within(influence).getByRole('row', { name: /^row 12 0.200 0.600 .1.200$/ })).toBeTruthy();
+    expect(within(influence).getByRole('img', { name: /2 rows lie above it/ }).textContent).toContain('0.500');
   });
 
   test('MLR.3: the closest pairs show a Why column once some pair has a reason, such as a variable and its log', async () => {
@@ -446,8 +446,8 @@ describe('Check', () => {
     await userEvent.setup().click(row('MLR.3 No perfect'));
     const mlr3 = await screen.findByRole('dialog');
     expect(within(mlr3).getByRole('columnheader', { name: 'Why' })).toBeTruthy();
-    expect(within(mlr3).getByRole('row', { name: 'wage, lwage 0.9512 a variable and its log' })).toBeTruthy();
-    expect(within(mlr3).getByRole('row', { name: 'exper, tenure 0.4991' })).toBeTruthy();
+    expect(within(mlr3).getByRole('row', { name: 'wage, lwage 0.951 a variable and its log' })).toBeTruthy();
+    expect(within(mlr3).getByRole('row', { name: 'exper, tenure 0.499' })).toBeTruthy();
   });
 
   test('criterion 8: the lock dialog lists the open cards, Lock anyway calls lock once with them, and Why switch comes only after a look on another model', async () => {
@@ -583,7 +583,7 @@ describe('Check', () => {
     const lock = vi.spyOn(store.actions, 'lock');
     show(threadId);
     await waitFor(() => {
-      expect(bar()).toContain('0.02072');
+      expect(bar()).toContain('0.021');
     });
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
@@ -678,7 +678,7 @@ describe('Check', () => {
     await waitFor(() => {
       expect(bar()).toContain('(HC3)');
     });
-    expect(bar()).toContain('0.03108');
+    expect(bar()).toContain('0.031');
     writing = null;
     release(undefined);
     await act(() => estimated);

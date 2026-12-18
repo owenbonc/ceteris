@@ -250,7 +250,7 @@ test('after the first estimate the outcome, the variable of interest, the readin
   await shot('fixed');
   await page.getByRole('button', { name: 'Ask on another dataset' }).click();
   await expect(page.getByRole('note')).toContainText(
-    'Copied from “What is the effect of education on wages?” on first.csv. second.csv shares 0.000% of its rows with first.csv, so this estimand counts as planned.',
+    'Copied from “What is the effect of education on wages?” on first.csv. second.csv shares 0.00% of its rows with first.csv, so this estimand counts as planned.',
   );
   await expect(page.getByRole('button', { name: 'Variable of interest: educ' })).toBeVisible();
   await expect(page.getByRole('radio', { name: 'Causal effect' })).toBeChecked();

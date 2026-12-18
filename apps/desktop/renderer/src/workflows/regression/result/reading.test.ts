@@ -59,8 +59,8 @@ describe('the reading on Result (5.7, rule 10)', () => {
       effect: { estimate: 7.891, ...ci },
       exact: { estimate: 8.211, ...ci },
     };
-    expect(size([{ request: logs, view }])).toBe('+8.211% wage per one more educ');
-    expect(size([{ request: logs, view: { ...view, form: 'log-log', exact: undefined } }])).toBe('+7.891% wage per 1% more educ');
+    expect(size([{ request: logs, view }])).toBe('+8.21% wage per one more educ');
+    expect(size([{ request: logs, view: { ...view, form: 'log-log', exact: undefined } }])).toBe('+7.89% wage per 1% more educ');
   });
 
   test('a square reads the marginal effect at the mean before a log reading; no helper reads the estimate', () => {
@@ -100,8 +100,8 @@ describe('the reading on Result (5.7, rule 10)', () => {
         },
       },
     ];
-    expect(size(helpers)).toBe('+0.05210 lwage per one more educ at educ = 12.56 (its mean)');
-    expect(size([], -0.5414)).toBe('−0.5414 lwage per one more educ');
+    expect(size(helpers)).toBe('+0.052 lwage per one more educ at educ = 12.560 (its mean)');
+    expect(size([], -0.5414)).toBe('−0.541 lwage per one more educ');
     expect(
       size(
         [
@@ -112,6 +112,6 @@ describe('the reading on Result (5.7, rule 10)', () => {
         ],
         0.1,
       ),
-    ).toBe('+0.1000 lwage per one more educ');
+    ).toBe('+0.100 lwage per one more educ');
   });
 });

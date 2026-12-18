@@ -53,7 +53,7 @@ export function ExpandView({ className, open, onOpenChange, title, children }: O
           <header className="card-head">
             <Dialog.Title className="card-title">{title}</Dialog.Title>
             <div className="card-actions">
-              <Chip size="xs">Full precision</Chip>
+              <Chip size="xs">8 significant digits</Chip>
               <Dialog.Close render={<IconButton icon="x" label="Close" />} />
             </div>
           </header>

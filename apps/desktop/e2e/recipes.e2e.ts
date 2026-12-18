@@ -83,7 +83,7 @@ test('with exper as the variable of interest, the loaded expersq is hidden befor
   await expect(expersq.nth(1)).toHaveText(/^\d/);
   await expect(expersq.nth(2)).toHaveText('');
   await expect(table.getByRole('row', { name: /^educ / })).toContainText(/\d/);
-  await expect(page.locator('.res-foot')).not.toContainText('R²');
+  await expect(page.locator('.res-foot')).not.toContainText('R-squared');
   await shot('model-hidden');
 
   await page.getByRole('button', { name: 'Build a new variable' }).click();

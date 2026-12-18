@@ -175,11 +175,11 @@ test('Example 7.6 locked: read Result, test a hypothesis about educ, the standar
   await expect(page.locator('.top-title')).toHaveText('Result');
   // Wooldridge's Example 7.6: educ .0790; lwage is a log, so the size reads as the exact percentage change.
   const headline = page.locator('.result-headline');
-  await expect(headline).toContainText('% wage per one more educ · p < 0.0001', { timeout: 60_000 });
-  await expect(page.locator('.result-numbers')).toContainText('educ 0.07891');
+  await expect(headline).toContainText('% wage per one more educ · p < 0.001', { timeout: 60_000 });
+  await expect(page.locator('.result-row')).toContainText('educ0.079');
   await expect(page.getByText('Expected +, found +')).toBeVisible();
   await expect(page.locator('.result-spec')).toContainText('Pre-specified');
-  await expect(page.locator('.res-table thead .res-focus')).toContainText('0.07891');
+  await expect(page.locator('.res-table thead .res-focus')).toContainText('0.079');
   await shoot('read');
 
   // A hypothesis test about educ: is the return 10 percent a year?
@@ -191,18 +191,18 @@ test('Example 7.6 locked: read Result, test a hypothesis about educ, the standar
   await shoot('test-builder');
   await builder.getByRole('button', { name: 'Run test' }).click();
   await expect(page.locator('.tl-item')).toContainText('educ', { timeout: 60_000 });
-  await expect(page.locator('.tl-item')).toContainText('one-sided p');
+  await expect(page.locator('.tl-item')).toContainText('One-sided p');
   await shoot('tested');
 
   await page.getByRole('button', { name: /Next: Robustness/ }).click();
   await expect(page.locator('.top-title')).toHaveText('Robustness');
   const rows = page.locator('.rob-table tbody tr');
-  await expect(rows.first()).toContainText('0.07891', { timeout: 60_000 });
+  await expect(rows.first()).toContainText('0.079', { timeout: 60_000 });
   const main = await rows.first().textContent();
 
   // The standard rows fill in on opening: the SE types not shown (n = 526, so no HC3 column) and without the influential points.
   const filled = ['SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3'];
-  for (const name of filled) await expect(page.getByRole('row', { name: new RegExp(`^${name}`) })).toContainText('0.07891', { timeout: 60_000 });
+  for (const name of filled) await expect(page.getByRole('row', { name: new RegExp(`^${name}`) })).toContainText('0.079', { timeout: 60_000 });
   await expect(page.getByRole('row', { name: /^Without \d+ influential points?/ })).toBeVisible({ timeout: 60_000 });
   await expect(page.locator('.rob-summary')).toContainText(/^Holds in \d of 5 alternatives: same sign, significant at 5%/, { timeout: 60_000 });
   await shoot('robustness-standard');
@@ -237,6 +237,6 @@ test('Example 7.6 locked: read Result, test a hypothesis about educ, the standar
   await expect(page.locator('.rob-table')).toHaveCount(0);
   await step('Result').click();
   await expect(page.getByText('No locked model')).toBeVisible();
-  await expect(page.locator('main')).not.toContainText('0.07891');
+  await expect(page.locator('main')).not.toContainText('0.079');
   await shoot('unlocked');
 });

@@ -21,7 +21,7 @@ const columns = [
  */
 export function educOf(spec: ModelSpec): { estimate: number; p: number; hc3p: number; rejects: [boolean, boolean] } {
   if (spec.excludeRows) return { estimate: 0.2222, p: 0.4111, hc3p: 0.4222, rejects: [false, false] };
-  if (!spec.regressors.includes('tenure')) return { estimate: -0.1234, p: 0.001234, hc3p: 0.002345, rejects: [true, true] };
+  if (!spec.regressors.includes('tenure')) return { estimate: -0.1234, p: 0.004321, hc3p: 0.002345, rejects: [true, true] };
   if (spec.se === 'HC0') return { estimate: 0.4321, p: 0.01717, hc3p: 0.01818, rejects: [true, true] };
   if (spec.se === 'classical') return { estimate: 0.4321, p: 0.02929, hc3p: state.mainHc3P, rejects: [true, state.mainRejects[1]] };
   if (spec.se === 'HC3') return { estimate: 0.4321, p: state.mainHc3P, hc3p: state.mainHc3P, rejects: [state.mainRejects[1], state.mainRejects[1]] };
@@ -43,7 +43,8 @@ const ERRORS: Record<ModelSpec['se'], { se: number; ci: [number, number] }> = {
 const concluded = (small: boolean, [model, hc3]: [boolean, boolean]) =>
   small ? { significant: hc3, borderline: model !== hc3 } : { significant: model, borderline: false };
 
-export const secrets = ['0.4321', '0.03217', '0.3123', '0.5123', '0.6543', '0.6432', '65.43', '54.05'];
+// The hidden numbers as they show (section 10): estimate, p, interval, R², adjusted R², F and the exact percent change.
+export const secrets = ['0.432', '0.032', '0.312', '0.512', '0.6543', '0.6432', '65.43', '54.05'];
 
 export const state = {
   n: 526,

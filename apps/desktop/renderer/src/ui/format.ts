@@ -1,8 +1,10 @@
-// How every number reads on screen (SPEC section 10): values to 4 significant figures, p values below 0.0001 as
-// "< 0.0001", counts whole, and the expanded view at full precision.
+// How every number reads on screen (SPEC section 10), in Stata's format: fixed decimals per kind of number, so a
+// column's decimal points line up; counts whole; the expanded view at 8 significant digits, the exported report exact.
 const MINUS = '−';
 const SUPERSCRIPT: Record<string, string> = { '-': '⁻', 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹' };
 const grouping = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
+const decimals = (d: number) => new Intl.NumberFormat('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d });
+const DECIMALS = { 2: decimals(2), 3: decimals(3), 4: decimals(4) };
 
 /** x to `digits` significant figures, digits grouped, with a true minus sign and "× 10ⁿ" for tiny and huge values. */
 function significant(x: number, digits: number): string {
@@ -20,13 +22,36 @@ function significant(x: number, digits: number): string {
   return x < 0 ? MINUS + shown : shown;
 }
 
-/** An estimate, standard error, statistic, confidence limit or R². */
-export const formatValue = (x: number): string => significant(x, 4);
+/** x at 2, 3 or 4 decimals, digits grouped, with a true minus sign; huge values as "× 10ⁿ". */
+function fixed(x: number, places: 2 | 3 | 4): string {
+  if (!Number.isFinite(x) || Math.abs(x) >= 1e21) return significant(x, 4);
+  const shown = DECIMALS[places].format(Math.abs(x));
+  return x < 0 ? MINUS + shown : shown;
+}
 
-export const formatP = (p: number): string => (p < 0.0001 ? '< 0.0001' : significant(p, 4));
+/** Fixed decimals, except a nonzero value that would show as all zeros keeps 2 significant figures (0.000099). */
+const fixedOrSmall = (x: number, places: 2 | 3) => (x !== 0 && Math.abs(x) < 0.5 * 10 ** -places ? significant(x, 2) : fixed(x, places));
+
+/** An estimate, standard error, confidence limit or summary statistic: 3 decimals. */
+export const formatValue = (x: number): string => fixedOrSmall(x, 3);
+
+/** A t, z, F or chi-squared statistic, or a VIF: 2 decimals. */
+export const formatStat = (x: number): string => fixed(x, 2);
+
+/** 3 decimals, and "< 0.001" below that. */
+export const formatP = (p: number): string => (p < 0.001 ? '< 0.001' : fixed(p, 3));
+
+/** R² and adjusted R²: 4 decimals. */
+export const formatR2 = (r2: number): string => fixed(r2, 4);
+
+/** A percentage's number, for a table cell or a sentence that writes its own "%": 2 decimals. */
+export const formatPercentageValue = (x: number): string => fixedOrSmall(x, 2);
+
+/** A percentage, such as an effect read in percent: 2 decimals; a missing one is the plain dash. */
+export const formatPercentage = (x: number): string => (Number.isFinite(x) ? `${formatPercentageValue(x)}%` : '—');
 
 /** A share between 0 and 1, as a percentage. */
-export const formatPercent = (share: number): string => `${significant(share * 100, 4)}%`;
+export const formatPercent = (share: number): string => formatPercentage(share * 100);
 
 /** Rows, observations, categories and degrees of freedom. */
 export function formatCount(n: number): string {
@@ -34,8 +59,11 @@ export function formatCount(n: number): string {
   return (n < 0 ? MINUS : '') + grouping.format(Math.abs(n));
 }
 
-/** The expanded card's full precision: every digit the double carries (up to 17), from its shortest exact form. */
-export function formatFull(x: number): string {
+/** Every digit the double carries (up to 17), from its shortest exact form: the exported report's Full precision. */
+export function formatExact(x: number): string {
   const [mantissa = ''] = String(Math.abs(x)).split('e');
   return significant(x, Math.max(1, mantissa.replace('.', '').replace(/^0+/, '').length));
 }
+
+/** The expanded card: 8 significant digits, trailing zeros kept so a column's decimal points line up. */
+export const formatFull = (x: number): string => significant(x, 8);

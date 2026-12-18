@@ -301,7 +301,7 @@ View transitions (`ui/transition.ts`) carry the bigger changes: moving between s
 - **Do** use one aurora slice per lit element, stretched so it shows a section, never the full sweep.
 - **Do** give every icon-only button a tooltip and an accessible name.
 - **Do** put the primary action at the bottom right of its card or bar, with going back on its left.
-- **Do** show every number in tabular figures, at 4 significant figures, with "< 0.0001" for tiny p values.
+- **Do** show every number in tabular figures, right-aligned at fixed decimals per column so decimal points line up: 3 for estimates, SEs, limits and summary statistics; 2 for test statistics; 3 for p, with "< 0.001" below; 4 for R².
 
 ### Don't:
 - **Don't** set aurora colours as text or as the only edge of a control.
