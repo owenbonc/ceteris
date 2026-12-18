@@ -202,8 +202,7 @@ _UNITS = {(False, False): "level", (True, False): "percent", (True, True): "elas
 
 
 class Held(NamedTuple):
-    """A term whose coefficient joins the focus's marginal effect with weight factor * prod(mean(v) ** k for v, k in
-    powers)."""
+    """A term whose coefficient joins the focus's marginal effect with weight factor * prod(mean(v) ** k)."""
 
     term: str
     factor: float

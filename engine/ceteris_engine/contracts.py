@@ -31,9 +31,7 @@ type BlockEffect = dict[str, Any]  # {block, dropped, changed, kept}
 type HealthReport = dict[str, Any]
 type RowsResult = dict[str, Any]
 type SummaryResult = dict[str, Any]
-type EstimateResult = dict[
-    str, Any
-]  # mde: {value, unit, se, at?: {variable: mean}}, in the unit of the result's reading (5.5)
+type EstimateResult = dict[str, Any]  # mde: {value, unit, se, at?: {variable: mean}}, in the reading's unit (5.5)
 type TestResult = dict[str, Any]  # conclusion: {significant, borderline}, the verdict at 5 percent (rule 10)
 type HelperResult = dict[str, Any]
 type DiagnoseResult = dict[str, Any]
