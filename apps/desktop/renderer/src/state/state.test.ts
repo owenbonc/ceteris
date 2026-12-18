@@ -1088,6 +1088,18 @@ describe('archiving the open project', () => {
     expect(store.useSession()).toBeNull();
   });
 
+  it('Archive group closes the open project by main’s own group list, even before the sidebar has caught up with a move', async () => {
+    await ready();
+    const { project } = session();
+    // Filed in main, not yet in the renderer's cached groups, as right after a drag.
+    main.groups.push({ id: 'g', name: 'Dissertation', projects: [project.id], archived: false });
+    await store.actions.archiveGroup('g', true);
+    const order = main.calls().map((c) => c.channel);
+    expect(order.lastIndexOf('project:close')).toBeGreaterThan(-1);
+    expect(order.lastIndexOf('project:close')).toBeLessThan(order.lastIndexOf('groups:archive'));
+    expect(store.useSession()).toBeNull();
+  });
+
   it('Archive group closes the open project when the group holds it, then archives the group', async () => {
     await ready();
     const { project } = session();

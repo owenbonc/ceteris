@@ -588,7 +588,8 @@ export const actions = {
   async archiveGroup(groupId: string, archived: boolean): Promise<void> {
     await queuedOpen(async () => {
       const openId = state.session?.project.id;
-      if (archived && openId !== undefined && state.groups.find((g) => g.id === groupId)?.projects.includes(openId)) await close();
+      // Main's list, not the sidebar's cached one, which a move just made may not have reached.
+      if (archived && openId !== undefined && (await api().invoke('groups:list')).find((g) => g.id === groupId)?.projects.includes(openId)) await close();
       await api().invoke('groups:archive', { groupId, archived });
     });
     await refreshLibrary();
