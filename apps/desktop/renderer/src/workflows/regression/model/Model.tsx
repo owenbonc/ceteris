@@ -285,17 +285,19 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   };
 
   /**
-   * Estimates the model; its triggers wait while it runs. True when it succeeded. A locked model whose data changed
-   * unlocks once the estimate succeeds, so a failed one keeps the lock (5.5); the new run starts hidden either way (rule 5).
+   * Estimates the model; its triggers wait while it runs. True when it succeeded. A locked model whose data changed, or
+   * that this estimate itself changes (the SE chip, 4.3), unlocks once the estimate succeeds, so a failed one keeps the
+   * lock (5.5), and the new run stays on screen.
    */
-  const estimate = async (regressors: string[], choice: SeChoice): Promise<boolean> => {
+  const estimate = async (regressors: string[], choice: SeChoice, changes = false): Promise<boolean> => {
     const first = runs.length === 0;
     if (first && card.current) top.current = card.current.getBoundingClientRect().top;
     setBusy(true);
     try {
       const spec = specOf(regressors, choice);
       const result = await actions.estimate(thread.id, spec, run?.id);
-      if (locked && changedSince(project, dataset, locked, spec).data) {
+      const moved = locked && changedSince(project, dataset, locked, spec);
+      if (moved && (moved.data || (changes && moved.equation))) {
         await actions.unlock(thread.id);
         actions.showRun(thread.id, result.run.id);
       }
@@ -331,7 +333,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   /** A new SE type for the model on screen; a failure leaves the chip and the card on the run shown. */
   const changeSe = async (next: SeChoice) => {
     if (!runNow) return;
-    if (await estimate(runNow.regressors, next)) changed(runNow.regressors, next);
+    await estimate(runNow.regressors, next, true);
   };
 
   const runTest = async (test: TestRequest) => {
