@@ -975,6 +975,30 @@ describe('quitting', () => {
     expect(kept?.data.has(file)).toBe(true);
   });
 
+  it('closes a project still opening when quit comes, before the app quits', async () => {
+    await ready();
+    await store.actions.saveProject(false);
+    const { project, path } = session();
+    await store.actions.closeProject();
+    const release = main.hold('project:open', () => true);
+    const opening = store.actions.openProject(path);
+    await vi.waitFor(() => {
+      expect(main.sent('project:open')).toHaveLength(1);
+    });
+    const before = main.calls().length;
+    main.emit('app:closeRequested');
+    await settle();
+    expect(main.sent('app:quit')).toEqual([]);
+    release();
+    await opening;
+    await vi.waitFor(() => {
+      expect(main.sent('app:quit')).toHaveLength(1);
+    });
+    const after = main.calls().slice(before).filter((c) => ['project:close', 'app:quit'].includes(c.channel));
+    expect(after.map((c) => c.channel)).toEqual(['project:close', 'app:quit']);
+    expect(after[0]?.input).toMatchObject({ projectId: project.id });
+  });
+
   it('renames the project by its id once its queued close is done, so the rename is never dropped', async () => {
     await ready();
     const { project } = session();
