@@ -893,8 +893,10 @@ describe('Model', () => {
     await waitFor(() => {
       expect(written?.threads[0]?.lockedRunId).toBeNull();
     });
+    await waitFor(() => {
+      expect(screen.getByText(/^Run \d:/).textContent).toMatch(/^Run 2:/);
+    });
     await screen.findByText(/Only the SE type differs from a model you have seen/);
-    expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 2:/);
     expect(seChip().getAttribute('aria-label')).toMatch(/^Standard error type: HC3/);
     expect(page()).toContain('0.4321');
     for (const secret of ['43.21', '0.03217', '0.3123', '0.5123', '65.43']) expect(page()).not.toContain(secret);
