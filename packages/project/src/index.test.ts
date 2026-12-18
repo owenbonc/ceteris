@@ -570,7 +570,7 @@ describe('runs', () => {
     expect(now([missing, filter])).toBe(true);
   });
 
-  it('names a run under its own names; a Rename of a name it reads is a Clean change, of another column none (5.10)', () => {
+  it('names a run under its own names; a Rename of a name it reads is Renamed, of another column none (5.10)', () => {
     const story = new Story().dataset().estimand('t1', 2);
     const renamed = [rename('b2', 'educ', 'schooling')];
     story.apply(record(story, run('A', ['educ', 'exper'], { pipelineHash: hash('d') }), 526, [], terms));
@@ -579,7 +579,7 @@ describe('runs', () => {
     const quiet = [...renamed, rename('b4', 'married', 'wed')];
     story.apply(record(story, run('D', ['schooling', 'exper', 'tenure'], { parentId: 'B', pipelineHash: hash('9'), spec: spec(['schooling', 'exper', 'tenure'], { se: 'HC3' }) }), 526, quiet, terms));
     story.project = { ...story.project, datasets: [{ ...wage1, clean: [...quiet, rename('b5', 'exper', 'experience')], terms }] };
-    expect(story.project.runs.map((r) => runName(story.project, r))).toEqual(['educ, exper', '+ tenure; Clean changed', 'Without tenure; SE: HC3; Clean changed', 'SE: HC3']);
+    expect(story.project.runs.map((r) => runName(story.project, r))).toEqual(['educ, exper', '+ tenure; Renamed: educ → schooling', 'Without tenure; SE: HC3; Clean changed', 'SE: HC3']);
   });
 
   it('counts a Rename of a column the run doesn’t read, a recipe’s note or the new name of a variable it doesn’t read as no data change, and anything touching rows or values, or a name it reads, as one (5.5)', () => {

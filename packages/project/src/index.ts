@@ -642,8 +642,8 @@ export const frameOf = (project: Project, dataset: Dataset, run: Run): Dataset =
 
 /**
  * Named by what changed from its parent, under its own names, for example "+ tenure, tenursq" or "SE: HC3" (5.10); a
- * first run by its terms. A Clean Rename of a name the parent reads is a Clean change, a new name for a built variable it
- * reads is "Renamed", and a Rename of another column is none.
+ * first run by its terms. A new name for a name the parent reads, in Clean or of a built variable, is "Renamed", and a
+ * Rename of another column is none.
  */
 export function runName(project: Project, run: Run): string {
   const terms = run.spec.regressors.join(', ');
@@ -663,10 +663,8 @@ export function runName(project: Project, run: Run): string {
   const readNow = read(then);
   const renames = read(parent.spec).flatMap((from, i) => {
     const to = readNow[i] ?? from;
-    const ref = refOf(from, dataset.meta.columns, parentFrame.clean, parentFrame.terms);
-    return from === to ? [] : [{ from, to, built: ref !== null && 'term' in ref }];
+    return from === to ? [] : [`${from} → ${to}`];
   });
-  const builtRenames = renames.filter((r) => r.built).map((r) => `${r.from} → ${r.to}`);
   const recipes = now.regressors.filter((r) => {
     const j = then.regressors.indexOf(r);
     return j >= 0 && !sameValue(recipesRead(frame, [r]), recipesRead(parentFrame, [parent.spec.regressors[j] ?? r]));
@@ -677,8 +675,8 @@ export function runName(project: Project, run: Run): string {
     dropped.length > 0 && `Without ${plural(dropped.length, 'influential point')}`,
     restored.length > 0 && `With ${plural(restored.length, 'point')} back`,
     seLabel(now) !== seLabel(then) && `SE: ${seLabel(now)}`,
-    (renames.some((r) => !r.built) || !sameValue(rowsWork(frame), rowsWork(parentFrame))) && 'Clean changed',
-    builtRenames.length > 0 && `Renamed: ${builtRenames.join(', ')}`,
+    !sameValue(rowsWork(frame), rowsWork(parentFrame)) && 'Clean changed',
+    renames.length > 0 && `Renamed: ${renames.join(', ')}`,
     recipes.length > 0 && `Recipe changed: ${recipes.join(', ')}`,
   ].filter((change) => change !== false);
   return changes.join('; ') || terms;
