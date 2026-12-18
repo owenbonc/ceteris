@@ -297,4 +297,14 @@ test('WAGE1: locking a different model after a look asks Why switch, and the ans
   await shoot('why-switch');
   await dialog.getByRole('button', { name: 'Lock anyway' }).click();
   await expect(page.locator('.top-title')).toHaveText('Result', { timeout: 60_000 });
+
+  // A new SE type on the locked model unlocks it and shows the new run, its estimate kept and its t and p waiting (rule 10).
+  const steps = page.locator('.steps');
+  await steps.getByRole('button', { name: 'Model', exact: true }).click();
+  await page.getByRole('button', { name: /^Standard error type: HC1/ }).click();
+  await page.getByRole('menuitemradio', { name: /HC3/ }).click();
+  await expect(page.locator('.res-run')).toContainText('SE: HC3', { timeout: 60_000 });
+  await expect(page.getByText(/Only the SE type differs from a model you have seen/)).toBeVisible();
+  await steps.getByRole('button', { name: 'Result', exact: true }).click();
+  await expect(page.getByText('No locked model')).toBeVisible();
 });
