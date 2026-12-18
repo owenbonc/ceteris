@@ -263,11 +263,12 @@ describe('engine messages', () => {
     expect(estimateResult.safeParse({ ...result, coefs: [{ ...educ, se: null }] }).success).toBe(false);
   });
 
-  it('takes the minimum detectable effect in one of its four units, with the mean it is read at', () => {
-    const at = { ...result, mde: { value: 2.1, unit: 'percent', at: 17.02 } };
+  it('takes the minimum detectable effect in one of its four units, with the means it is read at by variable', () => {
+    const at = { ...result, mde: { value: 2.1, unit: 'percent', at: { exper: 17.02, female: 0.4791 } } };
     expect(estimateResult.parse(at)).toEqual(at);
     expect(estimateResult.safeParse({ ...result, mde: 0.02 }).success).toBe(false);
     expect(estimateResult.safeParse({ ...result, mde: { value: 0.02, unit: 'log' } }).success).toBe(false);
+    expect(estimateResult.safeParse({ ...result, mde: { value: 2.1, unit: 'percent', at: 17.02 } }).success).toBe(false);
   });
 
   it('rejects a coefficient without the conclusion the engine decides (rule 10)', () => {

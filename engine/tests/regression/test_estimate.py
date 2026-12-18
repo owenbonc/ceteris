@@ -20,13 +20,13 @@ def estimate(frame, model, *, recipes=(), columns=None, **flags) -> dict:
     return engine.estimate(frame, model, recipes=list(recipes), columns=columns or {}, **flags)
 
 
-def detects(result: dict, value: float, unit: str, at: float | None = None) -> None:
-    """The result's minimum detectable effect is value in unit, to a relative 1e-8, held at the mean at if given."""
+def detects(result: dict, value: float, unit: str, at: dict[str, float] | None = None) -> None:
+    """The result's minimum detectable effect is value in unit, to a relative 1e-8, held at the means at if given."""
     mde = result["mde"]
-    assert (mde["unit"], "at" in mde) == (unit, at is not None)
+    assert (mde["unit"], sorted(mde.get("at", {}))) == (unit, sorted(at or {}))
     close(mde["value"], value)
-    if at is not None:
-        close(mde["at"], at)
+    for name, mean in (at or {}).items():
+        close(mde["at"][name], mean)
 
 
 def combined_se(results, weights: dict[str, float]) -> float:
@@ -393,7 +393,7 @@ def test_with_a_square_of_x_the_mde_is_of_the_marginal_effect_at_the_mean_of_x(w
     reference = native(wage1, "lwage", regressors, "HC1")
     mean = wage1["exper"].mean()
     se = combined_se(reference, {"exper": 1, "expersq": 2 * mean})
-    detects(result, 100 * np.expm1(2.8 * se), "percent", mean)
+    detects(result, 100 * np.expm1(2.8 * se), "percent", {"exper": mean})
 
 
 def test_with_a_cube_too_the_marginal_effect_takes_both_powers(wage1):
@@ -415,7 +415,7 @@ def test_with_a_cube_too_the_marginal_effect_takes_both_powers(wage1):
     se = combined_se(
         native(frame, "wage", regressors, "HC1"), {"exper": 1, "expersq": 2 * mean, "expercu": 3 * mean**2}
     )
-    detects(result, 2.8 * se, "level", mean)
+    detects(result, 2.8 * se, "level", {"exper": mean})
 
 
 def test_with_an_interaction_the_mde_is_at_the_mean_of_the_other_variable_over_the_estimation_sample(wage1):
@@ -435,7 +435,7 @@ def test_with_an_interaction_the_mde_is_at_the_mean_of_the_other_variable_over_t
     rows = frame.dropna(subset=["lwage"])
     mean = rows["female"].mean()
     se = combined_se(native(rows, "lwage", regressors, "HC1"), {"educ": 1, "educfem": mean})
-    detects(result, 100 * np.expm1(2.8 * se), "percent", mean)
+    detects(result, 100 * np.expm1(2.8 * se), "percent", {"female": mean})
     assert mean != frame["female"].mean()
 
 
@@ -449,7 +449,7 @@ def test_in_a_small_sample_estimand_the_marginal_effects_mde_follows_hc3(wooldri
     mean = gpa["ACT"].mean()
     hc3 = combined_se(native(gpa, "colGPA", regressors, "HC3"), {"ACT": 1, "ACTsq": 2 * mean})
     hc1 = combined_se(native(gpa, "colGPA", regressors, "HC1"), {"ACT": 1, "ACTsq": 2 * mean})
-    detects(result, 2.8 * hc3, "level", mean)
+    detects(result, 2.8 * hc3, "level", {"ACT": mean})
     assert abs(hc3 - hc1) > 1e-4 * hc1
 
 
@@ -461,7 +461,12 @@ def test_a_clustered_models_marginal_effect_mde_follows_the_cluster_se_in_a_smal
     result = estimate(panel, model, focus="exper", small_sample=True, columns=columns)
     reference = native(panel, "lwage", regressors, "cluster", groups=panel["nr"].to_numpy())
     mean = panel["exper"].mean()
-    detects(result, 100 * np.expm1(2.8 * combined_se(reference, {"exper": 1, "expersq": 2 * mean})), "percent", mean)
+    detects(
+        result,
+        100 * np.expm1(2.8 * combined_se(reference, {"exper": 1, "expersq": 2 * mean})),
+        "percent",
+        {"exper": mean},
+    )
 
 
 @pytest.mark.parametrize("shift", [-50.0, 50.0])
@@ -478,7 +483,7 @@ def test_the_mde_reads_no_estimate(wage1, shift):
     assert after["mde"] == before["mde"] | {"value": pytest.approx(before["mde"]["value"], rel=1e-12)}
 
 
-def test_with_a_square_and_an_interaction_the_effect_is_at_both_means_and_names_no_single_one(wage1):
+def test_with_a_square_and_an_interaction_the_effect_is_at_both_means_and_names_each(wage1):
     frame = wage1.assign(educfem=wage1.educ * wage1.female, educsq=wage1.educ**2)
     built = [
         {"id": "r1", "name": "educfem", "kind": "interaction", "inputs": ["educ", "female"], "params": {}},
@@ -493,7 +498,12 @@ def test_with_a_square_and_an_interaction_the_effect_is_at_both_means_and_names_
         recipes=built,
     )
     weights = {"educ": 1, "educfem": frame["female"].mean(), "educsq": 2 * frame["educ"].mean()}
-    detects(result, 2.8 * combined_se(native(frame, "wage", regressors, "HC1"), weights), "level")
+    detects(
+        result,
+        2.8 * combined_se(native(frame, "wage", regressors, "HC1"), weights),
+        "level",
+        {"educ": frame["educ"].mean(), "female": frame["female"].mean()},
+    )
 
 
 def test_an_interaction_with_a_term_built_from_x_enters_the_marginal_effect(wage1):
@@ -508,7 +518,12 @@ def test_an_interaction_with_a_term_built_from_x_enters_the_marginal_effect(wage
     result = estimate(frame, model, focus="educ", small_sample=False, recipes=built)
     educ, female = frame["educ"].mean(), frame["female"].mean()
     weights = {"educ": 1, "educsq": 2 * educ, "sqfem": 2 * educ * female}
-    detects(result, 2.8 * combined_se(native(frame, "wage", regressors, "HC1"), weights), "level")
+    detects(
+        result,
+        2.8 * combined_se(native(frame, "wage", regressors, "HC1"), weights),
+        "level",
+        {"educ": educ, "female": female},
+    )
 
 
 def test_a_rescale_inside_an_interaction_carries_its_factor(wage1):
@@ -522,7 +537,7 @@ def test_a_rescale_inside_an_interaction_carries_its_factor(wage1):
     result = estimate(frame, model, focus="educ", small_sample=False, recipes=built)
     mean = frame["female"].mean()
     se = combined_se(native(frame, "wage", regressors, "HC1"), {"educ": 1, "e10fem": 10 * mean})
-    detects(result, 2.8 * se, "level", mean)
+    detects(result, 2.8 * se, "level", {"female": mean})
 
 
 def test_a_recipe_built_from_itself_is_refused(wage1):

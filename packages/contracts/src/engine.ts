@@ -160,7 +160,7 @@ export const estimateResult = z.strictObject({
   // Minimum detectable effect (5.5): from 2.8 times the SE the conclusion follows, in the unit of the result's reading
   // (level: of y per unit of x; percent: of y; elasticity; perPercent: of y per 1 percent of x); at: the sample mean the
   // focus's marginal effect is read at, when the model holds a power of it or an interaction with it.
-  mde: z.strictObject({ value: z.number(), unit: z.enum(['level', 'percent', 'elasticity', 'perPercent']), at: z.number().optional() }),
+  mde: z.strictObject({ value: z.number(), unit: z.enum(['level', 'percent', 'elasticity', 'perPercent']), at: z.record(name, z.number()).optional() }),
 });
 export type EstimateResult = z.infer<typeof estimateResult>;
 

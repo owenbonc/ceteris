@@ -247,7 +247,7 @@ def mde_form(
 def mde(results: RegressionResultsWrapper, rows: pd.DataFrame, focus: str, unit: str, held: list[Held]) -> dict:
     """2.8 times the SE of focus's marginal effect at the means over the estimation sample's rows of the held
     variables (the coefficient itself when nothing is held), in unit (5.5): results' covariance alone, so it reveals
-    neither the sign nor the size of the estimate. at: the mean, when one variable is held."""
+    neither the sign nor the size of the estimate. at: each held variable's mean, when any is held."""
     for h in held:
         absent = [v for v in h.powers if v not in rows.columns]
         if absent:
@@ -261,7 +261,7 @@ def mde(results: RegressionResultsWrapper, rows: pd.DataFrame, focus: str, unit:
     se = float(np.squeeze(results.t_test(np.array([list(weights.values())])).sd))
     detectable = 2.8 * se
     value = {"percent": 100 * np.expm1(detectable), "perPercent": detectable / 100}.get(unit, detectable)
-    return {"value": float(value), "unit": unit, **({"at": next(iter(means.values()))} if len(means) == 1 else {})}
+    return {"value": float(value), "unit": unit, **({"at": means} if means else {})}
 
 
 def estimate(

@@ -317,7 +317,7 @@ describe('Check', () => {
       unmount();
     }
     await store.actions.changeTerms(hash, () => [{ id: 'sq', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } }]);
-    mde = { value: 2.0723456, unit: 'percent', at: 12.5634 };
+    mde = { value: 2.0723456, unit: 'percent', at: { educ: 12.5634 } };
     await store.actions.estimate(threadId, model(['educ', 'educsq', 'exper']));
     show(threadId);
     await settled();
