@@ -148,7 +148,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
         f: { stat: SECRET.f, p: 0.00001, df: [coefs.length - 1, rows - coefs.length], robust: true },
         seType: spec.se,
         ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy }),
-        mde: 0.0207,
+        mde: { value: 0.0207, unit: 'level' },
       };
     }
     case 'builtFromFocus':

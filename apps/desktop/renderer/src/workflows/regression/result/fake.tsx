@@ -142,7 +142,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         },
         seType: spec.se,
         ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy }),
-        mde: 0.0207,
+        mde: { value: 0.0207, unit: 'level' },
       };
     }
     case 'builtFromFocus':

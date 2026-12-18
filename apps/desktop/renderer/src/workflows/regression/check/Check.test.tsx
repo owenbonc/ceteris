@@ -2,7 +2,7 @@
 // Check over the real store and bridge, with the engine's far side faked: rule 5 on the step (criterion 7), statuses
 // following the current run's tests (criterion 10), the lock and Why switch (criterion 8, 4.3), the reasoning cards'
 // content (criterion 13) and MLR.2's cluster suggestion (criterion 24).
-import { channels, type Channel, type ModelSpec, type Project, type TestRequest } from '@ceteris/contracts';
+import { channels, type Channel, type ModelSpec, type Project, type RunView, type TestRequest } from '@ceteris/contracts';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -27,6 +27,9 @@ const secrets = ['0.4321', '43.21', '0.03217', '0.3123', '0.5123', '0.6543', '0.
 let p: Record<string, { p: number; rejects: boolean }> = {};
 let n = 526;
 let written: Project | undefined;
+// The minimum detectable effect the engine answers, and the loaded columns' recipes each estimate request sent.
+let mde: RunView['mde'] | null = null;
+let sentRecipes: unknown[] = [];
 // The closest pairs diagnose sends.
 let pairs: { terms: [string, string]; correlation: number }[] = [];
 // Diagnostics held until the test lets them answer, to lock before they do.
@@ -49,6 +52,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
       // Each recipe list hashes apart, as the engine's does.
       return { meta: { name: 'wage1.csv', format: 'csv', rows: 520, hash, columns }, pipelineHash: 'b'.repeat(64), recipeHash: String((payload.terms as unknown[]).length).repeat(64), effects: [], warnings: [] };
     case 'estimate': {
+      sentRecipes.push(payload.recipes);
       const spec = payload.spec as ModelSpec;
       const hc3 = (se: number) => (payload.smallSample ? { hc3: { se: se * 1.5, t: 1.5, p: 0.2, ci: [0.01, 0.02] } } : {});
       const coefs = [...spec.regressors, 'const'].map((term) =>
@@ -65,7 +69,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
         adjR2: SECRET.adjR2,
         f: { stat: SECRET.f, p: 0.00001, df: [coefs.length - 1, n - coefs.length], robust: true },
         seType: spec.se,
-        mde: payload.smallSample ? 0.03108 : 0.02072,
+        mde: mde ?? { value: payload.smallSample ? 0.03108 : 0.02072, unit: 'level' },
       };
     }
     case 'builtFromFocus':
@@ -145,6 +149,8 @@ let ui: { TipProvider: typeof import('../../../ui/buttons').TipProvider; PlaceCo
 beforeEach(async () => {
   p = {};
   n = 526;
+  mde = null;
+  sentRecipes = [];
   pairs = [{ terms: ['exper', 'tenure'], correlation: 0.4991 }];
   checking = null;
   writing = null;
@@ -290,6 +296,38 @@ describe('Check', () => {
         expect(screen.queryByRole('dialog')).toBeNull();
       });
     }
+  });
+
+  test('5.5: the bar reads the detectable effect in the units of the result’s reading, at the mean it is read at, full in the expanded view, and shows no hidden number', async () => {
+    const readings: [RunView['mde'], string][] = [
+      [{ value: 0.02072, unit: 'level' }, 'Smallest effect this model could detect: 0.02072 of lwage per one more educ'],
+      [{ value: 2.0723456, unit: 'percent' }, 'Smallest effect this model could detect: about 2.072% of wage per one more educ'],
+      [{ value: 0.1234, unit: 'elasticity' }, 'Smallest effect this model could detect: an elasticity of 0.1234: a 1% rise in educ with a 0.1234% change in wage'],
+      [{ value: 0.4, unit: 'perPercent' }, 'Smallest effect this model could detect: 0.4000 of lwage per 1% more educ'],
+    ];
+    const threadId = await ready();
+    expect(sentRecipes[0]).toEqual({ lwage: { kind: 'log', inputs: ['wage'], params: {} }, leduc: { kind: 'log', inputs: ['educ'], params: {} } });
+    for (const [answer, words] of readings) {
+      mde = answer;
+      await store.actions.estimate(threadId, { ...model(['educ', 'exper', 'tenure']), se: answer.unit === 'level' ? 'HC1' : answer.unit === 'percent' ? 'HC0' : answer.unit === 'elasticity' ? 'HC2' : 'HC3' });
+      const { unmount } = show(threadId);
+      await settled();
+      expect(bar()).toContain(words);
+      for (const secret of secrets) expect(page(), secret).not.toContain(secret);
+      unmount();
+    }
+    await store.actions.changeTerms(hash, () => [{ id: 'sq', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } }]);
+    mde = { value: 2.0723456, unit: 'percent', at: 12.5634 };
+    await store.actions.estimate(threadId, model(['educ', 'educsq', 'exper']));
+    show(threadId);
+    await settled();
+    expect(bar()).toContain('about 2.072% of wage per one more educ, at the average educ (12.56)');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Expand the minimum detectable effect' }));
+    await waitFor(() => {
+      expect(expanded()?.textContent).toContain('about 2.0723456% of wage per one more educ, at the average educ (12.5634)');
+    });
+    for (const secret of secrets) expect(page(), secret).not.toContain(secret);
   });
 
   test('nothing in Check calls reveal, imports the bridge or reads a full result', () => {

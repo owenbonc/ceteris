@@ -28,9 +28,9 @@ WORDS = {"reading", "hypothesis", "terms"}
 TOUCH = "__import__('pathlib').Path('pwned').touch()"
 PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
 # The numbers the generator writes itself, beyond the project's, the pinned versions and its counters: the small-sample
-# rule and its citation, the encodings, datetime64, the powers RESET adds, the MDE's factor, power and size, the
-# conclusion's 5 percent level, and the 4 significant figures it prints.
-GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "64", "80", "250", "1252", "2000", "2.8", "0.05"}
+# rule and its citation, the encodings, datetime64, the powers RESET adds, the MDE's factor, power, size and percent,
+# the conclusion's 5 percent level, and the 4 significant figures it prints.
+GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 
@@ -98,10 +98,23 @@ class Fixture:
         key = {"dataset": dataset["dataset"], "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
         keyed = {"key": key, "spec": spec, "smallSample": small_sample}
         self.expected[run["id"]] = {
-            "result": ask("estimate", keyed | {"focus": focus}),
+            "result": ask("estimate", keyed | {"focus": focus, "recipes": self.recipes(dataset["dataset"], clean)}),
             "tests": [ask("runTest", keyed | {"test": test}) for test in tests],
         }
         return run
+
+    def recipes(self, dataset: str, clean) -> dict:
+        """The loaded columns' recipes the app sends: by their names after the Rename blocks, inputs renamed too."""
+        renames = [b["params"] for b in clean if b["kind"] == "rename" and b["enabled"]]
+
+        def renamed(name: str) -> str:
+            for rename in renames:
+                name = rename["to"] if rename["from"] == name else name
+            return name
+
+        meta = next(d["meta"] for d in self.project["datasets"] if d["meta"]["hash"] == dataset)
+        recipes = [(c["name"], c["recipe"]) for c in meta["columns"] if "recipe" in c]
+        return {renamed(name): r | {"inputs": [renamed(i) for i in r["inputs"]]} for name, r in recipes}
 
     def rerun(self) -> tuple[str, dict]:
         """Writes analysis.py beside data/ and runs it in a fresh Python, which reports its results as JSON."""

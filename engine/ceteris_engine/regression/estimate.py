@@ -9,7 +9,7 @@ from scipy.sparse.csgraph import connected_components
 from statsmodels.regression.linear_model import RegressionResultsWrapper
 
 from .. import EngineError
-from ..contracts import EstimateResult, ModelSpec
+from ..contracts import ColumnRecipe, EstimateResult, ModelSpec, TermRecipe
 
 # A row with leverage this close to 1 alone identifies a term, so robust SEs for that term mean nothing.
 SELF_FIT = 1 - 1e-8
@@ -197,13 +197,69 @@ def _column(results: RegressionResultsWrapper, term: str) -> dict:
     }
 
 
-def estimate(frame: pd.DataFrame, spec: ModelSpec, *, focus: str, small_sample: bool) -> EstimateResult:
+# The minimum detectable effect's unit by whether the outcome and the variable of interest are logged (5.5).
+_UNITS = {(False, False): "level", (True, False): "percent", (True, True): "elasticity", (False, True): "perPercent"}
+
+
+class Held(NamedTuple):
+    """A term whose coefficient joins the focus's marginal effect with weight factor * mean(variable) ** power."""
+
+    term: str
+    variable: str
+    factor: float
+    power: int
+
+
+def mde_form(
+    spec: ModelSpec, focus: str, *, recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]
+) -> tuple[str, list[Held]]:
+    """The minimum detectable effect's unit, and the powers of focus and interactions with it the model holds, read
+    from the recipes built in Model and the loaded columns' (by frame name, 5.1), never from the data or a fit."""
+    built = columns | {recipe["name"]: recipe for recipe in recipes if recipe["kind"] != "dummies"}
+    logged = {name for name, recipe in built.items() if recipe["kind"] == "log"}
+    held = []
+    for term in spec["regressors"]:
+        recipe = built.get(term)
+        if recipe is None or focus not in recipe["inputs"]:
+            continue
+        if recipe["kind"] == "power":
+            p = recipe["params"]["power"]
+            held.append(Held(term, focus, p, p - 1))
+        elif recipe["kind"] == "interaction":
+            others = [name for name in recipe["inputs"] if name != focus]
+            held.append(Held(term, others[0], 1, 1) if others else Held(term, focus, 2, 1))
+    return _UNITS[(spec["outcome"] in logged, focus in logged)], held
+
+
+def mde(results: RegressionResultsWrapper, rows: pd.DataFrame, focus: str, unit: str, held: list[Held]) -> dict:
+    """2.8 times the SE of focus's marginal effect at the means over the estimation sample's rows of the held
+    variables (the coefficient itself when nothing is held), in unit (5.5): results' covariance alone, so it reveals
+    neither the sign nor the size of the estimate. at: the mean, when one variable is held."""
+    means = {h.variable: float(rows[h.variable].mean()) for h in held}
+    weights = dict.fromkeys(results.model.exog_names, 0.0) | {focus: 1.0}
+    for h in held:
+        weights[h.term] += h.factor * means[h.variable] ** h.power
+    se = float(np.squeeze(results.t_test(np.array([list(weights.values())])).sd))
+    detectable = 2.8 * se
+    value = {"percent": 100 * np.expm1(detectable), "perPercent": detectable / 100}.get(unit, detectable)
+    return {"value": float(value), "unit": unit, **({"at": next(iter(means.values()))} if len(means) == 1 else {})}
+
+
+def estimate(
+    frame: pd.DataFrame,
+    spec: ModelSpec,
+    *,
+    focus: str,
+    small_sample: bool,
+    recipes: list[TermRecipe],
+    columns: dict[str, ColumnRecipe],
+) -> EstimateResult:
     """OLS of spec's outcome on its regressors and a constant, leaving out rows missing any of them and spec's
     excludeRows (original row positions, the frame's index).
 
     Every number under spec's SE type, classical SEs beside it, and the hc3 column when follows_hc3. Each coefficient's
-    conclusion: significant at 5 percent and borderline under rule 10. mde: 2.8 times focus's SE under the SE the
-    conclusion follows.
+    conclusion: significant at 5 percent and borderline under rule 10. mde: under the SE the conclusion follows, in the
+    unit and at the means mde_form reads from recipes (Model's) and columns (the loaded columns', by frame name).
     Raises EngineError("collinear", terms=[...]) on perfect collinearity (MLR.3).
     """
     if focus not in spec["regressors"]:
@@ -237,5 +293,10 @@ def estimate(frame: pd.DataFrame, spec: ModelSpec, *, focus: str, small_sample: 
         },
         "seType": spec["se"],
         **({"clusterBy": spec["clusterBy"]} if "clusterBy" in spec else {}),
-        "mde": 2.8 * float((f.hc3 if f.hc3 is not None else f.model).bse[focus]),
+        "mde": mde(
+            f.hc3 if f.hc3 is not None else f.model,
+            frame.loc[f.sample.exog.index],
+            focus,
+            *mde_form(spec, focus, recipes=recipes, columns=columns),
+        ),
     }

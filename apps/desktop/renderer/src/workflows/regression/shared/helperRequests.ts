@@ -2,6 +2,10 @@
 // the engine computes each, and the bridge withholds those that use the variable of interest until the look.
 import type { ColumnRecipe, HelperRequest, ModelSpec, TermRecipe } from '@ceteris/contracts';
 
+/** A frame name's recipe: a term built in Model, else a loaded column's (by frame name). */
+export const recipeIn = (name: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): TermRecipe | ColumnRecipe | undefined =>
+  recipes.find((r) => r.kind !== 'dummies' && r.name === name) ?? loaded[name];
+
 /**
  * loaded: the loaded columns' recipes now, by frame name (columnRecipes); a loaded column reads exactly as the same
  * recipe built in Model, and one built in a form the builder doesn't make ("other") gets no helper.
@@ -13,7 +17,7 @@ export function helperRequests(
   focus: string,
 ): HelperRequest[] {
   const inModel = new Set(spec.regressors);
-  const recipeOf = (name: string): TermRecipe | ColumnRecipe | undefined => recipes.find((r) => r.kind !== 'dummies' && r.name === name) ?? loaded[name];
+  const recipeOf = (name: string) => recipeIn(name, recipes, loaded);
   const isLog = (name: string) => recipeOf(name)?.kind === 'log';
   // A square or an interaction reads through its own helper below, not as a change of one unit.
   const compound = (name: string) => ['power', 'interaction'].includes(recipeOf(name)?.kind ?? '');

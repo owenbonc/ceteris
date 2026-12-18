@@ -41,7 +41,7 @@ const revealed = (runId: string, focus: string): RunView => ({
   df: 522,
   rowsLost: {},
   seType: 'HC1',
-  mde: 0.02,
+  mde: { value: 0.02, unit: 'level' },
   coefs: [
     { ...shownCoef(focus, 0.4321), t: 43.21, p: 0.03217, ci: [0.3123, 0.5123] },
     shownCoef('exper', 0.0268),
@@ -57,7 +57,7 @@ const hidden = (runId: string): RunView => ({
   df: 521,
   rowsLost: { tenure: 3 },
   seType: 'HC1',
-  mde: 0.02,
+  mde: { value: 0.02, unit: 'level' },
   coefs: [{ state: 'hidden', term: 'educ', se: 0.0074, classicalSe: 0.0072 }, shownCoef('exper', 0.0271), shownCoef('tenure', 0.0169), shownCoef('const', 0.3101)],
   fit: { state: 'hidden' },
 });
@@ -70,7 +70,7 @@ const seOnly = (runId: string): RunView => ({
   df: 522,
   rowsLost: {},
   seType: 'HC3',
-  mde: 0.02,
+  mde: { value: 0.02, unit: 'level' },
   coefs: [
     { state: 'estimate', term: 'educ', estimate: 0.0827, se: 0.0081, classicalSe: 0.0072 },
     shownCoef('exper', 0.0268),

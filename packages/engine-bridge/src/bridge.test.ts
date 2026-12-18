@@ -143,6 +143,7 @@ function fakeEngine(built: Record<string, string[]>) {
   const hiddenSets: string[][] = [];
   const releases: string[][] = [];
   const helperRecipes: Record<string, ColumnRecipe>[] = [];
+  const estimateRecipes: Record<string, ColumnRecipe>[] = [];
   const gates = new Map<RequestType, Promise<undefined>>();
   const handlers: { [T in RequestType]?: (payload: Payload<T>) => Result<T> } = {
     builtFromFocus: ({ focus, released }) => {
@@ -151,8 +152,9 @@ function fakeEngine(built: Record<string, string[]>) {
       const found = Object.entries(built).flatMap(([name, inputs]) => (!focus.includes(name) && inputs.some((input) => focus.includes(input)) ? [name] : []));
       return { built: found.filter((name) => !released.includes(name)), releasable: found };
     },
-    estimate: ({ spec, focus, smallSample }): EstimateResult => {
+    estimate: ({ spec, focus, smallSample, recipes }): EstimateResult => {
       focuses.push(focus);
+      estimateRecipes.push(recipes);
       return {
         n: 200,
         df: 200 - spec.regressors.length - 1,
@@ -163,7 +165,7 @@ function fakeEngine(built: Record<string, string[]>) {
         f: { stat: secret(), p: secret(), df: [2, 520], robust: true, classical: { statistic: secret(), p: secret() }, hc3: { statistic: secret(), p: secret() } },
         seType: spec.se,
         // Marks which small-sample setting the result was estimated under.
-        mde: smallSample ? 0.0123 : 0.0456,
+        mde: { value: smallSample ? 0.0123 : 0.0456, unit: 'percent', at: 12.56 },
       };
     },
     runTest: ({ test, smallSample }) => {
@@ -187,6 +189,7 @@ function fakeEngine(built: Record<string, string[]>) {
     hiddenSets,
     releases,
     helperRecipes,
+    estimateRecipes,
     /** Holds the next answers of this type until the returned function is called. */
     gate(type: RequestType): () => void {
       const { promise, resolve } = Promise.withResolvers<undefined>();
@@ -270,7 +273,7 @@ describe('the bridge before a run is revealed', () => {
     for (const term of ['const', ...others]) expect(states(view)[term]).toBe('shown');
     expect(view.coefs.find((c) => c.term === 'educ')).toEqual({ state: 'hidden', term: 'educ', se: 0.02, classicalSe: 0.04, hc3: { se: 0.06 } });
     expect(view.fit).toEqual({ state: 'hidden' });
-    expect(view).toMatchObject({ visibility: 'hidden', n: 200, mde: 0.0123, rowsLost: { educ: 3 } });
+    expect(view).toMatchObject({ visibility: 'hidden', n: 200, mde: { value: 0.0123, unit: 'percent', at: 12.56 }, rowsLost: { educ: 3 } });
     expect(engine.focuses).toEqual(['educ']);
   });
 
@@ -666,6 +669,7 @@ describe('a loaded column built from the focus', () => {
     expect(states(await bridge.estimate(project, 'A'))).toMatchObject({ years: 'hidden', agesq: 'hidden' });
     await bridge.helper(project, 'A', { kind: 'quadratic', term: 'years', square: 'agesq' });
     expect(engine.helperRecipes).toEqual([{ agesq: power('years') }]);
+    expect(engine.estimateRecipes).toEqual([{ agesq: power('years') }]);
   });
 });
 
@@ -887,7 +891,7 @@ describe('the project file', () => {
     await bridge.test(makeProject([makeRun('A')], { smallSample: false }), 'A', educ);
     const tested = [makeRun('A', { tests: [educ] })];
     const underRule = {
-      result: expect.objectContaining({ mde: 0.0123 }) as unknown,
+      result: expect.objectContaining({ mde: { value: 0.0123, unit: 'percent', at: 12.56 } }) as unknown,
       tests: [{ request: educ, result: expect.objectContaining({ test: 'joint', hc3: expect.any(Object) as unknown }) as unknown }],
     };
     await bridge.estimate(makeProject(tested), 'A');
@@ -931,6 +935,6 @@ describe('the project file', () => {
     release();
     await late;
     const [, results] = records.at(-1) ?? [];
-    expect(results).toMatchObject({ result: { mde: 0.0123 }, tests: [] });
+    expect(results).toMatchObject({ result: { mde: { value: 0.0123, unit: 'percent', at: 12.56 } }, tests: [] });
   });
 });
