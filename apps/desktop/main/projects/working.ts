@@ -67,6 +67,7 @@ export function workingCopies(userData: string) {
       saved: string | null,
     ) {
       const id = opened.id;
+      await mkdir(path.join(dir(id), 'data'), { recursive: true });
       for (const { hash, name, bytes } of data) {
         await mkdir(path.join(dir(id), 'data', hash), { recursive: true });
         await writeAtomic(path.join(dir(id), 'data', hash, name), bytes);
