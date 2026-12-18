@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { formatExact } from '../renderer/src/ui/format';
 import * as support from './support';
 
 let dir: string;
@@ -86,12 +87,12 @@ const estimate = async () => {
   await expect(page.getByRole('button', { name: /Next: Check/ })).toBeVisible({ timeout: 60_000 });
 };
 
-/** The educ estimate the project file keeps for a run (files are not blinded, 5.11), at 4 significant figures. */
+/** The educ estimate the project file keeps for a run (files are not blinded, 5.11), with every digit, as the exported report's Full precision prints it. */
 async function educOf(file: string, runId: string): Promise<string> {
   const results = JSON.parse(new TextDecoder().decode(unzipSync(await readFile(file))['results.json'])) as Record<string, RunResults>;
   const estimate = results[runId]?.result.coefs.find((c) => c.term === 'educ')?.estimate;
   if (estimate === undefined) throw new Error(`results.json has no educ for ${runId}.`);
-  return estimate.toPrecision(4);
+  return formatExact(estimate);
 }
 
 test.beforeAll(async () => {

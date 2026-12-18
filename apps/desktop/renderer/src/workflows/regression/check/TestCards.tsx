@@ -4,7 +4,7 @@
 import type { DiagnoseResult, RunView, TestKind, TestView } from '@ceteris/contracts';
 import { Skeleton } from '../../../ui/card';
 import { Teach } from '../../../ui/explain';
-import { formatCount, formatValue } from '../../../ui/format';
+import { formatCount, formatStat, formatValue } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Table, Td, Th } from '../../../ui/table';
 import { formats, seName, type Precision } from '../shared';
@@ -116,7 +116,7 @@ function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Tes
               <tr key={`${t.test}-${v.ses}`}>
                 <Td>{i === 0 ? NAMES[t.test] : ''}</Td>
                 {variants && <Td>{v.ses}</Td>}
-                <Td num>{written(t, v.statistic, f.value)}</Td>
+                <Td num>{written(t, v.statistic, f.stat)}</Td>
                 <Td num>{f.p(v.p)}</Td>
               </tr>
             ));
@@ -125,7 +125,7 @@ function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Tes
             <tr key={name}>
               <Td>{name}</Td>
               {variants && <Td />}
-              <Td num>{f.value(value)}</Td>
+              <Td num>{f.stat(value)}</Td>
               <Td num />
             </tr>
           ))}
@@ -175,15 +175,15 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
                 <abbr title="The square root of the VIF: how many times wider the standard error is than with unrelated regressors">SE ×</abbr>
               </Th>
               {/* The bars' axis, read at a glance, so at display precision even in the full view. */}
-              <Th>{`0 to ${formatValue(scale)}`}</Th>
+              <Th>{`0 to ${formatStat(scale)}`}</Th>
             </tr>
           </thead>
           <tbody>
             {diagnose.vif.map((v) => (
               <tr key={v.term}>
                 <Td>{v.term}</Td>
-                <Td num>{f.value(v.value)}</Td>
-                <Td num>{f.value(v.seFactor)}</Td>
+                <Td num>{f.stat(v.value)}</Td>
+                <Td num>{f.stat(v.seFactor)}</Td>
                 <Td>
                   <Bar value={v.value} max={scale} />
                 </Td>
@@ -230,7 +230,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
       </p>
       {highest && (
         <p className="tn">
-          Highest VIF {f.value(highest.value)} · {highest.term} · a precision cost, not a violation <InfoLink entry="collinear" />
+          Highest VIF {f.stat(highest.value)} · {highest.term} · a precision cost, not a violation <InfoLink entry="collinear" />
         </p>
       )}
       {/* Expanded, the two tables sit side by side, each scrolling inside itself (Owen, December 13). */}

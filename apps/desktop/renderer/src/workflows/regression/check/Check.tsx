@@ -184,7 +184,7 @@ function CheckStep({
         return tests.reset ? `RESET ${p('reset')}` : '';
       case 'mlr3': {
         const highest = diagnose?.vif.reduce((top, v) => (v.value > top ? v.value : top), 0);
-        return highest ? `Highest VIF ${f.value(highest)}` : '';
+        return highest ? `Highest VIF ${f.stat(highest)}` : '';
       }
       case 'mlr2': {
         if (status('mlr2') === 'reasoned') return 'Reasoned through';

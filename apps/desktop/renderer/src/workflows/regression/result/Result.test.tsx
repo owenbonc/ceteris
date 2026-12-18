@@ -61,11 +61,11 @@ describe('Result', () => {
       expect(screen.queryByText('No locked model')).toBeNull();
     });
     await settle();
-    expect(page()).not.toContain('0.4321');
+    expect(page()).not.toContain('0.432');
     logged(undefined);
     await act(() => locking);
     await waitFor(() => {
-      expect(page()).toContain('+54.05% wage per one more educ · p = 0.03217');
+      expect(page()).toContain('+54.05% wage per one more educ · p = 0.032');
     });
     expect(state.log.filter((e) => e.type === 'look')).toEqual([expect.objectContaining({ runId: run.id })]);
   });
@@ -74,7 +74,7 @@ describe('Result', () => {
     const { threadId, runId } = await locked();
     showResult(threadId);
     await waitFor(() => {
-      expect(page()).toContain('0.4321');
+      expect(page()).toContain('0.432');
     });
     // A new model estimated while the first stays locked: Result keeps the locked run, and the new one's numbers never show.
     const { run } = await act(() =>
@@ -84,21 +84,21 @@ describe('Result', () => {
       }),
     );
     await settle();
-    expect(page()).toContain('0.4321');
-    expect(page()).not.toContain('0.1234');
+    expect(page()).toContain('0.432');
+    expect(page()).not.toContain('0.123');
     expect(run.id).not.toBe(runId);
 
     await act(() => kit.store.actions.unlock(threadId));
     await settle();
     expect(screen.getByText('No locked model')).toBeTruthy();
-    for (const secret of [...secrets, '0.1234', '0.001234']) expect(page()).not.toContain(secret);
+    for (const secret of [...secrets, '0.123', '0.004']) expect(page()).not.toContain(secret);
   });
 
   test('5.7: data changed since the lock says so in Check’s words and points to Model, still showing the locked run; a Rename of a column it doesn’t read says nothing', async () => {
     const { threadId } = await locked();
     showResult(threadId);
     await waitFor(() => {
-      expect(page()).toContain('0.4321');
+      expect(page()).toContain('0.432');
     });
     await act(() => kit.store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'female', to: 'woman' } }]));
     expect(screen.queryByText(/changed since Run/)).toBeNull();
@@ -106,7 +106,7 @@ describe('Result', () => {
     expect(screen.getByText('Data changed since Run 1. Showing Run 1.')).toBeTruthy();
     await act(() => kit.store.actions.changeClean(hash, (clean) => [...clean.filter((b) => b.id !== 'r2'), { id: 'f1', enabled: true, kind: 'filter', params: { column: 'woman', op: '==', value: 1 } }]));
     expect(screen.getByText('Data changed since Run 1. Showing Run 1.')).toBeTruthy();
-    expect(page()).toContain('0.4321');
+    expect(page()).toContain('0.432');
     const navigate = vi.spyOn(kit.store.actions, 'navigate');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate on Model' }));
     expect(navigate).toHaveBeenCalledWith({ screen: 'estimand', threadId, step: 'model' });
@@ -116,7 +116,7 @@ describe('Result', () => {
     const { threadId } = await locked();
     showResult(threadId);
     await waitFor(() => {
-      expect(page()).toContain('+54.05% wage per one more educ · p = 0.03217');
+      expect(page()).toContain('+54.05% wage per one more educ · p = 0.032');
     });
     expect(screen.getByText(/Expected \+, found \+/)).toBeTruthy();
     expect(page()).not.toContain('borderline');
@@ -130,7 +130,7 @@ describe('Result', () => {
     const first = await locked();
     showResult(first.threadId);
     await waitFor(() => {
-      expect(page()).toContain('· p = 0.03000 (HC3)');
+      expect(page()).toContain('· p = 0.030 (HC3)');
     });
     expect(page()).not.toContain('Borderline');
     cleanup();

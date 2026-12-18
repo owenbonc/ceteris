@@ -316,7 +316,7 @@ function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: 
   const coefs = [main, ...rows].flatMap((row) => (row.coef ? [row.coef] : []));
   const domain: [number, number] = [Math.min(...coefs.map((c) => c.ci[0])), Math.max(...coefs.map((c) => c.ci[1]))];
   const hc3 = coefs.some((c) => c.hc3 !== undefined);
-  const columns = hc3 ? 11 : 9;
+  const columns = hc3 ? 12 : 10;
   const line = (row: Row, kept: boolean | undefined) => {
     const isMain = row === main;
     const { coef, view } = row;
@@ -334,7 +334,8 @@ function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: 
         <Td num>{coef && f.value(coef.estimate)}</Td>
         <Td num>{coef && f.value(coef.se)}</Td>
         <Td num>{coef && f.p(coef.p)}</Td>
-        <Td num>{coef && `${f.value(coef.ci[0])} to ${f.value(coef.ci[1])}`}</Td>
+        <Td num>{coef && f.value(coef.ci[0])}</Td>
+        <Td num>{coef && f.value(coef.ci[1])}</Td>
         {hc3 && (
           <>
             <Td num>{coef?.hc3 && f.value(coef.hc3.se)}</Td>
@@ -369,8 +370,8 @@ function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: 
           <Th scope="col" num>
             p
           </Th>
-          <Th scope="col" num>
-            95% CI
+          <Th scope="col" colSpan={2} num>
+            [95% conf. interval]
           </Th>
           {hc3 && (
             <>

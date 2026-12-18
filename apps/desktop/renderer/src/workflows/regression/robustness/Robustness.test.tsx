@@ -30,10 +30,18 @@ const rowNames = () =>
     .getAllByRole('row')
     .slice(1)
     .map((row) => row.querySelector('th')?.textContent);
-const cell = (name: RegExp, heading: string) => {
-  const headings = within(table()).getAllByRole('columnheader').map((h) => h.textContent);
-  return within(within(table()).getByRole('row', { name })).getAllByRole('cell')[headings.indexOf(heading) - 1]?.textContent;
+/** The cells under a heading in a row: two under the interval's. */
+const cells = (name: RegExp, heading: string) => {
+  const headings = within(table()).getAllByRole<HTMLTableCellElement>('columnheader');
+  const at = headings.findIndex((h) => h.textContent === heading);
+  const column = headings.slice(0, at).reduce((sum, h) => sum + h.colSpan, 0);
+  const span = headings[at]?.colSpan ?? 1;
+  return within(within(table()).getByRole('row', { name }))
+    .getAllByRole('cell')
+    .slice(column - 1, column - 1 + span)
+    .map((c) => c.textContent);
 };
+const cell = (name: RegExp, heading: string) => cells(name, heading)[0];
 const looks = () => state.log.filter((e) => e.type === 'look');
 const promotions = () => state.log.filter((e) => e.type === 'robustness');
 
@@ -80,14 +88,14 @@ describe('Robustness', () => {
     await filled(thread, 5);
     // The earlier run is in History, not the table, and its numbers stay hidden.
     expect(within(table()).queryByRole('row', { name: /^Without tenure/ })).toBeNull();
-    expect(page()).not.toContain('0.1234');
+    expect(page()).not.toContain('0.123');
 
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Add row' }));
     await user.click(await screen.findByRole('menuitem', { name: /^A run from History/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: /^Run 1/ }));
     await waitFor(() => {
-      expect(rowText(/^Without tenure/)).toContain('−0.1234');
+      expect(rowText(/^Without tenure/)).toContain('−0.123');
     });
     expect(promote).toHaveBeenCalledWith(thread, main, earlier);
     expect(state.written?.threads[0]?.robustness[state.written.threads[0].lockedRunId ?? '']?.at(-1)).toEqual({ runId: earlier });
@@ -100,9 +108,9 @@ describe('Robustness', () => {
     const before = state.log.length;
     const view = await filled(threadId, 5);
     expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3', 'Without 2 influential points']);
-    expect(rowText(/^Main result/)).toContain('0.4321');
-    expect(rowText(/^SE: HC0/)).toContain('0.01717');
-    expect(rowText(/^Without 2 influential points/)).toContain('0.2222');
+    expect(rowText(/^Main result/)).toContain('0.432');
+    expect(rowText(/^SE: HC0/)).toContain('0.017');
+    expect(rowText(/^Without 2 influential points/)).toContain('0.222');
     expect(rowText(/^Without 2 influential points/)).toContain('524');
     expect(screen.getByText('Holds in 4 of 5 alternatives:')).toBeTruthy();
     expect(screen.getByText('same sign, significant at 5%')).toBeTruthy();
@@ -143,7 +151,7 @@ describe('Robustness', () => {
     const asked = state.asked.length;
     showRobustness(threadId);
     await waitFor(() => {
-      expect(rowText(/^Main result/)).toContain('0.4321');
+      expect(rowText(/^Main result/)).toContain('0.432');
     });
     const mainRow = rowText(/^Main result/);
     await rowsIn(5);
@@ -164,14 +172,14 @@ describe('Robustness', () => {
     state.n = 187;
     await filled((await locked()).threadId, 4);
     expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: HC0', 'SE: HC2', 'Without 2 influential points']);
-    const own = (name: RegExp) => [cell(name, 'SE'), cell(name, 'p'), cell(name, '95% CI')];
-    expect(own(/^Main result/)).toEqual(['0.007400', '0.03217', '0.3123 to 0.5123']);
-    expect(own(/^SE: classical/)).toEqual(['0.007200', '0.02929', '0.3171 to 0.5471']);
-    expect(own(/^SE: HC0/)).toEqual(['0.007300', '0.01717', '0.3181 to 0.5461']);
-    expect(own(/^SE: HC2/)).toEqual(['0.007500', '0.03131', '0.3191 to 0.5451']);
+    const own = (name: RegExp) => [cell(name, 'SE'), cell(name, 'p'), ...cells(name, '[95% conf. interval]')];
+    expect(own(/^Main result/)).toEqual(['0.007', '0.032', '0.312', '0.512']);
+    expect(own(/^SE: classical/)).toEqual(['0.007', '0.029', '0.317', '0.547']);
+    expect(own(/^SE: HC0/)).toEqual(['0.007', '0.017', '0.318', '0.546']);
+    expect(own(/^SE: HC2/)).toEqual(['0.008', '0.031', '0.319', '0.545']);
     // Rule 10 puts the HC3 column beside every unclustered model: the main row's is HC3's own.
-    expect([cell(/^Main result/, 'HC3 SE'), cell(/^Main result/, 'HC3 p')]).toEqual(['0.008100', '0.03321']);
-    expect(page()).not.toContain('0.3013');
+    expect([cell(/^Main result/, 'HC3 SE'), cell(/^Main result/, 'HC3 p')]).toEqual(['0.008', '0.033']);
+    expect(page()).not.toContain('0.301');
   });
 
   test('m2: with one row’s result still coming, no Holds mark and no summary show; then each mark sits on its own row', async () => {
@@ -188,7 +196,7 @@ describe('Robustness', () => {
       expect(rowNames()).toContain('Without tenure');
     });
     await settle();
-    expect(rowText(/^Without tenure/)).not.toContain('0.1234');
+    expect(rowText(/^Without tenure/)).not.toContain('0.123');
     expect(screen.queryByText(/^Holds in/)).toBeNull();
     const marked = within(table()).getAllByRole('row').slice(1).filter((row) => /Holds|Doesn’t hold/.test(row.textContent));
     expect(marked).toEqual([]);
@@ -246,8 +254,8 @@ describe('Robustness', () => {
     await kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: 'female' } });
     await kit.store.actions.setCard(threadId, { card: 'mlr4-bad', status: 'reasoned', answers: { debatable: [{ column: 'tenure' }] } });
     await filled(threadId, 7);
-    expect(rowText(/^SE: clustered by female/)).toContain('0.4321');
-    expect(rowText(/^Without tenure/)).toContain('−0.1234');
+    expect(rowText(/^SE: clustered by female/)).toContain('0.432');
+    expect(rowText(/^Without tenure/)).toContain('−0.123');
     // The earlier run without tenure is the same model, so it is reopened as the row, promoted as the user's own choice.
     expect(promotions().filter((e) => e.runId === earlier)).toEqual([expect.not.objectContaining({ standard: true })]);
     expect(screen.getByText('Holds in 5 of 7 alternatives:')).toBeTruthy();
@@ -275,7 +283,7 @@ describe('Robustness', () => {
     state.influential = [7, 9];
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => {
-      expect(rowText(/^Without 2 influential points/)).toContain('0.2222');
+      expect(rowText(/^Without 2 influential points/)).toContain('0.222');
     });
     expect(screen.queryByRole('alert')).toBeNull();
   });

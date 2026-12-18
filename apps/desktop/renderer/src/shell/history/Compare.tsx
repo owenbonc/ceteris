@@ -12,7 +12,7 @@ import { formatCount } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { ExpandView } from '../../ui/overlays';
-import { ResultsTable, TestList, seName } from '../../workflows/regression/shared';
+import { ResultsTable, TestList, seName, type Precision } from '../../workflows/regression/shared';
 import { copyFrom } from '../report/copy';
 import { difference, focusName } from './runs';
 
@@ -50,7 +50,7 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
       {run.lookedAt && <Icon name="eye" small />}
     </>
   );
-  const table = (precision: 'display' | 'full') => (
+  const table = (precision: Precision) => (
     <ResultsTable
       runs={shown.map((s) => s.view)}
       focus={shown.map((s) => focusName(project, thread, s.run))}

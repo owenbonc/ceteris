@@ -1,7 +1,7 @@
 // The one-line reading of the result on the variable of interest (5.7), from what a revealed view carries: the size
 // comes from the engine's helper for it, or its estimate; the significance is the engine's conclusion.
 import type { Estimand, HelperRequest, HelperView } from '@ceteris/contracts';
-import { formatValue } from '../../../ui/format';
+import { formatPercentage, formatValue } from '../../../ui/format';
 import type { ShownCoef } from '../shared';
 
 type Sign = NonNullable<Estimand['expected']>['sign'];
@@ -19,7 +19,7 @@ export function conclusionOf(coef: ShownCoef): Conclusion {
   return { sign: Math.sign(coef.estimate), ...coef.conclusion, p: coef.hc3?.p ?? coef.p, followsHc3: coef.hc3 !== undefined };
 }
 
-const signed = (x: number) => (x > 0 ? `+${formatValue(x)}` : formatValue(x));
+const signed = (x: number, format = formatValue) => (x > 0 ? `+${format(x)}` : format(x));
 
 const SIGN_WORDS: Record<Sign, string> = {
   '+': '+',
@@ -43,7 +43,7 @@ export type Size = {
 // A square or an interaction changes the effect with x, so its own helper reads it before a log reading of one unit.
 const ORDER: HelperRequest['kind'][] = ['interaction', 'quadratic', 'logs'];
 
-/** "+8.211% wage per one more educ": the size of the effect in plain units, before its significance (5.7, section 10). */
+/** "+8.21% wage per one more educ": the size of the effect in plain units, before its significance (5.7, section 10). */
 export function sizeOf({ coef, helpers, focus, outcome, level }: Size): string {
   const about = helpers.filter((h): h is { request: HelperRequest; view: ShownHelper } => h.view.state === 'shown' && h.request.term === focus);
   const helper = about.sort((a, b) => ORDER.indexOf(a.request.kind) - ORDER.indexOf(b.request.kind))[0];
@@ -59,8 +59,8 @@ export function sizeOf({ coef, helpers, focus, outcome, level }: Size): string {
     return `${signed(view.marginal.estimate)} ${outcome} ${one} at ${focus} = ${formatValue(view.at)}${request.at === undefined ? ' (its mean)' : ''}`;
   }
   if (view.kind === 'logs') {
-    if (view.form === 'log-level') return `${signed((view.exact ?? view.effect).estimate)}% ${level} ${one}`;
-    if (view.form === 'log-log') return `${signed(view.effect.estimate)}% ${level} per 1% more ${focus}`;
+    if (view.form === 'log-level') return `${signed((view.exact ?? view.effect).estimate, formatPercentage)} ${level} ${one}`;
+    if (view.form === 'log-log') return `${signed(view.effect.estimate, formatPercentage)} ${level} per 1% more ${focus}`;
     return `${signed(view.effect.estimate)} ${outcome} per 1% more ${focus}`;
   }
   return `${signed(coef.estimate)} ${outcome} ${one}`;

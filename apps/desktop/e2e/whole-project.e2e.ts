@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { builtFrom, datasetColumns } from '@ceteris/project';
 import { python, unzipTo } from '../main/projects/rerun.test-util';
-import { formatFull, formatP, formatValue } from '../renderer/src/ui/format';
+import { formatFull, formatP, formatR2, formatStat, formatValue } from '../renderer/src/ui/format';
 import { launch, openFile, pickVariable, saveTo } from './support';
 
 let dir: string;
@@ -247,8 +247,11 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   expect(unrevealed.map((r) => r.spec.se)).toEqual(['HC1', 'HC1', 'classical']);
   expect(locked.spec.se).toBe('HC1');
   const hiddenTerms = builtFrom('educ', dataset.terms, datasetColumns(dataset, dataset.clean));
-  const value = (x: number) => [formatValue(Math.abs(x)), formatFull(Math.abs(x))];
-  const p = (x: number) => [formatP(x), formatFull(x)].filter((shown) => shown !== '< 0.0001');
+  // Each kind in its own display format (section 10) and the expanded view's.
+  const shownAs = (format: (x: number) => string) => (x: number) => [format(Math.abs(x)), formatFull(Math.abs(x))];
+  const value = shownAs(formatValue);
+  const stat = shownAs(formatStat);
+  const p = (x: number) => [formatP(x), formatFull(x)].filter((shown) => shown !== '< 0.001');
   const hidden = unrevealed.flatMap((run) => {
     const result = results[run.id]?.result;
     if (!result) throw new Error(`results.json has no result for ${run.id}.`);
@@ -256,9 +259,11 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
     const coefs = result.coefs.filter((c) => hiddenTerms.has(c.term));
     expect(coefs.map((c) => c.term)).toContain('educ');
     const numbers = [
-      ...coefs.flatMap((c) => [c.estimate, c.t, ...c.ci, ...(c.hc3 ? [c.hc3.t, ...c.hc3.ci] : [])].flatMap(value)),
+      ...coefs.flatMap((c) => [c.estimate, ...c.ci, ...(c.hc3 ? c.hc3.ci : [])].flatMap(value)),
+      ...coefs.flatMap((c) => [c.t, ...(c.hc3 ? [c.hc3.t] : [])].flatMap(stat)),
       ...coefs.flatMap((c) => [c.p, ...(c.hc3 ? [c.hc3.p] : [])].flatMap(p)),
-      ...[result.r2, result.adjR2, f.stat, ...[f.classical, f.hc3].flatMap((t) => (t ? [t.statistic] : []))].flatMap(value),
+      ...[result.r2, result.adjR2].flatMap(shownAs(formatR2)),
+      ...[f.stat, ...[f.classical, f.hc3].flatMap((t) => (t ? [t.statistic] : []))].flatMap(stat),
       ...[f.p, ...[f.classical, f.hc3].flatMap((t) => (t ? [t.p] : []))].flatMap(p),
     ];
     return numbers.map((shown) => ({ shown, run: run.id }));

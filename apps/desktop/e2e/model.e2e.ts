@@ -211,8 +211,8 @@ test('Example 7.6: build by keyboard and drag, estimate, test a control, change 
   const table = page.locator('.res-table');
   await expect(table).toBeVisible({ timeout: 60_000 });
   // Wooldridge's Example 7.6 at the book's precision: exper .0268, tenure .0291.
-  await expect(table.getByRole('row', { name: /^exper / })).toContainText('0.02680');
-  await expect(table.getByRole('row', { name: /^tenure / })).toContainText('0.02909');
+  await expect(table.getByRole('row', { name: /^exper / })).toContainText('0.027');
+  await expect(table.getByRole('row', { name: /^tenure / })).toContainText('0.029');
   // Rule 5: before the lock educ's row, pinned under the headings, shows only its standard error and when the rest shows, and R² is not on the page.
   const focusCells = table.locator('thead .res-focus td');
   await expect(focusCells.first()).toHaveText('shows at the lock');

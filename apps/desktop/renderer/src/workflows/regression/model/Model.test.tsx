@@ -18,19 +18,19 @@ const columns = [
   { name: 'leduc', kind: 'log', recipe: { kind: 'log', inputs: ['educ'], params: {} } },
   { name: 'educ2', kind: 'numeric', recipe: { kind: 'power', inputs: ['educ'], params: { power: 2 } } },
 ];
-// Numbers rule 5 hides, each written so its 4-significant-figure form can be searched for in the page.
+// Numbers rule 5 hides, each chosen so the form it shows in (section 10) can be searched for in the page.
 const SECRET = {
   educ: 0.4321,
   educT: 43.21,
   educP: 0.03217,
   educCi: [0.3123, 0.5123],
-  sq: -0.002345,
+  sq: -0.0004321,
   r2: 0.6543,
   adjR2: 0.6432,
   f: 65.43,
   turning: 12.34,
 };
-const secrets = ['0.4321', '43.21', '0.03217', '0.3123', '0.5123', '0.002345', '0.6543', '0.6432', '65.43', '12.34'];
+const secrets = ['0.432', '43.21', '0.032', '0.312', '0.512', '0.00043', '0.6543', '0.6432', '65.43', '12.34'];
 
 let n = 526;
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -353,14 +353,14 @@ describe('Model', () => {
     await add('educsq');
     await add('exper');
     await estimate();
-    expect(page()).toContain('0.02680');
+    expect(page()).toContain('0.027');
     for (const secret of secrets) expect(page()).not.toContain(secret);
     const cells = (term: string) =>
       within(screen.getByRole('row', { name: new RegExp(`^${term} `) }))
         .getAllByRole('cell')
         .map((c) => c.textContent);
-    expect(cells('educ')).toEqual(['shows at the lock', '0.007400', '', '', '']);
-    expect(cells('educsq')).toEqual(['', '0.0004100', '', '', '']);
+    expect(cells('educ')).toEqual(['shows at the lock', '0.007', '', '', '', '']);
+    expect(cells('educsq')).toEqual(['', '0.00041', '', '', '', '']);
 
     const runId = written?.runs[0]?.id ?? '';
     await act(() => store.actions.lock(threadId, runId, []));
@@ -388,12 +388,12 @@ describe('Model', () => {
     await add('educ2');
     await add('exper');
     await estimate();
-    expect(page()).toContain('0.02680');
+    expect(page()).toContain('0.027');
     for (const secret of secrets) expect(page()).not.toContain(secret);
     const cells = within(screen.getByRole('row', { name: /^educ2 / }))
       .getAllByRole('cell')
       .map((c) => c.textContent);
-    expect(cells).toEqual(['', '0.0004100', '', '', '']);
+    expect(cells).toEqual(['', '0.00041', '', '', '', '']);
     expect(asked.filter((a) => a.type === 'helper').map((a) => a.payload.helper)).toContainEqual({ kind: 'quadratic', term: 'educ', square: 'educ2' });
   });
 
@@ -553,7 +553,7 @@ describe('Model', () => {
     first.unmount();
     show(threadId);
     await waitFor(() => {
-      expect(page()).toContain('0.4321');
+      expect(page()).toContain('0.432');
     });
     expect(screen.queryByText(/Why educ’s estimate isn’t in the table yet/)).toBeNull();
   });
@@ -587,12 +587,12 @@ describe('Model', () => {
     const threadId = await ready();
     const setFilter = (enabled: boolean) =>
       act(() => store.actions.changeClean(hash, () => [{ id: 'f1', enabled, kind: 'filter', params: { column: 'wage', op: '>', value: 0 } }]));
-    const rows = () => document.querySelector('.res-stats')?.firstElementChild?.textContent;
+    const rows = () => document.querySelector('.res-pairs dd')?.textContent;
     await setFilter(true);
     show(threadId);
     await add('exper');
     await estimate();
-    expect(rows()).toBe('n = 426');
+    expect(rows()).toBe('426');
     expect(screen.queryByText(/changed since Run/)).toBeNull();
 
     await setFilter(false);
@@ -600,7 +600,7 @@ describe('Model', () => {
     for (const secret of secrets) expect(page()).not.toContain(secret);
     await estimate();
     await waitFor(() => {
-      expect(rows()).toBe('n = 526');
+      expect(rows()).toBe('526');
     });
     expect(written?.runs).toHaveLength(2);
     expect(screen.queryByText(/changed since Run/)).toBeNull();
@@ -609,7 +609,7 @@ describe('Model', () => {
     expect(screen.getByText(/Data changed since Run 2\./)).toBeTruthy();
     await estimate();
     await waitFor(() => {
-      expect(rows()).toBe('n = 426');
+      expect(rows()).toBe('426');
     });
     expect(written?.runs).toHaveLength(2);
     expect(document.querySelector('.res-run')?.textContent).toMatch(/^Run 1:/);
@@ -751,7 +751,7 @@ describe('Model', () => {
     };
     await act(() => store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]));
     const renamed = show(threadId);
-    expect(await focusRow()).toEqual(['shows at the lock', '0.007400', '', '', '']);
+    expect(await focusRow()).toEqual(['shows at the lock', '0.007', '', '', '', '']);
     renamed.unmount();
     await act(() =>
       store.actions.changeClean(hash, () => [
@@ -762,7 +762,7 @@ describe('Model', () => {
     );
     show(threadId);
     expect(line()).toEqual(['exper', 'educ']);
-    expect(await focusRow()).toEqual(['shows at the lock', '0.007400', '', '', '']);
+    expect(await focusRow()).toEqual(['shows at the lock', '0.007', '', '', '', '']);
     expect(screen.getByText(/^Data changed since Run 1\./)).toBeTruthy();
     // The test builder offers the run's control, under its name in the run, never its variable of interest.
     await userEvent.setup().click(screen.getByRole('button', { name: /Do several terms matter together/ }));
@@ -898,8 +898,8 @@ describe('Model', () => {
     });
     await screen.findByText(/Only the SE type differs from a model you have seen/);
     expect(seChip().getAttribute('aria-label')).toMatch(/^Standard error type: HC3/);
-    expect(page()).toContain('0.4321');
-    for (const secret of ['43.21', '0.03217', '0.3123', '0.5123', '65.43']) expect(page()).not.toContain(secret);
+    expect(page()).toContain('0.432');
+    for (const secret of ['43.21', '0.032', '0.312', '0.512', '65.43']) expect(page()).not.toContain(secret);
   });
 
   test('changing the SE type estimates the model on screen, not the unsaved equation', async () => {

@@ -1,5 +1,5 @@
-// The report as one self-contained HTML file that prints to PDF (5.10): drawn twice, at 4 significant figures and at
-// full precision, with a Full precision switch at its top that needs no script (section 10). It is drawn from the same
+// The report as one self-contained HTML file that prints to PDF (5.10): drawn twice, in the screen's formats and with
+// every digit each value carries, with a Full precision switch at its top that needs no script (section 10). It is drawn from the same
 // masked views as the screen, so it holds hidden numbers only for runs already looked at (rule 5).
 import type { ReactElement } from 'react';
 import { flushSync } from 'react-dom';
@@ -35,7 +35,7 @@ export function reportFile(title: string, version: string, draw: (precision: Pre
 <body>
 <header class="bar"><h1>${escape(title)}</h1><span class="muted">Report · Ceteris ${escape(version)}</span><label class="switch"><input type="checkbox" id="full" role="switch"> Full precision</label></header>
 <main class="display">${drawn(draw, 'display')}</main>
-<main class="full">${drawn(draw, 'full')}</main>
+<main class="full">${drawn(draw, 'exact')}</main>
 </body>
 </html>
 `;

@@ -35,7 +35,7 @@ const run = (id: string, regressors: string[], minute: number): Run => ({
 // The switched project's run A: every WAGE1 regressor but nonwhite, which run B adds, for 21 rows of VIF.
 const MODEL = ['educ', 'exper', 'expersq', 'tenure', 'tenursq', 'female', 'married', 'numdep', 'smsa', 'northcen', 'south', 'west', 'construc', 'ndurman', 'trcommpu', 'trade', 'services', 'profserv', 'profocc', 'clerocc'];
 // Example 7.6's numbers rule 5 hides until the lock: educ's estimate (Wooldridge: .0790) and t, R² and adjusted R².
-const HIDDEN = ['0.0789', '10.64', '0.4609', '0.4525'];
+const HIDDEN = ['0.079', '10.64', '0.4609', '0.4525'];
 // Wooldridge Example 7.6's marital groups, built in Model as a dummy set.
 const marital: TermRecipe = {
   id: 'marital',
@@ -251,7 +251,7 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
   for (const hidden of HIDDEN) expect(before).not.toContain(hidden);
   await dialog.getByRole('button', { name: 'Lock anyway' }).click();
   await expect(page.locator('.top-title')).toHaveText('Result', { timeout: 60_000 });
-  await expect(page.locator('.result-numbers')).toContainText('educ 0.07891', { timeout: 60_000 });
+  await expect(page.locator('.result-row')).toContainText('educ0.079', { timeout: 60_000 });
 });
 
 test('WAGE1: locking a different model after a look asks Why switch, and the answer goes with the lock', async () => {

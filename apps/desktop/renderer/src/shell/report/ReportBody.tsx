@@ -162,7 +162,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
   const f = formats(precision);
   // The row's own SE type, whose name the SE column gives; HC3 decides only the conclusion (rule 10).
   const cells = (coef: ShownCoef | undefined) =>
-    coef ? [f.value(coef.estimate), f.value(coef.se), f.p(coef.p), `${f.value(coef.ci[0])} to ${f.value(coef.ci[1])}`] : ['', '', '', ''];
+    coef ? [f.value(coef.estimate), f.value(coef.se), f.p(coef.p), f.value(coef.ci[0]), f.value(coef.ci[1])] : ['', '', '', '', ''];
   const line = (row: RunData, label: string, holds: boolean | undefined) => (
     <tr key={row.run.id}>
       <th scope="row">{label}</th>
@@ -206,8 +206,8 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
                   <Th scope="col" num>
                     p
                   </Th>
-                  <Th scope="col" num>
-                    95% CI
+                  <Th scope="col" colSpan={2} num>
+                    [95% conf. interval]
                   </Th>
                   <Th scope="col" num>
                     n
