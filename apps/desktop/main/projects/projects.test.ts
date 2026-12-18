@@ -1040,6 +1040,15 @@ describe('archiving and the sidebar’s layout', () => {
     expect(await invoke('groups:list')).toEqual([{ ...group, projects: ['p1'], archived: false }]);
   });
 
+  it('never archives the open project when it is moved into a group as the group is archived', async () => {
+    const [returns = ''] = await two();
+    const group = await invoke('groups:create', { name: 'Dissertation' });
+    await invoke('project:open', { path: returns, groupId: null, versions });
+    await Promise.all([invoke('groups:archive', { groupId: group.id, archived: true }), invoke('groups:move', { projectId: 'p1', groupId: group.id })]);
+    expect(await invoke('project:archived')).toEqual([]);
+    expect(await invoke('groups:list')).toEqual([{ ...group, projects: ['p1'], archived: true }]);
+  });
+
   it('Show in Finder reveals the file main has listed for the project, open or not, and never takes a path from the renderer', async () => {
     const [returns = ''] = await two();
     await invoke('project:reveal', { projectId: 'p1' });

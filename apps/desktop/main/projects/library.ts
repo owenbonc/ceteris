@@ -113,9 +113,12 @@ export function libraryFile(userData: string) {
         const others = l.archived.filter((id) => id !== projectId);
         return archived ? { ...l, archived: [...others, projectId] } : { ...l, archived: others, groups: unhideGroupOf(l.groups, projectId) };
       }),
-    archiveGroup: (groupId: string, archived: boolean) =>
+    /** open: the open project's id, read in the same turn as the group so a move in between can't slip past. */
+    archiveGroup: (groupId: string, archived: boolean, open: () => string | null) =>
       update((l) => {
         const { projects } = groupOf(l.groups, groupId);
+        const opened = open();
+        if (archived && opened !== null && projects.includes(opened)) throw new Error('A project in that group is open: close it before archiving the group.');
         const others = l.archived.filter((id) => !projects.includes(id));
         const listed = projects.filter((id) => l.recent.some((r) => r.id === id));
         return { ...l, archived: archived ? [...others, ...listed] : others, groups: l.groups.map((g) => (g.id === groupId ? { ...g, archived } : g)) };

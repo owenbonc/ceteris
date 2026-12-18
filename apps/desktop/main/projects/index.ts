@@ -143,10 +143,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
       if (archived && projectId === current) throw new Error('That project is open: close it before archiving it.');
       await library.archive(projectId, archived);
     },
-    'groups:archive': async ({ groupId, archived }) => {
-      if (archived && current !== null && (await library.group(groupId)).projects.includes(current)) throw new Error('A project in that group is open: close it before archiving the group.');
-      await library.archiveGroup(groupId, archived);
-    },
+    'groups:archive': ({ groupId, archived }) => library.archiveGroup(groupId, archived, () => current),
     // The path comes from main's own list, so the renderer can only ever reveal a project's own file.
     async 'project:reveal'({ projectId }) {
       const entry = await library.entry(projectId);
