@@ -157,8 +157,10 @@ export const estimateResult = z.strictObject({
   f: z.strictObject({ stat: z.number(), p: z.number(), df: z.tuple([count, count]), robust: z.boolean(), classical: statP.optional(), hc3: statP.optional() }),
   seType,
   clusterBy: name.optional(),
-  // Minimum detectable effect: 2.8 times the focus's SE under the SE the conclusion follows (5.5).
-  mde: z.number(),
+  // Minimum detectable effect (5.5): from 2.8 times the SE the conclusion follows, in the unit of the result's reading
+  // (level: of y per unit of x; percent: of y; elasticity; perPercent: of y per 1 percent of x); se: that SE; at: each
+  // variable's sample mean the focus's marginal effect is read at, when the model holds terms built from the focus.
+  mde: z.strictObject({ value: z.number(), se: z.number(), unit: z.enum(['level', 'percent', 'elasticity', 'perPercent']), at: z.record(name, z.number()).optional() }),
 });
 export type EstimateResult = z.infer<typeof estimateResult>;
 
@@ -251,7 +253,8 @@ export const requests = {
     payload: z.strictObject({ key: frameKey, focus: z.array(name), released: z.array(name) }),
     result: z.strictObject({ built: z.array(name), releasable: z.array(name) }),
   },
-  estimate: { payload: z.strictObject({ ...keyed, focus: name }), result: estimateResult },
+  // recipes: the minimum detectable effect reads a loaded column by its recipe, like the helpers.
+  estimate: { payload: z.strictObject({ ...keyed, focus: name, recipes }), result: estimateResult },
   runTest: { payload: z.strictObject({ ...keyed, test: testRequest }), result: testResult },
   // recipes: the helpers read a loaded column by its recipe, like the same recipe built in Model (5.5).
   helper: { payload: z.strictObject({ ...keyed, helper: helperRequest, recipes }), result: helperResult },

@@ -24,7 +24,8 @@ import statsmodels
 
 from . import EngineError
 from .clean import _OPS
-from .contracts import CleanBlock, Project, TermRecipe
+from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
+from .regression.estimate import Held, mde_form
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
@@ -165,6 +166,7 @@ def fit(frame, outcome, regressors, se, cluster=None, exclude=(), small_sample=F
     groups = pd.factorize(rows[cluster])[0] if cluster else None
     model = ols(y, x, se, groups)
     return SimpleNamespace(
+        frame=frame,
         y=y,
         x=x,
         se=se,
@@ -209,9 +211,24 @@ def concluded(test):
     return {**test, "conclusion": conclusion(test)}
 
 
-def estimate(run, focus):
-    """The coefficient table, R-squared and the overall F; mde is 2.8 times the variable of interest's SE under the
-    SEs the conclusion follows, the effect the model has an 80 percent chance to detect at 5 percent."""
+def mde(run, focus, unit, held):
+    """2.8 times the SE, under the SEs the conclusion follows, of the variable of interest's effect: its coefficient
+    plus each held term's times factor * prod(mean(v) ** k), the means over the run's rows. The effect the model
+    has an 80 percent chance to detect at 5 percent, in the units of the result's reading."""
+    results = run.model if run.hc3 is None else run.hc3
+    means = {v: float(run.frame.loc[run.x.index, v].mean()) for _, _, powers in held for v in powers}
+    weights = pd.Series(0, index=run.x.columns, dtype=float)
+    weights[focus] = 1
+    for term, factor, powers in held:
+        weights[term] += factor * np.prod([means[v] ** k for v, k in powers.items()])
+    se = float(np.squeeze(results.t_test(weights.to_numpy()[None, :]).sd))
+    detectable = 2.8 * se
+    value = {"percent": 100 * np.expm1(detectable), "perPercent": detectable / 100}.get(unit, detectable)
+    return {"value": float(value), "unit": unit, "se": se, **({"at": means} if means else {})}
+
+
+def estimate(run, focus, unit, held):
+    """The coefficient table, R-squared, the overall F and the minimum detectable effect."""
     slopes = np.eye(run.x.shape[1])[1:]
     coefs = []
     for term in run.x.columns:
@@ -236,7 +253,7 @@ def estimate(run, focus):
         "adjR2": float(run.model.rsquared_adj),
         "f": f,
         "seType": run.se,
-        "mde": 2.8 * float((run.model if run.hc3 is None else run.hc3).bse[focus]),
+        "mde": mde(run, focus, unit, held),
     }
     if run.cluster:
         result["clusterBy"] = run.cluster
@@ -392,7 +409,9 @@ def export_python(project: Project) -> str:
             if key not in built:
                 built[key] = f"frame_{len(built) + 1}"
                 parts.append(_frame(built[key], loaded[meta["hash"]], clean, recipes))
-            parts.append(_run(index, run, built[key], _focus(thread, clean, recipes), thread["smallSample"]))
+            focus = _focus(thread, clean, recipes)
+            unit, held = mde_form(run["spec"], focus, recipes=recipes, columns=_column_recipes(meta, clean))
+            parts.append(_run(index, run, built[key], focus, unit, held, thread["smallSample"]))
     return "\n".join(parts) + "\n"
 
 
@@ -501,16 +520,30 @@ def _rescale(frame: str, recipe: TermRecipe) -> list[str]:
 _TERMS = {"log": _log, "power": _power, "interaction": _interaction, "dummies": _dummies, "rescale": _rescale}
 
 
+def _renamed(column: str, clean: list[CleanBlock]) -> str:
+    """A loaded column's name after the pipeline's enabled Rename blocks, in order."""
+    for block in clean:
+        if block["kind"] == "rename" and block["enabled"] and block["params"]["from"] == column:
+            column = block["params"]["to"]
+    return column
+
+
+def _column_recipes(meta: dict[str, Any], clean: list[CleanBlock]) -> dict[str, ColumnRecipe]:
+    """The loaded columns' recipes by their names after the Rename blocks, inputs renamed too, as the app sends them."""
+    return {
+        _renamed(column["name"], clean): column["recipe"]
+        | {"inputs": [_renamed(name, clean) for name in column["recipe"]["inputs"]]}
+        for column in meta["columns"]
+        if "recipe" in column
+    }
+
+
 def _focus(thread: dict[str, Any], clean: list[CleanBlock], recipes: list[TermRecipe]) -> str:
     """The variable of interest's name in the run's frame: its column after any renames, or its built term. Unlike
     @ceteris/project's variableName, a dummy set on a term that isn't dummies is ignored rather than refused."""
     ref = thread["estimand"]["focus"] or {}
     if "column" in ref:
-        name = ref["column"]
-        for block in clean:
-            if block["kind"] == "rename" and block["enabled"] and block["params"]["from"] == name:
-                name = block["params"]["to"]
-        return name
+        return _renamed(ref["column"], clean)
     recipe = next((r for r in recipes if r["id"] == ref.get("term")), None)
     if recipe is not None and recipe["kind"] != "dummies":
         return recipe["name"]
@@ -522,7 +555,9 @@ def _focus(thread: dict[str, Any], clean: list[CleanBlock], recipes: list[TermRe
     raise EngineError("bad-request", f"A run of the estimand {text!r} lacks its variable of interest.")
 
 
-def _run(index: int, run: dict[str, Any], frame: str, focus: str, small_sample: bool) -> str:
+def _run(
+    index: int, run: dict[str, Any], frame: str, focus: str, unit: str, marginal: list[Held], small_sample: bool
+) -> str:
     spec = run["spec"]
     title = f"Run {index}: {spec['outcome']} on {', '.join(spec['regressors'])}, {spec['se']} SEs"
     if spec["se"] == "cluster":
@@ -543,7 +578,7 @@ def _run(index: int, run: dict[str, Any], frame: str, focus: str, small_sample: 
         "\n" + _comment(title),
         f"run = fit({', '.join(arguments)})",
         f"{held} = {{",
-        f'    "result": estimate(run, focus={_literal(focus)}),',
+        f'    "result": estimate(run, {", ".join(map(_literal, (focus, unit, [tuple(h) for h in marginal])))}),',
         '    "tests": [' + "".join(f"\n        {test}," for test in tests) + ("\n    ]," if tests else "],"),
         "}",
         f"show({_literal(title)}, {held})",

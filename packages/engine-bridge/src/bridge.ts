@@ -192,9 +192,10 @@ export class Bridge {
 
   async #hold(context: RunContext, session: number): Promise<Held> {
     const held = this.#held.get(context.run.id);
-    // A run's spec and snapshots never change; only the estimand's small-sample rule can, and only on (rule 10).
-    if (held && (held.context.smallSample || !context.smallSample)) return held;
-    const result = await this.#options.engine.request('estimate', { ...keyed(context), focus: context.focus });
+    // A run's spec and snapshots never change; the estimand's small-sample rule can, only on (rule 10), and a retyped
+    // loaded column changes the recipes the detectable effect reads its unit from (5.5).
+    if (held && (held.context.smallSample || !context.smallSample) && sameValue(held.context.recipesNow, context.recipesNow)) return held;
+    const result = await this.#options.engine.request('estimate', { ...keyed(context), focus: context.focus, recipes: context.recipesNow });
     this.#live(session);
     // Under the rule, the run's tests, with any the replaced fit ran that the project hasn't recorded yet, are run
     // again with it, so the file never holds one computed without it (rule 10).

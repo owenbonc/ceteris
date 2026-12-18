@@ -15,7 +15,7 @@ import { Icon } from '../../../ui/icons';
 import { ExpandView, SidePeek } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { STATUS, StatusLegend, StatusSymbol, type Status } from '../../../ui/status';
-import { DataChanged, formats, pText, seName, type Precision } from '../shared';
+import { DataChanged, formats, mdeNames, mdeReading, pText, seName, type MdeNames, type Precision } from '../shared';
 import { asksWhySwitch, CARDS, cardStatus, DIAGNOSTICS, firstLook, GROUPS, labelIfLocked, openCards, ORDER, REASONING, reasonedLine, rejects, type CardId, type ReasoningId, type Verdicts } from './cards';
 import { controlRows, pairReason, type ControlRow } from './controls';
 import { LockDialog, type OpenCard } from './LockDialog';
@@ -69,17 +69,18 @@ export function Check({ threadId }: { threadId: string }) {
   );
 }
 
-/** "Smallest effect this model could detect …": the minimum detectable effect and the SE it comes from (5.5). */
-function MdeLine({ precision, outcome, focus, digits }: { precision: { mde: number; se: number; label: string }; outcome: string; focus: string; digits: Precision }) {
+/** "Smallest effect this model could detect …": the minimum detectable effect in its reading's units and the SE (5.5). */
+function MdeLine({ precision, names, digits }: { precision: { mde: RunView['mde']; label: string }; names: MdeNames; digits: Precision }) {
   const f = formats(digits);
+  const { mde } = precision;
   return (
     <span className="tn check-mde-line">
       <span>
-        Smallest effect this model could detect <b>{f.value(precision.mde)}</b> in {outcome} per unit of {focus}
+        Smallest effect this model could detect: <b>{mdeReading(mde, names, digits)}</b>
       </span>{' '}
       ·{' '}
       <span>
-        SE of {focus} <b>{f.value(precision.se)}</b> ({precision.label})
+        SE of {mde.at ? 'that effect' : names.focus} <b>{f.value(mde.se)}</b> ({precision.label})
       </span>
     </span>
   );
@@ -162,6 +163,7 @@ function CheckStep({
   const locked = thread.lockedRunId === run.id;
   const columns = dataset.meta.columns.map((c) => columnName(c.name, clean));
   const loaded = columnRecipes(dataset.meta.columns, clean);
+  const binary = dataset.meta.columns.flatMap((c) => (c.kind === 'binary' ? [columnName(c.name, clean)] : []));
   const evidence: Evidence = { view, tests, diagnose, focus, outcome, related: (a, b) => pairReason(a, b, recipes, loaded) };
   const built = builtFrom(focus, recipes, datasetColumns(dataset, clean));
   const controls = controlRows(
@@ -266,7 +268,7 @@ function CheckStep({
   };
 
   const focusCoef = view?.coefs.find((c) => c.term === focus);
-  const precision = focusCoef && view && { se: focusCoef.hc3?.se ?? focusCoef.se, label: focusCoef.hc3 ? 'HC3' : seName(view.seType), mde: view.mde };
+  const precision = focusCoef && view && { label: focusCoef.hc3 ? 'HC3' : seName(view.seType), mde: view.mde };
   const lockedAt = thread.lockLog.findLast((entry) => entry.runId === run.id)?.at;
 
   return (
@@ -370,7 +372,7 @@ function CheckStep({
           note={
             precision ? (
               <span className="check-mde">
-                <MdeLine precision={precision} outcome={outcome} focus={focus} digits="display" />
+                <MdeLine precision={precision} names={mdeNames(run.spec, focus, recipes, loaded, binary)} digits="display" />
                 <InfoLink entry="mde" />
                 <IconButton
                   icon="expand"
@@ -517,7 +519,7 @@ function CheckStep({
         )}
         {expanded === 'mde' && precision && (
           <p className="pad">
-            <MdeLine precision={precision} outcome={outcome} focus={focus} digits="full" />
+            <MdeLine precision={precision} names={mdeNames(run.spec, focus, recipes, loaded, binary)} digits="full" />
           </p>
         )}
         {expanded === 'card' && open && (

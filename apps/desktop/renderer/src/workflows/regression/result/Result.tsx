@@ -24,6 +24,7 @@ import {
   formats,
   helperRequests,
   isRestrictionTest,
+  levelOf,
   pText,
   seName,
   termsOf,
@@ -82,9 +83,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const { clean, recipes } = frameOf(project, dataset, locked);
   const focusTerms = builtFrom(focus, recipes, datasetColumns(dataset, clean));
   const outcome = locked.spec.outcome;
-  const loadedOutcome = columnRecipes(dataset.meta.columns, clean)[outcome];
-  const level =
-    recipes.find((r) => r.kind === 'log' && r.name === outcome)?.inputs[0] ?? (loadedOutcome?.kind === 'log' ? loadedOutcome.inputs[0] : outcome);
+  const level = levelOf(outcome, recipes, columnRecipes(dataset.meta.columns, clean));
   // Only a view of the locked run is ever drawn, and it carries only what its look revealed.
   const shown = view?.runId === locked.id ? view : null;
   const coef = shown?.coefs.find((c): c is ShownCoef => c.term === focus && c.state === 'shown') ?? null;
