@@ -5,7 +5,7 @@ import type { CoefView, RunView } from '@ceteris/contracts';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../../ui/explain';
 import { InfoLink } from '../../../ui/help';
-import { formatCount, formatExact, formatFull, formatP, formatR2, formatStat, formatValue } from '../../../ui/format';
+import { formatCount, formatExact, formatFull, formatP, formatPercentageValue, formatR2, formatStat, formatValue } from '../../../ui/format';
 import { Table, Td, Th } from '../../../ui/table';
 import { seName } from './hypothesis';
 import './shared.css';
@@ -14,9 +14,9 @@ import './shared.css';
 export type Precision = 'display' | 'full' | 'exact';
 
 const FORMATS = {
-  display: { value: formatValue, stat: formatStat, p: formatP, r2: formatR2 },
-  full: { value: formatFull, stat: formatFull, p: formatFull, r2: formatFull },
-  exact: { value: formatExact, stat: formatExact, p: formatExact, r2: formatExact },
+  display: { value: formatValue, percent: formatPercentageValue, stat: formatStat, p: formatP, r2: formatR2 },
+  full: { value: formatFull, percent: formatFull, stat: formatFull, p: formatFull, r2: formatFull },
+  exact: { value: formatExact, percent: formatExact, stat: formatExact, p: formatExact, r2: formatExact },
 };
 
 /** The number formats a card uses (section 10): fixed decimals by kind, 8 significant digits expanded, or every digit. */

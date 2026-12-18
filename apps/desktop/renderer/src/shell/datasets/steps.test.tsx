@@ -488,7 +488,7 @@ describe('Summary', () => {
     const card = (await screen.findByText('Distribution')).closest('section') ?? document.body;
     await user.click(await within(card).findByRole('button', { name: 'Expand' }));
     const view = await screen.findByRole('dialog');
-    expect(view.textContent).toContain('1 to 2');
+    expect(view.textContent).toContain('1.0000000 to 2.0000000');
     expect(view.textContent).toContain('0.66666667');
   });
 });

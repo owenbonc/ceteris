@@ -311,8 +311,8 @@ describe('Helpers', () => {
     shownHelpers([logs('exper')]);
     expect(rowsOf(document.body)).toEqual([
       ['Reading', 'Estimate', 'SE', '[95% conf. interval]'],
-      ['One more exper: % change in the outcome', '2.680', '0.500', '1.000', '3.000'],
-      ['One more exper: exact % change', '2.716', '0.500', '1.000', '3.000'],
+      ['One more exper: % change in the outcome', '2.68', '0.50', '1.00', '3.00'],
+      ['One more exper: exact % change', '2.72', '0.50', '1.00', '3.00'],
     ]);
     expect(screen.queryByRole('button', { name: /Readings/ })).toBeNull();
   });

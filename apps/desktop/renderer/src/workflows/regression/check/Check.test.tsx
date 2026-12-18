@@ -302,8 +302,8 @@ describe('Check', () => {
   test('5.5: the bar reads the detectable effect in the units of the result’s reading, at the mean it is read at with the SE it was made from, full in the expanded view, and shows no hidden number', async () => {
     const readings: [RunView['mde'], string][] = [
       [{ value: 0.02072, se: 0.0074, unit: 'level' }, 'Smallest effect this model could detect: 0.021 of lwage per one more educ'],
-      [{ value: 2.0723456, se: 0.0074, unit: 'percent' }, 'Smallest effect this model could detect: about 2.072% of wage per one more educ'],
-      [{ value: 0.1234, se: 0.0074, unit: 'elasticity' }, 'Smallest effect this model could detect: an elasticity of 0.123: a 1% rise in educ goes with a 0.123% change in wage'],
+      [{ value: 2.0723456, se: 0.0074, unit: 'percent' }, 'Smallest effect this model could detect: about 2.07% of wage per one more educ'],
+      [{ value: 0.1234, se: 0.0074, unit: 'elasticity' }, 'Smallest effect this model could detect: an elasticity of 0.123: a 1% rise in educ goes with a 0.12% change in wage'],
       [{ value: 0.4, se: 0.0074, unit: 'perPercent' }, 'Smallest effect this model could detect: 0.400 of lwage per 1% more educ'],
     ];
     const threadId = await ready();
@@ -323,19 +323,19 @@ describe('Check', () => {
     await store.actions.estimate(threadId, model(['educ', 'educsq', 'female']));
     const both = show(threadId);
     await settled();
-    expect(bar()).toContain('about 2.072% of wage per one more educ, at the average educ (12.563) and the share of female (0.479)');
+    expect(bar()).toContain('about 2.07% of wage per one more educ, at the average educ (12.563) and the share of female (0.479)');
     both.unmount();
     mde = { value: 2.0723456, se: 0.0131, unit: 'percent', at: { educ: 12.5634 } };
     await store.actions.estimate(threadId, model(['educ', 'educsq', 'exper']));
     show(threadId);
     await settled();
-    expect(bar()).toContain('about 2.072% of wage per one more educ, at the average educ (12.563)');
+    expect(bar()).toContain('about 2.07% of wage per one more educ, at the average educ (12.563)');
     // The SE beside it is the one the effect at the mean was made from, not educ's own 0.0074.
     expect(bar()).toContain('SE of that effect 0.013 (HC1)');
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Expand the minimum detectable effect' }));
     await waitFor(() => {
-      expect(expanded()?.textContent).toContain('about 2.0723456% of wage per one more educ, at the average educ (12.5634)');
+      expect(expanded()?.textContent).toContain('about 2.0723456% of wage per one more educ, at the average educ (12.563400)');
     });
     for (const secret of secrets) expect(page(), secret).not.toContain(secret);
   });

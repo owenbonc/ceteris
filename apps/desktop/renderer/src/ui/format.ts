@@ -44,8 +44,11 @@ export const formatP = (p: number): string => (p < 0.001 ? '< 0.001' : fixed(p, 
 /** R² and adjusted R²: 4 decimals. */
 export const formatR2 = (r2: number): string => fixed(r2, 4);
 
-/** A percentage, such as an effect read in percent: 2 decimals. */
-export const formatPercentage = (x: number): string => `${fixedOrSmall(x, 2)}%`;
+/** A percentage's number, for a table cell or a sentence that writes its own "%": 2 decimals. */
+export const formatPercentageValue = (x: number): string => fixedOrSmall(x, 2);
+
+/** A percentage, such as an effect read in percent: 2 decimals; a missing one is the plain dash. */
+export const formatPercentage = (x: number): string => (Number.isFinite(x) ? `${formatPercentageValue(x)}%` : '—');
 
 /** A share between 0 and 1, as a percentage. */
 export const formatPercent = (share: number): string => formatPercentage(share * 100);
@@ -62,5 +65,5 @@ export function formatExact(x: number): string {
   return significant(x, Math.max(1, mantissa.replace('.', '').replace(/^0+/, '').length));
 }
 
-/** The expanded card: up to 8 significant digits, without trailing zeros. */
-export const formatFull = (x: number): string => (Number.isFinite(x) ? formatExact(Number(x.toPrecision(8))) : '—');
+/** The expanded card: 8 significant digits, trailing zeros kept so a column's decimal points line up. */
+export const formatFull = (x: number): string => significant(x, 8);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatCount, formatExact, formatFull, formatP, formatPercent, formatPercentage, formatR2, formatStat, formatValue } from './format';
+import { formatCount, formatExact, formatFull, formatP, formatPercent, formatPercentage, formatPercentageValue, formatR2, formatStat, formatValue } from './format';
 
 describe('formatValue: estimates, SEs, confidence limits and summary statistics at 3 decimals (section 10)', () => {
   it.each([
@@ -107,6 +107,7 @@ describe('formatPercent: a share as a percentage at 2 decimals', () => {
     [1, '100.00%'],
     [0, '0.00%'],
     [0.0000123, '0.0012%'],
+    [Number.NaN, '—'],
   ])('%d shows as %s', (share, shown) => {
     expect(formatPercent(share)).toBe(shown);
   });
@@ -118,23 +119,36 @@ describe('formatPercentage: an effect in percent at 2 decimals', () => {
     [7.312702196335592, '7.31%'],
     [-12.5, '−12.50%'],
     [0.001, '0.0010%'],
+    [Number.NaN, '—'],
   ])('%d shows as %s', (x, shown) => {
     expect(formatPercentage(x)).toBe(shown);
   });
 });
 
-describe('formatFull: the expanded view at up to 8 significant digits', () => {
+describe('formatPercentageValue: a percentage in a table cell or a sentence that writes its own "%", at 2 decimals', () => {
+  it.each([
+    [11.47, '11.47'],
+    [2.716, '2.72'],
+    [-0.5, '−0.50'],
+    [Number.NaN, '—'],
+  ])('%d shows as %s', (x, shown) => {
+    expect(formatPercentageValue(x)).toBe(shown);
+  });
+});
+
+describe('formatFull: the expanded view at 8 significant digits, trailing zeros kept so decimal points line up', () => {
   it.each([
     [0.07891036451, '0.078910365'],
-    [-0.0005400087959, '−0.0005400088'],
+    [-0.0005400087959, '−0.00054000880'],
     [10.66296809, '10.662968'],
     [2.0883902871340178e-15, '2.0883903 × 10⁻¹⁵'],
     [12345678901.5, '12,345,679,000'],
-    [0.1, '0.1'],
-    [0.1 + 0.2, '0.3'],
+    [0.5, '0.50000000'],
+    [0.1 + 0.2, '0.30000000'],
     [1 / 3, '0.33333333'],
-    [1e21, '1 × 10²¹'],
-    [526, '526'],
+    [1e21, '1.0000000 × 10²¹'],
+    [526, '526.00000'],
+    [Number.NaN, '—'],
   ])('%d shows as %s', (value, shown) => {
     expect(formatFull(value)).toBe(shown);
   });

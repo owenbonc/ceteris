@@ -42,7 +42,7 @@ function readAt(request: AtRequest, at: number | undefined): AtRequest {
 }
 
 /** A reading's row: its words, the figure with its SE and intervals, and a field to read it elsewhere. */
-type Reading = { key: string; name: ReactNode; x: WithCi; at?: ReactNode };
+type Reading = { key: string; name: ReactNode; x: WithCi; percent?: boolean; at?: ReactNode };
 
 export function Helpers({ helpers, precision = 'display', onAt }: HelpersProps) {
   const f = formats(precision);
@@ -94,8 +94,9 @@ export function Helpers({ helpers, precision = 'display', onAt }: HelpersProps) 
               ? `Elasticity of the outcome to ${request.term}`
               : `1% more ${request.term}: change in the outcome`,
         x: view.effect,
+        percent: view.form === 'log-level',
       });
-      if (view.exact) readings.push({ key: `${key}:exact`, name: `One more ${request.term}: exact % change`, x: view.exact });
+      if (view.exact) readings.push({ key: `${key}:exact`, name: `One more ${request.term}: exact % change`, x: view.exact, percent: true });
       teach.push({
         key,
         text:
@@ -156,20 +157,23 @@ export function Helpers({ helpers, precision = 'display', onAt }: HelpersProps) 
           </tr>
         </thead>
         <tbody>
-          {readings.map((r) => (
+          {readings.map((r) => {
+            const n = r.percent ? f.percent : f.value;
+            return (
             <tr key={r.key}>
               <th scope="row">
                 {r.name}
                 {r.at}
               </th>
-              <Td num>{f.value(r.x.estimate)}</Td>
-              <Td num>{f.value(r.x.se)}</Td>
-              <Td num>{f.value(r.x.ci[0])}</Td>
-              <Td num>{f.value(r.x.ci[1])}</Td>
-              {hc3 && <Td num>{r.x.hc3 && f.value(r.x.hc3.ci[0])}</Td>}
-              {hc3 && <Td num>{r.x.hc3 && f.value(r.x.hc3.ci[1])}</Td>}
+              <Td num>{n(r.x.estimate)}</Td>
+              <Td num>{n(r.x.se)}</Td>
+              <Td num>{n(r.x.ci[0])}</Td>
+              <Td num>{n(r.x.ci[1])}</Td>
+              {hc3 && <Td num>{r.x.hc3 && n(r.x.hc3.ci[0])}</Td>}
+              {hc3 && <Td num>{r.x.hc3 && n(r.x.hc3.ci[1])}</Td>}
             </tr>
-          ))}
+            );
+          })}
         </tbody>
       </Table>
       {teach.map((t) => (
