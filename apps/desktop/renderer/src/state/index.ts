@@ -440,23 +440,26 @@ async function started({ question, dataset, groupId }: StartInput): Promise<void
   const text = question.trim();
   if (!text && !dataset) throw new Error('Type a question or attach a dataset to start.');
   const loaded = dataset && (await read(dataset));
-  await close();
-  const threadId = newId();
-  // One turn on the write queue from creation to the first change, so a quit in between closes the project whole.
-  await queued(async () => {
-    const at = now();
-    // Named after its first dataset or estimand (4.1); with both at once, the question says more.
-    const name = text || (loaded ? loaded.meta.name.replace(/\.(csv|xlsx|dta)$/i, '') : '');
-    const project = domain.createProject({ id: newId(), name, track: loaded ? 'data-first' : 'question-first', now: at });
-    await api().invoke('project:create', { project, groupId });
-    if (loaded) await api().invoke('project:addData', { projectId: project.id, hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes });
-    enter({ project, path: null, log: [], warnings: [], place: null }, state.route);
-    const added = loaded ? domain.addDataset(project, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }) : { project, entries: [] };
-    if (!text) return save(added);
-    const asked = domain.newEstimand(added.project, { threadId, text, dataset: loaded ? loaded.meta.hash : null, now: at });
-    return save({ project: asked.project, entries: [...added.entries, ...asked.entries] });
+  // One open at a time, as File › Open: an open asked for meanwhile waits until this project is created, then closes it.
+  await queuedOpen(async () => {
+    await close();
+    const threadId = newId();
+    // One turn on the write queue from creation to the first change, so a quit in between closes the project whole.
+    await queued(async () => {
+      const at = now();
+      // Named after its first dataset or estimand (4.1); with both at once, the question says more.
+      const name = text || (loaded ? loaded.meta.name.replace(/\.(csv|xlsx|dta)$/i, '') : '');
+      const project = domain.createProject({ id: newId(), name, track: loaded ? 'data-first' : 'question-first', now: at });
+      await api().invoke('project:create', { project, groupId });
+      if (loaded) await api().invoke('project:addData', { projectId: project.id, hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes });
+      enter({ project, path: null, log: [], warnings: [], place: null }, state.route);
+      const added = loaded ? domain.addDataset(project, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }) : { project, entries: [] };
+      if (!text) return save(added);
+      const asked = domain.newEstimand(added.project, { threadId, text, dataset: loaded ? loaded.meta.hash : null, now: at });
+      return save({ project: asked.project, entries: [...added.entries, ...asked.entries] });
+    });
+    actions.navigate(loaded ? { screen: 'dataset', dataset: loaded.meta.hash, step: 'data' } : { screen: 'estimand', threadId, step: 'estimand' });
   });
-  actions.navigate(loaded ? { screen: 'dataset', dataset: loaded.meta.hash, step: 'data' } : { screen: 'estimand', threadId, step: 'estimand' });
 }
 
 export const actions = {

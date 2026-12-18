@@ -1265,6 +1265,36 @@ describe('saving and reopening', () => {
     expect(main.copies.has(c.id)).toBe(false);
   });
 
+  it('opens a file asked for while a new project is being created only once that project is created and closed', async () => {
+    await store.actions.start({ question: 'Asked for?', dataset: null, groupId: null });
+    await store.actions.saveProject(false);
+    const asked = session().path ?? '';
+    await store.actions.closeProject();
+    main.asks('rx', asked);
+    const release = main.hold('project:create', () => true);
+    const starting = store.actions.start({ question: 'New?', dataset: null, groupId: null });
+    const opening = store.actions.openRequested('rx');
+    await vi.waitFor(() => {
+      expect(main.sent('project:create')).toHaveLength(2);
+    });
+    // The open has had its chance to run ahead of the create.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    release();
+    await Promise.all([starting, opening]);
+    const created = (main.sent('project:create').at(-1)?.project as Project).id;
+    const order = main
+      .calls()
+      .filter((c) => ['project:create', 'project:close', 'app:openRequested'].includes(c.channel))
+      .slice(-3)
+      .map((c) => [c.channel, c.input.request ?? c.input.projectId ?? (c.input.project as Project).id]);
+    expect(order).toEqual([
+      ['project:create', created],
+      ['project:close', created],
+      ['app:openRequested', 'rx'],
+    ]);
+    expect(session().path).toBe(asked);
+  });
+
   it('leaves the project open and drops the request when it can’t close, saying why', async () => {
     await ready();
     await store.actions.saveProject(false);
