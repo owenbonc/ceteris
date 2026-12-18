@@ -70,17 +70,17 @@ export function Check({ threadId }: { threadId: string }) {
 }
 
 /** "Smallest effect this model could detect …": the minimum detectable effect in its reading's units and the SE (5.5). */
-function MdeLine({ precision, names, digits }: { precision: { mde: RunView['mde']; se: number; label: string }; names: MdeNames; digits: Precision }) {
+function MdeLine({ precision, names, digits }: { precision: { mde: RunView['mde']; label: string }; names: MdeNames; digits: Precision }) {
   const f = formats(digits);
-  const { focus } = names;
+  const { mde } = precision;
   return (
     <span className="tn check-mde-line">
       <span>
-        Smallest effect this model could detect: <b>{mdeReading(precision.mde, names, digits)}</b>
+        Smallest effect this model could detect: <b>{mdeReading(mde, names, digits)}</b>
       </span>{' '}
       ·{' '}
       <span>
-        SE of {focus} <b>{f.value(precision.se)}</b> ({precision.label})
+        SE of {mde.at ? 'that effect' : names.focus} <b>{f.value(mde.se)}</b> ({precision.label})
       </span>
     </span>
   );
@@ -267,7 +267,7 @@ function CheckStep({
   };
 
   const focusCoef = view?.coefs.find((c) => c.term === focus);
-  const precision = focusCoef && view && { se: focusCoef.hc3?.se ?? focusCoef.se, label: focusCoef.hc3 ? 'HC3' : seName(view.seType), mde: view.mde };
+  const precision = focusCoef && view && { label: focusCoef.hc3 ? 'HC3' : seName(view.seType), mde: view.mde };
   const lockedAt = thread.lockLog.findLast((entry) => entry.runId === run.id)?.at;
 
   return (

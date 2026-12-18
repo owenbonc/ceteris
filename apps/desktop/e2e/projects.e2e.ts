@@ -50,7 +50,7 @@ const results: RunResults = {
     adjR2: 0.85,
     f: { stat: 25, p: 0.04, df: [1, 2], robust: true },
     seType: 'HC1',
-    mde: { value: 0.28, unit: 'level' },
+    mde: { value: 0.28, se: 0.0074, unit: 'level' },
   },
   tests: [],
 };

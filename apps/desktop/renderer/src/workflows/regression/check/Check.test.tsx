@@ -69,7 +69,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
         adjR2: SECRET.adjR2,
         f: { stat: SECRET.f, p: 0.00001, df: [coefs.length - 1, n - coefs.length], robust: true },
         seType: spec.se,
-        mde: mde ?? { value: payload.smallSample ? 0.03108 : 0.02072, unit: 'level' },
+        mde: mde ?? { value: payload.smallSample ? 0.03108 : 0.02072, se: 0.0074, unit: 'level' },
       };
     }
     case 'builtFromFocus':
@@ -298,12 +298,12 @@ describe('Check', () => {
     }
   });
 
-  test('5.5: the bar reads the detectable effect in the units of the result’s reading, at the mean it is read at, full in the expanded view, and shows no hidden number', async () => {
+  test('5.5: the bar reads the detectable effect in the units of the result’s reading, at the mean it is read at with the SE it was made from, full in the expanded view, and shows no hidden number', async () => {
     const readings: [RunView['mde'], string][] = [
-      [{ value: 0.02072, unit: 'level' }, 'Smallest effect this model could detect: 0.02072 of lwage per one more educ'],
-      [{ value: 2.0723456, unit: 'percent' }, 'Smallest effect this model could detect: about 2.072% of wage per one more educ'],
-      [{ value: 0.1234, unit: 'elasticity' }, 'Smallest effect this model could detect: an elasticity of 0.1234: a 1% rise in educ with a 0.1234% change in wage'],
-      [{ value: 0.4, unit: 'perPercent' }, 'Smallest effect this model could detect: 0.4000 of lwage per 1% more educ'],
+      [{ value: 0.02072, se: 0.0074, unit: 'level' }, 'Smallest effect this model could detect: 0.02072 of lwage per one more educ'],
+      [{ value: 2.0723456, se: 0.0074, unit: 'percent' }, 'Smallest effect this model could detect: about 2.072% of wage per one more educ'],
+      [{ value: 0.1234, se: 0.0074, unit: 'elasticity' }, 'Smallest effect this model could detect: an elasticity of 0.1234: a 1% rise in educ with a 0.1234% change in wage'],
+      [{ value: 0.4, se: 0.0074, unit: 'perPercent' }, 'Smallest effect this model could detect: 0.4000 of lwage per 1% more educ'],
     ];
     const threadId = await ready();
     expect(sentRecipes[0]).toEqual({ lwage: { kind: 'log', inputs: ['wage'], params: {} }, leduc: { kind: 'log', inputs: ['educ'], params: {} } });
@@ -317,11 +317,13 @@ describe('Check', () => {
       unmount();
     }
     await store.actions.changeTerms(hash, () => [{ id: 'sq', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } }]);
-    mde = { value: 2.0723456, unit: 'percent', at: { educ: 12.5634 } };
+    mde = { value: 2.0723456, se: 0.0131, unit: 'percent', at: { educ: 12.5634 } };
     await store.actions.estimate(threadId, model(['educ', 'educsq', 'exper']));
     show(threadId);
     await settled();
     expect(bar()).toContain('about 2.072% of wage per one more educ, at the average educ (12.56)');
+    // The SE beside it is the one the effect at the mean was made from, not educ's own 0.0074.
+    expect(bar()).toContain('SE of that effect 0.01310 (HC1)');
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Expand the minimum detectable effect' }));
     await waitFor(() => {

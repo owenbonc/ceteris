@@ -221,9 +221,10 @@ def mde(run, focus, unit, held):
     weights[focus] = 1
     for term, factor, powers in held:
         weights[term] += factor * np.prod([means[v] ** k for v, k in powers.items()])
-    detectable = 2.8 * float(np.squeeze(results.t_test(weights.to_numpy()[None, :]).sd))
+    se = float(np.squeeze(results.t_test(weights.to_numpy()[None, :]).sd))
+    detectable = 2.8 * se
     value = {"percent": 100 * np.expm1(detectable), "perPercent": detectable / 100}.get(unit, detectable)
-    return {"value": float(value), "unit": unit, **({"at": means} if means else {})}
+    return {"value": float(value), "unit": unit, "se": se, **({"at": means} if means else {})}
 
 
 def estimate(run, focus, unit, held):

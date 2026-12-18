@@ -254,7 +254,7 @@ describe('engine messages', () => {
     adjR2: 0.4525,
     f: { stat: 55.25, p: 1e-60, df: [5, 520], robust: true },
     seType: 'HC1',
-    mde: { value: 2.8 * 0.00741, unit: 'level' },
+    mde: { value: 2.8 * 0.00741, se: 0.0074, unit: 'level' },
   };
 
   it('accepts a full estimate and rejects one with a missing number', () => {
@@ -264,11 +264,12 @@ describe('engine messages', () => {
   });
 
   it('takes the minimum detectable effect in one of its four units, with the means it is read at by variable', () => {
-    const at = { ...result, mde: { value: 2.1, unit: 'percent', at: { exper: 17.02, female: 0.4791 } } };
+    const at = { ...result, mde: { value: 2.1, se: 0.0074, unit: 'percent', at: { exper: 17.02, female: 0.4791 } } };
     expect(estimateResult.parse(at)).toEqual(at);
     expect(estimateResult.safeParse({ ...result, mde: 0.02 }).success).toBe(false);
+    expect(estimateResult.safeParse({ ...result, mde: { value: 0.02, unit: 'level' } }).success).toBe(false);
     expect(estimateResult.safeParse({ ...result, mde: { value: 0.02, unit: 'log' } }).success).toBe(false);
-    expect(estimateResult.safeParse({ ...result, mde: { value: 2.1, unit: 'percent', at: 17.02 } }).success).toBe(false);
+    expect(estimateResult.safeParse({ ...result, mde: { value: 2.1, se: 0.0074, unit: 'percent', at: 17.02 } }).success).toBe(false);
   });
 
   it('rejects a coefficient without the conclusion the engine decides (rule 10)', () => {

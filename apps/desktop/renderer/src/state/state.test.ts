@@ -51,7 +51,7 @@ function fakeEngine() {
         const spec = payload.spec as ModelSpec;
         const hc3 = payload.smallSample ? { hc3: { se: 0.03, t: 1000, p: 1000, ci: [1000, 1001] } } : {};
         const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001], conclusion: { significant: true, borderline: payload.smallSample === true }, ...hc3 }));
-        return { n, df: n - coefs.length, rowsLost: {}, coefs, r2: 1000, adjR2: 1000, f: { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length], robust: true }, seType: spec.se, mde: { value: payload.smallSample ? 0.03 : 0.02, unit: 'level' } };
+        return { n, df: n - coefs.length, rowsLost: {}, coefs, r2: 1000, adjR2: 1000, f: { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length], robust: true }, seType: spec.se, mde: { value: payload.smallSample ? 0.03 : 0.02, se: 0.0074, unit: 'level' } };
       }
       case 'builtFromFocus':
         return { built: [], releasable: [] };
@@ -554,7 +554,7 @@ describe('runs', () => {
     const { view } = await store.actions.estimate(threadId, spec(['educ']));
     expect(session().project.threads[0]?.smallSample).toBe(true);
     expect(engine.of('estimate').map((p) => p.smallSample)).toEqual([false, true]);
-    expect(view.mde).toEqual({ value: 0.03, unit: 'level' });
+    expect(view.mde).toEqual({ value: 0.03, se: 0.0074, unit: 'level' });
     // The first estimate's view is the refit: it carries the HC3 column and the conclusion that follows it.
     expect(view.coefs.find((c) => c.term === 'const')).toMatchObject({ state: 'shown', hc3: { se: 0.03 }, conclusion: { borderline: true } });
   });
@@ -799,7 +799,7 @@ describe('robustness rows', () => {
     expect(run.id).toBe(row.id);
     expect(session().log.flatMap((e) => (e.type === 'run' && e.runId === row.id ? [e.standard] : []))).toEqual([true, undefined]);
     expect(session().project.threads[0]?.smallSample).toBe(true);
-    expect(view.mde).toEqual({ value: 0.03, unit: 'level' });
+    expect(view.mde).toEqual({ value: 0.03, se: 0.0074, unit: 'level' });
     const logged = session().log.length;
     await store.actions.estimate(threadId, hc0(['educ']));
     expect(session().log).toHaveLength(logged);

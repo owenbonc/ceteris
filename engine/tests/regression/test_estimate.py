@@ -21,10 +21,12 @@ def estimate(frame, model, *, recipes=(), columns=None, **flags) -> dict:
 
 
 def detects(result: dict, value: float, unit: str, at: dict[str, float] | None = None) -> None:
-    """The result's minimum detectable effect is value in unit, to a relative 1e-8, held at the means at if given."""
+    """The result's minimum detectable effect is value in unit, to a relative 1e-8, held at the means at if given, and
+    carries the SE it was made from."""
     mde = result["mde"]
     assert (mde["unit"], sorted(mde.get("at", {}))) == (unit, sorted(at or {}))
     close(mde["value"], value)
+    close(mde["se"], {"percent": np.log1p(value / 100) / 2.8, "perPercent": value * 100 / 2.8}.get(unit, value / 2.8))
     for name, mean in (at or {}).items():
         close(mde["at"][name], mean)
 
@@ -480,7 +482,8 @@ def test_the_mde_reads_no_estimate(wage1, shift):
     )
     moved = [next(c["estimate"] for c in result["coefs"] if c["term"] == "exper") for result in (before, after)]
     assert moved[1] - moved[0] == pytest.approx(shift)
-    assert after["mde"] == before["mde"] | {"value": pytest.approx(before["mde"]["value"], rel=1e-12)}
+    mde = before["mde"]
+    assert after["mde"] == mde | {key: pytest.approx(mde[key], rel=1e-12) for key in ("value", "se")}
 
 
 def test_with_a_square_and_an_interaction_the_effect_is_at_both_means_and_names_each(wage1):
