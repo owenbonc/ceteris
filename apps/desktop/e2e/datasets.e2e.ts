@@ -337,7 +337,7 @@ test('an .xls file loads its first sheet with its error and empty cells missing 
   await page.getByRole('button', { name: 'Add dataset' }).press('Enter');
   await expect(page.locator('.crumb')).toHaveText('Datasets · synthetic.xls', { timeout: 60_000 });
   await expect(page.getByText('6 rows × 6 columns')).toBeVisible();
-  for (const [column, missing] of [['note', '1'], ['ratio', '2'], ['region', '0']]) {
+  for (const [column, missing] of [['note', '1'], ['ratio', '2'], ['region', '0']] as const) {
     await expect(page.getByRole('row', { name: new RegExp(`^${column}`) }).locator('td').last()).toHaveText(missing);
   }
 });
