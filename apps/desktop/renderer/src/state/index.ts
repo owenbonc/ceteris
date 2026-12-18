@@ -210,7 +210,7 @@ function queue(): <T>(job: () => Promise<T>) => Promise<T> {
   };
 }
 const queued = queue();
-// Opening closes the open project then opens another, one open at a time, so none is left half open by the next.
+// Opening, starting and archiving close the open project first, one at a time, so none is left half open by the next.
 const queuedOpen = queue();
 const queuedSettings = queue();
 const queuedSidebar = queue();
@@ -440,7 +440,6 @@ async function started({ question, dataset, groupId }: StartInput): Promise<void
   const text = question.trim();
   if (!text && !dataset) throw new Error('Type a question or attach a dataset to start.');
   const loaded = dataset && (await read(dataset));
-  // One open at a time, as File › Open: an open asked for meanwhile waits until this project is created, then closes it.
   await queuedOpen(async () => {
     await close();
     const threadId = newId();
@@ -577,7 +576,7 @@ export const actions = {
     if (await api().invoke('project:delete', { projectId })) await refreshLibrary();
   },
 
-  /** Archiving the open project closes it first, as Close does, so every change reaches its file (4.1); one still opening is open by its turn. */
+  /** Archiving the open project closes it first, as Close does, so every change reaches its file (4.1). */
   async archiveProject(projectId: string, archived: boolean): Promise<void> {
     await queuedOpen(async () => {
       if (archived && state.session?.project.id === projectId) await close();
