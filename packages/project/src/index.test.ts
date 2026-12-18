@@ -530,6 +530,14 @@ describe('runs', () => {
     expect(changedSince(story.project, outcomeOnly, a, { ...clustered, outcome: 'logwage' }).data).toBe(true);
   });
 
+  it('names a run after a new name for a built variable its parent reads by that rename, not as a Clean change (5.10)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const square = (name: string): TermRecipe[] => [{ id: 'r1', name, kind: 'power', inputs: ['exper'], params: { power: 2 } }];
+    story.apply(record(story, run('A', ['educ', 'expersq']), 526, [], square('expersq')));
+    story.apply(record(story, run('B', ['educ', 'exper2'], { parentId: 'A', recipeHash: hash('e'), spec: spec(['educ', 'exper2'], { se: 'HC3' }) }), 526, [], square('exper2')));
+    expect(runName(story.project, story.project.runs[1] as Run)).toBe('SE: HC3; Renamed: expersq → exper2');
+  });
+
   it('counts two blocks on rows swapped, where their order matters, as a data change (5.5)', () => {
     const story = new Story().dataset().estimand('t1', 2);
     const filter: CleanBlock = { id: 'f1', enabled: true, kind: 'filter', params: { column: 'tenure', op: '>', value: 0 } };
