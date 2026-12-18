@@ -975,6 +975,30 @@ describe('quitting', () => {
     expect(kept?.data.has(file)).toBe(true);
   });
 
+  it('closes a project still opening when quit comes, before the app quits', async () => {
+    await ready();
+    await store.actions.saveProject(false);
+    const { project, path } = session();
+    await store.actions.closeProject();
+    const release = main.hold('project:open', () => true);
+    const opening = store.actions.openProject(path);
+    await vi.waitFor(() => {
+      expect(main.sent('project:open')).toHaveLength(1);
+    });
+    const before = main.calls().length;
+    main.emit('app:closeRequested');
+    await settle();
+    expect(main.sent('app:quit')).toEqual([]);
+    release();
+    await opening;
+    await vi.waitFor(() => {
+      expect(main.sent('app:quit')).toHaveLength(1);
+    });
+    const after = main.calls().slice(before).filter((c) => ['project:close', 'app:quit'].includes(c.channel));
+    expect(after.map((c) => c.channel)).toEqual(['project:close', 'app:quit']);
+    expect(after[0]?.input).toMatchObject({ projectId: project.id });
+  });
+
   it('renames the project by its id once its queued close is done, so the rename is never dropped', async () => {
     await ready();
     const { project } = session();
@@ -1042,6 +1066,38 @@ describe('archiving the open project', () => {
     expect(main.sent('project:archive')).toEqual([]);
     expect(main.sent('groups:archive')).toEqual([]);
     expect(store.useSession()?.project.id).toBe(project.id);
+  });
+
+  it.each(['project:archive', 'groups:archive'] as const)('waits for a project still opening, then closes it before %s', async (channel) => {
+    await ready();
+    await store.actions.saveProject(false);
+    const { project, path } = session();
+    main.groups.push({ id: 'g', name: 'Dissertation', projects: [project.id], archived: false });
+    await store.actions.closeProject();
+    const release = main.hold('project:open', () => true);
+    const opening = store.actions.openProject(path);
+    await vi.waitFor(() => {
+      expect(main.sent('project:open')).toHaveLength(1);
+    });
+    const before = main.calls().length;
+    const archiving = channel === 'project:archive' ? store.actions.archiveProject(project.id, true) : store.actions.archiveGroup('g', true);
+    release();
+    await Promise.all([opening, archiving]);
+    const after = main.calls().slice(before).map((c) => c.channel).filter((c) => ['project:close', channel].includes(c));
+    expect(after).toEqual(['project:close', channel]);
+    expect(store.useSession()).toBeNull();
+  });
+
+  it('Archive group closes the open project by main’s own group list, even before the sidebar has caught up with a move', async () => {
+    await ready();
+    const { project } = session();
+    // Filed in main, not yet in the renderer's cached groups, as right after a drag.
+    main.groups.push({ id: 'g', name: 'Dissertation', projects: [project.id], archived: false });
+    await store.actions.archiveGroup('g', true);
+    const order = main.calls().map((c) => c.channel);
+    expect(order.lastIndexOf('project:close')).toBeGreaterThan(-1);
+    expect(order.lastIndexOf('project:close')).toBeLessThan(order.lastIndexOf('groups:archive'));
+    expect(store.useSession()).toBeNull();
   });
 
   it('Archive group closes the open project when the group holds it, then archives the group', async () => {
@@ -1263,6 +1319,36 @@ describe('saving and reopening', () => {
     ]);
     expect(main.copies.has(a.id)).toBe(false);
     expect(main.copies.has(c.id)).toBe(false);
+  });
+
+  it('opens a file asked for while a new project is being created only once that project is created and closed', async () => {
+    await store.actions.start({ question: 'Asked for?', dataset: null, groupId: null });
+    await store.actions.saveProject(false);
+    const asked = session().path ?? '';
+    await store.actions.closeProject();
+    main.asks('rx', asked);
+    const release = main.hold('project:create', () => true);
+    const starting = store.actions.start({ question: 'New?', dataset: null, groupId: null });
+    const opening = store.actions.openRequested('rx');
+    await vi.waitFor(() => {
+      expect(main.sent('project:create')).toHaveLength(2);
+    });
+    // The open has had its chance to run ahead of the create.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    release();
+    await Promise.all([starting, opening]);
+    const created = (main.sent('project:create').at(-1)?.project as Project).id;
+    const order = main
+      .calls()
+      .filter((c) => ['project:create', 'project:close', 'app:openRequested'].includes(c.channel))
+      .slice(-3)
+      .map((c) => [c.channel, c.input.request ?? c.input.projectId ?? (c.input.project as Project).id]);
+    expect(order).toEqual([
+      ['project:create', created],
+      ['project:close', created],
+      ['app:openRequested', 'rx'],
+    ]);
+    expect(session().path).toBe(asked);
   });
 
   it('leaves the project open and drops the request when it can’t close, saying why', async () => {

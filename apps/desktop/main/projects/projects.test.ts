@@ -368,6 +368,19 @@ describe('opening a project', () => {
     await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toThrow('doesn’t open as a zip');
   });
 
+  it('reopens a project saved with no dataset, as it was saved', async () => {
+    const project = createProject({ id: 'q1', name: 'Untitled', track: 'question-first', now: at(0) });
+    await invoke('project:create', { project, groupId: null });
+    const file = path.join(dir, 'q.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'q1', as: false, analysis: '', versions });
+    await invoke('project:close', { projectId: 'q1', analysis: '', versions, place: null });
+    expect(await readdir(path.join(userData, 'working'))).toEqual([]);
+    main = handlers();
+    await expect(invoke('project:open', { path: file, groupId: null, versions })).resolves.toMatchObject({ project, path: file, log: [] });
+    expect(projects.isOpen()).toBe(true);
+  });
+
   it('warns when the file was saved with other library versions', async () => {
     const file = await saved();
     const opened = await invoke('project:open', { path: file, groupId: null, versions: { ...versions, pandas: '3.1.0' } });
@@ -1025,6 +1038,27 @@ describe('archiving and the sidebar’s layout', () => {
     await expect(invoke('groups:archive', { groupId: 'gone', archived: true })).rejects.toThrow('That group no longer exists');
     expect(await invoke('project:archived')).toEqual([]);
     expect(await invoke('groups:list')).toEqual([{ ...group, projects: ['p1'], archived: false }]);
+  });
+
+  it('never archives the open project when it is moved into a group as the group is archived', async () => {
+    const [returns = ''] = await two();
+    const group = await invoke('groups:create', { name: 'Dissertation' });
+    await invoke('project:open', { path: returns, groupId: null, versions });
+    await Promise.all([invoke('groups:archive', { groupId: group.id, archived: true }), invoke('groups:move', { projectId: 'p1', groupId: group.id })]);
+    expect(await invoke('project:archived')).toEqual([]);
+    expect(await invoke('groups:list')).toEqual([{ ...group, projects: ['p1'], archived: false }]);
+  });
+
+  it('brings an archived group back when a project not archived is moved into it, and keeps it hidden for an archived one', async () => {
+    await two();
+    const group = await invoke('groups:create', { name: 'Dissertation' });
+    await invoke('groups:archive', { groupId: group.id, archived: true });
+    await invoke('project:archive', { projectId: 'p2', archived: true });
+    await invoke('groups:move', { projectId: 'p2', groupId: group.id });
+    expect(await invoke('groups:list')).toEqual([{ ...group, projects: ['p2'], archived: true }]);
+    await invoke('groups:move', { projectId: 'p1', groupId: group.id });
+    expect(await invoke('groups:list')).toEqual([{ ...group, projects: ['p2', 'p1'], archived: false }]);
+    expect(await invoke('project:archived')).toEqual(['p2']);
   });
 
   it('Show in Finder reveals the file main has listed for the project, open or not, and never takes a path from the renderer', async () => {

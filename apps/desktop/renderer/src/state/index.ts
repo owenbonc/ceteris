@@ -210,7 +210,7 @@ function queue(): <T>(job: () => Promise<T>) => Promise<T> {
   };
 }
 const queued = queue();
-// Opening closes the open project then opens another, one open at a time, so none is left half open by the next.
+// Opening, starting and archiving close the open project first, one at a time, so none is left half open by the next.
 const queuedOpen = queue();
 const queuedSettings = queue();
 const queuedSidebar = queue();
@@ -440,23 +440,25 @@ async function started({ question, dataset, groupId }: StartInput): Promise<void
   const text = question.trim();
   if (!text && !dataset) throw new Error('Type a question or attach a dataset to start.');
   const loaded = dataset && (await read(dataset));
-  await close();
-  const threadId = newId();
-  // One turn on the write queue from creation to the first change, so a quit in between closes the project whole.
-  await queued(async () => {
-    const at = now();
-    // Named after its first dataset or estimand (4.1); with both at once, the question says more.
-    const name = text || (loaded ? loaded.meta.name.replace(/\.(csv|xlsx|dta)$/i, '') : '');
-    const project = domain.createProject({ id: newId(), name, track: loaded ? 'data-first' : 'question-first', now: at });
-    await api().invoke('project:create', { project, groupId });
-    if (loaded) await api().invoke('project:addData', { projectId: project.id, hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes });
-    enter({ project, path: null, log: [], warnings: [], place: null }, state.route);
-    const added = loaded ? domain.addDataset(project, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }) : { project, entries: [] };
-    if (!text) return save(added);
-    const asked = domain.newEstimand(added.project, { threadId, text, dataset: loaded ? loaded.meta.hash : null, now: at });
-    return save({ project: asked.project, entries: [...added.entries, ...asked.entries] });
+  await queuedOpen(async () => {
+    await close();
+    const threadId = newId();
+    // One turn on the write queue from creation to the first change, so a quit in between closes the project whole.
+    await queued(async () => {
+      const at = now();
+      // Named after its first dataset or estimand (4.1); with both at once, the question says more.
+      const name = text || (loaded ? loaded.meta.name.replace(/\.(csv|xlsx|dta)$/i, '') : '');
+      const project = domain.createProject({ id: newId(), name, track: loaded ? 'data-first' : 'question-first', now: at });
+      await api().invoke('project:create', { project, groupId });
+      if (loaded) await api().invoke('project:addData', { projectId: project.id, hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes });
+      enter({ project, path: null, log: [], warnings: [], place: null }, state.route);
+      const added = loaded ? domain.addDataset(project, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }) : { project, entries: [] };
+      if (!text) return save(added);
+      const asked = domain.newEstimand(added.project, { threadId, text, dataset: loaded ? loaded.meta.hash : null, now: at });
+      return save({ project: asked.project, entries: [...added.entries, ...asked.entries] });
+    });
+    actions.navigate(loaded ? { screen: 'dataset', dataset: loaded.meta.hash, step: 'data' } : { screen: 'estimand', threadId, step: 'estimand' });
   });
-  actions.navigate(loaded ? { screen: 'dataset', dataset: loaded.meta.hash, step: 'data' } : { screen: 'estimand', threadId, step: 'estimand' });
 }
 
 export const actions = {
@@ -576,15 +578,20 @@ export const actions = {
 
   /** Archiving the open project closes it first, as Close does, so every change reaches its file (4.1). */
   async archiveProject(projectId: string, archived: boolean): Promise<void> {
-    if (archived && state.session?.project.id === projectId) await close();
-    await api().invoke('project:archive', { projectId, archived });
+    await queuedOpen(async () => {
+      if (archived && state.session?.project.id === projectId) await close();
+      await api().invoke('project:archive', { projectId, archived });
+    });
     await refreshLibrary();
   },
 
   async archiveGroup(groupId: string, archived: boolean): Promise<void> {
-    const openId = state.session?.project.id;
-    if (archived && openId !== undefined && state.groups.find((g) => g.id === groupId)?.projects.includes(openId)) await close();
-    await api().invoke('groups:archive', { groupId, archived });
+    await queuedOpen(async () => {
+      const openId = state.session?.project.id;
+      // Main's list, not the sidebar's cached one, which a move just made may not have reached.
+      if (archived && openId !== undefined && (await api().invoke('groups:list')).find((g) => g.id === groupId)?.projects.includes(openId)) await close();
+      await api().invoke('groups:archive', { groupId, archived });
+    });
     await refreshLibrary();
   },
 
