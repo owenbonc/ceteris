@@ -3,7 +3,7 @@
 import type { OpenedProject } from '@ceteris/contracts';
 import { lock } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { invoke, launch, openFile, openSample, pickVariable, saveTo } from './support';
@@ -56,6 +56,7 @@ test.beforeAll(async () => {
   await mkdir(shots, { recursive: true });
   await writeFile(path.join(dir, 'survey.csv'), survey);
   await writeFile(path.join(dir, 'big.csv'), big);
+  await copyFile(path.join(import.meta.dirname, '../../../engine/tests/fixtures/synthetic.xls'), path.join(dir, 'synthetic.xls'));
   ({ ceteris, page } = await launch(path.join(dir, 'user-data')));
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => {
@@ -329,6 +330,16 @@ test('a second dataset gets its own steps, its overlap, and a health check that 
 
   await next('Next: Summary');
   await expect(page.locator('.su-stats').getByRole('row', { name: /^income/ })).toBeVisible();
+});
+
+test('an .xls file loads its first sheet with its error and empty cells missing and “None” kept as text (5.1)', async () => {
+  await picks('synthetic.xls');
+  await page.getByRole('button', { name: 'Add dataset' }).press('Enter');
+  await expect(page.locator('.crumb')).toHaveText('Datasets · synthetic.xls', { timeout: 60_000 });
+  await expect(page.getByText('6 rows × 6 columns')).toBeVisible();
+  for (const [column, missing] of [['note', '1'], ['ratio', '2'], ['region', '0']]) {
+    await expect(page.getByRole('row', { name: new RegExp(`^${column}`) }).locator('td').last()).toHaveText(missing);
+  }
 });
 
 test('a file past the target size shows the Data skeleton while it loads, then the speed warning, and its grid reaches its last row', async () => {

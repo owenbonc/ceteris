@@ -93,7 +93,7 @@ export const channels = {
   'app:openUpdate': { input: z.strictObject({ url: id }), output: done },
   'settings:get': { input: none, output: settings },
   'settings:set': { input: settings, output: done },
-  // Opens the file dialog for CSV, XLSX or .dta and reads the chosen file; null when cancelled.
+  // Opens the file dialog for CSV, XLSX, XLS or .dta and reads the chosen file; null when cancelled.
   'dataset:pick': { input: none, output: pickedFile.nullable() },
   // Which of File › Export's items apply: a project is open, it has an estimand, an estimand is open.
   'menu:exports': { input: z.strictObject({ project: z.boolean(), estimands: z.boolean(), estimand: z.boolean() }), output: done },

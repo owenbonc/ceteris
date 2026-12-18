@@ -13,7 +13,7 @@ from . import EngineError
 from .contracts import ColumnKind, ColumnMeta, ColumnRecipe, FileFormat, RowsResult, SampleName, Table
 
 SAMPLES = Path(__file__).parent / "samples"
-_LABELS = {"csv": "a CSV file", "xlsx": "an Excel workbook", "dta": "a Stata .dta file"}
+_LABELS = {"csv": "a CSV file", "xlsx": "an Excel workbook", "xls": "an .xls workbook", "dta": "a Stata .dta file"}
 _FEW_CATEGORIES = 50
 _REPEATS_PER_CATEGORY = 20
 # shortcut: the Data step's labels miss a recipe whose columns are present together on none of the screened rows, so
@@ -30,7 +30,7 @@ _SINGLE = 2.0**-22
 
 
 def read_file(data: bytes, fmt: FileFormat) -> Table:
-    """Reads CSV, XLSX (python-calamine) or .dta; only empty cells are missing (P0.3).
+    """Reads CSV, XLSX or XLS (python-calamine, first sheet) or .dta; only empty cells are missing (P0.3).
 
     Raises EngineError("unreadable-file") when the bytes aren't a readable file of that format.
     """
@@ -38,7 +38,7 @@ def read_file(data: bytes, fmt: FileFormat) -> Table:
     try:
         if fmt == "csv":
             frame = _read_csv(data)
-        elif fmt == "xlsx":
+        elif fmt in ("xlsx", "xls"):
             frame = pd.read_excel(BytesIO(data), engine="calamine", keep_default_na=False, na_values=[""])
         else:
             frame, descriptions = _read_dta(data)
