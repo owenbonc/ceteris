@@ -382,6 +382,7 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
             yLabel="Cook's distance"
             lines={[{ kind: 'level', at: cutoff, label: `4 / n = ${formatValue(cutoff)}` }]}
             marked={rows.slice(0, 3).map((i) => ({ index: i, label: rowLabel(diagnose, i) }))}
+            ticks
           />
         </section>
       )}
