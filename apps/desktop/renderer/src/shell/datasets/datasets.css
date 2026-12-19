@@ -16,6 +16,9 @@
   gap: var(--space-2);
   min-width: 0;
 }
+.ds-card .card-title .sub {
+  white-space: nowrap;
+}
 .sub {
   font-weight: 400;
   font-size: var(--text-sm);
@@ -73,8 +76,23 @@
   flex: 1;
   min-width: 0;
 }
+.ds-col-var {
+  width: 34%;
+}
+.ds-col-type {
+  width: 132px;
+}
+.ds-col-missing {
+  width: 72px;
+}
+.ds-vartable th:first-child {
+  min-width: 220px;
+}
 .tbl.ds-vartable td {
   vertical-align: middle;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  height: 40px;
 }
 .ds-varhead {
   display: inline-flex;
@@ -90,22 +108,25 @@
 .ds-name {
   font-weight: 600;
 }
+/* No width of its own, so a long name never widens its column; it fills the cell and ends in an ellipsis. */
 .ds-name .nm {
   display: block;
-  max-width: 220px;
+  width: 0;
+  min-width: 100%;
 }
-.ds-type {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
+.ds-type,
 .ds-typecell,
 .ds-built {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  flex-wrap: wrap;
+  min-width: 0;
+}
+.ds-typecell {
+  max-width: 320px;
+}
+.ds-type > :first-child {
+  flex: none;
 }
 .ds-built {
   gap: var(--space-1);
@@ -418,6 +439,7 @@
 .cl-finding-text {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--ink-2);
   text-align: left;
 }
@@ -446,7 +468,8 @@
   overflow: auto;
 }
 .cl-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 72px 56px 24px;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3) 18px;
@@ -457,11 +480,16 @@
 .cl-row:last-child {
   border-bottom: 0;
 }
+.cl-block {
+  grid-template-columns: auto auto minmax(0, 1fr) auto 72px 56px 24px;
+}
+.cl-block > .cl-bar {
+  grid-column: 5;
+}
 .cl-ends > .icon {
   color: var(--ink-2);
 }
 .cl-row-text {
-  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -471,6 +499,9 @@
 }
 .cl-row-text b {
   font-weight: 600;
+}
+.cl-row-text > .nm {
+  max-width: 100%;
 }
 .cl-open {
   border: 0;
@@ -537,7 +568,6 @@
   inset: -8px;
 }
 .cl-bar {
-  flex: none;
   width: 72px;
   height: 8px;
   border-radius: 999px;
@@ -553,8 +583,6 @@
   border-color: var(--nc);
 }
 .cl-count {
-  flex: none;
-  width: 56px;
   text-align: right;
 }
 .cl-used {
@@ -591,6 +619,9 @@
 .cl-value {
   width: 140px;
   padding: 5px 10px;
+}
+.cl-line .chip {
+  max-width: 100%;
 }
 .cl-line .chip .ib {
   margin: -4px -6px -4px 0;

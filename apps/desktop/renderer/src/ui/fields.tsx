@@ -11,7 +11,8 @@ type Option<T extends string> = { value: T; label: string; hint?: string };
 
 /**
  * A compact picker, such as the outcome's "lwage ⌄": the chosen label and a chevron, opening a list with a tick on the
- * current choice. label: its accessible name, for when the words beside it say what it picks.
+ * current choice. label: its accessible name, for when the words beside it say what it picks. title: the full choice, where
+ * a narrow place cuts it short.
  */
 export function Select<T extends string>({
   label,
@@ -20,6 +21,7 @@ export function Select<T extends string>({
   options,
   placeholder = 'Choose',
   disabled,
+  title,
 }: {
   label: string;
   value: T | null;
@@ -27,6 +29,7 @@ export function Select<T extends string>({
   options: Option<T>[];
   placeholder?: string;
   disabled?: boolean;
+  title?: string;
 }) {
   return (
     <Base.Root
@@ -37,7 +40,7 @@ export function Select<T extends string>({
         if (next !== null) onChange(next);
       }}
     >
-      <Base.Trigger className="select" aria-label={label}>
+      <Base.Trigger className="select" aria-label={label} title={title}>
         <Base.Value className="nm" placeholder={placeholder} />
         <Icon name="chevd" small />
       </Base.Trigger>
