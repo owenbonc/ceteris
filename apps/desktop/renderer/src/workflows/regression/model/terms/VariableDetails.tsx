@@ -1,6 +1,6 @@
 // The variable details card (5.5): opened beside a variable after 2 seconds of hover, or at once on a click or from
-// the keyboard, never by a press that may be a drag; it stays while the pointer is on it or once clicked into, and Escape closes it. Summary statistics
-// come from the engine's summarize; nothing from a run is shown here (rule 5).
+// the keyboard, never by a press that may be a drag; it stays while the pointer is on it or once clicked into, and
+// Escape closes it. Summary statistics come from the engine's summarize; nothing from a run is shown here (rule 5).
 import type { ColumnSummary, Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
 import { Popover } from '@base-ui/react/popover';
 import { recipeFixed, renameTerm, sameRef, usedBy } from '@ceteris/project';
