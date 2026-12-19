@@ -387,7 +387,15 @@ function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: 
             n
           </Th>
           <Th scope="col">Holds</Th>
-          <Th scope="col">{coefs.length > 0 && <span className="tn">{`${f.value(domain[0])} to ${f.value(domain[1])}`}</span>}</Th>
+          <Th scope="col" className="rob-plot">
+            Estimate and 95% interval
+            {coefs.length > 0 && (
+              <span className="rob-ticks tn">
+                <span>{f.value(domain[0])}</span>
+                <span>{f.value(domain[1])}</span>
+              </span>
+            )}
+          </Th>
         </tr>
       </thead>
       <tbody>

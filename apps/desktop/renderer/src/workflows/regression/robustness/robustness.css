@@ -27,11 +27,13 @@
   z-index: 1;
   background: var(--surface);
 }
+/* A row's heading sits on its row's line, with the cells' padding, as Stata aligns a row. */
 .rob-table th[scope='row'] {
   font-weight: 400;
   font-size: var(--text-md);
   color: var(--ink);
   text-align: left;
+  vertical-align: middle;
   padding: 10px 10px 10px 0;
   border-bottom: 1px solid var(--line-soft);
 }
@@ -73,6 +75,13 @@
 }
 .rob-plot {
   width: 132px;
+}
+/* The plot's axis: its minimum and maximum under the heading, at the ends of the 120-wide drawing. */
+.rob-ticks {
+  display: flex;
+  justify-content: space-between;
+  width: 120px;
+  font-weight: 400;
 }
 .rob-interval {
   display: block;
