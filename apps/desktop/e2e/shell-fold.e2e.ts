@@ -224,7 +224,7 @@ test('the sidebar resizes from its edge between 220 and 420 points and keeps its
     const from = await handle().boundingBox();
     if (!from) throw new Error('The handle is not on screen.');
     // A step's view transition covers the page until it ends; the edge takes the press once it is the handle again.
-    await expect.poll(() => page.evaluate(([x, y]) => (globalThis as unknown as { document: { elementFromPoint(x: number, y: number): { className: string } | null } }).document.elementFromPoint(x, y)?.className, [from.x + from.width / 2, from.y + 200])).toBe('side-handle');
+    await expect.poll(() => page.evaluate(({ x, y }) => (globalThis as unknown as { document: { elementFromPoint(x: number, y: number): { className: string } | null } }).document.elementFromPoint(x, y)?.className, { x: from.x + from.width / 2, y: from.y + 200 })).toBe('side-handle');
     await page.mouse.move(from.x + from.width / 2, from.y + 200);
     await page.mouse.down();
     await page.mouse.move(from.x + from.width / 2 + by, from.y + 200, { steps: 6 });
@@ -272,6 +272,8 @@ test('at the smallest window a step scrolls and keeps its decision bar in view, 
   expect(await fits()).toEqual({ wide: true, bar: true });
   await page.screenshot({ path: path.join(shots, 'fold-check-1024.png') });
   await page.setViewportSize({ width: 1512, height: 945 });
+  // Check's work done, so opening another project next interrupts nothing.
+  await expect(page.locator('.main .skeleton')).toHaveCount(0, { timeout: 60_000 });
 });
 
 type Box = { left: number; top: number; width: number; height: number };
