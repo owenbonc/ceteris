@@ -25,11 +25,15 @@ const CLOUD = (() => {
 })();
 const px = (v: number) => Math.round(v * 10) / 10;
 
+/** Each diagram says it is an illustration, so it is never read as the user's data (Owen, December 14). */
 function Frame({ height, label, children }: { height: number; label: string; children: ReactNode }) {
   return (
-    <svg className="dg" width={W} height={height} viewBox={`0 0 ${String(W)} ${String(height)}`} role="img" aria-label={label}>
-      {children}
-    </svg>
+    <figure className="dg-figure">
+      <svg className="dg" width={W} height={height} viewBox={`0 0 ${String(W)} ${String(height)}`} role="img" aria-label={label}>
+        {children}
+      </svg>
+      <figcaption className="dg-figcaption small muted">Illustration, not your data</figcaption>
+    </figure>
   );
 }
 

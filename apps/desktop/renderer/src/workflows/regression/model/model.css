@@ -100,10 +100,17 @@
 .term-outcome {
   flex-shrink: 1;
 }
-/* The variable of interest is lit with the selected slice: it is what the estimand is about. */
-.eq .term-focus {
-  background: var(--slice);
-  border-color: transparent;
+/* The variable of interest's name alone runs rose into plum, in regular weight (the No-Text Rule's exception); its chip takes no fill. */
+.eq .term-focus .nm {
+  background-image: linear-gradient(90deg, var(--focus-from), var(--focus-to));
+  background-clip: text;
+  color: transparent;
+}
+@media (forced-colors: active) {
+  .eq .term-focus .nm {
+    background-image: none;
+    color: CanvasText;
+  }
 }
 .eq-group {
   gap: 6px;
@@ -301,6 +308,21 @@
 .res-looked {
   font-weight: 400;
   margin-left: var(--space-2);
+}
+/* A long run name ends in an ellipsis inside the header, never over its buttons or the next card (4.1). */
+.res-card .card-title {
+  display: flex;
+  align-items: baseline;
+  flex: 1 1 0;
+  white-space: nowrap;
+}
+.res-run {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.res-looked {
+  flex: none;
 }
 .res-loading {
   display: flex;

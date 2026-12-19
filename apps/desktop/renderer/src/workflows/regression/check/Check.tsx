@@ -69,20 +69,29 @@ export function Check({ threadId }: { threadId: string }) {
   );
 }
 
-/** "Smallest effect this model could detect …": the minimum detectable effect in its reading's units and the SE (5.5). */
-function MdeLine({ precision, names, digits }: { precision: { mde: RunView['mde']; label: string }; names: MdeNames; digits: Precision }) {
-  const f = formats(digits);
+/**
+ * The minimum detectable effect (5.5) as two labelled rows: its reading in the result's units, and the SE it was made
+ * from under its SE type. In the bar each row keeps one line, its full text in the tooltip; the expanded view wraps.
+ */
+function MdeRows({ precision, names, digits }: { precision: { mde: RunView['mde']; label: string }; names: MdeNames; digits: Precision }) {
   const { mde } = precision;
+  // [label, what of it may end in an ellipsis, value]: the SE type after a long name always shows.
+  const rows: [string, string, string][] = [
+    ['Smallest detectable effect', '', mdeReading(mde, names, digits)],
+    [`SE of ${names.focus}${mde.at ? '’s effect' : ''}`, ` (${precision.label})`, formats(digits).value(mde.se)],
+  ];
   return (
-    <span className="tn check-mde-line">
-      <span>
-        Smallest effect this model could detect: <b>{mdeReading(mde, names, digits)}</b>
-      </span>{' '}
-      ·{' '}
-      <span>
-        SE of {mde.at ? 'that effect' : names.focus} <b>{f.value(mde.se)}</b> ({precision.label})
-      </span>
-    </span>
+    <dl className="tn check-mde-rows">
+      {rows.map(([label, kept, value]) => (
+        <div key={label} className="check-mde-row" title={`${label}${kept}: ${value}`}>
+          <dt className="muted">
+            <span>{label}</span>
+            {kept}
+          </dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -372,7 +381,7 @@ function CheckStep({
           note={
             precision ? (
               <span className="check-mde">
-                <MdeLine precision={precision} names={mdeNames(run.spec, focus, recipes, loaded, binary)} digits="display" />
+                <MdeRows precision={precision} names={mdeNames(run.spec, focus, recipes, loaded, binary)} digits="display" />
                 <InfoLink entry="mde" />
                 <IconButton
                   icon="expand"
@@ -518,9 +527,9 @@ function CheckStep({
           </ul>
         )}
         {expanded === 'mde' && precision && (
-          <p className="pad">
-            <MdeLine precision={precision} names={mdeNames(run.spec, focus, recipes, loaded, binary)} digits="full" />
-          </p>
+          <div className="pad check-mde-full">
+            <MdeRows precision={precision} names={mdeNames(run.spec, focus, recipes, loaded, binary)} digits="full" />
+          </div>
         )}
         {expanded === 'card' && open && (
           <div className="pad stack check-x-body">

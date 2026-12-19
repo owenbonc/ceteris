@@ -20,6 +20,8 @@ import { History } from '../../../shell/history/History';
 import { focusIn } from '../result/locked';
 import {
   ASKS,
+  atDummyValues,
+  binaryNames,
   CardNote,
   Helpers,
   ResultsTable,
@@ -208,7 +210,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     setHelpers([]);
     if (!run || !frame || !shown) return;
     let live = true;
-    const requests = helperRequests(run.spec, frame.terms, columnRecipes(dataset.meta.columns, frame.clean), runFocus);
+    const requests = atDummyValues(helperRequests(run.spec, frame.terms, columnRecipes(dataset.meta.columns, frame.clean), runFocus), binaryNames(dataset.meta.columns, frame.clean, frame.terms));
     void Promise.allSettled(
       requests.map(async (request) => ({
         request,
@@ -344,14 +346,15 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
 
   const detailsHandlers: DetailsHandlers = {
     open: details.open,
-    hover(ref, anchor) {
-      if (!dragging) details.hover(ref, anchor);
+    hover(ref, event) {
+      if (!dragging) details.hover(ref, event);
     },
+    press: details.press,
     leave: details.leave,
   };
 
   const onDragStart = ({ active }: DragStartEvent) => {
-    details.leave();
+    details.close();
     setDragging(String(active.id));
   };
   const onDragOver = ({ active, over }: DragOverEvent) => {
@@ -466,7 +469,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
       title={
         <>
           Results{' '}
-          <span className="res-run muted nm">
+          <span className="res-run muted nm" title={`Run ${String(number(run))}: ${runName(project, run)}`}>
             Run {number(run)}: {runName(project, run)}
           </span>
           {run.lookedAt && (
@@ -477,26 +480,14 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
         </>
       }
       actions={
-        <>
-          <Button
-            variant="quiet"
-            icon="sigma"
-            aria-haspopup="dialog"
-            onClick={() => {
-              setBuilder('joint');
-            }}
-          >
-            Test
-          </Button>
-          <IconButton
-            icon="cols"
-            label={classical ? 'Hide classical SEs' : 'Show classical SEs for comparison'}
-            aria-pressed={classical}
-            onClick={() => {
-              setClassical(!classical);
-            }}
-          />
-        </>
+        <IconButton
+          icon="cols"
+          label={classical ? 'Hide classical SEs' : 'Show classical SEs for comparison'}
+          aria-pressed={classical}
+          onClick={() => {
+            setClassical(!classical);
+          }}
+        />
       }
       onExpand={
         shown
@@ -584,7 +575,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
         </div>
       ) : (
         <ul className="spec-asks">
-          <li className="small muted spec-none">No tests run yet. Ask one:</li>
+          <li className="small muted spec-none">No tests yet.</li>
           {ASKS.map((a) => (
             <li key={a.ask}>
               <button
