@@ -114,4 +114,12 @@ describe('the reading on Result (5.7, rule 10)', () => {
       ),
     ).toBe('+0.100 lwage per one more educ');
   });
+
+  test('an interaction with a 0/1 variable reads at 0 and at 1, both in the line; a continuous one at its mean', () => {
+    const interaction: HelperRequest = { kind: 'interaction', term: 'educ', by: 'female', interaction: 'educ_female', at: [0, 1] };
+    const view = (ats: number[]): HelperView => ({ state: 'shown', kind: 'interaction', effects: ats.map((at, i) => ({ at, estimate: 0.08 - 0.03 * i, ...ci })) });
+    expect(size([{ request: interaction, view: view([0, 1]) }])).toBe('+0.080 lwage per one more educ at female = 0, +0.050 at female = 1');
+    const atMean: HelperRequest = { kind: 'interaction', term: 'educ', by: 'exper', interaction: 'educ_exper' };
+    expect(size([{ request: atMean, view: view([17.0175]) }])).toBe('+0.080 lwage per one more educ at exper = 17.018 (its mean)');
+  });
 });

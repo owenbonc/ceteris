@@ -158,6 +158,15 @@ describe('Result', () => {
     expect(screen.getAllByText('The data reject educ = 0.1 at the 5 percent level.')).toHaveLength(1);
   });
 
+  test('with no tests yet the card says so, the questions under it; its one add control is the + named New test', async () => {
+    const { threadId } = await locked();
+    showResult(threadId);
+    expect(await screen.findByText('No tests about educ yet.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Test' })).toBeNull();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'New test' }));
+    expect(screen.getByRole('dialog', { name: 'New test' })).toBeTruthy();
+  });
+
   test('hypothesis tests include the variable of interest: one without it is refused, one with it runs and is listed', async () => {
     const { threadId, runId } = await locked();
     showResult(threadId);

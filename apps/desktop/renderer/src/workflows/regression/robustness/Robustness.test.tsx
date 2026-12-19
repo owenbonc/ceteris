@@ -182,6 +182,14 @@ describe('Robustness', () => {
     expect(page()).not.toContain('0.301');
   });
 
+  test('the plot is headed in words, with its axis’ minimum and maximum as tick labels at its ends', async () => {
+    state.n = 187;
+    await filled((await locked()).threadId, 4);
+    const head = within(table()).getByRole('columnheader', { name: /^Estimate and 95% interval/ });
+    expect([...head.querySelectorAll('.rob-ticks > span')].map((tick) => tick.textContent)).toEqual(['0.312', '0.547']);
+    expect(head.textContent).not.toContain(' to ');
+  });
+
   test('m2: with one row’s result still coming, no Holds mark and no summary show; then each mark sits on its own row', async () => {
     const { threadId } = await locked();
     await filled(threadId, 5);

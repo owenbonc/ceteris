@@ -178,7 +178,8 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   await history.getByRole('checkbox', { name: 'Compare Run 2' }).check();
   await history.getByRole('button', { name: 'Compare' }).click();
   const compare = page.locator('.cmp-card');
-  await compare.getByRole('button', { name: "Test Run 2's extra terms" }).click({ timeout: 60_000 });
+  await compare.getByRole('button', { name: 'Test the difference', exact: true }).click({ timeout: 60_000 });
+  await compare.getByRole('button', { name: "Test Run 2's extra terms" }).click();
   await expect(compare.locator('.tl-item')).toContainText('Test the difference', { timeout: 60_000 });
   await look('Model with History and its comparison');
 

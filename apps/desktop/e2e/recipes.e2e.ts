@@ -79,7 +79,7 @@ test('with exper as the variable of interest, the loaded expersq is hidden befor
   const table = page.locator('.res-table');
   await expect(table).toBeVisible({ timeout: 60_000 });
   const expersq = table.getByRole('row', { name: /^expersq / }).getByRole('cell');
-  await expect(expersq.nth(0)).toHaveText('');
+  await expect(expersq.nth(0)).toHaveText('shows at the lock');
   await expect(expersq.nth(1)).toHaveText(/^\d/);
   await expect(expersq.nth(2)).toHaveText('');
   await expect(table.getByRole('row', { name: /^educ / })).toContainText(/\d/);

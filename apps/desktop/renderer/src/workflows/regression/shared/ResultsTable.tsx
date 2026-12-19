@@ -1,6 +1,7 @@
 // The regression table (5.5) for one to four runs, from their masked views: a hidden number has no field, so its cell
 // stays empty, with no placeholder (rule 5, section 10); after an SE-type-only change the estimate and R² show while t,
-// p, the interval and F wait (rule 10). Stata's layout: the interval as two columns, the fit as a labelled block. No stars.
+// p, the interval and F wait (rule 10). Stata's layout: the interval as two columns, the fit as a labelled block, several
+// runs as etable's estimate over its SE. No stars.
 import type { CoefView, RunView } from '@ceteris/contracts';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../../ui/explain';
@@ -22,6 +23,14 @@ const FORMATS = {
 /** The number formats a card uses (section 10): fixed decimals by kind, 8 significant digits expanded, or every digit. */
 export const formats = (precision: Precision = 'display') => FORMATS[precision];
 
+/** A shown number as the card draws it, carrying every digit for a copied table (section 10); a hidden one never gets here. */
+export function Num({ x, format }: { x: number; format: (x: number) => string }) {
+  return <span data-exact={formatExact(x)}>{format(x)}</span>;
+}
+
+/** The variable of interest's name, in its gradient (DESIGN.md, the No-Text Rule's exception). */
+const FocusName = ({ name }: { name: string }) => <span className="res-focus-name">{name}</span>;
+
 export type ResultsTableProps = {
   /** One to four runs, side by side when several. */
   runs: RunView[];
@@ -32,12 +41,12 @@ export type ResultsTableProps = {
   focus: (string | null)[];
   /** Column headings for several runs, such as "Run 2" with its looked-at mark. */
   titles?: ReactNode[];
-  /** The classical SEs for comparison. */
+  /** One run: the classical SEs for comparison. */
   classical?: boolean;
   precision?: Precision;
-  /** Beside the rows-lost line, such as the SE type chip. */
+  /** One run: beside the rows-lost line, such as the SE type chip. */
   controls?: ReactNode;
-  /** Under the fit in the pinned footer, such as the interpretation helpers. */
+  /** One run: under the fit in the pinned footer, such as the interpretation helpers. */
   footer?: ReactNode;
 };
 
@@ -177,26 +186,28 @@ export function CoefTable({ run, focus, only = false, classical = false, precisi
   const row = (coef: CoefView) => {
     const shown = coef.state === 'shown' ? coef : null;
     const ci = small ? shown?.hc3?.ci : shown?.ci;
-    // Before the look the variable of interest's estimate cell says when it shows, with the rule's info link (5.5).
+    const isFocus = coef.term === focus;
+    // Before the look a hidden estimate's cell says when it shows, in words only; the variable of interest's carries the rule's info link (5.5).
     const waiting = (
       <span className="res-waits muted">
         shows at the lock
-        <InfoLink entry="lockrule" />
+        {isFocus && <InfoLink entry="lockrule" />}
       </span>
     );
+    const num = (x: number | undefined, format: (x: number) => string) => (x === undefined ? '' : <Num x={x} format={format} />);
     const cells: ReactNode[] = [
-      coef.state !== 'hidden' ? f.value(coef.estimate) : coef.term === focus ? waiting : '',
-      f.value(coef.se),
-      ...(small ? [coef.hc3 ? f.value(coef.hc3.se) : ''] : []),
-      ...(showClassical ? [f.value(coef.classicalSe)] : []),
-      ...(small ? [shown ? f.p(shown.p) : '', shown?.hc3 ? f.p(shown.hc3.p) : ''] : [shown ? f.stat(shown.t) : '', shown ? f.p(shown.p) : '']),
-      ci ? f.value(ci[0]) : '',
-      ci ? f.value(ci[1]) : '',
+      coef.state !== 'hidden' ? num(coef.estimate, f.value) : waiting,
+      num(coef.se, f.value),
+      ...(small ? [num(coef.hc3?.se, f.value)] : []),
+      ...(showClassical ? [num(coef.classicalSe, f.value)] : []),
+      ...(small ? [num(shown?.p, f.p), num(shown?.hc3?.p, f.p)] : [num(shown?.t, f.stat), num(shown?.p, f.p)]),
+      num(ci?.[0], f.value),
+      num(ci?.[1], f.value),
     ];
     return (
-      <tr key={coef.term} className={coef.term === focus ? 'res-focus' : undefined} aria-describedby={shown ? undefined : waitsId}>
+      <tr key={coef.term} className={isFocus ? 'res-focus' : undefined} aria-describedby={shown ? undefined : waitsId}>
         <th scope="row" className="nm" title={label(coef.term)}>
-          {label(coef.term)}
+          {isFocus ? <FocusName name={label(coef.term)} /> : label(coef.term)}
         </th>
         {cells.map((cell, i) => (
           <Td key={i} num>
@@ -247,40 +258,40 @@ function OneRun({ run, focus: [focus = null], classical = false, precision, cont
   );
 }
 
-/** One run's cell for a term: what its view carries, one line each, and nothing for what it withholds. */
-function CompareCell({ run, coef, classical, precision }: { run: RunView; coef: CoefView | undefined; classical: boolean; precision?: Precision }) {
+/** One run's cell for a term, as etable prints it: the estimate, then its SE in parentheses under it; nothing for what the view withholds. */
+function CompareCell({ coef, precision }: { coef: CoefView | undefined; precision?: Precision }) {
   if (!coef) return null;
   const f = formats(precision);
-  const small = hc3Column(run);
-  const shown = coef.state === 'shown' ? coef : null;
   return (
     <>
-      {coef.state !== 'hidden' && <span className="res-est">{f.value(coef.estimate)}</span>}
-      <span className="muted">({f.value(coef.se)})</span>
-      {small && coef.hc3 && <span className="muted">HC3 ({f.value(coef.hc3.se)})</span>}
-      {classical && run.seType !== 'classical' && <span className="muted">classical ({f.value(coef.classicalSe)})</span>}
-      {shown && (small && shown.hc3 ? <span>p {pText(f.p(shown.p))} · HC3 p {pText(f.p(shown.hc3.p))}</span> : <span>t = {f.stat(shown.t)} · p {pText(f.p(shown.p))}</span>)}
-      {shown && <span className="muted">CI {(small && shown.hc3 ? shown.hc3.ci : shown.ci).map((x) => f.value(x)).join(' to ')}</span>}
+      {coef.state !== 'hidden' && (
+        <span className="res-est">
+          <Num x={coef.estimate} format={f.value} />
+        </span>
+      )}
+      <span className="muted">
+        (<Num x={coef.se} format={f.value} />)
+      </span>
     </>
   );
 }
 
-function Compared({ runs, focus, titles, classical = false, precision, controls, footer }: ResultsTableProps) {
+function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
   const others = constLast([...new Set(runs.flatMap((run, i) => run.coefs.map((c) => c.term).filter((t) => t !== focus[i])))], (t) => t);
   const focusLabel = [...new Set(focus.filter((name) => name !== null))].join(' / ');
-  const termRow = (key: string, name: string, coefOf: (run: RunView, i: number) => CoefView | undefined, className?: string) => (
+  const termRow = (key: string, name: ReactNode, title: string, coefOf: (run: RunView, i: number) => CoefView | undefined, className?: string) => (
     <tr key={key} className={className}>
-      <th scope="row" className="nm" title={name}>
+      <th scope="row" className="nm" title={title}>
         {name}
       </th>
       {runs.map((run, i) => (
         <Td key={run.runId} num>
-          <CompareCell run={run} coef={coefOf(run, i)} classical={classical} precision={precision} />
+          <CompareCell coef={coefOf(run, i)} precision={precision} />
         </Td>
       ))}
     </tr>
   );
-  const fitRow = (name: string, value: (run: RunView) => ReactNode) => (
+  const summaryRow = (name: string, value: (run: RunView) => ReactNode) => (
     <tr>
       <th scope="row">{name}</th>
       {runs.map((run) => (
@@ -293,7 +304,6 @@ function Compared({ runs, focus, titles, classical = false, precision, controls,
   const f = formats(precision);
   return (
     <div className="res">
-      {controls && <p className="res-sample small">{controls}</p>}
       <div className="res-scroll">
         <Table className="res-table res-compare">
           <thead>
@@ -302,14 +312,13 @@ function Compared({ runs, focus, titles, classical = false, precision, controls,
               {runs.map((run, i) => (
                 <Th key={run.runId} scope="col" num>
                   {titles?.[i] ?? `Run ${String(i + 1)}`}
-                  <span className="res-se muted">{seName(run.seType)}</span>
-                  <span className="res-se muted">{seReason(run)}</span>
                 </Th>
               ))}
             </tr>
             {focusLabel &&
               termRow(
                 'focus',
+                <FocusName name={focusLabel} />,
                 focusLabel,
                 (run, i) => run.coefs.find((c) => c.term === focus[i]),
                 'res-focus',
@@ -317,38 +326,25 @@ function Compared({ runs, focus, titles, classical = false, precision, controls,
           </thead>
           <tbody>
             {others.map((term) =>
-              termRow(term, label(term), (run, i) => (term === focus[i] ? undefined : run.coefs.find((c) => c.term === term))),
+              termRow(term, label(term), label(term), (run, i) => (term === focus[i] ? undefined : run.coefs.find((c) => c.term === term))),
             )}
           </tbody>
           <tfoot>
-            {fitRow('R²', (run) => run.fit.state !== 'hidden' && f.r2(run.fit.r2))}
-            {fitRow('adjusted R²', (run) => run.fit.state !== 'hidden' && f.r2(run.fit.adjR2))}
-            {fitRow(
-              'F',
-              (run) =>
-                run.fit.state === 'shown' && (
-                  <>
-                    F({run.fit.f.df.map(formatCount).join(', ')}) = {f.stat(run.fit.f.stat)}
-                    <span className="res-se muted">p {pText(f.p(run.fit.f.p))}</span>
-                  </>
-                ),
-            )}
-            {fitRow('n', (run) => formatCount(run.n))}
-            {fitRow('df', (run) => formatCount(run.df))}
-            {fitRow('rows lost', (run) => lostBy(run) || '0')}
+            {summaryRow('Observations', (run) => formatCount(run.n))}
+            {summaryRow('R-squared', (run) => run.fit.state !== 'hidden' && <Num x={run.fit.r2} format={f.r2} />)}
+            {summaryRow('SE type', (run) => (run.seType === 'cluster' ? `clustered by ${run.clusterBy ?? ''}` : run.seType))}
           </tfoot>
         </Table>
       </div>
       <div className="res-foot small">
         <p className="res-stats">
-          <span>Each cell: the estimate, then its SE in brackets under the run's SE type.</span>
+          <span>Estimate (SE), the SE under each run&rsquo;s own type. Each run&rsquo;s own table has its t, p and interval.</span>
           <InfoLink entry="se" />
         </p>
-        {footer}
       </div>
       <Teach>
-        Until a run is looked at, the variable of interest’s row shows its standard errors, and its t, p, confidence interval and F wait; its estimate and
-        R² wait too, unless only the SE type changed since a look. Comparing them across runs would give the result away.
+        Until a run is looked at, the variable of interest&rsquo;s row shows only its standard error, and R-squared waits; its estimate and R-squared show
+        early only when the SE type alone changed since a look. Comparing them across runs would give the result away.
       </Teach>
     </div>
   );
