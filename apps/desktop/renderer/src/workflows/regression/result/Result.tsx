@@ -22,6 +22,8 @@ import {
   ResultsTable,
   TestBuilder,
   TestList,
+  atDummyValues,
+  binaryNames,
   formats,
   helperRequests,
   isRestrictionTest,
@@ -122,7 +124,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   useEffect(() => {
     if (!shown) return;
     let live = true;
-    const requests = helperRequests(locked.spec, recipes, columnRecipes(dataset.meta.columns, clean), focus);
+    const requests = atDummyValues(helperRequests(locked.spec, recipes, columnRecipes(dataset.meta.columns, clean), focus), binaryNames(dataset.meta.columns, clean, recipes));
     void Promise.allSettled(
       requests.map(async (request) => ({
         request,
@@ -215,17 +217,15 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
                 </>
               }
               actions={
-                <Button
-                  variant="quiet"
+                <IconButton
                   icon="plus"
+                  label="New test"
                   aria-haspopup="dialog"
                   disabled={!coef}
                   onClick={() => {
                     setBuilder('value');
                   }}
-                >
-                  Test
-                </Button>
+                />
               }
               onExpand={
                 shownTests.length > 0
@@ -242,7 +242,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               ) : (
                 coef && (
                   <ul className="result-asks">
-                    <li className="small muted">No tests about {focus} yet. Ask one:</li>
+                    <li className="small muted">No tests about {focus} yet.</li>
                     {ASKS.map((a) => (
                       <li key={a.ask}>
                         <button

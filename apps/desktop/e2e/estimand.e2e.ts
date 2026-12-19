@@ -315,10 +315,10 @@ test('releasing a nested control shows its result before the lock, through the e
   await openFile(ceteris, file);
 
   // It opens on Model, the furthest step reached, with every school-level column hidden.
-  // A row's first cell is its estimate, empty while rule 5 hides it.
+  // A row's first cell is its estimate, saying when it shows while rule 5 hides it.
   const estimate = (name: string) => page.locator('.res-table').getByRole('row', { name: new RegExp(`^${name} `) }).getByRole('cell').first();
   await expect(estimate('hours')).toHaveText(/\d/, { timeout: 60_000 });
-  for (const name of ['size', 'lspend']) await expect(estimate(name)).toHaveText('');
+  for (const name of ['size', 'lspend']) await expect(estimate(name)).toHaveText('shows at the lock');
 
   const row = sidebar().getByRole('button', { name: `${text} On schools.csv.` });
   const arrow = sidebar().getByRole('button', { name: `Steps of ${text}`, exact: true });
@@ -338,6 +338,6 @@ test('releasing a nested control shows its result before the lock, through the e
   await next().click();
   await expect(estimate('size')).toHaveText(/\d/, { timeout: 60_000 });
   await expect(estimate('spend')).toHaveText(/^shows at the lock/);
-  await expect(estimate('lspend')).toHaveText('');
+  await expect(estimate('lspend')).toHaveText('shows at the lock');
   expect(errors).toEqual([]);
 });

@@ -360,7 +360,7 @@ describe('Model', () => {
         .getAllByRole('cell')
         .map((c) => c.textContent);
     expect(cells('educ')).toEqual(['shows at the lock', '0.007', '', '', '', '']);
-    expect(cells('educsq')).toEqual(['', '0.00041', '', '', '', '']);
+    expect(cells('educsq')).toEqual(['shows at the lock', '0.00041', '', '', '', '']);
 
     const runId = written?.runs[0]?.id ?? '';
     await act(() => store.actions.lock(threadId, runId, []));
@@ -393,7 +393,7 @@ describe('Model', () => {
     const cells = within(screen.getByRole('row', { name: /^educ2 / }))
       .getAllByRole('cell')
       .map((c) => c.textContent);
-    expect(cells).toEqual(['', '0.00041', '', '', '', '']);
+    expect(cells).toEqual(['shows at the lock', '0.00041', '', '', '', '']);
     expect(asked.filter((a) => a.type === 'helper').map((a) => a.payload.helper)).toContainEqual({ kind: 'quadratic', term: 'educ', square: 'educ2' });
   });
 

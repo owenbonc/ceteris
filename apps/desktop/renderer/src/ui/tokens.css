@@ -21,7 +21,7 @@
   --rz: #3f4aa8;
   --nc: #857c93;
   --mark: #5b6bd0;
-  /* The variable of interest's name, as gradient text on white only (DESIGN.md, the No-Text Rule's exception). */
+  /* The variable of interest's name as gradient text: each end passes 4.5:1 on white only, so never on a slice. */
   --focus-from: #b0327c;
   --focus-to: #6b3fa0;
   --aurora: linear-gradient(115deg, var(--pink), var(--lav) 33%, var(--peri) 66%, var(--blue));

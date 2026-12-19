@@ -1,8 +1,8 @@
 // Compare (5.10): up to four runs side by side in one regression table, each showing only what its view carries, so a
-// run not looked at stays masked (rule 5). When one run nests another, Test the difference runs the F test on the
-// bigger run's sample (5.5); runs that don't nest say why no F test applies.
+// run not looked at stays masked (rule 5). When one run nests another, Test the difference, a builder floating from the
+// card's header, runs the F test on the bigger run's sample (5.5); runs that don't nest say why no F test applies.
 import type { Run, RunView, TestView } from '@ceteris/contracts';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { actions, useSession } from '../../state';
 import { Button, IconButton } from '../../ui/buttons';
 import { Card, Skeleton } from '../../ui/card';
@@ -20,6 +20,7 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
   const session = useSession();
   const [views, setViews] = useState<Map<string, RunView>>(new Map());
   const [expanded, setExpanded] = useState(false);
+  const [testing, setTesting] = useState(false);
   const project = session?.project;
   const thread = project?.threads.find((t) => t.id === threadId);
   const all = project?.runs.filter((r) => r.threadId === threadId) ?? [];
@@ -72,6 +73,15 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
           {ready && (
             <>
               <IconButton
+                icon="sigma"
+                label="Test the difference"
+                aria-haspopup="dialog"
+                aria-expanded={testing}
+                onClick={() => {
+                  setTesting(!testing);
+                }}
+              />
+              <IconButton
                 icon="copy"
                 label="Copy table"
                 onClick={(event) => {
@@ -100,7 +110,16 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
           ))}
         </div>
       )}
-      {runs.length >= 2 && <Difference runs={runs} views={views} number={number} />}
+      {testing && (
+        <Difference
+          runs={runs}
+          views={views}
+          number={number}
+          onClose={() => {
+            setTesting(false);
+          }}
+        />
+      )}
       <ExpandView open={expanded} onOpenChange={setExpanded} title="Compare runs">
         {table('full')}
       </ExpandView>
@@ -108,7 +127,15 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
   );
 }
 
-function Difference({ runs, views, number }: { runs: Run[]; views: Map<string, RunView>; number: (run: Run) => number }) {
+/** The floating builder for Test the difference: it takes focus, Escape or Close leaves it, and focus returns to what opened it. */
+function Difference({ runs, views, number, onClose }: { runs: Run[]; views: Map<string, RunView>; number: (run: Run) => number; onClose: () => void }) {
+  const titleId = useId();
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    root.current?.querySelector<HTMLElement>('.tb-body button')?.focus();
+    return () => opener?.focus();
+  }, []);
   const [first, second] = runs;
   const [a, setA] = useState(first?.id ?? '');
   const [b, setB] = useState(second?.id ?? '');
@@ -136,8 +163,9 @@ function Difference({ runs, views, number }: { runs: Run[]; views: Map<string, R
     body = (
       <>
         <Button
-          variant="quiet"
-          icon="sigma"
+          variant="primary"
+          icon="play"
+          className="cmp-run"
           disabled={busy}
           onClick={() => {
             setBusy(true);
@@ -170,14 +198,30 @@ function Difference({ runs, views, number }: { runs: Run[]; views: Map<string, R
   }
 
   return (
-    <div className="cmp-diff small">
-      <div className="cmp-pick">
-        <b>Test the difference</b>
-        <Select label="The first run to test" value={runA.id} onChange={setA} options={options} />
-        against
-        <Select label="The second run to test" value={runB.id} onChange={setB} options={options.filter((o) => o.value !== runA.id)} />
+    <div
+      ref={root}
+      className="tb cmp-diff"
+      role="dialog"
+      aria-labelledby={titleId}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && !e.defaultPrevented) {
+          e.stopPropagation();
+          onClose();
+        }
+      }}
+    >
+      <div className="tb-head">
+        <b id={titleId}>Test the difference</b>
+        <IconButton icon="x" label="Close" onClick={onClose} />
       </div>
-      {body}
+      <div className="tb-body small">
+        <div className="cmp-pick">
+          <Select label="The first run to test" value={runA.id} onChange={setA} options={options} />
+          against
+          <Select label="The second run to test" value={runB.id} onChange={setB} options={options.filter((o) => o.value !== runA.id)} />
+        </div>
+        {body}
+      </div>
     </div>
   );
 }

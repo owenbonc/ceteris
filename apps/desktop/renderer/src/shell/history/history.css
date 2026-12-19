@@ -37,7 +37,12 @@
 .hist-name {
   flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  /* A run named by many long terms keeps to three lines; its tooltip holds the whole name. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
 }
 .hist-current {
   font-weight: 600;
@@ -45,6 +50,9 @@
 .hist-note,
 .hist-meta {
   padding-left: 24px;
+}
+.hist-note {
+  overflow-wrap: break-word;
 }
 .hist-note-input {
   margin-left: 24px;
@@ -62,13 +70,9 @@
   clip-path: inset(50%);
 }
 
-/* Test the difference, under the compared runs */
-.cmp-diff {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3) 18px;
-  border-top: 1px solid var(--line);
+/* Test the difference floats from the card's header as the test builder does, so the table keeps the card. */
+.cmp-run {
+  align-self: flex-end;
 }
 .cmp-pick {
   display: flex;
@@ -78,4 +82,8 @@
 }
 .cmp-card .card-title .icon {
   vertical-align: -3px;
+}
+/* A test named by a long term wraps inside the builder instead of scrolling it sideways. */
+.cmp-diff .tb-body {
+  overflow-wrap: anywhere;
 }

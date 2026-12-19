@@ -126,7 +126,7 @@ components:
 
 **Creative North Star: "The lit workbench"**
 
-Ceteris is a white workbench. Plum ink does the work and white space separates it. The aurora from Owen's "Aurora Blend" reference never paints a page. It lights only what the user is working on: the step they are in, the variable of interest, the primary action and the start screen's glow. Each lit element shows one stretched slice of the aurora gradient, never the full pink-to-blue sweep. Pink into lavender marks where you are. Periwinkle into blue marks what you do next.
+Ceteris is a white workbench. Plum ink does the work and white space separates it. The aurora from Owen's "Aurora Blend" reference never paints a page. It lights only what the user is working on: the step they are in, the primary action and the start screen's glow. The variable of interest is marked by its name's rose-into-plum gradient instead (the No-Text Rule's exception). Each lit element shows one stretched slice of the aurora gradient, never the full pink-to-blue sweep. Pink into lavender marks where you are. Periwinkle into blue marks what you do next.
 
 Everything else follows software people already know. The sidebar works like a chat app's, menus and dialogs behave like the operating system's, and the primary action sits at the bottom right. The app is an Operate surface: familiar patterns win, precision is the ambition, and motion only ever reports a change of state.
 
@@ -150,7 +150,7 @@ A restrained palette: one plum ink, one hairline, white, and the aurora used onl
 
 ### The aurora (fills only)
 - **Pink** (#FFE3E8), **Lavender** (#E7D6FF), **Periwinkle** (#C6CFFF), **Blue** (#8EB7FF). On white they reach only 1.21:1 to 2.03:1, so they never carry text or a boundary that matters.
-- **Selected slice:** the light end of the gradient: light pink across most of the element, turning toward lavender only in its last part and ending short of full lavender at #EAD8FB (`linear-gradient(115deg, pink 40%, 78%, #EAD8FB)`; Owen, December 13). Used on the selected sidebar row and the variable of interest. Plum ink is at least 7.06:1 on it, and soft plum ink 4.65:1.
+- **Selected slice:** the light end of the gradient: light pink across most of the element, turning toward lavender only in its last part and ending short of full lavender at #EAD8FB (`linear-gradient(115deg, pink 40%, 78%, #EAD8FB)`; Owen, December 13). Used on the selected sidebar row. Plum ink is at least 7.06:1 on it, and soft plum ink 4.65:1.
 - **Primary slice:** the deepest section, periwinkle into blue. Used on primary buttons. Plum ink is 6.19:1 on periwinkle and 4.66:1 on blue.
 - **Glow:** two soft radial blooms, pink and lavender, behind the start screen only.
 
