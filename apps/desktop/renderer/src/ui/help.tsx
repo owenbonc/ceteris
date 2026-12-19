@@ -47,9 +47,9 @@ export const WHY: HelpEntry[] = [
   {
     id: 'mde',
     title: "Minimum detectable effect",
-    rule: "Before the lock, beside Lock and see result, the app shows the smallest effect this model could reliably detect: 2.8 times the standard error, in the units the result's reading will use: a percentage of y when y is logged, an elasticity when both are, and at the average of x, or of the other variable, when the model holds a power of x or an interaction with it.",
-    why: "It tells you whether this data can detect an effect worth knowing, without revealing the estimate's sign or size.",
-    means: "If the smallest detectable effect is larger than any effect you would find plausible, a \"no effect\" result will not mean much.",
+    rule: "Before the lock, beside Lock and see result, the app shows the smallest effect this model could reliably detect: 2.8 times the standard error, in the units the result's reading will use: a percentage of y when y is logged, an elasticity when both are. When the model holds a square of x or an interaction with it, the effect of one more x depends on where you read it, so the app reads it at the average: of x for a square, of the other variable for an interaction, a 0/1 variable at its share of 1s, each over the rows the model used. The standard error is then that effect's own, worked out from the coefficients together, and its row says \"SE of x's effect\".",
+    why: "It tells you whether this data can detect an effect worth knowing, without revealing the estimate's sign or size. With a square, x's own coefficient is its effect at x = 0, which may be far from any row, so the average is the honest place to read it.",
+    means: "If the smallest detectable effect is larger than any effect you would find plausible, a \"no effect\" result will not mean much. The result is read the same way once you lock: a square or an interaction at the average, marked \"(its mean)\", until you type another value to read it at; an interaction with a 0/1 variable at 0 and at 1.",
     source: "5 percent two-sided test with 80 percent power (1.96 + 0.84 = 2.8).",
   },
   {
