@@ -154,8 +154,9 @@ export const channels = {
   // Renames a project in the list that isn't open, in its .ctrs file (if it has one), its working copy and the list; the
   // open one renames through project:write.
   'project:rename': { input: projectId.extend({ name: id }), output: done },
-  // Working copies a crash left ahead of their project's file, and any the list doesn't know, which the app offers back.
-  'project:recoverable': { input: none, output: z.array(z.strictObject({ projectId: id, name: id, savedAt: isoTime })) },
+  // Working copies a crash left ahead of their project's file, and any the list doesn't know, which the app offers back;
+  // refused: why one can't open (it fails the check a .ctrs file gets), said in place of the offer.
+  'project:recoverable': { input: none, output: z.array(z.strictObject({ projectId: id, name: id, savedAt: isoTime, refused: id.optional() })) },
   // Opens a project from its working copy: one with no file, or one a crash left behind.
   'project:restore': { input: projectId, output: openedProject },
   // Autosaves the project to its working copy.

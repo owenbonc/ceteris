@@ -212,7 +212,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
       const listed = new Set((await library.recent()).map((r) => r.id));
       return (await working.list())
         .filter((copy) => copy.projectId !== current && (copy.path !== null || !listed.has(copy.projectId)))
-        .map(({ projectId, name, savedAt }) => ({ projectId, name, savedAt }));
+        .map(({ projectId, name, savedAt, refused }) => ({ projectId, name, savedAt, ...(refused !== undefined && { refused }) }));
     },
 
     async 'project:restore'({ projectId }) {

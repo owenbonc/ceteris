@@ -40,15 +40,15 @@ export function workingCopies(userData: string) {
   };
   const raw = (projectId: string, name: 'recipe.json' | 'log.jsonl' | 'results.json') =>
     readFile(file(projectId, name)).catch(() => Buffer.from(name === 'results.json' ? '{}' : ''));
-  const log = async (projectId: string): Promise<LogEntry[]> => {
+  const linked = async (projectId: string) => parseJson(where, (await readText(file(projectId, 'where.json'))) ?? '{"path":null}', 'where.json').path;
+
+  /** Everything the copy stores, each checked by its schema as a .ctrs file's is on open; changes nothing on disk. */
+  const stored = async (projectId: string) => {
     const text = (await readText(file(projectId, 'log.jsonl'))) ?? '';
     const end = text.lastIndexOf('\n') + 1;
-    // A crash mid-append leaves part of a line that was never acknowledged; it goes, so the next entry starts clean.
-    if (end < text.length) await truncate(file(projectId, 'log.jsonl'), Buffer.byteLength(text.slice(0, end)));
-    return parseLog(text.slice(0, end));
+    parseJson(results, (await readText(file(projectId, 'results.json'))) ?? '{}', 'The working copy’s results.json');
+    return { project: await project(projectId), path: await linked(projectId), log: parseLog(text.slice(0, end)), kept: Buffer.byteLength(text.slice(0, end)), cut: end < text.length };
   };
-
-  const linked = async (projectId: string) => parseJson(where, (await readText(file(projectId, 'where.json'))) ?? '{"path":null}', 'where.json').path;
 
   return {
     dir,
@@ -80,7 +80,10 @@ export function workingCopies(userData: string) {
     },
 
     async read(projectId: string): Promise<WorkingCopy> {
-      return { project: await project(projectId), path: await linked(projectId), log: await log(projectId) };
+      const { project: read, path: saved, log, kept, cut } = await stored(projectId);
+      // A crash mid-append leaves part of a line that was never acknowledged; it goes, so the next entry starts clean.
+      if (cut) await truncate(file(projectId, 'log.jsonl'), kept);
+      return { project: read, path: saved, log };
     },
 
     /** The bytes a .ctrs file carries as they are: recipe.json, log.jsonl and results.json. */
@@ -138,13 +141,18 @@ export function workingCopies(userData: string) {
       await rm(dir(projectId), { recursive: true, force: true });
     },
 
-    async list(): Promise<{ projectId: string; name: string; savedAt: string; path: string | null }[]> {
+    /** refused: why the copy can't open, from its check; a copy whose name can't be read isn't listed. */
+    async list(): Promise<{ projectId: string; name: string; savedAt: string; path: string | null; refused?: string }[]> {
       const ids = await readdir(root).catch(() => []);
       const copies = await Promise.all(
         ids.map(async (projectId) => {
           try {
             const [{ name }, { mtime }, saved] = await Promise.all([project(projectId), stat(file(projectId, 'recipe.json')), linked(projectId)]);
-            return [{ projectId, name, savedAt: mtime.toISOString(), path: saved }];
+            const refused = await stored(projectId).then(
+              () => undefined,
+              (error: unknown) => (error instanceof Error ? error.message : String(error)),
+            );
+            return [{ projectId, name, savedAt: mtime.toISOString(), path: saved, ...(refused !== undefined && { refused }) }];
           } catch {
             return [];
           }

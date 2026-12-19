@@ -69,6 +69,10 @@ import pandas
 `;
 const fallback = "# Ceteris couldn't write this script: the engine stopped.\n# Ceteris ran Python 3.14.2 with these libraries:\n#     pip install other\n";
 
+const EARLIER = 'This project was saved by an earlier build of Ceteris and can’t be opened in this one.';
+// results.json as an earlier build wrote it, before the estimate named its 0/1 regressors.
+const earlierResults = () => JSON.stringify({ A: { result: { ...results.result, binary: undefined }, tests: [] } });
+
 const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
 
 let dir: string;
@@ -362,6 +366,18 @@ describe('opening a project', () => {
     expect(await readdir(path.join(userData, 'working')).catch(() => [])).toEqual([]);
   });
 
+  it('refuses a file an earlier build wrote with one plain sentence, the schema’s detail going only to the developer log', async () => {
+    const file = await saved((files) => ({ ...files, 'results.json': new TextEncoder().encode(earlierResults()) }));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const refused = await invoke('project:open', { path: file, groupId: null, versions }).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(Error);
+    expect((refused as Error).message).toBe(EARLIER);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('results.json'), expect.anything());
+    expect(JSON.stringify(log.mock.calls)).not.toContain('wage1.csv');
+    expect(projects.isOpen()).toBe(false);
+    expect(await readdir(path.join(userData, 'working')).catch(() => [])).toEqual([]);
+  });
+
   it('refuses a file missing a dataset, and one that isn’t a project', async () => {
     const file = await saved((files) => Object.fromEntries(Object.entries(files).map(([name, data]) => [name.replace(hash, 'd'.repeat(64)), data])));
     await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toThrow('wage1.csv is missing');
@@ -436,6 +452,21 @@ describe('the working copy', () => {
     const opened = await invoke('project:open', { path: file, groupId: null, versions });
     expect(opened.log.at(-1)).toEqual(look);
     expect(opened.warnings).toEqual(['Ceteris restored the changes made to this project before it last closed unexpectedly.']);
+  });
+
+  it('is checked on open as a file is: one an earlier build left is offered as refused, and neither restores nor opens', async () => {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await writeFile(path.join(userData, 'working', 'p1', 'results.json'), earlierResults());
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    main = handlers();
+    expect(await invoke('project:recoverable')).toMatchObject([{ projectId: 'p1', name: 'Returns to education', refused: EARLIER }]);
+    await expect(invoke('project:restore', { projectId: 'p1' })).rejects.toThrow(EARLIER);
+    await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toThrow(EARLIER);
+    expect(projects.isOpen()).toBe(false);
   });
 
   it('is changed only for the open project, and only with bytes that match their hash', async () => {
