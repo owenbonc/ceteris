@@ -188,15 +188,21 @@ function load(): void {
   void Promise.all([api().invoke('settings:get'), api().invoke('sidebar:get'), refreshLibrary(), api().invoke('project:recoverable')]).then(
     ([settings, sidebar, , recoverable]) => {
       set({ settings, sidebar, recoverable });
+      void pruneViews().catch(actions.fail);
     },
     actions.fail,
   );
 }
 
+// Whether the recent list on screen is main's answer, not the empty stand-in a failed read leaves.
+let libraryRead = false;
+
 async function refreshLibrary(): Promise<void> {
   try {
     const [recent, archived, groups] = await Promise.all([api().invoke('project:recent'), api().invoke('project:archived'), api().invoke('groups:list')]);
     set({ recent, archived, groups: groups.filter((g) => !g.archived), archivedGroups: groups.filter((g) => g.archived) });
+    libraryRead = true;
+    await pruneViews();
   } catch (error) {
     set({ recent: state.recent ?? [] });
     actions.fail(error);
@@ -217,10 +223,16 @@ const queued = queue();
 const queuedOpen = queue();
 const queuedSettings = queue();
 
-/** A project the app forgets takes its sidebar view with it; one with none writes nothing. */
-async function dropView(projectId: string): Promise<void> {
-  const { [projectId]: dropped, ...kept } = (state.settings ?? concise).projectViews;
-  if (dropped) await actions.setSettings({ projectViews: kept });
+/**
+ * Views of projects the library no longer lists go, however they left it (forgotten, deleted, replaced by main, or before
+ * this run); the open project's always stays. Only on a library main answered, and nothing is written when none goes.
+ */
+async function pruneViews(): Promise<void> {
+  if (!state.settings || !state.recent || !libraryRead) return;
+  const listed = new Set([...state.recent.map((r) => r.id), state.session?.project.id]);
+  const views = Object.entries(state.settings.projectViews);
+  const kept = views.filter(([id]) => listed.has(id));
+  if (kept.length < views.length) await actions.setSettings({ projectViews: Object.fromEntries(kept) });
 }
 const queuedSidebar = queue();
 
@@ -577,12 +589,12 @@ export const actions = {
 
   async forgetProject(projectId: string): Promise<void> {
     await api().invoke('project:forget', { projectId });
-    await Promise.all([refreshLibrary(), dropView(projectId)]);
+    await refreshLibrary();
   },
 
   /** Delete project…, for a project with no file: main asks first, and only a Delete there removes it. */
   async deleteProject(projectId: string): Promise<void> {
-    if (await api().invoke('project:delete', { projectId })) await Promise.all([refreshLibrary(), dropView(projectId)]);
+    if (await api().invoke('project:delete', { projectId })) await refreshLibrary();
   },
 
   /** Archiving the open project closes it first, as Close does, so every change reaches its file (4.1). */
