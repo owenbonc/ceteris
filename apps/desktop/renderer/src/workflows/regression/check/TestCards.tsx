@@ -1,13 +1,15 @@
 // The testable cards' bodies (MLR.1, MLR.3, MLR.5, MLR.6) and the influential points, from the run's masked view, its
 // diagnostics and the engine's diagnose result. Each leads with a short line in words; numbers follow, in section 10's
-// formats or to 8 significant digits in the expanded view. A long table scrolls inside itself under its pinned headings.
+// formats or to 8 significant digits in the expanded view. A long table scrolls inside itself under its pinned headings,
+// in whole rows.
 import type { DiagnoseResult, RunView, TestKind, TestView } from '@ceteris/contracts';
+import { Fragment, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Skeleton } from '../../../ui/card';
 import { Teach } from '../../../ui/explain';
-import { formatCount, formatStat, formatValue } from '../../../ui/format';
+import { formatCount, formatP, formatStat, formatValue } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Table, Td, Th } from '../../../ui/table';
-import { formats, seName, type Precision } from '../shared';
+import { formats, pText, seName, type Precision } from '../shared';
 import { CARDS, rejects, type CardId, type Verdicts } from './cards';
 import { testLead } from './notes';
 import { Bar, Scatter } from './plots';
@@ -42,7 +44,10 @@ function Lead({ card, tests, view }: { card: 'mlr1' | 'mlr5' | 'mlr6'; tests: Te
     const verdict = test ? rejects(test) : null;
     if (verdict !== null) verdicts[kind] = verdict;
   }
-  const lead = testLead(card, verdicts, robustSes(view));
+  const reset = tests.reset;
+  // Non-breaking spaces, so "p < 0.001" and "n = 517" never part across lines.
+  const strength = reset?.state === 'shown' ? `p ${pText(formatP(reset.p))}, n = ${formatCount(view.n)}`.replace(/ (?=[<=\d])|(?<=[<=]) /g, '\u00a0') : '';
+  const lead = testLead(card, verdicts, robustSes(view), strength);
   if (!lead) return null;
   return (
     <p className="read">
@@ -72,6 +77,15 @@ function written(view: Extract<TestView, { state: 'shown' }>, statistic: number,
   return `${name}${df ? `(${df})` : ''} = ${value(statistic)}`;
 }
 
+/** A name that may break after each underscore, so a long one wraps between its words, never inside one. */
+const breakable = (name: string) =>
+  name.split(/(?<=_)/).map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ));
+
 function Waiting() {
   return (
     <div className="stack" aria-busy="true" aria-label="Running the checks">
@@ -95,7 +109,6 @@ function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Tes
   });
   return (
     <section className="check-sec">
-      <h3 className="check-lab">{kinds.length > 1 ? 'Tests' : 'Test'}</h3>
       <Table>
         <thead>
           <tr>
@@ -135,12 +148,13 @@ function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Tes
   );
 }
 
-function ResidualPlot({ diagnose, label }: { diagnose: DiagnoseResult | null; label: string }) {
+function ResidualPlot({ diagnose, view, label }: { diagnose: DiagnoseResult | null; view: RunView; label: string }) {
   if (!diagnose) return <Skeleton width="100%" height={200} />;
   return (
     <section className="check-sec">
       <h3 className="check-lab">Residuals against fitted values</h3>
-      <Scatter label={label} x={diagnose.fitted} y={diagnose.residuals} xLabel="fitted values" yLabel="residuals" lines={[{ kind: 'zero' }]} />
+      {/* Ticks only once the result shows: the raw residuals' and fitted values' scales would let the fit, so R², be read before (rule 5). */}
+      <Scatter label={label} x={diagnose.fitted} y={diagnose.residuals} xLabel="fitted values" yLabel="residuals" lines={[{ kind: 'zero' }]} ticks={view.visibility !== 'hidden'} />
     </section>
   );
 }
@@ -152,7 +166,7 @@ export function Mlr1({ evidence: { view, tests, diagnose }, precision }: { evide
       <Lead card="mlr1" tests={tests} view={view} />
       {precision === 'full' && <ExpandedReadings card="mlr1" tests={tests} />}
       <TestTable kinds={['reset']} tests={tests} view={view} precision={precision} />
-      {precision === 'display' && <ResidualPlot diagnose={diagnose} label="Scatter of the residuals against the fitted values, with a dashed line at zero." />}
+      {precision === 'display' && <ResidualPlot diagnose={diagnose} view={view} label="Scatter of the residuals against the fitted values, with a dashed line at zero." />}
     </>
   );
 }
@@ -165,7 +179,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
   const vif = (
     <section className="check-sec shrink">
       <h3 className="check-lab">Variance inflation, by term</h3>
-      <div className="scroll">
+      <RowScroll>
         <Table className="vif">
           <thead>
             <tr>
@@ -181,7 +195,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
           <tbody>
             {diagnose.vif.map((v) => (
               <tr key={v.term}>
-                <Td>{v.term}</Td>
+                <Td>{breakable(v.term)}</Td>
                 <Td num>{f.stat(v.value)}</Td>
                 <Td num>{f.stat(v.seFactor)}</Td>
                 <Td>
@@ -191,7 +205,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
             ))}
           </tbody>
         </Table>
-      </div>
+      </RowScroll>
     </section>
   );
   const reasons = diagnose.pairs.map(({ terms: [a, b] }) => related(a, b));
@@ -199,7 +213,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
   const pairs = diagnose.pairs.length > 0 && (
     <section className="check-sec">
       <h3 className="check-lab">Closest pairs</h3>
-      <div className="scroll">
+      <RowScroll>
         <Table>
           <thead>
             <tr>
@@ -220,7 +234,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
             ))}
           </tbody>
         </Table>
-      </div>
+      </RowScroll>
     </section>
   );
   return (
@@ -266,7 +280,7 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
         </div>
         <section className="check-sec shrink">
           <h3 className="check-lab">Standard errors</h3>
-          <div className="scroll">
+          <RowScroll>
             <Table>
               <thead>
                 <tr>
@@ -287,12 +301,13 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
                 ))}
               </tbody>
             </Table>
-          </div>
+          </RowScroll>
         </section>
       </div>
       {precision === 'display' && (
         <ResidualPlot
           diagnose={diagnose}
+          view={view}
           label="Scatter of the residuals against the fitted values, with a dashed line at zero. A fan that opens to the right means the spread grows with the fitted value."
         />
       )}
@@ -324,6 +339,7 @@ export function Mlr6({ evidence: { view, tests, diagnose }, precision }: { evide
               xLabel="normal quantiles"
               yLabel="residual quantiles"
               lines={[{ kind: 'diagonal' }]}
+              ticks
             />
           </section>
         ) : (
@@ -368,13 +384,14 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
             yLabel="Cook's distance"
             lines={[{ kind: 'level', at: cutoff, label: `4 / n = ${formatValue(cutoff)}` }]}
             marked={rows.slice(0, 3).map((i) => ({ index: i, label: rowLabel(diagnose, i) }))}
+            ticks
           />
         </section>
       )}
       {rows.length > 0 && (
         <section className="check-sec shrink">
           <h3 className="check-lab">{rows.length > MOST_FLAGGED ? `The ${String(MOST_FLAGGED)} largest` : 'Above the cut-off'}</h3>
-          <div className="scroll">
+          <RowScroll>
             <Table>
               <thead>
                 <tr>
@@ -395,10 +412,45 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
                 ))}
               </tbody>
             </Table>
-          </div>
+          </RowScroll>
         </section>
       )}
       <p className="small muted">Once the model is locked, Robustness can show the estimate without these points beside the main result. They stay in the main model.</p>
     </>
+  );
+}
+
+/**
+ * A table's scrolling box, cut to its header and the whole rows that fit and snapping to them, so no row shows cut in
+ * half (C11). It refits when the panel or the table changes size.
+ */
+function RowScroll({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    const fit = () => {
+      box.style.maxHeight = '';
+      const head = box.querySelector('thead')?.getBoundingClientRect().height ?? 0;
+      let used = head;
+      for (const row of box.querySelectorAll('tbody tr')) {
+        const height = row.getBoundingClientRect().height;
+        if (used + height > box.clientHeight) break;
+        used += height;
+      }
+      box.style.scrollPaddingTop = `${String(head)}px`;
+      // With no whole row room, or every row in view, the box keeps the height the layout gives it.
+      if (used > head && used < box.scrollHeight) box.style.maxHeight = `${String(used)}px`;
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(box.closest('.peek-wrap, .xcard') ?? box);
+    const table = box.querySelector('table');
+    if (table) observer.observe(table);
+    return () => { observer.disconnect(); };
+  }, []);
+  return (
+    <div ref={ref} className="scroll scroll-rows">
+      {children}
+    </div>
   );
 }

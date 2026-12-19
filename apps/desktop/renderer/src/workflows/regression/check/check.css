@@ -81,17 +81,51 @@
   min-width: 260px;
 }
 
-/* the decision bar: each half of the precision line stays whole, so "SE of educ" never parts from its number */
+/* The bar's two rows never grow it past two lines: a long name ends in an ellipsis, its full text in the row's tooltip. */
 .check-mde {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-}
-.check-mde-line > span {
-  display: inline-block;
   max-width: 100%;
+}
+.check-mde-rows {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-3);
+  margin: 0;
+  min-width: 0;
+  line-height: 1.4;
+}
+.check-mde-row {
+  display: contents;
+}
+.check-mde-rows :is(dt, dd) {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.check-mde-rows dt {
+  max-width: 20em;
+  display: flex;
+  white-space: pre;
+}
+.check-mde-rows dt > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.check-mde-rows dd {
+  font-weight: 600;
+}
+.check-mde-full :is(dt, dd) {
+  white-space: normal;
   overflow-wrap: anywhere;
+}
+.check-mde-full dt {
+  max-width: none;
+  display: block;
 }
 .check-locked {
   display: inline-flex;
@@ -158,6 +192,12 @@
 }
 .scroll {
   overflow: auto;
+}
+.scroll-rows {
+  scroll-snap-type: y mandatory;
+}
+.scroll-rows tbody tr {
+  scroll-snap-align: start;
 }
 /* A long name in a cell breaks anywhere rather than push a table sideways; a heading breaks only between words. */
 .check-peek .tbl td:not(.num),
@@ -278,9 +318,11 @@
   color: var(--amber);
 }
 .vif td:last-child {
-  width: 45%;
+  width: 30%;
 }
+/* The names take half the table and break after an underscore first (each has a <wbr>), the bars the rest. */
 .vif td:first-child {
+  width: 50%;
   min-width: 14ch;
 }
 /* Full-precision figures take the width there, so the bars narrow rather than crush the names. */
@@ -409,6 +451,13 @@
   height: auto;
   overflow: visible;
 }
+.dg-figure {
+  margin: 0;
+}
+.dg-figcaption {
+  margin-top: var(--space-1);
+  text-align: center;
+}
 /* Diagrams draw at one unit to one pixel (their width and height are their viewBox's), centred; they shrink only below that. */
 .dg {
   display: block;
@@ -443,8 +492,13 @@
   fill: var(--ink-2);
   font-size: var(--text-xs);
 }
-.plot-note {
+.plot-note,
+.plot-ticks {
   font-variant-numeric: tabular-nums;
+}
+.plot-ticks {
+  fill: var(--ink-2);
+  font-size: var(--text-xs);
 }
 
 /* diagrams */

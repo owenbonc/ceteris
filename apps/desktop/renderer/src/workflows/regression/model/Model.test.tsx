@@ -166,6 +166,8 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       };
     }
     case 'helper':
+      if ((payload.helper as { kind: string }).kind === 'interaction')
+        return { kind: 'interaction', effects: [0, 1].map((at) => ({ at, estimate: 0.0123 + at, se: 0.001, ci: [0.0103 + at, 0.0143 + at] })) };
       return {
         kind: 'quadratic',
         at: 12.56,
@@ -975,6 +977,53 @@ describe('Model', () => {
     await waitFor(() => {
       expect(line()).toEqual(['educ', 'exper', 'female']);
     });
+    vi.restoreAllMocks();
+  });
+
+  test('an interaction with a 0/1 variable reads at 0 and at 1, with no value to pick (5.5)', async () => {
+    const threadId = await ready();
+    await store.actions.changeTerms(hash, (terms) => [...terms, { id: 'xf', name: 'experfemale', kind: 'interaction', inputs: ['exper', 'female'], params: {} }]);
+    show(threadId);
+    await add('exper');
+    await add('female');
+    await add('experfemale');
+    // Not estimate(): the readings come as a second table, which may land as soon as the first.
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    expect(await screen.findByText(/Effect of one more exper at female = 0/)).toBeTruthy();
+    expect(asked.filter((a) => a.type === 'helper').map((a) => a.payload.helper)).toContainEqual({ kind: 'interaction', term: 'exper', by: 'female', interaction: 'experfemale', at: [0, 1] });
+    expect(screen.getByText(/Effect of one more exper at female = 1/)).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: /to read the effect at/ })).toBeNull();
+  });
+
+  test('tests are asked from the Specification tests card alone, whose empty state says there are none yet (5.5)', async () => {
+    show(await ready());
+    await add('exper');
+    await estimate();
+    const results = screen.getByRole('heading', { name: /^Results/ }).closest('section');
+    expect(results && within(results).queryByRole('button', { name: /test/i })).toBeNull();
+    const tests = screen.getByRole('heading', { name: 'Specification tests' }).closest('section');
+    expect(tests?.textContent).toContain('No tests yet.');
+    expect(tests && within(tests).getByRole('button', { name: 'New test' })).toBeTruthy();
+  });
+
+  test('an open details card closes when its variable starts to be dragged (5.5)', async () => {
+    show(await ready());
+    await add('tenure');
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const top = this.closest('.tray') ? 500 : 0;
+      return { x: 0, y: top, left: 0, top, right: 100, bottom: top + 40, width: 100, height: 40, toJSON: () => ({}) };
+    });
+    const chip = within(equation()).getByRole('button', { name: /^tenure\./ });
+    fireEvent.click(chip);
+    expect(await screen.findByRole('dialog', { name: 'tenure, details' })).toBeTruthy();
+    fireEvent.pointerDown(chip, { clientX: 10, clientY: 10, isPrimary: true, button: 0 });
+    fireEvent.pointerMove(document, { clientX: 10, clientY: 30 });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'tenure, details' })).toBeNull();
+    });
+    fireEvent.pointerUp(document, { clientX: 10, clientY: 30 });
+    // The drop lands 100 ms late (Model's dnd-kit shortcut): let it, so nothing of this drag reaches the next test.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
     vi.restoreAllMocks();
   });
 

@@ -1,6 +1,6 @@
 // The tray under the equation (5.5): the dataset's variables not in it, in folding sections by type under a search pill,
 // with the small plus that builds a new variable. Enter on a variable adds it; "/" opens search and Enter there adds
-// the top match; a click or a half-second hover opens its details card.
+// the top match; a click or a 2-second hover opens its details card.
 import { useDraggable, useDroppable } from '@dnd-kit/core';
 import type { VariableRef } from '@ceteris/contracts';
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
@@ -29,8 +29,10 @@ export type TrayItem = {
 export type DetailsHandlers = {
   /** Opens the details card at once (a click, or Space from the keyboard). */
   open: (ref: VariableRef, anchor: Element) => void;
-  /** Opens it after the pointer rests on the variable for half a second. */
-  hover: (ref: VariableRef, anchor: Element) => void;
+  /** Opens it after the pointer rests on the variable for 2 seconds, never while a button is down. */
+  hover: (ref: VariableRef, event: PointerEvent) => void;
+  /** A press may be a drag: it cancels a pending hover. */
+  press: () => void;
   leave: () => void;
 };
 
@@ -50,7 +52,10 @@ function TrayChip({ item, onAdd, details }: { item: TrayItem; onAdd: (item: Tray
       aria-label={`${item.name}${item.terms.length > 1 ? `, ${String(item.terms.length)} dummies` : ''}. Enter adds it to the equation`}
       title={item.name}
       // Only the pointer drags: the keyboard adds with Enter and opens the details card with Space.
-      onPointerDown={listeners?.onPointerDown as ((event: PointerEvent) => void) | undefined}
+      onPointerDown={(e) => {
+        details.press();
+        (listeners?.onPointerDown as ((event: PointerEvent) => void) | undefined)?.(e);
+      }}
       onClick={(e) => {
         details.open(item.ref, e.currentTarget);
       }}
@@ -60,7 +65,7 @@ function TrayChip({ item, onAdd, details }: { item: TrayItem; onAdd: (item: Tray
         onAdd(item);
       }}
       onPointerEnter={(e) => {
-        details.hover(item.ref, e.currentTarget);
+        details.hover(item.ref, e);
       }}
       onPointerLeave={details.leave}
     >

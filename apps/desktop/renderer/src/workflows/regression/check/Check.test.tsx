@@ -96,6 +96,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
         kurtosis: 5.678,
         vif: [
           { term: 'educ', value: 1.138, seFactor: 1.067 },
+          { term: 'years_of_schooling', value: 1.2, seFactor: 1.095 },
           { term: 'exper', value: 14.21, seFactor: 3.77 },
         ],
         pairs,
@@ -219,6 +220,13 @@ async function settled() {
 }
 
 const bar = () => document.querySelector('.decision-bar')?.textContent ?? '';
+/** The bar's detectable-effect rows as label and value, each row's tooltip holding both in full. */
+const mdeRows = () =>
+  [...document.querySelectorAll('.decision-bar .check-mde-row')].map((row) => {
+    const pair = [row.querySelector('dt')?.textContent ?? '', row.querySelector('dd')?.textContent ?? ''];
+    expect(row.getAttribute('title')).toBe(pair.join(': '));
+    return pair;
+  });
 const peekTitle = () => screen.getByRole('dialog').querySelector('h2')?.textContent ?? '';
 const expanded = () => document.querySelector<HTMLElement>('.xcard');
 
@@ -301,10 +309,10 @@ describe('Check', () => {
 
   test('5.5: the bar reads the detectable effect in the units of the result’s reading, at the mean it is read at with the SE it was made from, full in the expanded view, and shows no hidden number', async () => {
     const readings: [RunView['mde'], string][] = [
-      [{ value: 0.02072, se: 0.0074, unit: 'level' }, 'Smallest effect this model could detect: 0.021 of lwage per one more educ'],
-      [{ value: 2.0723456, se: 0.0074, unit: 'percent' }, 'Smallest effect this model could detect: about 2.07% of wage per one more educ'],
-      [{ value: 0.1234, se: 0.0074, unit: 'elasticity' }, 'Smallest effect this model could detect: an elasticity of 0.123: a 1% rise in educ goes with a 0.12% change in wage'],
-      [{ value: 0.4, se: 0.0074, unit: 'perPercent' }, 'Smallest effect this model could detect: 0.400 of lwage per 1% more educ'],
+      [{ value: 0.02072, se: 0.0074, unit: 'level' }, '0.021 of lwage per one more educ'],
+      [{ value: 2.0723456, se: 0.0074, unit: 'percent' }, 'about 2.07% of wage per one more educ'],
+      [{ value: 0.1234, se: 0.0074, unit: 'elasticity' }, 'an elasticity of 0.123: a 1% rise in educ goes with a 0.12% change in wage'],
+      [{ value: 0.4, se: 0.0074, unit: 'perPercent' }, '0.400 of lwage per 1% more educ'],
     ];
     const threadId = await ready();
     expect(sentRecipes[0]).toEqual({ lwage: { kind: 'log', inputs: ['wage'], params: {} }, leduc: { kind: 'log', inputs: ['educ'], params: {} } });
@@ -313,7 +321,8 @@ describe('Check', () => {
       await store.actions.estimate(threadId, { ...model(['educ', 'exper', 'tenure']), se: answer.unit === 'level' ? 'HC1' : answer.unit === 'percent' ? 'HC0' : answer.unit === 'elasticity' ? 'HC2' : 'HC3' });
       const { unmount } = show(threadId);
       await settled();
-      expect(bar()).toContain(words);
+      expect(mdeRows()[0]).toEqual(['Smallest detectable effect', words]);
+      expect(mdeRows()[1]?.[0]).toMatch(/^SE of educ \(HC[0-3]\)$/);
       for (const secret of secrets) expect(page(), secret).not.toContain(secret);
       unmount();
     }
@@ -331,7 +340,10 @@ describe('Check', () => {
     await settled();
     expect(bar()).toContain('about 2.07% of wage per one more educ, at the average educ (12.563)');
     // The SE beside it is the one the effect at the mean was made from, not educ's own 0.0074.
-    expect(bar()).toContain('SE of that effect 0.013 (HC1)');
+    expect(mdeRows()).toEqual([
+      ['Smallest detectable effect', 'about 2.07% of wage per one more educ, at the average educ (12.563)'],
+      ['SE of educ’s effect (HC1)', '0.013'],
+    ]);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Expand the minimum detectable effect' }));
     await waitFor(() => {
@@ -369,6 +381,11 @@ describe('Check', () => {
     expect(statusOf('MLR.1 Linear')).toBe('Violated');
     expect(statusOf('MLR.5 Homo')).toBe('Looks fine');
     expect(statusOf('MLR.6 Normality')).toBe('Looks fine');
+    // The card says what the rejection means and how strong it is at this n, and its table carries no heading of its own.
+    await userEvent.setup().click(row('MLR.1 Linear'));
+    const card = await screen.findByRole('dialog');
+    expect(card.textContent).toContain('RESET rejects the functional form (p\u00a0=\u00a00.003, n\u00a0=\u00a0526). A square, a log or an interaction may be missing; the model is still linear in its parameters.');
+    expect(within(card).queryByRole('heading', { name: /^Tests?$/ })).toBeNull();
   });
 
   test('5.6: the MLR.5 card says robust SEs handle a rejection, and MLR.6 says what inference rests on whatever the test found', async () => {
@@ -408,14 +425,18 @@ describe('Check', () => {
     expect(within(mlr3).getByRole('row', { name: /exper, tenure 0.499/ })).toBeTruthy();
     // No pair has a reason to move together, so there is no Why column.
     expect(within(mlr3).queryByRole('columnheader', { name: 'Why' })).toBeNull();
-    expect(mlr3.querySelectorAll('svg.bar')).toHaveLength(2);
+    expect(mlr3.querySelectorAll('svg.bar')).toHaveLength(3);
+    // A long name may break after each underscore, never inside a word.
+    const cell = within(within(mlr3).getByRole('row', { name: /^years_of_schooling 1.20/ })).getAllByRole('cell')[0];
+    expect(cell?.textContent).toBe('years_of_schooling');
+    expect(cell?.innerHTML).toBe('years_<wbr>of_<wbr>schooling');
     // Expanded, the two-column view keeps the VIF bars.
     await user.click(within(mlr3).getByRole('button', { name: 'Expand' }));
     await waitFor(() => {
       expect(expanded()).not.toBeNull();
     });
     expect(within(expanded() ?? document.body).getByRole('columnheader', { name: /^0 to 15/ })).toBeTruthy();
-    expect(expanded()?.querySelectorAll('svg.bar')).toHaveLength(2);
+    expect(expanded()?.querySelectorAll('svg.bar')).toHaveLength(3);
     await closeExpanded(user);
     await user.click(row('MLR.6 Normality'));
     await waitFor(() => {
@@ -594,6 +615,44 @@ describe('Check', () => {
       expect(lock).toHaveBeenCalledTimes(1);
     });
     expect(lock.mock.calls[0]?.[2]).toEqual(['mlr1', 'mlr2', 'mlr4', 'mlr5', 'mlr6']);
+  });
+
+  test('5.6: a drawn diagram says it is an illustration; a plot of the run’s residuals does not', async () => {
+    show(await ready());
+    await settled();
+    const user = userEvent.setup();
+    await user.click(row('MLR.2 Random'));
+    const caption = within(await screen.findByRole('dialog')).getByText('Illustration, not your data');
+    expect(caption.closest('figure')?.querySelector('svg[role="img"]')).not.toBeNull();
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    await user.click(row('MLR.1 Linear'));
+    await screen.findByRole('dialog');
+    expect(screen.getByRole('dialog').querySelector('svg.plot')).not.toBeNull();
+    expect(screen.getByRole('dialog').textContent).not.toContain('Illustration');
+  });
+
+  test('rule 5: the residual plot carries no values on its axes until the lock, then its ends and 0', async () => {
+    const threadId = await ready();
+    const before = show(threadId);
+    await settled();
+    const user = userEvent.setup();
+    const ticks = async () => {
+      await user.click(row('MLR.1 Linear'));
+      const card = await screen.findByRole('dialog');
+      await waitFor(() => {
+        expect(card.querySelector('svg.plot')).not.toBeNull();
+      });
+      return [...card.querySelectorAll('.plot-ticks text')].map((t) => t.textContent);
+    };
+    expect(await ticks()).toEqual([]);
+    before.unmount();
+    await store.actions.lock(threadId, store.shownRun(threadId)?.id ?? '', []);
+    show(threadId);
+    await settled();
+    expect(await ticks()).toEqual(['−0.200', '0.150', '0.000', '1.000', '4.000']);
   });
 
   test('after the lock the step offers Unlock plainly: one unlock of this estimand and no other action, then Lock and see result again', async () => {
