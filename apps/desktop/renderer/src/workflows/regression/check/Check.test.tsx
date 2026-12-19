@@ -35,6 +35,8 @@ let sentRecipes: unknown[] = [];
 let pairs: { terms: [string, string]; correlation: number }[] = [];
 // The variable of interest, whose numbers are the SECRET ones.
 let focus = 'educ';
+// The regressors the engine finds are exactly 0 and 1.
+let zeroOne = ['female'];
 // Diagnostics held until the test lets them answer, to lock before they do.
 let checking: Promise<void> | null = null;
 // Writes of the working copy held, to see the step while a change is half made.
@@ -68,7 +70,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
         df: n - coefs.length,
         rowsLost: {},
         coefs,
-        binary: spec.regressors.filter((r) => r === 'female'),
+        binary: spec.regressors.filter((r) => zeroOne.includes(r)),
         r2: SECRET.r2,
         adjR2: SECRET.adjR2,
         f: { stat: SECRET.f, p: 0.00001, df: [coefs.length - 1, n - coefs.length], robust: true },
@@ -154,6 +156,7 @@ let ui: { TipProvider: typeof import('../../../ui/buttons').TipProvider; PlaceCo
 beforeEach(async () => {
   p = {};
   focus = 'educ';
+  zeroOne = ['female'];
   n = 526;
   mde = null;
   sentRecipes = [];
@@ -365,6 +368,14 @@ describe('Check', () => {
       ['SE of female (HC1)', '0.007'],
     ]);
     for (const secret of secrets) expect(page(), secret).not.toContain(secret);
+  });
+
+  test('5.7: a column typed binary that the engine finds isn’t 0 and 1 has a detectable effect per one more of it', async () => {
+    focus = 'female';
+    zeroOne = [];
+    show(await ready());
+    await settled();
+    expect(mdeRows()[0]).toEqual(['Smallest detectable effect', '0.021 of lwage per one more female']);
   });
 
   test('nothing in Check calls reveal, imports the bridge or reads a full result', () => {

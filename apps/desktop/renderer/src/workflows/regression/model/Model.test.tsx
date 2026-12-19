@@ -46,6 +46,8 @@ let asked: { type: string; payload: Record<string, unknown> }[] = [];
 let held: Promise<void> | null = null;
 // The term whose numbers are the hidden SECRET ones: the variable of interest.
 let focus = 'educ';
+// The regressors the engine finds are exactly 0 and 1.
+let zeroOne = ['female'];
 const FAILS = { kind: 'bad-request' as const, message: 'Cluster-robust SEs need more clusters than slopes.' };
 const REFUSED = { kind: 'bad-request' as const, message: 'female is the same for every row left.' };
 function engine(type: string, payload: Record<string, unknown>): unknown {
@@ -145,7 +147,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
         df: rows - coefs.length,
         rowsLost: {},
         coefs,
-        binary: spec.regressors.filter((r) => r === 'female'),
+        binary: spec.regressors.filter((r) => zeroOne.includes(r)),
         r2: SECRET.r2,
         adjR2: SECRET.adjR2,
         f: { stat: SECRET.f, p: 0.00001, df: [coefs.length - 1, rows - coefs.length], robust: true },
@@ -243,6 +245,7 @@ let ui: {
 beforeEach(async () => {
   n = 526;
   focus = 'educ';
+  zeroOne = ['female'];
   explanations = 'concise';
   writes = 0;
   asked = [];
@@ -997,6 +1000,20 @@ describe('Model', () => {
     expect(asked.filter((a) => a.type === 'helper').map((a) => a.payload.helper)).toContainEqual({ kind: 'interaction', term: 'exper', by: 'female', interaction: 'experfemale', at: [0, 1] });
     expect(screen.getByText(/Effect of one more exper at female = 1/)).toBeTruthy();
     expect(screen.queryByRole('textbox', { name: /to read the effect at/ })).toBeNull();
+  });
+
+  test('an interaction with a column typed binary that the engine finds isn’t 0 and 1 reads at its mean (5.5)', async () => {
+    zeroOne = [];
+    const threadId = await ready();
+    await store.actions.changeTerms(hash, (terms) => [...terms, { id: 'xf', name: 'experfemale', kind: 'interaction', inputs: ['exper', 'female'], params: {} }]);
+    show(threadId);
+    await add('exper');
+    await add('female');
+    await add('experfemale');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await waitFor(() => {
+      expect(asked.filter((a) => a.type === 'helper').map((a) => a.payload.helper)).toContainEqual({ kind: 'interaction', term: 'exper', by: 'female', interaction: 'experfemale' });
+    });
   });
 
   test('rule 5: a 0/1 variable of interest is read as its two groups compared only once locked; before, no row or number of it (5.7)', async () => {
