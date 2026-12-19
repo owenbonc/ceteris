@@ -332,8 +332,8 @@ h2.hf {
     background-color var(--dur-press),
     box-shadow var(--dur-press);
 }
-/* The drop target: the whole group block, its row and its open projects, or Projects, for a dragged project, outlined in the chart mark's periwinkle with a faint fill, thinner and softer than the focus ring so the two never
-   look alike. */
+/* A dragged project's drop target: the whole group block, its row and its open projects, or Projects, outlined in the
+   chart mark's periwinkle with a faint fill, thinner and softer than the focus ring so the two never look alike. */
 .drop-target {
   background: rgb(47 86 176 / 6%);
   box-shadow: inset 0 0 0 1.5px var(--mark);

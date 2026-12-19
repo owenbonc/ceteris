@@ -419,6 +419,8 @@ function SectionBlock({ section, children }: { section: Section; children: React
   );
 }
 
+const RESIZE_STEP = 16;
+
 /** The sidebar's right edge (4.1): dragging it or the arrows on it resize the sidebar, and a double-click resets it. */
 function ResizeHandle({ width, onLive, onSave }: { width: number; onLive: (width: number | null) => void; onSave: (width: number) => void }) {
   const start = useRef<{ x: number; width: number } | null>(null);
@@ -462,8 +464,6 @@ function ResizeHandle({ width, onLive, onSave }: { width: number; onLive: (width
     />
   );
 }
-const RESIZE_STEP = 16;
-
 /**
  * Makes a section's heading its handle (4.1): it drags to swap the two sections and moves with Alt and the up or down
  * arrow. Inside the DndContext, which a hook in the sidebar itself would sit outside of.
