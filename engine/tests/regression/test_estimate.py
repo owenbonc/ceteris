@@ -335,6 +335,24 @@ def test_a_focus_outside_the_model_is_refused(wage):
 # The minimum detectable effect in the units of the result's own reading (5.5, criterion 24).
 
 
+def test_binary_names_the_regressors_whose_values_in_the_sample_are_exactly_0_and_1(wage1):
+    # sex is coded 1 and 2: typed binary or not, it has a "one more", so it isn't named.
+    frame = wage1.assign(sex=wage1.female + 1, woman=wage1.female.where(wage1.index % 7 != 0))
+    result = estimate(frame, spec("HC1", ["female", "educ", "married"]), focus="female", small_sample=False)
+    assert result["binary"] == ["female", "married"]
+    result = estimate(frame, spec("HC1", ["sex", "educ"]), focus="sex", small_sample=False)
+    assert result["binary"] == []
+    # A 0/1 column with missing values is 0/1 over the rows the model uses.
+    result = estimate(frame, spec("HC1", ["woman", "educ"]), focus="woman", small_sample=False)
+    assert result["binary"] == ["woman"]
+
+
+def test_a_column_of_only_zeros_never_reads_as_0_and_1_because_it_never_estimates(wage1):
+    with pytest.raises(EngineError) as raised:
+        estimate(wage1.assign(none=0.0), spec("HC1", ["none", "educ"]), focus="none", small_sample=False)
+    assert raised.value.kind == "collinear"
+
+
 def test_with_a_logged_outcome_the_mde_reads_as_a_percentage_of_it(wage1):
     regressors = ["educ", "exper", "tenure"]
     result = estimate(

@@ -61,6 +61,7 @@ test.beforeAll(async () => {
   await writeFile(path.join(dir, 'survey.csv'), survey);
   await writeFile(path.join(dir, 'big.csv'), big);
   await writeFile(path.join(dir, 'long.csv'), long);
+  await writeFile(path.join(dir, 'headers.csv'), 'wage,educ\n');
   await copyFile(path.join(import.meta.dirname, '../../../engine/tests/fixtures/synthetic.xls'), path.join(dir, 'synthetic.xls'));
   ({ ceteris, page } = await launch(path.join(dir, 'user-data')));
   page.on('pageerror', (error) => errors.push(error.message));
@@ -346,6 +347,17 @@ test('an .xls file loads its first sheet with its error and empty cells missing 
   for (const [column, missing] of [['note', '1'], ['ratio', '2'], ['region', '0']] as const) {
     await expect(page.getByRole('row', { name: new RegExp(`^${column}`) }).locator('td').last()).toHaveText(missing);
   }
+});
+
+test('a CSV with column names but no rows is refused, saying what is empty, and adds no dataset (5.1)', async () => {
+  await picks('headers.csv');
+  await page.getByRole('button', { name: 'Add dataset' }).press('Enter');
+  const refused = page.getByRole('alert').filter({ hasText: 'The CSV file has column names but no rows.' });
+  await expect(refused).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator('.crumb')).toHaveText('Datasets · synthetic.xls');
+  await expect(page.getByRole('complementary', { name: 'Sidebar', exact: true }).getByText('headers.csv')).toHaveCount(0);
+  await refused.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(refused).toHaveCount(0);
 });
 
 type Box = { scrollWidth: number; clientWidth: number };

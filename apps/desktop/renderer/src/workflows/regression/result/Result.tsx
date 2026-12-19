@@ -23,7 +23,6 @@ import {
   TestBuilder,
   TestList,
   atDummyValues,
-  binaryNames,
   formats,
   helperRequests,
   isRestrictionTest,
@@ -89,6 +88,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const level = levelOf(outcome, recipes, columnRecipes(dataset.meta.columns, clean));
   // Only a view of the locked run is ever drawn, and it carries only what its look revealed.
   const shown = view?.runId === locked.id ? view : null;
+  const binary = new Set(shown?.binary);
   const coef = shown?.coefs.find((c): c is ShownCoef => c.term === focus && c.state === 'shown') ?? null;
   const direction = thread.estimand.expected?.sign;
   const about = (test: TestOf) => termsOf(test).some((term) => focusTerms.has(term));
@@ -124,7 +124,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   useEffect(() => {
     if (!shown) return;
     let live = true;
-    const requests = atDummyValues(helperRequests(locked.spec, recipes, columnRecipes(dataset.meta.columns, clean), focus), binaryNames(dataset.meta.columns, clean, recipes));
+    const requests = atDummyValues(helperRequests(locked.spec, recipes, columnRecipes(dataset.meta.columns, clean), focus), binary);
     void Promise.allSettled(
       requests.map(async (request) => ({
         request,
@@ -162,7 +162,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
       <Reading
         run={shown}
         coef={coef}
-        size={sizeOf({ coef, helpers, focus, outcome, level })}
+        size={sizeOf({ coef, helpers, focus, outcome, level, binary: binary.has(focus) })}
         focus={focus}
         se={locked.spec.se}
         expected={direction}
@@ -287,7 +287,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               }
             >
               {shown ? (
-                <ResultsTable runs={[shown]} focus={[focus]} classical={classical} footer={<Helpers helpers={helpers} onAt={readAt} />} />
+                <ResultsTable runs={[shown]} focus={[focus]} classical={classical} footer={<Helpers helpers={helpers} binary={binary} onAt={readAt} />} />
               ) : (
                 <div className="result-wait" aria-label="Loading the table">
                   {[70, 90, 80, 60].map((w) => (
@@ -384,7 +384,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
           }}
           title="Full table"
         >
-          <ResultsTable runs={[shown]} focus={[focus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} precision="full" />} />
+          <ResultsTable runs={[shown]} focus={[focus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} binary={binary} precision="full" />} />
         </ExpandView>
       )}
     </>

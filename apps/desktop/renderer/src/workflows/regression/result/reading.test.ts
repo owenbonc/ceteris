@@ -27,6 +27,7 @@ const size = (helpers: { request: HelperRequest; view: HelperView }[], estimate 
     focus: 'educ',
     outcome: 'lwage',
     level: 'wage',
+    binary: false,
   });
 
 describe('the reading on Result (5.7, rule 10)', () => {
@@ -121,5 +122,16 @@ describe('the reading on Result (5.7, rule 10)', () => {
     expect(size([{ request: interaction, view: view([0, 1]) }])).toBe('+0.080 lwage per one more educ at female = 0, +0.050 at female = 1');
     const atMean: HelperRequest = { kind: 'interaction', term: 'educ', by: 'exper', interaction: 'educ_exper' };
     expect(size([{ request: atMean, view: view([17.0175]) }])).toBe('+0.080 lwage per one more educ at exper = 17.018 (its mean)');
+  });
+
+  test('a 0/1 variable of interest compares its two groups, other things equal, never one more of it (5.7)', () => {
+    const female = (helpers: { request: HelperRequest; view: HelperView }[]) =>
+      sizeOf({ coef: { ...coef(-0.2967, 0.0001, significant), term: 'female' }, helpers, focus: 'female', outcome: 'lwage', level: 'wage', binary: true });
+    expect(female([])).toBe('−0.297 lwage for female = 1 against female = 0, other things equal');
+    const logs: HelperView = { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: -29.67, ...ci }, exact: { estimate: -25.67, ...ci } };
+    expect(female([{ request: { kind: 'logs', term: 'female' }, view: logs }])).toBe('−25.67% wage for female = 1 against female = 0, other things equal');
+    const interaction: HelperRequest = { kind: 'interaction', term: 'female', by: 'educ', interaction: 'female_educ' };
+    const atMean: HelperView = { state: 'shown', kind: 'interaction', effects: [{ at: 12.56, estimate: -0.31, ...ci }] };
+    expect(female([{ request: interaction, view: atMean }])).toBe('−0.310 lwage for female = 1 against female = 0 at educ = 12.560 (its mean)');
   });
 });

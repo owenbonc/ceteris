@@ -14,6 +14,13 @@ from .contracts import ColumnKind, ColumnMeta, ColumnRecipe, FileFormat, RowsRes
 
 SAMPLES = Path(__file__).parent / "samples"
 _LABELS = {"csv": "a CSV file", "xlsx": "an Excel workbook", "xls": "an .xls workbook", "dta": "a Stata .dta file"}
+# What a refusal of a file with nothing to load names as empty, and what its header holds (5.1).
+_EMPTY = {
+    "csv": ("The CSV file", "column names"),
+    "xlsx": ("The workbook's first sheet", "column names"),
+    "xls": ("The workbook's first sheet", "column names"),
+    "dta": ("The .dta file", "variables"),
+}
 _FEW_CATEGORIES = 50
 _REPEATS_PER_CATEGORY = 20
 # shortcut: the Data step's labels miss a recipe whose columns are present together on none of the screened rows, so
@@ -32,9 +39,10 @@ _SINGLE = 2.0**-22
 def read_file(data: bytes, fmt: FileFormat) -> Table:
     """Reads CSV, XLSX and XLS (python-calamine, first sheet), or .dta; only empty cells are missing (P0.3).
 
-    Raises EngineError("unreadable-file") when the bytes aren't a readable file of that format.
+    Raises EngineError("unreadable-file") when the bytes aren't a readable file of that format, or it has no rows.
     """
     descriptions: dict[str, str] = {}
+    empty, header = _EMPTY[fmt]
     try:
         if fmt == "csv":
             frame = _read_csv(data)
@@ -42,8 +50,14 @@ def read_file(data: bytes, fmt: FileFormat) -> Table:
             frame = pd.read_excel(BytesIO(data), engine="calamine", keep_default_na=False, na_values=[""])
         else:
             frame, descriptions = _read_dta(data)
+    except pd.errors.EmptyDataError as error:
+        raise EngineError("unreadable-file", f"{empty} is empty.") from error
     except Exception as error:  # any parser failure on the user's bytes means the file can't be read
         raise EngineError("unreadable-file", f"This isn't readable as {_LABELS[fmt]} ({error}).") from error
+    if frame.columns.empty:
+        raise EngineError("unreadable-file", f"{empty} is empty.")
+    if frame.empty:
+        raise EngineError("unreadable-file", f"{empty} has {header} but no rows.")
     frame.columns = [str(name) for name in frame.columns]
     for name in frame.columns:
         frame[name] = _unify_bools_labels_and_blanks(frame[name])

@@ -42,6 +42,10 @@ export async function readText(file: string): Promise<string | null> {
   }
 }
 
+/** What opening shows for stored content this build's schemas refuse: there is no migration (AGENTS.md). */
+export const EARLIER_BUILD = 'This project was saved by an earlier build of Ceteris and can’t be opened in this one.';
+
+/** A schema refusal is EARLIER_BUILD to the user; its detail goes to the developer log as paths and codes, never values. */
 export function parseJson<T>(schema: z.ZodType<T>, text: string, what: string): T {
   let value: unknown;
   try {
@@ -50,7 +54,10 @@ export function parseJson<T>(schema: z.ZodType<T>, text: string, what: string): 
     throw new Error(`${what} isn’t readable JSON.`);
   }
   const parsed = schema.safeParse(value);
-  if (!parsed.success) throw new Error(`${what} doesn’t match what Ceteris writes: ${parsed.error.message}`);
+  if (!parsed.success) {
+    console.error(`${what} doesn’t match what Ceteris writes:`, parsed.error.issues.map(({ code, path }) => ({ code, path: path.map(String) })));
+    throw new Error(EARLIER_BUILD);
+  }
   return parsed.data;
 }
 

@@ -21,7 +21,6 @@ import { focusIn } from '../result/locked';
 import {
   ASKS,
   atDummyValues,
-  binaryNames,
   CardNote,
   Helpers,
   ResultsTable,
@@ -171,6 +170,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const since = run && changedSince(project, dataset, run, specOf(terms, se));
   const stale = !since || since.equation || since.data;
   const shown = view?.runId === run?.id ? view : null;
+  const binary = new Set(shown?.binary);
   const looked = runs.some((r) => r.lookedAt !== undefined);
   const number = (r: Run) => runs.indexOf(r) + 1;
 
@@ -210,7 +210,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     setHelpers([]);
     if (!run || !frame || !shown) return;
     let live = true;
-    const requests = atDummyValues(helperRequests(run.spec, frame.terms, columnRecipes(dataset.meta.columns, frame.clean), runFocus), binaryNames(dataset.meta.columns, frame.clean, frame.terms));
+    const requests = atDummyValues(helperRequests(run.spec, frame.terms, columnRecipes(dataset.meta.columns, frame.clean), runFocus), binary);
     void Promise.allSettled(
       requests.map(async (request) => ({
         request,
@@ -510,6 +510,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           footer={
             <Helpers
               helpers={helpers}
+              binary={binary}
               onAt={(request, next) => {
                 attempt(
                   actions.runHelper(run.id, next).then((result) => {
@@ -767,7 +768,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           }}
           title={`Results · Run ${String(number(run))}`}
         >
-          <ResultsTable runs={[shown]} focus={[runFocus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} precision="full" />} />
+          <ResultsTable runs={[shown]} focus={[runFocus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} binary={binary} precision="full" />} />
         </ExpandView>
       )}
       {run && (

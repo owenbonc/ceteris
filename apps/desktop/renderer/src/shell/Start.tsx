@@ -12,7 +12,7 @@ import { useDraft, usePlaceKey } from '../ui/place';
 import { attempt } from '../ui/failure';
 import { IMPORT_TIP, NameField, addDatasetFromFile } from './Sidebar';
 
-/** A crash left a working copy behind: offer it back (5.11). */
+/** A crash left a working copy behind: offer it back (5.11), or say why it can't open. */
 function Restore() {
   const recoverable = useRecoverable();
   const [hidden, setHidden] = useState<string[]>([]);
@@ -29,11 +29,19 @@ function Restore() {
           <Button variant="quiet" onClick={() => { setHidden([...hidden, r.projectId]); }}>
             Not now
           </Button>
-          <Button onClick={() => { attempt(actions.restoreProject(r.projectId)); }}>Restore</Button>
+          {r.refused === undefined && <Button onClick={() => { attempt(actions.restoreProject(r.projectId)); }}>Restore</Button>}
         </>
       }
     >
-      Ceteris closed before <b>{r.name}</b> was saved. Its work up to {new Date(r.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} can be restored.
+      {r.refused === undefined ? (
+        <>
+          Ceteris closed before <b>{r.name}</b> was saved. Its work up to {new Date(r.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} can be restored.
+        </>
+      ) : (
+        <>
+          <b>{r.name}</b>: {r.refused}
+        </>
+      )}
     </Notice>
       ))}
     </div>

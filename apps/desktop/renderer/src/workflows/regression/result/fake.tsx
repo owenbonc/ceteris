@@ -47,6 +47,10 @@ const concluded = (small: boolean, [model, hc3]: [boolean, boolean]) =>
 export const secrets = ['0.432', '0.032', '0.312', '0.512', '0.6543', '0.6432', '65.43', '54.05'];
 
 export const state = {
+  /** The variable of interest, whose numbers are the hidden ones (educOf's). */
+  focus: 'educ',
+  /** The regressors whose values the engine finds are exactly 0 and 1. */
+  zeroOne: ['female'],
   n: 526,
   mainP: 0.03217,
   mainHc3P: 0.03321,
@@ -99,7 +103,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
       const small = payload.smallSample === true && spec.se !== 'cluster';
       const educ = educOf(spec);
       const coef = (term: string) =>
-        term === 'educ'
+        term === state.focus
           ? {
               term,
               estimate: educ.estimate,
@@ -133,6 +137,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         df: n - coefs.length,
         rowsLost: {},
         coefs,
+        binary: spec.regressors.filter((r) => state.zeroOne.includes(r)),
         r2: 0.6543,
         adjR2: 0.6432,
         f: {
@@ -251,6 +256,8 @@ export type Kit = {
 /** Fresh store and globals for each test. */
 export async function setUp(): Promise<Kit> {
   Object.assign(state, {
+    focus: 'educ',
+    zeroOne: ['female'],
     n: 526,
     mainP: 0.03217,
     mainHc3P: 0.03321,
@@ -305,7 +312,7 @@ export async function ready({ store }: Kit): Promise<string> {
   await store.actions.editEstimand(threadId, {
     text: 'Does schooling raise wages?',
     outcome: { column: 'lwage' },
-    focus: { column: 'educ' },
+    focus: { column: state.focus },
     unit: 'person',
     reading: 'causal',
     expected: { sign: '+', at: '2026-12-13T09:00:00.000Z' },

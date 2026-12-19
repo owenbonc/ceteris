@@ -276,8 +276,9 @@ def estimate(
     excludeRows (original row positions, the frame's index).
 
     Every number under spec's SE type, classical SEs beside it, and the hc3 column when follows_hc3. Each coefficient's
-    conclusion: significant at 5 percent and borderline under rule 10. mde: under the SE the conclusion follows, in the
-    unit and at the means mde_form reads from recipes (Model's) and columns (the loaded columns', by frame name).
+    conclusion: significant at 5 percent and borderline under rule 10. binary: the regressors whose values in the
+    estimation sample are exactly 0 and 1, read as two groups compared (5.7). mde: under the SE the conclusion follows,
+    in the unit and at the means mde_form reads from recipes (Model's) and columns (the loaded columns', by frame name).
     Raises EngineError("collinear", terms=[...]) on perfect collinearity (MLR.3).
     """
     if focus not in spec["regressors"]:
@@ -299,6 +300,7 @@ def estimate(
         "df": inference_df(f.model),
         "rowsLost": f.sample.lost,
         "coefs": coefs,
+        "binary": [t for t in terms if set(f.sample.exog[t].unique()) == {0, 1}],
         "r2": float(f.model.rsquared),
         "adjR2": float(f.model.rsquared_adj),
         "f": {

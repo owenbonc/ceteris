@@ -3,6 +3,7 @@
 import type { ColumnRecipe, ModelSpec, RunView, TermRecipe } from '@ceteris/contracts';
 import { recipeIn } from './helperRequests';
 import { listed } from './hypothesis';
+import { perStep } from './helpers';
 import { formats, type Precision } from './ResultsTable';
 
 export type MdeNames = {
@@ -11,7 +12,7 @@ export type MdeNames = {
   /** The outcome and the focus before their logs (wage for lwage), each its own name when not a log. */
   outcomeLevel: string;
   focusLevel: string;
-  /** The 0-or-1 variables among them: binary columns and the dummies built in Model. */
+  /** The run's 0/1 regressors, as the engine found them (RunView.binary). */
   dummies: string[];
 };
 
@@ -21,9 +22,8 @@ export function levelOf(name: string, recipes: TermRecipe[], loaded: Record<stri
   return recipe?.kind === 'log' ? recipe.inputs[0] : name;
 }
 
-/** The names mdeReading needs for a run, from the model's recipes, the loaded columns' and the binary columns' frame names. */
-export function mdeNames(spec: Pick<ModelSpec, 'outcome'>, focus: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>, binary: string[]): MdeNames {
-  const dummies = [...binary, ...recipes.flatMap((r) => (r.kind === 'dummies' ? r.params.dummies.map((d) => d.name) : []))];
+/** The names mdeReading needs for a run, from the model's recipes, the loaded columns' and the run's 0/1 regressors. */
+export function mdeNames(spec: Pick<ModelSpec, 'outcome'>, focus: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>, dummies: string[]): MdeNames {
   return { outcome: spec.outcome, focus, outcomeLevel: levelOf(spec.outcome, recipes, loaded), focusLevel: levelOf(focus, recipes, loaded), dummies };
 }
 
@@ -32,7 +32,7 @@ export function mdeReading(mde: RunView['mde'], names: MdeNames, precision: Prec
   const f = formats(precision);
   const v = f.value(mde.value);
   const { outcome, focus, outcomeLevel, focusLevel, dummies } = names;
-  const per = dummies.includes(focus) ? `with ${focus} 1 against 0` : `per one more ${focus}`;
+  const per = perStep(focus, dummies.includes(focus));
   const reading = {
     level: `${v} of ${outcome} ${per}`,
     percent: `about ${f.percent(mde.value)}% of ${outcomeLevel} ${per}`,

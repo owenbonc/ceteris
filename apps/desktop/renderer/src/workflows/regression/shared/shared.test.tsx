@@ -40,6 +40,7 @@ const revealed = (runId: string, focus: string): RunView => ({
   n: 526,
   df: 522,
   rowsLost: {},
+  binary: [],
   seType: 'HC1',
   mde: { value: 0.02, se: 0.0074, unit: 'level' },
   coefs: [
@@ -56,6 +57,7 @@ const hidden = (runId: string): RunView => ({
   n: 526,
   df: 521,
   rowsLost: { tenure: 3 },
+  binary: [],
   seType: 'HC1',
   mde: { value: 0.02, se: 0.0074, unit: 'level' },
   coefs: [{ state: 'hidden', term: 'educ', se: 0.0074, classicalSe: 0.0072 }, shownCoef('exper', 0.0271), shownCoef('tenure', 0.0169), shownCoef('const', 0.3101)],
@@ -69,6 +71,7 @@ const seOnly = (runId: string): RunView => ({
   n: 526,
   df: 522,
   rowsLost: {},
+  binary: [],
   seType: 'HC3',
   mde: { value: 0.02, se: 0.0074, unit: 'level' },
   coefs: [
@@ -327,7 +330,7 @@ describe('Helpers', () => {
   const shownHelpers = (items: HelperItem[], props: Partial<Parameters<typeof Helpers>[0]> = {}) =>
     render(
       <TipProvider>
-        <Helpers helpers={items} {...props} />
+        <Helpers helpers={items} binary={new Set()} {...props} />
       </TipProvider>,
     );
 
@@ -399,5 +402,24 @@ describe('Helpers', () => {
     );
     expect(rowsOf(document.body).map((row) => row[0])).toEqual(['Reading', 'Effect of one more educ at female = 0', 'Effect of one more educ at female = 1']);
     expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  test('a 0/1 term reads as its two groups compared, never as one more of it (5.7)', () => {
+    shownHelpers(
+      [
+        logs('female'),
+        {
+          request: { kind: 'interaction', term: 'female', by: 'educ', interaction: 'female_educ', at: [12] },
+          view: { state: 'shown', kind: 'interaction', effects: [{ at: 12, estimate: -0.3, ...ci }] },
+        },
+      ],
+      { binary: new Set(['female']), precision: 'full' },
+    );
+    expect(rowsOf(document.body).map((row) => row[0])).toEqual([
+      'Reading',
+      'female = 1 against female = 0: % change in the outcome',
+      'female = 1 against female = 0: exact % change',
+      'Effect of female = 1 against female = 0 at educ = 12',
+    ]);
   });
 });

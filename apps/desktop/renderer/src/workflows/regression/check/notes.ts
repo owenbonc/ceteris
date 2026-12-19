@@ -12,7 +12,7 @@ export const LIST_NOTES: Note[] = [
   ],
   [
     'Minimum detectable effect',
-    'The smallest effect this model could reliably detect: 2.8 times the standard error of your variable of interest, for a 5 percent two-sided test with 80 percent power. Neither number gives away the sign or the size of the estimate.',
+    'The smallest effect this model could reliably detect: 2.8 times the standard error of your variable of interest, for a 5 percent two-sided test with 80 percent power. With a square or an interaction, it is the standard error of its effect at the averages the line names. Neither number gives away the sign or the size of the estimate.',
   ],
   ['Locking', 'marks this model as your answer and shows its result. It is never blocked; the report lists what was still open.'],
 ];

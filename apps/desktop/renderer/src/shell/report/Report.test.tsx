@@ -78,6 +78,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
         df: 520,
         rowsLost: {},
         coefs,
+        binary: spec.regressors.filter((r) => r === 'female'),
         r2: s.r2,
         adjR2: s.r2 - 0.001,
         f: { stat: 65.43 * k, p: 0.00001, df: [k, 520], robust: true },

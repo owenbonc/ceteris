@@ -133,6 +133,45 @@ def test_bytes_that_are_not_that_format_are_an_unreadable_file(data, fmt):
     assert raised.value.kind == "unreadable-file"
 
 
+@pytest.mark.parametrize(
+    ("data", "fmt", "message"),
+    [
+        (xlsx([]), "xlsx", "The workbook's first sheet is empty."),
+        (xlsx([["wage", "educ"]]), "xlsx", "The workbook's first sheet has column names but no rows."),
+        (b"", "csv", "The CSV file is empty."),
+        (b"\n\n", "csv", "The CSV file is empty."),
+        (b"wage,educ\n", "csv", "The CSV file has column names but no rows."),
+        (dta(pd.DataFrame({"wage": [0.0]}).iloc[:0], {}), "dta", "The .dta file has variables but no rows."),
+    ],
+)
+def test_a_file_with_nothing_to_load_is_refused_naming_what_is_empty(data, fmt, message):
+    with pytest.raises(EngineError) as raised:
+        io.read_file(data, fmt)
+    assert (raised.value.kind, str(raised.value)) == ("unreadable-file", message)
+
+
+@pytest.mark.parametrize(
+    ("data", "fmt"),
+    [
+        (b"wage,educ\n3.1,12\n", "csv"),
+        (xlsx([["wage", "educ"], [3.1, 12]]), "xlsx"),
+        (dta(pd.DataFrame({"wage": [3.1], "educ": [12.0]}), {}), "dta"),
+    ],
+)
+def test_a_file_with_column_names_and_one_row_loads_that_row(data, fmt):
+    frame = io.read_file(data, fmt).frame
+    assert (list(frame.columns), frame.to_numpy().tolist()) == (["wage", "educ"], [[3.1, 12.0]])
+
+
+def test_an_empty_workbook_adds_nothing_to_the_engine():
+    empty = xlsx([])
+    refused = {"kind": "unreadable-file", "message": "The workbook's first sheet is empty."}
+    answer = ask("loadDataset", {"name": "empty.xlsx", "format": "xlsx"}, empty)
+    assert answer == {"id": "r1", "ok": False, "error": refused}
+    held = ask("compareRows", {"a": hashlib.sha256(empty).hexdigest(), "b": "x"})
+    assert held["error"]["kind"] == "missing-dataset"
+
+
 def test_an_xlsx_reads_its_first_sheet_with_only_empty_cells_missing():
     workbook = xlsx([["wage", "answer", 1999], [3.1, "NA", 1], [None, "None", 2], [4, None, 3]])
     frame = io.read_file(workbook, "xlsx").frame
@@ -444,7 +483,7 @@ def test_a_square_filled_only_in_the_last_rows_is_a_square(wage1):
     assert recipes(pd.DataFrame({"exper": wage1.exper, "late": late}))["late"] == ("power", ["exper"], {"power": 2})
 
 
-def test_a_clean_filter_that_keeps_no_row_or_a_file_of_headers_only_answers_zero_rows():
+def test_a_clean_filter_that_keeps_no_row_answers_zero_rows():
     meta = ask("loadDataset", {"name": "t.csv", "format": "csv"}, b"x,xsq\n1,1\n2,4\n3,9\n")["result"]
     nothing = {"id": "b1", "enabled": True, "kind": "filter", "params": {"column": "x", "op": ">", "value": 10}}
     built = ask("applyPipeline", {"dataset": meta["hash"], "clean": [nothing], "terms": []})
@@ -456,7 +495,6 @@ def test_a_clean_filter_that_keeps_no_row_or_a_file_of_headers_only_answers_zero
     }
     expected = {"id": "r1", "ok": True, "result": {"built": [], "releasable": []}}
     assert ask("builtFromFocus", {"key": key, "focus": ["x"], "released": []}) == expected
-    assert ask("loadDataset", {"name": "e.csv", "format": "csv"}, b"x,xsq\n")["result"]["rows"] == 0
 
 
 @pytest.mark.parametrize("name", protocol.SAMPLES)

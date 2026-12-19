@@ -162,6 +162,7 @@ function fakeEngine(built: Record<string, string[]>) {
         df: 200 - spec.regressors.length - 1,
         rowsLost: { educ: 3 },
         coefs: ['const', ...spec.regressors].map(coef),
+        binary: [],
         r2: secret(),
         adjR2: secret(),
         f: { stat: secret(), p: secret(), df: [2, 520], robust: true, classical: { statistic: secret(), p: secret() }, hc3: { statistic: secret(), p: secret() } },
