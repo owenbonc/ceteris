@@ -467,7 +467,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
       title={
         <>
           Results{' '}
-          <span className="res-run muted nm">
+          <span className="res-run muted nm" title={`Run ${String(number(run))}: ${runName(project, run)}`}>
             Run {number(run)}: {runName(project, run)}
           </span>
           {run.lookedAt && (
