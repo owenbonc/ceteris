@@ -174,81 +174,87 @@ test('the folds are kept when the app is opened again, with nothing under either
 
 test('inside the open project nothing folds by itself, each row opens its last step, and both come back after a restart', async () => {
   await open('wages');
-  const estimand = sidebar().getByRole('button', { name: /^Among full-time workers/ });
-  const wage1 = sidebar().getByRole('button', { name: 'WAGE1', exact: true });
-  const top = page.locator('.top').getByRole('heading', { level: 1 });
-  await expect(top).toHaveText('Check', { timeout: 60_000 });
+  // Functions, since a restart gives a new page.
+  const estimand = () => sidebar().getByRole('button', { name: /^Among full-time workers/ });
+  const wage1 = () => sidebar().getByRole('button', { name: 'WAGE1', exact: true });
+  const top = () => page.locator('.top').getByRole('heading', { level: 1 });
+  await expect(top()).toHaveText('Check', { timeout: 60_000 });
   await expect(sidebar().getByRole('button', { name: 'Datasets' })).toHaveAttribute('aria-expanded', 'true');
   await expect(sidebar().getByRole('button', { name: 'Estimands' })).toHaveAttribute('aria-expanded', 'true');
-  await expect(estimand).toHaveAttribute('aria-expanded', 'true');
-  await expect(estimand.locator('xpath=..').locator('.steps > .nav')).toHaveText(['Estimand', 'Model', 'Check']);
+  await expect(estimand()).toHaveAttribute('aria-expanded', 'true');
+  await expect(estimand().locator('xpath=..').locator('.steps > .nav')).toHaveText(['Estimand', 'Model', 'Check']);
   await shoot('sidebar-both-sections-open', '.side');
 
-  await wage1.click();
-  await expect(top).toHaveText('Data');
-  await expect(estimand).toHaveAttribute('aria-expanded', 'true');
+  await wage1().click();
+  await expect(top()).toHaveText('Data');
+  await expect(estimand()).toHaveAttribute('aria-expanded', 'true');
   await sidebar().getByRole('button', { name: 'Summary', exact: true }).click();
-  await expect(top).toHaveText('Summary');
-  await estimand.click();
-  await expect(top).toHaveText('Check');
-  await wage1.click();
-  await expect(top).toHaveText('Summary');
+  await expect(top()).toHaveText('Summary');
+  await estimand().click();
+  await expect(top()).toHaveText('Check');
+  await wage1().click();
+  await expect(top()).toHaveText('Summary');
   await shoot('sidebar-dataset-and-estimand-open', '.side');
   await sidebar().getByRole('button', { name: 'Estimands' }).click();
-  await expect(estimand).toHaveCount(0);
+  await expect(estimand()).toHaveCount(0);
   // Kept in the app's settings, by project, never in its file.
   await expect.poll(async () => (await invoke(page, 'settings:get')).projectViews.wages?.open).not.toContain('estimands');
 
   await ceteris.close();
   await start();
   await open('wages');
-  await expect(top).toHaveText('Summary', { timeout: 60_000 });
+  await expect(top()).toHaveText('Summary', { timeout: 60_000 });
   await expect(sidebar().getByRole('button', { name: 'Estimands' })).toHaveAttribute('aria-expanded', 'false');
-  await expect(wage1).toHaveAttribute('aria-expanded', 'true');
+  await expect(wage1()).toHaveAttribute('aria-expanded', 'true');
   await sidebar().getByRole('button', { name: 'Estimands' }).click();
-  await estimand.click();
-  await expect(top).toHaveText('Check');
+  await estimand().click();
+  await expect(top()).toHaveText('Check');
 });
 
 test('the sidebar resizes from its edge between 220 and 420 points and keeps its width; the window stops at 1024 × 640', async () => {
-  const handle = sidebar().getByRole('separator', { name: 'Resize the sidebar' });
+  const handle = () => sidebar().getByRole('separator', { name: 'Resize the sidebar' });
   const width = () => sidebar().evaluate((side) => Math.round((side as unknown as { getBoundingClientRect(): Box }).getBoundingClientRect().width));
-  await expect(handle).toHaveAttribute('aria-valuenow', '272');
-  const box = await handle.boundingBox();
+  await expect(handle()).toHaveAttribute('aria-valuenow', '272');
+  const box = await handle().boundingBox();
   if (!box) throw new Error('The handle is not on screen.');
   const drag = async (by: number) => {
-    const from = await handle.boundingBox();
+    // Away from the rows first, so no row's tooltip is open over the edge.
+    await page.mouse.move(800, 400);
+    await expect(page.locator('.tip')).toHaveCount(0);
+    const from = await handle().boundingBox();
     if (!from) throw new Error('The handle is not on screen.');
+    // A step's view transition covers the page until it ends; the edge takes the press once it is the handle again.
+    await expect.poll(() => page.evaluate(([x, y]) => (globalThis as unknown as { document: { elementFromPoint(x: number, y: number): { className: string } | null } }).document.elementFromPoint(x, y)?.className, [from.x + from.width / 2, from.y + 200])).toBe('side-handle');
     await page.mouse.move(from.x + from.width / 2, from.y + 200);
     await page.mouse.down();
     await page.mouse.move(from.x + from.width / 2 + by, from.y + 200, { steps: 6 });
     await page.mouse.up();
   };
   await drag(80);
-  await expect(handle).toHaveAttribute('aria-valuenow', '352');
+  await expect(handle()).toHaveAttribute('aria-valuenow', '352');
   expect(await width()).toBe(352);
   await shoot('sidebar-wide');
   await drag(400);
-  await expect(handle).toHaveAttribute('aria-valuenow', '420');
-  await handle.focus();
+  await expect(handle()).toHaveAttribute('aria-valuenow', '420');
+  await handle().focus();
   await page.keyboard.press('ArrowLeft');
-  await expect(handle).toHaveAttribute('aria-valuenow', '404');
-  await handle.dblclick();
-  await expect(handle).toHaveAttribute('aria-valuenow', '272');
+  await expect(handle()).toHaveAttribute('aria-valuenow', '404');
+  await handle().dblclick();
+  await expect(handle()).toHaveAttribute('aria-valuenow', '272');
   await drag(-400);
-  await expect(handle).toHaveAttribute('aria-valuenow', '220');
+  await expect(handle()).toHaveAttribute('aria-valuenow', '220');
   await shoot('sidebar-narrow');
-  await handle.focus();
+  await handle().focus();
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowRight');
-  await expect(handle).toHaveAttribute('aria-valuenow', '252');
+  await expect(handle()).toHaveAttribute('aria-valuenow', '252');
   await expect.poll(async () => (await invoke(page, 'settings:get')).sidebarWidth).toBe(252);
 
   await ceteris.close();
   await start();
-  await expect(handle).toHaveAttribute('aria-valuenow', '252');
+  await expect(handle()).toHaveAttribute('aria-valuenow', '252');
   expect(await width()).toBe(252);
-  await handle.dblclick();
+  await handle().dblclick();
   await expect.poll(async () => (await invoke(page, 'settings:get')).sidebarWidth).toBe(272);
   expect(await ceteris.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getMinimumSize())).toEqual([1024, 640]);
 });

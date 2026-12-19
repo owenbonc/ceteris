@@ -201,7 +201,7 @@ test('a group’s plus starts a project filed in it: the start screen’s picker
 test('File › Open sample dataset adds the sample to the open project', async () => {
   await openSample({ ceteris, page }, 'hprice1');
   await shot('sample-added-1512');
-  await expect(sidebar().locator('.stg', { hasText: 'HPRICE1' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(sidebar().getByRole('button', { name: 'HPRICE1', exact: true })).toHaveAttribute('aria-expanded', 'true');
   expect(errors).toEqual([]);
 });
 

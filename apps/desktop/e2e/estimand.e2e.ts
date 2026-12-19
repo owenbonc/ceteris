@@ -320,9 +320,9 @@ test('releasing a nested control shows its result before the lock, through the e
   await expect(estimate('hours')).toHaveText(/\d/, { timeout: 60_000 });
   for (const name of ['size', 'lspend']) await expect(estimate(name)).toHaveText('');
 
-  const schools = sidebar().getByRole('button', { name: `${text} On schools.csv.` });
-  if ((await schools.getAttribute('aria-expanded')) !== 'true') await schools.click();
-  await schools.locator('xpath=..').getByRole('button', { name: 'Estimand', exact: true }).click();
+  const row = sidebar().getByRole('button', { name: `${text} On schools.csv.` });
+  if ((await row.getAttribute('aria-expanded')) !== 'true') await row.click();
+  await row.locator('xpath=..').getByRole('button', { name: 'Estimand', exact: true }).click();
   const built = page.getByRole('region', { name: 'Are there other terms built from spend?' });
   await expect(built.getByRole('listitem').filter({ hasText: 'size' })).toContainText('every value falls inside one group of spend', { timeout: 30_000 });
   await expect(built.getByRole('listitem').filter({ hasText: 'lspend' }).getByRole('checkbox')).toHaveCount(0);
