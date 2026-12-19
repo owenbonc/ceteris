@@ -20,6 +20,8 @@ import { History } from '../../../shell/history/History';
 import { focusIn } from '../result/locked';
 import {
   ASKS,
+  atDummyValues,
+  binaryNames,
   CardNote,
   Helpers,
   ResultsTable,
@@ -208,7 +210,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     setHelpers([]);
     if (!run || !frame || !shown) return;
     let live = true;
-    const requests = helperRequests(run.spec, frame.terms, columnRecipes(dataset.meta.columns, frame.clean), runFocus);
+    const requests = atDummyValues(helperRequests(run.spec, frame.terms, columnRecipes(dataset.meta.columns, frame.clean), runFocus), binaryNames(dataset.meta.columns, frame.clean, frame.terms));
     void Promise.allSettled(
       requests.map(async (request) => ({
         request,

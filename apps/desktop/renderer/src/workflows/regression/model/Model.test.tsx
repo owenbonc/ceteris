@@ -166,6 +166,8 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       };
     }
     case 'helper':
+      if ((payload.helper as { kind: string }).kind === 'interaction')
+        return { kind: 'interaction', effects: [0, 1].map((at) => ({ at, estimate: 0.0123 + at, se: 0.001, ci: [0.0103 + at, 0.0143 + at] })) };
       return {
         kind: 'quadratic',
         at: 12.56,
@@ -976,6 +978,20 @@ describe('Model', () => {
       expect(line()).toEqual(['educ', 'exper', 'female']);
     });
     vi.restoreAllMocks();
+  });
+
+  test('an interaction with a 0/1 variable reads at 0 and at 1, with no value to pick (5.5)', async () => {
+    const threadId = await ready();
+    await store.actions.changeTerms(hash, (terms) => [...terms, { id: 'xf', name: 'experfemale', kind: 'interaction', inputs: ['exper', 'female'], params: {} }]);
+    show(threadId);
+    await add('exper');
+    await add('female');
+    await add('experfemale');
+    await estimate();
+    expect(asked.filter((a) => a.type === 'helper').map((a) => a.payload.helper)).toContainEqual({ kind: 'interaction', term: 'exper', by: 'female', interaction: 'experfemale', at: [0, 1] });
+    expect(await screen.findByText(/Effect of one more exper at female = 0/)).toBeTruthy();
+    expect(screen.getByText(/Effect of one more exper at female = 1/)).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: /to read the effect at/ })).toBeNull();
   });
 
   test('tests are asked from the Specification tests card alone, whose empty state says there are none yet (5.5)', async () => {
