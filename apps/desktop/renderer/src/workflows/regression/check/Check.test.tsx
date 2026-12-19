@@ -612,6 +612,27 @@ describe('Check', () => {
     expect(lock.mock.calls[0]?.[2]).toEqual(['mlr1', 'mlr2', 'mlr4', 'mlr5', 'mlr6']);
   });
 
+  test('rule 5: the residual plot carries no values on its axes until the lock, then its ends and 0', async () => {
+    const threadId = await ready();
+    const before = show(threadId);
+    await settled();
+    const user = userEvent.setup();
+    const ticks = async () => {
+      await user.click(row('MLR.1 Linear'));
+      const card = await screen.findByRole('dialog');
+      await waitFor(() => {
+        expect(card.querySelector('svg.plot')).not.toBeNull();
+      });
+      return [...card.querySelectorAll('.plot-ticks text')].map((t) => t.textContent);
+    };
+    expect(await ticks()).toEqual([]);
+    before.unmount();
+    await store.actions.lock(threadId, store.shownRun(threadId)?.id ?? '', []);
+    show(threadId);
+    await settled();
+    expect(await ticks()).toEqual(['−0.200', '0.150', '0.000', '1.000', '4.000']);
+  });
+
   test('after the lock the step offers Unlock plainly: one unlock of this estimand and no other action, then Lock and see result again', async () => {
     const threadId = await ready();
     show(threadId);

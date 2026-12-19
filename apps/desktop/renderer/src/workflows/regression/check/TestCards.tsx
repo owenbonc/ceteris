@@ -136,13 +136,13 @@ function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Tes
   );
 }
 
-function ResidualPlot({ diagnose, label }: { diagnose: DiagnoseResult | null; label: string }) {
+function ResidualPlot({ diagnose, view, label }: { diagnose: DiagnoseResult | null; view: RunView; label: string }) {
   if (!diagnose) return <Skeleton width="100%" height={200} />;
   return (
     <section className="check-sec">
       <h3 className="check-lab">Residuals against fitted values</h3>
-      {/* No ticks: the raw residuals' and fitted values' scales would let the fit, and so R², be read before the lock (rule 5). */}
-      <Scatter label={label} x={diagnose.fitted} y={diagnose.residuals} xLabel="fitted values" yLabel="residuals" lines={[{ kind: 'zero' }]} />
+      {/* Ticks only once the result shows: the raw residuals' and fitted values' scales would let the fit, so R², be read before (rule 5). */}
+      <Scatter label={label} x={diagnose.fitted} y={diagnose.residuals} xLabel="fitted values" yLabel="residuals" lines={[{ kind: 'zero' }]} ticks={view.visibility !== 'hidden'} />
     </section>
   );
 }
@@ -154,7 +154,7 @@ export function Mlr1({ evidence: { view, tests, diagnose }, precision }: { evide
       <Lead card="mlr1" tests={tests} view={view} />
       {precision === 'full' && <ExpandedReadings card="mlr1" tests={tests} />}
       <TestTable kinds={['reset']} tests={tests} view={view} precision={precision} />
-      {precision === 'display' && <ResidualPlot diagnose={diagnose} label="Scatter of the residuals against the fitted values, with a dashed line at zero." />}
+      {precision === 'display' && <ResidualPlot diagnose={diagnose} view={view} label="Scatter of the residuals against the fitted values, with a dashed line at zero." />}
     </>
   );
 }
@@ -295,6 +295,7 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
       {precision === 'display' && (
         <ResidualPlot
           diagnose={diagnose}
+          view={view}
           label="Scatter of the residuals against the fitted values, with a dashed line at zero. A fan that opens to the right means the spread grows with the fitted value."
         />
       )}
