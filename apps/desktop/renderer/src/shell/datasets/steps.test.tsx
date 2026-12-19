@@ -208,6 +208,15 @@ describe('Clean', () => {
     expect(changed()).toEqual([rename, { ...filter, enabled: false }]);
   });
 
+  test('a pipeline line cut short by its width keeps its whole text in a tooltip', async () => {
+    open([filter]);
+    show(<Clean dataset={hash} />);
+    const original = await screen.findByText('wage1.csv, never changed');
+    expect(original.getAttribute('title')).toBe('wage1.csv, never changed');
+    const block = await screen.findByText(/^hourly_wage < 20 · /);
+    expect(block.getAttribute('title')).toBe(block.textContent);
+  });
+
   test('two quick switches both land: each change is built from the pipeline the one before it left', async () => {
     const user = userEvent.setup();
     open([rename, filter]);

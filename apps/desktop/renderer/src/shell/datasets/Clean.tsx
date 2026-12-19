@@ -386,6 +386,7 @@ function Pipeline({
       {rows !== null && meta.rows > 0 && <span style={{ width: `${String((rows / meta.rows) * 100)}%` }} />}
     </span>
   );
+  const original = `${datasetLabel(meta)}, never changed`;
   const count = (rows: number | null) => (rows === null ? <Skeleton width={36} className="ds-inline-sk" /> : formatCount(rows));
   return (
     <ol className="cl-flow" ref={list}>
@@ -393,7 +394,9 @@ function Pipeline({
         <Icon name="tbl" small />
         <span className="cl-row-text">
           <b>Original data</b>
-          <span className="small muted">{datasetLabel(meta)}, never changed</span>
+          <span className="small muted nm" title={original}>
+            {original}
+          </span>
         </span>
         {bar(meta.rows)}
         <span className="cl-count tn">{formatCount(meta.rows)}</span>
@@ -402,6 +405,7 @@ function Pipeline({
         const effect = effects?.find((e) => e.block === block.id);
         const name = KIND_NAMES[block.kind];
         const outcome = session ? filtersOutcome(session.project, meta.hash, block, i) : false;
+        const detail = `${blockParams(block)} · ${block.enabled ? effectText(block, effect) : 'off'}`;
         return (
           <li
             key={block.id}
@@ -454,8 +458,8 @@ function Pipeline({
             </button>
             <button type="button" className="cl-row-text cl-open" onClick={() => { onSelect(block.id); }} aria-current={block.id === selected ? 'true' : undefined}>
               <b>{name}</b>
-              <span className="small muted">
-                {blockParams(block)} · {block.enabled ? effectText(block, effect) : 'off'}
+              <span className="small muted nm" title={detail}>
+                {detail}
               </span>
               {outcome && (
                 <span className="small cl-warn">
