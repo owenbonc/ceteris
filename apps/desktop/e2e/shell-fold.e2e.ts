@@ -273,10 +273,27 @@ test('the sidebar resizes from its edge between 220 and 420 points and keeps its
   await handle().focus();
   await page.keyboard.press('ArrowLeft');
   await expect(handle()).toHaveAttribute('aria-valuenow', '404');
+  // Diagnostic for the Linux-only loss of this drag: the failure prints the width, the selection and the events seen.
+  await page.evaluate(() => {
+    const g = globalThis as unknown as { log: string[]; document: { querySelector(s: string): unknown; addEventListener(t: string, f: (e: { target: { className?: string; nodeName: string }; pointerType?: string; buttons?: number }) => void, capture: boolean): void } };
+    g.log = [];
+    const handle = g.document.querySelector('.side-handle');
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture', 'mousedown', 'mouseup', 'dragstart', 'selectstart', 'dblclick'])
+      g.document.addEventListener(type, (e) => {
+        const name = `${type}${e.target === handle ? '' : `@${e.target.className || e.target.nodeName}`}${e.buttons === undefined ? '' : `:${String(e.buttons)}`}`;
+        if (g.log.at(-1) !== name) g.log.push(name);
+      }, true);
+  });
   await handle().dblclick();
   await expect(handle()).toHaveAttribute('aria-valuenow', '272');
+  const selection = await page.evaluate(() => {
+    const s = (globalThis as unknown as { getSelection(): { type: string; toString(): string } }).getSelection();
+    return `${s.type}:${JSON.stringify(s.toString().slice(0, 20))}`;
+  });
   await drag(-400);
-  await expect(handle()).toHaveAttribute('aria-valuenow', '220');
+  await expect
+    .poll(async () => `${String(await handle().getAttribute('aria-valuenow'))} ${selection} ${await page.evaluate(() => (globalThis as unknown as { log: string[] }).log.join(' '))}`)
+    .toMatch(/^220 /);
   await shoot('sidebar-narrow');
   await handle().focus();
   await page.keyboard.press('ArrowRight');
