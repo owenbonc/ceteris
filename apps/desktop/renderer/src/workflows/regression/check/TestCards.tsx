@@ -1,8 +1,9 @@
 // The testable cards' bodies (MLR.1, MLR.3, MLR.5, MLR.6) and the influential points, from the run's masked view, its
 // diagnostics and the engine's diagnose result. Each leads with a short line in words; numbers follow, in section 10's
-// formats or to 8 significant digits in the expanded view. A long table scrolls inside itself under its pinned headings.
+// formats or to 8 significant digits in the expanded view. A long table scrolls inside itself under its pinned headings,
+// in whole rows.
 import type { DiagnoseResult, RunView, TestKind, TestView } from '@ceteris/contracts';
-import { Fragment } from 'react';
+import { Fragment, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Skeleton } from '../../../ui/card';
 import { Teach } from '../../../ui/explain';
 import { formatCount, formatP, formatStat, formatValue } from '../../../ui/format';
@@ -178,7 +179,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
   const vif = (
     <section className="check-sec shrink">
       <h3 className="check-lab">Variance inflation, by term</h3>
-      <div className="scroll">
+      <RowScroll>
         <Table className="vif">
           <thead>
             <tr>
@@ -204,7 +205,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
             ))}
           </tbody>
         </Table>
-      </div>
+      </RowScroll>
     </section>
   );
   const reasons = diagnose.pairs.map(({ terms: [a, b] }) => related(a, b));
@@ -212,7 +213,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
   const pairs = diagnose.pairs.length > 0 && (
     <section className="check-sec">
       <h3 className="check-lab">Closest pairs</h3>
-      <div className="scroll">
+      <RowScroll>
         <Table>
           <thead>
             <tr>
@@ -233,7 +234,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
             ))}
           </tbody>
         </Table>
-      </div>
+      </RowScroll>
     </section>
   );
   return (
@@ -279,7 +280,7 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
         </div>
         <section className="check-sec shrink">
           <h3 className="check-lab">Standard errors</h3>
-          <div className="scroll">
+          <RowScroll>
             <Table>
               <thead>
                 <tr>
@@ -300,7 +301,7 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
                 ))}
               </tbody>
             </Table>
-          </div>
+          </RowScroll>
         </section>
       </div>
       {precision === 'display' && (
@@ -390,7 +391,7 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
       {rows.length > 0 && (
         <section className="check-sec shrink">
           <h3 className="check-lab">{rows.length > MOST_FLAGGED ? `The ${String(MOST_FLAGGED)} largest` : 'Above the cut-off'}</h3>
-          <div className="scroll">
+          <RowScroll>
             <Table>
               <thead>
                 <tr>
@@ -411,10 +412,45 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
                 ))}
               </tbody>
             </Table>
-          </div>
+          </RowScroll>
         </section>
       )}
       <p className="small muted">Once the model is locked, Robustness can show the estimate without these points beside the main result. They stay in the main model.</p>
     </>
+  );
+}
+
+/**
+ * A table's scrolling box, cut to its header and the whole rows that fit and snapping to them, so no row shows cut in
+ * half (C11). It refits when the panel or the table changes size.
+ */
+function RowScroll({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    const fit = () => {
+      box.style.maxHeight = '';
+      const head = box.querySelector('thead')?.getBoundingClientRect().height ?? 0;
+      let used = head;
+      for (const row of box.querySelectorAll('tbody tr')) {
+        const height = row.getBoundingClientRect().height;
+        if (used + height > box.clientHeight) break;
+        used += height;
+      }
+      box.style.scrollPaddingTop = `${String(head)}px`;
+      // With no whole row room, or every row in view, the box keeps the height the layout gives it.
+      if (used > head && used < box.scrollHeight) box.style.maxHeight = `${String(used)}px`;
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(box.closest('.peek-wrap, .xcard') ?? box);
+    const table = box.querySelector('table');
+    if (table) observer.observe(table);
+    return () => { observer.disconnect(); };
+  }, []);
+  return (
+    <div ref={ref} className="scroll scroll-rows">
+      {children}
+    </div>
   );
 }

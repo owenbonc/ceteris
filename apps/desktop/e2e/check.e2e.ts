@@ -285,6 +285,38 @@ test('WAGE1: locking a different model after a look asks Why switch, and the ans
   expect(pairs?.rows).toBe(3);
   expect(pairs && pairs.scroll <= pairs.client).toBe(true);
   for (const th of await peek().locator('th').all()) await expect(th).toHaveCSS('overflow-wrap', 'normal');
+  // The VIF table snaps to whole rows: at rest and after each page, no row shows cut, and the keyboard reaches the last.
+  type Rect = { top: number; bottom: number };
+  type El = { getBoundingClientRect: () => Rect; querySelector: (s: string) => El | null; querySelectorAll: (s: string) => Iterable<El> };
+  const cut = () =>
+    scrolls.first().evaluate((box: El) => {
+      const port = box.getBoundingClientRect();
+      const top = box.querySelector('thead')?.getBoundingClientRect().bottom ?? port.top;
+      // A row is cut when it crosses the header's bottom or the box's bottom; 1 px of rounding is allowed.
+      return [...box.querySelectorAll('tbody tr')].filter((tr) => {
+        const r = tr.getBoundingClientRect();
+        return (r.top < top - 1 && r.bottom > top + 1) || (r.top < port.bottom - 1 && r.bottom > port.bottom + 1);
+      }).length;
+    });
+  const last = peek().locator('.check-sec .scroll').first().locator('tbody tr').last();
+  for (const [w, h] of [[1280, 800], [1512, 945]] as const) {
+    await size(w, h);
+    expect(await cut()).toBe(0);
+    await scrolls.first().focus();
+    await expect(scrolls.first()).toBeFocused();
+    // Up and down move between cards (5.6), so the table pages with Page Down, End and Home.
+    for (let i = 0; i < 2; i++) {
+      await page.keyboard.press('PageDown');
+      await page.waitForTimeout(400);
+      expect(await cut()).toBe(0);
+    }
+    await page.keyboard.press('End');
+    await page.waitForTimeout(600);
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Home');
+    await page.waitForTimeout(600);
+  }
+  await size(1280, 800);
   await shoot('mlr3-21');
   await peek().getByRole('button', { name: 'Expand' }).click();
   await expect(page.locator('.xcard .check-two svg.bar')).toHaveCount(21);

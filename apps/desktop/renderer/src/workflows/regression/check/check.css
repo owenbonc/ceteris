@@ -193,6 +193,12 @@
 .scroll {
   overflow: auto;
 }
+.scroll-rows {
+  scroll-snap-type: y mandatory;
+}
+.scroll-rows tbody tr {
+  scroll-snap-align: start;
+}
 /* A long name in a cell breaks anywhere rather than push a table sideways; a heading breaks only between words. */
 .check-peek .tbl td:not(.num),
 .check-x .tbl td:not(.num) {
