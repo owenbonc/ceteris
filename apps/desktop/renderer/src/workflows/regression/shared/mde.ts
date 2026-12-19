@@ -3,6 +3,7 @@
 import type { ColumnRecipe, ModelSpec, RunView, TermRecipe } from '@ceteris/contracts';
 import { recipeIn } from './helperRequests';
 import { listed } from './hypothesis';
+import { perStep } from './helpers';
 import { formats, type Precision } from './ResultsTable';
 
 export type MdeNames = {
@@ -32,7 +33,7 @@ export function mdeReading(mde: RunView['mde'], names: MdeNames, precision: Prec
   const f = formats(precision);
   const v = f.value(mde.value);
   const { outcome, focus, outcomeLevel, focusLevel, dummies } = names;
-  const per = dummies.includes(focus) ? `with ${focus} 1 against 0` : `per one more ${focus}`;
+  const per = perStep(focus, dummies.includes(focus));
   const reading = {
     level: `${v} of ${outcome} ${per}`,
     percent: `about ${f.percent(mde.value)}% of ${outcomeLevel} ${per}`,

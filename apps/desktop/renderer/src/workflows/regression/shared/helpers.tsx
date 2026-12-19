@@ -19,6 +19,8 @@ export type AtRequest = Extract<HelperRequest, { kind: 'quadratic' | 'interactio
 
 export type HelpersProps = {
   helpers: HelperItem[];
+  /** The 0/1 variables in the run's frame (binaryNames): each reads as its two groups compared, not one more of it. */
+  binary: ReadonlySet<string>;
   /** Beyond 'display' (the expanded view, the exported report), every reading shows open. */
   precision?: Precision;
   /** Reads a helper at another value of x: next is the request to run in place of request (no at: the sample mean). */
@@ -38,6 +40,12 @@ const INLINE = 2;
 /** The value a reading is taken at: a whole number as typed or as a dummy's 0 and 1, else in the card's value format. */
 export const atText = (x: number, format = formatValue) => (Number.isInteger(x) ? formatCount(x) : format(x));
 
+/** One step of x in a reading: one more of it, or for a 0/1 variable its two groups compared (5.7). */
+export const stepOf = (x: string, binary: boolean) => (binary ? `${x} = 1 against ${x} = 0` : `one more ${x}`);
+
+/** "per one more educ", or "for female = 1 against female = 0": what an effect in a reading is per (5.7). */
+export const perStep = (x: string, binary: boolean) => `${binary ? 'for' : 'per'} ${stepOf(x, binary)}`;
+
 /** The request read at x; undefined goes back to the sample mean. */
 function readAt(request: AtRequest, at: number | undefined): AtRequest {
   if (request.kind === 'quadratic') return { kind: 'quadratic', term: request.term, square: request.square, ...(at !== undefined && { at }) };
@@ -47,13 +55,16 @@ function readAt(request: AtRequest, at: number | undefined): AtRequest {
 /** A reading's row: its words, the figure with its SE and intervals, and a field to read it elsewhere. */
 type Reading = { key: string; name: ReactNode; x: WithCi; percent?: boolean; at?: ReactNode };
 
-export function Helpers({ helpers, precision = 'display', onAt }: HelpersProps) {
+export function Helpers({ helpers, binary, precision = 'display', onAt }: HelpersProps) {
   const f = formats(precision);
   const readings: Reading[] = [];
   const teach: { key: string; text: ReactNode }[] = [];
   for (const { request, view } of helpers) {
     if (view.state !== 'shown') continue;
     const key = JSON.stringify(request);
+    const step = stepOf(request.term, binary.has(request.term));
+    // A sentence may start with "One more", never with a capitalised variable name.
+    const Step = step.replace(/^one more/, 'One more');
     if (view.kind === 'quadratic' && request.kind === 'quadratic') {
       readings.push(
         {
@@ -69,7 +80,7 @@ export function Helpers({ helpers, precision = 'display', onAt }: HelpersProps) 
           key,
           name: (
             <>
-              Effect of one more {request.term} at {request.term} = {atText(view.at, f.value)}
+              Effect of {step} at {request.term} = {atText(view.at, f.value)}
               {request.at === undefined && ' (its mean)'}
             </>
           ),
@@ -92,19 +103,19 @@ export function Helpers({ helpers, precision = 'display', onAt }: HelpersProps) 
         key,
         name:
           view.form === 'log-level'
-            ? `One more ${request.term}: % change in the outcome`
+            ? `${Step}: % change in the outcome`
             : view.form === 'log-log'
               ? `Elasticity of the outcome to ${request.term}`
               : `1% more ${request.term}: change in the outcome`,
         x: view.effect,
         percent: view.form === 'log-level',
       });
-      if (view.exact) readings.push({ key: `${key}:exact`, name: `One more ${request.term}: exact % change`, x: view.exact, percent: true });
+      if (view.exact) readings.push({ key: `${key}:exact`, name: `${Step}: exact % change`, x: view.exact, percent: true });
       teach.push({
         key,
         text:
           view.form === 'log-level'
-            ? `With a logged outcome, 100 × β is close to the percent change for one more ${request.term}; the exact change is 100(e^β − 1), which matters once β is large.`
+            ? `With a logged outcome, 100 × β is close to the percent change for ${step}; the exact change is 100(e^β − 1), which matters once β is large.`
             : view.form === 'log-log'
               ? `With both logged, a 1% change in ${request.term} goes with a β% change in the outcome.`
               : `With only ${request.term} logged, a 1% change in it goes with a change of β/100 in the outcome, in the outcome's units.`,
@@ -116,7 +127,7 @@ export function Helpers({ helpers, precision = 'display', onAt }: HelpersProps) 
           key: `${key}:${String(e.at)}`,
           name: (
             <>
-              Effect of one more {request.term} at {request.by} = {atText(e.at, f.value)}
+              Effect of {step} at {request.by} = {atText(e.at, f.value)}
               {request.at === undefined && ' (its mean)'}
             </>
           ),

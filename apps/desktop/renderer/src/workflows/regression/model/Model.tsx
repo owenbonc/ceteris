@@ -160,6 +160,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const focusTerms = builtFrom(focus, dataset.terms, datasetColumns(dataset, dataset.clean));
   // The run's results, tests and helpers name its variables as its own frame does, so they are matched by those names.
   const frame = run && frameOf(project, dataset, run);
+  const binary = frame ? binaryNames(dataset.meta.columns, frame.clean, frame.terms) : new Set<string>();
   const runFocus = (run && focusIn(project, thread, dataset, run)) ?? focus;
   const runFocusTerms = frame ? builtFrom(runFocus, frame.terms, datasetColumns(dataset, frame.clean)) : focusTerms;
   const logged = new Set([...Object.entries(columnRecipes(dataset.meta.columns, dataset.clean)).flatMap(([name, r]) => (r.kind === 'log' ? [name] : [])), ...dataset.terms.filter((r) => r.kind === 'log').map((r) => r.name)]);
@@ -210,7 +211,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     setHelpers([]);
     if (!run || !frame || !shown) return;
     let live = true;
-    const requests = atDummyValues(helperRequests(run.spec, frame.terms, columnRecipes(dataset.meta.columns, frame.clean), runFocus), binaryNames(dataset.meta.columns, frame.clean, frame.terms));
+    const requests = atDummyValues(helperRequests(run.spec, frame.terms, columnRecipes(dataset.meta.columns, frame.clean), runFocus), binary);
     void Promise.allSettled(
       requests.map(async (request) => ({
         request,
@@ -510,6 +511,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           footer={
             <Helpers
               helpers={helpers}
+              binary={binary}
               onAt={(request, next) => {
                 attempt(
                   actions.runHelper(run.id, next).then((result) => {
@@ -767,7 +769,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           }}
           title={`Results · Run ${String(number(run))}`}
         >
-          <ResultsTable runs={[shown]} focus={[runFocus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} precision="full" />} />
+          <ResultsTable runs={[shown]} focus={[runFocus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} binary={binary} precision="full" />} />
         </ExpandView>
       )}
       {run && (

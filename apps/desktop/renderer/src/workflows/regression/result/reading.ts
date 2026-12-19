@@ -2,7 +2,7 @@
 // comes from the engine's helper for it, or its estimate; the significance is the engine's conclusion.
 import type { Estimand, HelperRequest, HelperView } from '@ceteris/contracts';
 import { formatPercentage, formatValue } from '../../../ui/format';
-import { atText, type ShownCoef } from '../shared';
+import { atText, perStep, type ShownCoef } from '../shared';
 
 type Sign = NonNullable<Estimand['expected']>['sign'];
 type ShownHelper = Extract<HelperView, { state: 'shown' }>;
@@ -38,21 +38,28 @@ export type Size = {
   outcome: string;
   /** The outcome before its log, for a percentage change: wage for lwage. */
   level: string;
+  /** Whether the variable of interest is 0/1, read as its two groups compared (5.7). */
+  binary: boolean;
 };
 
 // A square or an interaction changes the effect with x, so its own helper reads it before a log reading of one unit.
 const ORDER: HelperRequest['kind'][] = ['interaction', 'quadratic', 'logs'];
 
-/** "+8.21% wage per one more educ": the size of the effect in plain units, before its significance (5.7, section 10). */
-export function sizeOf({ coef, helpers, focus, outcome, level }: Size): string {
+/**
+ * "+8.21% wage per one more educ", or "−0.297 lwage for female = 1 against female = 0, other things equal": the size of
+ * the effect in plain units, before its significance (5.7, section 10).
+ */
+export function sizeOf({ coef, helpers, focus, outcome, level, binary }: Size): string {
   const about = helpers.filter((h): h is { request: HelperRequest; view: ShownHelper } => h.view.state === 'shown' && h.request.term === focus);
   const helper = about.sort((a, b) => ORDER.indexOf(a.request.kind) - ORDER.indexOf(b.request.kind))[0];
-  const one = `per one more ${focus}`;
-  if (!helper) return `${signed(coef.estimate)} ${outcome} ${one}`;
+  // A gap between groups says what is held fixed; an interaction's line names the values it is read at instead.
+  const one = perStep(focus, binary);
+  const held = binary ? `${one}, other things equal` : one;
+  if (!helper) return `${signed(coef.estimate)} ${outcome} ${held}`;
   const { request, view } = helper;
   if (view.kind === 'interaction' && request.kind === 'interaction') {
     const [first, ...rest] = view.effects;
-    if (!first) return `${signed(coef.estimate)} ${outcome} ${one}`;
+    if (!first) return `${signed(coef.estimate)} ${outcome} ${held}`;
     // A 0/1 variable reads at both of its values: "… at female = 0, +0.050 at female = 1".
     const at = (x: number) => `at ${request.by} = ${atText(x)}`;
     return [`${signed(first.estimate)} ${outcome} ${one} ${at(first.at)}${request.at === undefined ? ' (its mean)' : ''}`, ...rest.map((e) => `${signed(e.estimate)} ${at(e.at)}`)].join(', ');
@@ -61,9 +68,9 @@ export function sizeOf({ coef, helpers, focus, outcome, level }: Size): string {
     return `${signed(view.marginal.estimate)} ${outcome} ${one} at ${focus} = ${atText(view.at)}${request.at === undefined ? ' (its mean)' : ''}`;
   }
   if (view.kind === 'logs') {
-    if (view.form === 'log-level') return `${signed((view.exact ?? view.effect).estimate, formatPercentage)} ${level} ${one}`;
+    if (view.form === 'log-level') return `${signed((view.exact ?? view.effect).estimate, formatPercentage)} ${level} ${held}`;
     if (view.form === 'log-log') return `${signed(view.effect.estimate, formatPercentage)} ${level} per 1% more ${focus}`;
     return `${signed(view.effect.estimate)} ${outcome} per 1% more ${focus}`;
   }
-  return `${signed(coef.estimate)} ${outcome} ${one}`;
+  return `${signed(coef.estimate)} ${outcome} ${held}`;
 }

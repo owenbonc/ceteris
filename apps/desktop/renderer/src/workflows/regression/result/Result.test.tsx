@@ -122,6 +122,23 @@ describe('Result', () => {
     expect(page()).not.toContain('borderline');
   });
 
+  test('5.7: a 0/1 variable of interest reads as its two groups compared, other things equal; before the lock none of it shows', async () => {
+    state.focus = 'female';
+    const threadId = await ready(kit);
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['female', 'educ', 'exper', 'tenure'] });
+    const before = showResult(threadId);
+    await settle();
+    for (const secret of secrets) expect(page()).not.toContain(secret);
+    expect(page()).not.toContain('female = 1 against female = 0');
+    await act(() => kit.store.actions.lock(threadId, run.id, []));
+    before.unmount();
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('+54.05% wage for female = 1 against female = 0, other things equal · p = 0.032');
+    });
+    expect(page()).not.toContain('one more female');
+  });
+
   test('rule 10: under the small-sample rule the reading follows HC3, and says borderline when HC1 and HC3 disagree at 5 percent', async () => {
     state.n = 187;
     state.mainP = 0.01;

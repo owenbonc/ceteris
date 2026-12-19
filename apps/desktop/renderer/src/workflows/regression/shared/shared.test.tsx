@@ -327,7 +327,7 @@ describe('Helpers', () => {
   const shownHelpers = (items: HelperItem[], props: Partial<Parameters<typeof Helpers>[0]> = {}) =>
     render(
       <TipProvider>
-        <Helpers helpers={items} {...props} />
+        <Helpers helpers={items} binary={new Set()} {...props} />
       </TipProvider>,
     );
 
@@ -399,5 +399,24 @@ describe('Helpers', () => {
     );
     expect(rowsOf(document.body).map((row) => row[0])).toEqual(['Reading', 'Effect of one more educ at female = 0', 'Effect of one more educ at female = 1']);
     expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  test('a 0/1 term reads as its two groups compared, never as one more of it (5.7)', () => {
+    shownHelpers(
+      [
+        logs('female'),
+        {
+          request: { kind: 'interaction', term: 'female', by: 'educ', interaction: 'female_educ', at: [12] },
+          view: { state: 'shown', kind: 'interaction', effects: [{ at: 12, estimate: -0.3, ...ci }] },
+        },
+      ],
+      { binary: new Set(['female']), precision: 'full' },
+    );
+    expect(rowsOf(document.body).map((row) => row[0])).toEqual([
+      'Reading',
+      'female = 1 against female = 0: % change in the outcome',
+      'female = 1 against female = 0: exact % change',
+      'Effect of female = 1 against female = 0 at educ = 12',
+    ]);
   });
 });

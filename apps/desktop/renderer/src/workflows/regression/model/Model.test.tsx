@@ -44,6 +44,8 @@ let writes = 0;
 let asked: { type: string; payload: Record<string, unknown> }[] = [];
 // An estimate held until the test lets it finish, to see the step while it runs.
 let held: Promise<void> | null = null;
+// The term whose numbers are the hidden SECRET ones: the variable of interest.
+let focus = 'educ';
 const FAILS = { kind: 'bad-request' as const, message: 'Cluster-robust SEs need more clusters than slopes.' };
 const REFUSED = { kind: 'bad-request' as const, message: 'female is the same for every row left.' };
 function engine(type: string, payload: Record<string, unknown>): unknown {
@@ -101,7 +103,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
             }
           : {};
       const coef = (term: string) =>
-        term === 'educ'
+        term === focus
           ? {
               term,
               estimate: SECRET.educ,
@@ -239,6 +241,7 @@ let ui: {
 
 beforeEach(async () => {
   n = 526;
+  focus = 'educ';
   explanations = 'concise';
   writes = 0;
   asked = [];
@@ -291,7 +294,7 @@ async function ready(): Promise<string> {
   await store.actions.editEstimand(threadId, {
     text: 'Does schooling raise wages?',
     outcome: { column: 'lwage' },
-    focus: { column: 'educ' },
+    focus: { column: focus },
     unit: 'person',
     reading: 'causal',
     expected: { sign: '+', at: '2026-12-13T09:00:00.000Z' },
@@ -993,6 +996,27 @@ describe('Model', () => {
     expect(asked.filter((a) => a.type === 'helper').map((a) => a.payload.helper)).toContainEqual({ kind: 'interaction', term: 'exper', by: 'female', interaction: 'experfemale', at: [0, 1] });
     expect(screen.getByText(/Effect of one more exper at female = 1/)).toBeTruthy();
     expect(screen.queryByRole('textbox', { name: /to read the effect at/ })).toBeNull();
+  });
+
+  test('rule 5: a 0/1 variable of interest is read as its two groups compared only once locked; before, no row or number of it (5.7)', async () => {
+    focus = 'female';
+    const threadId = await ready();
+    await store.actions.changeTerms(hash, (terms) => [...terms, { id: 'fe', name: 'femaleeduc', kind: 'interaction', inputs: ['female', 'educ'], params: {} }]);
+    const before = show(threadId);
+    await add('educ');
+    await add('femaleeduc');
+    await estimate();
+    expect(page()).toContain('0.027');
+    for (const secret of [...secrets, '0.012']) expect(page(), secret).not.toContain(secret);
+    expect(page()).not.toContain('female = 1 against female = 0');
+
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    before.unmount();
+    show(threadId);
+    expect(await screen.findByText(/Effect of female = 1 against female = 0 at educ = 0/)).toBeTruthy();
+    expect(page()).toContain('0.012');
+    expect(page()).toContain('0.432');
+    expect(page()).not.toContain('one more female');
   });
 
   test('tests are asked from the Specification tests card alone, whose empty state says there are none yet (5.5)', async () => {
