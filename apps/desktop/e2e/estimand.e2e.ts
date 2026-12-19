@@ -333,6 +333,6 @@ test('releasing a nested control shows its result before the lock, through the e
   await next().click();
   await expect(estimate('size')).toHaveText(/\d/, { timeout: 60_000 });
   await expect(estimate('spend')).toHaveText(/^shows at the lock/);
-  await expect(estimate('lspend')).toHaveText('');
+  await expect(estimate('lspend')).toHaveText('shows at the lock');
   expect(errors).toEqual([]);
 });
