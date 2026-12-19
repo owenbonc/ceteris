@@ -72,6 +72,12 @@
   .res-table th[scope='row'] {
     font-size: var(--text-sm);
   }
+  .res-table :is(td, th):first-child {
+    min-width: 120px;
+  }
+  .res-table .res-waits {
+    white-space: normal;
+  }
 }
 .res-table thead .res-focus > * {
   border-bottom: 1px solid var(--line);
