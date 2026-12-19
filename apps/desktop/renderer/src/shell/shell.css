@@ -44,6 +44,8 @@
 .side-wrap {
   display: flex;
   flex: none;
+  /* Its view-transition-name makes it a stacking context, like .main's; above .main, the handle's half over the border takes the press. */
+  z-index: 1;
 }
 .side {
   /* Three steps of space (4.1): rows sit 2px apart, the two sections --between-sections apart, and the top actions (New,
