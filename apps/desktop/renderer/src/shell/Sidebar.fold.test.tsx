@@ -232,6 +232,8 @@ describe("the open project's tree", () => {
     );
   };
   const row = (name: string | RegExp) => screen.getByRole('button', { name });
+  /** An entry's arrow, the control that folds it and says whether it is open. */
+  const arrow = (name: string) => screen.getByRole('button', { name: `Steps of ${name}` });
   const stepsUnder = (name: string | RegExp) => [...(row(name).closest('.ent')?.querySelectorAll('.steps > .nav') ?? [])].map((b) => b.textContent);
   const views = () => (invoke.mock.calls.filter(([channel]) => channel === 'settings:set').at(-1)?.[1] as { projectViews: Record<string, unknown> } | undefined)?.projectViews;
 
@@ -246,18 +248,18 @@ describe("the open project's tree", () => {
     expect(row('Datasets').getAttribute('aria-expanded')).toBe('true');
     expect(row('Estimands').getAttribute('aria-expanded')).toBe('true');
     expect(stepsUnder(/^Does schooling/)).toEqual(['Estimand', 'Model', 'Check']);
-    expect(row('WAGE1').getAttribute('aria-expanded')).toBe('false');
+    expect(arrow('WAGE1').getAttribute('aria-expanded')).toBe('false');
 
     // First time in, the dataset's row opens Data; nothing the user had open folds.
     await user.click(row('WAGE1'));
     expect(where).toEqual({ screen: 'dataset', dataset: hash, step: 'data' });
-    expect(row(/^Does schooling/).getAttribute('aria-expanded')).toBe('true');
+    expect(arrow(page.text).getAttribute('aria-expanded')).toBe('true');
     expect(stepsUnder('WAGE1')).toEqual(['Data', 'Clean']);
     await user.click(screen.getByRole('button', { name: 'Clean' }));
 
     await user.click(row(/^Does schooling/));
     expect(where).toEqual({ screen: 'estimand', threadId: 't', step: 'check' });
-    expect(row('WAGE1').getAttribute('aria-expanded')).toBe('true');
+    expect(arrow('WAGE1').getAttribute('aria-expanded')).toBe('true');
     await user.click(row('WAGE1'));
     expect(where).toEqual({ screen: 'dataset', dataset: hash, step: 'clean' });
     await waitFor(() => { expect(views()?.w).toEqual({ open: ['datasets', 'estimands', 't', hash], last: { t: 'check', [hash]: 'clean' } }); });
@@ -269,25 +271,69 @@ describe("the open project's tree", () => {
     act(() => { actions.navigate({ screen: 'dataset', dataset: hash, step: 'clean' }); });
     await user.click(row('WAGE1'));
     expect(where).toEqual({ screen: 'dataset', dataset: hash, step: 'clean' });
-    expect(row('WAGE1').getAttribute('aria-expanded')).toBe('false');
+    expect(arrow('WAGE1').getAttribute('aria-expanded')).toBe('false');
     await user.click(row('Estimands'));
     expect(screen.queryByRole('button', { name: /^Does schooling/ })).toBeNull();
 
     // Closed and opened again: as the user left it.
     open.session = null;
     mount(seeded());
-    expect(row('WAGE1').getAttribute('aria-expanded')).toBe('false');
+    expect(arrow('WAGE1').getAttribute('aria-expanded')).toBe('false');
     expect(row('Estimands').getAttribute('aria-expanded')).toBe('false');
     await user.click(row('Estimands'));
     await user.click(row(/^Does schooling/));
     expect(where).toEqual({ screen: 'estimand', threadId: 't', step: 'check' });
   });
 
+  test('an entry’s arrow folds and unfolds it, current or not, and never navigates; its name opens it', async () => {
+    const user = userEvent.setup();
+    mount(seeded());
+    act(() => { actions.navigate({ screen: 'estimand', threadId: 't', step: 'model' }); });
+    const here = { screen: 'estimand', threadId: 't', step: 'model' };
+    expect(arrow(page.text).getAttribute('aria-expanded')).toBe('true');
+
+    await user.click(arrow(page.text));
+    expect(where).toEqual(here);
+    expect(arrow(page.text).getAttribute('aria-expanded')).toBe('false');
+    expect(stepsUnder(/^Does schooling/)).toEqual([]);
+
+    await user.click(arrow('WAGE1'));
+    expect(where).toEqual(here);
+    expect(arrow('WAGE1').getAttribute('aria-expanded')).toBe('true');
+    expect(stepsUnder('WAGE1')).toEqual(['Data', 'Clean']);
+    await user.click(arrow('WAGE1'));
+    expect(where).toEqual(here);
+    expect(stepsUnder('WAGE1')).toEqual([]);
+    await waitFor(() => { expect((views()?.w as { open: string[] } | undefined)?.open).toEqual(['datasets', 'estimands']); });
+
+    // Its last step, kept from the tests above.
+    await user.click(row('WAGE1'));
+    expect(where).toEqual({ screen: 'dataset', dataset: hash, step: 'clean' });
+  });
+
+  test('an entry’s arrow is reached from the keyboard after its row, and Enter and Space fold it', async () => {
+    const user = userEvent.setup();
+    mount(seeded());
+    act(() => { actions.navigate({ screen: 'estimand', threadId: 't', step: 'model' }); });
+    row('WAGE1').focus();
+    await user.tab();
+    expect(document.activeElement).toBe(arrow('WAGE1'));
+    const before = arrow('WAGE1').getAttribute('aria-expanded');
+    await user.keyboard('{Enter}');
+    expect(arrow('WAGE1').getAttribute('aria-expanded')).not.toBe(before);
+    await user.keyboard(' ');
+    expect(arrow('WAGE1').getAttribute('aria-expanded')).toBe(before);
+    row(/^Does schooling/).focus();
+    await user.tab();
+    expect(document.activeElement).toBe(arrow(page.text));
+    expect(where).toEqual({ screen: 'estimand', threadId: 't', step: 'model' });
+  });
+
   test('a project opened for the first time unfolds where it lands', () => {
     act(() => { actions.navigate({ screen: 'estimand', threadId: 't', step: 'model' }); });
     mount({ ...seeded(), id: 'fresh' });
-    expect(row(/^Does schooling/).getAttribute('aria-expanded')).toBe('true');
-    expect(row('WAGE1').getAttribute('aria-expanded')).toBe('false');
+    expect(arrow(page.text).getAttribute('aria-expanded')).toBe('true');
+    expect(arrow('WAGE1').getAttribute('aria-expanded')).toBe('false');
   });
 
   test('a row opens only a step it still lists, through the same guard as a click on it: an incomplete page opens the page', async () => {

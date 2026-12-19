@@ -346,8 +346,7 @@ h2.hf {
   flex: none;
   transition: rotate var(--dur-panel) var(--ease-turn);
 }
-[aria-expanded='true'] > .tw,
-[aria-expanded='true'] .ql > .tw {
+[aria-expanded='true'] > .tw {
   rotate: 90deg;
 }
 .gh .cnt {
@@ -530,6 +529,49 @@ h2.hf {
 .ent > .stg {
   font-weight: 500;
 }
+/* An entry's row is one target that opens it, under its content; only the arrow, a toggle of its own, sits above it (4.1). */
+.erow {
+  position: relative;
+}
+.erow > :not(.ehit) {
+  pointer-events: none;
+}
+.ehit {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  background: none;
+  border-radius: inherit;
+}
+.fold {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  margin-left: -4px;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--ink-2);
+  border-radius: 4px;
+  pointer-events: auto;
+}
+/* Hit slop: the arrow is small, its target is not. */
+.fold::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+.fold:hover {
+  color: var(--ink);
+}
+.fold > .tw {
+  margin-left: 0;
+  color: inherit;
+}
+.erow:has(.fold:active) {
+  scale: none;
+}
 .ent > .steps {
   margin-left: 15px;
   padding-left: var(--space-2);
@@ -557,9 +599,14 @@ h2.hf {
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
-.ql > .tw {
-  margin-left: var(--space-1);
-  vertical-align: -3px;
+/* The arrow follows the question's clamped block, outside it, so the clamp never hides it or scrolls to it. */
+.qh {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+.qh > .fold {
+  margin: 1px 0 0;
 }
 .qm {
   display: flex;

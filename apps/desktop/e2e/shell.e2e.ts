@@ -201,7 +201,7 @@ test('a group’s plus starts a project filed in it: the start screen’s picker
 test('File › Open sample dataset adds the sample to the open project', async () => {
   await openSample({ ceteris, page }, 'hprice1');
   await shot('sample-added-1512');
-  await expect(sidebar().getByRole('button', { name: 'HPRICE1', exact: true })).toHaveAttribute('aria-expanded', 'true');
+  await expect(sidebar().getByRole('button', { name: 'Steps of HPRICE1', exact: true })).toHaveAttribute('aria-expanded', 'true');
   expect(errors).toEqual([]);
 });
 
@@ -606,7 +606,9 @@ test('a heading drags its whole section as a block, the other slides past once i
   await page.mouse.up();
   await expect.poll(sections).toEqual(['projects', 'groups']);
   await expect(page.locator('.block-lift, .block-slide')).toHaveCount(0);
+  // Said once, by the sidebar's own live region and by nothing else on the page.
   await expect(sidebar().locator('.sr-said')).toHaveText('Groups moved below Projects.');
+  await expect(page.getByText('Groups moved below Projects.', { exact: true })).toHaveCount(1);
   await expect.poll(async () => (await invoke(page, 'sidebar:get')).first).toBe('projects');
   await page.mouse.move(800, 400);
   await page.locator('.side').screenshot({ path: path.join(shots, 'sidebar-projects-first-1512.png') });
@@ -620,12 +622,14 @@ test('a heading drags its whole section as a block, the other slides past once i
   await page.mouse.up();
   await expect.poll(sections).toEqual(['projects', 'groups']);
   await expect(sidebar().locator('.sr-said')).toHaveText('Groups put back.');
+  await expect(page.getByText('Groups put back.', { exact: true })).toHaveCount(1);
 
   await heading.focus();
   await page.keyboard.press('Alt+ArrowUp');
   await expect.poll(sections).toEqual(['groups', 'projects']);
   await expect(heading).toBeFocused();
   await expect(sidebar().locator('.sr-said')).toHaveText('Groups moved above Projects.');
+  await expect(page.getByText('Groups moved above Projects.', { exact: true })).toHaveCount(1);
 });
 
 test('a project archived from its menu, the open one too, leaves the sidebar with its file untouched, shows under Archived, and comes back; so does a whole group', async () => {

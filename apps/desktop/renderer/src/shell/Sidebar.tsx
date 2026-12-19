@@ -100,9 +100,18 @@ function StepLink({ label, here, onClick }: { label: string; here: boolean; onCl
   );
 }
 
+/** An entry's arrow, a toggle of its own: it folds and unfolds the entry's steps and never navigates (4.1). */
+function Fold({ name, open, onToggle }: { name: string; open: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" className="fold" aria-label={`Steps of ${name}`} aria-expanded={open} onClick={onToggle}>
+      <Icon name="chev" small className="tw" />
+    </button>
+  );
+}
+
 /**
  * An estimand's row opens the step last open in it (4.1); clicked while the user is in it, it folds or unfolds its steps,
- * as the open project's row does. Its steps start at Estimand, its page.
+ * as the open project's row does, and its arrow folds it from anywhere. Its steps start at Estimand, its page.
  */
 function EstimandRow({ entry, route, open, last, onToggle }: { entry: EstimandEntry; route: Route; open: boolean; last: string | undefined; onToggle: () => void }) {
   const go = (step: EstimandStep) => { actions.navigate({ screen: 'estimand', threadId: entry.id, step }); };
@@ -119,37 +128,37 @@ function EstimandRow({ entry, route, open, last, onToggle }: { entry: EstimandEn
   }
   return (
     <div className="ent">
-      <Tip label={entry.question} side="right">
-        <button
-          type="button"
-          className="stg qe"
-          aria-expanded={open}
-          aria-label={[entry.question, entry.dataset && `On ${entry.dataset}.`, entry.exploratory && `${entry.exploratory}.`].filter(Boolean).join(' ')}
-          onClick={() => {
-            if (entry.here) onToggle();
-            else go(rowStep(entry.steps, last, 'estimand'));
-          }}
-        >
-          <span className="qt">
-            <span className="ql">
-              {entry.question}
-              <Icon name="chev" small className="tw" />
-            </span>
-            <span className="qm">
-              {entry.dataset && (
-                <span className="chip chip-xs" title={entry.dataset}>
-                  {entry.dataset}
-                </span>
-              )}
-              {entry.exploratory && (
-                <span className="xpl" aria-hidden="true">
-                  <Icon name="compass" small />
-                </span>
-              )}
-            </span>
+      <div className="stg qe erow">
+        <Tip label={entry.question} side="right">
+          <button
+            type="button"
+            className="ehit"
+            aria-label={[entry.question, entry.dataset && `On ${entry.dataset}.`, entry.exploratory && `${entry.exploratory}.`].filter(Boolean).join(' ')}
+            onClick={() => {
+              if (entry.here) onToggle();
+              else go(rowStep(entry.steps, last, 'estimand'));
+            }}
+          />
+        </Tip>
+        <span className="qt">
+          <span className="qh">
+            <span className="ql">{entry.question}</span>
+            <Fold name={entry.question} open={open} onToggle={onToggle} />
           </span>
-        </button>
-      </Tip>
+          <span className="qm">
+            {entry.dataset && (
+              <span className="chip chip-xs" title={entry.dataset}>
+                {entry.dataset}
+              </span>
+            )}
+            {entry.exploratory && (
+              <span className="xpl" aria-hidden="true">
+                <Icon name="compass" small />
+              </span>
+            )}
+          </span>
+        </span>
+      </div>
       {open && (
         <div className="steps">
           {entry.steps.map((step) => (
@@ -163,7 +172,7 @@ function EstimandRow({ entry, route, open, last, onToggle }: { entry: EstimandEn
 
 /**
  * The open project's two sections (4.2), both open from the start and listing every entry. Nothing folds by itself: a
- * section folds by its heading, an entry by its row while the user is in it, and going somewhere only unfolds (view).
+ * section folds by its heading, an entry by its arrow or by its row while the user is in it, and going somewhere only unfolds (view).
  */
 function ProjectTree({ view, onToggle }: { view: ProjectView; onToggle: (key: string) => void }) {
   const session = useSession();
@@ -185,19 +194,20 @@ function ProjectTree({ view, onToggle }: { view: ProjectView; onToggle: (key: st
           const go = (step: DatasetStep) => { actions.navigate({ screen: 'dataset', dataset: d.hash, step }); };
           return (
             <div className="ent" key={d.hash}>
-              <button
-                type="button"
-                className="stg"
-                aria-expanded={isOpen(d.hash)}
-                onClick={() => {
-                  if (d.here) onToggle(d.hash);
-                  else go(rowStep(d.steps, view.last[d.hash], 'data'));
-                }}
-              >
+              <div className="stg erow">
+                <button
+                  type="button"
+                  className="ehit"
+                  aria-label={d.name}
+                  onClick={() => {
+                    if (d.here) onToggle(d.hash);
+                    else go(rowStep(d.steps, view.last[d.hash], 'data'));
+                  }}
+                />
                 <Icon name="file" small />
                 <span className="nm">{d.name}</span>
-                <Icon name="chev" small className="tw" />
-              </button>
+                <Fold name={d.name} open={isOpen(d.hash)} onToggle={() => { onToggle(d.hash); }} />
+              </div>
               {isOpen(d.hash) && (
                 <div className="steps">
                   {d.steps.map((step) => (

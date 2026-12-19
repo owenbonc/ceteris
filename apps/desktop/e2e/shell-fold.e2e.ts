@@ -177,17 +177,19 @@ test('inside the open project nothing folds by itself, each row opens its last s
   // Functions, since a restart gives a new page.
   const estimand = () => sidebar().getByRole('button', { name: /^Among full-time workers/ });
   const wage1 = () => sidebar().getByRole('button', { name: 'WAGE1', exact: true });
+  const estimandArrow = () => sidebar().getByRole('button', { name: /^Steps of Among full-time workers/ });
+  const wage1Arrow = () => sidebar().getByRole('button', { name: 'Steps of WAGE1', exact: true });
   const top = () => page.locator('.top').getByRole('heading', { level: 1 });
   await expect(top()).toHaveText('Check', { timeout: 60_000 });
   await expect(sidebar().getByRole('button', { name: 'Datasets' })).toHaveAttribute('aria-expanded', 'true');
   await expect(sidebar().getByRole('button', { name: 'Estimands' })).toHaveAttribute('aria-expanded', 'true');
-  await expect(estimand()).toHaveAttribute('aria-expanded', 'true');
-  await expect(estimand().locator('xpath=..').locator('.steps > .nav')).toHaveText(['Estimand', 'Model', 'Check']);
+  await expect(estimandArrow()).toHaveAttribute('aria-expanded', 'true');
+  await expect(estimand().locator('xpath=../..').locator('.steps > .nav')).toHaveText(['Estimand', 'Model', 'Check']);
   await shoot('sidebar-both-sections-open', '.side');
 
   await wage1().click();
   await expect(top()).toHaveText('Data');
-  await expect(estimand()).toHaveAttribute('aria-expanded', 'true');
+  await expect(estimandArrow()).toHaveAttribute('aria-expanded', 'true');
   await sidebar().getByRole('button', { name: 'Summary', exact: true }).click();
   await expect(top()).toHaveText('Summary');
   await estimand().click();
@@ -195,6 +197,15 @@ test('inside the open project nothing folds by itself, each row opens its last s
   await wage1().click();
   await expect(top()).toHaveText('Summary');
   await shoot('sidebar-dataset-and-estimand-open', '.side');
+  // The estimand's arrow folds it from the dataset, and the page stays where it is.
+  await estimandArrow().click();
+  await expect(estimandArrow()).toHaveAttribute('aria-expanded', 'false');
+  await expect(estimand().locator('xpath=../..').locator('.steps')).toHaveCount(0);
+  await expect(top()).toHaveText('Summary');
+  await shoot('sidebar-other-entry-folded', '.side');
+  await shoot('other-entry-folded');
+  await estimandArrow().click();
+  await expect(estimandArrow()).toHaveAttribute('aria-expanded', 'true');
   await sidebar().getByRole('button', { name: 'Estimands' }).click();
   await expect(estimand()).toHaveCount(0);
   // Kept in the app's settings, by project, never in its file.
@@ -205,7 +216,7 @@ test('inside the open project nothing folds by itself, each row opens its last s
   await open('wages');
   await expect(top()).toHaveText('Summary', { timeout: 60_000 });
   await expect(sidebar().getByRole('button', { name: 'Estimands' })).toHaveAttribute('aria-expanded', 'false');
-  await expect(wage1()).toHaveAttribute('aria-expanded', 'true');
+  await expect(wage1Arrow()).toHaveAttribute('aria-expanded', 'true');
   await sidebar().getByRole('button', { name: 'Estimands' }).click();
   await estimand().click();
   await expect(top()).toHaveText('Check');
