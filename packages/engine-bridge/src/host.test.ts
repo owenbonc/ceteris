@@ -116,6 +116,12 @@ describe('the engine in Pyodide', () => {
     expect(report.missing.map(({ column, count }) => [column, count])).toEqual([['educ', 1], ['note', 1], ['ratio', 2]]);
   });
 
+  it('refuses a CSV with column names but no rows, naming what is empty (5.1)', async () => {
+    const engineClient = client(noRestore);
+    const headers = new TextEncoder().encode('wage,educ\n');
+    await expect(engineClient.request('loadDataset', { name: 'headers.csv', format: 'csv', bytes: headers })).rejects.toThrow('The CSV file has column names but no rows.');
+  });
+
   it('loads a bundled sample whose hash is the SHA-256 of the bytes it returns', async () => {
     const { meta, bytes } = await client(noRestore).request('loadSample', { name: 'wage1' });
     expect(meta).toMatchObject({ name: 'WAGE1', format: 'sample', rows: 526 });
