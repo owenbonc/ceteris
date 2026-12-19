@@ -666,7 +666,9 @@ function Picks({ label, items, options, onChange }: { label: string; items: stri
       <span className="small cl-label">{label}</span>
       {items.map((item) => (
         <span key={item} className="chip">
-          {item}
+          <span className="nm" title={item}>
+            {item}
+          </span>
           <IconButton icon="x" size="sm" label={`Remove ${item}`} onClick={() => { onChange(items.filter((i) => i !== item)); }} />
         </span>
       ))}

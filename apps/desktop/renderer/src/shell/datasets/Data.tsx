@@ -260,6 +260,7 @@ function TypePicker({ dataset, column, loadedKind }: { dataset: Dataset; column:
           <Select
             label={`${column.name} is the log of`}
             value={logOf === null ? null : inFile ? logOf : OTHER}
+            title={logOf ?? undefined}
             placeholder="Which variable?"
             options={[
               ...others.map((c) => {
@@ -337,7 +338,9 @@ function BuiltFrom({ dataset, column }: { dataset: Dataset; column: ColumnMeta }
   if (recipe && !draft) {
     return (
       <span className="ds-built">
-        <span className="muted small">{builtText(recipe)}</span>
+        <span className="muted small nm" title={builtText(recipe)}>
+          {builtText(recipe)}
+        </span>
         {remove}
       </span>
     );
@@ -358,13 +361,15 @@ function BuiltFrom({ dataset, column }: { dataset: Dataset; column: ColumnMeta }
       />
       {draft && count !== null &&
         Array.from({ length: count }, (_, i) => (
-          <Select key={i} label={`${column.name} is built from, column ${String(i + 1)}`} value={inputs[i] ?? null} placeholder="Which column?" options={columns} onChange={(input) => { at(i, input); }} />
+          <Select key={i} label={`${column.name} is built from, column ${String(i + 1)}`} value={inputs[i] ?? null} title={inputs[i]} placeholder="Which column?" options={columns} onChange={(input) => { at(i, input); }} />
         ))}
       {draft && count === null && (
         <>
           {inputs.map((input) => (
             <Chip key={input} size="xs" className="ds-built-input">
-              {input}
+              <span className="nm" title={input}>
+                {input}
+              </span>
               <IconButton icon="x" size="sm" label={`Not built from ${input}`} onClick={() => { change({ ...draft, inputs: inputs.filter((i) => i !== input) }); }} />
             </Chip>
           ))}

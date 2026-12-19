@@ -157,6 +157,18 @@ describe('Data', () => {
     expect(screen.getByRole('status').textContent).toContain('the 1 column they share can’t tell rows apart');
   });
 
+  test('a chosen log or built-from column keeps its whole name in the picker’s tooltip, for when the Type column cuts it short', async () => {
+    open([]);
+    const meta = store.session?.project.datasets[0]?.meta;
+    if (meta) {
+      meta.columns[1] = { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } };
+      meta.columns[2] = { name: 'educ', kind: 'numeric', recipe: { kind: 'other', inputs: ['wage'], params: {} } };
+    }
+    show(<Data dataset={hash} />);
+    expect((await screen.findByRole('combobox', { name: 'lwage is the log of' })).getAttribute('title')).toBe('wage');
+    expect(screen.getByRole('button', { name: 'Not built from wage' }).parentElement?.querySelector('[title="wage"]')).toBeTruthy();
+  });
+
   test('Log asks which variable, and stores its loaded-file name even after a Rename block', async () => {
     const user = userEvent.setup();
     open([rename]);
