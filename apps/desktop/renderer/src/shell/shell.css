@@ -54,13 +54,45 @@
      far from the sidebar's inner edge, in slots of one width. */
   --slot-centre: 20px;
   --slot: 28px;
+  /* Its width is the user's (4.1), set on the element; 272px until settings load. */
   width: 272px;
+  position: relative;
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   padding: 14px var(--space-3);
   gap: 2px;
   min-height: 0;
+}
+/* The right edge's resize handle: 6px wide, centred on the border, showing a line while hovered, dragged or focused. */
+.side-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -3.5px;
+  width: 6px;
+  z-index: 2;
+  cursor: col-resize;
+  touch-action: none;
+  outline: 0;
+}
+.side-handle::after {
+  content: '';
+  position: absolute;
+  inset: 0 2px;
+  transition: background-color var(--dur-hover);
+}
+.side-handle:hover::after,
+.resizing > .side-handle::after {
+  background: var(--line-strong);
+}
+.side-handle:focus-visible::after {
+  inset: 0 1px;
+  background: var(--action);
+}
+.resizing {
+  user-select: none;
+  cursor: col-resize;
 }
 .rail {
   width: 64px;
@@ -104,6 +136,9 @@
   /* Its own 8px scrollbar, on every platform, lives in the sidebar's right padding, so the list's slots stay in the
      right-end column whether it overflows or not. */
   scrollbar-gutter: stable;
+  /* A row leaves softly at the lower edge instead of being sliced above Settings. */
+  padding-bottom: var(--space-4);
+  mask-image: linear-gradient(#000 calc(100% - 16px), transparent);
 }
 .sesslist::-webkit-scrollbar {
   width: calc(var(--space-3) - var(--space-1));
@@ -122,6 +157,22 @@
 }
 .side-sec > .pgrp {
   flex: 1;
+}
+/* A section dragged by its heading lifts as one block and follows the pointer; the other slides into its place. */
+.block-lift {
+  position: relative;
+  z-index: 2;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  cursor: grabbing;
+}
+.block-slide {
+  transition: translate var(--dur-slot) var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .block-slide {
+    transition: none;
+  }
 }
 .nav {
   display: flex;
@@ -180,7 +231,7 @@
   color: var(--ink-2);
   flex: none;
 }
-/* An unopened project's dataset chip, at the row's right end, under where the dots show on hover. */
+/* An unopened project's dataset chip, at the row's right end, where the dots show on hover. */
 .sess-ds {
   flex: none;
   max-width: 40%;
@@ -189,13 +240,10 @@
   white-space: nowrap;
   font-size: var(--text-xs);
 }
-.sessrow:has(> .hv) > .nav:has(.sess-ds) {
-  padding-right: var(--space-2);
-}
 .hover-row:hover > .nav .sess-ds,
 .hover-row:has(:focus-visible) > .nav .sess-ds,
 .hover-row:has(> .hv[data-popup-open]) > .nav .sess-ds {
-  visibility: hidden;
+  display: none;
 }
 /* Search sits under New; the actions read as their own block, further from the sections than they are from each other
    (Owen, December 13). The aside's 2px gap, the list's and the heading's top padding make up the rest. */
@@ -284,8 +332,7 @@ h2.hf {
     background-color var(--dur-press),
     box-shadow var(--dur-press);
 }
-/* The drop target: the whole group block, its row and its open projects, or the section a heading is dragged onto,
-   outlined in the chart mark's periwinkle with a faint fill, thinner and softer than the focus ring so the two never
+/* The drop target: the whole group block, its row and its open projects, or Projects, for a dragged project, outlined in the chart mark's periwinkle with a faint fill, thinner and softer than the focus ring so the two never
    look alike. */
 .drop-target {
   background: rgb(47 86 176 / 6%);
@@ -305,8 +352,7 @@ h2.hf {
 }
 .gh .cnt {
   font-size: var(--text-xs);
-  min-width: 46px;
-  justify-content: flex-end;
+  flex: none;
 }
 /* The dots and plus show on hover or keyboard focus, and the dots stay while their menu is open. Nothing shifts. The
    rightmost sits in the right-end column; a group's dots one slot to its left. */
@@ -343,21 +389,22 @@ h2.hf {
   scale: 1;
   transition: none;
 }
-/* While the dots show, a closed group's count steps aside under them. */
+/* At rest a name runs to the row's end, its dataset or its count; hovered, focused or with its menu open, the row makes
+   room for its dots (and a group's plus), and the count steps aside with them. */
+.hover-row:hover > .nav.sess,
+.hover-row:has(:focus-visible) > .nav.sess,
+.hover-row:has(> .hv[data-popup-open]) > .nav.sess {
+  padding-right: 34px;
+}
+.hover-row:hover > .nav.gh,
+.hover-row:has(:focus-visible) > .nav.gh,
+.hover-row:has(> .hv[data-popup-open]) > .nav.gh {
+  padding-right: 64px;
+}
 .hover-row:hover > .nav .cnt,
 .hover-row:has(:focus-visible) > .nav .cnt,
 .hover-row:has(> .hv[data-popup-open]) > .nav .cnt {
-  visibility: hidden;
-}
-/* A long name ends before the dots and plus. */
-.sessrow:has(> .hv) > .nav {
-  padding-right: 34px;
-}
-.sessrow > .nav.gh {
-  padding-right: var(--space-2);
-}
-.gh .cnt {
-  min-width: 56px;
+  display: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .gplus,
@@ -524,6 +571,7 @@ h2.hf {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .xpl {
   color: var(--rz);
@@ -845,7 +893,8 @@ h2.hf {
   left: 50%;
   translate: -50% 0;
   width: min(680px, calc(100vw - 64px));
-  max-height: min(560px, calc(100vh - 28vh));
+  /* One size at every window size down to the 640px minimum (4.1): only the results scroll. */
+  height: 480px;
   display: flex;
   flex-direction: column;
   background: var(--surface);
@@ -872,6 +921,11 @@ h2.hf {
   .palette[data-ending-style] {
     scale: 1;
   }
+}
+.pal-head,
+.pal-tabs,
+.pal-foot {
+  flex: none;
 }
 .pal-head {
   display: flex;
@@ -962,11 +1016,12 @@ h2.hf {
 .pal-restore {
   flex: none;
 }
-.pal-enter {
-  flex: none;
-  background: var(--surface);
+/* With nothing to list, the empty words take the list's room. */
+.pal-list:empty {
+  display: none;
 }
 .pal-empty {
+  flex: 1;
   padding: var(--space-5) 20px;
   text-align: center;
   overflow-wrap: anywhere;

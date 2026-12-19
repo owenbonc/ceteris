@@ -1,6 +1,7 @@
 // What the sidebar shows, worked out from the store alone (4.1, 4.2): the groups and projects, and the open project's
 // two sections with the steps reached so far.
 import {
+  SIDEBAR_WIDTH,
   datasetStep,
   estimandStep,
   type DatasetStep,
@@ -10,12 +11,12 @@ import {
   type ProjectGroup,
   type ProjectStage,
   type ProjectSummary,
+  type ProjectView,
   type RecentProject,
   type SidebarLayout,
   type SidebarSort,
 } from '@ceteris/contracts';
 import { datasetLabel, estimandMarking, openSteps } from '@ceteris/project';
-import type { IconName } from '../ui/icons';
 import type { Route } from '../state';
 
 export { datasetLabel };
@@ -26,11 +27,8 @@ export type ProjectRow = OpenProject & { open: boolean };
 /** count: the projects a group holds, which a folded Groups section doesn't all list. */
 export type Library = { groups: { group: ProjectGroup; projects: ProjectRow[]; count: number }[]; loose: ProjectRow[]; empty: boolean };
 
-export const STAGES: Record<ProjectStage, { name: string; icon: IconName }> = {
-  datasets: { name: 'Datasets', icon: 'tbl' },
-  specify: { name: 'Specify', icon: 'eqn' },
-  conclude: { name: 'Conclude', icon: 'flag' },
-};
+/** A project's stage, which its row names to screen readers (4.2); rows carry no icon for it (4.1). */
+export const STAGE_NAMES: Record<ProjectStage, string> = { datasets: 'Datasets', specify: 'Specify', conclude: 'Conclude' };
 
 export const datasetChip = ({ datasets }: ProjectSummary): string | null =>
   datasets[0] ? `${datasets[0].name}${datasets.length > 1 ? ` +${String(datasets.length - 1)}` : ''}` : null;
@@ -52,19 +50,34 @@ const sorts: Record<SidebarSort, ((a: Row, b: Row) => number) | null> = {
 };
 
 /**
+ * Recent's order, worked out once while the app runs (4.1): the first list main gives, most recently opened first; a
+ * project that appears later (made or imported) goes on top once, and one that leaves the list leaves the order. The same
+ * order back when nothing came or went.
+ */
+export function keptOrder(before: readonly string[] | null, recent: RecentProject[] | null): readonly string[] | null {
+  if (!recent) return before;
+  const newest = (list: RecentProject[]) => list.toSorted((a, b) => b.openedAt.localeCompare(a.openedAt)).map((r) => r.id);
+  if (!before) return newest(recent);
+  const ids = new Set(recent.map((r) => r.id));
+  const fresh = newest(recent.filter((r) => !before.includes(r.id)));
+  const kept = before.filter((id) => ids.has(id));
+  return fresh.length === 0 && kept.length === before.length ? before : [...fresh, ...kept];
+}
+
+/**
  * Groups with their projects and the projects in no group, in the sidebar's sort, leaving archived projects out. The
  * open project shows under its own name wherever it is filed; moved: a drop not yet saved, shown at once (projectId to
- * groupId, null for no group).
+ * groupId, null for no group); order: Recent's kept order (keptOrder), where a project it doesn't hold yet goes first.
  */
 export function library(
   recent: RecentProject[],
   groups: ProjectGroup[],
   open: OpenProject | null,
-  { sort, archived, moved }: { sort: SidebarSort; archived: readonly string[]; moved?: { projectId: string; groupId: string | null } },
+  { sort, archived, moved, order }: { sort: SidebarSort; archived: readonly string[]; moved?: { projectId: string; groupId: string | null }; order?: readonly string[] | null },
 ): Library {
   const listed = rows(recent, open).filter((r) => !archived.includes(r.id));
-  const order = sorts[sort];
-  const all: ProjectRow[] = (order ? listed.toSorted(order) : listed).map(({ openedAt: _, ...row }) => row);
+  const by = sorts[sort] ?? (order ? (a: Row, b: Row) => order.indexOf(a.id) - order.indexOf(b.id) : null);
+  const all: ProjectRow[] = (by ? listed.toSorted(by) : listed).map(({ openedAt: _, ...row }) => row);
   const filed = groups.map((group) => {
     const ids = new Set(group.projects.filter((id) => id !== moved?.projectId));
     if (moved?.groupId === group.id) ids.add(moved.projectId);
@@ -115,7 +128,7 @@ export type EstimandEntry = {
   exploratory: string | null;
   /** While its page is being written: a skeleton row (4.1). */
   writing: boolean;
-  /** The steps under its row, which start at Model. */
+  /** The steps under its row, which start at its page, Estimand. */
   steps: EstimandStep[];
   here: boolean;
 };
@@ -149,13 +162,52 @@ export function projectTree(project: Project, log: LogEntry[], route: Route): Pr
               ? `Exploratory: started after seeing the result of “${questionText(marking.after)}”`
               : `Exploratory: its data shares ${String(Math.round(marking.overlap.share * 100))}% of its rows with the data of “${questionText(marking.overlap.from)}”`,
         writing: !movedOn,
-        steps: estimandStep.options.filter((s) => s !== 'estimand' && openSteps(thread).includes(s)),
+        steps: estimandStep.options.filter((s) => openSteps(thread).includes(s)),
         here: route.screen === 'estimand' && route.threadId === thread.id,
       };
     }),
     inEstimands: route.screen === 'estimand',
   };
 }
+
+/** A project opened for the first time: both sections open, no entry unfolded, no last steps (4.1). */
+export const FRESH_VIEW: ProjectView = { open: ['datasets', 'estimands'], last: {} };
+
+/**
+ * Going to a step unfolds its section and its entry and makes the step the entry's last; it folds nothing (4.1). The same
+ * view back when it already says so, so nothing is saved again.
+ */
+export function visited(view: ProjectView, route: Route): ProjectView {
+  if (route.screen !== 'dataset' && route.screen !== 'estimand') return view;
+  const [section, entry] = route.screen === 'dataset' ? ['datasets', route.dataset] : ['estimands', route.threadId];
+  const opening = [section, entry].filter((key) => !view.open.includes(key));
+  if (opening.length === 0 && view.last[entry] === route.step) return view;
+  return { open: [...view.open, ...opening], last: { ...view.last, [entry]: route.step } };
+}
+
+/** Folds or unfolds a section or an entry, the only way one folds. */
+export const toggled = (view: ProjectView, key: string): ProjectView => ({
+  ...view,
+  open: view.open.includes(key) ? view.open.filter((k) => k !== key) : [...view.open, key],
+});
+
+/** The step an entry's row opens: its last while the row still lists it, else the first it lists, else first. */
+export const rowStep = <S extends string>(steps: readonly S[], last: string | undefined, first: S): S => steps.find((s) => s === last) ?? steps[0] ?? first;
+
+/** The sidebar's width, kept in its range in whole points. */
+export const sidebarWidth = (width: number): number => Math.min(SIDEBAR_WIDTH.max, Math.max(SIDEBAR_WIDTH.min, Math.round(width)));
+
+/** A section's block on screen, as it was when its heading's drag began. */
+export type Span = { top: number; bottom: number };
+
+/** Whether a section dragged dy points has passed the other's middle with its leading edge, so the two swap (4.1). */
+export function blockPassed(dragged: Span, other: Span, dy: number): boolean {
+  const middle = (other.top + other.bottom) / 2;
+  return other.top > dragged.top ? dragged.bottom + dy > middle : dragged.top + dy < middle;
+}
+
+/** How far the other section slides once passed: into the place the dragged one left, at its top or its bottom. */
+export const slideBy = (dragged: Span, other: Span): number => (other.top > dragged.top ? dragged.top - other.top : dragged.bottom - other.bottom);
 
 export type SearchTab = 'all' | 'project' | 'group' | 'estimand' | 'dataset' | 'archived';
 

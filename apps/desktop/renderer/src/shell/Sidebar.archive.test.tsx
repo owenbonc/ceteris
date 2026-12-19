@@ -34,7 +34,7 @@ const groups: ProjectGroup[] = [
 ];
 
 const answers: Record<string, unknown> = {
-  'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null },
+  'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} },
   'sidebar:get': { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } },
   'project:recent': [houses, rents, wages],
   'project:archived': [],

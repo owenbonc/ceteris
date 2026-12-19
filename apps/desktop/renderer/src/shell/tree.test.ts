@@ -1,7 +1,7 @@
 import type { LogEntry, Project, RecentProject } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, newEstimand, pickDataset, reach, setCard } from '@ceteris/project';
 import { describe, expect, test } from 'vitest';
-import { foldedTo, library, projectTree, searchResults } from './tree';
+import { FRESH_VIEW, blockPassed, foldedTo, keptOrder, library, projectTree, rowStep, searchResults, sidebarWidth, slideBy, toggled, visited } from './tree';
 
 const time = (minute: number) => `2026-12-13T10:${String(minute).padStart(2, '0')}:00.000Z`;
 const recent = (id: string, minute: number): RecentProject => ({ id, path: `/p/${id}.ctrs`, name: `Project ${id}`, openedAt: time(minute), createdAt: time(0), stage: 'datasets', datasets: [], estimands: [] });
@@ -50,6 +50,24 @@ describe('the projects list', () => {
     expect(order('recent')).toEqual([['d', 'e'], ['a', 'c', 'b']]);
     expect(order('name')).toEqual([['e', 'd'], ['b', 'c', 'a']]);
     expect(order('created')).toEqual([['e', 'd'], ['b', 'a', 'c']]);
+  });
+
+  test("Recent's order is worked out once: opening a project never moves it, and a project that appears later goes on top once", () => {
+    const first = keptOrder(null, [recent('a', 1), recent('b', 3), recent('c', 2)]);
+    expect(first).toEqual(['b', 'c', 'a']);
+    // Opening a reorders main's list by openedAt; the kept order holds, and the same list back is the same order.
+    const opened = [{ ...recent('a', 9) }, recent('b', 3), recent('c', 2)];
+    expect(keptOrder(first, opened)).toBe(first);
+    const open = { id: 'a', name: 'Project a', path: '/p/a.ctrs', createdAt: time(0), stage: 'datasets' as const, datasets: [], estimands: [] };
+    expect(library(opened, [], open, { ...shown, order: first }).loose.map((p) => p.id)).toEqual(['b', 'c', 'a']);
+    // A project made or imported in the session goes to the top; one forgotten leaves, and comes back on top if imported again.
+    const made = keptOrder(first, [...opened, recent('d', 10)]);
+    expect(made).toEqual(['d', 'b', 'c', 'a']);
+    const forgotten = keptOrder(made, [recent('d', 10), recent('b', 3), recent('a', 9)]);
+    expect(keptOrder(forgotten, [recent('d', 10), recent('b', 3), recent('a', 9), recent('c', 11)])).toEqual(['c', 'd', 'b', 'a']);
+    // Before main has answered there is nothing to keep, and the other sorts ignore it.
+    expect(keptOrder(null, null)).toBeNull();
+    expect(library(opened, [], null, { sort: 'name', archived: [], order: ['c', 'b', 'a'] }).loose.map((p) => p.id)).toEqual(['a', 'b', 'c']);
   });
 
   test('leaves archived projects out of their group and of Projects', () => {
@@ -117,17 +135,17 @@ describe("the open project's tree", () => {
     expect(tree.inEstimands).toBe(false);
   });
 
-  test("a new estimand is a skeleton until the user moves on to Model; its steps start at Model", () => {
+  test("a new estimand is a skeleton until the user moves on to Model; its steps start at its page, Estimand", () => {
     const created = newEstimand(added.project, { threadId: 't', text: 'Does schooling raise wages?', dataset: hash, now: at });
     const route = { screen: 'estimand', threadId: 't', step: 'estimand' } as const;
-    expect(projectTree(created.project, [...added.entries, ...created.entries], route).estimands[0]).toMatchObject({ writing: true, steps: [], here: true, dataset: 'WAGE1' });
+    expect(projectTree(created.project, [...added.entries, ...created.entries], route).estimands[0]).toMatchObject({ writing: true, steps: ['estimand'], here: true, dataset: 'WAGE1' });
     const filled = editEstimand(created.project, {
       threadId: 't',
       estimand: { text: 'Does schooling raise wages?', outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: null, reading: 'causal', expected: { sign: '+', at } },
       now: at,
     }).project;
     const moved = reach(confirm(filled), { threadId: 't', step: 'model' });
-    expect(projectTree(moved, [...added.entries, ...created.entries], route).estimands[0]).toMatchObject({ writing: false, steps: ['model'], exploratory: null });
+    expect(projectTree(moved, [...added.entries, ...created.entries], route).estimands[0]).toMatchObject({ writing: false, steps: ['estimand', 'model'], exploratory: null });
   });
 
   test('Model leaves the sidebar while the page is not complete, as after another variable of interest (5.4)', () => {
@@ -137,7 +155,7 @@ describe("the open project's tree", () => {
     const moved = reach(confirm(filled), { threadId: 't', step: 'model' });
     const route = { screen: 'estimand', threadId: 't', step: 'estimand' } as const;
     const refocused = editEstimand(moved, { threadId: 't', estimand: { ...page, focus: { column: 'exper' } }, now: at }).project;
-    expect(projectTree(refocused, created.entries, route).estimands[0]?.steps).toEqual([]);
+    expect(projectTree(refocused, created.entries, route).estimands[0]?.steps).toEqual(['estimand']);
   });
 
   test("on the question-first track, the first estimand's row shows its question once its data is loaded", () => {
@@ -155,6 +173,75 @@ describe("the open project's tree", () => {
     const second = newEstimand(first.project, { threadId: 't2', text: 'Is it higher for women?', dataset: hash, now: at });
     const tree = projectTree(second.project, [...added.entries, ...first.entries, look, ...second.entries], { screen: 'start', groupId: null });
     expect(tree.estimands[1]?.exploratory).toBe('Exploratory: started after seeing the result of “Does schooling raise wages?”');
+  });
+});
+
+describe("the open project's folds and each entry's last step", () => {
+  const data = { screen: 'dataset', dataset: hash, step: 'clean' } as const;
+  const model = { screen: 'estimand', threadId: 't', step: 'model' } as const;
+
+  test('a project starts with both sections open and no entry unfolded', () => {
+    expect(FRESH_VIEW).toEqual({ open: ['datasets', 'estimands'], last: {} });
+  });
+
+  test('going to a step unfolds its section and its entry and records the step, and folds nothing', () => {
+    const folded = toggled(toggled(FRESH_VIEW, 'datasets'), 'u');
+    expect(folded.open).toEqual(['estimands', 'u']);
+    const there = visited(folded, data);
+    expect(there).toEqual({ open: ['estimands', 'u', 'datasets', hash], last: { [hash]: 'clean' } });
+    const then = visited(there, model);
+    expect(then).toEqual({ open: ['estimands', 'u', 'datasets', hash, 't'], last: { [hash]: 'clean', t: 'model' } });
+  });
+
+  test('going where the view already is gives the same view back, so nothing is saved again; Start and Settings change nothing', () => {
+    const there = visited(FRESH_VIEW, data);
+    expect(visited(there, data)).toBe(there);
+    expect(visited(there, { screen: 'start', groupId: null })).toBe(there);
+    expect(visited(there, { screen: 'settings', page: 'general' })).toBe(there);
+  });
+
+  test('only a toggle folds, and toggling twice is where it started', () => {
+    const there = visited(FRESH_VIEW, model);
+    expect(toggled(there, 't').open).toEqual(['datasets', 'estimands']);
+    expect(toggled(toggled(there, 't'), 't').open).toEqual(there.open);
+  });
+
+  test("a row opens its entry's last step while that step is still listed, else its first", () => {
+    expect(rowStep(['estimand', 'model', 'check'], 'check', 'estimand')).toBe('check');
+    // Unlocking took Result away, or the page is no longer complete: the step the row can still open.
+    expect(rowStep(['estimand', 'model', 'check'], 'result', 'estimand')).toBe('estimand');
+    expect(rowStep(['estimand'], 'check', 'estimand')).toBe('estimand');
+    expect(rowStep(['data', 'clean'], undefined, 'data')).toBe('data');
+    expect(rowStep([], undefined, 'data')).toBe('data');
+  });
+});
+
+describe("the sidebar's width", () => {
+  test('stays between 220 and 420 points, in whole points', () => {
+    expect([sidebarWidth(100), sidebarWidth(220), sidebarWidth(300.6), sidebarWidth(420), sidebarWidth(900)]).toEqual([220, 220, 301, 420, 420]);
+  });
+});
+
+describe('the two sections swap as blocks', () => {
+  // Groups from 0 to 100, a 20-point gap, Projects from 120 to 180.
+  const groups = { top: 0, bottom: 100 };
+  const projects = { top: 120, bottom: 180 };
+
+  test('a block dragged down passes the other once its lower edge is past the other’s middle, and up once its upper edge is', () => {
+    expect(blockPassed(groups, projects, 49)).toBe(false);
+    expect(blockPassed(groups, projects, 51)).toBe(true);
+    expect(blockPassed(projects, groups, -69)).toBe(false);
+    expect(blockPassed(projects, groups, -71)).toBe(true);
+    // Dragged the other way, it never passes.
+    expect(blockPassed(groups, projects, -300)).toBe(false);
+    expect(blockPassed(projects, groups, 300)).toBe(false);
+  });
+
+  test('once passed, the other slides into the place the dragged block left', () => {
+    // Projects moves up to where Groups' top was.
+    expect(slideBy(groups, projects)).toBe(-120);
+    // Groups moves down so its bottom sits where Projects' bottom was.
+    expect(slideBy(projects, groups)).toBe(80);
   });
 });
 

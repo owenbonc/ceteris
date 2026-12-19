@@ -3,6 +3,7 @@ import {
   DragOverlay,
   PointerSensor,
   pointerWithin,
+  useDndMonitor,
   useDraggable,
   useDroppable,
   useSensor,
@@ -11,10 +12,10 @@ import {
   type Modifier,
   type DragEndEvent,
 } from '@dnd-kit/core';
-import { menuCommand, type ProjectGroup, type SidebarLayout, type SidebarSort } from '@ceteris/contracts';
+import { SIDEBAR_WIDTH, menuCommand, type DatasetStep, type EstimandStep, type ProjectGroup, type ProjectView, type SidebarLayout, type SidebarSort } from '@ceteris/contracts';
 import { projectSummary } from '@ceteris/project';
 import { cloneElement, useEffect, useId, useMemo, useRef, useState, type ReactElement, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type Ref } from 'react';
-import { actions, useArchived, useGroups, useRecentProjects, useRoute, useSession, useSidebarLayout, type Route } from '../state';
+import { actions, useArchived, useGroups, useRecentProjects, useRoute, useSession, useSettings, useSettingsLoaded, useSidebarLayout, type Route } from '../state';
 import { IconButton, Tip, cx } from '../ui/buttons';
 import { ConfirmDialog } from '../ui/overlays';
 import { Icon, type IconName } from '../ui/icons';
@@ -24,7 +25,7 @@ import appIcon from '../../../../../docs/design/app-icon.svg';
 import { attempt } from '../ui/failure';
 import { ExportMenu } from './report/exports';
 import { SEARCH_KEY, SearchPalette, isSearchKey, mac } from './SidebarSearch';
-import { STAGES, STEP_NAMES, datasetChip, foldedTo, library, projectTree, type EstimandEntry, type ProjectRow } from './tree';
+import { FRESH_VIEW, STAGE_NAMES, STEP_NAMES, blockPassed, datasetChip, foldedTo, keptOrder, library, projectTree, rowStep, sidebarWidth, slideBy, toggled, visited, type EstimandEntry, type ProjectRow, type Span } from './tree';
 
 const SHOW_FILE = mac ? 'Show in Finder' : navigator.userAgent.includes('Windows') ? 'Show in Explorer' : 'Show in folder';
 
@@ -99,36 +100,47 @@ function StepLink({ label, here, onClick }: { label: string; here: boolean; onCl
   );
 }
 
-function EstimandRow({ entry, route, open, onToggle }: { entry: EstimandEntry; route: Route; open: boolean; onToggle: () => void }) {
-  const onPage = entry.here && route.screen === 'estimand' && route.step === 'estimand';
-  const openPage = () => { actions.navigate({ screen: 'estimand', threadId: entry.id, step: 'estimand' }); };
-  if (entry.writing)
+/**
+ * An estimand's row opens the step last open in it (4.1); clicked while the user is in it, it folds or unfolds its steps,
+ * as the open project's row does. Its steps start at Estimand, its page.
+ */
+function EstimandRow({ entry, route, open, last, onToggle }: { entry: EstimandEntry; route: Route; open: boolean; last: string | undefined; onToggle: () => void }) {
+  const go = (step: EstimandStep) => { actions.navigate({ screen: 'estimand', threadId: entry.id, step }); };
+  if (entry.writing) {
+    const onPage = entry.here && route.screen === 'estimand' && route.step === 'estimand';
     return (
-      <button type="button" className={cx('stg', 'qe', 'qsk', onPage && 'cur')} aria-current={onPage ? 'page' : undefined} aria-label="New estimand, being written" onClick={openPage}>
+      <button type="button" className={cx('stg', 'qe', 'qsk', onPage && 'cur')} aria-current={onPage ? 'page' : undefined} aria-label="New estimand, being written" onClick={() => { go('estimand'); }}>
         <span className="qt" aria-hidden="true">
           <span className="skeleton skq" />
           <span className="skeleton skc" />
         </span>
       </button>
     );
+  }
   return (
     <div className="ent">
       <Tip label={entry.question} side="right">
         <button
           type="button"
-          className={cx('stg', 'qe', onPage && 'cur')}
-          aria-current={onPage ? 'page' : undefined}
-          aria-expanded={entry.steps.length > 0 ? open : undefined}
+          className="stg qe"
+          aria-expanded={open}
           aria-label={[entry.question, entry.dataset && `On ${entry.dataset}.`, entry.exploratory && `${entry.exploratory}.`].filter(Boolean).join(' ')}
-          onClick={onPage ? onToggle : openPage}
+          onClick={() => {
+            if (entry.here) onToggle();
+            else go(rowStep(entry.steps, last, 'estimand'));
+          }}
         >
           <span className="qt">
             <span className="ql">
               {entry.question}
-              {entry.steps.length > 0 && <Icon name="chev" small className="tw" />}
+              <Icon name="chev" small className="tw" />
             </span>
             <span className="qm">
-              {entry.dataset && <span className="chip chip-xs">{entry.dataset}</span>}
+              {entry.dataset && (
+                <span className="chip chip-xs" title={entry.dataset}>
+                  {entry.dataset}
+                </span>
+              )}
               {entry.exploratory && (
                 <span className="xpl" aria-hidden="true">
                   <Icon name="compass" small />
@@ -138,15 +150,10 @@ function EstimandRow({ entry, route, open, onToggle }: { entry: EstimandEntry; r
           </span>
         </button>
       </Tip>
-      {open && entry.steps.length > 0 && (
+      {open && (
         <div className="steps">
           {entry.steps.map((step) => (
-            <StepLink
-              key={step}
-              label={STEP_NAMES[step]}
-              here={entry.here && route.screen === 'estimand' && route.step === step}
-              onClick={() => { actions.navigate({ screen: 'estimand', threadId: entry.id, step }); }}
-            />
+            <StepLink key={step} label={STEP_NAMES[step]} here={entry.here && route.screen === 'estimand' && route.step === step} onClick={() => { go(step); }} />
           ))}
         </div>
       )}
@@ -154,61 +161,64 @@ function EstimandRow({ entry, route, open, onToggle }: { entry: EstimandEntry; r
   );
 }
 
-/** The open project's two sections (4.2): the section and entry the user is in are open; the rest fold, closed by default. */
-function ProjectTree() {
+/**
+ * The open project's two sections (4.2), both open from the start and listing every entry. Nothing folds by itself: a
+ * section folds by its heading, an entry by its row while the user is in it, and going somewhere only unfolds (view).
+ */
+function ProjectTree({ view, onToggle }: { view: ProjectView; onToggle: (key: string) => void }) {
   const session = useSession();
   const route = useRoute();
-  const [folds, setFolds] = useState<Record<string, boolean>>({});
-  // A new place opens its own section and entry and closes what the user unfolded elsewhere.
-  useEffect(() => { setFolds({}); }, [route]);
   if (!session) return null;
   const tree = projectTree(session.project, session.log, route);
-  const isOpen = (id: string, here: boolean) => folds[id] ?? here;
-  const toggle = (id: string, here: boolean) => { setFolds({ ...folds, [id]: !isOpen(id, here) }); };
-  const datasetsOpen = isOpen('datasets', !tree.inEstimands);
-  const estimandsOpen = isOpen('estimands', tree.inEstimands);
+  const isOpen = (key: string) => view.open.includes(key);
   const only = tree.datasets.length === 1 ? (tree.datasets[0]?.hash ?? null) : null;
   return (
     <div className="tree">
       <Section
         icon="tbl"
         label="Datasets"
-        open={datasetsOpen}
-        onToggle={() => { toggle('datasets', !tree.inEstimands); }}
+        open={isOpen('datasets')}
+        onToggle={() => { onToggle('datasets'); }}
         plus={<IconButton icon="plus" size="sm" label="Add dataset" className="gplus" onClick={() => { attempt(addDatasetFromFile()); }} />}
       >
-        {tree.datasets.map((d) => (
-          <div className="ent" key={d.hash}>
-            <button type="button" className="stg" aria-expanded={isOpen(d.hash, d.here)} onClick={() => { toggle(d.hash, d.here); }}>
-              <Icon name="file" small />
-              <span className="nm">{d.name}</span>
-              <Icon name="chev" small className="tw" />
-            </button>
-            {isOpen(d.hash, d.here) && (
-              <div className="steps">
-                {d.steps.map((step) => (
-                  <StepLink
-                    key={step}
-                    label={STEP_NAMES[step]}
-                    here={d.here && route.screen === 'dataset' && route.step === step}
-                    onClick={() => { actions.navigate({ screen: 'dataset', dataset: d.hash, step }); }}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        ))}
+        {tree.datasets.map((d) => {
+          const go = (step: DatasetStep) => { actions.navigate({ screen: 'dataset', dataset: d.hash, step }); };
+          return (
+            <div className="ent" key={d.hash}>
+              <button
+                type="button"
+                className="stg"
+                aria-expanded={isOpen(d.hash)}
+                onClick={() => {
+                  if (d.here) onToggle(d.hash);
+                  else go(rowStep(d.steps, view.last[d.hash], 'data'));
+                }}
+              >
+                <Icon name="file" small />
+                <span className="nm">{d.name}</span>
+                <Icon name="chev" small className="tw" />
+              </button>
+              {isOpen(d.hash) && (
+                <div className="steps">
+                  {d.steps.map((step) => (
+                    <StepLink key={step} label={STEP_NAMES[step]} here={d.here && route.screen === 'dataset' && route.step === step} onClick={() => { go(step); }} />
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </Section>
       {tree.estimands.length > 0 && (
         <Section
           icon="help"
           label="Estimands"
-          open={estimandsOpen}
-          onToggle={() => { toggle('estimands', tree.inEstimands); }}
+          open={isOpen('estimands')}
+          onToggle={() => { onToggle('estimands'); }}
           plus={<IconButton icon="plus" size="sm" label="New estimand" className="gplus" onClick={() => { attempt(actions.newEstimand('', only)); }} />}
         >
           {tree.estimands.map((entry) => (
-            <EstimandRow key={entry.id} entry={entry} route={route} open={isOpen(entry.id, entry.here)} onToggle={() => { toggle(entry.id, entry.here); }} />
+            <EstimandRow key={entry.id} entry={entry} route={route} open={isOpen(entry.id)} last={view.last[entry.id]} onToggle={() => { onToggle(entry.id); }} />
           ))}
         </Section>
       )}
@@ -235,6 +245,7 @@ function ProjectItem({
   onFold,
   onNewGroup,
   focusRow,
+  tree,
 }: {
   row: ProjectRow;
   groups: ProjectGroup[];
@@ -246,6 +257,8 @@ function ProjectItem({
   onFold: () => void;
   onNewGroup: () => void;
   focusRow: (id: string) => void;
+  /** The open project's tree, under its row. */
+  tree: ReactNode;
 }) {
   const { setNodeRef, listeners } = useDraggable({ id: row.id, data: { kind: 'project', name: row.name, groupId } });
   const [menu, setMenu] = useState(false);
@@ -254,7 +267,6 @@ function ProjectItem({
   if (naming?.kind === 'renameProject' && naming.projectId === row.id)
     return (
       <NameField
-        icon={STAGES[row.stage].icon}
         value={row.name}
         label={`Rename the project ${row.name}`}
         hint="Enter saves, Escape cancels"
@@ -268,7 +280,6 @@ function ProjectItem({
       />
     );
   const move = (target: string) => { attempt(actions.moveToGroup(row.id, target === '' ? null : target)); };
-  const stage = STAGES[row.stage];
   const chip = row.open ? null : datasetChip(row);
   return (
     <>
@@ -280,13 +291,12 @@ function ProjectItem({
           data-row={row.id}
           className="nav sess"
           aria-expanded={row.open ? !folded : undefined}
-          aria-description={[`In ${stage.name}`, chip && `on ${chip}`].filter(Boolean).join(', ')}
+          aria-description={[`In ${STAGE_NAMES[row.stage]}`, chip && `on ${chip}`].filter(Boolean).join(', ')}
           onClick={() => {
             if (row.open) onFold();
             else attempt(actions.openListed(row));
           }}
         >
-          <Icon name={stage.icon} />
           <span className="nm">{row.name}</span>
           {row.open && <Icon name="chev" small className="tw" />}
           {chip && (
@@ -337,7 +347,7 @@ function ProjectItem({
             ))}
         </Menu>
       </div>
-      {row.open && !folded && !dragging && <ProjectTree />}
+      {row.open && !folded && !dragging && tree}
     </>
   );
 }
@@ -371,16 +381,88 @@ type Section = SidebarLayout['first'];
 const SECTION_NAMES: Record<Section, string> = { groups: 'Groups', projects: 'Projects' };
 const other = (section: Section): Section => (section === 'groups' ? 'projects' : 'groups');
 
-/** A section of the sidebar: a drop target only while the other section's heading is dragged. */
-function SectionZone({ section, dragged, children }: { section: Section; dragged: Section | null; children: ReactNode }) {
-  const valid = dragged === other(section);
-  const { setNodeRef, isOver } = useDroppable({ id: `zone:${section}`, data: { name: SECTION_NAMES[section] }, disabled: !valid });
+/** Both sections' blocks as they sit now: the one whose heading is dragged and the other. */
+function spans(dragged: Section): { dragged: Span; other: Span } | null {
+  const box = (section: Section) => document.querySelector(`[data-section="${section}"]`)?.getBoundingClientRect();
+  const [mine, theirs] = [box(dragged), box(other(dragged))];
+  return mine && theirs ? { dragged: mine, other: theirs } : null;
+}
+
+/**
+ * A section of the sidebar, which drags as one block by its heading (4.1): the dragged block follows the pointer, and the
+ * other slides into its place once the dragged one passes its middle. Only this block re-renders as the pointer moves.
+ */
+function SectionBlock({ section, children }: { section: Section; children: ReactNode }) {
+  const [shift, setShift] = useState<{ y: number; lifted: boolean } | null>(null);
+  const start = useRef<{ dragged: Span; other: Span } | null>(null);
+  const stop = () => {
+    start.current = null;
+    setShift(null);
+  };
+  useDndMonitor({
+    onDragStart: ({ active }) => {
+      if (active.data.current?.kind === 'section') start.current = spans(String(active.id).slice('section:'.length) as Section);
+    },
+    onDragMove: ({ active, delta }) => {
+      const at = start.current;
+      if (!at) return;
+      if (active.id === `section:${section}`) setShift({ y: delta.y, lifted: true });
+      else setShift({ y: blockPassed(at.dragged, at.other, delta.y) ? slideBy(at.dragged, at.other) : 0, lifted: false });
+    },
+    onDragEnd: stop,
+    onDragCancel: stop,
+  });
   return (
-    <div ref={setNodeRef} className={cx('side-sec', isOver && valid && 'drop-target')} data-section={section}>
+    <div className={cx('side-sec', shift && (shift.lifted ? 'block-lift' : 'block-slide'))} style={shift ? { translate: `0 ${String(shift.y)}px` } : undefined} data-section={section}>
       {children}
     </div>
   );
 }
+
+/** The sidebar's right edge (4.1): dragging it or the arrows on it resize the sidebar, and a double-click resets it. */
+function ResizeHandle({ width, onLive, onSave }: { width: number; onLive: (width: number | null) => void; onSave: (width: number) => void }) {
+  const start = useRef<{ x: number; width: number } | null>(null);
+  const at = (x: number) => sidebarWidth(start.current ? start.current.width + x - start.current.x : width);
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize the sidebar"
+      aria-valuemin={SIDEBAR_WIDTH.min}
+      aria-valuemax={SIDEBAR_WIDTH.max}
+      aria-valuenow={width}
+      tabIndex={0}
+      className="side-handle"
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        start.current = { x: event.clientX, width };
+      }}
+      onPointerMove={(event) => {
+        if (start.current) onLive(at(event.clientX));
+      }}
+      onPointerUp={(event) => {
+        if (!start.current) return;
+        const next = at(event.clientX);
+        start.current = null;
+        onLive(null);
+        onSave(next);
+      }}
+      onLostPointerCapture={() => {
+        if (!start.current) return;
+        start.current = null;
+        onLive(null);
+      }}
+      onDoubleClick={() => { onSave(SIDEBAR_WIDTH.start); }}
+      onKeyDown={(event) => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        event.preventDefault();
+        onSave(sidebarWidth(width + (event.key === 'ArrowRight' ? RESIZE_STEP : -RESIZE_STEP)));
+      }}
+    />
+  );
+}
+const RESIZE_STEP = 16;
 
 /**
  * Makes a section's heading its handle (4.1): it drags to swap the two sections and moves with Alt and the up or down
@@ -420,8 +502,11 @@ function Expanded({
   const archived = useArchived();
   const layout = useSidebarLayout();
   const route = useRoute();
+  const settings = useSettings();
+  const loaded = useSettingsLoaded();
   const [moved, setMoved] = useState<{ projectId: string; groupId: string | null }>();
-  const [active, setActive] = useState<{ kind: 'project'; id: string; name: string; groupId: string | null } | { kind: 'section'; section: Section } | null>(null);
+  // The project being dragged; a section's drag moves its own block instead.
+  const [active, setActive] = useState<{ id: string; name: string; groupId: string | null } | null>(null);
   const [naming, setNaming] = useState<Naming | null>(null);
   const [deleting, setDeleting] = useState<ProjectGroup | null>(null);
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
@@ -430,7 +515,10 @@ function Expanded({
   const [said, say] = useState('');
   const keysId = useId();
   const open = session && { id: session.project.id, name: session.project.name, path: session.path, createdAt: session.project.createdAt, ...projectSummary(session.project) };
-  const list = library(recent ?? [], groups, open, { sort: layout.sort, archived, moved });
+  const [recentOrder, setRecentOrder] = useState<readonly string[] | null>(null);
+  const kept = keptOrder(recentOrder, recent);
+  if (kept !== recentOrder) setRecentOrder(kept);
+  const list = library(recent ?? [], groups, open, { sort: layout.sort, archived, moved, order: kept });
   const shown = foldedTo(list, layout.folded);
   const fold = (section: Section, folded: boolean) => {
     if (layout.folded[section] !== folded) attempt(actions.setSidebarLayout({ folded: { ...layout.folded, [section]: folded } }));
@@ -444,6 +532,26 @@ function Expanded({
   }, [focusing]);
 
   const openId = session?.project.id;
+  // Nothing is saved before main has answered, so the defaults never overwrite the user's settings.
+  const treeView = (openId !== undefined && settings.projectViews[openId]) || FRESH_VIEW;
+  const saveView = (next: ProjectView) => {
+    if (loaded && openId !== undefined && next !== treeView) attempt(actions.setSettings({ projectViews: { ...settings.projectViews, [openId]: next } }));
+  };
+  // Wherever a move inside the open project comes from (a row, a step, Next, Search), it unfolds where it lands and makes
+  // that its entry's last step. Reopening a project moves nowhere, so it comes back folded as the user left it; opened
+  // for the first time, it unfolds where it lands.
+  const before = useRef<{ openId: string | undefined; route: Route }>({ openId: undefined, route });
+  useEffect(() => {
+    const moved = before.current.openId === openId ? before.current.route !== route : openId !== undefined && !settings.projectViews[openId];
+    before.current = { openId, route };
+    if (moved) saveView(visited(treeView, route));
+  }, [route, openId]);
+  const [resizing, setResizing] = useState<number | null>(null);
+  const width = resizing ?? settings.sidebarWidth;
+  const saveWidth = (next: number) => {
+    if (loaded && next !== settings.sidebarWidth) attempt(actions.setSettings({ sidebarWidth: next }));
+  };
+  const swapStart = useRef<{ dragged: Span; other: Span } | null>(null);
   const home = list.groups.find((g) => g.projects.some((p) => p.id === openId))?.group.id;
   useEffect(() => {
     if (home) setOpenGroups((ids) => new Set(ids).add(home));
@@ -484,25 +592,29 @@ function Expanded({
   const announcements: Announcements = {
     onDragStart: ({ active: a }) => `Picked up ${String(a.data.current?.name)}.`,
     onDragOver: ({ active: a, over }) => {
-      if (!over) return undefined;
-      if (a.data.current?.kind === 'section') return `${String(a.data.current.name)} is over ${String(over.data.current?.name)}. Release to swap the two sections.`;
+      if (!over || a.data.current?.kind === 'section') return undefined;
       return `${String(a.data.current?.name)} is over ${over.id === 'projects' ? 'Projects. Release to take it out of its group.' : `${place(over.id)}. Release to file it there.`}`;
     },
+    // A section's drop is said by onDragEnd, which knows whether it passed the other.
     onDragEnd: ({ active: a, over }) => {
+      if (a.data.current?.kind === 'section') return undefined;
       if (!over) return `${String(a.data.current?.name)} put back.`;
-      if (a.data.current?.kind === 'section') return movedWords(a.id === 'section:groups' ? 'projects' : 'groups');
       return `${String(a.data.current?.name)} moved to ${place(over.id)}.`;
     },
     onDragCancel: ({ active: a }) => `${String(a.data.current?.name)} put back.`,
   };
 
-  const onDragEnd = ({ active: a, over }: DragEndEvent) => {
+  const onDragEnd = ({ active: a, over, delta }: DragEndEvent) => {
     setActive(null);
-    if (!over) return;
     if (a.data.current?.kind === 'section') {
-      putFirst(other(layout.first), false);
+      const at = swapStart.current;
+      swapStart.current = null;
+      const swapped = at !== null && blockPassed(at.dragged, at.other, delta.y);
+      if (swapped) putFirst(other(layout.first), false);
+      say(swapped ? movedWords(other(layout.first)) : `${String(a.data.current.name)} put back.`);
       return;
     }
+    if (!over) return;
     const projectId = String(a.id);
     const groupId = over.id === 'projects' ? null : String(over.id).slice('group:'.length);
     const mine = { projectId, groupId };
@@ -562,16 +674,16 @@ function Expanded({
       row={r}
       groups={groups}
       groupId={groupId}
-      dragging={active?.kind === 'project' && active.id === r.id}
+      dragging={active?.id === r.id}
       naming={naming}
       setNaming={setNaming}
       folded={folded}
       onFold={() => { setFolded(!folded); }}
       onNewGroup={() => { newGroup(r.id); }}
       focusRow={focusRow}
+      tree={<ProjectTree view={treeView} onToggle={(key) => { saveView(toggled(treeView, key)); }} />}
     />
   );
-  const dragged = active?.kind === 'section' ? active.section : null;
   const heading = (section: Section) => (
     <h2 className="hf">
       <SectionHandle section={section} keysId={keysId} onMove={moveSection}>
@@ -585,7 +697,7 @@ function Expanded({
 
   const sections: Record<Section, ReactNode> = {
     groups: (
-      <SectionZone key="groups" section="groups" dragged={dragged}>
+      <SectionBlock key="groups" section="groups">
         <div className="sechrow hover-row">
           {heading('groups')}
           <IconButton icon="plus" size="sm" label="New group" className="gplus" onClick={() => { newGroup(); }} />
@@ -596,7 +708,7 @@ function Expanded({
             {shown.groups.map(({ group, projects, count }) => {
               const isOpen = openGroups.has(group.id);
               return (
-                <GroupBlock key={group.id} id={`group:${group.id}`} label={group.name} valid={active?.kind === 'project' && active.groupId !== group.id}>
+                <GroupBlock key={group.id} id={`group:${group.id}`} label={group.name} valid={active !== null && active.groupId !== group.id}>
                   {naming?.kind === 'renameGroup' && naming.groupId === group.id ? (
                     <NameField
                       icon="folder"
@@ -615,7 +727,7 @@ function Expanded({
                         <Icon name="folder" />
                         <span className="nm">{group.name}</span>
                         <Icon name="chev" small className="tw" />
-                        {/* Holds the room the dots and plus show over, so a long name ends before them. */}
+                        {/* A closed group's count, which steps aside for the dots and plus. */}
                         <span className="end cnt tn" aria-hidden="true">
                           {!isOpen && count}
                         </span>
@@ -652,22 +764,22 @@ function Expanded({
             })}
           </div>
         )}
-      </SectionZone>
+      </SectionBlock>
     ),
     projects: (
-      <SectionZone key="projects" section="projects" dragged={dragged}>
-        <GroupBlock id="projects" label="Projects" valid={active?.kind === 'project' && active.groupId !== null}>
+      <SectionBlock key="projects" section="projects">
+        <GroupBlock id="projects" label="Projects" valid={active !== null && active.groupId !== null}>
           <div className="sechrow hover-row">{heading('projects')}</div>
           {shown.loose.map((p) => row(p, null))}
         </GroupBlock>
-      </SectionZone>
+      </SectionBlock>
     ),
   };
 
   return (
     <ContextMenu
       label="Sidebar menu"
-      area={<aside className="side" aria-label="Sidebar" onKeyDown={menuKey} />}
+      area={<aside className={cx('side', resizing !== null && 'resizing')} style={{ width }} aria-label="Sidebar" onKeyDown={menuKey} />}
       items={
         <>
           <MenuItem icon="plus" onClick={newProject}>
@@ -725,11 +837,8 @@ function Expanded({
         accessibility={{ announcements }}
         onDragStart={({ active: a }) => {
           const data = a.data.current;
-          setActive(
-            data?.kind === 'section'
-              ? { kind: 'section', section: String(a.id).slice('section:'.length) as Section }
-              : { kind: 'project', id: String(a.id), name: String(data?.name), groupId: (data?.groupId as string | null) ?? null },
-          );
+          if (data?.kind === 'section') swapStart.current = spans(String(a.id).slice('section:'.length) as Section);
+          else setActive({ id: String(a.id), name: String(data?.name), groupId: (data?.groupId as string | null) ?? null });
         }}
         onDragCancel={() => { setActive(null); }}
         onDragEnd={onDragEnd}
@@ -738,9 +847,10 @@ function Expanded({
           {order.map((section) => sections[section])}
         </nav>
         <DragOverlay dropAnimation={null} modifiers={[belowPointer]}>
+          {/* A section lifts as its own block, so only a project shows the pill. */}
           {active && (
             <span className="nav sess lift">
-              <span className="nm">{active.kind === 'section' ? SECTION_NAMES[active.section] : active.name}</span>
+              <span className="nm">{active.name}</span>
             </span>
           )}
         </DragOverlay>
@@ -755,6 +865,7 @@ function Expanded({
         <Icon name="gear" />
         Settings
       </button>
+      <ResizeHandle width={width} onLive={setResizing} onSave={saveWidth} />
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(next) => {

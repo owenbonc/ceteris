@@ -36,7 +36,7 @@ beforeEach(async () => {
   // jsdom lays nothing out, so it has no scrollIntoView.
   Element.prototype.scrollIntoView = () => undefined;
   const answers: Record<string, unknown> = {
-    'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null },
+    'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} },
     'project:recent': [wages, houses],
     'groups:list': groups,
     'project:archived': [],

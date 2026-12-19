@@ -79,6 +79,9 @@ function openWindow(hold: ReturnType<typeof holdFor>) {
   window = new BrowserWindow({
     width: 1280,
     height: 820,
+    // Every step holds down to this size: the page scrolls, the bars stay pinned, nothing is cut off (section 10).
+    minWidth: 1024,
+    minHeight: 640,
     show: false,
     title: 'Ceteris',
     ...windowOptions(process.platform),

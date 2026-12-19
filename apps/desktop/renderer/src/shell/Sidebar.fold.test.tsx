@@ -1,17 +1,18 @@
 // @vitest-environment jsdom
-// The sidebar's two sections fold alike, and a folded one shows only what the user is working in (4.1).
-import type { ProjectGroup, RecentProject } from '@ceteris/contracts';
-import { createProject } from '@ceteris/project';
+// The sidebar's two sections fold alike, and a folded one shows only what the user is working in (4.1). Inside the open
+// project nothing folds by itself, and a dataset's or estimand's row opens the step last open in it.
+import type { Project, ProjectGroup, RecentProject } from '@ceteris/contracts';
+import { addDataset, confirmCard, createProject, editEstimand, newEstimand, reach, setCard } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Session } from '../state';
 import { focusedMenu } from '../ui/menu.testing';
 
 const open = vi.hoisted(() => ({ session: null as Session | null }));
 vi.mock('../state', async (original) => ({ ...(await original<typeof import('../state')>()), useSession: () => open.session }));
 
-const { actions } = await import('../state');
+const { actions, useRoute } = await import('../state');
 const { TipProvider } = await import('../ui/buttons');
 const { Sidebar } = await import('./Sidebar');
 
@@ -37,7 +38,7 @@ const unfolded = { first: 'groups', sort: 'recent', folded: { groups: false, pro
 
 const invoke = vi.fn((channel: string, _input?: unknown) => Promise.resolve(answers[channel]));
 const answers: Record<string, unknown> = {
-  'settings:get': { explanations: 'concise', tipsDone: [] },
+  'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} },
   'sidebar:get': unfolded,
   'project:recent': [wages, crime, houses, rents],
   'project:archived': [],
@@ -174,7 +175,8 @@ test('a folded section’s plus and menus still work: the plus unfolds Groups to
   await user.click(screen.getByRole('button', { name: 'New group' }));
   await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Name the new group' })); });
   expect([expanded('Groups'), expanded('Projects')]).toEqual(['true', 'false']);
-  expect(under('groups')).toEqual(['Dissertation', 'Rents', 'House prices', 'Coursework']);
+  // Recent's order holds: opening Rents never moved it above House prices.
+  expect(under('groups')).toEqual(['Dissertation', 'House prices', 'Rents', 'Coursework']);
 });
 
 test('Collapse all and Expand all act on the groups and leave each section’s fold as it is', async () => {
@@ -200,4 +202,102 @@ test('a folded heading still moves its section with Alt and an arrow', async () 
   await user.keyboard('{Alt>}{ArrowUp}{/Alt}');
   await waitFor(() => { expect(saved()).toEqual({ first: 'projects', sort: 'recent', folded: { groups: false, projects: true } }); });
   expect(expanded('Projects')).toBe('false');
+});
+
+describe("the open project's tree", () => {
+  const at = '2026-12-13T10:00:00.000Z';
+  const hash = 'a'.repeat(64);
+  const page = { text: 'Does schooling raise wages?', outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: null, reading: 'causal' as const, expected: { sign: '+' as const, at } };
+  /** WAGE1 at Clean, and an estimand on it at Check. */
+  const seeded = (): Project => {
+    const loaded = addDataset(createProject({ id: 'w', name: 'Returns to education', track: 'data-first', now: at }), { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns: [] }, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at });
+    const asked = newEstimand(reach(loaded.project, { dataset: hash, step: 'clean' }), { threadId: 't', text: page.text, dataset: hash, now: at });
+    const filled = editEstimand(asked.project, { threadId: 't', estimand: page, now: at }).project;
+    const confirmed = filled.threads.reduce((p, t) => setCard(p, { threadId: t.id, card: confirmCard(t) }), filled);
+    return reach(reach(confirmed, { threadId: 't', step: 'model' }), { threadId: 't', step: 'check' });
+  };
+  let where: ReturnType<typeof useRoute> | null = null;
+  function Where() {
+    where = useRoute();
+    return null;
+  }
+  const mount = (project: Project) => {
+    open.session = { project, path: wages.path, log: [], warnings: [] };
+    cleanup();
+    return render(
+      <TipProvider>
+        <Sidebar />
+        <Where />
+      </TipProvider>,
+    );
+  };
+  const row = (name: string | RegExp) => screen.getByRole('button', { name });
+  const stepsUnder = (name: string | RegExp) => [...(row(name).closest('.ent')?.querySelectorAll('.steps > .nav') ?? [])].map((b) => b.textContent);
+  const views = () => (invoke.mock.calls.filter(([channel]) => channel === 'settings:set').at(-1)?.[1] as { projectViews: Record<string, unknown> } | undefined)?.projectViews;
+
+  afterEach(() => {
+    act(() => { actions.navigate({ screen: 'start', groupId: null }); });
+  });
+
+  test('both sections start open; going to a dataset keeps the estimand unfolded; each row opens its last step', async () => {
+    const user = userEvent.setup();
+    mount(seeded());
+    act(() => { actions.navigate({ screen: 'estimand', threadId: 't', step: 'check' }); });
+    expect(row('Datasets').getAttribute('aria-expanded')).toBe('true');
+    expect(row('Estimands').getAttribute('aria-expanded')).toBe('true');
+    expect(stepsUnder(/^Does schooling/)).toEqual(['Estimand', 'Model', 'Check']);
+    expect(row('WAGE1').getAttribute('aria-expanded')).toBe('false');
+
+    // First time in, the dataset's row opens Data; nothing the user had open folds.
+    await user.click(row('WAGE1'));
+    expect(where).toEqual({ screen: 'dataset', dataset: hash, step: 'data' });
+    expect(row(/^Does schooling/).getAttribute('aria-expanded')).toBe('true');
+    expect(stepsUnder('WAGE1')).toEqual(['Data', 'Clean']);
+    await user.click(screen.getByRole('button', { name: 'Clean' }));
+
+    await user.click(row(/^Does schooling/));
+    expect(where).toEqual({ screen: 'estimand', threadId: 't', step: 'check' });
+    expect(row('WAGE1').getAttribute('aria-expanded')).toBe('true');
+    await user.click(row('WAGE1'));
+    expect(where).toEqual({ screen: 'dataset', dataset: hash, step: 'clean' });
+    await waitFor(() => { expect(views()?.w).toEqual({ open: ['datasets', 'estimands', 't', hash], last: { t: 'check', [hash]: 'clean' } }); });
+  });
+
+  test("only the user folds: a row clicked while in it folds its steps, and the folds and last steps come back with the project", async () => {
+    const user = userEvent.setup();
+    mount(seeded());
+    act(() => { actions.navigate({ screen: 'dataset', dataset: hash, step: 'clean' }); });
+    await user.click(row('WAGE1'));
+    expect(where).toEqual({ screen: 'dataset', dataset: hash, step: 'clean' });
+    expect(row('WAGE1').getAttribute('aria-expanded')).toBe('false');
+    await user.click(row('Estimands'));
+    expect(screen.queryByRole('button', { name: /^Does schooling/ })).toBeNull();
+
+    // Closed and opened again: as the user left it.
+    open.session = null;
+    mount(seeded());
+    expect(row('WAGE1').getAttribute('aria-expanded')).toBe('false');
+    expect(row('Estimands').getAttribute('aria-expanded')).toBe('false');
+    await user.click(row('Estimands'));
+    await user.click(row(/^Does schooling/));
+    expect(where).toEqual({ screen: 'estimand', threadId: 't', step: 'check' });
+  });
+
+  test('a project opened for the first time unfolds where it lands', () => {
+    act(() => { actions.navigate({ screen: 'estimand', threadId: 't', step: 'model' }); });
+    mount({ ...seeded(), id: 'fresh' });
+    expect(row(/^Does schooling/).getAttribute('aria-expanded')).toBe('true');
+    expect(row('WAGE1').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  test('a row opens only a step it still lists, through the same guard as a click on it: an incomplete page opens the page', async () => {
+    const user = userEvent.setup();
+    mount(seeded());
+    act(() => { actions.navigate({ screen: 'dataset', dataset: hash, step: 'data' }); });
+    const refocused = editEstimand(seeded(), { threadId: 't', estimand: { ...page, focus: { column: 'exper' } }, now: at }).project;
+    mount(refocused);
+    expect(stepsUnder(/^Does schooling/)).toEqual(['Estimand']);
+    await user.click(row(/^Does schooling/));
+    expect(where).toEqual({ screen: 'estimand', threadId: 't', step: 'estimand' });
+  });
 });

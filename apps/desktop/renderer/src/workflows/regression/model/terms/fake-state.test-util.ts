@@ -41,7 +41,7 @@ export const useSession = () =>
     },
     () => session,
   );
-export const useSettings = () => ({ explanations: 'concise' as const, tipsDone: [], updateDismissed: null });
+export const useSettings = () => ({ explanations: 'concise' as const, tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} });
 export const useTipsDone = () => [];
 export const plainMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 export const onProjectClosed = () => undefined;

@@ -125,7 +125,7 @@ function fakeMain() {
   const answer = (channel: Channel, input: Record<string, unknown>): unknown => {
     switch (channel) {
       case 'settings:get':
-        return { explanations: 'concise', tipsDone: [], updateDismissed: null };
+        return { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} };
       case 'settings:set':
         return undefined;
       case 'sidebar:get':
@@ -1140,7 +1140,7 @@ describe('the library and settings', () => {
       store.actions.retireTip('press-plus'),
       store.actions.retireTip('drag-variable'),
     ];
-    const both = { explanations: 'detailed', tipsDone: ['drag-variable', 'press-plus'], updateDismissed: null };
+    const both = { explanations: 'detailed', tipsDone: ['drag-variable', 'press-plus'], updateDismissed: null, sidebarWidth: 272, projectViews: {} };
     expect(store.useSettings()).toEqual(both);
     release();
     await Promise.all(writes);

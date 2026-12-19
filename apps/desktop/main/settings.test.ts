@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { settingsFile } from './settings';
+import type { Settings } from '@ceteris/contracts';
 
 let dir: string;
 beforeEach(async () => {
@@ -12,7 +13,30 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-test('a settings file from before the update notice keeps its values, with no release dismissed', async () => {
-  await writeFile(path.join(dir, 'settings.json'), JSON.stringify({ explanations: 'detailed', tipsDone: ['press-plus'] }));
-  expect(await settingsFile(dir).get()).toEqual({ explanations: 'detailed', tipsDone: ['press-plus'], updateDismissed: null });
+const defaults: Settings = { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} };
+const write = (value: unknown) => writeFile(path.join(dir, 'settings.json'), JSON.stringify(value));
+
+test('a value missing from the file takes its default and the rest keep theirs', async () => {
+  await write({ explanations: 'detailed', tipsDone: ['press-plus'] });
+  expect(await settingsFile(dir).get()).toEqual({ ...defaults, explanations: 'detailed', tipsDone: ['press-plus'] });
+});
+
+test('a bad stored width or view falls back to its default, never read unparsed', async () => {
+  const views = { p: { open: ['datasets'], last: { t: 'check' } } };
+  for (const width of [80, 9000, 300.5, '300', null]) {
+    await write({ ...defaults, explanations: 'detailed', sidebarWidth: width, projectViews: views });
+    expect(await settingsFile(dir).get()).toEqual({ ...defaults, explanations: 'detailed', projectViews: views });
+  }
+  await write({ ...defaults, sidebarWidth: 330, projectViews: { p: { open: 'all', last: {} } } });
+  expect(await settingsFile(dir).get()).toEqual({ ...defaults, sidebarWidth: 330 });
+  await write({ ...defaults, projectViews: { p: { open: [], last: { t: 'nowhere' } } } });
+  expect((await settingsFile(dir).get()).projectViews).toEqual({});
+});
+
+test('a file that is not JSON gives every default, and what set writes, get reads back', async () => {
+  await writeFile(path.join(dir, 'settings.json'), '{ not json');
+  expect(await settingsFile(dir).get()).toEqual(defaults);
+  const saved: Settings = { ...defaults, sidebarWidth: 380, projectViews: { p: { open: ['estimands', 't'], last: { t: 'model' } } } };
+  await settingsFile(dir).set(saved);
+  expect(await settingsFile(dir).get()).toEqual(saved);
 });

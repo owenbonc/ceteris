@@ -2,6 +2,7 @@
 // masked views from the run actions and open results from `engine`, and only lock and promote reveal.
 import {
   SAMPLES,
+  SIDEBAR_WIDTH,
   datasetStep,
   estimandStep,
   type CardState,
@@ -90,7 +91,7 @@ type State = {
 /** bytes: the file's size, null for a bundled sample. */
 export type LoadingDataset = { name: string; format: DatasetMeta['format']; bytes: number | null };
 
-const concise: Settings = { explanations: 'concise', tipsDone: [], updateDismissed: null };
+const concise: Settings = { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: SIDEBAR_WIDTH.start, projectViews: {} };
 
 let state: State = {
   route: { screen: 'start', groupId: null },
@@ -137,6 +138,8 @@ export const useSidebarLayout = () => useStore((s) => s.sidebar);
 export const useRecoverable = () => useStore((s) => s.recoverable);
 export const useSettings = () => useStore((s) => s.settings ?? concise);
 export const useTipsDone = () => useStore((s) => s.settings?.tipsDone ?? null);
+/** false until main has answered, so nothing saves the defaults over the user's settings. */
+export const useSettingsLoaded = () => useStore((s) => s.settings !== null);
 /** undefined until the settings have loaded, so a dismissed release never shows for a moment. */
 export const useUpdateDismissed = () => useStore((s) => s.settings?.updateDismissed);
 export const useEngineStatus = () => useStore((s) => s.engine);
