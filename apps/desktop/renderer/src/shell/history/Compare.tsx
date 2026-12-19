@@ -2,7 +2,7 @@
 // run not looked at stays masked (rule 5). When one run nests another, Test the difference, a builder floating from the
 // card's header, runs the F test on the bigger run's sample (5.5); runs that don't nest say why no F test applies.
 import type { Run, RunView, TestView } from '@ceteris/contracts';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { actions, useSession } from '../../state';
 import { Button, IconButton } from '../../ui/buttons';
 import { Card, Skeleton } from '../../ui/card';
@@ -127,11 +127,13 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
   );
 }
 
-/** The floating builder for Test the difference: Escape or Close leaves it, and focus returns to what opened it. */
+/** The floating builder for Test the difference: it takes focus, Escape or Close leaves it, and focus returns to what opened it. */
 function Difference({ runs, views, number, onClose }: { runs: Run[]; views: Map<string, RunView>; number: (run: Run) => number; onClose: () => void }) {
   const titleId = useId();
+  const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
+    root.current?.querySelector<HTMLElement>('.tb-body button')?.focus();
     return () => opener?.focus();
   }, []);
   const [first, second] = runs;
@@ -197,7 +199,8 @@ function Difference({ runs, views, number, onClose }: { runs: Run[]; views: Map<
 
   return (
     <div
-      className="tb cmp-diff"
+      ref={root}
+      className="tb"
       role="dialog"
       aria-labelledby={titleId}
       onKeyDown={(e) => {

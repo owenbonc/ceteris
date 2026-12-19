@@ -395,6 +395,7 @@ describe('Compare', () => {
     await user.click(sigma);
     expect(sigma.getAttribute('aria-expanded')).toBe('true');
     const dialog = screen.getByRole('dialog', { name: 'Test the difference' });
+    expect(dialog.contains(document.activeElement)).toBe(true);
     await user.click(within(dialog).getByRole('button', { name: "Test Run 2's extra terms" }));
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: 'Test the difference' })).toBeNull();
