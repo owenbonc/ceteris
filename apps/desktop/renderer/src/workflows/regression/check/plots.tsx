@@ -6,6 +6,9 @@ import { formatValue } from '../../../ui/format';
 const W = 640;
 const H = 260;
 const PAD = { left: 56, right: 16, top: 12, bottom: 44 };
+// shortcut: a tick label's width is estimated at 0.6 em of the 11-unit tick text per character, past the y-axis title's
+// 22 units, rather than measured; measure it if a font change ever makes a label overflow.
+const roomFor = (label: string) => 22 + label.length * 6.6 + 6;
 // shortcut: past this many points every k-th is drawn, so a 100,000-row model stays responsive; upgrade to canvas if a
 // thinned plot ever hides a pattern that matters.
 const MOST = 4000;
@@ -59,8 +62,10 @@ export function Scatter({
   const levels = lines.flatMap((l) => (l.kind === 'level' ? [l.at] : l.kind === 'zero' ? [0] : []));
   const [x0, x1] = extent(x);
   const [y0, y1] = extent(y, levels);
-  const sx = (v: number) => PAD.left + ((v - x0) / (x1 - x0)) * (W - PAD.left - PAD.right);
   const sy = (v: number) => H - PAD.bottom - ((v - y0) / (y1 - y0)) * (H - PAD.top - PAD.bottom);
+  const yTicks = ticks ? yTicksOf(y, sy).map((v) => ({ v, label: formatValue(v) })) : [];
+  const left = Math.max(PAD.left, ...yTicks.map((t) => roomFor(t.label)));
+  const sx = (v: number) => left + ((v - x0) / (x1 - x0)) * (W - left - PAD.right);
   const step = Math.max(1, Math.ceil(x.length / MOST));
   const dots: string[] = [];
   for (let i = 0; i < x.length; i += step) {
@@ -70,8 +75,8 @@ export function Scatter({
   }
   return (
     <svg className="plot" viewBox={`0 0 ${String(W)} ${String(H)}`} role="img" aria-label={label}>
-      <line className="plot-axis" x1={PAD.left} y1={PAD.top} x2={PAD.left} y2={H - PAD.bottom} />
-      <line className="plot-axis" x1={PAD.left} y1={H - PAD.bottom} x2={W - PAD.right} y2={H - PAD.bottom} />
+      <line className="plot-axis" x1={left} y1={PAD.top} x2={left} y2={H - PAD.bottom} />
+      <line className="plot-axis" x1={left} y1={H - PAD.bottom} x2={W - PAD.right} y2={H - PAD.bottom} />
       {lines.map((line, i) => {
         if (line.kind === 'diagonal') {
           const lo = Math.max(x0, y0);
@@ -81,7 +86,7 @@ export function Scatter({
         const at = line.kind === 'zero' ? 0 : line.at;
         return (
           <g key={i}>
-            <line className="plot-guide" x1={PAD.left} y1={sy(at)} x2={W - PAD.right} y2={sy(at)} />
+            <line className="plot-guide" x1={left} y1={sy(at)} x2={W - PAD.right} y2={sy(at)} />
             {line.kind === 'level' && (
               <text className="plot-note" x={W - PAD.right} y={sy(at) - 5} textAnchor="end">
                 {line.label}
@@ -91,7 +96,7 @@ export function Scatter({
         );
       })}
       <path className="plot-dots" d={dots.join('')} />
-      {ticks && <Ticks x={x} y={y} sx={sx} sy={sy} />}
+      {ticks && <Ticks x={x} y={yTicks} left={left} sx={sx} sy={sy} />}
       {marked.map(({ index, label: text }) => {
         const xi = x[index];
         const yi = y[index];
@@ -105,7 +110,7 @@ export function Scatter({
           </g>
         );
       })}
-      <text className="plot-label" x={(PAD.left + W - PAD.right) / 2} y={H - 8} textAnchor="middle">
+      <text className="plot-label" x={(left + W - PAD.right) / 2} y={H - 8} textAnchor="middle">
         {xLabel}
       </text>
       <text className="plot-label" transform={`translate(14 ${String((PAD.top + H - PAD.bottom) / 2)}) rotate(-90)`} textAnchor="middle">
@@ -118,18 +123,26 @@ export function Scatter({
 // Closer than this to an end, a 0 tick would print over that end's value.
 const CLEAR = 14;
 
-function Ticks({ x, y, sx, sy }: { x: number[]; y: number[]; sx: (v: number) => number; sy: (v: number) => number }) {
-  const xs = range(x);
+/** The y axis' ticks: its smallest and largest value, and 0 between them when it lies clear of both. */
+function yTicksOf(y: number[], sy: (v: number) => number): number[] {
   const ys = range(y);
-  const yTicks = ys ? [...new Set([ys[0], ys[1]])] : [];
-  if (ys && ys[0] < 0 && ys[1] > 0 && yTicks.every((v) => Math.abs(sy(v) - sy(0)) > CLEAR)) yTicks.push(0);
+  if (!ys) return [];
+  const found = [...new Set(ys)];
+  if (ys[0] < 0 && ys[1] > 0 && found.every((v) => Math.abs(sy(v) - sy(0)) > CLEAR)) found.push(0);
+  return found;
+}
+
+function Ticks({ x, y, left, sx, sy }: { x: number[]; y: { v: number; label: string }[]; left: number; sx: (v: number) => number; sy: (v: number) => number }) {
+  const xs = range(x);
   return (
     <g className="plot-ticks">
-      {yTicks.map((v) => (
-        <text key={v} x={PAD.left - 6} y={sy(v) + 4} textAnchor="end">
-          {formatValue(v)}
-        </text>
-      ))}
+      <g className="plot-ticks-y">
+        {y.map(({ v, label }) => (
+          <text key={v} x={left - 6} y={sy(v) + 4} textAnchor="end">
+            {label}
+          </text>
+        ))}
+      </g>
       {xs &&
         [...new Set(xs)].map((v, i) => (
           <text key={v} x={sx(v)} y={H - PAD.bottom + 16} textAnchor={i === 0 ? 'start' : 'end'}>

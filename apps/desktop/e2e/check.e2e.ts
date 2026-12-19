@@ -222,6 +222,17 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
   await shoot('mlr6');
   await page.keyboard.press('ArrowDown');
   await expect(peekTitle()).toContainText('Influential points');
+  // Cook's distance's smallest value is in scientific form, and its y tick still sits inside the plot at both sizes.
+  await expect(peek().locator('.plot-ticks-y text').first()).toContainText('×', { timeout: 60_000 });
+  for (const [w, h] of [[1512, 945], [1280, 800]] as const) {
+    await size(w, h);
+    type Box = { getBoundingClientRect: () => { left: number }; querySelectorAll: (selector: string) => Iterable<Box> };
+    const fits = await peek().locator('svg.plot').evaluateAll((plots: Box[]) =>
+      plots.flatMap((svg) => [...svg.querySelectorAll('.plot-ticks text')].map((t) => t.getBoundingClientRect().left >= svg.getBoundingClientRect().left)),
+    );
+    expect(fits.length).toBeGreaterThan(0);
+    expect(fits.every(Boolean)).toBe(true);
+  }
   await shoot('influence');
   for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowUp');
   await expect(peekTitle()).toContainText('MLR.3 No perfect collinearity');
