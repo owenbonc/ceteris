@@ -435,6 +435,13 @@
   height: auto;
   overflow: visible;
 }
+.dg-figure {
+  margin: 0;
+}
+.dg-figcaption {
+  margin-top: var(--space-1);
+  text-align: center;
+}
 /* Diagrams draw at one unit to one pixel (their width and height are their viewBox's), centred; they shrink only below that. */
 .dg {
   display: block;

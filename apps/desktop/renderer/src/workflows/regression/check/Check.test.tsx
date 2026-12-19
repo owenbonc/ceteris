@@ -612,6 +612,23 @@ describe('Check', () => {
     expect(lock.mock.calls[0]?.[2]).toEqual(['mlr1', 'mlr2', 'mlr4', 'mlr5', 'mlr6']);
   });
 
+  test('5.6: a drawn diagram says it is an illustration; a plot of the run’s residuals does not', async () => {
+    show(await ready());
+    await settled();
+    const user = userEvent.setup();
+    await user.click(row('MLR.2 Random'));
+    const caption = within(await screen.findByRole('dialog')).getByText('Illustration, not your data');
+    expect(caption.closest('figure')?.querySelector('svg[role="img"]')).not.toBeNull();
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    await user.click(row('MLR.1 Linear'));
+    await screen.findByRole('dialog');
+    expect(screen.getByRole('dialog').querySelector('svg.plot')).not.toBeNull();
+    expect(screen.getByRole('dialog').textContent).not.toContain('Illustration');
+  });
+
   test('rule 5: the residual plot carries no values on its axes until the lock, then its ends and 0', async () => {
     const threadId = await ready();
     const before = show(threadId);
