@@ -172,6 +172,102 @@ test('the folds are kept when the app is opened again, with nothing under either
   await expect(under('groups').first()).toHaveText('Dissertation');
 });
 
+test('inside the open project nothing folds by itself, each row opens its last step, and both come back after a restart', async () => {
+  await open('wages');
+  const estimand = sidebar().getByRole('button', { name: /^Among full-time workers/ });
+  const wage1 = sidebar().getByRole('button', { name: 'WAGE1', exact: true });
+  const top = page.locator('.top').getByRole('heading', { level: 1 });
+  await expect(top).toHaveText('Check', { timeout: 60_000 });
+  await expect(sidebar().getByRole('button', { name: 'Datasets' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(sidebar().getByRole('button', { name: 'Estimands' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(estimand).toHaveAttribute('aria-expanded', 'true');
+  await expect(estimand.locator('xpath=..').locator('.steps > .nav')).toHaveText(['Estimand', 'Model', 'Check']);
+  await shoot('sidebar-both-sections-open', '.side');
+
+  await wage1.click();
+  await expect(top).toHaveText('Data');
+  await expect(estimand).toHaveAttribute('aria-expanded', 'true');
+  await sidebar().getByRole('button', { name: 'Summary', exact: true }).click();
+  await expect(top).toHaveText('Summary');
+  await estimand.click();
+  await expect(top).toHaveText('Check');
+  await wage1.click();
+  await expect(top).toHaveText('Summary');
+  await shoot('sidebar-dataset-and-estimand-open', '.side');
+  await sidebar().getByRole('button', { name: 'Estimands' }).click();
+  await expect(estimand).toHaveCount(0);
+  // Kept in the app's settings, by project, never in its file.
+  await expect.poll(async () => (await invoke(page, 'settings:get')).projectViews.wages?.open).not.toContain('estimands');
+
+  await ceteris.close();
+  await start();
+  await open('wages');
+  await expect(top).toHaveText('Summary', { timeout: 60_000 });
+  await expect(sidebar().getByRole('button', { name: 'Estimands' })).toHaveAttribute('aria-expanded', 'false');
+  await expect(wage1).toHaveAttribute('aria-expanded', 'true');
+  await sidebar().getByRole('button', { name: 'Estimands' }).click();
+  await estimand.click();
+  await expect(top).toHaveText('Check');
+});
+
+test('the sidebar resizes from its edge between 220 and 420 points and keeps its width; the window stops at 1024 × 640', async () => {
+  const handle = sidebar().getByRole('separator', { name: 'Resize the sidebar' });
+  const width = () => sidebar().evaluate((side) => Math.round((side as unknown as { getBoundingClientRect(): Box }).getBoundingClientRect().width));
+  await expect(handle).toHaveAttribute('aria-valuenow', '272');
+  const box = await handle.boundingBox();
+  if (!box) throw new Error('The handle is not on screen.');
+  const drag = async (by: number) => {
+    const from = await handle.boundingBox();
+    if (!from) throw new Error('The handle is not on screen.');
+    await page.mouse.move(from.x + from.width / 2, from.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(from.x + from.width / 2 + by, from.y + 200, { steps: 6 });
+    await page.mouse.up();
+  };
+  await drag(80);
+  await expect(handle).toHaveAttribute('aria-valuenow', '352');
+  expect(await width()).toBe(352);
+  await shoot('sidebar-wide');
+  await drag(400);
+  await expect(handle).toHaveAttribute('aria-valuenow', '420');
+  await handle.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(handle).toHaveAttribute('aria-valuenow', '404');
+  await handle.dblclick();
+  await expect(handle).toHaveAttribute('aria-valuenow', '272');
+  await drag(-400);
+  await expect(handle).toHaveAttribute('aria-valuenow', '220');
+  await shoot('sidebar-narrow');
+  await handle.focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect(handle).toHaveAttribute('aria-valuenow', '252');
+  await expect.poll(async () => (await invoke(page, 'settings:get')).sidebarWidth).toBe(252);
+
+  await ceteris.close();
+  await start();
+  await expect(handle).toHaveAttribute('aria-valuenow', '252');
+  expect(await width()).toBe(252);
+  await handle.dblclick();
+  await expect.poll(async () => (await invoke(page, 'settings:get')).sidebarWidth).toBe(272);
+  expect(await ceteris.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getMinimumSize())).toEqual([1024, 640]);
+});
+
+test('at the smallest window a step scrolls and keeps its decision bar in view, and nothing runs off to the side', async () => {
+  await open('wages');
+  await expect(page.locator('.top').getByRole('heading', { level: 1 })).toHaveText('Check', { timeout: 60_000 });
+  await page.setViewportSize({ width: 1024, height: 640 });
+  const fits = () =>
+    page.evaluate(() => {
+      const window = globalThis as unknown as { innerWidth: number; innerHeight: number; document: { documentElement: { scrollWidth: number }; querySelector(s: string): { getBoundingClientRect(): { bottom: number; right: number } } | null } };
+      const bar = window.document.querySelector('.decision-bar');
+      return { wide: window.document.documentElement.scrollWidth <= window.innerWidth, bar: bar !== null && bar.getBoundingClientRect().bottom <= window.innerHeight && bar.getBoundingClientRect().right <= window.innerWidth };
+    });
+  expect(await fits()).toEqual({ wide: true, bar: true });
+  await page.screenshot({ path: path.join(shots, 'fold-check-1024.png') });
+  await page.setViewportSize({ width: 1512, height: 945 });
+});
+
 type Box = { left: number; top: number; width: number; height: number };
 type Element = { getBoundingClientRect(): Box; getAttribute(name: string): string | null; textContent: string };
 type Window = {

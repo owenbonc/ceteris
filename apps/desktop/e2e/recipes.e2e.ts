@@ -57,7 +57,6 @@ test('Data shows the recipes WAGE1’s columns were found to have', async () => 
 });
 
 test('with exper as the variable of interest, the loaded expersq is hidden before the lock and the builder offers it', async () => {
-  await sidebar().getByRole('button', { name: 'Estimands' }).click();
   await sidebar().getByRole('button', { name: 'New estimand, being written' }).click();
   await page.getByRole('button', { name: 'Outcome: choose a variable' }).click();
   await page.getByRole('menuitem', { name: /^lwage( |$)/ }).click();

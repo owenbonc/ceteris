@@ -413,7 +413,7 @@ function SectionBlock({ section, children }: { section: Section; children: React
     onDragCancel: stop,
   });
   return (
-    <div className={cx('side-sec', shift && (shift.lifted ? 'block-lift' : 'block-slide'))} style={shift ? { translate: `0 ${String(shift.y)}px` } : undefined} data-section={section}>
+    <div className={cx('side-sec', shift && (shift.lifted ? 'block-lift' : 'block-slide'))} style={shift?.y ? { translate: `0 ${String(shift.y)}px` } : undefined} data-section={section}>
       {children}
     </div>
   );

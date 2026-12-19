@@ -59,7 +59,6 @@ test('a question with WAGE1 opens its Estimand page, picked to WAGE1, with Next 
   await page.getByRole('textbox', { name: /Research question/ }).fill('Is the return to education higher for women?');
   await page.getByRole('button', { name: 'WAGE1' }).click();
   await expect(page.locator('.crumb')).toHaveText('Datasets · WAGE1', { timeout: 60_000 });
-  await sidebar().getByRole('button', { name: 'Estimands' }).click();
   await sidebar().getByRole('button', { name: 'New estimand, being written' }).click();
   await expect(page.locator('.crumb')).toHaveText('Is the return to education higher for women?');
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
@@ -236,7 +235,10 @@ test('an estimand started after another’s look says it is exploratory while it
 });
 
 test('after the first estimate the outcome, the variable of interest, the reading and the sign are fixed, and Ask on another dataset copies them', async () => {
-  await sidebar().getByRole('button', { name: 'What is the effect of education on wages? On first.csv.' }).click();
+  // The row opens the step last open in it; its page is the first step under it.
+  const first = sidebar().getByRole('button', { name: 'What is the effect of education on wages? On first.csv.' });
+  await first.click();
+  await first.locator('xpath=..').getByRole('button', { name: 'Estimand', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue('What is the effect of education on wages?');
   await expect(page.getByRole('button', { name: /^Outcome:/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^Variable of interest:/ })).toHaveCount(0);
@@ -318,7 +320,9 @@ test('releasing a nested control shows its result before the lock, through the e
   await expect(estimate('hours')).toHaveText(/\d/, { timeout: 60_000 });
   for (const name of ['size', 'lspend']) await expect(estimate(name)).toHaveText('');
 
-  await sidebar().getByRole('button', { name: `${text} On schools.csv.` }).click();
+  const schools = sidebar().getByRole('button', { name: `${text} On schools.csv.` });
+  if ((await schools.getAttribute('aria-expanded')) !== 'true') await schools.click();
+  await schools.locator('xpath=..').getByRole('button', { name: 'Estimand', exact: true }).click();
   const built = page.getByRole('region', { name: 'Are there other terms built from spend?' });
   await expect(built.getByRole('listitem').filter({ hasText: 'size' })).toContainText('every value falls inside one group of spend', { timeout: 30_000 });
   await expect(built.getByRole('listitem').filter({ hasText: 'lspend' }).getByRole('checkbox')).toHaveCount(0);
