@@ -44,7 +44,8 @@ function Lead({ card, tests, view }: { card: 'mlr1' | 'mlr5' | 'mlr6'; tests: Te
     if (verdict !== null) verdicts[kind] = verdict;
   }
   const reset = tests.reset;
-  const strength = reset?.state === 'shown' ? `p ${pText(formatP(reset.p))}, n = ${formatCount(view.n)}` : '';
+  // Non-breaking spaces, so "p < 0.001" and "n = 517" never part across lines.
+  const strength = reset?.state === 'shown' ? `p ${pText(formatP(reset.p))}, n = ${formatCount(view.n)}`.replace(/ (?=[<=\d])|(?<=[<=]) /g, '\u00a0') : '';
   const lead = testLead(card, verdicts, robustSes(view), strength);
   if (!lead) return null;
   return (
