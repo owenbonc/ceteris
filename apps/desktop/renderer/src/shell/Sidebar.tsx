@@ -445,6 +445,14 @@ function ResizeHandle({ width, onLive, onSave }: { width: number; onLive: (width
       aria-valuenow={width}
       tabIndex={0}
       className="side-handle"
+      draggable={false}
+      // On Linux a press here otherwise selects, and the next drag drags that selection natively, cancelling the pointer.
+      onMouseDown={(event) => {
+        event.preventDefault();
+        getSelection()?.removeAllRanges();
+        event.currentTarget.focus();
+      }}
+      onDragStart={(event) => { event.preventDefault(); }}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.currentTarget.setPointerCapture(event.pointerId);
