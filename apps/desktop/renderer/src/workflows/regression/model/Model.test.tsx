@@ -978,6 +978,27 @@ describe('Model', () => {
     vi.restoreAllMocks();
   });
 
+  test('an open details card closes when its variable starts to be dragged (5.5)', async () => {
+    show(await ready());
+    await add('tenure');
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const top = this.closest('.tray') ? 500 : 0;
+      return { x: 0, y: top, left: 0, top, right: 100, bottom: top + 40, width: 100, height: 40, toJSON: () => ({}) };
+    });
+    const chip = within(equation()).getByRole('button', { name: /^tenure\./ });
+    fireEvent.click(chip);
+    expect(await screen.findByRole('dialog', { name: 'tenure, details' })).toBeTruthy();
+    fireEvent.pointerDown(chip, { clientX: 10, clientY: 10, isPrimary: true, button: 0 });
+    fireEvent.pointerMove(document, { clientX: 10, clientY: 30 });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'tenure, details' })).toBeNull();
+    });
+    fireEvent.pointerUp(document, { clientX: 10, clientY: 30 });
+    // The drop lands 100 ms late (Model's dnd-kit shortcut): let it, so nothing of this drag reaches the next test.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    vi.restoreAllMocks();
+  });
+
   test('Cluster by offers grouping columns first, never the outcome, a regressor or a log', async () => {
     show(await ready());
     await add('exper');

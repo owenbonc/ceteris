@@ -1,5 +1,5 @@
-// The variable details card (5.5): opened beside a variable after half a second of hover, or at once on a click or from
-// the keyboard; it stays while the pointer is on it or once clicked into, and Escape closes it. Summary statistics
+// The variable details card (5.5): opened beside a variable after 2 seconds of hover, or at once on a click or from
+// the keyboard, never by a press that may be a drag; it stays while the pointer is on it or once clicked into, and Escape closes it. Summary statistics
 // come from the engine's summarize; nothing from a run is shown here (rule 5).
 import type { ColumnSummary, Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
 import { Popover } from '@base-ui/react/popover';
@@ -27,18 +27,29 @@ export type VariableDetailsProps = {
 };
 
 /** How long the pointer must rest on a variable before its card opens, and may wander off before it closes. */
-const OPEN_DELAY = 500;
+const OPEN_DELAY = 2000;
 const CLOSE_DELAY = 250;
 
 /**
- * What a variable's trigger needs: open after a half-second hover, at once on a click (the keyboard's Enter and Space
- * click too); the card it opens closes itself when the pointer leaves both, unless clicked into. trigger gives a plain
- * element its handlers; open, hover and leave serve triggers that handle their own events.
+ * What a variable's trigger needs: open after a 2-second hover, at once on a click (the keyboard's Enter and Space
+ * click too); a press cancels a pending hover and no hover opens while the button is down, since a press may be a drag.
+ * The card it opens closes itself when the pointer leaves both, unless clicked into. trigger gives a plain element its
+ * handlers; open, hover, press and leave serve triggers that handle their own events.
  */
 export function useVariableDetails() {
   const [shown, setShown] = useState<{ variable: VariableRef; anchor: Element } | null>(null);
   const timer = useRef<number>(undefined);
-  useEffect(() => () => { window.clearTimeout(timer.current); }, []);
+  const down = useRef(false);
+  useEffect(() => {
+    const up = () => { down.current = false; };
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    return () => {
+      window.clearTimeout(timer.current);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+  }, []);
   const close = useCallback(() => {
     window.clearTimeout(timer.current);
     setShown(null);
@@ -49,19 +60,25 @@ export function useVariableDetails() {
   };
   const hover = (variable: VariableRef, anchor: Element) => {
     window.clearTimeout(timer.current);
+    if (down.current) return;
     timer.current = window.setTimeout(() => { setShown({ variable, anchor }); }, shown ? 0 : OPEN_DELAY);
   };
   const leave = () => { window.clearTimeout(timer.current); };
+  const press = () => {
+    down.current = true;
+    leave();
+  };
   const trigger = (variable: VariableRef) => ({
     onPointerEnter(event: React.PointerEvent) {
       if (event.pointerType === 'mouse') hover(variable, event.currentTarget);
     },
     onPointerLeave: leave,
+    onPointerDown: press,
     onClick(event: React.MouseEvent) {
       open(variable, event.currentTarget);
     },
   });
-  return { shown, open, hover, leave, close, trigger };
+  return { shown, open, hover, press, leave, close, trigger };
 }
 
 const withoutNote = ({ note: _note, ...recipe }: TermRecipe): TermRecipe => recipe;

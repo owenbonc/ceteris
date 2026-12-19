@@ -347,11 +347,12 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     hover(ref, anchor) {
       if (!dragging) details.hover(ref, anchor);
     },
+    press: details.press,
     leave: details.leave,
   };
 
   const onDragStart = ({ active }: DragStartEvent) => {
-    details.leave();
+    details.close();
     setDragging(String(active.id));
   };
   const onDragOver = ({ active, over }: DragOverEvent) => {

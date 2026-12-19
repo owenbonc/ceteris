@@ -43,7 +43,10 @@ function TermChip({ term, focus, props }: { term: string; focus: boolean; props:
       className={cx('chip chip-button term', focus && 'term-focus', drag.isDragging && 'var-lifted')}
       aria-label={focus ? `${term}, the variable of interest` : `${term}. Delete removes it; Alt and the arrow keys move it`}
       title={term}
-      onPointerDown={drag.listeners?.onPointerDown as ((event: PointerEvent) => void) | undefined}
+      onPointerDown={(e) => {
+        props.details.press();
+        (drag.listeners?.onPointerDown as ((event: PointerEvent) => void) | undefined)?.(e);
+      }}
       onClick={(e) => {
         if (ref) props.details.open(ref, e.currentTarget);
       }}
