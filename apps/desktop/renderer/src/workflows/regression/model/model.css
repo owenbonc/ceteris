@@ -100,10 +100,17 @@
 .term-outcome {
   flex-shrink: 1;
 }
-/* The variable of interest is lit with the selected slice: it is what the estimand is about. */
-.eq .term-focus {
-  background: var(--slice);
-  border-color: transparent;
+/* The variable of interest's name alone runs rose into plum, in regular weight (the No-Text Rule's exception); its chip takes no fill. */
+.eq .term-focus .nm {
+  background-image: linear-gradient(90deg, var(--focus-from), var(--focus-to));
+  background-clip: text;
+  color: transparent;
+}
+@media (forced-colors: active) {
+  .eq .term-focus .nm {
+    background-image: none;
+    color: CanvasText;
+  }
 }
 .eq-group {
   gap: 6px;
