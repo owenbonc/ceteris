@@ -138,7 +138,10 @@ function fakeMain() {
         return [];
       case 'project:archive':
       case 'groups:archive':
+      case 'project:forget':
         return undefined;
+      case 'project:delete':
+        return true;
       case 'groups:move':
         for (const g of groups) g.projects = g.id === input.groupId ? [...g.projects, input.projectId as string] : g.projects.filter((p) => p !== input.projectId);
         return undefined;
@@ -1146,6 +1149,23 @@ describe('the library and settings', () => {
     await Promise.all(writes);
     expect(main.sent('settings:set')).toHaveLength(3);
     expect(main.sent('settings:set').at(-1)).toEqual(both);
+  });
+
+  it('drops a project’s view with Remove from list or Delete project, writing nothing when it has none', async () => {
+    await vi.waitFor(() => {
+      expect(store.useTipsDone()).toEqual([]);
+    });
+    const view = { open: ['datasets'], last: {} };
+    await store.actions.setSettings({ projectViews: { a: view, b: view, c: view } });
+    await store.actions.forgetProject('a');
+    expect(store.useSettings().projectViews).toEqual({ b: view, c: view });
+    await store.actions.deleteProject('b');
+    expect(main.sent('settings:set').at(-1)?.projectViews).toEqual({ c: view });
+    const writes = main.sent('settings:set').length;
+    await store.actions.forgetProject('a');
+    await store.actions.deleteProject('gone');
+    expect(main.sent('settings:set')).toHaveLength(writes);
+    expect(store.useSettings().projectViews).toEqual({ c: view });
   });
 
   it('tells what is kept only while a project is open when it closes or another opens, not on Save As', async () => {

@@ -216,6 +216,12 @@ const queued = queue();
 // Opening, starting and archiving close the open project first, one at a time, so none is left half open by the next.
 const queuedOpen = queue();
 const queuedSettings = queue();
+
+/** A project the app forgets takes its sidebar view with it; one with none writes nothing. */
+async function dropView(projectId: string): Promise<void> {
+  const { [projectId]: dropped, ...kept } = (state.settings ?? concise).projectViews;
+  if (dropped) await actions.setSettings({ projectViews: kept });
+}
 const queuedSidebar = queue();
 
 /**
@@ -571,12 +577,12 @@ export const actions = {
 
   async forgetProject(projectId: string): Promise<void> {
     await api().invoke('project:forget', { projectId });
-    await refreshLibrary();
+    await Promise.all([refreshLibrary(), dropView(projectId)]);
   },
 
   /** Delete project…, for a project with no file: main asks first, and only a Delete there removes it. */
   async deleteProject(projectId: string): Promise<void> {
-    if (await api().invoke('project:delete', { projectId })) await refreshLibrary();
+    if (await api().invoke('project:delete', { projectId })) await Promise.all([refreshLibrary(), dropView(projectId)]);
   },
 
   /** Archiving the open project closes it first, as Close does, so every change reaches its file (4.1). */
@@ -636,8 +642,9 @@ export const actions = {
   },
 
   /** Takes the change at once onto the settings as they are now, so changes close together all stick, then saves it. */
-  async setSettings(change: Partial<Settings>): Promise<void> {
-    const settings = { ...(state.settings ?? concise), ...change };
+  async setSettings(change: Partial<Settings> | ((now: Settings) => Partial<Settings>)): Promise<void> {
+    const now = state.settings ?? concise;
+    const settings = { ...now, ...(typeof change === 'function' ? change(now) : change) };
     set({ settings });
     await queuedSettings(() => api().invoke('settings:set', settings));
   },

@@ -535,7 +535,7 @@ function Expanded({
   // Nothing is saved before main has answered, so the defaults never overwrite the user's settings.
   const treeView = (openId !== undefined && settings.projectViews[openId]) || FRESH_VIEW;
   const saveView = (next: ProjectView) => {
-    if (loaded && openId !== undefined && next !== treeView) attempt(actions.setSettings({ projectViews: { ...settings.projectViews, [openId]: next } }));
+    if (loaded && openId !== undefined && next !== treeView) attempt(actions.setSettings((now) => ({ projectViews: { ...now.projectViews, [openId]: next } })));
   };
   // Wherever a move inside the open project comes from (a row, a step, Next, Search), it unfolds where it lands and makes
   // that its entry's last step. Reopening a project moves nowhere, so it comes back folded as the user left it; opened
