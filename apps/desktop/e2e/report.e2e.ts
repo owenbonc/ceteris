@@ -128,8 +128,9 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   await history.getByRole('button', { name: 'Compare' }).click();
   const compare = page.locator('.cmp-card');
   await expect(compare.locator('.res-compare')).toBeVisible({ timeout: 60_000 });
-  // Rule 5: neither run is looked at, so the educ row shows standard errors only and no R² anywhere.
-  await expect(compare.locator('tfoot tr').first()).toHaveText(/^R²\s*$/);
+  // Rule 5: neither run is looked at, so the educ row shows standard errors only and no R-squared anywhere.
+  await expect(compare.locator('tfoot tr').nth(1)).toHaveText(/^R-squared\s*$/);
+  await compare.getByRole('button', { name: 'Test the difference', exact: true }).click();
   await compare.getByRole('button', { name: "Test Run 2's extra terms" }).click();
   await expect(compare.locator('.tl-item')).toContainText('Test the difference: do tenure and tenursq matter together?', { timeout: 60_000 });
   await compare.getByRole('button', { name: 'Copy table' }).click();
