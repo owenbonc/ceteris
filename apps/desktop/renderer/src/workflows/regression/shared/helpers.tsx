@@ -35,8 +35,8 @@ type WithCi = {
 // More readings than this wait behind a closed disclosure, so the table keeps its rows.
 const INLINE = 2;
 
-/** The value a reading is taken at: a whole number as typed or as a dummy's 0 and 1, else at the estimates' decimals. */
-export const atText = (x: number) => (Number.isInteger(x) ? formatCount(x) : formatValue(x));
+/** The value a reading is taken at: a whole number as typed or as a dummy's 0 and 1, else in the card's value format. */
+export const atText = (x: number, format = formatValue) => (Number.isInteger(x) ? formatCount(x) : format(x));
 
 /** The request read at x; undefined goes back to the sample mean. */
 function readAt(request: AtRequest, at: number | undefined): AtRequest {
@@ -69,7 +69,7 @@ export function Helpers({ helpers, precision = 'display', onAt }: HelpersProps) 
           key,
           name: (
             <>
-              Effect of one more {request.term} at {request.term} = {precision === 'display' ? atText(view.at) : f.value(view.at)}
+              Effect of one more {request.term} at {request.term} = {atText(view.at, f.value)}
               {request.at === undefined && ' (its mean)'}
             </>
           ),
@@ -116,7 +116,7 @@ export function Helpers({ helpers, precision = 'display', onAt }: HelpersProps) 
           key: `${key}:${String(e.at)}`,
           name: (
             <>
-              Effect of one more {request.term} at {request.by} = {precision === 'display' ? atText(e.at) : f.value(e.at)}
+              Effect of one more {request.term} at {request.by} = {atText(e.at, f.value)}
               {request.at === undefined && ' (its mean)'}
             </>
           ),
