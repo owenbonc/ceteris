@@ -62,13 +62,9 @@
   clip-path: inset(50%);
 }
 
-/* Test the difference, under the compared runs */
-.cmp-diff {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3) 18px;
-  border-top: 1px solid var(--line);
+/* Test the difference floats from the card's header as the test builder does, so the table keeps the card. */
+.cmp-run {
+  align-self: flex-end;
 }
 .cmp-pick {
   display: flex;

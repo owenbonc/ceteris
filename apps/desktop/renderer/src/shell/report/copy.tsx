@@ -1,5 +1,6 @@
 // A regression table as Word, Excel and Google Docs paste it (5.10): an HTML table, and tab-separated text beside it.
-// Both come from the table as drawn, so a copy holds exactly the numbers its view carried (rule 5).
+// Both come from the table as drawn, each shown number at every digit it carries (section 10), so a copy holds exactly
+// the numbers its view carried (rule 5).
 import { IconButton } from '../../ui/buttons';
 import { attempt } from '../../ui/failure';
 
@@ -9,10 +10,11 @@ function lines(cell: Element): string[] {
   return parts.length > 0 ? parts : [''];
 }
 
-/** The table without its controls, each cell's lines kept apart, as HTML and as tab-separated text. */
+/** The table without its controls, each number at every digit and each cell's lines kept apart, as HTML and as tab-separated text. */
 export function tableForms(table: HTMLTableElement): { html: string; text: string } {
   const copy = table.cloneNode(true) as HTMLTableElement;
   for (const control of copy.querySelectorAll('button, [hidden]')) control.remove();
+  for (const number of copy.querySelectorAll<HTMLElement>('[data-exact]')) number.textContent = number.dataset.exact ?? '';
   const rows = [...copy.rows].map((row) => [...row.cells].map((cell) => lines(cell)));
   for (const [r, row] of [...copy.rows].entries())
     for (const [c, cell] of [...row.cells].entries()) cell.innerHTML = (rows[r]?.[c] ?? []).map(escape).join('<br>');

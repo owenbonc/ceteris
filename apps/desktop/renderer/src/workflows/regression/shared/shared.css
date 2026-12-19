@@ -42,21 +42,31 @@
   vertical-align: top;
   padding: 7px 10px 7px 0;
   border-bottom: 1px solid var(--line-soft);
-  max-width: 16ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The numbers take their own width and the Term column the rest, so a long name has the room the numbers don't use;
+   max-width: 0 keeps a name from widening the table, and it ends in an ellipsis with its full text in its tooltip. */
+.res-table :is(td, th):not(:first-child) {
+  width: 1%;
+  white-space: nowrap;
+  padding-left: var(--space-5);
+}
+.res-table :is(td, th):first-child {
+  min-width: 180px;
+  max-width: 0;
+}
 .res-table thead th[scope='col'] {
   white-space: nowrap;
 }
-/* 4 significant figures are wider than fixed decimals: in a narrow card the cells tighten so no column is cut sideways. */
+/* In a narrow card the gaps between the numbers tighten, so every SE type's column fits without a sideways scroll. */
 @container (max-width: 1099px) {
   .res-table :is(td, th):not(:first-child) {
-    padding-left: 6px;
+    padding-left: var(--space-3);
   }
   .res-table :is(td, th):not(:last-child) {
-    padding-right: 6px;
+    padding-right: var(--space-1);
   }
   .res-table td,
   .res-table th[scope='row'] {
@@ -66,8 +76,17 @@
 .res-table thead .res-focus > * {
   border-bottom: 1px solid var(--line);
 }
-.res-focus th[scope='row'] {
-  font-weight: 600;
+/* The variable of interest's name alone is lit, rose into plum, in regular weight; its row takes no fill. */
+.res-focus-name {
+  background-image: linear-gradient(90deg, var(--focus-from), var(--focus-to));
+  background-clip: text;
+  color: transparent;
+}
+@media (forced-colors: active) {
+  .res-focus-name {
+    background-image: none;
+    color: CanvasText;
+  }
 }
 /* Quiet, and never taller than a row: the info link's 20px target overhangs the line instead of growing it. */
 .res-waits {
@@ -83,10 +102,6 @@
 .res-waits .info {
   margin-block: -4px;
 }
-/* The variable of interest is lit with the selected slice, as in the sidebar: where the user's question is. */
-.res-table .res-focus {
-  background: var(--slice);
-}
 .res-table tbody tr:last-child > * {
   border-bottom: 0;
 }
@@ -96,13 +111,18 @@
 .res-compare td > span {
   display: block;
 }
-.res-compare tfoot > tr > * {
-  border-top: 1px solid var(--line);
-  border-bottom: 0;
+/* Past three runs the table scrolls sideways under its pinned Term column. */
+.res-compare :is(td, th):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
 }
-.res-se {
-  display: block;
-  font-weight: 400;
+.res-compare tfoot > tr:first-child > * {
+  border-top: 1px solid var(--line);
+}
+.res-compare tfoot > tr > * {
+  border-bottom: 0;
 }
 .res-foot {
   display: flex;

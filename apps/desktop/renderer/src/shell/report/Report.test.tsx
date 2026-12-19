@@ -318,8 +318,13 @@ describe('Compare', () => {
     await screen.findByRole('table');
     await settle();
     for (const secret of shown(2)) expect(page()).not.toContain(secret);
-    for (const secret of shown(4)) expect(page()).toContain(secret);
-    await userEvent.setup().click(screen.getByRole('button', { name: "Test Run 2's extra terms" }));
+    // etable's shape: the estimate over its SE, and R-squared; each run's own table has its t and p.
+    const [estimate, t, p, rSquared] = shown(4);
+    for (const secret of [estimate, rSquared]) expect(page()).toContain(secret);
+    for (const secret of [t, p]) expect(page()).not.toContain(secret);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Test the difference' }));
+    await user.click(screen.getByRole('button', { name: "Test Run 2's extra terms" }));
     await screen.findByText('tenure and south matter together at the 5 percent level.');
     expect(tested).toMatchObject([{ kind: 'nested', against: { runId: r1 } }]);
     expect(project().runs.find((r) => r.id === r2)?.tests).toHaveLength(1);
@@ -331,6 +336,7 @@ describe('Compare', () => {
     const r2 = await run(threadId, ['educ', 'exper'], r1);
     render(wrap(threadId, <views.Compare threadId={threadId} runIds={[r1, r2]} onClose={() => undefined} />));
     await screen.findByRole('table');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Test the difference' }));
     await userEvent.setup().click(screen.getByRole('button', { name: "Test Run 2's extra terms" }));
     await waitFor(() => {
       expect(page()).toContain('It tests the variable of interest’s terms, so it shows once Run 2 is looked at');
@@ -346,6 +352,7 @@ describe('Compare', () => {
     render(wrap(threadId, <views.Compare threadId={threadId} runIds={[r1, r2]} onClose={() => undefined} />));
     await screen.findByRole('table');
     const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Test the difference' }));
     await user.click(screen.getByRole('button', { name: "Test Run 2's extra terms" }));
     await screen.findByText(/so it shows once Run 2 is looked at/);
     await act(() => store.actions.lock(threadId, r2, []));
@@ -370,8 +377,28 @@ describe('Compare', () => {
     const r1 = await run(threadId, ['educ', 'exper']);
     const r2 = await run(threadId, ['educ', 'tenure'], r1);
     render(wrap(threadId, <views.Compare threadId={threadId} runIds={[r1, r2]} onClose={() => undefined} />));
+    await screen.findByRole('table');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Test the difference' }));
     expect(await screen.findByText(/Neither run has every term of the other/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /extra terms/ })).toBeNull();
+  });
+
+  test('Test the difference floats from the header: closed at first, so the table takes the card; Escape closes it and focus returns to Σ', async () => {
+    const threadId = await ready();
+    const r1 = await run(threadId, ['educ', 'exper']);
+    const r2 = await run(threadId, ['educ', 'exper', 'tenure'], r1);
+    render(wrap(threadId, <views.Compare threadId={threadId} runIds={[r1, r2]} onClose={() => undefined} />));
+    await screen.findByRole('table');
+    expect(screen.queryByRole('dialog', { name: 'Test the difference' })).toBeNull();
+    const sigma = screen.getByRole('button', { name: 'Test the difference' });
+    const user = userEvent.setup();
+    await user.click(sigma);
+    expect(sigma.getAttribute('aria-expanded')).toBe('true');
+    const dialog = screen.getByRole('dialog', { name: 'Test the difference' });
+    await user.click(within(dialog).getByRole('button', { name: "Test Run 2's extra terms" }));
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Test the difference' })).toBeNull();
+    expect(document.activeElement).toBe(sigma);
   });
 });
 

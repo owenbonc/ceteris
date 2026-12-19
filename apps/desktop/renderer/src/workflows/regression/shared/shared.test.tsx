@@ -133,8 +133,14 @@ describe('ResultsTable, one run', () => {
     expect(cellsOf('educ')).toEqual(['shows at the lock', '0.007', '', '', '', '']);
     expect(within(screen.getByRole('row', { name: /^educ / })).getByRole('button', { name: 'Why: Why the result waits for the lock' })).toBeTruthy();
     expect(waits('educ')).toBe('shown when you lock the model');
-    expect(cellsOf('educsq')).toEqual(['', '0.00041', '', '', '', '']);
+    // A term built from it says the same in words, without a second info link (5.5).
+    expect(cellsOf('educsq')).toEqual(['shows at the lock', '0.00041', '', '', '', '']);
+    expect(within(screen.getByRole('row', { name: /^educsq / })).queryByRole('button')).toBeNull();
     expect(waits('educsq')).toBe('shown when you lock the model');
+    // A copy carries every digit of what is shown, and only that: the SEs, never a hidden cell.
+    for (const term of ['educ', 'educsq'])
+      expect([...screen.getByRole('row', { name: new RegExp(`^${term} `) }).querySelectorAll('[data-exact]')].map((el) => el.closest('td')?.cellIndex)).toEqual([2]);
+    expect(document.querySelector('.res-focus [data-exact]')?.getAttribute('data-exact')).toBe('0.0074');
     expect(screen.getAllByRole('rowheader').map((h) => h.textContent)).toEqual(['educ', 'exper', 'educsq', 'tenure', 'constant']);
     for (const number of HIDDEN) expect(page()).not.toContain(number);
     expect(page()).not.toMatch(/R-squared|F\(|Prob/);
@@ -156,6 +162,14 @@ describe('ResultsTable, one run', () => {
   test('a revealed run fills its rows, the F with the engine’s degrees of freedom', () => {
     table({ runs: [revealed('r1', 'educ')], focus: ['educ'] });
     expect(cellsOf('educ')).toEqual(['0.432', '0.005', '43.21', '0.032', '0.312', '0.512']);
+    expect([...screen.getByRole('row', { name: /^educ / }).querySelectorAll('[data-exact]')].map((el) => el.getAttribute('data-exact'))).toEqual([
+      '0.4321',
+      '0.0052',
+      '43.21',
+      '0.03217',
+      '0.3123',
+      '0.5123',
+    ]);
     expect(screen.getByRole('columnheader', { name: '[95% conf. interval]' }).getAttribute('colspan')).toBe('2');
     for (const number of HIDDEN) expect(page()).toContain(number);
     expect(fit()).toEqual({
@@ -188,37 +202,40 @@ describe('ResultsTable, one run', () => {
 });
 
 describe('ResultsTable, several runs', () => {
-  test('a run not looked at stays masked cell by cell beside a revealed one, with the focus row pinned under each run’s own name', () => {
-    const before = revealed('r1', 'schooling');
-    table({ runs: [before, hidden('r2')], focus: ['schooling', 'educ'], titles: ['Run 1', 'Run 2'], classical: true });
-    const focusRow = screen.getByRole('row', { name: /^schooling \/ educ/ });
-    const [first, second] = within(focusRow).getAllByRole('cell');
-    expect(first?.textContent).toContain('0.432');
-    expect(first?.textContent).toContain('43.21');
-    expect(second?.textContent).toBe('(0.007)classical (0.007)');
+  const cells = (row: RegExp) => within(screen.getByRole('row', { name: row })).getAllByRole('cell').map((c) => c.textContent);
+
+  test('etable’s shape: the estimate over its SE in parentheses, the variable of interest first, the constant last, then Observations, R-squared and SE type', () => {
+    table({ runs: [revealed('r1', 'educ'), revealed('r2', 'educ')], focus: ['educ', 'educ'], titles: ['Run 1', 'Run 2'] });
+    expect(screen.getAllByRole('rowheader').map((h) => h.textContent)).toEqual(['educ', 'exper', 'constant', 'Observations', 'R-squared', 'SE type']);
+    expect(cells(/^educ/)).toEqual(['0.432(0.005)', '0.432(0.005)']);
+    expect(cells(/^Observations/)).toEqual(['526', '526']);
+    expect(cells(/^SE type/)).toEqual(['HC1', 'HC1']);
+    // Nothing but the estimate and its SE: each run's own table has its t, p and interval.
+    for (const number of ['43.21', '0.032', '0.312', '0.512', '65.43']) expect(document.querySelector('table')?.textContent).not.toContain(number);
+  });
+
+  test('a run not looked at stays masked cell by cell beside a revealed one, with no placeholder and no digits to copy', () => {
+    table({ runs: [revealed('r1', 'schooling'), hidden('r2')], focus: ['schooling', 'educ'], titles: ['Run 1', 'Run 2'], classical: true });
+    expect(cells(/^schooling \/ educ/)).toEqual(['0.432(0.005)', '(0.007)']);
     expect(screen.queryByRole('rowheader', { name: 'educ' })).toBeNull();
-    const r2 = within(screen.getByRole('row', { name: /^R²/ })).getAllByRole('cell');
-    expect(r2.map((c) => c.textContent)).toEqual(['0.6543', '']);
-    const f = within(screen.getByRole('row', { name: /^F/ })).getAllByRole('cell');
-    expect(f[1]?.textContent).toBe('');
-    expect(within(screen.getByRole('row', { name: /^rows lost/ })).getAllByRole('cell')[1]?.textContent).toBe('tenure 3');
+    expect(cells(/^R-squared/)).toEqual(['0.6543', '']);
+    const r2 = within(screen.getByRole('row', { name: /^R-squared/ })).getAllByRole('cell')[1];
+    expect(r2?.innerHTML).toBe('');
+    const [, masked] = within(screen.getByRole('row', { name: /^schooling \/ educ/ })).getAllByRole('cell');
+    expect([...(masked?.querySelectorAll('[data-exact]') ?? [])].map((el) => el.getAttribute('data-exact'))).toEqual(['0.0074']);
+    expect(masked?.children).toHaveLength(1);
   });
 
-  test('the SE-type-only state shows the estimate and R², not t, p, CI or F', () => {
+  test('the SE-type-only state shows the estimate and R-squared', () => {
     table({ runs: [hidden('r1'), seOnly('r2')], focus: ['educ', 'educ'] });
-    const [, cell] = within(screen.getByRole('row', { name: /^educ/ })).getAllByRole('cell');
-    expect(cell?.textContent).toBe('0.083(0.008)');
-    expect(within(screen.getByRole('row', { name: /^R²/ })).getAllByRole('cell')[1]?.textContent).toBe('0.3157');
-    expect(within(screen.getByRole('row', { name: /^F/ })).getAllByRole('cell')[1]?.textContent).toBe('');
+    expect(cells(/^educ/)).toEqual(['(0.007)', '0.083(0.008)']);
+    expect(cells(/^R-squared/)).toEqual(['', '0.3157']);
+    expect(cells(/^SE type/)).toEqual(['HC1', 'HC3']);
   });
 
-  test('the HC3 column shows beside a small-sample run, never beside a clustered one', () => {
-    const small = (run: RunView): RunView => ({ ...run, coefs: run.coefs.map((c) => ({ ...c, hc3: { se: 0.0099, t: 1, p: 0.04, ci: [0.01, 0.02] } }) as CoefView) });
-    const clustered: RunView = { ...revealed('r2', 'educ'), seType: 'cluster', clusterBy: 'female' };
-    table({ runs: [small(revealed('r1', 'educ')), clustered], focus: ['educ', 'educ'] });
-    const [first, second] = within(screen.getByRole('row', { name: /^exper/ })).getAllByRole('cell');
-    expect(first?.textContent).toContain('HC3 (0.010)');
-    expect(second?.textContent).not.toContain('HC3');
+  test('a clustered run names its column in the SE type row', () => {
+    table({ runs: [revealed('r1', 'educ'), { ...revealed('r2', 'educ'), seType: 'cluster', clusterBy: 'female' }], focus: ['educ', 'educ'] });
+    expect(cells(/^SE type/)).toEqual(['HC1', 'clustered by female']);
   });
 });
 
