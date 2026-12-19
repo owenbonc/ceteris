@@ -346,8 +346,8 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
 
   const detailsHandlers: DetailsHandlers = {
     open: details.open,
-    hover(ref, anchor) {
-      if (!dragging) details.hover(ref, anchor);
+    hover(ref, event) {
+      if (!dragging) details.hover(ref, event);
     },
     press: details.press,
     leave: details.leave,

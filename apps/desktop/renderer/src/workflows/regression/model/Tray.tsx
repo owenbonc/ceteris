@@ -29,9 +29,9 @@ export type TrayItem = {
 export type DetailsHandlers = {
   /** Opens the details card at once (a click, or Space from the keyboard). */
   open: (ref: VariableRef, anchor: Element) => void;
-  /** Opens it after the pointer rests on the variable for 2 seconds. */
-  hover: (ref: VariableRef, anchor: Element) => void;
-  /** A press may be a drag: it cancels a pending hover, and none opens until the button is up. */
+  /** Opens it after the pointer rests on the variable for 2 seconds, never while a button is down. */
+  hover: (ref: VariableRef, event: PointerEvent) => void;
+  /** A press may be a drag: it cancels a pending hover. */
   press: () => void;
   leave: () => void;
 };
@@ -65,7 +65,7 @@ function TrayChip({ item, onAdd, details }: { item: TrayItem; onAdd: (item: Tray
         onAdd(item);
       }}
       onPointerEnter={(e) => {
-        details.hover(item.ref, e.currentTarget);
+        details.hover(item.ref, e);
       }}
       onPointerLeave={details.leave}
     >

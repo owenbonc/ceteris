@@ -89,12 +89,38 @@ describe('the variable details card', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     // Held down and carried onto another variable, as a drag does: still nothing.
     const square = screen.getByRole('button', { name: 'tenursq' });
-    fireEvent.pointerEnter(square, { pointerType: 'mouse' });
+    fireEvent.pointerEnter(square, { pointerType: 'mouse', buttons: 1 });
     act(() => { vi.advanceTimersByTime(5000); });
     expect(screen.queryByRole('dialog')).toBeNull();
     fireEvent.pointerUp(window, { pointerType: 'mouse' });
     fireEvent.click(tenure);
     expect(screen.getByRole('dialog', { name: 'tenure, details' })).toBeTruthy();
+  });
+
+  test('a button pressed elsewhere and carried onto a variable opens nothing, however long; released, a fresh 2 seconds does', () => {
+    vi.useFakeTimers();
+    render(<Tray />);
+    const tenure = screen.getByRole('button', { name: 'tenure' });
+    fireEvent.pointerEnter(tenure, { pointerType: 'mouse', buttons: 1 });
+    act(() => { vi.advanceTimersByTime(10_000); });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.pointerUp(window, { pointerType: 'mouse' });
+    fireEvent.pointerLeave(tenure, { pointerType: 'mouse' });
+    fireEvent.pointerEnter(tenure, { pointerType: 'mouse', buttons: 0 });
+    act(() => { vi.advanceTimersByTime(1900); });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => { vi.advanceTimersByTime(150); });
+    expect(screen.getByRole('dialog', { name: 'tenure, details' })).toBeTruthy();
+  });
+
+  test('with a card open, resting on another variable swaps to its card at once (only the first card waits)', () => {
+    vi.useFakeTimers();
+    render(<Tray />);
+    fireEvent.click(screen.getByRole('button', { name: 'tenure' }));
+    expect(screen.getByRole('dialog', { name: 'tenure, details' })).toBeTruthy();
+    fireEvent.pointerEnter(screen.getByRole('button', { name: 'tenursq' }), { pointerType: 'mouse' });
+    act(() => { vi.advanceTimersByTime(0); });
+    expect(screen.getByRole('dialog', { name: 'tenursq, details' })).toBeTruthy();
   });
 
   test('Enter opens it at once from the keyboard', async () => {

@@ -51,7 +51,7 @@ function TermChip({ term, focus, props }: { term: string; focus: boolean; props:
         if (ref) props.details.open(ref, e.currentTarget);
       }}
       onPointerEnter={(e) => {
-        if (ref) props.details.hover(ref, e.currentTarget);
+        if (ref) props.details.hover(ref, e);
       }}
       onPointerLeave={props.details.leave}
       onKeyDown={(e: KeyboardEvent<HTMLButtonElement>) => {
