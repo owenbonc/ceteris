@@ -215,17 +215,15 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
                 </>
               }
               actions={
-                <Button
-                  variant="quiet"
+                <IconButton
                   icon="plus"
+                  label="New test"
                   aria-haspopup="dialog"
                   disabled={!coef}
                   onClick={() => {
                     setBuilder('value');
                   }}
-                >
-                  Test
-                </Button>
+                />
               }
               onExpand={
                 shownTests.length > 0
@@ -242,7 +240,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               ) : (
                 coef && (
                   <ul className="result-asks">
-                    <li className="small muted">No tests about {focus} yet. Ask one:</li>
+                    <li className="small muted">No tests about {focus} yet.</li>
                     {ASKS.map((a) => (
                       <li key={a.ask}>
                         <button
