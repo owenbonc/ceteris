@@ -16,6 +16,9 @@
   gap: var(--space-2);
   min-width: 0;
 }
+.ds-card .card-title .sub {
+  white-space: nowrap;
+}
 .sub {
   font-weight: 400;
   font-size: var(--text-sm);
@@ -73,8 +76,24 @@
   flex: 1;
   min-width: 0;
 }
+/* Names get a third of the width and descriptions the rest; Type widens when a log or built-from choice needs it. */
+.ds-col-var {
+  width: 34%;
+}
+.ds-col-type {
+  width: 132px;
+}
+.ds-col-missing {
+  width: 72px;
+}
+.ds-vartable th:first-child {
+  min-width: 220px;
+}
 .tbl.ds-vartable td {
   vertical-align: middle;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  height: 40px;
 }
 .ds-varhead {
   display: inline-flex;
@@ -90,22 +109,19 @@
 .ds-name {
   font-weight: 600;
 }
+/* No width of its own, so a long name never widens its column; it fills the cell and ends in an ellipsis. */
 .ds-name .nm {
   display: block;
-  max-width: 220px;
+  width: 0;
+  min-width: 100%;
 }
-.ds-type {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-}
+/* One line per variable: a log or built-from choice widens the Type column instead of making its row taller. */
+.ds-type,
 .ds-typecell,
 .ds-built {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  flex-wrap: wrap;
 }
 .ds-built {
   gap: var(--space-1);

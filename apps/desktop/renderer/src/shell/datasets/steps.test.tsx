@@ -147,6 +147,16 @@ describe('Data', () => {
     }
   });
 
+  test('the file name keeps its whole text in a tooltip, and one shared column that can’t tell rows apart reads in the singular', async () => {
+    open([]);
+    const datasets = store.session?.project.datasets ?? [];
+    const other = { name: 'other.csv', format: 'csv' as const, rows: 3, hash: 'd'.repeat(64), columns: [{ name: 'wage', kind: 'numeric' as const }] };
+    datasets.push({ meta: other, clean: [], terms: [], overlap: [{ with: hash, share: null, reverse: null }], recipeHistory: [] });
+    show(<Data dataset={hash} />);
+    expect((await screen.findByText('wage1.csv')).getAttribute('title')).toBe('wage1.csv');
+    expect(screen.getByRole('status').textContent).toContain('the 1 column they share can’t tell rows apart');
+  });
+
   test('Log asks which variable, and stores its loaded-file name even after a Rename block', async () => {
     const user = userEvent.setup();
     open([rename]);

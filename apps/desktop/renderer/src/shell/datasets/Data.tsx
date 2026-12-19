@@ -51,7 +51,9 @@ export function Data({ dataset: hash }: { dataset: string }) {
           className="ds-card ds-vars"
           title={
             <>
-              {datasetLabel(meta)}
+              <span className="nm" title={datasetLabel(meta)}>
+                {datasetLabel(meta)}
+              </span>
               <span className="sub tn">
                 {formatCount(meta.rows)} rows × {formatCount(meta.columns.length)} columns
               </span>
@@ -102,7 +104,7 @@ function Overlaps({ lines }: { lines: OverlapLine[] }) {
           {line.share === null ? (
             <>
               <b>Couldn’t compare its rows with {line.name}</b>
-              {line.shared === 0 ? ' · they share no columns' : ` · the ${formatCount(line.shared)} columns they share can’t tell rows apart`}
+              {line.shared === 0 ? ' · they share no columns' : ` · the ${formatCount(line.shared)} column${line.shared === 1 ? '' : 's'} they share can’t tell rows apart`}
             </>
           ) : (
             <>
@@ -155,6 +157,12 @@ function Variables({ dataset, counts, loadedKinds }: { dataset: Dataset; counts:
   return (
     <div className="ds-scroll">
       <Table className="ds-vartable">
+        <colgroup>
+          <col className="ds-col-var" />
+          <col className="ds-col-type" />
+          <col />
+          <col className="ds-col-missing" />
+        </colgroup>
         <thead>
           <tr>
             <Th>
