@@ -96,6 +96,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
         kurtosis: 5.678,
         vif: [
           { term: 'educ', value: 1.138, seFactor: 1.067 },
+          { term: 'years_of_schooling', value: 1.2, seFactor: 1.095 },
           { term: 'exper', value: 14.21, seFactor: 3.77 },
         ],
         pairs,
@@ -424,14 +425,18 @@ describe('Check', () => {
     expect(within(mlr3).getByRole('row', { name: /exper, tenure 0.499/ })).toBeTruthy();
     // No pair has a reason to move together, so there is no Why column.
     expect(within(mlr3).queryByRole('columnheader', { name: 'Why' })).toBeNull();
-    expect(mlr3.querySelectorAll('svg.bar')).toHaveLength(2);
+    expect(mlr3.querySelectorAll('svg.bar')).toHaveLength(3);
+    // A long name may break after each underscore, never inside a word.
+    const cell = within(within(mlr3).getByRole('row', { name: /^years_of_schooling 1.20/ })).getAllByRole('cell')[0];
+    expect(cell?.textContent).toBe('years_of_schooling');
+    expect(cell?.innerHTML).toBe('years_<wbr>of_<wbr>schooling');
     // Expanded, the two-column view keeps the VIF bars.
     await user.click(within(mlr3).getByRole('button', { name: 'Expand' }));
     await waitFor(() => {
       expect(expanded()).not.toBeNull();
     });
     expect(within(expanded() ?? document.body).getByRole('columnheader', { name: /^0 to 15/ })).toBeTruthy();
-    expect(expanded()?.querySelectorAll('svg.bar')).toHaveLength(2);
+    expect(expanded()?.querySelectorAll('svg.bar')).toHaveLength(3);
     await closeExpanded(user);
     await user.click(row('MLR.6 Normality'));
     await waitFor(() => {

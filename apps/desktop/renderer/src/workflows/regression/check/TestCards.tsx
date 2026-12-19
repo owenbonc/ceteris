@@ -2,6 +2,7 @@
 // diagnostics and the engine's diagnose result. Each leads with a short line in words; numbers follow, in section 10's
 // formats or to 8 significant digits in the expanded view. A long table scrolls inside itself under its pinned headings.
 import type { DiagnoseResult, RunView, TestKind, TestView } from '@ceteris/contracts';
+import { Fragment } from 'react';
 import { Skeleton } from '../../../ui/card';
 import { Teach } from '../../../ui/explain';
 import { formatCount, formatP, formatStat, formatValue } from '../../../ui/format';
@@ -73,6 +74,15 @@ function written(view: Extract<TestView, { state: 'shown' }>, statistic: number,
   const name = view.test === 'reset' ? 'F' : 'χ²';
   return `${name}${df ? `(${df})` : ''} = ${value(statistic)}`;
 }
+
+/** A name that may break after each underscore, so a long one wraps between its words, never inside one. */
+const breakable = (name: string) =>
+  name.split(/(?<=_)/).map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ));
 
 function Waiting() {
   return (
@@ -183,7 +193,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
           <tbody>
             {diagnose.vif.map((v) => (
               <tr key={v.term}>
-                <Td>{v.term}</Td>
+                <Td>{breakable(v.term)}</Td>
                 <Td num>{f.stat(v.value)}</Td>
                 <Td num>{f.stat(v.seFactor)}</Td>
                 <Td>

@@ -304,9 +304,11 @@
   color: var(--amber);
 }
 .vif td:last-child {
-  width: 45%;
+  width: 30%;
 }
+/* The names take half the table and break after an underscore first (each has a <wbr>), the bars the rest. */
 .vif td:first-child {
+  width: 50%;
   min-width: 14ch;
 }
 /* Full-precision figures take the width there, so the bars narrow rather than crush the names. */
