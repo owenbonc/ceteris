@@ -1168,6 +1168,15 @@ describe('the library and settings', () => {
     expect(store.useSettings().projectViews).toEqual({ c: view });
   });
 
+  it('builds a change from the settings as they are when it saves, so two views saved close together both stick', async () => {
+    await vi.waitFor(() => {
+      expect(store.useTipsDone()).toEqual([]);
+    });
+    const view = { open: ['datasets'], last: {} };
+    await Promise.all(['a', 'b'].map((id) => store.actions.setSettings((now) => ({ projectViews: { ...now.projectViews, [id]: view } }))));
+    expect(main.sent('settings:set').at(-1)?.projectViews).toEqual({ a: view, b: view });
+  });
+
   it('tells what is kept only while a project is open when it closes or another opens, not on Save As', async () => {
     const closed = vi.fn();
     store.onProjectClosed(closed);
