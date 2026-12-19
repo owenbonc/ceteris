@@ -21,7 +21,7 @@ test('a value missing from the file takes its default and the rest keep theirs',
   expect(await settingsFile(dir).get()).toEqual({ ...defaults, explanations: 'detailed', tipsDone: ['press-plus'] });
 });
 
-test('a bad stored width or view falls back to its default, never read unparsed', async () => {
+test('a bad stored width or the only view falls back to its default, never read unparsed', async () => {
   const views = { p: { open: ['datasets'], last: { t: 'check' } } };
   for (const width of [80, 9000, 300.5, '300', null]) {
     await write({ ...defaults, explanations: 'detailed', sidebarWidth: width, projectViews: views });
@@ -29,8 +29,12 @@ test('a bad stored width or view falls back to its default, never read unparsed'
   }
   await write({ ...defaults, sidebarWidth: 330, projectViews: { p: { open: 'all', last: {} } } });
   expect(await settingsFile(dir).get()).toEqual({ ...defaults, sidebarWidth: 330 });
-  await write({ ...defaults, projectViews: { p: { open: [], last: { t: 'nowhere' } } } });
-  expect((await settingsFile(dir).get()).projectViews).toEqual({});
+});
+
+test('one bad project view is dropped alone and every other project keeps its view', async () => {
+  const good = { open: ['estimands', 't'], last: { t: 'model' } };
+  await write({ ...defaults, projectViews: { a: good, p: { open: [], last: { t: 'nowhere' } }, q: 'folded', b: good } });
+  expect((await settingsFile(dir).get()).projectViews).toEqual({ a: good, b: good });
 });
 
 test('a file that is not JSON gives every default, and what set writes, get reads back', async () => {

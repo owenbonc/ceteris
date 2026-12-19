@@ -1,4 +1,4 @@
-import { SIDEBAR_WIDTH, settings, type Settings } from '@ceteris/contracts';
+import { SIDEBAR_WIDTH, projectView, settings, type Settings } from '@ceteris/contracts';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
@@ -11,7 +11,14 @@ const stored = z.object({
   tipsDone: settings.shape.tipsDone.catch(defaults.tipsDone),
   updateDismissed: settings.shape.updateDismissed.catch(defaults.updateDismissed),
   sidebarWidth: settings.shape.sidebarWidth.catch(defaults.sidebarWidth),
-  projectViews: settings.shape.projectViews.catch(defaults.projectViews),
+  // Per project: one bad view is dropped alone, the others keep theirs.
+  projectViews: z
+    .record(z.string(), z.unknown())
+    .transform((views) => Object.fromEntries(Object.entries(views).flatMap(([key, view]) => {
+      const parsed = projectView.safeParse(view);
+      return key !== '' && parsed.success ? [[key, parsed.data] as const] : [];
+    })))
+    .catch(defaults.projectViews),
 });
 
 export function settingsFile(userData: string) {
