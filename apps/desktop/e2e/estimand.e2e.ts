@@ -238,7 +238,7 @@ test('after the first estimate the outcome, the variable of interest, the readin
   // The row opens the step last open in it; its page is the first step under it.
   const first = sidebar().getByRole('button', { name: 'What is the effect of education on wages? On first.csv.' });
   await first.click();
-  await first.locator('xpath=..').getByRole('button', { name: 'Estimand', exact: true }).click();
+  await first.locator('xpath=../..').getByRole('button', { name: 'Estimand', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue('What is the effect of education on wages?');
   await expect(page.getByRole('button', { name: /^Outcome:/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^Variable of interest:/ })).toHaveCount(0);

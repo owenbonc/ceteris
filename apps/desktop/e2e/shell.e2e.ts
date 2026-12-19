@@ -349,7 +349,7 @@ test('⌘K opens Search over the app; typing, the arrows and Enter open an estim
   await expect(palette).toHaveCount(0);
   // The estimand opens in its project, on its page, the first step under its row.
   const opened = sidebar().getByRole('button', { name: /^Does a smaller class raise test scores\? On HPRICE1/ });
-  await expect(opened.locator('xpath=..').getByRole('button', { name: 'Estimand', exact: true })).toHaveAttribute('aria-current', 'page', { timeout: 60_000 });
+  await expect(opened.locator('xpath=../..').getByRole('button', { name: 'Estimand', exact: true })).toHaveAttribute('aria-current', 'page', { timeout: 60_000 });
   expect(errors).toEqual([]);
 });
 
