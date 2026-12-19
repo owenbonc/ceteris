@@ -987,9 +987,10 @@ describe('Model', () => {
     await add('exper');
     await add('female');
     await add('experfemale');
-    await estimate();
-    expect(asked.filter((a) => a.type === 'helper').map((a) => a.payload.helper)).toContainEqual({ kind: 'interaction', term: 'exper', by: 'female', interaction: 'experfemale', at: [0, 1] });
+    // Not estimate(): the readings come as a second table, which may land as soon as the first.
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
     expect(await screen.findByText(/Effect of one more exper at female = 0/)).toBeTruthy();
+    expect(asked.filter((a) => a.type === 'helper').map((a) => a.payload.helper)).toContainEqual({ kind: 'interaction', term: 'exper', by: 'female', interaction: 'experfemale', at: [0, 1] });
     expect(screen.getByText(/Effect of one more exper at female = 1/)).toBeTruthy();
     expect(screen.queryByRole('textbox', { name: /to read the effect at/ })).toBeNull();
   });
