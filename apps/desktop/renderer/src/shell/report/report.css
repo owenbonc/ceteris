@@ -1,5 +1,5 @@
-/* Report: one card, the write-up on the left and every model estimated on the right; long by nature, so it scrolls
-   inside its card while the decision bar stays put (section 10). */
+/* Report: one card, one centred column, long by nature, so it scrolls inside its card while the decision bar stays
+   put (section 10). */
 .rep-body {
   display: flex;
   flex-direction: column;
@@ -9,6 +9,9 @@
   min-height: 240px;
   display: flex;
   flex-direction: column;
+}
+.rep-card .card-title {
+  overflow-wrap: anywhere;
 }
 .rep-sub {
   font-weight: 400;
@@ -25,14 +28,9 @@
   gap: var(--space-3);
   padding: var(--space-4) 18px;
 }
-.rep-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
-  align-content: start;
-}
-.rep-write {
-  border-right: 1px solid var(--line);
-  min-width: 0;
+.rep-col {
+  max-width: 880px;
+  margin-inline: auto;
 }
 .rep-sec {
   padding: var(--space-3) 18px;
@@ -41,6 +39,11 @@
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* A row's heading reads from the top of its row, as its cells do. */
+.rep-sec .tbl th[scope='row'] {
+  vertical-align: top;
 }
 .rep-sec h3 {
   font-size: var(--text-md);
@@ -66,8 +69,9 @@
   gap: var(--space-2);
 }
 .rep-hash {
+  display: block;
   font-family: var(--font-code);
-  overflow-wrap: anywhere;
+  font-size: var(--text-xs);
 }
 .rep-models {
   border-bottom: 0;
@@ -76,8 +80,8 @@
 .rep-models .tbl th {
   font-size: var(--text-sm);
 }
-.rep-models th[scope='row'],
-.rep-models td.tn {
+.rep-models-table th[scope='row'],
+.rep-models-table td.tn {
   white-space: nowrap;
 }
 .rep-run {
@@ -117,12 +121,4 @@
 }
 .rep-export-save {
   align-self: flex-end;
-}
-@media (max-width: 960px) {
-  .rep-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .rep-write {
-    border-right: 0;
-  }
 }

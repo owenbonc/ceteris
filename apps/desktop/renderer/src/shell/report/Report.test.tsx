@@ -428,7 +428,7 @@ describe('Report', () => {
     const models = within(screen.getByRole('heading', { name: 'Every model estimated' }).closest('section') as HTMLElement);
     expect(within(models.getAllByRole('table')[0] as HTMLElement).getAllByRole('row')).toHaveLength(4);
     expect(models.getByText('Not looked at')).toBeTruthy();
-    expect(models.getByText('Reported, locked ' + new Date(project().threads[0]?.lockLog.at(-1)?.at ?? '').toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))).toBeTruthy();
+    expect(models.getByText('Reported model, shown above')).toBeTruthy();
     expect(models.getByText(/^Locked .*, then changed$/)).toBeTruthy();
   });
 
@@ -588,7 +588,7 @@ describe('Report', () => {
     const models = within(screen.getByRole('heading', { name: 'Every model estimated' }).closest('section') as HTMLElement);
     const role = (n: number) => within(models.getAllByRole('table')[0] as HTMLElement).getAllByRole('row')[n]?.querySelector('td:last-child')?.textContent;
     expect(role(1)).toBe('Robustness row');
-    expect(role(3)).toMatch(/^Reported, locked .*\. Robustness row of Run 2$/);
+    expect(role(3)).toBe('Reported model, shown above. Robustness row of Run 2');
   });
 
   test('cards left open at lock are named as Check names them', async () => {
@@ -622,21 +622,39 @@ describe('Report', () => {
     const b = await run(threadId, ['educ', 'exper', 'tenure'], a);
     await store.actions.lock(threadId, b, []);
     await report(threadId);
-    const copy = async (n: number) => {
-      const card = screen.getByRole('heading', { name: new RegExp(`^Run ${String(n)}:`) }).closest('.rep-run') as HTMLElement;
+    const copy = async (heading: RegExp) => {
+      const card = screen.getByRole('heading', { name: heading }).closest('[data-copy]') as HTMLElement;
       await userEvent.setup().click(within(card).getByRole('button', { name: 'Copy table' }));
       await waitFor(() => {
         expect(copied).toHaveLength(1);
       });
       return copied.pop() ?? { html: '', text: '' };
     };
-    const unlooked = await copy(1);
+    const unlooked = await copy(/^Run 1:/);
     for (const form of [unlooked.html, unlooked.text]) {
       expect(form).toContain('educ');
       for (const secret of shown(2)) expect(form).not.toContain(secret);
+      expect(form).not.toContain(String(secretsOf(2).estimate));
     }
-    const looked = await copy(2);
-    for (const form of [looked.html, looked.text]) expect(form).toContain(shown(3)[0]);
+    // The reported run is copied from under its result, every digit of what it shows.
+    const looked = await copy(/^Result$/);
+    for (const form of [looked.html, looked.text]) expect(form).toContain(String(secretsOf(3).estimate));
+  });
+
+  test('nothing prints twice: the reported model’s table and tests are under its result only, every other run keeps one table with its tests', async () => {
+    const threadId = await ready();
+    const a = await run(threadId, ['educ', 'exper']);
+    const b = await run(threadId, ['educ', 'exper', 'tenure'], a);
+    await store.actions.runTest(a, { kind: 'reset' });
+    await store.actions.runTest(b, { kind: 'joint', terms: ['exper', 'tenure'] });
+    await store.actions.lock(threadId, b, []);
+    await report(threadId);
+    expect(screen.getAllByRole('heading', { name: /^Run \d+:/ }).map((h) => h.textContent)).toEqual(['Run 1: educ, exper']);
+    expect(screen.getAllByText('Do exper and tenure matter together?')).toHaveLength(1);
+    expect(screen.getAllByText('Is the functional form right? (RESET)')).toHaveLength(1);
+    expect(document.querySelectorAll('.res-table')).toHaveLength(2);
+    const models = within(screen.getByRole('heading', { name: 'Every model estimated' }).closest('section') as HTMLElement);
+    expect(models.getByText('Reported model, shown above')).toBeTruthy();
   });
 
   test('an estimand created after a look reads exploratory, naming the result seen', async () => {

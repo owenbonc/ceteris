@@ -49,7 +49,7 @@ describe('report lines', () => {
     } as unknown as Thread;
     const clock = (iso: string) => iso.slice(11, 16);
     const number = (runId: string) => Number(runId.slice(1));
-    expect(roleOf('r3', thread, clock, number)).toBe('Reported, locked 14:31. Robustness row of Run 1');
+    expect(roleOf('r3', thread, clock, number)).toBe('Reported model, shown above. Robustness row of Run 1');
     expect(roleOf('r1', thread, clock, number)).toBe('Locked 14:20, then changed');
     expect(roleOf('r2', thread, clock, number)).toBe('Robustness row');
     expect(roleOf('r4', thread, clock, number)).toBe('Robustness row of Run 1');

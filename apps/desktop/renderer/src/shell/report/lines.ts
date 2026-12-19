@@ -45,8 +45,8 @@ export function blockLine(block: CleanBlock): string {
 }
 
 /**
- * A run's part in the estimand: the reported model, a model locked and then changed, a robustness row of the reported
- * model or of another locked one (5.8). number: a run's number by its id.
+ * A run's part in the estimand: the reported model, whose table prints once under the result, a model locked and then
+ * changed, a robustness row of the reported model or of another locked one (5.8). number: a run's number by its id.
  */
 export function roleOf(
   runId: string,
@@ -57,7 +57,7 @@ export function roleOf(
   const lockedAt = thread.lockLog.filter((entry) => entry.runId === runId).at(-1)?.at;
   const rowOf = Object.entries(thread.robustness).flatMap(([lockedId, rows]) => (rows.some((row) => row.runId === runId) ? [lockedId] : []));
   return [
-    lockedAt && (thread.lockedRunId === runId ? `Reported, locked ${clock(lockedAt)}` : `Locked ${clock(lockedAt)}, then changed`),
+    thread.lockedRunId === runId ? 'Reported model, shown above' : lockedAt && `Locked ${clock(lockedAt)}, then changed`,
     ...rowOf.map((lockedId) => (lockedId === thread.lockedRunId ? 'Robustness row' : `Robustness row of Run ${String(number(lockedId))}`)),
   ]
     .filter(Boolean)

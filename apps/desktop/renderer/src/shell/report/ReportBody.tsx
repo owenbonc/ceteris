@@ -1,7 +1,7 @@
-// The report (5.10), drawn from what loadReport read: the project's context, then each estimand's question, reported
-// model with its label, result, robustness, open cards, sample changes, columns released and every model
-// estimated. Every number comes
-// from a masked view through the shared pieces, so a run not looked at shows none of its hidden numbers (rule 5).
+// The report (5.10), drawn from what loadReport read, in one column: the project's context, then each estimand's
+// question, reported model with its label, result, robustness, open cards, sample changes, columns released and every
+// model estimated. Nothing prints twice: the reported model's table and tests are under its result only. Every number
+// comes from a masked view through the shared pieces, so a run not looked at shows none of its hidden numbers (rule 5).
 import type { Dataset, LogEntry } from '@ceteris/contracts';
 import { chanceLines, columnName, countLine, estimandMarking, modelLabel, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
 import type { ReactNode } from 'react';
@@ -11,7 +11,7 @@ import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { Table, Td, Th } from '../../ui/table';
 import { CARDS, type CardId } from '../../workflows/regression/check';
-import { Helpers, ResultsTable, TestList, formats, robustnessSummary, rowName, seChoiceLabel, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
+import { Helpers, Num, ResultsTable, TestList, formats, robustnessSummary, rowName, seChoiceLabel, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
 import { clock } from '../history/History';
 import { focusName } from '../history/runs';
 import { CopyTableButton } from './copy';
@@ -40,10 +40,8 @@ export function Context({ data }: { data: ReportData }) {
               </span>
             ))}
             <br />
-            <span className="muted">
-              {d.meta.source ?? (d.meta.format === 'sample' ? 'Bundled sample (Wooldridge)' : `${d.meta.format.toUpperCase()} file`)} ·{' '}
-              <span className="rep-hash">SHA-256 {d.meta.hash}</span>
-            </span>
+            <span className="muted">{d.meta.source ?? (d.meta.format === 'sample' ? 'Bundled sample (Wooldridge)' : `${d.meta.format.toUpperCase()} file`)}</span>
+            <span className="rep-hash muted">SHA-256 {d.meta.hash}</span>
           </li>
         ))}
       </ul>
@@ -162,7 +160,15 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
   const f = formats(precision);
   // The row's own SE type, whose name the SE column gives; HC3 decides only the conclusion (rule 10).
   const cells = (coef: ShownCoef | undefined) =>
-    coef ? [f.value(coef.estimate), f.value(coef.se), f.p(coef.p), f.value(coef.ci[0]), f.value(coef.ci[1])] : ['', '', '', '', ''];
+    coef
+      ? ([
+          [coef.estimate, f.value],
+          [coef.se, f.value],
+          [coef.p, f.p],
+          [coef.ci[0], f.value],
+          [coef.ci[1], f.value],
+        ] as const).map(([x, format]) => <Num x={x} format={format} />)
+      : ['', '', '', '', ''];
   const line = (row: RunData, label: string, holds: boolean | undefined) => (
     <tr key={row.run.id}>
       <th scope="row">{label}</th>
@@ -286,7 +292,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
         <h3>Every model estimated</h3>
         <CopyTableButton />
       </div>
-      <Table>
+      <Table className="rep-models-table">
         <thead>
           <tr>
             <Th scope="col">Run</Th>
@@ -321,33 +327,33 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
           ))}
         </tbody>
       </Table>
-      {runs.map((row) => (
-        <div key={row.run.id} className="rep-run" data-copy>
-          <div className="rep-head">
-            <h4>
-              Run {row.number}: {runName(data.project, row.run)}
-            </h4>
-            <CopyTableButton />
+      {runs
+        .filter((row) => row.run.id !== thread.lockedRunId)
+        .map((row) => (
+          <div key={row.run.id} className="rep-run" data-copy>
+            <div className="rep-head">
+              <h4>
+                Run {row.number}: {runName(data.project, row.run)}
+              </h4>
+              <CopyTableButton />
+            </div>
+            <ResultsTable runs={[row.view]} focus={[focusName(data.project, thread, row.run)]} precision={precision} />
+            {row.tests.length > 0 && <TestList tests={row.tests} seLabel={seName(row.run.spec.se)} precision={precision} />}
           </div>
-          <ResultsTable runs={[row.view]} focus={[focusName(data.project, thread, row.run)]} precision={precision} />
-          {row.tests.length > 0 && <TestList tests={row.tests} seLabel={seName(row.run.spec.se)} precision={precision} />}
-        </div>
-      ))}
+        ))}
     </section>
   );
 }
 
 export function EstimandReport({ data, estimand, precision, context }: { data: ReportData; estimand: EstimandData; precision: Precision; context?: ReactNode }) {
   return (
-    <div className="rep-grid">
-      <div className="rep-write">
-        {context}
-        <Question data={data} estimand={estimand} />
-        <Reported data={data} estimand={estimand} />
-        <Result data={data} estimand={estimand} precision={precision} />
-        <Robustness data={data} estimand={estimand} precision={precision} />
-        <Changes data={data} estimand={estimand} />
-      </div>
+    <div className="rep-col">
+      {context}
+      <Question data={data} estimand={estimand} />
+      <Reported data={data} estimand={estimand} />
+      <Result data={data} estimand={estimand} precision={precision} />
+      <Robustness data={data} estimand={estimand} precision={precision} />
+      <Changes data={data} estimand={estimand} />
       <Models data={data} estimand={estimand} precision={precision} />
     </div>
   );

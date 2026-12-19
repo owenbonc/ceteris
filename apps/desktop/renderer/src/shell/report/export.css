@@ -1,30 +1,54 @@
-/* The exported report: white, plum text, tabular figures, and the Full precision switch, all inside the one file. */
-:root { color: #4f3f63; background: #fff; font: 14px/1.5 "Google Sans Flex", system-ui, -apple-system, "Segoe UI", sans-serif; }
-body { margin: 0 auto; max-width: 1080px; padding: 24px 32px 48px; }
-h1 { font-size: 20px; margin: 0; }
-h2 { font-size: 18px; margin: 32px 0 8px; }
-h3 { font-size: 15px; margin: 0 0 6px; }
-h4 { font-size: 14px; margin: 12px 0 4px; }
-p { margin: 4px 0; }
-.bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid #e6e1ec; }
-.switch { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+/* The exported report: white, plum text, tabular figures, and the Full precision switch, all inside the one file. It
+   carries its own copy of the tokens it uses, at tokens.css's values (export.test.ts holds them equal). */
+:root {
+  --ink: #4f3f63;
+  --ink-2: #685b7c;
+  --line: #e7e3ee;
+  --line-strong: #ddd7e6;
+  --line-soft: #f1eef5;
+  --surface: #fff;
+  --focus-from: #b0327c;
+  --focus-to: #6b3fa0;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-lg: 14px;
+  --text-title: 17px;
+  --text-headline: 18px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  color: var(--ink);
+  background: var(--surface);
+  font: var(--text-md)/1.5 "Google Sans Flex", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+body { margin: 0 auto; max-width: 880px; padding: var(--space-5) var(--space-6) var(--space-6); overflow-wrap: anywhere; }
+h1 { font-size: var(--text-headline); margin: 0; }
+h2 { font-size: var(--text-title); margin: var(--space-6) 0 var(--space-2); }
+h3 { font-size: var(--text-lg); margin: 0 0 var(--space-1); }
+h4 { font-size: var(--text-md); margin: var(--space-3) 0 var(--space-1); }
+p { margin: var(--space-1) 0; }
+.bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3); padding-bottom: var(--space-3); border-bottom: 1px solid var(--line); }
+.switch { margin-left: auto; display: inline-flex; gap: var(--space-1); align-items: center; cursor: pointer; }
 body:has(#full:checked) .display, body:not(:has(#full:checked)) .full { display: none; }
-.muted { color: #6f6380; }
-.small { font-size: 13px; }
-.rep-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 0 32px; }
-.rep-sec { padding: 14px 0; border-bottom: 1px solid #efebf3; }
-.rep-list { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 6px; }
-.rep-hash { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
-table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; margin: 6px 0; }
-th, td { text-align: left; vertical-align: top; padding: 5px 8px; border-bottom: 1px solid #efebf3; }
-thead th { font-weight: 600; border-bottom-color: #d9d2e2; }
-.num { text-align: right; }
-.res-focus { background: #fbf7ff; }
-.res-compare td > span, .res-se { display: block; }
-ul.tl { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.muted { color: var(--ink-2); }
+.small { font-size: var(--text-sm); }
+.rep-sec { padding: var(--space-3) 0; border-bottom: 1px solid var(--line-soft); }
+.rep-list { list-style: none; padding: 0; margin: var(--space-1) 0; display: grid; gap: var(--space-1); }
+.rep-hash { display: block; font-family: ui-monospace, monospace; font-size: var(--text-xs); }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; margin: var(--space-1) 0; }
+th, td { text-align: left; vertical-align: top; padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--line-soft); }
+thead th { font-weight: 600; vertical-align: bottom; border-bottom-color: var(--line-strong); }
+.num { text-align: right; white-space: nowrap; }
+.res-focus-name { background-image: linear-gradient(90deg, var(--focus-from), var(--focus-to)); background-clip: text; color: transparent; }
+@media (forced-colors: active) { .res-focus-name { background-image: none; color: CanvasText; } }
+.res-compare td > span { display: block; }
+ul.tl { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-2); }
 .tl-item { display: flex; flex-direction: column; gap: 2px; }
-.res-stats { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.res-stats { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
 .tn { font-variant-numeric: tabular-nums; }
 svg { width: 14px; height: 14px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 1.75; }
-@media (max-width: 800px) { .rep-grid { grid-template-columns: minmax(0, 1fr); } }
 @media print { .switch { display: none; } body { padding: 0; } }
