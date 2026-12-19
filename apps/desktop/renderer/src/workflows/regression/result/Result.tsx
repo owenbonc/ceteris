@@ -22,6 +22,8 @@ import {
   ResultsTable,
   TestBuilder,
   TestList,
+  atDummyValues,
+  binaryNames,
   formats,
   helperRequests,
   isRestrictionTest,
@@ -122,7 +124,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   useEffect(() => {
     if (!shown) return;
     let live = true;
-    const requests = helperRequests(locked.spec, recipes, columnRecipes(dataset.meta.columns, clean), focus);
+    const requests = atDummyValues(helperRequests(locked.spec, recipes, columnRecipes(dataset.meta.columns, clean), focus), binaryNames(dataset.meta.columns, clean, recipes));
     void Promise.allSettled(
       requests.map(async (request) => ({
         request,

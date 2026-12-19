@@ -366,8 +366,13 @@ describe('Helpers', () => {
   test('a quadratic’s marginal effect reads at a value of x: Enter then leaving the field asks once, and text that isn’t a number says so', async () => {
     const onAt = vi.fn();
     shownHelpers([quadratic], { onAt });
-    const field = screen.getByRole('textbox', { name: /^Read at exper/ });
+    const field = screen.getByRole('textbox', { name: /^Value of exper to read the effect at/ });
+    // The mean the engine read it at is the field's value, not a placeholder.
+    expect((field as HTMLInputElement).value).toBe('17.02');
+    expect(field.getAttribute('placeholder')).toBeNull();
+    await userEvent.setup().clear(field);
     const user = userEvent.setup();
+    await user.clear(field);
     await user.type(field, 'ten{Enter}');
     expect(onAt).not.toHaveBeenCalled();
     expect((field as HTMLInputElement).value).toBe('ten');
@@ -379,5 +384,20 @@ describe('Helpers', () => {
     expect(onAt).toHaveBeenCalledTimes(1);
     expect(onAt).toHaveBeenCalledWith(quadratic.request, { kind: 'quadratic', term: 'exper', square: 'expersq', at: 10 });
     expect(screen.queryByText('Give a number')).toBeNull();
+  });
+
+  test('an interaction with a 0/1 variable reads at 0 and at 1, two rows with no value to pick', () => {
+    const effect = (at: number, estimate: number) => ({ at, estimate, ...ci });
+    shownHelpers(
+      [
+        {
+          request: { kind: 'interaction', term: 'educ', by: 'female', interaction: 'educ_female', at: [0, 1] },
+          view: { state: 'shown', kind: 'interaction', effects: [effect(0, 0.08), effect(1, 0.05)] },
+        },
+      ],
+      { onAt: vi.fn() },
+    );
+    expect(rowsOf(document.body).map((row) => row[0])).toEqual(['Reading', 'Effect of one more educ at female = 0', 'Effect of one more educ at female = 1']);
+    expect(screen.queryByRole('textbox')).toBeNull();
   });
 });

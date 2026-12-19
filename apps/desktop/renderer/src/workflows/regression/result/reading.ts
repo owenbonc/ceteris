@@ -2,7 +2,7 @@
 // comes from the engine's helper for it, or its estimate; the significance is the engine's conclusion.
 import type { Estimand, HelperRequest, HelperView } from '@ceteris/contracts';
 import { formatPercentage, formatValue } from '../../../ui/format';
-import type { ShownCoef } from '../shared';
+import { atText, type ShownCoef } from '../shared';
 
 type Sign = NonNullable<Estimand['expected']>['sign'];
 type ShownHelper = Extract<HelperView, { state: 'shown' }>;
@@ -51,12 +51,14 @@ export function sizeOf({ coef, helpers, focus, outcome, level }: Size): string {
   if (!helper) return `${signed(coef.estimate)} ${outcome} ${one}`;
   const { request, view } = helper;
   if (view.kind === 'interaction' && request.kind === 'interaction') {
-    const [first] = view.effects;
+    const [first, ...rest] = view.effects;
     if (!first) return `${signed(coef.estimate)} ${outcome} ${one}`;
-    return `${signed(first.estimate)} ${outcome} ${one} at ${request.by} = ${formatValue(first.at)}${request.at === undefined ? ' (its mean)' : ''}`;
+    // A 0/1 variable reads at both of its values: "… at female = 0, +0.050 at female = 1".
+    const at = (x: number) => `at ${request.by} = ${atText(x)}`;
+    return [`${signed(first.estimate)} ${outcome} ${one} ${at(first.at)}${request.at === undefined ? ' (its mean)' : ''}`, ...rest.map((e) => `${signed(e.estimate)} ${at(e.at)}`)].join(', ');
   }
   if (view.kind === 'quadratic' && request.kind === 'quadratic') {
-    return `${signed(view.marginal.estimate)} ${outcome} ${one} at ${focus} = ${formatValue(view.at)}${request.at === undefined ? ' (its mean)' : ''}`;
+    return `${signed(view.marginal.estimate)} ${outcome} ${one} at ${focus} = ${atText(view.at)}${request.at === undefined ? ' (its mean)' : ''}`;
   }
   if (view.kind === 'logs') {
     if (view.form === 'log-level') return `${signed((view.exact ?? view.effect).estimate, formatPercentage)} ${level} ${one}`;

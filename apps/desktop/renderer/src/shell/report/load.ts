@@ -3,7 +3,7 @@
 import type { LogEntry, Project, Run, RunView, Thread } from '@ceteris/contracts';
 import { columnRecipes, threadOf, type ReportedResult } from '@ceteris/project';
 import { actions } from '../../state';
-import { helperRequests, type HelperItem, type TestItem } from '../../workflows/regression/shared';
+import { atDummyValues, binaryNames, helperRequests, type HelperItem, type TestItem } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
 
 export type RunData = { run: Run; number: number; view: RunView; tests: TestItem[] };
@@ -27,7 +27,7 @@ async function estimandData(project: Project, thread: Thread): Promise<EstimandD
   if (!locked || !dataset || !focus) return { thread, runs, helpers: [] };
   const clean = project.pipelines[locked.pipelineHash] ?? dataset.clean;
   const recipes = project.recipes[locked.recipeHash] ?? dataset.terms;
-  const requests = helperRequests(locked.spec, recipes, columnRecipes(dataset.meta.columns, clean), focus);
+  const requests = atDummyValues(helperRequests(locked.spec, recipes, columnRecipes(dataset.meta.columns, clean), focus), binaryNames(dataset.meta.columns, clean, recipes));
   const helpers = await Promise.all(requests.map(async (request) => ({ request, view: await actions.runHelper(locked.id, request) })));
   return { thread, runs, helpers };
 }

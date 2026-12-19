@@ -6,7 +6,7 @@ import type { HelperRequest, HelperView } from '@ceteris/contracts';
 import { useState, type ReactNode } from 'react';
 import { Teach } from '../../../ui/explain';
 import { TextField } from '../../../ui/fields';
-import { formatPercent } from '../../../ui/format';
+import { formatCount, formatPercent, formatValue } from '../../../ui/format';
 import { Icon } from '../../../ui/icons';
 import { Table, Td, Th } from '../../../ui/table';
 import { formats, type Precision } from './ResultsTable';
@@ -34,6 +34,9 @@ type WithCi = {
 
 // More readings than this wait behind a closed disclosure, so the table keeps its rows.
 const INLINE = 2;
+
+/** The value a reading is taken at: a whole number as typed or as a dummy's 0 and 1, else at the estimates' decimals. */
+export const atText = (x: number) => (Number.isInteger(x) ? formatCount(x) : formatValue(x));
 
 /** The request read at x; undefined goes back to the sample mean. */
 function readAt(request: AtRequest, at: number | undefined): AtRequest {
@@ -66,12 +69,12 @@ export function Helpers({ helpers, precision = 'display', onAt }: HelpersProps) 
           key,
           name: (
             <>
-              Effect of one more {request.term} at {request.term} = {f.value(view.at)}
+              Effect of one more {request.term} at {request.term} = {precision === 'display' ? atText(view.at) : f.value(view.at)}
               {request.at === undefined && ' (its mean)'}
             </>
           ),
           x: view.marginal,
-          at: onAt && <AtField request={request} x={request.term} onAt={onAt} />,
+          at: onAt && <AtField request={request} x={request.term} value={view.at} onAt={onAt} />,
         },
       );
       teach.push({
@@ -113,12 +116,13 @@ export function Helpers({ helpers, precision = 'display', onAt }: HelpersProps) 
           key: `${key}:${String(e.at)}`,
           name: (
             <>
-              Effect of one more {request.term} at {request.by} = {f.value(e.at)}
+              Effect of one more {request.term} at {request.by} = {precision === 'display' ? atText(e.at) : f.value(e.at)}
               {request.at === undefined && ' (its mean)'}
             </>
           ),
           x: e,
-          at: i === view.effects.length - 1 && onAt && <AtField request={request} x={request.by} onAt={onAt} />,
+          // Read at one value, it can be read at another; a 0/1 variable is read at both of its values, with nothing to pick.
+          at: view.effects.length === 1 && i === 0 && onAt && <AtField request={request} x={request.by} value={e.at} onAt={onAt} />,
         });
       });
       teach.push({
@@ -193,10 +197,9 @@ export function Helpers({ helpers, precision = 'display', onAt }: HelpersProps) 
   );
 }
 
-/** The value of x to read the effect at; empty is its sample mean (5.5). */
-function AtField({ request, x, onAt }: { request: AtRequest; x: string; onAt: NonNullable<HelpersProps['onAt']> }) {
-  const start = request.kind === 'quadratic' ? request.at : request.at?.[0];
-  const [text, setText] = useState(start === undefined ? '' : String(start));
+/** The value of x to read the effect at, holding the value read now (its sample mean at first); empty is the mean (5.5). */
+function AtField({ request, x, value, onAt }: { request: AtRequest; x: string; value: number; onAt: NonNullable<HelpersProps['onAt']> }) {
+  const [text, setText] = useState(String(Number(value.toFixed(3))));
   // The text last read, so leaving the field after Enter asks nothing more.
   const [read, setRead] = useState(text.trim());
   const [error, setError] = useState<string | null>(null);
@@ -214,10 +217,9 @@ function AtField({ request, x, onAt }: { request: AtRequest; x: string; onAt: No
   return (
     <TextField
       className="helper-at"
-      label={`Read at ${x}`}
-      aria-label={`Read at ${x}: empty is its sample mean, Enter reads it`}
+      label={`Value of ${x} to read the effect at`}
+      aria-label={`Value of ${x} to read the effect at: empty is its sample mean, Enter reads it`}
       inputMode="decimal"
-      placeholder="mean"
       value={text}
       error={error}
       onChange={(e) => {
