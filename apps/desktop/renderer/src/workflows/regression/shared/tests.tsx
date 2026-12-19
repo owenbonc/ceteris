@@ -364,11 +364,11 @@ export function TestList({ tests, seLabel, precision }: TestListProps) {
         const terms = view.terms ?? [];
         const stat = statOf(request);
         const df = view.df?.map((d) => formatCount(d)).join(', ');
-        // One row per SE type, in Check's order: the model's own, the classical one, then HC3 (rule 10).
+        // One row per SE type, in the results table's order: the model's own, HC3, then classical (section 10).
         const rows: { se: string; statistic: number; p: number; oneSidedP?: number }[] = [
           { se: seLabel, statistic: view.statistic, p: view.p, ...(view.oneSidedP !== undefined && { oneSidedP: view.oneSidedP }) },
-          ...(view.classical ? [{ se: 'classical', ...view.classical }] : []),
           ...(view.hc3 ? [{ se: 'HC3', ...view.hc3 }] : []),
+          ...(view.classical ? [{ se: 'classical', ...view.classical }] : []),
         ];
         const oneSided = rows.some((row) => row.oneSidedP !== undefined);
         return (

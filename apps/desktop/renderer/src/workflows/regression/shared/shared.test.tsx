@@ -288,6 +288,13 @@ describe('TestList', () => {
     expect(items[7]?.querySelector('.null')?.textContent).toBe('H0: βtenure = 0');
     expect(page()).not.toContain('educsq');
   });
+
+  test('a test’s SE types come in the results table’s order: the model’s own, HC3, then classical', () => {
+    const small = result('joint', { classical: { statistic: 4.1, p: 0.02 }, hc3: { statistic: 3.9, p: 0.021 } });
+    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel="HC1" />);
+    expect(rowsOf(screen.getByRole('listitem')).map((row) => row[0])).toEqual(['SEs', 'HC1', 'HC3', 'classical']);
+  });
+
 });
 
 describe('Helpers', () => {
