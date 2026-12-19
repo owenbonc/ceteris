@@ -6,7 +6,7 @@ export { CoefTable, Num, ResultsTable, formats, pText, rowsLostLine, seReason, t
 export { SeChip, seChoiceLabel, type ClusterColumns, type SeChoice } from './SeChip';
 export { Formula, TestBuilder, TestList, type TestBuilderProps, type TestItem, type TestListProps } from './tests';
 export { Helpers, atText, perStep, type AtRequest, type HelperItem, type HelpersProps } from './helpers';
-export { atDummyValues, binaryNames, helperRequests } from './helperRequests';
+export { atDummyValues, helperRequests } from './helperRequests';
 export { levelOf, mdeNames, mdeReading, type MdeNames } from './mde';
 export { ASKS, isRestrictionTest, listed, nullOf, questionOf, seName, statOf, termsOf, wordsOf, type Ask, type Line, type TestOf } from './hypothesis';
 export { robustnessSummary, rowName, type RobustnessSummary, type ShownCoef } from './robustness';

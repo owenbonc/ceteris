@@ -23,7 +23,6 @@ import {
   TestBuilder,
   TestList,
   atDummyValues,
-  binaryNames,
   formats,
   helperRequests,
   isRestrictionTest,
@@ -87,9 +86,9 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const focusTerms = builtFrom(focus, recipes, datasetColumns(dataset, clean));
   const outcome = locked.spec.outcome;
   const level = levelOf(outcome, recipes, columnRecipes(dataset.meta.columns, clean));
-  const binary = binaryNames(dataset.meta.columns, clean, recipes);
   // Only a view of the locked run is ever drawn, and it carries only what its look revealed.
   const shown = view?.runId === locked.id ? view : null;
+  const binary = new Set(shown?.binary);
   const coef = shown?.coefs.find((c): c is ShownCoef => c.term === focus && c.state === 'shown') ?? null;
   const direction = thread.estimand.expected?.sign;
   const about = (test: TestOf) => termsOf(test).some((term) => focusTerms.has(term));

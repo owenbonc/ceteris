@@ -139,6 +139,19 @@ describe('Result', () => {
     expect(page()).not.toContain('one more female');
   });
 
+  test('5.7: a column typed binary but coded 1 and 2 reads per one more of it, as the engine finds its values', async () => {
+    state.focus = 'female';
+    state.zeroOne = [];
+    const threadId = await ready(kit);
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['female', 'educ', 'exper', 'tenure'] });
+    await act(() => kit.store.actions.lock(threadId, run.id, []));
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('+54.05% wage per one more female · p = 0.032');
+    });
+    expect(page()).not.toContain('against female = 0');
+  });
+
   test('rule 10: under the small-sample rule the reading follows HC3, and says borderline when HC1 and HC3 disagree at 5 percent', async () => {
     state.n = 187;
     state.mainP = 0.01;

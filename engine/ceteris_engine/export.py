@@ -228,7 +228,7 @@ def mde(run, focus, unit, held):
 
 
 def estimate(run, focus, unit, held):
-    """The coefficient table, R-squared, the overall F and the minimum detectable effect."""
+    """The coefficient table, the 0/1 regressors, R-squared, the overall F and the minimum detectable effect."""
     slopes = np.eye(run.x.shape[1])[1:]
     coefs = []
     for term in run.x.columns:
@@ -249,6 +249,7 @@ def estimate(run, focus, unit, held):
         "df": df(run.model),
         "rowsLost": run.lost,
         "coefs": coefs,
+        "binary": [t for t in run.x.columns if set(run.x[t].unique()) == {0, 1}],
         "r2": float(run.model.rsquared),
         "adjR2": float(run.model.rsquared_adj),
         "f": f,

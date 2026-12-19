@@ -68,6 +68,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
         df: n - coefs.length,
         rowsLost: {},
         coefs,
+        binary: spec.regressors.filter((r) => r === 'female'),
         r2: SECRET.r2,
         adjR2: SECRET.adjR2,
         f: { stat: SECRET.f, p: 0.00001, df: [coefs.length - 1, n - coefs.length], robust: true },

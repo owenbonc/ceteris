@@ -46,6 +46,7 @@ const results: RunResults = {
     df: 2,
     rowsLost: {},
     coefs: [{ term: 'educ', estimate: 0.5, se: 0.1, classicalSe: 0.1, t: 5, p: 0.04, ci: [0.07, 0.93], conclusion: { significant: true, borderline: false } }],
+    binary: [],
     r2: 0.9,
     adjR2: 0.85,
     f: { stat: 25, p: 0.04, df: [1, 2], robust: true },

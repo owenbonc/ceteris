@@ -19,7 +19,7 @@ export type AtRequest = Extract<HelperRequest, { kind: 'quadratic' | 'interactio
 
 export type HelpersProps = {
   helpers: HelperItem[];
-  /** The 0/1 variables in the run's frame (binaryNames): each reads as its two groups compared, not one more of it. */
+  /** The run's 0/1 regressors, as the engine found them (RunView.binary): each reads as its two groups compared, not one more of it. */
   binary: ReadonlySet<string>;
   /** Beyond 'display' (the expanded view, the exported report), every reading shows open. */
   precision?: Precision;

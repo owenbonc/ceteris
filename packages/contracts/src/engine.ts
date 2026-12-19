@@ -152,6 +152,8 @@ export const estimateResult = z.strictObject({
   // Rows each variable's missing values cost.
   rowsLost: z.record(z.string(), count),
   coefs: z.array(coef),
+  // The regressors whose values in the estimation sample are exactly 0 and 1: each reads as its two groups (5.7).
+  binary: z.array(name),
   r2: z.number(),
   adjR2: z.number(),
   f: z.strictObject({ stat: z.number(), p: z.number(), df: z.tuple([count, count]), robust: z.boolean(), classical: statP.optional(), hc3: statP.optional() }),

@@ -172,7 +172,7 @@ function CheckStep({
   const locked = thread.lockedRunId === run.id;
   const columns = dataset.meta.columns.map((c) => columnName(c.name, clean));
   const loaded = columnRecipes(dataset.meta.columns, clean);
-  const binary = dataset.meta.columns.flatMap((c) => (c.kind === 'binary' ? [columnName(c.name, clean)] : []));
+  const binary = view?.binary ?? [];
   const evidence: Evidence = { view, tests, diagnose, focus, outcome, related: (a, b) => pairReason(a, b, recipes, loaded) };
   const built = builtFrom(focus, recipes, datasetColumns(dataset, clean));
   const controls = controlRows(

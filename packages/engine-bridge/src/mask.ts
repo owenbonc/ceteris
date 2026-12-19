@@ -30,6 +30,7 @@ export function runView(run: Run, state: Visibility, result: EstimateResult, hid
     n: result.n,
     df: result.df,
     rowsLost: result.rowsLost,
+    binary: result.binary,
     seType: result.seType,
     ...(result.clusterBy !== undefined && { clusterBy: result.clusterBy }),
     mde: result.mde,

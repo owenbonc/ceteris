@@ -21,7 +21,6 @@ import { focusIn } from '../result/locked';
 import {
   ASKS,
   atDummyValues,
-  binaryNames,
   CardNote,
   Helpers,
   ResultsTable,
@@ -160,7 +159,6 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const focusTerms = builtFrom(focus, dataset.terms, datasetColumns(dataset, dataset.clean));
   // The run's results, tests and helpers name its variables as its own frame does, so they are matched by those names.
   const frame = run && frameOf(project, dataset, run);
-  const binary = frame ? binaryNames(dataset.meta.columns, frame.clean, frame.terms) : new Set<string>();
   const runFocus = (run && focusIn(project, thread, dataset, run)) ?? focus;
   const runFocusTerms = frame ? builtFrom(runFocus, frame.terms, datasetColumns(dataset, frame.clean)) : focusTerms;
   const logged = new Set([...Object.entries(columnRecipes(dataset.meta.columns, dataset.clean)).flatMap(([name, r]) => (r.kind === 'log' ? [name] : [])), ...dataset.terms.filter((r) => r.kind === 'log').map((r) => r.name)]);
@@ -172,6 +170,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const since = run && changedSince(project, dataset, run, specOf(terms, se));
   const stale = !since || since.equation || since.data;
   const shown = view?.runId === run?.id ? view : null;
+  const binary = new Set(shown?.binary);
   const looked = runs.some((r) => r.lookedAt !== undefined);
   const number = (r: Run) => runs.indexOf(r) + 1;
 

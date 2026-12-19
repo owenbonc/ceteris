@@ -251,6 +251,7 @@ describe('engine messages', () => {
     df: 517,
     rowsLost: {},
     coefs: [educ],
+    binary: [],
     r2: 0.4609,
     adjR2: 0.4525,
     f: { stat: 55.25, p: 1e-60, df: [5, 520], robust: true },
@@ -267,6 +268,8 @@ describe('engine messages', () => {
   it('takes the minimum detectable effect in one of its four units, with the means it is read at by variable', () => {
     const at = { ...result, mde: { value: 2.1, se: 0.0074, unit: 'percent', at: { exper: 17.02, female: 0.4791 } } };
     expect(estimateResult.parse(at)).toEqual(at);
+    expect(estimateResult.safeParse({ ...result, binary: undefined }).success).toBe(false);
+    expect(estimateResult.safeParse({ ...result, binary: [''] }).success).toBe(false);
     expect(estimateResult.safeParse({ ...result, mde: 0.02 }).success).toBe(false);
     expect(estimateResult.safeParse({ ...result, mde: { value: 0.02, unit: 'level' } }).success).toBe(false);
     expect(estimateResult.safeParse({ ...result, mde: { value: 0.02, unit: 'log' } }).success).toBe(false);

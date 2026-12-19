@@ -49,6 +49,8 @@ export const secrets = ['0.432', '0.032', '0.312', '0.512', '0.6543', '0.6432', 
 export const state = {
   /** The variable of interest, whose numbers are the hidden ones (educOf's). */
   focus: 'educ',
+  /** The regressors whose values the engine finds are exactly 0 and 1. */
+  zeroOne: ['female'],
   n: 526,
   mainP: 0.03217,
   mainHc3P: 0.03321,
@@ -135,6 +137,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         df: n - coefs.length,
         rowsLost: {},
         coefs,
+        binary: spec.regressors.filter((r) => state.zeroOne.includes(r)),
         r2: 0.6543,
         adjR2: 0.6432,
         f: {
@@ -254,6 +257,7 @@ export type Kit = {
 export async function setUp(): Promise<Kit> {
   Object.assign(state, {
     focus: 'educ',
+    zeroOne: ['female'],
     n: 526,
     mainP: 0.03217,
     mainHc3P: 0.03321,
