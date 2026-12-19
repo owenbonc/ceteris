@@ -29,7 +29,7 @@ const store = vi.hoisted(() => ({
 vi.mock('../../state', () => ({
   useSession: () => store.session,
   useLoadingDataset: () => null,
-  useSettings: () => ({ explanations: 'concise', tipsDone: [], updateDismissed: null }),
+  useSettings: () => ({ explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} }),
   useTipsDone: () => [],
   actions: store.actions,
   plainMessage: (error: unknown) => String(error),

@@ -101,7 +101,7 @@ function fakeMain() {
   const answer = (channel: Channel, input: unknown): unknown => {
     switch (channel) {
       case 'settings:get':
-        return { explanations: 'concise', tipsDone: [], updateDismissed: null };
+        return { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} };
       case 'sidebar:get':
         return { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } };
       case 'project:recent':

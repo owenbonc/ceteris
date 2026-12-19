@@ -69,12 +69,25 @@ export const openedProject = z.strictObject({
 });
 export type OpenedProject = z.infer<typeof openedProject>;
 
+/** The sidebar's width in points (4.1): the drag handle's range and where it starts and resets to. */
+export const SIDEBAR_WIDTH = { min: 220, max: 420, start: 272 } as const;
+
+/**
+ * What the user unfolded in a project's sidebar tree (the Datasets and Estimands sections by those words, an entry by its
+ * dataset hash or estimand id) and the step last open in each entry, which its row opens (4.1, section 10).
+ */
+export const projectView = z.strictObject({ open: z.array(id), last: z.record(id, z.union([datasetStep, estimandStep])) });
+export type ProjectView = z.infer<typeof projectView>;
+
 export const settings = z.strictObject({
   explanations: z.enum(['concise', 'detailed']),
   // How-to hints retired once their action was done (section 10); Show tips again empties it.
   tipsDone: z.array(id),
-  // The release whose update notice was dismissed, which never shows again (section 6); absent from older settings files.
-  updateDismissed: id.nullable().default(null),
+  // The release whose update notice was dismissed, which never shows again (section 6).
+  updateDismissed: id.nullable(),
+  sidebarWidth: z.number().int().min(SIDEBAR_WIDTH.min).max(SIDEBAR_WIDTH.max),
+  // By project id, on the device and never in a project's file (4.1).
+  projectViews: z.record(id, projectView),
 });
 export type Settings = z.infer<typeof settings>;
 

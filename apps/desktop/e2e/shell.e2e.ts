@@ -71,8 +71,8 @@ test('a question with a sample lands on Data with the estimand started, and the 
   const side = sidebar();
   // Named after its question; the estimand's own row stays a skeleton until its page is complete.
   await expect(side.getByRole('button', { name: 'What is the effect of education on wages?', exact: true })).toHaveCount(1);
-  await expect(side.getByRole('button', { name: 'New estimand, being written' })).toHaveCount(0);
-  await side.getByRole('button', { name: 'Estimands' }).click();
+  // Both sections are open, whichever one the user is in.
+  await expect(side.getByRole('button', { name: 'Estimands' })).toHaveAttribute('aria-expanded', 'true');
   await expect(side.getByRole('button', { name: 'New estimand, being written' })).toBeVisible();
   await expect(side.getByRole('button', { name: 'Data', exact: true })).toHaveAttribute('aria-current', 'page');
   await shot('data-step-1512');
@@ -201,7 +201,7 @@ test('a group’s plus starts a project filed in it: the start screen’s picker
 test('File › Open sample dataset adds the sample to the open project', async () => {
   await openSample({ ceteris, page }, 'hprice1');
   await shot('sample-added-1512');
-  await expect(sidebar().locator('.stg', { hasText: 'HPRICE1' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(sidebar().getByRole('button', { name: 'Steps of HPRICE1', exact: true })).toHaveAttribute('aria-expanded', 'true');
   expect(errors).toEqual([]);
 });
 
@@ -347,8 +347,9 @@ test('⌘K opens Search over the app; typing, the arrows and Enter open an estim
   await expect(page.locator('.search-row')).not.toHaveClass(/cur/);
   await page.keyboard.press('Enter');
   await expect(palette).toHaveCount(0);
-  // The estimand opens in its project, on its page.
-  await expect(sidebar().getByRole('button', { name: /^Does a smaller class raise test scores\? On HPRICE1/ })).toHaveAttribute('aria-current', 'page', { timeout: 60_000 });
+  // The estimand opens in its project, on its page, the first step under its row.
+  const opened = sidebar().getByRole('button', { name: /^Does a smaller class raise test scores\? On HPRICE1/ });
+  await expect(opened.locator('xpath=../..').getByRole('button', { name: 'Estimand', exact: true })).toHaveAttribute('aria-current', 'page', { timeout: 60_000 });
   expect(errors).toEqual([]);
 });
 
@@ -580,34 +581,55 @@ test('the View menu sorts the sidebar too, and its tick follows a sort chosen in
   expect(names).toEqual(names.toSorted((a, b) => a.localeCompare(b)));
 });
 
-test('dragging a heading onto the other section swaps them, and Alt with the arrows swaps them back', async () => {
+test('a heading drags its whole section as a block, the other slides past once its middle is passed, and Alt with the arrows swaps them back', async () => {
   const sections = () => sidebar().locator('[data-section]').evaluateAll((all) => all.map((s) => (s as unknown as { dataset: { section: string } }).dataset.section));
   expect(await sections()).toEqual(['groups', 'projects']);
   const heading = sidebar().getByRole('button', { name: 'Groups' });
   const from = await heading.boundingBox();
+  const groups = await sidebar().locator('[data-section="groups"]').boundingBox();
   const to = await sidebar().locator('[data-section="projects"]').boundingBox();
-  if (!from || !to) throw new Error('The sections are not on screen.');
+  if (!from || !groups || !to) throw new Error('The sections are not on screen.');
+  const middle = to.y + to.height / 2;
   await page.mouse.move(from.x + 20, from.y + from.height / 2);
   await page.mouse.down();
   await page.mouse.move(from.x + 24, from.y + from.height / 2 + 6, { steps: 3 });
-  await page.mouse.move(to.x + 60, to.y + to.height / 2, { steps: 8 });
-  await expect(page.locator('.side-sec.drop-target')).toHaveCount(1);
-  await expect(page.locator('.lift')).toHaveText('Groups');
+  // The block lifts and follows; short of Projects' middle, Projects stays.
+  await page.mouse.move(from.x + 24, from.y + from.height / 2 + (middle - groups.y - groups.height) - 12, { steps: 6 });
+  await expect(page.locator('.side-sec.block-lift')).toHaveCount(1);
+  await expect(page.locator('.side-sec.block-slide')).toHaveCSS('translate', 'none');
+  await expect(page.locator('.lift')).toHaveCount(0);
+  // Past it, Projects slides up into Groups' place.
+  await page.mouse.move(from.x + 24, from.y + from.height / 2 + (middle - groups.y - groups.height) + 12, { steps: 4 });
+  await expect(page.locator('.side-sec.block-slide')).not.toHaveCSS('translate', 'none');
+  await page.waitForTimeout(200);
   await page.locator('.side').screenshot({ path: path.join(shots, 'sidebar-section-drag-1512.png') });
   await page.mouse.up();
-  await page.waitForTimeout(100);
-  expect(await sections()).toEqual(['projects', 'groups']);
-  // Said once, by the drag's own live region.
+  await expect.poll(sections).toEqual(['projects', 'groups']);
+  await expect(page.locator('.block-lift, .block-slide')).toHaveCount(0);
+  // Said once, by the sidebar's own live region and by nothing else on the page.
+  await expect(sidebar().locator('.sr-said')).toHaveText('Groups moved below Projects.');
   await expect(page.getByText('Groups moved below Projects.', { exact: true })).toHaveCount(1);
   await expect.poll(async () => (await invoke(page, 'sidebar:get')).first).toBe('projects');
   await page.mouse.move(800, 400);
   await page.locator('.side').screenshot({ path: path.join(shots, 'sidebar-projects-first-1512.png') });
+
+  // Let go short of the middle, it goes back.
+  const back = await heading.boundingBox();
+  if (!back) throw new Error('The heading is not on screen.');
+  await page.mouse.move(back.x + 20, back.y + back.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(back.x + 24, back.y + back.height / 2 - 20, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(sections).toEqual(['projects', 'groups']);
+  await expect(sidebar().locator('.sr-said')).toHaveText('Groups put back.');
+  await expect(page.getByText('Groups put back.', { exact: true })).toHaveCount(1);
 
   await heading.focus();
   await page.keyboard.press('Alt+ArrowUp');
   await expect.poll(sections).toEqual(['groups', 'projects']);
   await expect(heading).toBeFocused();
   await expect(sidebar().locator('.sr-said')).toHaveText('Groups moved above Projects.');
+  await expect(page.getByText('Groups moved above Projects.', { exact: true })).toHaveCount(1);
 });
 
 test('a project archived from its menu, the open one too, leaves the sidebar with its file untouched, shows under Archived, and comes back; so does a whole group', async () => {

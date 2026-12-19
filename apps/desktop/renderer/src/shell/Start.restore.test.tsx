@@ -5,7 +5,7 @@ import { Start } from './Start';
 
 test('a project to restore is offered after the question box, which keeps the first focus', async () => {
   const answers: Record<string, unknown> = {
-    'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null },
+    'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} },
     'project:recent': [],
     'groups:list': [],
     'project:archived': [],

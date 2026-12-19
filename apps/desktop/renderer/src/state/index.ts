@@ -2,6 +2,7 @@
 // masked views from the run actions and open results from `engine`, and only lock and promote reveal.
 import {
   SAMPLES,
+  SIDEBAR_WIDTH,
   datasetStep,
   estimandStep,
   type CardState,
@@ -90,7 +91,7 @@ type State = {
 /** bytes: the file's size, null for a bundled sample. */
 export type LoadingDataset = { name: string; format: DatasetMeta['format']; bytes: number | null };
 
-const concise: Settings = { explanations: 'concise', tipsDone: [], updateDismissed: null };
+const concise: Settings = { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: SIDEBAR_WIDTH.start, projectViews: {} };
 
 let state: State = {
   route: { screen: 'start', groupId: null },
@@ -137,6 +138,8 @@ export const useSidebarLayout = () => useStore((s) => s.sidebar);
 export const useRecoverable = () => useStore((s) => s.recoverable);
 export const useSettings = () => useStore((s) => s.settings ?? concise);
 export const useTipsDone = () => useStore((s) => s.settings?.tipsDone ?? null);
+/** false until main has answered, so nothing saves the defaults over the user's settings. */
+export const useSettingsLoaded = () => useStore((s) => s.settings !== null);
 /** undefined until the settings have loaded, so a dismissed release never shows for a moment. */
 export const useUpdateDismissed = () => useStore((s) => s.settings?.updateDismissed);
 export const useEngineStatus = () => useStore((s) => s.engine);
@@ -185,15 +188,21 @@ function load(): void {
   void Promise.all([api().invoke('settings:get'), api().invoke('sidebar:get'), refreshLibrary(), api().invoke('project:recoverable')]).then(
     ([settings, sidebar, , recoverable]) => {
       set({ settings, sidebar, recoverable });
+      void pruneViews().catch(actions.fail);
     },
     actions.fail,
   );
 }
 
+// Whether the recent list on screen is main's answer, not the empty stand-in a failed read leaves.
+let libraryRead = false;
+
 async function refreshLibrary(): Promise<void> {
   try {
     const [recent, archived, groups] = await Promise.all([api().invoke('project:recent'), api().invoke('project:archived'), api().invoke('groups:list')]);
     set({ recent, archived, groups: groups.filter((g) => !g.archived), archivedGroups: groups.filter((g) => g.archived) });
+    libraryRead = true;
+    await pruneViews();
   } catch (error) {
     set({ recent: state.recent ?? [] });
     actions.fail(error);
@@ -213,6 +222,18 @@ const queued = queue();
 // Opening, starting and archiving close the open project first, one at a time, so none is left half open by the next.
 const queuedOpen = queue();
 const queuedSettings = queue();
+
+/**
+ * Views of projects the library no longer lists go, however they left it (forgotten, deleted, replaced by main, or before
+ * this run); the open project's always stays. Only on a library main answered, and nothing is written when none goes.
+ */
+async function pruneViews(): Promise<void> {
+  if (!state.settings || !state.recent || !libraryRead) return;
+  const listed = new Set([...state.recent.map((r) => r.id), state.session?.project.id]);
+  const views = Object.entries(state.settings.projectViews);
+  const kept = views.filter(([id]) => listed.has(id));
+  if (kept.length < views.length) await actions.setSettings({ projectViews: Object.fromEntries(kept) });
+}
 const queuedSidebar = queue();
 
 /**
@@ -633,8 +654,9 @@ export const actions = {
   },
 
   /** Takes the change at once onto the settings as they are now, so changes close together all stick, then saves it. */
-  async setSettings(change: Partial<Settings>): Promise<void> {
-    const settings = { ...(state.settings ?? concise), ...change };
+  async setSettings(change: Partial<Settings> | ((now: Settings) => Partial<Settings>)): Promise<void> {
+    const now = state.settings ?? concise;
+    const settings = { ...now, ...(typeof change === 'function' ? change(now) : change) };
     set({ settings });
     await queuedSettings(() => api().invoke('settings:set', settings));
   },

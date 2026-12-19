@@ -34,7 +34,7 @@ const fromMenu = (command: unknown) => { act(() => { for (const listener of menu
 beforeEach(async () => {
   Element.prototype.scrollIntoView = () => undefined;
   Object.assign(answers, {
-    'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null },
+    'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} },
     'sidebar:get': { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } },
     'project:recent': [wages, crime, houses, draft],
     'project:archived': [],

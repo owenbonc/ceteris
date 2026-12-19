@@ -5,7 +5,7 @@ import { actions, useArchived, useArchivedGroups, useGroups, useRecentProjects, 
 import { IconButton, cx } from '../ui/buttons';
 import { attempt } from '../ui/failure';
 import { Icon, type IconName } from '../ui/icons';
-import { STAGES, searchResults, type SearchResult, type SearchTab } from './tree';
+import { searchResults, type SearchResult, type SearchTab } from './tree';
 
 const TABS: { tab: SearchTab; label: string }[] = [
   { tab: 'all', label: 'All' },
@@ -32,11 +32,12 @@ function whenOpened(at: string, now: number): string {
   return days.format(-Math.floor(ago / 365), 'year');
 }
 
+/** One icon per kind of thing, never a project's stage (4.1). */
 function icon(result: SearchResult): IconName {
   switch (result.kind) {
     case 'project':
     case 'archived':
-      return STAGES[result.project.stage].icon;
+      return 'scatter';
     case 'group':
     case 'archivedGroup':
       return 'folder';
@@ -223,11 +224,6 @@ export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; 
                       restore(result);
                     }}
                   />
-                )}
-                {result === current && (
-                  <kbd className="kbd pal-enter" aria-hidden="true">
-                    ↵
-                  </kbd>
                 )}
               </li>
             ))}

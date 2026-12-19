@@ -170,9 +170,10 @@ const reopen = async (file: string) => {
   await expect(sidebar().getByRole('button', { name: 'Datasets', exact: true })).toBeVisible({ timeout: 60_000 });
 };
 
-// The dataset's entry comes after the project's own row, which may share its name.
+// A section folds by its heading; a dataset's entry by its arrow, which comes after the project's row of the same name.
 const unfold = async (label: string) => {
-  const button = sidebar().getByRole('button', { name: label, exact: true }).last();
+  const arrow = sidebar().getByRole('button', { name: `Steps of ${label}`, exact: true });
+  const button = (await arrow.count()) > 0 ? arrow : sidebar().getByRole('button', { name: label, exact: true }).last();
   if ((await button.getAttribute('aria-expanded')) !== 'true') await button.click();
 };
 const toDataset = async (name: string, step: string) => {

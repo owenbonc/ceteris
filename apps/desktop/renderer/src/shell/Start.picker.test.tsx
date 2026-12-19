@@ -23,7 +23,7 @@ beforeEach(() => {
         return Promise.resolve(groups.at(-1));
       }
       const answers: Record<string, unknown> = {
-        'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null },
+        'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} },
         'project:recent': [],
         'groups:list': groups,
         'project:archived': [],

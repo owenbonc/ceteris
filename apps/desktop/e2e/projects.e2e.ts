@@ -233,7 +233,6 @@ test.describe('autosave (5.11)', () => {
     await expect(page.getByRole('button', { name: 'Restore' })).toHaveCount(0);
     await row().click();
     await expect(page.locator('.crumb')).toHaveText('Datasets · WAGE1', { timeout: 60_000 });
-    await sidebar().getByRole('button', { name: 'Estimands' }).click();
     await sidebar().getByRole('button', { name: 'New estimand, being written' }).click();
     await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue(question);
     const kept = JSON.parse(await readFile(working('recipe.json'), 'utf8')) as Project;

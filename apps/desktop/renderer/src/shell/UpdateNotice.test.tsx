@@ -11,7 +11,7 @@ async function mount(update: unknown, dismissed: string | null = null) {
     invoke: (channel: string, input: unknown) => {
       calls.push([channel, input]);
       if (channel === 'app:checkUpdate') return update instanceof Error ? Promise.reject(update) : Promise.resolve(update);
-      if (channel === 'settings:get') return Promise.resolve({ explanations: 'concise', tipsDone: [], updateDismissed: dismissed });
+      if (channel === 'settings:get') return Promise.resolve({ explanations: 'concise', tipsDone: [], updateDismissed: dismissed, sidebarWidth: 272, projectViews: {} });
       return Promise.resolve(channel === 'sidebar:get' ? { first: 'groups', sort: 'recent' } : []);
     },
     on: () => () => undefined,
@@ -51,7 +51,7 @@ test('Dismiss hides it and keeps the version in settings; About still names the 
   fireEvent.click(dismiss as HTMLElement);
   await act(() => Promise.resolve());
   expect(screen.queryByRole('status')).toBeNull();
-  expect(calls).toContainEqual(['settings:set', { explanations: 'concise', tipsDone: [], updateDismissed: '0.2.0' }]);
+  expect(calls).toContainEqual(['settings:set', { explanations: 'concise', tipsDone: [], updateDismissed: '0.2.0', sidebarWidth: 272, projectViews: {} }]);
   expect(screen.getByTestId('about').textContent).toContain('Ceteris 0.2.0 is available');
 });
 

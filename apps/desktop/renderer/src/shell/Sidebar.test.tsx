@@ -36,7 +36,7 @@ beforeEach(async () => {
   // jsdom lays nothing out, so it has no scrollIntoView.
   Element.prototype.scrollIntoView = () => undefined;
   const answers: Record<string, unknown> = {
-    'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null },
+    'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} },
     'project:recent': [wages, houses],
     'groups:list': groups,
     'project:archived': [],
@@ -170,4 +170,19 @@ test('Enter that renames an unopened project hands focus to its row without open
   expect(rename).toHaveBeenCalledWith('w', 'Wages');
   await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Returns to education' })); });
   expect(open).not.toHaveBeenCalled();
+});
+
+test('a press on the resize handle starts no selection and no native drag, and focuses the handle for the arrows', () => {
+  const handle = screen.getByRole('separator', { name: 'Resize the sidebar' });
+  const selection = window.getSelection();
+  selection?.selectAllChildren(document.body);
+  const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 });
+  handle.dispatchEvent(press);
+  expect(press.defaultPrevented).toBe(true);
+  expect(selection?.toString()).toBe('');
+  expect(document.activeElement).toBe(handle);
+  const drag = new Event('dragstart', { bubbles: true, cancelable: true });
+  handle.dispatchEvent(drag);
+  expect(drag.defaultPrevented).toBe(true);
+  expect(handle.getAttribute('draggable')).toBe('false');
 });

@@ -1,4 +1,4 @@
-import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectGroup, type ProjectPlace, type TermRecipe, type TestRequest } from '@ceteris/contracts';
+import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectGroup, type ProjectPlace, type RecentProject, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import { EngineError, type Bridge, type Restore } from '@ceteris/engine-bridge';
 import { confirmCard, modelLabel, threadOf } from '@ceteris/project';
 import { createHash } from 'node:crypto';
@@ -109,6 +109,9 @@ function fakeMain() {
   const files = new Map<string, Copy>();
   const places = new Map<string, ProjectPlace>();
   const groups: ProjectGroup[] = [];
+  // The library and the settings file as main holds them.
+  const library: RecentProject[] = [];
+  let settings: unknown = { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} };
   const sent: { channel: Channel; input: Record<string, unknown> }[] = [];
   const listeners = new Map<AppEvent, (payload: unknown) => void>();
   let closing: Error | null = null;
@@ -125,20 +128,27 @@ function fakeMain() {
   const answer = (channel: Channel, input: Record<string, unknown>): unknown => {
     switch (channel) {
       case 'settings:get':
-        return { explanations: 'concise', tipsDone: [], updateDismissed: null };
+        return settings;
       case 'settings:set':
+        settings = input;
         return undefined;
       case 'sidebar:get':
         return { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } };
       case 'groups:list':
         return groups;
       case 'project:recent':
+        return library;
       case 'project:archived':
       case 'project:recoverable':
         return [];
       case 'project:archive':
       case 'groups:archive':
+      case 'project:forget':
+        library.splice(library.findIndex((r) => r.id === input.projectId), 1);
         return undefined;
+      case 'project:delete':
+        library.splice(library.findIndex((r) => r.id === input.projectId), 1);
+        return true;
       case 'groups:move':
         for (const g of groups) g.projects = g.id === input.groupId ? [...g.projects, input.projectId as string] : g.projects.filter((p) => p !== input.projectId);
         return undefined;
@@ -234,6 +244,11 @@ function fakeMain() {
     files,
     places,
     groups,
+    library,
+    /** What settings:get answers from now on. */
+    storesSettings(value: unknown) {
+      settings = value;
+    },
     sent: (channel: Channel) => sent.filter((s) => s.channel === channel).map((s) => s.input),
     /** Every call in the order it was made. */
     calls: () => [...sent],
@@ -1140,12 +1155,70 @@ describe('the library and settings', () => {
       store.actions.retireTip('press-plus'),
       store.actions.retireTip('drag-variable'),
     ];
-    const both = { explanations: 'detailed', tipsDone: ['drag-variable', 'press-plus'], updateDismissed: null };
+    const both = { explanations: 'detailed', tipsDone: ['drag-variable', 'press-plus'], updateDismissed: null, sidebarWidth: 272, projectViews: {} };
     expect(store.useSettings()).toEqual(both);
     release();
     await Promise.all(writes);
     expect(main.sent('settings:set')).toHaveLength(3);
     expect(main.sent('settings:set').at(-1)).toEqual(both);
+  });
+
+  describe('views of projects the library no longer lists', () => {
+    const view = { open: ['datasets'], last: {} };
+    const listed = (id: string): RecentProject => ({ id, path: `/p/${id}.ctrs`, name: id, openedAt: '2026-12-13T10:00:00.000Z', createdAt: '2026-12-13T10:00:00.000Z', stage: 'datasets', datasets: [], estimands: [] });
+    const withViews = (projectViews: Record<string, unknown>) => ({ explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews });
+    const loaded = async () => {
+      await vi.waitFor(() => {
+        expect(store.useTipsDone()).toEqual([]);
+        expect(store.useRecentProjects()).not.toBeNull();
+      });
+    };
+
+    it('are dropped when the settings load, and a second look writes nothing', async () => {
+      main.library.push(listed('a'), listed('b'));
+      main.storesSettings(withViews({ a: view, b: view, gone: view, older: view }));
+      store.useTipsDone();
+      await loaded();
+      await vi.waitFor(() => { expect(store.useSettings().projectViews).toEqual({ a: view, b: view }); });
+      expect(main.sent('settings:set')).toHaveLength(1);
+      await store.actions.moveToGroup('a', null);
+      expect(main.sent('settings:set')).toHaveLength(1);
+    });
+
+    it('are dropped whenever the library changes, by Remove from list, Delete project or main replacing an entry', async () => {
+      main.library.push(listed('a'), listed('b'), listed('c'));
+      main.storesSettings(withViews({ a: view, b: view, c: view }));
+      store.useTipsDone();
+      await loaded();
+      await store.actions.forgetProject('a');
+      expect(store.useSettings().projectViews).toEqual({ b: view, c: view });
+      await store.actions.deleteProject('b');
+      expect(main.sent('settings:set').at(-1)?.projectViews).toEqual({ c: view });
+      // Main drops an entry itself when another project opens from the same path.
+      main.library.splice(0);
+      await store.actions.moveToGroup('c', null);
+      expect(store.useSettings().projectViews).toEqual({});
+    });
+
+    it('are kept when the library can’t be read', async () => {
+      main.storesSettings(withViews({ a: view }));
+      const fail = main.hold('project:recent', () => true);
+      store.useTipsDone();
+      fail(new Error('The recent list is unreadable.'));
+      await vi.waitFor(() => { expect(store.useFailure()).toBe('The recent list is unreadable.'); });
+      await vi.waitFor(() => { expect(store.useTipsDone()).toEqual([]); });
+      expect(store.useSettings().projectViews).toEqual({ a: view });
+      expect(main.sent('settings:set')).toHaveLength(0);
+    });
+  });
+
+  it('builds a change from the settings as they are when it saves, so two views saved close together both stick', async () => {
+    await vi.waitFor(() => {
+      expect(store.useTipsDone()).toEqual([]);
+    });
+    const view = { open: ['datasets'], last: {} };
+    await Promise.all(['a', 'b'].map((id) => store.actions.setSettings((now) => ({ projectViews: { ...now.projectViews, [id]: view } }))));
+    expect(main.sent('settings:set').at(-1)?.projectViews).toEqual({ a: view, b: view });
   });
 
   it('tells what is kept only while a project is open when it closes or another opens, not on Save As', async () => {
