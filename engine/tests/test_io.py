@@ -150,6 +150,19 @@ def test_a_file_with_nothing_to_load_is_refused_naming_what_is_empty(data, fmt, 
     assert (raised.value.kind, str(raised.value)) == ("unreadable-file", message)
 
 
+@pytest.mark.parametrize(
+    ("data", "fmt"),
+    [
+        (b"wage,educ\n3.1,12\n", "csv"),
+        (xlsx([["wage", "educ"], [3.1, 12]]), "xlsx"),
+        (dta(pd.DataFrame({"wage": [3.1], "educ": [12.0]}), {}), "dta"),
+    ],
+)
+def test_a_file_with_column_names_and_one_row_loads_that_row(data, fmt):
+    frame = io.read_file(data, fmt).frame
+    assert (list(frame.columns), frame.to_numpy().tolist()) == (["wage", "educ"], [[3.1, 12.0]])
+
+
 def test_an_empty_workbook_adds_nothing_to_the_engine():
     empty = xlsx([])
     refused = {"kind": "unreadable-file", "message": "The workbook's first sheet is empty."}
