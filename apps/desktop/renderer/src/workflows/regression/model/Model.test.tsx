@@ -978,6 +978,17 @@ describe('Model', () => {
     vi.restoreAllMocks();
   });
 
+  test('tests are asked from the Specification tests card alone, whose empty state says there are none yet (5.5)', async () => {
+    show(await ready());
+    await add('exper');
+    await estimate();
+    const results = screen.getByRole('heading', { name: /^Results/ }).closest('section');
+    expect(results && within(results).queryByRole('button', { name: /test/i })).toBeNull();
+    const tests = screen.getByRole('heading', { name: 'Specification tests' }).closest('section');
+    expect(tests?.textContent).toContain('No tests yet.');
+    expect(tests && within(tests).getByRole('button', { name: 'New test' })).toBeTruthy();
+  });
+
   test('an open details card closes when its variable starts to be dragged (5.5)', async () => {
     show(await ready());
     await add('tenure');

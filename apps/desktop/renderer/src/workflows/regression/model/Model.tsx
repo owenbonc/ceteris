@@ -478,26 +478,14 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
         </>
       }
       actions={
-        <>
-          <Button
-            variant="quiet"
-            icon="sigma"
-            aria-haspopup="dialog"
-            onClick={() => {
-              setBuilder('joint');
-            }}
-          >
-            Test
-          </Button>
-          <IconButton
-            icon="cols"
-            label={classical ? 'Hide classical SEs' : 'Show classical SEs for comparison'}
-            aria-pressed={classical}
-            onClick={() => {
-              setClassical(!classical);
-            }}
-          />
-        </>
+        <IconButton
+          icon="cols"
+          label={classical ? 'Hide classical SEs' : 'Show classical SEs for comparison'}
+          aria-pressed={classical}
+          onClick={() => {
+            setClassical(!classical);
+          }}
+        />
       }
       onExpand={
         shown
@@ -585,7 +573,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
         </div>
       ) : (
         <ul className="spec-asks">
-          <li className="small muted spec-none">No tests run yet. Ask one:</li>
+          <li className="small muted spec-none">No tests yet.</li>
           {ASKS.map((a) => (
             <li key={a.ask}>
               <button
