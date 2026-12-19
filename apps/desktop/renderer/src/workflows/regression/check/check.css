@@ -469,8 +469,13 @@
   fill: var(--ink-2);
   font-size: var(--text-xs);
 }
-.plot-note {
+.plot-note,
+.plot-ticks {
   font-variant-numeric: tabular-nums;
+}
+.plot-ticks {
+  fill: var(--ink-2);
+  font-size: var(--text-xs);
 }
 
 /* diagrams */

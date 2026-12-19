@@ -96,13 +96,18 @@ export function cardNotes(card: CardId, tab: ReasoningId, { focus, outcome }: Na
 /**
  * A testable card's lead in Concise: its tests' verdicts at 5 percent in words, then what the model's SEs make of a
  * rejection. null until every test the card follows has answered. The engine's full sentences show in Detailed.
+ * strength: RESET's p and the rows it was read on ("p < 0.001, n = 517"), so MLR.1 says how strong the evidence is.
  */
-export function testLead(card: 'mlr1' | 'mlr5' | 'mlr6', verdicts: Verdicts, robust: boolean): { verdict: string; then: string } | null {
+export function testLead(card: 'mlr1' | 'mlr5' | 'mlr6', verdicts: Verdicts, robust: boolean, strength = ''): { verdict: string; then: string } | null {
   switch (card) {
     case 'mlr1': {
       const reset = verdicts.reset;
       if (reset === undefined) return null;
-      return reset ? { verdict: 'RESET rejects the functional form.', then: 'A square, a log or an interaction may be missing.' } : { verdict: 'RESET finds no missing nonlinearity.', then: '' };
+      const evidence = strength && ` (${strength})`;
+      // A rejection is about the form of the terms, never a verdict that OLS's linearity in parameters failed (Owen, December 14).
+      return reset
+        ? { verdict: `RESET rejects the functional form${evidence}.`, then: 'A square, a log or an interaction may be missing; the model is still linear in its parameters.' }
+        : { verdict: `RESET finds no missing nonlinearity${evidence}.`, then: '' };
     }
     case 'mlr5': {
       const { breuschPagan: bp, white } = verdicts;

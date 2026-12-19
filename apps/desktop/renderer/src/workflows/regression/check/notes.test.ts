@@ -19,4 +19,12 @@ describe('testLead', () => {
     expect(testLead('mlr6', { jarqueBera: false }, false)?.verdict).toBe('No evidence against normal residuals.');
     expect(testLead('mlr1', { reset: true }, true)?.verdict).toBe('RESET rejects the functional form.');
   });
+
+  test('MLR.1 says what a rejection means and how strong the evidence is at this n; a pass says no more than it found', () => {
+    expect(testLead('mlr1', { reset: true }, true, 'p < 0.001, n = 517')).toEqual({
+      verdict: 'RESET rejects the functional form (p < 0.001, n = 517).',
+      then: 'A square, a log or an interaction may be missing; the model is still linear in its parameters.',
+    });
+    expect(testLead('mlr1', { reset: false }, true, 'p = 0.412, n = 517')).toEqual({ verdict: 'RESET finds no missing nonlinearity (p = 0.412, n = 517).', then: '' });
+  });
 });

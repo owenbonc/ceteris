@@ -4,10 +4,10 @@
 import type { DiagnoseResult, RunView, TestKind, TestView } from '@ceteris/contracts';
 import { Skeleton } from '../../../ui/card';
 import { Teach } from '../../../ui/explain';
-import { formatCount, formatStat, formatValue } from '../../../ui/format';
+import { formatCount, formatP, formatStat, formatValue } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Table, Td, Th } from '../../../ui/table';
-import { formats, seName, type Precision } from '../shared';
+import { formats, pText, seName, type Precision } from '../shared';
 import { CARDS, rejects, type CardId, type Verdicts } from './cards';
 import { testLead } from './notes';
 import { Bar, Scatter } from './plots';
@@ -42,7 +42,9 @@ function Lead({ card, tests, view }: { card: 'mlr1' | 'mlr5' | 'mlr6'; tests: Te
     const verdict = test ? rejects(test) : null;
     if (verdict !== null) verdicts[kind] = verdict;
   }
-  const lead = testLead(card, verdicts, robustSes(view));
+  const reset = tests.reset;
+  const strength = reset?.state === 'shown' ? `p ${pText(formatP(reset.p))}, n = ${formatCount(view.n)}` : '';
+  const lead = testLead(card, verdicts, robustSes(view), strength);
   if (!lead) return null;
   return (
     <p className="read">
@@ -95,7 +97,6 @@ function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Tes
   });
   return (
     <section className="check-sec">
-      <h3 className="check-lab">{kinds.length > 1 ? 'Tests' : 'Test'}</h3>
       <Table>
         <thead>
           <tr>
@@ -140,6 +141,7 @@ function ResidualPlot({ diagnose, label }: { diagnose: DiagnoseResult | null; la
   return (
     <section className="check-sec">
       <h3 className="check-lab">Residuals against fitted values</h3>
+      {/* No ticks: the raw residuals' and fitted values' scales would let the fit, and so R², be read before the lock (rule 5). */}
       <Scatter label={label} x={diagnose.fitted} y={diagnose.residuals} xLabel="fitted values" yLabel="residuals" lines={[{ kind: 'zero' }]} />
     </section>
   );
@@ -324,6 +326,7 @@ export function Mlr6({ evidence: { view, tests, diagnose }, precision }: { evide
               xLabel="normal quantiles"
               yLabel="residual quantiles"
               lines={[{ kind: 'diagonal' }]}
+              ticks
             />
           </section>
         ) : (

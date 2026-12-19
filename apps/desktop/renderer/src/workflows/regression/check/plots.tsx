@@ -1,32 +1,41 @@
 // Check's plots from the engine's diagnose result (5.6): one series each, drawn in the chart mark on white, with a text
 // alternative. The points and any level line come from the engine; this module only maps them onto the plot's scale.
 import { useId } from 'react';
+import { formatValue } from '../../../ui/format';
 
 const W = 640;
 const H = 260;
-const PAD = { left: 40, right: 16, top: 12, bottom: 34 };
+const PAD = { left: 56, right: 16, top: 12, bottom: 44 };
 // shortcut: past this many points every k-th is drawn, so a 100,000-row model stays responsive; upgrade to canvas if a
 // thinned plot ever hides a pattern that matters.
 const MOST = 4000;
 
 type Line = { kind: 'zero' } | { kind: 'diagonal' } | { kind: 'level'; at: number; label: string };
 
-function extent(values: number[], extra: number[] = []): [number, number] {
+/** The finite values' smallest and largest, or null when there are none. */
+function range(values: number[]): [number, number] | null {
   let lo = Infinity;
   let hi = -Infinity;
-  for (const v of [...values, ...extra])
+  for (const v of values)
     if (Number.isFinite(v)) {
       lo = Math.min(lo, v);
       hi = Math.max(hi, v);
     }
-  if (!Number.isFinite(lo)) return [0, 1];
+  return Number.isFinite(lo) ? [lo, hi] : null;
+}
+
+function extent(values: number[], extra: number[] = []): [number, number] {
+  const found = range([...values, ...extra]);
+  if (!found) return [0, 1];
+  const [lo, hi] = found;
   const pad = hi > lo ? (hi - lo) * 0.05 : 1;
   return [lo - pad, hi + pad];
 }
 
 /**
  * A scatter of y against x. lines: a dashed zero line, the 45-degree line (Q-Q) or a labelled level (Cook's cut-off);
- * marked: indices drawn as open rings with a label beside them.
+ * marked: indices drawn as open rings with a label beside them. ticks: each axis' smallest and largest value as labels,
+ * with 0 between them on the y axis, only for a plot whose scale reveals nothing rule 5 hides.
  */
 export function Scatter({
   label,
@@ -36,6 +45,7 @@ export function Scatter({
   yLabel,
   lines = [],
   marked = [],
+  ticks = false,
 }: {
   label: string;
   x: number[];
@@ -44,6 +54,7 @@ export function Scatter({
   yLabel: string;
   lines?: Line[];
   marked?: { index: number; label: string }[];
+  ticks?: boolean;
 }) {
   const levels = lines.flatMap((l) => (l.kind === 'level' ? [l.at] : l.kind === 'zero' ? [0] : []));
   const [x0, x1] = extent(x);
@@ -80,6 +91,7 @@ export function Scatter({
         );
       })}
       <path className="plot-dots" d={dots.join('')} />
+      {ticks && <Ticks x={x} y={y} sx={sx} sy={sy} />}
       {marked.map(({ index, label: text }) => {
         const xi = x[index];
         const yi = y[index];
@@ -100,6 +112,31 @@ export function Scatter({
         {yLabel}
       </text>
     </svg>
+  );
+}
+
+// Closer than this to an end, a 0 tick would print over that end's value.
+const CLEAR = 14;
+
+function Ticks({ x, y, sx, sy }: { x: number[]; y: number[]; sx: (v: number) => number; sy: (v: number) => number }) {
+  const xs = range(x);
+  const ys = range(y);
+  const yTicks = ys ? [...new Set([ys[0], ys[1]])] : [];
+  if (ys && ys[0] < 0 && ys[1] > 0 && yTicks.every((v) => Math.abs(sy(v) - sy(0)) > CLEAR)) yTicks.push(0);
+  return (
+    <g className="plot-ticks">
+      {yTicks.map((v) => (
+        <text key={v} x={PAD.left - 6} y={sy(v) + 4} textAnchor="end">
+          {formatValue(v)}
+        </text>
+      ))}
+      {xs &&
+        [...new Set(xs)].map((v, i) => (
+          <text key={v} x={sx(v)} y={H - PAD.bottom + 16} textAnchor={i === 0 ? 'start' : 'end'}>
+            {formatValue(v)}
+          </text>
+        ))}
+    </g>
   );
 }
 

@@ -380,6 +380,11 @@ describe('Check', () => {
     expect(statusOf('MLR.1 Linear')).toBe('Violated');
     expect(statusOf('MLR.5 Homo')).toBe('Looks fine');
     expect(statusOf('MLR.6 Normality')).toBe('Looks fine');
+    // The card says what the rejection means and how strong it is at this n, and its table carries no heading of its own.
+    await userEvent.setup().click(row('MLR.1 Linear'));
+    const card = await screen.findByRole('dialog');
+    expect(card.textContent).toContain('RESET rejects the functional form (p = 0.003, n = 526). A square, a log or an interaction may be missing; the model is still linear in its parameters.');
+    expect(within(card).queryByRole('heading', { name: /^Tests?$/ })).toBeNull();
   });
 
   test('5.6: the MLR.5 card says robust SEs handle a rejection, and MLR.6 says what inference rests on whatever the test found', async () => {
