@@ -15,12 +15,13 @@ export const packaged = path.join(
 );
 
 /**
- * The packaged app under --test-hooks, its settings in userData; env adds harness hooks such as CETERIS_REQUEST_LOG and
+ * The packaged app under --test-hooks, its settings in userData, its windows shown without taking the keyboard from
+ * whoever is using the machine (CETERIS_INACTIVE); env adds harness hooks such as CETERIS_REQUEST_LOG and
  * CETERIS_UPDATE_FEED. Without a feed it makes no update check, so no test reaches the real one. files: what the
  * operating system passes a launch for a double-click on Windows and Linux.
  */
 export const start = (userData: string, env: Record<string, string> = {}, files: string[] = []) =>
-  electron.launch({ executablePath: packaged, args: ['--test-hooks', ...files], env: { ...process.env, CETERIS_USER_DATA: userData, ...env } });
+  electron.launch({ executablePath: packaged, args: ['--test-hooks', ...files], env: { ...process.env, CETERIS_USER_DATA: userData, CETERIS_INACTIVE: '1', ...env } });
 
 export async function launch(userData: string, env: Record<string, string> = {}, files: string[] = []): Promise<Launched> {
   const ceteris = await start(userData, env, files);

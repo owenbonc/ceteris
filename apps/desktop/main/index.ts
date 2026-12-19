@@ -12,7 +12,7 @@ import { projectFiles } from './projects';
 import { saveFile } from './save';
 import { settingsFile } from './settings';
 import { checkUpdate, openRelease } from './update';
-import { MODE, windowOptions } from './window';
+import { MODE, bringForward, showWindow, windowOptions } from './window';
 
 // Only the app's own origin, plus compiling WebAssembly for Pyodide: nothing inline, no eval, no other origin.
 const CSP = [
@@ -94,7 +94,9 @@ function openWindow(hold: ReturnType<typeof holdFor>) {
     event.preventDefault();
   });
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  window.once('ready-to-show', () => window?.show());
+  window.once('ready-to-show', () => {
+    if (window) showWindow(window, hooks.inactive);
+  });
   window.on('close', hold);
   window.on('closed', () => {
     window = null;
@@ -114,8 +116,7 @@ if (app.requestSingleInstanceLock()) requestAll(process.argv);
 else app.quit();
 app.on('second-instance', (_event, argv) => {
   requestAll(argv);
-  if (window?.isMinimized()) window.restore();
-  window?.focus();
+  if (window) bringForward(window, hooks.inactive);
 });
 app.on('window-all-closed', () => {
   app.quit();
