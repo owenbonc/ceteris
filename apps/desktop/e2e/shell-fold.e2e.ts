@@ -275,7 +275,8 @@ test('the sidebar resizes from its edge between 220 and 420 points and keeps its
   await expect(handle()).toHaveAttribute('aria-valuenow', '404');
   await handle().dblclick();
   await expect(handle()).toHaveAttribute('aria-valuenow', '272');
-  await drag(-400);
+  // To x ≈ 4, asking for 4 points: inside the window, as xvfb drops synthetic moves at negative x.
+  await drag(-268);
   await expect(handle()).toHaveAttribute('aria-valuenow', '220');
   await shoot('sidebar-narrow');
   await handle().focus();
