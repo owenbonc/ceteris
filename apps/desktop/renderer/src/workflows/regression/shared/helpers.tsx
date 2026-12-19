@@ -64,7 +64,7 @@ export function Helpers({ helpers, binary, precision = 'display', onAt }: Helper
     const key = JSON.stringify(request);
     const step = stepOf(request.term, binary.has(request.term));
     // A sentence may start with "One more", never with a capitalised variable name.
-    const Step = step.replace(/^one more/, 'One more');
+    const lead = step.replace(/^one more/, 'One more');
     if (view.kind === 'quadratic' && request.kind === 'quadratic') {
       readings.push(
         {
@@ -103,14 +103,14 @@ export function Helpers({ helpers, binary, precision = 'display', onAt }: Helper
         key,
         name:
           view.form === 'log-level'
-            ? `${Step}: % change in the outcome`
+            ? `${lead}: % change in the outcome`
             : view.form === 'log-log'
               ? `Elasticity of the outcome to ${request.term}`
               : `1% more ${request.term}: change in the outcome`,
         x: view.effect,
         percent: view.form === 'log-level',
       });
-      if (view.exact) readings.push({ key: `${key}:exact`, name: `${Step}: exact % change`, x: view.exact, percent: true });
+      if (view.exact) readings.push({ key: `${key}:exact`, name: `${lead}: exact % change`, x: view.exact, percent: true });
       teach.push({
         key,
         text:
