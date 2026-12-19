@@ -75,15 +75,19 @@ export function Check({ threadId }: { threadId: string }) {
  */
 function MdeRows({ precision, names, digits }: { precision: { mde: RunView['mde']; label: string }; names: MdeNames; digits: Precision }) {
   const { mde } = precision;
-  const rows: [string, string][] = [
-    ['Smallest detectable effect', mdeReading(mde, names, digits)],
-    [`SE of ${names.focus}${mde.at ? '’s effect' : ''} (${precision.label})`, formats(digits).value(mde.se)],
+  // [label, what of it may end in an ellipsis, value]: the SE type after a long name always shows.
+  const rows: [string, string, string][] = [
+    ['Smallest detectable effect', '', mdeReading(mde, names, digits)],
+    [`SE of ${names.focus}${mde.at ? '’s effect' : ''}`, ` (${precision.label})`, formats(digits).value(mde.se)],
   ];
   return (
     <dl className="tn check-mde-rows">
-      {rows.map(([label, value]) => (
-        <div key={label} className="check-mde-row" title={`${label}: ${value}`}>
-          <dt className="muted">{label}</dt>
+      {rows.map(([label, kept, value]) => (
+        <div key={label} className="check-mde-row" title={`${label}${kept}: ${value}`}>
+          <dt className="muted">
+            <span>{label}</span>
+            {kept}
+          </dt>
           <dd>{value}</dd>
         </div>
       ))}

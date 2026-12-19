@@ -108,6 +108,13 @@
 }
 .check-mde-rows dt {
   max-width: 20em;
+  display: flex;
+  white-space: pre;
+}
+.check-mde-rows dt > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .check-mde-rows dd {
   font-weight: 600;
@@ -118,6 +125,7 @@
 }
 .check-mde-full dt {
   max-width: none;
+  display: block;
 }
 .check-locked {
   display: inline-flex;
