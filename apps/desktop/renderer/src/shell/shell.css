@@ -533,8 +533,14 @@ h2.hf {
 .erow {
   position: relative;
 }
-.erow > :not(.ehit) {
+/* Everything in the row lets the pointer through to its target, at any depth, except the target and the arrow; the
+   universal selector adds no specificity, so the exception below always wins. */
+.erow * {
   pointer-events: none;
+}
+.erow .ehit,
+.erow .fold {
+  pointer-events: auto;
 }
 .ehit {
   position: absolute;
@@ -553,8 +559,7 @@ h2.hf {
   padding: 0;
   background: none;
   color: var(--ink-2);
-  border-radius: 4px;
-  pointer-events: auto;
+  border-radius: var(--r-control);
 }
 /* Hit slop: the arrow is small, its target is not. */
 .fold::after {

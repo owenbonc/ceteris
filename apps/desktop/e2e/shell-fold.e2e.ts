@@ -187,6 +187,29 @@ test('inside the open project nothing folds by itself, each row opens its last s
   await expect(estimand().locator('xpath=../..').locator('.steps > .nav')).toHaveText(['Estimand', 'Model', 'Check']);
   await shoot('sidebar-both-sections-open', '.side');
 
+  // Every arrow of a kind that folds takes the pointer itself: a click at its centre folds and unfolds, and the page stays.
+  const arrowsOf = {
+    dataset: () => sidebar().getByRole('button', { name: 'Steps of WAGE1', exact: true }),
+    estimand: () => sidebar().getByRole('button', { name: /^Steps of Among full-time workers/ }),
+    project: () => sidebar().locator('.sess[aria-expanded] .tw'),
+    group: () => sidebar().getByRole('button', { name: 'Dissertation', exact: true }).locator('.tw'),
+  };
+  const expandedOf = {
+    dataset: arrowsOf.dataset,
+    estimand: arrowsOf.estimand,
+    project: () => sidebar().locator('.sess[aria-expanded]'),
+    group: () => sidebar().getByRole('button', { name: 'Dissertation', exact: true }),
+  };
+  for (const kind of ['dataset', 'estimand', 'project', 'group'] as const) {
+    for (const after of kind === 'dataset' ? ['true', 'false'] : ['false', 'true']) {
+      const box = await arrowsOf[kind]().boundingBox();
+      if (!box) throw new Error(`The ${kind}'s arrow is not on screen.`);
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await expect(expandedOf[kind](), kind).toHaveAttribute('aria-expanded', after);
+      await expect(top()).toHaveText('Check');
+    }
+  }
+
   await wage1().click();
   await expect(top()).toHaveText('Data');
   await expect(estimandArrow()).toHaveAttribute('aria-expanded', 'true');
