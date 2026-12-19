@@ -25,7 +25,9 @@
   background: var(--surface);
   font: var(--text-md)/1.5 "Google Sans Flex", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
-body { margin: 0 auto; max-width: 880px; padding: var(--space-5) var(--space-6) var(--space-6); overflow-wrap: anywhere; }
+body { margin: 0 auto; max-width: 880px; padding: var(--space-5) var(--space-6) var(--space-6); overflow-wrap: break-word; }
+/* Only the columns that hold names may break inside a word, so the short columns keep theirs whole. */
+.tbl th[scope='row'], .rep-models-table td:is(:nth-child(2), :nth-child(4)) { overflow-wrap: anywhere; }
 h1 { font-size: var(--text-headline); margin: 0; }
 h2 { font-size: var(--text-title); margin: var(--space-6) 0 var(--space-2); }
 h3 { font-size: var(--text-lg); margin: 0 0 var(--space-1); }

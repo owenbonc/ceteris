@@ -79,7 +79,8 @@
     white-space: normal;
   }
 }
-.res-table thead .res-focus > * {
+/* :is(th, td) outweighs the plain table's "no rule under the last row", since the focus row is its head's last. */
+.res-table thead tr.res-focus > :is(th, td) {
   border-bottom: 1px solid var(--line);
 }
 /* The variable of interest's name alone is lit, rose into plum, in regular weight; its row takes no fill. */

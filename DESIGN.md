@@ -126,7 +126,7 @@ components:
 
 **Creative North Star: "The lit workbench"**
 
-Ceteris is a white workbench. Plum ink does the work and white space separates it. The aurora from Owen's "Aurora Blend" reference never paints a page. It lights only what the user is working on: the step they are in, the variable of interest, the primary action and the start screen's glow. Each lit element shows one stretched slice of the aurora gradient, never the full pink-to-blue sweep. Pink into lavender marks where you are. Periwinkle into blue marks what you do next.
+Ceteris is a white workbench. Plum ink does the work and white space separates it. The aurora from Owen's "Aurora Blend" reference never paints a page. It lights only what the user is working on: the step they are in, the primary action and the start screen's glow. The variable of interest is marked by its name's rose-into-plum gradient instead (the No-Text Rule's exception). Each lit element shows one stretched slice of the aurora gradient, never the full pink-to-blue sweep. Pink into lavender marks where you are. Periwinkle into blue marks what you do next.
 
 Everything else follows software people already know. The sidebar works like a chat app's, menus and dialogs behave like the operating system's, and the primary action sits at the bottom right. The app is an Operate surface: familiar patterns win, precision is the ambition, and motion only ever reports a change of state.
 

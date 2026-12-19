@@ -39,11 +39,16 @@
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 /* A row's heading reads from the top of its row, as its cells do. */
 .rep-sec .tbl th[scope='row'] {
   vertical-align: top;
+}
+/* Only the columns that hold names may break inside a word, so a long name wraps and the short columns keep theirs whole. */
+.rep-sec .tbl th[scope='row'],
+.rep-models-table td:is(:nth-child(2), :nth-child(4)) {
+  overflow-wrap: anywhere;
 }
 .rep-sec h3 {
   font-size: var(--text-md);

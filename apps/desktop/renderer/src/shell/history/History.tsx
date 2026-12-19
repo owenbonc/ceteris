@@ -91,7 +91,9 @@ export function History({ threadId, current, reopened, compared, onCompare, onSt
                     pick(run.id, event.currentTarget.checked);
                   }}
                 />
-                <span className={cx('hist-name small', isCurrent && 'hist-current')}>{runName(project, run)}</span>
+                <span className={cx('hist-name small', isCurrent && 'hist-current')} title={runName(project, run)}>
+                  {runName(project, run)}
+                </span>
                 <IconButton
                   icon="pen"
                   size="sm"

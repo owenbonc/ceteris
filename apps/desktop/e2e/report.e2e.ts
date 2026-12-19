@@ -18,6 +18,8 @@ const shots = path.join(import.meta.dirname, 'screenshots');
 const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
 const at = (minute: number) => `2026-12-13T09:${String(minute).padStart(2, '0')}:00.000Z`;
 const question = 'What is the effect of education on wages?';
+// A name past 60 characters, renamed in Clean, so History and the Report show how a long name wraps.
+const LONG = 'tenure_squared_in_years_with_the_current_employer_since_the_hire_date';
 const invoke = <C extends Channel>(channel: C, input?: ChannelInput<C>) => support.invoke(page, channel, input);
 
 async function seed(file: string): Promise<void> {
@@ -27,7 +29,7 @@ async function seed(file: string): Promise<void> {
   const numeric = new Set(['wage', 'educ', 'exper', 'tenure', 'numdep', 'expersq', 'tenursq']);
   const columns = names.map((name): ColumnMeta => (name === 'lwage' ? { name, kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } } : { name, kind: numeric.has(name) ? 'numeric' : 'binary' }));
   const created = createProject({ id: 'report-e2e', name: 'Returns to education', track: 'data-first', now: at(0) });
-  const added = addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
+  const added = addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [{ id: 'long', enabled: true, kind: 'rename', params: { from: 'tenursq', to: LONG } }], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
   const asked = newEstimand(added.project, { threadId: 't1', text: question, dataset: hash, now: at(2) });
   const estimand = { text: question, outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal' as const, expected: { sign: '+' as const, at: at(3) } };
   /** No others on the estimand's page (5.4), as the user presses it before Model. */
@@ -116,10 +118,10 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   for (const name of ['exper', 'expersq']) await addByKeyboard(name);
   await estimate();
   await expect(page.getByRole('region', { name: 'History' })).toHaveCount(0);
-  for (const name of ['tenure', 'tenursq']) await addByKeyboard(name);
+  for (const name of ['tenure', LONG]) await addByKeyboard(name);
   await estimate();
   const history = page.getByRole('region', { name: 'History' });
-  await expect(history).toContainText('+ tenure, tenursq');
+  await expect(history).toContainText(`+ tenure, ${LONG}`);
   await expect(history).toContainText('not looked at');
   await shoot('history');
 
@@ -132,7 +134,7 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   await expect(compare.locator('tfoot tr').nth(1)).toHaveText(/^R-squared\s*$/);
   await compare.getByRole('button', { name: 'Test the difference', exact: true }).click();
   await compare.getByRole('button', { name: "Test Run 2's extra terms" }).click();
-  await expect(compare.locator('.tl-item')).toContainText('Test the difference: do tenure and tenursq matter together?', { timeout: 60_000 });
+  await expect(compare.locator('.tl-item')).toContainText(`Test the difference: do tenure and ${LONG} matter together?`, { timeout: 60_000 });
   await compare.getByRole('button', { name: 'Copy table' }).click();
   const clip = await ceteris.evaluate(async ({ clipboard }) => {
     const [item] = await clipboard.read();
@@ -156,6 +158,23 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   await expect(models.getByRole('table').first()).toContainText('Not looked at', { timeout: 60_000 });
   await expect(page.getByText('Run 2: Pre-specified')).toBeVisible();
   await expect(models).toContainText('difference from Run 1');
+  // The long name wraps in its own column; no word in the other columns breaks across lines.
+  // A page script, as the e2e config has no DOM types: each word outside those two columns sits on one line.
+  const broken = await page.evaluate<string[]>(`[...document.querySelectorAll('.rep-models-table tbody td:not(:nth-child(2)):not(:nth-child(4))')].flatMap((cell) => {
+    const words = [];
+    const walk = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      for (const match of node.textContent.matchAll(/\\S+/g)) {
+        const range = document.createRange();
+        range.setStart(node, match.index);
+        range.setEnd(node, match.index + match[0].length);
+        if (new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) words.push(match[0]);
+      }
+    }
+    return words;
+  })`);
+  expect(broken).toEqual([]);
+  expect(await page.evaluate<boolean>(`(() => { const s = document.querySelector('.rep-models'); return s.scrollWidth <= s.clientWidth; })()`)).toBe(true);
   await expect(page.getByText(/The label covers this project only/)).toBeVisible();
   const cards = page.locator('.rep-sec').filter({ has: page.getByRole('heading', { name: 'Assumptions open at lock' }) });
   await expect(cards).toContainText('MLR.2 Random sampling');

@@ -200,7 +200,7 @@ function Difference({ runs, views, number, onClose }: { runs: Run[]; views: Map<
   return (
     <div
       ref={root}
-      className="tb"
+      className="tb cmp-diff"
       role="dialog"
       aria-labelledby={titleId}
       onKeyDown={(e) => {
