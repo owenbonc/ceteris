@@ -147,6 +147,28 @@ describe('Data', () => {
     }
   });
 
+  test('the file name keeps its whole text in a tooltip, and one shared column that can’t tell rows apart reads in the singular', async () => {
+    open([]);
+    const datasets = store.session?.project.datasets ?? [];
+    const other = { name: 'other.csv', format: 'csv' as const, rows: 3, hash: 'd'.repeat(64), columns: [{ name: 'wage', kind: 'numeric' as const }] };
+    datasets.push({ meta: other, clean: [], terms: [], overlap: [{ with: hash, share: null, reverse: null }], recipeHistory: [] });
+    show(<Data dataset={hash} />);
+    expect((await screen.findByText('wage1.csv')).getAttribute('title')).toBe('wage1.csv');
+    expect(screen.getByRole('status').textContent).toContain('the 1 column they share can’t tell rows apart');
+  });
+
+  test('a chosen log or built-from column keeps its whole name in the picker’s tooltip, for when the Type column cuts it short', async () => {
+    open([]);
+    const meta = store.session?.project.datasets[0]?.meta;
+    if (meta) {
+      meta.columns[1] = { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } };
+      meta.columns[2] = { name: 'educ', kind: 'numeric', recipe: { kind: 'other', inputs: ['wage'], params: {} } };
+    }
+    show(<Data dataset={hash} />);
+    expect((await screen.findByRole('combobox', { name: 'lwage is the log of' })).getAttribute('title')).toBe('wage');
+    expect(screen.getByRole('button', { name: 'Not built from wage' }).parentElement?.querySelector('[title="wage"]')).toBeTruthy();
+  });
+
   test('Log asks which variable, and stores its loaded-file name even after a Rename block', async () => {
     const user = userEvent.setup();
     open([rename]);
@@ -206,6 +228,15 @@ describe('Clean', () => {
     show(<Clean dataset={hash} />);
     await user.click(await screen.findByRole('switch', { name: 'Filter on' }));
     expect(changed()).toEqual([rename, { ...filter, enabled: false }]);
+  });
+
+  test('a pipeline line cut short by its width keeps its whole text in a tooltip', async () => {
+    open([filter]);
+    show(<Clean dataset={hash} />);
+    const original = await screen.findByText('wage1.csv, never changed');
+    expect(original.getAttribute('title')).toBe('wage1.csv, never changed');
+    const block = await screen.findByText(/^hourly_wage < 20 · /);
+    expect(block.getAttribute('title')).toBe(block.textContent);
   });
 
   test('two quick switches both land: each change is built from the pipeline the one before it left', async () => {

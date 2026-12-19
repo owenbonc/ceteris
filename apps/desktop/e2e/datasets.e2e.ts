@@ -48,6 +48,10 @@ const survey = [
   '60,3183,44,Student,FR',
 ].join('\n');
 
+// A column name far longer than any cell can show, with missing values so Clean offers a Drop missing block on it.
+const LONG = 'gap_in_the_reported_number_of_hours_worked_per_week_in_the_main_job_last_year_in_total';
+const long = [`${LONG},y`, ...Array.from({ length: 20 }, (_, i) => `${i % 4 === 0 ? '' : String(1 + i)},${String(i)}`)].join('\n');
+
 // Past the target size of 100,000 rows, so it loads with the speed warning and its grid must scroll to its last row.
 const big = ['x,y,z', ...Array.from({ length: 120_000 }, (_, i) => `${String(i)},${String((i * 7) % 1000)},${String(i % 3)}`)].join('\n');
 
@@ -56,6 +60,7 @@ test.beforeAll(async () => {
   await mkdir(shots, { recursive: true });
   await writeFile(path.join(dir, 'survey.csv'), survey);
   await writeFile(path.join(dir, 'big.csv'), big);
+  await writeFile(path.join(dir, 'long.csv'), long);
   await copyFile(path.join(import.meta.dirname, '../../../engine/tests/fixtures/synthetic.xls'), path.join(dir, 'synthetic.xls'));
   ({ ceteris, page } = await launch(path.join(dir, 'user-data')));
   page.on('pageerror', (error) => errors.push(error.message));
@@ -340,6 +345,47 @@ test('an .xls file loads its first sheet with its error and empty cells missing 
   for (const [column, missing] of [['note', '1'], ['ratio', '2'], ['region', '0']] as const) {
     await expect(page.getByRole('row', { name: new RegExp(`^${column}`) }).locator('td').last()).toHaveText(missing);
   }
+});
+
+type Box = { scrollWidth: number; clientWidth: number };
+const whole = (node: Box) => node.scrollWidth <= node.clientWidth;
+/** At both sizes: the region never scrolls sideways, and then the step's own check holds. */
+async function fits(region: string, check: () => Promise<void> = () => Promise.resolve()) {
+  for (const [width, height] of [
+    [1512, 945],
+    [1280, 800],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(250);
+    expect(await page.locator(region).first().evaluate(whole)).toBe(true);
+    await check();
+  }
+  await page.setViewportSize({ width: 1512, height: 945 });
+}
+
+test('a log of a long-named column ends in an ellipsis with its full name in a tooltip, and Description and Missing stay in view', async () => {
+  await picks('long.csv');
+  await page.getByRole('button', { name: 'Add dataset' }).press('Enter');
+  await expect(page.locator('.crumb')).toHaveText('Datasets · long.csv', { timeout: 60_000 });
+  await page.getByRole('combobox', { name: 'Type of y' }).click();
+  await page.getByRole('option', { name: 'log', exact: true }).click();
+  await page.getByRole('combobox', { name: 'y is the log of' }).click();
+  await page.getByRole('option', { name: LONG }).click();
+  const of = page.getByRole('combobox', { name: 'y is the log of' });
+  await expect(of).toHaveAttribute('title', LONG);
+  await fits('.ds-vars .ds-scroll', async () => {
+    expect((await page.getByRole('textbox', { name: 'Description of y' }).boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(120);
+    // The type itself is never the part cut short.
+    expect(await page.getByRole('combobox', { name: 'Type of y' }).locator('.nm').evaluate(whole)).toBe(true);
+  });
+  await shoot('data-long-log');
+
+  await next('Next: Clean');
+  await page.getByRole('region', { name: 'Data health check' }).getByRole('button', { name: 'Drop missing' }).click();
+  await pipeline().getByRole('button', { name: /^Drop missing/ }).click();
+  await expect(page.getByRole('button', { name: `Remove ${LONG}` })).toBeVisible();
+  await fits('.main .step-body');
+  await shoot('clean-long-log');
 });
 
 test('a file past the target size shows the Data skeleton while it loads, then the speed warning, and its grid reaches its last row', async () => {
