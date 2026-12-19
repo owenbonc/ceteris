@@ -219,6 +219,13 @@ async function settled() {
 }
 
 const bar = () => document.querySelector('.decision-bar')?.textContent ?? '';
+/** The bar's detectable-effect rows as label and value, each row's tooltip holding both in full. */
+const mdeRows = () =>
+  [...document.querySelectorAll('.decision-bar .check-mde-row')].map((row) => {
+    const pair = [row.querySelector('dt')?.textContent ?? '', row.querySelector('dd')?.textContent ?? ''];
+    expect(row.getAttribute('title')).toBe(pair.join(': '));
+    return pair;
+  });
 const peekTitle = () => screen.getByRole('dialog').querySelector('h2')?.textContent ?? '';
 const expanded = () => document.querySelector<HTMLElement>('.xcard');
 
@@ -301,10 +308,10 @@ describe('Check', () => {
 
   test('5.5: the bar reads the detectable effect in the units of the result’s reading, at the mean it is read at with the SE it was made from, full in the expanded view, and shows no hidden number', async () => {
     const readings: [RunView['mde'], string][] = [
-      [{ value: 0.02072, se: 0.0074, unit: 'level' }, 'Smallest effect this model could detect: 0.021 of lwage per one more educ'],
-      [{ value: 2.0723456, se: 0.0074, unit: 'percent' }, 'Smallest effect this model could detect: about 2.07% of wage per one more educ'],
-      [{ value: 0.1234, se: 0.0074, unit: 'elasticity' }, 'Smallest effect this model could detect: an elasticity of 0.123: a 1% rise in educ goes with a 0.12% change in wage'],
-      [{ value: 0.4, se: 0.0074, unit: 'perPercent' }, 'Smallest effect this model could detect: 0.400 of lwage per 1% more educ'],
+      [{ value: 0.02072, se: 0.0074, unit: 'level' }, '0.021 of lwage per one more educ'],
+      [{ value: 2.0723456, se: 0.0074, unit: 'percent' }, 'about 2.07% of wage per one more educ'],
+      [{ value: 0.1234, se: 0.0074, unit: 'elasticity' }, 'an elasticity of 0.123: a 1% rise in educ goes with a 0.12% change in wage'],
+      [{ value: 0.4, se: 0.0074, unit: 'perPercent' }, '0.400 of lwage per 1% more educ'],
     ];
     const threadId = await ready();
     expect(sentRecipes[0]).toEqual({ lwage: { kind: 'log', inputs: ['wage'], params: {} }, leduc: { kind: 'log', inputs: ['educ'], params: {} } });
@@ -313,7 +320,8 @@ describe('Check', () => {
       await store.actions.estimate(threadId, { ...model(['educ', 'exper', 'tenure']), se: answer.unit === 'level' ? 'HC1' : answer.unit === 'percent' ? 'HC0' : answer.unit === 'elasticity' ? 'HC2' : 'HC3' });
       const { unmount } = show(threadId);
       await settled();
-      expect(bar()).toContain(words);
+      expect(mdeRows()[0]).toEqual(['Smallest detectable effect', words]);
+      expect(mdeRows()[1]?.[0]).toMatch(/^SE of educ \(HC[0-3]\)$/);
       for (const secret of secrets) expect(page(), secret).not.toContain(secret);
       unmount();
     }
@@ -331,7 +339,10 @@ describe('Check', () => {
     await settled();
     expect(bar()).toContain('about 2.07% of wage per one more educ, at the average educ (12.563)');
     // The SE beside it is the one the effect at the mean was made from, not educ's own 0.0074.
-    expect(bar()).toContain('SE of that effect 0.013 (HC1)');
+    expect(mdeRows()).toEqual([
+      ['Smallest detectable effect', 'about 2.07% of wage per one more educ, at the average educ (12.563)'],
+      ['SE of educ’s effect (HC1)', '0.013'],
+    ]);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Expand the minimum detectable effect' }));
     await waitFor(() => {

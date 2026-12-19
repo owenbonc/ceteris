@@ -171,8 +171,8 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
   // Rule 5: the bar shows the precision only. educ's estimate in Example 7.6's sort of model is near 0.08; no estimate is offered.
   const bar = page.locator('.decision-bar');
   // With the logged outcome, in the result's reading's units: 100(e^(2.8 × 0.007415) − 1), Example 7.6's HC1 SE of educ (5.5).
-  await expect(bar).toContainText('Smallest effect this model could detect: about 2.10% of wage per one more educ');
-  await expect(bar).toContainText('SE of educ');
+  await expect(bar.locator('.check-mde-row').first()).toHaveText('Smallest detectable effectabout 2.10% of wage per one more educ');
+  await expect(bar.locator('.check-mde-row').nth(1)).toContainText('SE of educ (HC1)');
   await page.waitForTimeout(500);
   await shoot('list');
 
