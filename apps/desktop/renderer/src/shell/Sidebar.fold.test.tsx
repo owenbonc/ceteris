@@ -359,6 +359,16 @@ describe("the open project's tree", () => {
     expect(rowText(/^Does schooling/)).toBe(page.text);
   });
 
+  test('group and dataset rows carry no icon of their own, while the Datasets and Estimands headings keep theirs', async () => {
+    mount(seeded());
+    await act(() => Promise.resolve());
+    const own = (el: Element | null | undefined) => [...(el?.querySelectorAll('svg') ?? [])].filter((svg) => !svg.classList.contains('tw'));
+    expect(own(screen.getByRole('button', { name: 'Dissertation' }))).toEqual([]);
+    expect(own(row('WAGE1').closest('.erow'))).toEqual([]);
+    expect(own(row('Datasets'))).toHaveLength(1);
+    expect(own(row('Estimands'))).toHaveLength(1);
+  });
+
   test('a row opens only a step it still lists, through the same guard as a click on it: an incomplete page opens the page', async () => {
     const user = userEvent.setup();
     mount(seeded());

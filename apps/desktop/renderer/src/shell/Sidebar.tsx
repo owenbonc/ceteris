@@ -198,7 +198,6 @@ function ProjectTree({ view, onToggle }: { view: ProjectView; onToggle: (key: st
                     else go(rowStep(d.steps, view.last[d.hash], 'data'));
                   }}
                 />
-                <Icon name="file" small />
                 <span className="nm">{d.name}</span>
                 <Fold name={d.name} open={isOpen(d.hash)} onToggle={() => { onToggle(d.hash); }} />
               </div>
@@ -716,14 +715,13 @@ function Expanded({
         </div>
         {(naming?.kind === 'group' || shown.groups.length > 0) && (
           <div className="psec">
-            {naming?.kind === 'group' && <NameField icon="folder" value="New group" label="Name the new group" hint="Enter creates it, Escape cancels" onDone={finishGroup} />}
+            {naming?.kind === 'group' && <NameField value="New group" label="Name the new group" hint="Enter creates it, Escape cancels" onDone={finishGroup} />}
             {shown.groups.map(({ group, projects, count }) => {
               const isOpen = openGroups.has(group.id);
               return (
                 <GroupBlock key={group.id} id={`group:${group.id}`} label={group.name} valid={active !== null && active.groupId !== group.id}>
                   {naming?.kind === 'renameGroup' && naming.groupId === group.id ? (
                     <NameField
-                      icon="folder"
                       value={group.name}
                       label={`Rename the group ${group.name}`}
                       hint="Enter saves, Escape cancels"
@@ -736,7 +734,6 @@ function Expanded({
                   ) : (
                     <div className="sessrow hover-row" onContextMenu={rowMenu(() => { setGroupMenu(group.id); })}>
                       <button type="button" className="nav gh" data-row={group.id} aria-expanded={isOpen} onClick={() => { toggleGroup(group.id); }}>
-                        <Icon name="folder" />
                         <span className="nm">{group.name}</span>
                         <Icon name="chev" small className="tw" />
                         {/* A closed group's count, which steps aside for the dots and plus. */}
