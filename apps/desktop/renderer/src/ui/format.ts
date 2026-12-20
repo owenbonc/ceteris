@@ -1,4 +1,4 @@
-// How every number reads on screen (SPEC section 10), in Stata's format: fixed decimals per kind of number, so a
+// How every number and moment reads on screen (SPEC section 10, 5.7), in Stata's format: fixed decimals per kind of number, so a
 // column's decimal points line up; counts whole; the expanded view at 8 significant digits, the exported report exact.
 const MINUS = '−';
 const SUPERSCRIPT: Record<string, string> = { '-': '⁻', 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹' };
