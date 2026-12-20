@@ -271,7 +271,9 @@ def helper(
 ) -> HelperResult:
     """Log readings, a quadratic's marginal effect and turning point (delta method), or an interaction's effect at
     values of by (its sample mean unless values are given), each with its SE and confidence interval under spec's SE
-    type. A term reads by its recipe, built in Model (recipes) or a loaded column's (columns, by frame name, 5.1)."""
+    type; with a logged outcome and term in levels, a square's or an interaction's combination also as its exact
+    percentage change. A term reads by its recipe, built in Model (recipes) or a loaded column's (columns, by frame
+    name, 5.1)."""
     f = fit(frame, spec, small_sample=small_sample)
     exog = f.sample.exog
     absent = [request[key] for key in ("term", "square", "interaction") if key in request and request[key] not in exog]
