@@ -31,9 +31,13 @@ export function keepOffScreen(app: Pick<App, 'dock'>, dialog: Dialog, shell: She
   const rejected = (what: string) => () => Promise.resolve().then(fail(what));
   Object.assign(dialog, {
     showOpenDialog: rejected('the open dialog'),
+    showOpenDialogSync: fail('the open dialog'),
     showSaveDialog: rejected('the save dialog'),
+    showSaveDialogSync: fail('the save dialog'),
     showMessageBox: rejected('a message box'),
-    // Main's uncaught errors land here; the harness keeps the app's output.
+    showMessageBoxSync: fail('a message box'),
+    showCertificateTrustDialog: rejected('the certificate trust dialog'),
+    // Electron's own dialog for an uncaught main-process error calls this; the harness keeps the app's output.
     showErrorBox: (title: string, content: string) => {
       console.error(`${title}\n${content}`);
     },

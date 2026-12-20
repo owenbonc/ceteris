@@ -1,4 +1,4 @@
-import type { App, Dialog, Shell } from 'electron';
+import type { App, Certificate, Dialog, Shell } from 'electron';
 import { expect, test, vi } from 'vitest';
 import { keepOffScreen, testHooks } from './hooks';
 import { LATEST } from './update';
@@ -33,6 +33,10 @@ test('keepOffScreen hides the Dock icon, and every native dialog, Finder and the
   await expect(dialog.showOpenDialog({})).rejects.toThrow('the open dialog without answering it');
   await expect(dialog.showSaveDialog({})).rejects.toThrow('the save dialog without answering it');
   await expect(dialog.showMessageBox({ message: '' })).rejects.toThrow('a message box without answering it');
+  expect(() => dialog.showOpenDialogSync({})).toThrow('the open dialog without answering it');
+  expect(() => dialog.showSaveDialogSync({})).toThrow('the save dialog without answering it');
+  expect(() => dialog.showMessageBoxSync({ message: '' })).toThrow('a message box without answering it');
+  await expect(dialog.showCertificateTrustDialog({ certificate: {} as Certificate, message: '' })).rejects.toThrow('the certificate trust dialog without answering it');
   await expect(shell.openExternal('https://example.com')).rejects.toThrow('the browser without answering it');
   expect(() => {
     shell.showItemInFolder('/tmp/a.ctrs');
