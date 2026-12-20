@@ -39,8 +39,9 @@ export function Summary({ dataset: hash }: { dataset: string }) {
   const [chosen, pair] = [held.correlate, held.pair];
   const setChosen = (correlate: string[]) => { setPicks({ ...held, correlate }); };
   const setPair = (next: { y: string; x: string } | null) => { setPicks({ ...held, pair: next }); };
-  // Starts with the first six number columns the chooser offers, until the user chooses, an empty choice included (5.3).
-  const correlate = (chosen ?? numbers.slice(0, 6)).filter((c) => numbers.includes(c));
+  // Until the user chooses, an empty choice included, six the chooser offers: the estimand's pair, then its order (5.3).
+  const offered = (c: string | undefined): c is string => c !== undefined && numbers.includes(c);
+  const correlate = chosen ? chosen.filter(offered) : [...new Set([lead?.y, lead?.x, ...numbers])].filter(offered).slice(0, 6);
   const shownPair = pair ?? lead;
   const stats = useRequest('summarize', frame.data && kinds && { key: frame.data.key, columns: kinds, correlate: [], scatter: [] });
   const table = useRequest('summarize', frame.data && correlate.length > 0 ? { key: frame.data.key, columns: [], correlate, scatter: [] } : null);

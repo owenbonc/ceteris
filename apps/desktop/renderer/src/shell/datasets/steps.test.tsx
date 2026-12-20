@@ -566,13 +566,20 @@ describe('Summary', () => {
     expect(within(lead).getByRole('combobox', { name: 'Vertical axis' }).textContent).toContain('lwage');
   });
 
-  test('with the estimand’s pair leading, the correlation table still starts with the first six number columns', async () => {
-    open([], [thread('lwage', 'educ')]);
+  test.each([
+    ['outside the first six, both lead and six in all', ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'y', 'x'], [], thread('y', 'x'), ['y', 'x', 'a', 'b', 'c', 'd']],
+    ['inside the first six, each comes once', ['a', 'x', 'b', 'c', 'y', 'd', 'e', 'f'], [], thread('y', 'x'), ['y', 'x', 'a', 'b', 'c', 'd']],
+    ['with only the outcome named, the first six', ['a', 'b', 'c', 'd', 'e', 'f', 'y'], [], { ...thread('y', 'x'), estimand: { ...thread('y', 'x').estimand, focus: null } }, ['a', 'b', 'c', 'd', 'e', 'f']],
+    ['a member the chooser does not offer is not chosen', ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'y', 'x'], ['y'], thread('y', 'x'), ['x', 'a', 'b', 'c', 'd', 'e']],
+  ])('the estimand’s pair %s in the correlation table’s start', async (_, names, text, named, expected) => {
+    columns = names;
+    said.text = text;
+    open([], [named]);
     show(<Summary dataset={hash} />);
     await waitFor(() => {
-      expect(table()).toEqual(WAGE);
+      expect(table()).toEqual(expected);
     });
-    expect(store.requests.some((r) => r.type === 'summarize' && JSON.stringify(r.payload.scatter) === JSON.stringify([['educ', 'lwage']]))).toBe(true);
+    expect(screen.getByRole('button', { name: 'Columns to correlate' }).textContent).toContain('6 columns');
   });
 
   test('the distribution expands to every bar’s bounds, rows and share at 8 significant digits', async () => {
