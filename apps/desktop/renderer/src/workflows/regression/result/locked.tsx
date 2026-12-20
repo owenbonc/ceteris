@@ -7,11 +7,10 @@ import { actions } from '../../../state';
 import { Button } from '../../../ui/buttons';
 import { Card, DecisionBar, EmptyState, StepBody } from '../../../ui/card';
 import { attempt } from '../../../ui/failure';
+import { clock } from '../../../ui/format';
 import { Icon } from '../../../ui/icons';
 import { seChoiceLabel } from '../shared';
 import './result.css';
-
-export const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 /** The model's SE type as its chip names it. */
 export const seOf = (spec: ModelSpec) => seChoiceLabel(spec.se === 'cluster' ? { se: 'cluster', clusterBy: spec.clusterBy } : { se: spec.se });

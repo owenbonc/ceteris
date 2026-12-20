@@ -67,3 +67,18 @@ export function formatExact(x: number): string {
 
 /** The expanded card: 8 significant digits, trailing zeros kept so a column's decimal points line up. */
 export const formatFull = (x: number): string => significant(x, 8);
+
+const DAY = new Intl.DateTimeFormat([], { day: 'numeric', month: 'short', year: 'numeric' });
+const time = (at: Date) => at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+/** A moment's local date and time, "14 Dec 2026, 03:26 AM": what the report prints, since it is read on other days. */
+export function dateAndTime(iso: string): string {
+  const at = new Date(iso);
+  const part = (type: Intl.DateTimeFormatPartTypes) => DAY.formatToParts(at).find((p) => p.type === type)?.value ?? '';
+  return `${part('day')} ${part('month')} ${part('year')}, ${time(at)}`;
+}
+
+/** When something happened, in the app: the time alone if that was today in local time, otherwise the date and time. */
+export function clock(iso: string, now = new Date()): string {
+  return new Date(iso).toDateString() === now.toDateString() ? time(new Date(iso)) : dateAndTime(iso);
+}
