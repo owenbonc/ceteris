@@ -245,8 +245,8 @@ def mde_form(
 
 def mde(results: RegressionResultsWrapper, rows: pd.DataFrame, focus: str, unit: str, held: list[Held]) -> dict:
     """2.8 times the SE of focus's marginal effect at the means over the estimation sample's rows of the held
-    variables (the coefficient itself when nothing is held), in unit (5.5): results' covariance alone, so it reveals
-    neither the sign nor the size of the estimate. se: that SE; at: each held variable's mean, when any is held."""
+    variables (the coefficient itself when nothing is held), in unit (5.5): it reads results' covariance alone, never
+    a coefficient. se: that SE; at: each held variable's mean, when any is held."""
     for h in held:
         absent = [v for v in h.powers if v not in rows.columns]
         if absent:

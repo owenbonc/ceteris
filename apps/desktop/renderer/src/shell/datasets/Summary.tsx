@@ -1,7 +1,7 @@
 // Summary (5.3): statistics per column, a histogram or frequency table per column, a correlation table for chosen
 // columns and a scatter plot for any pair. Once an estimand names its outcome and variable of interest, their scatter and
-// raw correlation lead: a simple correlation is not the model's result, so it shows before any look. Every number is the
-// engine's.
+// raw correlation lead and show before any look: a simple correlation is not the model's result, though with one
+// regressor it gives it (rule 5). Every number is the engine's.
 import type { ColumnSummary, SummaryResult } from '@ceteris/contracts';
 import { Menu as Base } from '@base-ui/react/menu';
 import { useState, type ReactNode } from 'react';
