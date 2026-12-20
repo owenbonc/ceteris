@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as support from './support';
 
+type El = { getBoundingClientRect(): { bottom: number }; querySelector(selector: string): El | null; querySelectorAll(selector: string): Iterable<El> };
 type EngineWorker = { onmessage: ((event: { data: string }) => void) | null; postMessage(message: unknown): void };
 type PageGlobal = typeof globalThis & {
   ceteris: CeterisApi;
@@ -180,6 +181,18 @@ test('Example 7.6 locked: read Result, test a hypothesis about educ, the standar
   await expect(page.getByText('Expected +, found +')).toBeVisible();
   await expect(page.locator('.result-spec')).toContainText('Pre-specified');
   await expect(page.locator('.res-table thead .res-focus')).toContainText('0.079');
+  // The tests sit in a column right of the full table, which keeps the room for every row of Example 7.6 at 1512 × 945.
+  await size(1512, 945);
+  const table = page.locator('.result-table');
+  const tableBox = await table.boundingBox();
+  expect((await page.locator('.spec-card').boundingBox())?.x).toBeGreaterThan((tableBox?.x ?? 0) + (tableBox?.width ?? 0));
+  const inView = () =>
+    table.evaluate((card: El) => {
+      const view = (card.querySelector('.res-scroll') ?? card).getBoundingClientRect();
+      return [...card.querySelectorAll('.res-table tbody tr')].filter((r) => r.getBoundingClientRect().bottom <= view.bottom + 0.5).length;
+    });
+  // educ's row is pinned in the head; the seven other terms and the constant all show.
+  await expect.poll(inView).toBe(8);
   await shoot('read');
 
   // A hypothesis test about educ: is the return 10 percent a year?
