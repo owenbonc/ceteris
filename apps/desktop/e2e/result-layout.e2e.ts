@@ -1,7 +1,7 @@
 // Result's layout (5.7) at its worst: 14 terms with names of 60 characters and more, under 250 rows so the HC3 column
 // shows, with classical SEs on, before and after a test. At 1512, 1280 and 1024 wide nothing is cut off, nothing
 // overlaps and the page never scrolls sideways; at 1512 × 945 the full table keeps seven rows in view under its pinned focus row, even under a
-// two-line headline (result.e2e.ts checks WAGE1's ten). The lock is in the
+// two-line headline. The lock is in the
 // past, so Result, Model's History and the Report carry its date. Seeded with the domain's own functions on a
 // synthetic file, as result.e2e.ts does, and opened as a double-click on its file would.
 import type { CeterisApi, ChannelInput, DatasetMeta, LogEntry, ModelSpec, Project } from '@ceteris/contracts';
