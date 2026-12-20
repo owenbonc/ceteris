@@ -141,7 +141,7 @@ function Result({ data, estimand, precision }: { data: ReportData; estimand: Est
       {locked.tests.length > 0 && (
         <>
           <h4>Tests on this model</h4>
-          <TestList tests={locked.tests} seLabel={seName(locked.run.spec.se)} precision={precision} />
+          <TestList tests={locked.tests} seLabel={seName(locked.run.spec.se)} binary={binary} precision={precision} />
         </>
       )}
     </section>
@@ -338,7 +338,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
               <CopyTableButton />
             </div>
             <ResultsTable runs={[row.view]} focus={[focusName(data.project, thread, row.run)]} precision={precision} />
-            {row.tests.length > 0 && <TestList tests={row.tests} seLabel={seName(row.run.spec.se)} precision={precision} />}
+            {row.tests.length > 0 && <TestList tests={row.tests} seLabel={seName(row.run.spec.se)} binary={new Set(row.view.binary)} precision={precision} />}
           </div>
         ))}
     </section>

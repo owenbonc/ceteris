@@ -279,7 +279,7 @@ describe('TestList', () => {
   ];
 
   test('shows every kind the engine returns, each with its question, reading and null, and nothing of a withheld one', () => {
-    render(<TestList tests={all} seLabel="HC1" />);
+    render(<TestList tests={all} seLabel="HC1" binary={new Set()} />);
     const items = screen.getAllByRole('listitem');
     expect(items).toHaveLength(8);
     expect(items.map((li) => li.querySelector('b')?.textContent)).toEqual([
@@ -311,7 +311,7 @@ describe('TestList', () => {
 
   test('a test’s SE types come in the results table’s order: the model’s own, HC3, then classical', () => {
     const small = result('joint', { classical: { statistic: 4.1, p: 0.02 }, hc3: { statistic: 3.9, p: 0.021 } });
-    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel="HC1" />);
+    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel="HC1" binary={new Set()} />);
     expect(rowsOf(screen.getByRole('listitem')).map((row) => row[0])).toEqual(['SEs', 'HC1', 'HC3', 'classical']);
   });
 

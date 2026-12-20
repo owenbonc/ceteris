@@ -139,6 +139,18 @@ describe('Result', () => {
     expect(page()).not.toContain('one more female');
   });
 
+  test('5.7: in Detailed a test of a 0/1 variable of interest against a value says its null as the gap between its two groups', async () => {
+    state.focus = 'female';
+    state.explanations = 'detailed';
+    const threadId = await ready(kit);
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['female', 'educ', 'exper', 'tenure'] });
+    await act(() => kit.store.actions.lock(threadId, run.id, []));
+    await kit.store.actions.runTest(run.id, { kind: 'linear', combination: [{ term: 'female', weight: 1 }], value: 0 });
+    showResult(threadId);
+    expect(await screen.findByText('The difference between female = 1 and female = 0 is exactly 0, other things equal.')).toBeTruthy();
+    expect(page()).not.toContain('one more unit of female');
+  });
+
   test('5.7: a column typed binary but coded 1 and 2 reads per one more of it, as the engine finds its values', async () => {
     state.focus = 'female';
     state.zeroOne = [];

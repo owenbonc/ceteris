@@ -130,8 +130,8 @@ export function nullOf(test: TestRequest, terms: string[] = []): Line[] {
   return formulaOf(test);
 }
 
-/** The null in words, the line Detailed shows after each H₀ (5.12). */
-export function wordsOf(test: TestRequest, terms: string[] = []): string {
+/** The null in words, the line Detailed shows after each H₀ (5.12); binary: the run's 0/1 regressors, as the engine found them (RunView.binary). */
+export function wordsOf(test: TestRequest, binary: ReadonlySet<string>, terms: string[] = []): string {
   if (isDiagnostic(test)) return DIAGNOSTICS[test.kind].words;
   switch (test.kind) {
     case 'nested':
@@ -144,7 +144,11 @@ export function wordsOf(test: TestRequest, terms: string[] = []): string {
       return 'Every one of these restrictions holds at the same time.';
     case 'linear': {
       const [only, ...more] = test.combination;
-      if (only && more.length === 0 && only.weight === 1) return `The effect of one more unit of ${only.term} is exactly ${number(test.value)}.`;
+      if (only && more.length === 0 && only.weight === 1) {
+        // A 0/1 term has no "one more" of it: its coefficient is the gap between its two groups (5.7).
+        if (binary.has(only.term)) return `The difference between ${only.term} = 1 and ${only.term} = 0 is exactly ${number(test.value)}, other things equal.`;
+        return `The effect of one more unit of ${only.term} is exactly ${number(test.value)}.`;
+      }
       const equal = pair(test);
       if (equal) return `${equal[0]} and ${equal[1]} have the same effect, each with the others held fixed.`;
       return `This weighted sum of effects equals ${number(test.value)}.`;

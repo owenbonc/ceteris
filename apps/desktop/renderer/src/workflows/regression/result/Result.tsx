@@ -237,7 +237,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
             >
               {shownTests.length > 0 ? (
                 <div className="result-tests-scroll">
-                  <TestList tests={shownTests} seLabel={seLabel} />
+                  <TestList tests={shownTests} seLabel={seLabel} binary={binary} />
                 </div>
               ) : (
                 coef && (
@@ -301,6 +301,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
                 terms={locked.spec.regressors}
                 ask={builder}
                 seLabel={seLabel}
+                binary={binary}
                 direction={direction === '+' || direction === '-' ? direction : undefined}
                 note={`Each test here includes ${focus} or a term built from it; tests of the other terms are on Model.`}
                 onRun={runTest}
@@ -374,7 +375,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
         }}
         title={`Hypothesis tests about ${focus}`}
       >
-        <TestList tests={shownTests} seLabel={seLabel} precision="full" />
+        <TestList tests={shownTests} seLabel={seLabel} binary={binary} precision="full" />
       </ExpandView>
       {shown && (
         <ExpandView

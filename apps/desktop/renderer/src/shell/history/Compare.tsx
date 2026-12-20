@@ -187,7 +187,7 @@ function Difference({ runs, views, number, onClose }: { runs: Run[]; views: Map<
             needs one sample.
           </span>
         )}
-        {done?.state === 'shown' && <TestList tests={[{ request: test, view: done }]} seLabel={seName(bigger.spec.se)} />}
+        {done?.state === 'shown' && <TestList tests={[{ request: test, view: done }]} seLabel={seName(bigger.spec.se)} binary={new Set(views.get(bigger.id)?.binary)} />}
         {done?.state === 'withheld' && (
           <span className="muted">
             It tests the variable of interest&rsquo;s terms, so it shows once Run {number(bigger)} is looked at <InfoLink entry="lockrule" />
