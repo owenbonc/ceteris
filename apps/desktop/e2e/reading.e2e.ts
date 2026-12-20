@@ -4,7 +4,7 @@
 import type { CeterisApi, ChannelInput, ColumnMeta, DatasetMeta, LogEntry, ModelSpec, Project, TermRecipe } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as support from './support';
@@ -20,6 +20,7 @@ let dir: string;
 let ceteris: ElectronApplication;
 let page: Page;
 
+const shots = process.env.SHOTS ?? path.join(import.meta.dirname, 'screenshots');
 const at = (minute: number) => `2026-12-20T09:${String(minute).padStart(2, '0')}:00.000Z`;
 const question = 'What is the effect of education on wages?';
 const lwage = { kind: 'log' as const, inputs: ['wage'] as [string], params: {} };
@@ -114,6 +115,15 @@ async function readResult(file: string, folded = true): Promise<{ headline: stri
   return { headline: await headline.innerText(), rows: await page.locator('.readings tbody th').allInnerTexts() };
 }
 
+/** The page at 1512 × 945 and 1280 × 800, back at 1512 after. */
+async function shoot(name: string) {
+  for (const [width, height] of [[1280, 800], [1512, 945]] as const) {
+    await ceteris.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]?.setContentSize(w, h), [width, height] as const);
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(shots, `reading-${name}-${String(width)}.png`) });
+  }
+}
+
 async function close(name: string) {
   const { versions } = await ask<{ versions: ChannelInput<'project:save'>['versions'] }>('init', {});
   await support.invoke(page, 'project:close', { projectId: `reading-${name}`, analysis: '', versions, place: null });
@@ -121,6 +131,7 @@ async function close(name: string) {
 
 test.beforeAll(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'ceteris-e2e-reading-'));
+  await mkdir(shots, { recursive: true });
   ({ ceteris, page } = await support.launch(path.join(dir, 'user-data')));
   await startEngine();
 });
@@ -134,10 +145,13 @@ test('with lwage, an interaction with female reads the exact percentage change a
   test.setTimeout(180_000);
   const terms = [recipe('fe', 'educ_female', 'interaction', ['educ', 'female'])];
   const { headline, rows } = await readResult(await seed('interaction', spec(['educ', 'female', 'educ_female', 'exper', 'tenure']), terms, 'educ'));
+  await shoot('interaction');
   // 100(e^c − 1) of educ's coefficient, and of educ's plus the interaction's, as native statsmodels gives them.
   expect(headline).toMatch(/^\+9\.45% wage per one more educ at female = 0, \+8\.66% at female = 1 · /);
   expect(rows).toEqual(expect.arrayContaining(['One more educ at female = 0: exact % change', 'One more educ at female = 1: exact % change']));
   expect(rows).not.toContain('One more educ: exact % change');
+  // female's own coefficient is its gap at educ = 0, so it has no row of its own (5.5).
+  expect(rows.filter((row) => row.startsWith('female'))).toEqual([]);
   await close('interaction');
 });
 
@@ -160,19 +174,20 @@ test('with lwage, a product of two 0/1 variables of interest compares its two gr
   await close('product');
 });
 
-test('with wage in levels and lexper logged, a square and an interaction read per 1% more lexper, as Check does (5.5)', async () => {
+test('with wage in levels and lexper logged, a square and an interaction read per 1% more exper, its level, as Check does (5.5)', async () => {
   test.setTimeout(240_000);
   const squared = [lexper, recipe('lsq', 'lexper_sq', 'power', ['lexper'])];
   const square = await readResult(await seed('level-log-square', { outcome: 'wage', regressors: ['lexper', 'lexper_sq', 'educ', 'tenure'], se: 'HC1' }, squared, 'lexper'), false);
+  await shoot('level-log-square');
   // Native statsmodels: t_test("0.01*lexper + 0.0479*lexper_sq") at the mean of lexper, 2.3945, is 0.003298.
-  expect(square.headline).toMatch(/^\+0\.003 wage per 1% more lexper at lexper = 2\.394 \(its mean\) · /);
+  expect(square.headline).toMatch(/^\+0\.003 wage per 1% more exper at lexper = 2\.394 \(its mean\) · /);
   // A row ends in the field that reads the effect elsewhere.
-  expect(square.rows[1]).toMatch(/^Effect of 1% more lexper at lexper = 2\.394 \(its mean\)\n/);
+  expect(square.rows[1]).toMatch(/^Effect of 1% more exper at lexper = 2\.394 \(its mean\)\n/);
   await close('level-log-square');
   const crossed = [lexper, recipe('lf', 'lexper_female', 'interaction', ['lexper', 'female'])];
   const interaction = await readResult(await seed('level-log-interaction', { outcome: 'wage', regressors: ['lexper', 'female', 'lexper_female', 'educ', 'tenure'], se: 'HC1' }, crossed, 'lexper'), false);
   // Native statsmodels: 0.01 of lexper's coefficient is 0.01137, and of lexper's plus the interaction's 0.00206.
-  expect(interaction.headline).toMatch(/^\+0\.011 wage per 1% more lexper at female = 0, \+0\.002 at female = 1 · /);
-  expect(interaction.rows).toEqual(expect.arrayContaining(['Effect of 1% more lexper at female = 0', 'Effect of 1% more lexper at female = 1']));
+  expect(interaction.headline).toMatch(/^\+0\.011 wage per 1% more exper at female = 0, \+0\.002 at female = 1 · /);
+  expect(interaction.rows).toEqual(expect.arrayContaining(['Effect of 1% more exper at female = 0', 'Effect of 1% more exper at female = 1']));
   await close('level-log-interaction');
 });

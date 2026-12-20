@@ -263,6 +263,13 @@ const broken = () =>
     if (!body) return ['no step body'];
     if (root.document.documentElement.scrollWidth > root.innerWidth) faults.push('the window scrolls sideways');
     if (body.scrollWidth > body.clientWidth) faults.push('the step scrolls sideways');
+    // The tests card's own scroll area never scrolls sideways: a long name wraps instead.
+    const tests = body.querySelector('.spec-card .spec-scroll');
+    if (tests && tests.scrollWidth > tests.clientWidth) {
+      const edge = tests.getBoundingClientRect().right;
+      const wide = [...tests.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > edge + 0.5).map((e) => e.className);
+      faults.push(`the tests card scrolls sideways (${wide.join(', ')})`);
+    }
     const cards = [...body.querySelectorAll(selector)].map((e) => ({
       name: e.className,
       box: e.getBoundingClientRect(),
@@ -352,6 +359,15 @@ test('Result with 14 long-named terms, HC3 and classical SEs: the table beside t
   await expect(page.locator('.tl-item')).toContainText(X, { timeout: 60_000 });
   expect.soft(await rowsShown()).toBeGreaterThanOrEqual(7);
   await check('tested');
+  // The test's statistics, at the foot of the narrow card: each SE type's line wraps rather than scrolling sideways.
+  for (const [width, height] of SIZES.slice(0, 2)) {
+    await size(width, height);
+    await page.locator('.spec-card .tl-stats').evaluate((table: { scrollIntoView(): void }) => {
+      table.scrollIntoView();
+    });
+    await page.screenshot({ path: path.join(shots, `result-layout-tests-stats-${String(width)}.png`) });
+  }
+  await size(1512, 945);
 
   await step('Model').click();
   await expect(page.locator('.top-title')).toHaveText('Model');
@@ -378,4 +394,30 @@ test('Result with 14 long-named terms, HC3 and classical SEs: the table beside t
     path: path.join(shots, 'result-layout-report-1280.png'),
   });
   await size(1512, 945);
+
+  // Check's lock line and the lock dialog give their times as Result does: the date for another day.
+  await step('Check').click();
+  await expect(page.locator('.top-title')).toHaveText('Check');
+  await expect.soft(page.locator('.check-locked')).toHaveText(/Locked 13 Dec 2026, \d\d:08/, { timeout: 60_000 });
+  await shootAt('check-locked');
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await step('Model').click();
+  await page.getByRole('button', { name: 'Start the next change from Run 1' }).click();
+  await step('Check').click();
+  await page.getByRole('button', { name: 'Lock and see result' }).click({ timeout: 60_000 });
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog.getByRole('textbox', { name: /Why switch to this model\?/ })).toBeVisible();
+  // Robustness's rows were looked at today, so the last look's time shows alone, in the same form as Result's.
+  await expect.soft(dialog).toContainText(/You saw Run \d+'s result at \d\d:\d\d( [AP]M)?\. /);
+  await shootAt('lock-dialog');
+  await page.keyboard.press('Escape');
 });
+
+/** The page at 1512 and at 1280 wide. */
+async function shootAt(name: string) {
+  for (const [width, height] of SIZES.slice(0, 2)) {
+    await size(width, height);
+    await page.screenshot({ path: path.join(shots, `result-layout-${name}-${String(width)}.png`) });
+  }
+  await size(1512, 945);
+}

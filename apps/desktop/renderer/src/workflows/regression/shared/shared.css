@@ -317,6 +317,7 @@
   list-style: none;
   margin: 0;
   padding: 0;
+  container-type: inline-size;
 }
 .tl-item {
   display: flex;
@@ -340,6 +341,41 @@
 }
 .tl-stats :is(th, td):not(:first-child) {
   padding-left: var(--space-5);
+}
+.tl-label {
+  display: none;
+}
+/* Too narrow for the table's columns (a side card): each SE type's statistics wrap as one labelled line, never scrolling. */
+@container (max-width: 360px) {
+  .tl .tl-stats,
+  .tl .tl-stats tbody {
+    display: block;
+  }
+  .tl .tl-stats thead {
+    display: none;
+  }
+  .tl .tl-stats tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--space-3);
+    padding-block: 3px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .tl .tl-stats tr:last-child {
+    border-bottom: 0;
+  }
+  .tl .tl-stats td {
+    padding: 0;
+    border-bottom: 0;
+  }
+  .tl .tl-stats td:first-child,
+  .tl-label {
+    color: var(--ink-2);
+  }
+  .tl-label {
+    display: inline;
+  }
 }
 
 /* The readings: a small table with the results table's columns, the words first. More than two fold behind
