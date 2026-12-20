@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { dateAndTime } from '../ui/format';
 
 // The store asks for the offers once, as it loads, so each test loads it afresh.
 beforeEach(() => {
@@ -29,6 +30,8 @@ test('a project to restore is offered after the question box, which keeps the fi
   const box = screen.getByRole('textbox', { name: /Research question/ });
   expect(box.compareDocumentPosition(restore) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(document.activeElement).toBe(box);
+  // A save from another day gives its date with the time.
+  expect(screen.getByText(/can be restored/).textContent).toContain(`Its work up to ${dateAndTime('2026-12-13T14:31:00.000Z')} can be restored.`);
 });
 
 test('a working copy an earlier build left says why it can’t open, and offers no Restore', async () => {

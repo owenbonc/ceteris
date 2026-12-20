@@ -33,7 +33,7 @@ export function LockDialog({
   whySwitch: boolean;
   /** The label the model would carry if it is the one reported (5.10); null says nothing about it. */
   label: ModelLabel | null;
-  /** The run whose result was shown last in this estimand, and when (a clock time); null before the first look. */
+  /** The run whose result was shown last in this estimand, and when (as `clock` gives it); null before the first look. */
   seen: { run: string; at: string } | null;
   /** The name of the run this lock would lock, such as "Run 4". */
   current: string;

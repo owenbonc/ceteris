@@ -5,6 +5,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import * as store from '../../workflows/regression/model/terms/fake-state.test-util';
+import { dateAndTime } from '../../ui/format';
 import { EstimandPage } from './EstimandPage';
 
 vi.mock('../../state', () => import('../../workflows/regression/model/terms/fake-state.test-util'));
@@ -141,7 +142,8 @@ describe('the Estimand page', () => {
     const reading = screen.getByRole('group', { name: /^Reading/ });
     expect(reading.textContent).toContain('Causal effect');
     expect(within(reading.closest('.field') as HTMLElement).getByRole('button', { name: 'Why: The estimand comes first' })).toBeTruthy();
-    expect(screen.getByText(/were fixed at the first estimate, .*2026.*\d\d:\d\d$/)).toBeTruthy();
+    // Another day than today, so its date shows, as every time in the app does.
+    expect(screen.getByText(`Outcome, variable of interest, reading and sign were fixed at the first estimate, ${dateAndTime(at(4))}`)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'New estimand to change them' }));
     expect(store.actions.newEstimand).toHaveBeenCalledWith(question, hash);
   });
