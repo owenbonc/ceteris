@@ -45,6 +45,9 @@ export const atText = (x: number, format = formatValue) => (Number.isInteger(x) 
 /** One step of x in a reading: one more of it, or for a 0/1 variable its two groups compared (5.7). */
 export const stepOf = (x: string, binary: boolean) => (binary ? `${x} = 1 against ${x} = 0` : `one more ${x}`);
 
+/** Whether a reading's effect is per 1% of the term's level: the term is logged, with or without the outcome (5.5). */
+export const perPercent = (form: Extract<HelperView, { state: 'shown' }>['form']) => form === 'log-log' || form === 'level-log';
+
 /** "per one more educ", or "for female = 1 against female = 0": what an effect in a reading is per (5.7). */
 export const perStep = (x: string, binary: boolean) => `${binary ? 'for' : 'per'} ${stepOf(x, binary)}`;
 
@@ -67,8 +70,8 @@ export function Helpers({ helpers, binary, level, precision = 'display', onAt }:
     const step = stepOf(request.term, binary.has(request.term));
     // A sentence may start with "One more", never with a capitalised variable name.
     const lead = step.replace(/^one more/, 'One more');
-    // With only the term logged, the engine reads a square's or an interaction's effect per 1% of it (5.5).
-    const effectOf = view.kind !== 'logs' && view.form === 'level-log' ? `1% more ${level(request.term)}` : step;
+    // With the term logged, the engine reads a square's or an interaction's effect per 1% of it (5.5).
+    const effectOf = view.kind !== 'logs' && perPercent(view.form) ? `1% more ${level(request.term)}` : step;
     if (view.kind === 'quadratic' && request.kind === 'quadratic') {
       readings.push(
         {

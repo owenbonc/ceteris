@@ -476,4 +476,26 @@ describe('Helpers', () => {
       'Effect of 1% more exper at lexper = 1',
     ]);
   });
+
+  test('with the outcome and the term both logged each effect of a square or an interaction is per 1% more of its level, as the reading says (5.5)', () => {
+    shownHelpers(
+      [
+        {
+          request: { kind: 'interaction', term: 'lexper', by: 'female', interaction: 'lexper_female', at: [0] },
+          view: { state: 'shown', kind: 'interaction', form: 'log-log', effects: [{ at: 0, estimate: 0.012, ...ci }] },
+        },
+        {
+          request: { kind: 'quadratic', term: 'lexper', square: 'lexpersq', at: 1 },
+          view: { state: 'shown', kind: 'quadratic', form: 'log-log', at: 1, marginal: { estimate: 0.01, ...ci }, turningPoint: { estimate: 3, ...ci }, sharePast: 0.1 },
+        },
+      ],
+      { precision: 'full', level: (term) => (term === 'lexper' ? 'exper' : term) },
+    );
+    expect(rowsOf(document.body).map((row) => row[0])).toEqual([
+      'Reading',
+      'Effect of 1% more exper at female = 0',
+      'Turning point of lexper · 10.00% of rows past it',
+      'Effect of 1% more exper at lexper = 1',
+    ]);
+  });
 });
