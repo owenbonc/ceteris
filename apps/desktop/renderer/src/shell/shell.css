@@ -952,24 +952,10 @@ h2.hf {
   box-shadow: var(--shadow-dialog);
   overflow: hidden;
   outline: 0;
-  transform-origin: 50% 0;
-  transition:
-    opacity var(--dur-dialog) var(--ease-out),
-    scale var(--dur-dialog) var(--ease-out);
 }
-.palette[data-starting-style],
-.palette[data-ending-style] {
-  opacity: 0;
-  scale: 0.98;
-}
-.palette[data-ending-style] {
-  transition-duration: var(--dur-hover);
-}
-@media (prefers-reduced-motion: reduce) {
-  .palette[data-starting-style],
-  .palette[data-ending-style] {
-    scale: 1;
-  }
+/* Opened from the keyboard many times a day, Search appears and goes at once, its scrim too. */
+.scrim.pal-scrim {
+  transition: none;
 }
 .pal-head,
 .pal-tabs,
