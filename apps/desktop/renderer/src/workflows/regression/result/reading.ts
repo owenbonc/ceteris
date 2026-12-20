@@ -6,6 +6,7 @@ import { atText, perStep, type ShownCoef } from '../shared';
 
 type Sign = NonNullable<Estimand['expected']>['sign'];
 type ShownHelper = Extract<HelperView, { state: 'shown' }>;
+type Combination = { estimate: number; exact?: { estimate: number } };
 
 export type Conclusion = ShownCoef['conclusion'] & {
   sign: number;
@@ -46,8 +47,9 @@ export type Size = {
 const ORDER: HelperRequest['kind'][] = ['interaction', 'quadratic', 'logs'];
 
 /**
- * "+8.21% wage per one more educ", or "−0.297 lwage for female = 1 against female = 0, other things equal": the size of
- * the effect in plain units, before its significance (5.7, section 10).
+ * "+8.21% wage per one more educ", "+9.45% wage per one more educ at female = 0, +8.66% at female = 1", or "−0.297 lwage
+ * for female = 1 against female = 0, other things equal": the size of the effect in plain units, before its significance
+ * (5.7, section 10).
  */
 export function sizeOf({ coef, helpers, focus, outcome, level, binary }: Size): string {
   const about = helpers.filter((h): h is { request: HelperRequest; view: ShownHelper } => h.view.state === 'shown' && h.request.term === focus);
@@ -57,15 +59,20 @@ export function sizeOf({ coef, helpers, focus, outcome, level, binary }: Size): 
   const held = binary ? `${one}, other things equal` : one;
   if (!helper) return `${signed(coef.estimate)} ${outcome} ${held}`;
   const { request, view } = helper;
-  if (view.kind === 'interaction' && request.kind === 'interaction') {
-    const [first, ...rest] = view.effects;
-    if (!first) return `${signed(coef.estimate)} ${outcome} ${held}`;
-    // A 0/1 variable reads at both of its values: "… at female = 0, +0.050 at female = 1".
-    const at = (x: number) => `at ${request.by} = ${atText(x)}`;
-    return [`${signed(first.estimate)} ${outcome} ${one} ${at(first.at)}${request.at === undefined ? ' (its mean)' : ''}`, ...rest.map((e) => `${signed(e.estimate)} ${at(e.at)}`)].join(', ');
-  }
-  if (view.kind === 'quadratic' && request.kind === 'quadratic') {
-    return `${signed(view.marginal.estimate)} ${outcome} ${one} at ${focus} = ${atText(view.at)}${request.at === undefined ? ' (its mean)' : ''}`;
+  if (view.kind !== 'logs') {
+    // With a logged outcome the engine's exact percentage change leads; with both logged the combination is an elasticity.
+    const amount = (x: Combination) => (x.exact ? signed(x.exact.estimate, formatPercentage) : signed(x.estimate, view.form === 'log-log' ? formatPercentage : formatValue));
+    const unit = view.form === 'log-level' || view.form === 'log-log' ? level : outcome;
+    const per = view.form === 'log-log' ? `per 1% more ${focus}` : one;
+    const mean = request.kind !== 'logs' && request.at === undefined ? ' (its mean)' : '';
+    if (view.kind === 'interaction' && request.kind === 'interaction') {
+      const [first, ...rest] = view.effects;
+      if (!first) return `${signed(coef.estimate)} ${outcome} ${held}`;
+      // A 0/1 variable reads at both of its values: "… at female = 0, +0.050 at female = 1".
+      const at = (x: number) => `at ${request.by} = ${atText(x)}`;
+      return [`${amount(first)} ${unit} ${per} ${at(first.at)}${mean}`, ...rest.map((e) => `${amount(e)} ${at(e.at)}`)].join(', ');
+    }
+    if (view.kind === 'quadratic' && request.kind === 'quadratic') return `${amount(view.marginal)} ${unit} ${per} at ${focus} = ${atText(view.at)}${mean}`;
   }
   if (view.kind === 'logs') {
     if (view.form === 'log-level') return `${signed((view.exact ?? view.effect).estimate, formatPercentage)} ${level} ${held}`;

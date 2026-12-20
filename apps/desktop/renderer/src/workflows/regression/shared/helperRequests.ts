@@ -19,12 +19,7 @@ export function helperRequests(
   const inModel = new Set(spec.regressors);
   const recipeOf = (name: string) => recipeIn(name, recipes, loaded);
   const isLog = (name: string) => recipeOf(name)?.kind === 'log';
-  // A square or an interaction reads through its own helper below, not as a change of one unit.
-  const compound = (name: string) => ['power', 'interaction'].includes(recipeOf(name)?.kind ?? '');
   const requests: HelperRequest[] = [];
-  for (const term of spec.regressors) {
-    if ((isLog(term) || isLog(spec.outcome)) && !compound(term)) requests.push({ kind: 'logs', term });
-  }
   for (const name of spec.regressors) {
     const recipe = recipeOf(name);
     const [input, other] = recipe?.inputs ?? [];
@@ -35,7 +30,12 @@ export function helperRequests(
       requests.push({ kind: 'interaction', term, by, interaction: name });
     }
   }
-  return requests;
+  // A term whose effect a square's or an interaction's helper reads has no change of one unit, nor has the square or
+  // the product itself, unless it is the variable of interest and nothing else reads it.
+  const readThrough = new Set(requests.map((r) => r.term));
+  const compound = (name: string) => ['power', 'interaction'].includes(recipeOf(name)?.kind ?? '');
+  const logs = spec.regressors.filter((term) => (isLog(term) || isLog(spec.outcome)) && !readThrough.has(term) && (!compound(term) || term === focus));
+  return [...logs.map((term): HelperRequest => ({ kind: 'logs', term })), ...requests];
 }
 
 /** binary: the run's 0/1 regressors, as the engine found them (RunView.binary). An interaction with a 0/1 variable reads at 0 and at 1, not at its mean, a value no row has (5.7). */

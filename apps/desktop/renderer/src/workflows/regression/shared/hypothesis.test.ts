@@ -167,13 +167,12 @@ describe('helperRequests', () => {
     },
   ];
 
-  test('reads quadratics, interactions with the variable of interest first, and with a logged outcome every regressor but a power or interaction', () => {
+  test('reads quadratics, interactions with the variable of interest first, and with a logged outcome every regressor not read through them', () => {
     const spec = {
       outcome: 'lwage',
       regressors: ['educ', 'educsq', 'expercu', 'female', 'female_educ', 'lsales', 'exper'],
     };
     expect(helperRequests(spec, recipes, { lwage: { kind: 'log', inputs: ['wage'], params: {} } }, 'educ')).toEqual([
-      { kind: 'logs', term: 'educ' },
       { kind: 'logs', term: 'female' },
       { kind: 'logs', term: 'lsales' },
       { kind: 'logs', term: 'exper' },
@@ -208,8 +207,6 @@ describe('helperRequests on loaded columns', () => {
     const spec = { outcome: 'lwage', regressors: ['educ', 'exper', 'expersq', 'female', 'educfem', 'tenure', 'tenbins'] };
     expect(helperRequests(spec, [], loaded, 'exper')).toEqual([
       { kind: 'logs', term: 'educ' },
-      { kind: 'logs', term: 'exper' },
-      { kind: 'logs', term: 'female' },
       { kind: 'logs', term: 'tenure' },
       { kind: 'logs', term: 'tenbins' },
       { kind: 'quadratic', term: 'exper', square: 'expersq' },

@@ -177,10 +177,15 @@ function fakeEngine(built: Record<string, string[]>) {
     },
     helper: (payload) => {
       helperRecipes.push(payload.recipes);
+      if (payload.helper.kind === 'interaction') {
+        const effect = (at: number) => ({ at, estimate: secret(), se: 0.5, ci: [secret(), secret()] as [number, number], exact: { estimate: secret(), se: secret(), ci: [secret(), secret()] as [number, number] } });
+        return { kind: 'interaction', form: 'log-level', effects: [effect(0), effect(1)] };
+      }
       return {
         kind: 'quadratic',
+        form: 'log-level',
         at: 12.56,
-        marginal: { estimate: secret(), se: 0.5, ci: [secret(), secret()] },
+        marginal: { estimate: secret(), se: 0.5, ci: [secret(), secret()], exact: { estimate: secret(), se: secret(), ci: [secret(), secret()] } },
         turningPoint: { estimate: secret(), se: 0.6, ci: [secret(), secret()] },
         sharePast: 0.25,
       };
@@ -265,6 +270,7 @@ describe('the bridge before a run is revealed', () => {
         restrictions: [{ combination: [{ term: 'leduc_exper', weight: 1 }], value: 0 }],
       }),
       await bridge.helper(project, 'A', { kind: 'quadratic', term: 'educ', square: 'educsq' }),
+      await bridge.helper(project, 'A', { kind: 'interaction', term: 'educ', by: 'female', interaction: 'educ_female', at: [0, 1] }),
     ];
     expect(views.flatMap(leaks)).toEqual([]);
   });

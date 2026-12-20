@@ -13,3 +13,20 @@ test('an interaction with a 0/1 variable reads at 0 and at 1; one with a continu
     { kind: 'interaction', term: 'educ', by: 'exper', interaction: 'educ_exper' },
   ]);
 });
+
+test('with a logged outcome a term read through its square or interaction gets no one-unit log reading; a product of interest does', () => {
+  const lwage = { lwage: { kind: 'log' as const, inputs: ['wage'] as [string], params: {} } };
+  const recipes: TermRecipe[] = [
+    { id: 's', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } },
+    { id: 'p', name: 'female_married', kind: 'interaction', inputs: ['female', 'married'], params: {} },
+  ];
+  expect(helperRequests({ outcome: 'lwage', regressors: ['educ', 'educsq', 'exper'] }, recipes, lwage, 'educ')).toEqual([
+    { kind: 'logs', term: 'exper' },
+    { kind: 'quadratic', term: 'educ', square: 'educsq' },
+  ]);
+  expect(helperRequests({ outcome: 'lwage', regressors: ['female_married', 'female', 'married'] }, recipes, lwage, 'female_married')).toEqual([
+    { kind: 'logs', term: 'female_married' },
+    { kind: 'logs', term: 'married' },
+    { kind: 'interaction', term: 'female', by: 'married', interaction: 'female_married' },
+  ]);
+});

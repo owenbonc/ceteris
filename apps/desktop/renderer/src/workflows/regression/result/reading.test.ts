@@ -85,6 +85,7 @@ describe('the reading on Result (5.7, rule 10)', () => {
         view: {
           state: 'shown',
           kind: 'quadratic',
+          form: 'level',
           at: 12.56,
           marginal: { estimate: 0.0521, ...ci },
           turningPoint: { estimate: 30, ...ci },
@@ -118,7 +119,7 @@ describe('the reading on Result (5.7, rule 10)', () => {
 
   test('an interaction with a 0/1 variable reads at 0 and at 1, both in the line; a continuous one at its mean', () => {
     const interaction: HelperRequest = { kind: 'interaction', term: 'educ', by: 'female', interaction: 'educ_female', at: [0, 1] };
-    const view = (ats: number[]): HelperView => ({ state: 'shown', kind: 'interaction', effects: ats.map((at, i) => ({ at, estimate: 0.08 - 0.03 * i, ...ci })) });
+    const view = (ats: number[]): HelperView => ({ state: 'shown', kind: 'interaction', form: 'level', effects: ats.map((at, i) => ({ at, estimate: 0.08 - 0.03 * i, ...ci })) });
     expect(size([{ request: interaction, view: view([0, 1]) }])).toBe('+0.080 lwage per one more educ at female = 0, +0.050 at female = 1');
     const atMean: HelperRequest = { kind: 'interaction', term: 'educ', by: 'exper', interaction: 'educ_exper' };
     expect(size([{ request: atMean, view: view([17.0175]) }])).toBe('+0.080 lwage per one more educ at exper = 17.018 (its mean)');
@@ -131,7 +132,24 @@ describe('the reading on Result (5.7, rule 10)', () => {
     const logs: HelperView = { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: -29.67, ...ci }, exact: { estimate: -25.67, ...ci } };
     expect(female([{ request: { kind: 'logs', term: 'female' }, view: logs }])).toBe('−25.67% wage for female = 1 against female = 0, other things equal');
     const interaction: HelperRequest = { kind: 'interaction', term: 'female', by: 'educ', interaction: 'female_educ' };
-    const atMean: HelperView = { state: 'shown', kind: 'interaction', effects: [{ at: 12.56, estimate: -0.31, ...ci }] };
+    const atMean: HelperView = { state: 'shown', kind: 'interaction', form: 'level', effects: [{ at: 12.56, estimate: -0.31, ...ci }] };
     expect(female([{ request: interaction, view: atMean }])).toBe('−0.310 lwage for female = 1 against female = 0 at educ = 12.560 (its mean)');
+  });
+
+  test('with a logged outcome a square or an interaction reads the engine’s exact percentage change, never log points (C12)', () => {
+    const interaction: HelperRequest = { kind: 'interaction', term: 'educ', by: 'female', interaction: 'educ_female', at: [0, 1] };
+    const effects = [
+      { at: 0, estimate: 0.09027, ...ci, exact: { estimate: 9.448, ...ci } },
+      { at: 1, estimate: 0.08303, ...ci, exact: { estimate: 8.658, ...ci } },
+    ];
+    const byFemale: HelperView = { state: 'shown', kind: 'interaction', form: 'log-level', effects };
+    expect(size([{ request: interaction, view: byFemale }])).toBe('+9.45% wage per one more educ at female = 0, +8.66% at female = 1');
+    const quadratic: HelperRequest = { kind: 'quadratic', term: 'educ', square: 'educsq' };
+    const marginal = { estimate: 0.1004, ...ci, exact: { estimate: 10.56, ...ci } };
+    const square: HelperView = { state: 'shown', kind: 'quadratic', form: 'log-level', at: 12.5627, marginal, turningPoint: { estimate: 30, ...ci }, sharePast: 0 };
+    expect(size([{ request: quadratic, view: square }])).toBe('+10.56% wage per one more educ at educ = 12.563 (its mean)');
+    const elasticity: HelperView = { state: 'shown', kind: 'interaction', form: 'log-log', effects: [{ at: 17.18, estimate: 0.2544, ...ci }] };
+    const byRoe: HelperRequest = { kind: 'interaction', term: 'educ', by: 'roe', interaction: 'educ_roe' };
+    expect(size([{ request: byRoe, view: elasticity }])).toBe('+0.25% wage per 1% more educ at roe = 17.180 (its mean)');
   });
 });

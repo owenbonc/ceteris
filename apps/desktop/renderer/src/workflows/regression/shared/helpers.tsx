@@ -88,6 +88,8 @@ export function Helpers({ helpers, binary, precision = 'display', onAt }: Helper
           at: onAt && <AtField request={request} x={request.term} value={view.at} onAt={onAt} />,
         },
       );
+      if (view.marginal.exact)
+        readings.push({ key: `${key}:exact`, name: `${lead} at ${request.term} = ${atText(view.at, f.value)}${request.at === undefined ? ' (its mean)' : ''}: exact % change`, x: view.marginal.exact, percent: true });
       teach.push({
         key,
         text: (
@@ -135,6 +137,8 @@ export function Helpers({ helpers, binary, precision = 'display', onAt }: Helper
           // Read at one value, it can be read at another; a 0/1 variable is read at both of its values, with nothing to pick.
           at: view.effects.length === 1 && i === 0 && onAt && <AtField request={request} x={request.by} value={e.at} onAt={onAt} />,
         });
+        if (e.exact)
+          readings.push({ key: `${key}:${String(e.at)}:exact`, name: `${lead} at ${request.by} = ${atText(e.at, f.value)}${request.at === undefined ? ' (its mean)' : ''}: exact % change`, x: e.exact, percent: true });
       });
       teach.push({
         key,

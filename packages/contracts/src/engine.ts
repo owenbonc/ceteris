@@ -193,22 +193,28 @@ const withCi = z.strictObject({
   hc3: z.strictObject({ se: z.number(), ci: interval }).optional(),
 });
 
+const logForm = z.enum(['log-level', 'log-log', 'level-log']);
+// exact: 100(e^c - 1) of the combination c, the outcome's change in percent; log-level only (5.5).
+const combination = withCi.extend({ exact: withCi.optional() });
+
 export const helperResult = z.discriminatedUnion('kind', [
   // effect: 100b percent (log-level), an elasticity (log-log) or b/100 per 1 percent (level-log); exact: 100(e^b - 1), log-level only.
   z.strictObject({
     kind: z.literal('logs'),
-    form: z.enum(['log-level', 'log-log', 'level-log']),
+    form: logForm,
     effect: withCi,
     exact: withCi.optional(),
   }),
+  // form: which of the outcome and the term are logged, so the combination reads in percent, as an elasticity or in levels.
   z.strictObject({
     kind: z.literal('quadratic'),
+    form: z.enum(['level', ...logForm.options]),
     at: z.number(),
-    marginal: withCi,
+    marginal: combination,
     turningPoint: withCi,
     sharePast: z.number().min(0).max(1),
   }),
-  z.strictObject({ kind: z.literal('interaction'), effects: z.array(withCi.extend({ at: z.number() })) }),
+  z.strictObject({ kind: z.literal('interaction'), form: z.enum(['level', ...logForm.options]), effects: z.array(combination.extend({ at: z.number() })) }),
 ]);
 export type HelperResult = z.infer<typeof helperResult>;
 
