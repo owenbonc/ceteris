@@ -48,7 +48,8 @@ const { Clean } = await import('./Clean');
 const { Summary } = await import('./Summary');
 
 const hash = 'a'.repeat(64);
-const columns = ['wage', 'lwage', 'educ'];
+const WAGE = ['wage', 'lwage', 'educ'];
+let columns = WAGE;
 // What the stand-in engine answers beside its defaults: a health report, and how many categories each column has.
 const healthy = { missing: [], codes: [], duplicates: { count: 0, rows: [], handled: false }, constant: [], created: [] };
 const said = { health: null as unknown, categories: 0, text: [] as string[] };
@@ -99,7 +100,7 @@ const filter: CleanBlock = { id: 'f1', enabled: true, kind: 'filter', params: { 
 
 function open(clean: CleanBlock[], threads: Thread[] = [], log: LogEntry[] = []) {
   const dataset: Dataset = {
-    meta: { name: 'wage1.csv', format: 'csv', rows: 3, hash, columns: columns.map((name) => ({ name, kind: 'numeric' as const })) },
+    meta: { name: 'wage1.csv', format: 'csv', rows: 3, hash, columns: columns.map((name) => ({ name, kind: said.text.includes(name) ? ('text' as const) : ('numeric' as const) })) },
     clean,
     terms: [],
     overlap: [],
@@ -131,6 +132,7 @@ beforeEach(() => {
   said.health = null;
   said.categories = 0;
   said.text = [];
+  columns = WAGE;
   for (const action of Object.values(store.actions)) action.mockReset();
   for (const action of [store.actions.setColumnType, store.actions.setColumnRecipe, store.actions.changeClean, store.actions.reach, store.actions.setSource, store.actions.describeColumn, store.actions.newEstimand, store.actions.retireTip, store.actions.setSettings]) {
     action.mockImplementation(() => Promise.resolve());
@@ -483,13 +485,73 @@ describe('Summary', () => {
     await act(() => Promise.resolve());
   });
 
-  test('with no estimand naming both, no pair leads and the correlation table waits for columns to be chosen', async () => {
+  /** The columns the last correlation table asked of the engine; a step that comes back first asks with its kept frame. */
+  const table = () => store.requests.filter((r) => r.type === 'summarize' && (r.payload.scatter as unknown[]).length === 0 && (r.payload.correlate as string[]).length > 0).at(-1)?.payload.correlate;
+
+  test('with no estimand naming both, no pair leads and the correlation table starts with the first six number columns the chooser offers', async () => {
+    columns = ['a', 'name', 'b', 'c', 'd', 'e', 'f', 'g'];
+    said.text = ['name'];
     open([]);
     show(<Summary dataset={hash} />);
     expect(await screen.findByText('Summary statistics')).toBeTruthy();
     expect(screen.queryByText(/Raw correlation/)).toBeNull();
+    await waitFor(() => {
+      expect(table()).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+    });
+    expect(screen.getByRole('button', { name: 'Columns to correlate' }).textContent).toContain('6 columns');
+  });
+
+  test('with fewer than six number columns it takes them all, with none it asks for a choice', async () => {
+    open([]);
+    const { unmount } = show(<Summary dataset={hash} />);
+    await waitFor(() => {
+      expect(table()).toEqual(WAGE);
+    });
+    unmount();
+    said.text = [...WAGE];
+    open([]);
+    places++;
+    store.requests = [];
+    show(<Summary dataset={hash} />);
     expect(await screen.findByText('Choose columns to correlate.')).toBeTruthy();
-    expect(store.requests.filter((r) => r.type === 'summarize' && (r.payload.correlate as string[]).length > 0)).toEqual([]);
+  });
+
+  test('while the dataset’s columns load, the card shows its skeleton, not the request to choose', async () => {
+    open([]);
+    const fresh = 'd'.repeat(64);
+    const [dataset] = store.session?.project.datasets ?? [];
+    if (dataset) dataset.meta = { ...dataset.meta, hash: fresh };
+    show(<Summary dataset={fresh} />);
+    expect(screen.queryByText('Choose columns to correlate.')).toBeNull();
+    await waitFor(() => {
+      expect(table()).toEqual(WAGE);
+    });
+  });
+
+  test('the user’s own choice holds, an empty one too, also on coming back', async () => {
+    const user = userEvent.setup();
+    columns = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    open([]);
+    const first = show(<Summary dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: 'Columns to correlate' }));
+    await user.click(await screen.findByRole('menuitemcheckbox', { name: 'b' }));
+    await waitFor(() => {
+      expect(table()).toEqual(['a', 'c', 'd', 'e', 'f']);
+    });
+    first.unmount();
+    store.requests = [];
+    const again = show(<Summary dataset={hash} />);
+    await waitFor(() => {
+      expect(table()).toEqual(['a', 'c', 'd', 'e', 'f']);
+    });
+    await user.click(await screen.findByRole('button', { name: 'Columns to correlate' }));
+    for (const name of ['a', 'c', 'd', 'e', 'f']) await user.click(await screen.findByRole('menuitemcheckbox', { name }));
+    await user.keyboard('{Escape}');
+    again.unmount();
+    store.requests = [];
+    show(<Summary dataset={hash} />);
+    expect(await screen.findByText('Choose columns to correlate.')).toBeTruthy();
+    expect(table()).toBeUndefined();
   });
 
   test('a pair picked before the estimand named its own gives way to the estimand’s pair', async () => {
@@ -504,12 +566,13 @@ describe('Summary', () => {
     expect(within(lead).getByRole('combobox', { name: 'Vertical axis' }).textContent).toContain('lwage');
   });
 
-  test('the correlation table starts from the estimand’s outcome and variable of interest', async () => {
+  test('with the estimand’s pair leading, the correlation table still starts with the first six number columns', async () => {
     open([], [thread('lwage', 'educ')]);
     show(<Summary dataset={hash} />);
     await waitFor(() => {
-      expect(store.requests.some((r) => r.type === 'summarize' && JSON.stringify(r.payload.correlate) === JSON.stringify(['lwage', 'educ']) && (r.payload.scatter as unknown[]).length === 0)).toBe(true);
+      expect(table()).toEqual(WAGE);
     });
+    expect(store.requests.some((r) => r.type === 'summarize' && JSON.stringify(r.payload.scatter) === JSON.stringify([['educ', 'lwage']]))).toBe(true);
   });
 
   test('the distribution expands to every bar’s bounds, rows and share at 8 significant digits', async () => {

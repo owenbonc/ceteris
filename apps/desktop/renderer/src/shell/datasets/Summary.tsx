@@ -39,8 +39,8 @@ export function Summary({ dataset: hash }: { dataset: string }) {
   const [chosen, pair] = [held.correlate, held.pair];
   const setChosen = (correlate: string[]) => { setPicks({ ...held, correlate }); };
   const setPair = (next: { y: string; x: string } | null) => { setPicks({ ...held, pair: next }); };
-  // Starts from the estimand's pair when it names one, else from nothing until the user chooses (5.3).
-  const correlate = (chosen ?? (lead ? [lead.y, lead.x] : [])).filter((c) => numbers.includes(c));
+  // Starts with the first six number columns the chooser offers, until the user chooses, an empty choice included (5.3).
+  const correlate = (chosen ?? numbers.slice(0, 6)).filter((c) => numbers.includes(c));
   const shownPair = pair ?? lead;
   const stats = useRequest('summarize', frame.data && kinds && { key: frame.data.key, columns: kinds, correlate: [], scatter: [] });
   const table = useRequest('summarize', frame.data && correlate.length > 0 ? { key: frame.data.key, columns: [], correlate, scatter: [] } : null);
@@ -75,6 +75,7 @@ export function Summary({ dataset: hash }: { dataset: string }) {
           <StatsCard columns={stats.data?.columns ?? null} />
           <DistributionCard columns={stats.data?.columns ?? null} preferred={lead?.y ?? numbers[0] ?? null} />
           <CorrelationCard
+            ready={kinds !== null}
             options={numbers}
             chosen={correlate}
             onChoose={setChosen}
@@ -339,12 +340,15 @@ function CorrelationTable({ result, format }: { result: SummaryResult['correlati
 }
 
 function CorrelationCard({
+  ready,
   options,
   chosen,
   onChoose,
   result,
   onScatter,
 }: {
+  /** The dataset's columns are known, so an empty choice is the user's or the data's, not the load's. */
+  ready: boolean;
   options: string[];
   chosen: string[];
   onChoose: (columns: string[]) => void;
@@ -365,7 +369,7 @@ function CorrelationCard({
       onExpand={result ? () => { setOpen(true); } : undefined}
     >
       <div className="ds-scroll">
-        {chosen.length === 0 ? <p className="pad muted small">Choose columns to correlate.</p> : result ? <CorrelationTable result={result} format={formatValue} /> : <TableSkeleton />}
+        {ready && chosen.length === 0 ? <p className="pad muted small">Choose columns to correlate.</p> : result ? <CorrelationTable result={result} format={formatValue} /> : <TableSkeleton />}
       </div>
       {result && (
         <ExpandView open={open} onOpenChange={setOpen} title="Correlations">
