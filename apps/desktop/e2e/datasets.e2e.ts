@@ -135,12 +135,14 @@ test('Summary on WAGE1 shows statistics, a distribution and correlations, and a 
   const stats = page.locator('.su-stats');
   await expect(stats.getByRole('row', { name: /^educ/ })).toContainText('12.56');
   await expect(page.getByRole('img', { name: /^Histogram of/ })).toBeVisible();
-  // With no estimand yet, the correlation table waits for the columns the user chooses (5.3).
-  await expect(page.locator('.su-corr')).toContainText('Choose columns to correlate.');
-  await page.getByRole('button', { name: 'Columns to correlate' }).click();
-  for (const name of ['educ', 'exper']) await page.getByRole('menuitemcheckbox', { name, exact: true }).click();
+  // The correlation table starts with the first six number columns, and the user's choice replaces them (5.3).
+  const columns = page.getByRole('button', { name: 'Columns to correlate' });
+  await expect(columns).toContainText('6 columns');
+  await expect(page.locator('.su-corr tbody tr')).toHaveCount(6);
+  await columns.click();
+  await page.getByRole('menuitemcheckbox', { name: 'wage', exact: true }).click();
   await page.keyboard.press('Escape');
-  await expect(page.locator('.su-corr tbody tr')).toHaveCount(2);
+  await expect(page.locator('.su-corr tbody tr')).toHaveCount(5);
   await shoot('summary');
   await page.getByRole('button', { name: 'Scatter plot of any pair' }).click();
   await expect(page.getByText(/Raw correlation/)).toBeVisible();
@@ -199,7 +201,10 @@ test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean c
   await expect(lead.getByRole('combobox', { name: 'Vertical axis' })).toHaveText(/lwage/);
   await expect(lead.getByRole('combobox', { name: 'Horizontal axis' })).toHaveText(/educ/);
   await expect(lead).toContainText(/Raw correlation 0\.4/);
-  await expect(page.locator('.su-corr thead')).toContainText('lwage');
+  // The correlation table starts with the pair, then the first number columns, six in all (5.3).
+  await expect(page.locator('.su-corr tbody tr')).toHaveCount(6);
+  await expect(page.locator('.su-corr tbody tr td:first-child').nth(0)).toHaveText('lwage');
+  await expect(page.locator('.su-corr tbody tr td:first-child').nth(1)).toHaveText('educ');
   await shoot('summary-lead');
 
   await next('Next: Estimand');

@@ -149,7 +149,7 @@ export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; 
       }}
     >
       <Dialog.Portal>
-        <Dialog.Backdrop className="scrim scrim-peek" />
+        <Dialog.Backdrop className="scrim scrim-peek pal-scrim" />
         <Dialog.Popup className="palette" aria-label="Search" finalFocus={() => returnFocus.current}>
           <div className="pal-head">
             <Icon name="search" />
