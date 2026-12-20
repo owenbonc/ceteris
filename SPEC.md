@@ -161,7 +161,7 @@ At estimation, rows missing any variable in the model are left out. The results 
 
 - Summary statistics per column (count, missing, mean, sd, min, quartiles, max).
 - A histogram per numeric column, frequency tables for categorical ones.
-- A correlation table for the chosen columns, which starts with the dataset's first six numeric columns chosen (all of them when there are fewer) until the user chooses (Owen, December 20). Once an estimand on the dataset names the outcome and the variable of interest, their scatter plot and raw correlation lead, and stay visible before any look: a simple correlation is not the model's result, though with one regressor it gives it (rule 5).
+- A correlation table for the chosen columns, which starts with six chosen until the user chooses: the estimand's outcome and variable of interest once one names them, then the dataset's first numeric columns (all of them when there are fewer) (Owen, December 20). Once an estimand on the dataset names the outcome and the variable of interest, their scatter plot and raw correlation lead, and stay visible before any look: a simple correlation is not the model's result, though with one regressor it gives it (rule 5).
 - A scatter plot for any pair.
 
 ### 5.4 Estimand
