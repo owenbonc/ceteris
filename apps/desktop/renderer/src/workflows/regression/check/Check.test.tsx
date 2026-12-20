@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { clock } from '../../../ui/format';
 
 const hash = 'a'.repeat(64);
 const columns = [
@@ -180,6 +181,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
 });
 
 const model = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, se: 'HC1' });
@@ -629,6 +631,27 @@ describe('Check', () => {
     });
     expect(lock.mock.calls[1]?.[3]).toBe('tenure is a channel of education');
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  });
+
+  test.each([
+    ['today: the time alone', 0],
+    ['another day: the date with the time', 2],
+  ])('the lock dialog dates the last look as the clock does, %s', async (_, daysLater) => {
+    const lookedAt = '2026-12-13T09:30:00.000Z';
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(lookedAt));
+    const threadId = await ready();
+    await store.actions.lock(threadId, store.shownRun(threadId)?.id ?? '', []);
+    await store.actions.unlock(threadId);
+    await store.actions.estimate(threadId, model(['educ', 'exper']));
+    const now = new Date(Date.parse(lookedAt) + daysLater * 86_400_000);
+    vi.setSystemTime(now);
+    show(threadId);
+    await settled();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toMatch(/You saw Run \d+'s result at /);
+    expect(dialog.textContent).toContain(`'s result at ${clock(lookedAt, now)}. `);
   });
 
   test('criterion 9: relocking the model locked at the first look asks no Why switch', async () => {

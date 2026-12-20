@@ -5,7 +5,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import * as store from '../../workflows/regression/model/terms/fake-state.test-util';
-import { dateAndTime } from '../../ui/format';
+import { clock } from '../../ui/format';
 import { EstimandPage } from './EstimandPage';
 
 vi.mock('../../state', () => import('../../workflows/regression/model/terms/fake-state.test-util'));
@@ -78,6 +78,7 @@ const ready = (focus: Estimand['focus']): Estimand => ({ ...filled, focus, readi
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.useRealTimers();
 });
 
 describe('the Estimand page', () => {
@@ -124,6 +125,23 @@ describe('the Estimand page', () => {
     expect(store.actions.reach).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ['today: the time alone', new Date(at(4))],
+    ['another day: the date with the time', new Date(Date.parse(at(4)) + 2 * 86_400_000)],
+  ])('the line fixing the estimand at the first estimate dates it as the clock does, %s', (_, now) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(now);
+    const { project, log } = story((apply, current) => {
+      apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
+      apply(editEstimand(current(), { threadId: 't1', estimand: filled, now: at(3) }));
+      const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+      apply(recordRun(current(), { run, clean: [], terms: [], n: 526, now: at(4) }));
+    });
+    store.seed(project, log);
+    render(<EstimandPage threadId="t1" />);
+    expect(screen.getByText(`Outcome, variable of interest, reading and sign were fixed at the first estimate, ${clock(at(4), now)}`)).toBeTruthy();
+  });
+
   test('after the first estimate, the outcome, variable of interest, reading and expected sign are shown, not picked', async () => {
     const { project, log } = story((apply, current) => {
       apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
@@ -142,8 +160,6 @@ describe('the Estimand page', () => {
     const reading = screen.getByRole('group', { name: /^Reading/ });
     expect(reading.textContent).toContain('Causal effect');
     expect(within(reading.closest('.field') as HTMLElement).getByRole('button', { name: 'Why: The estimand comes first' })).toBeTruthy();
-    // Another day than today, so its date shows, as every time in the app does.
-    expect(screen.getByText(`Outcome, variable of interest, reading and sign were fixed at the first estimate, ${dateAndTime(at(4))}`)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'New estimand to change them' }));
     expect(store.actions.newEstimand).toHaveBeenCalledWith(question, hash);
   });
