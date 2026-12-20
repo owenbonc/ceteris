@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { invoke, launch, openFile, saveTo } from './support';
+import { intrusive, intrusiveOnly, invoke, launch, openFile, saveTo } from './support';
 
 const shots = path.join(import.meta.dirname, 'screenshots');
 const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
@@ -373,6 +373,7 @@ test('on macOS a strip of the native title bar’s height drags the window and h
 
 test('on macOS full screen takes the strip away with the traffic lights, as the native bar does, and leaving brings it back', async () => {
   test.skip(!mac, 'only macOS hides the title bar');
+  test.skip(!intrusive, intrusiveOnly);
   // A page with a set viewport is never told its window went full screen, so this runs on a fresh launch.
   await ceteris.close();
   ({ ceteris, page } = await launch(userData));

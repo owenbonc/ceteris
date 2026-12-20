@@ -14,14 +14,31 @@ export const packaged = path.join(
     `linux${process.arch === 'arm64' ? '-arm64' : ''}-unpacked/ceteris`,
 );
 
+/** The opt-in for the tests that must show a full-screen window, take the keyboard or use the system clipboard (SPEC §6). */
+export const intrusive = process.env.CETERIS_E2E_INTRUSIVE === '1';
+export const intrusiveOnly = 'it takes the screen, the keyboard or the clipboard, so it runs only with CETERIS_E2E_INTRUSIVE=1';
+
+/** In a default run, a test reaching the system clipboard or full screen fails instead of touching the person at the machine. */
+const refuseIntrusion = (ceteris: ElectronApplication) =>
+  ceteris.evaluate(({ BrowserWindow, clipboard }, reason) => {
+    const refuse = (what: string) => () => {
+      throw new Error(`A test reached ${what}: ${reason}.`);
+    };
+    for (const [name, value] of Object.entries(clipboard)) if (typeof value === 'function') Object.assign(clipboard, { [name]: refuse(`clipboard.${name}`) });
+    Object.assign(BrowserWindow.prototype, { setFullScreen: refuse('full screen') });
+  }, intrusiveOnly);
+
 /**
  * The packaged app under --test-hooks, its settings in userData, its window, Dock icon and native dialogs kept off the
  * screen and the keyboard of whoever is using the machine (CETERIS_INACTIVE); env adds harness hooks such as CETERIS_REQUEST_LOG and
  * CETERIS_UPDATE_FEED. Without a feed it makes no update check, so no test reaches the real one. files: what the
  * operating system passes a launch for a double-click on Windows and Linux.
  */
-export const start = (userData: string, env: Record<string, string> = {}, files: string[] = []) =>
-  electron.launch({ executablePath: packaged, args: ['--test-hooks', ...files], env: { ...process.env, CETERIS_USER_DATA: userData, CETERIS_INACTIVE: '1', ...env } });
+export async function start(userData: string, env: Record<string, string> = {}, files: string[] = []): Promise<ElectronApplication> {
+  const ceteris = await electron.launch({ executablePath: packaged, args: ['--test-hooks', ...files], env: { ...process.env, CETERIS_USER_DATA: userData, CETERIS_INACTIVE: '1', ...env } });
+  if (!intrusive) await refuseIntrusion(ceteris);
+  return ceteris;
+}
 
 export async function launch(userData: string, env: Record<string, string> = {}, files: string[] = []): Promise<Launched> {
   const ceteris = await start(userData, env, files);
@@ -60,6 +77,14 @@ export const saveTo = (ceteris: ElectronApplication, file: string) =>
   ceteris.evaluate(({ dialog }, target) => {
     Object.assign(dialog, { showSaveDialog: () => Promise.resolve({ canceled: false, filePath: target }) });
   }, file);
+
+/** From now on main hands the clipboard's items to this list instead of the system clipboard. */
+export const captureClipboard = (ceteris: ElectronApplication) =>
+  ceteris.evaluateHandle(({ clipboard }) => {
+    const written: Parameters<typeof clipboard.write>[0] = [];
+    Object.assign(clipboard, { write: (items: typeof written) => { written.push(...items); } });
+    return written;
+  });
 
 /**
  * File › Open Sample Dataset › name, as the user picks it: it starts a project on the sample, or adds the sample to the
