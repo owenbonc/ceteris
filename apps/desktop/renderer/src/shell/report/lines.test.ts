@@ -1,5 +1,6 @@
 import type { Thread } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
+import { dateAndTime } from '../../ui/format';
 import { blockLine, labelLine, markingLine, roleOf, testName } from './lines';
 
 test('tests named as the list of models shows them', () => {
@@ -47,12 +48,11 @@ describe('report lines', () => {
         { at: '2026-12-13T14:31:00.000Z', runId: 'r3', openCards: [] },
       ],
     } as unknown as Thread;
-    const clock = (iso: string) => iso.slice(11, 16);
     const number = (runId: string) => Number(runId.slice(1));
-    expect(roleOf('r3', thread, clock, number)).toBe('Reported model, shown above. Robustness row of Run 1');
-    expect(roleOf('r1', thread, clock, number)).toBe('Locked 14:20, then changed');
-    expect(roleOf('r2', thread, clock, number)).toBe('Robustness row');
-    expect(roleOf('r4', thread, clock, number)).toBe('Robustness row of Run 1');
-    expect(roleOf('r5', thread, clock, number)).toBe('');
+    expect(roleOf('r3', thread, number)).toBe('Reported model, shown above. Robustness row of Run 1');
+    expect(roleOf('r1', thread, number)).toBe(`Locked ${dateAndTime('2026-12-13T14:20:00.000Z')}, then changed`);
+    expect(roleOf('r2', thread, number)).toBe('Robustness row');
+    expect(roleOf('r4', thread, number)).toBe('Robustness row of Run 1');
+    expect(roleOf('r5', thread, number)).toBe('');
   });
 });

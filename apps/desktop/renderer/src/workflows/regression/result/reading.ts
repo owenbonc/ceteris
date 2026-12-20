@@ -2,7 +2,7 @@
 // comes from the engine's helper for it, or its estimate; the significance is the engine's conclusion.
 import type { Estimand, HelperRequest, HelperView } from '@ceteris/contracts';
 import { formatPercentage, formatValue } from '../../../ui/format';
-import { atText, perStep, type ShownCoef } from '../shared';
+import { atText, perPercent, perStep, type ShownCoef } from '../shared';
 
 type Sign = NonNullable<Estimand['expected']>['sign'];
 type ShownHelper = Extract<HelperView, { state: 'shown' }>;
@@ -39,6 +39,8 @@ export type Size = {
   outcome: string;
   /** The outcome before its log, for a percentage change: wage for lwage. */
   level: string;
+  /** The variable of interest before its log, since a 1 percent change is of it: exper for lexper. */
+  focusLevel: string;
   /** Whether the variable of interest is 0/1, read as its two groups compared (5.7). */
   binary: boolean;
 };
@@ -51,7 +53,7 @@ const ORDER: HelperRequest['kind'][] = ['interaction', 'quadratic', 'logs'];
  * for female = 1 against female = 0, other things equal": the size of the effect in plain units, before its significance
  * (5.7, section 10).
  */
-export function sizeOf({ coef, helpers, focus, outcome, level, binary }: Size): string {
+export function sizeOf({ coef, helpers, focus, outcome, level, focusLevel, binary }: Size): string {
   const about = helpers.filter((h): h is { request: HelperRequest; view: ShownHelper } => h.view.state === 'shown' && h.request.term === focus);
   const helper = about.sort((a, b) => ORDER.indexOf(a.request.kind) - ORDER.indexOf(b.request.kind))[0];
   // A gap between groups says what is held fixed; an interaction's line names the values it is read at instead.
@@ -63,7 +65,7 @@ export function sizeOf({ coef, helpers, focus, outcome, level, binary }: Size): 
     // With a logged outcome the engine's exact percentage change leads; with both logged the combination is an elasticity.
     const amount = (x: Combination) => (x.exact ? signed(x.exact.estimate, formatPercentage) : signed(x.estimate, view.form === 'log-log' ? formatPercentage : formatValue));
     const unit = view.form === 'log-level' || view.form === 'log-log' ? level : outcome;
-    const per = view.form === 'log-log' || view.form === 'level-log' ? `per 1% more ${focus}` : one;
+    const per = perPercent(view.form) ? `per 1% more ${focusLevel}` : one;
     const mean = request.kind !== 'logs' && request.at === undefined ? ' (its mean)' : '';
     if (view.kind === 'interaction' && request.kind === 'interaction') {
       const [first, ...rest] = view.effects;
@@ -76,8 +78,8 @@ export function sizeOf({ coef, helpers, focus, outcome, level, binary }: Size): 
   }
   if (view.kind === 'logs') {
     if (view.form === 'log-level') return `${signed((view.exact ?? view.effect).estimate, formatPercentage)} ${level} ${held}`;
-    if (view.form === 'log-log') return `${signed(view.effect.estimate, formatPercentage)} ${level} per 1% more ${focus}`;
-    return `${signed(view.effect.estimate)} ${outcome} per 1% more ${focus}`;
+    if (view.form === 'log-log') return `${signed(view.effect.estimate, formatPercentage)} ${level} per 1% more ${focusLevel}`;
+    return `${signed(view.effect.estimate)} ${outcome} per 1% more ${focusLevel}`;
   }
   return `${signed(coef.estimate)} ${outcome} ${held}`;
 }

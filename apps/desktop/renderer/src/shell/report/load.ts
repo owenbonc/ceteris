@@ -3,12 +3,15 @@
 import type { LogEntry, Project, Run, RunView, Thread } from '@ceteris/contracts';
 import { columnRecipes, threadOf, type ReportedResult } from '@ceteris/project';
 import { actions } from '../../state';
-import { atDummyValues, helperRequests, type HelperItem, type TestItem } from '../../workflows/regression/shared';
+import { atDummyValues, helperRequests, levelOf, type HelperItem, type TestItem } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
 
 export type RunData = { run: Run; number: number; view: RunView; tests: TestItem[] };
-/** helpers: the reported model's interpretation helpers; binary: its 0/1 regressors, as the engine found them, which they read as groups. */
-export type EstimandData = { thread: Thread; runs: RunData[]; helpers: HelperItem[]; binary: ReadonlySet<string> };
+/**
+ * helpers: the reported model's interpretation helpers; binary: its 0/1 regressors, as the engine found them, which they
+ * read as groups; level: a term before its log, which a 1 percent reading is of.
+ */
+export type EstimandData = { thread: Thread; runs: RunData[]; helpers: HelperItem[]; binary: ReadonlySet<string>; level: (term: string) => string };
 /** reported: each locked estimand's result, for the chance line (5.10). */
 export type ReportData = { project: Project; log: LogEntry[]; version: string; estimands: EstimandData[]; reported: ReportedResult[] };
 
@@ -24,13 +27,14 @@ async function estimandData(project: Project, thread: Thread): Promise<EstimandD
   const locked = own.find((r) => r.id === thread.lockedRunId);
   const dataset = project.datasets.find((d) => d.meta.hash === thread.dataset);
   const focus = locked && focusName(project, thread, locked);
-  if (!locked || !dataset || !focus) return { thread, runs, helpers: [], binary: new Set() };
+  if (!locked || !dataset || !focus) return { thread, runs, helpers: [], binary: new Set(), level: (term) => term };
   const clean = project.pipelines[locked.pipelineHash] ?? dataset.clean;
   const recipes = project.recipes[locked.recipeHash] ?? dataset.terms;
   const binary = new Set(runs.find((r) => r.run.id === locked.id)?.view.binary);
-  const requests = atDummyValues(helperRequests(locked.spec, recipes, columnRecipes(dataset.meta.columns, clean), focus), binary);
+  const loaded = columnRecipes(dataset.meta.columns, clean);
+  const requests = atDummyValues(helperRequests(locked.spec, recipes, loaded, focus), binary);
   const helpers = await Promise.all(requests.map(async (request) => ({ request, view: await actions.runHelper(locked.id, request) })));
-  return { thread, runs, helpers, binary };
+  return { thread, runs, helpers, binary, level: (term) => levelOf(term, recipes, loaded) };
 }
 
 async function reported(project: Project): Promise<ReportedResult[]> {

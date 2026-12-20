@@ -30,9 +30,10 @@ export function helperRequests(
       requests.push({ kind: 'interaction', term, by, interaction: name });
     }
   }
-  // A term whose effect a square's or an interaction's helper reads has no change of one unit, nor has the square or
-  // the product itself, unless it is the variable of interest and nothing else reads it.
-  const readThrough = new Set(requests.map((r) => r.term));
+  // A term whose effect a square's or an interaction's helper reads has no change of one unit, nor has an interaction's
+  // other variable (its coefficient is its effect where the first is 0), nor the square or the product itself, unless it
+  // is the variable of interest and nothing else reads it.
+  const readThrough = new Set(requests.flatMap((r) => (r.kind === 'interaction' ? [r.term, r.by] : [r.term])));
   const compound = (name: string) => ['power', 'interaction'].includes(recipeOf(name)?.kind ?? '');
   const logs = spec.regressors.filter((term) => (isLog(term) || isLog(spec.outcome)) && !readThrough.has(term) && (!compound(term) || term === focus));
   return [...logs.map((term): HelperRequest => ({ kind: 'logs', term })), ...requests];

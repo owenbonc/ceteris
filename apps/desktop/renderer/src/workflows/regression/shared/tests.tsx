@@ -406,8 +406,20 @@ export function TestList({ tests, seLabel, binary, precision }: TestListProps) {
                       {stat}
                       {df && `(${df})`} = {f.stat(row.statistic)}
                     </Td>
-                    <Td num>{f.p(row.p)}</Td>
-                    {oneSided && <Td num>{row.oneSidedP !== undefined && f.p(row.oneSidedP)}</Td>}
+                    <Td num>
+                      <span className="tl-label">p </span>
+                      {f.p(row.p)}
+                    </Td>
+                    {oneSided && (
+                      <Td num>
+                        {row.oneSidedP !== undefined && (
+                          <>
+                            <span className="tl-label">one-sided p </span>
+                            {f.p(row.oneSidedP)}
+                          </>
+                        )}
+                      </Td>
+                    )}
                   </tr>
                 ))}
               </tbody>

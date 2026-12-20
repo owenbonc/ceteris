@@ -11,7 +11,7 @@ import { DecisionBar, StepBody } from '../../ui/card';
 import { Margin, Teach } from '../../ui/explain';
 import { attempt } from '../../ui/failure';
 import { ChoiceGroup, Select, TextField } from '../../ui/fields';
-import { formatCount } from '../../ui/format';
+import { clock, formatCount } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon, type IconName } from '../../ui/icons';
 import { Menu, MenuItem, MenuSeparator } from '../../ui/menu';
@@ -326,7 +326,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
             <span className="est-fixed small muted">
               <Icon name="lock" small />
               {fixed && firstRun
-                ? `Outcome, variable of interest, reading and sign were fixed at the first estimate, ${new Date(firstRun.createdAt).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}`
+                ? `Outcome, variable of interest, reading and sign were fixed at the first estimate, ${clock(firstRun.createdAt)}`
                 : 'Outcome, variable of interest, reading and sign are fixed at the first estimate'}
               <InfoLink entry="question" />
             </span>

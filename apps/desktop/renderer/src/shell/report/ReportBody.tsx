@@ -117,7 +117,7 @@ function Reported({ data, estimand }: { data: ReportData; estimand: EstimandData
 const runSe = (data: RunData) => (data.run.spec.se === 'cluster' ? seChoiceLabel(data.run.spec) : data.run.spec.se);
 
 function Result({ data, estimand, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
-  const { thread, runs, helpers, binary } = estimand;
+  const { thread, runs, helpers, binary, level } = estimand;
   const locked = runs.find((r) => r.run.id === thread.lockedRunId);
   if (!locked) return null;
   const focus = focusName(data.project, thread, locked.run);
@@ -135,7 +135,7 @@ function Result({ data, estimand, precision }: { data: ReportData; estimand: Est
         </p>
       )}
       <div className="rep-table">
-        <ResultsTable runs={[locked.view]} focus={[focus]} precision={precision} footer={<Helpers helpers={helpers} binary={binary} precision={precision} />} />
+        <ResultsTable runs={[locked.view]} focus={[focus]} precision={precision} footer={<Helpers helpers={helpers} binary={binary} level={level} precision={precision} />} />
       </div>
       {locked.tests.length > 0 && (
         <>
@@ -321,7 +321,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
                   'Not looked at'
                 )}
               </Td>
-              <Td>{roleOf(row.run.id, thread, dateAndTime, number)}</Td>
+              <Td>{roleOf(row.run.id, thread, number)}</Td>
             </tr>
           ))}
         </tbody>

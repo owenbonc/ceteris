@@ -27,6 +27,7 @@ const size = (helpers: { request: HelperRequest; view: HelperView }[], estimate 
     focus: 'educ',
     outcome: 'lwage',
     level: 'wage',
+    focusLevel: 'educ',
     binary: false,
   });
 
@@ -127,7 +128,7 @@ describe('the reading on Result (5.7, rule 10)', () => {
 
   test('a 0/1 variable of interest compares its two groups, other things equal, never one more of it (5.7)', () => {
     const female = (helpers: { request: HelperRequest; view: HelperView }[]) =>
-      sizeOf({ coef: { ...coef(-0.2967, 0.0001, significant), term: 'female' }, helpers, focus: 'female', outcome: 'lwage', level: 'wage', binary: true });
+      sizeOf({ coef: { ...coef(-0.2967, 0.0001, significant), term: 'female' }, helpers, focus: 'female', outcome: 'lwage', level: 'wage', focusLevel: 'female', binary: true });
     expect(female([])).toBe('−0.297 lwage for female = 1 against female = 0, other things equal');
     const logs: HelperView = { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: -29.67, ...ci }, exact: { estimate: -25.67, ...ci } };
     expect(female([{ request: { kind: 'logs', term: 'female' }, view: logs }])).toBe('−25.67% wage for female = 1 against female = 0, other things equal');
@@ -153,14 +154,30 @@ describe('the reading on Result (5.7, rule 10)', () => {
     expect(size([{ request: byRoe, view: elasticity }])).toBe('+0.25% wage per 1% more educ at roe = 17.180 (its mean)');
   });
 
-  test('with only the variable of interest logged a square or an interaction reads per 1% more of it, as Check does (5.5)', () => {
+  test('with only the variable of interest logged a square or an interaction reads per 1% more of its level, as Check does (5.5)', () => {
     const lexper = (request: HelperRequest, view: HelperView) =>
-      sizeOf({ coef: { ...coef(1.2, 0.0001, significant), term: 'lexper' }, helpers: [{ request, view }], focus: 'lexper', outcome: 'wage', level: 'wage', binary: false });
+      sizeOf({ coef: { ...coef(1.2, 0.0001, significant), term: 'lexper' }, helpers: [{ request, view }], focus: 'lexper', outcome: 'wage', level: 'wage', focusLevel: 'exper', binary: false });
     const marginal = { estimate: 0.01008, ...ci };
     const square: HelperView = { state: 'shown', kind: 'quadratic', form: 'level-log', at: 2.6, marginal, turningPoint: { estimate: 3, ...ci }, sharePast: 0 };
-    expect(lexper({ kind: 'quadratic', term: 'lexper', square: 'lexpersq' }, square)).toBe('+0.010 wage per 1% more lexper at lexper = 2.600 (its mean)');
+    expect(lexper({ kind: 'quadratic', term: 'lexper', square: 'lexpersq' }, square)).toBe('+0.010 wage per 1% more exper at lexper = 2.600 (its mean)');
     const byFemale: HelperView = { state: 'shown', kind: 'interaction', form: 'level-log', effects: [{ at: 0, estimate: 0.012, ...ci }, { at: 1, estimate: 0.004, ...ci }] };
     const interaction: HelperRequest = { kind: 'interaction', term: 'lexper', by: 'female', interaction: 'lexper_female', at: [0, 1] };
-    expect(lexper(interaction, byFemale)).toBe('+0.012 wage per 1% more lexper at female = 0, +0.004 at female = 1');
+    expect(lexper(interaction, byFemale)).toBe('+0.012 wage per 1% more exper at female = 0, +0.004 at female = 1');
+  });
+
+  test('a 1% change is of the level, so the plain level-log and log-log readings name it; a log with no known level keeps its name', () => {
+    const read = (form: 'level-log' | 'log-log', focusLevel: string) =>
+      sizeOf({
+        coef: { ...coef(1.2, 0.0001, significant), term: 'lexper' },
+        helpers: [{ request: { kind: 'logs', term: 'lexper' }, view: { state: 'shown', kind: 'logs', form, effect: { estimate: 0.012, ...ci } } }],
+        focus: 'lexper',
+        outcome: form === 'log-log' ? 'lwage' : 'wage',
+        level: 'wage',
+        focusLevel,
+        binary: false,
+      });
+    expect(read('level-log', 'exper')).toBe('+0.012 wage per 1% more exper');
+    expect(read('log-log', 'exper')).toBe('+0.01% wage per 1% more exper');
+    expect(read('level-log', 'lexper')).toBe('+0.012 wage per 1% more lexper');
   });
 });
