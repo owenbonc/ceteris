@@ -6,13 +6,12 @@ import type { Dataset, LogEntry } from '@ceteris/contracts';
 import { chanceLines, columnName, countLine, estimandMarking, modelLabel, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
 import type { ReactNode } from 'react';
 import { Teach } from '../../ui/explain';
-import { formatCount, formatPercent } from '../../ui/format';
+import { dateAndTime, formatCount, formatPercent } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { Table, Td, Th } from '../../ui/table';
 import { CARDS, type CardId } from '../../workflows/regression/check';
 import { Helpers, Num, ResultsTable, TestList, formats, robustnessSummary, rowName, seChoiceLabel, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
-import { clock } from '../history/History';
 import { focusName } from '../history/runs';
 import { CopyTableButton } from './copy';
 import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
@@ -71,7 +70,7 @@ function Question({ data, estimand }: { data: ReportData; estimand: EstimandData
         Asked on {dataset?.meta.name ?? 'no dataset yet'} · outcome {nameIn(dataset, e.outcome)} · variable of interest {nameIn(dataset, e.focus)}
         {e.unit && ` · unit ${e.unit}`}
         {e.reading && ` · ${e.reading === 'causal' ? 'causal' : 'association'} reading`}
-        {e.expected && ` · expected sign ${SIGNS[e.expected.sign]}${e.expected.why ? ` (“${e.expected.why}”)` : ''}, set ${clock(e.expected.at)}`}
+        {e.expected && ` · expected sign ${SIGNS[e.expected.sign]}${e.expected.why ? ` (“${e.expected.why}”)` : ''}, set ${dateAndTime(e.expected.at)}`}
       </p>
       <p className="small">{markingLine(estimandMarking(log, thread.id), question)}</p>
       {e.reading === 'association' && <Teach>A descriptive association: the report claims no effect of holding other things fixed.</Teach>}
@@ -101,7 +100,7 @@ function Reported({ data, estimand }: { data: ReportData; estimand: EstimandData
         <InfoLink entry="label" />
       </p>
       <p className="small">
-        Locked at {clock(lockEntry.at)}.
+        Locked at {dateAndTime(lockEntry.at)}.
         {label.kind === 'chosen-after' &&
           ` ${String(label.looked)} of the ${String(label.of)} runs made before that lock had been looked at; the ${String(label.of)} include this model.`}
       </p>
@@ -258,7 +257,7 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
         {list(
           changes.map((c, i) => (
             <li key={i}>
-              {blockLine(c.block)} · {c.change} at {clock(c.at)}
+              {blockLine(c.block)} · {c.change} at {dateAndTime(c.at)}
             </li>
           )),
         )}
@@ -272,7 +271,7 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
             releases.map((r, i) => (
               <li key={i}>
                 {nameIn(r.dataset, r.column)} {r.released ? 'released' : 'hidden again'}
-                {r.cleared && `: the ${r.cleared === 'focus' ? 'variable of interest' : 'dataset'} changed`} at {clock(r.at)}
+                {r.cleared && `: the ${r.cleared === 'focus' ? 'variable of interest' : 'dataset'} changed`} at {dateAndTime(r.at)}
               </li>
             )),
           )}
@@ -316,13 +315,13 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
               <Td className="tn">
                 {row.run.lookedAt ? (
                   <>
-                    <Icon name="eye" small /> {clock(row.run.lookedAt)}
+                    <Icon name="eye" small /> {dateAndTime(row.run.lookedAt)}
                   </>
                 ) : (
                   'Not looked at'
                 )}
               </Td>
-              <Td>{roleOf(row.run.id, thread, clock, number)}</Td>
+              <Td>{roleOf(row.run.id, thread, dateAndTime, number)}</Td>
             </tr>
           ))}
         </tbody>

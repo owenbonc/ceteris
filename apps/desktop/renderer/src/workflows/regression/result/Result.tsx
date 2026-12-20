@@ -37,6 +37,7 @@ import {
   type TestItem,
   type TestOf,
 } from '../shared';
+import '../model/model.css';
 import { LockedBar, NoLockedModel, focusIn, seOf } from './locked';
 import { conclusionOf, foundSign, signWord, sizeOf } from './reading';
 
@@ -208,63 +209,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               (reading('display') ?? <p className="result-wait muted">The result on {focus} shows once this model’s look is logged: lock it on Check.</p>)
             )}
           </Card>
-          <div className="result-lower">
-            <Card
-              className="result-tests"
-              title={
-                <>
-                  Hypothesis tests <span className="result-sub muted">about {focus} · two-sided</span>
-                </>
-              }
-              actions={
-                <IconButton
-                  icon="plus"
-                  label="New test"
-                  aria-haspopup="dialog"
-                  disabled={!coef}
-                  onClick={() => {
-                    setBuilder('value');
-                  }}
-                />
-              }
-              onExpand={
-                shownTests.length > 0
-                  ? () => {
-                      setExpanded('tests');
-                    }
-                  : undefined
-              }
-            >
-              {shownTests.length > 0 ? (
-                <div className="result-tests-scroll">
-                  <TestList tests={shownTests} seLabel={seLabel} binary={binary} />
-                </div>
-              ) : (
-                coef && (
-                  <ul className="result-asks">
-                    <li className="small muted">No tests about {focus} yet.</li>
-                    {ASKS.map((a) => (
-                      <li key={a.ask}>
-                        <button
-                          type="button"
-                          className="result-ask"
-                          aria-haspopup="dialog"
-                          onClick={() => {
-                            setBuilder(a.ask);
-                          }}
-                        >
-                          <span>
-                            {a.question}
-                            <span className="small muted">{a.test}</span>
-                          </span>
-                          <Icon name="chev" small />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )
-              )}
-            </Card>
+          <div className="result-lower model-results">
             <Card
               className="result-table"
               title="Full table"
@@ -296,6 +241,64 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
                 </div>
               )}
             </Card>
+            <div className="model-side">
+              <Card
+                className="spec-card"
+                title={
+                  <>
+                    Hypothesis tests <span className="result-sub muted">about {focus} · two-sided</span>
+                  </>
+                }
+                actions={
+                  <IconButton
+                    icon="plus"
+                    label="New test"
+                    aria-haspopup="dialog"
+                    disabled={!coef}
+                    onClick={() => {
+                      setBuilder('value');
+                    }}
+                  />
+                }
+                onExpand={
+                  shownTests.length > 0
+                    ? () => {
+                        setExpanded('tests');
+                      }
+                    : undefined
+                }
+              >
+                {shownTests.length > 0 ? (
+                  <div className="spec-scroll">
+                    <TestList tests={shownTests} seLabel={seLabel} binary={binary} />
+                  </div>
+                ) : (
+                  coef && (
+                    <ul className="spec-asks">
+                      <li className="small muted spec-none">No tests about {focus} yet.</li>
+                      {ASKS.map((a) => (
+                        <li key={a.ask}>
+                          <button
+                            type="button"
+                            className="spec-ask"
+                            aria-haspopup="dialog"
+                            onClick={() => {
+                              setBuilder(a.ask);
+                            }}
+                          >
+                            <span>
+                              {a.question}
+                              <span className="small muted">{a.test}</span>
+                            </span>
+                            <Icon name="chev" small />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )
+                )}
+              </Card>
+            </div>
             {builder && (
               <TestBuilder
                 terms={locked.spec.regressors}

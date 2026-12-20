@@ -167,6 +167,9 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
   await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
   await expect(row('MLR.1 Linear').getByRole('img').first()).not.toHaveAccessibleName('Not checked');
   await expect(row('MLR.2 Random').getByRole('img').first()).toHaveAccessibleName("Can't be tested");
+  // HC1 makes normality unneeded, so MLR.6 looks fine whatever Jarque-Bera finds (5.6).
+  await expect(row('MLR.6 Normality').getByRole('img').first()).toHaveAccessibleName('Looks fine');
+  await expect(row('MLR.1 Linear').locator('.check-sub')).toHaveText('functional form (RESET)');
   await expect(row('Influential points')).toContainText('above the cut-off');
   // Rule 5: the bar shows the precision only. educ's estimate in Example 7.6's sort of model is near 0.08; no estimate is offered.
   const bar = page.locator('.decision-bar');
@@ -206,6 +209,9 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
   await peek().getByRole('radio', { name: 'Together' }).click();
   await expect(peek()).toContainText('Likely upward bias');
   await peek().getByRole('textbox', { name: 'Note for the report' }).fill('No ability measure in WAGE1.');
+  // A reasoning card's primary is the mark; it has no Done, and opening it marked nothing.
+  await expect(peek().getByRole('button', { name: 'Done' })).toHaveCount(0);
+  await expect(peek().getByRole('button', { name: 'Mark as reasoned through' })).not.toBeFocused();
   await peek().getByRole('button', { name: 'Mark as reasoned through' }).click();
   await expect(peek().getByRole('button', { name: 'Reasoned through' })).toHaveAttribute('aria-pressed', 'true');
   await shoot('ovb');

@@ -90,10 +90,11 @@ function Verdict({ saved, children }: { saved: Saved; children: ReactNode }) {
   );
 }
 
-/** The footer's mark: the symbol changes only when it is pressed, and pressing again takes the mark back. */
+/** The footer's primary until pressed: the symbol changes only when it is pressed, and pressing again takes the mark back. */
 export function MarkReasoned({ saved }: { saved: Saved }) {
   return (
     <Button
+      variant={saved.reasoned ? 'secondary' : 'primary'}
       icon="pen"
       aria-pressed={saved.reasoned}
       onClick={() => {

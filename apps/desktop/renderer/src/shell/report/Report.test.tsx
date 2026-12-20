@@ -6,7 +6,7 @@ import { channels, type Channel, type ModelSpec, type Project } from '@ceteris/c
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { formatP, formatR2, formatStat, formatValue } from '../../ui/format';
+import { dateAndTime, formatP, formatR2, formatStat, formatValue } from '../../ui/format';
 
 const hash = 'a'.repeat(64);
 const other = 'e'.repeat(64);
@@ -434,6 +434,15 @@ describe('Report', () => {
     expect(models.getByText(/^Locked .*, then changed$/)).toBeTruthy();
   });
 
+  test('the lock line carries its date even on the day of the lock, since a report is read on other days (5.10)', async () => {
+    const threadId = await ready();
+    await store.actions.lock(threadId, await run(threadId, ['educ', 'exper']), []);
+    await report(threadId);
+    const at = project().threads.find((t) => t.id === threadId)?.lockLog.at(-1)?.at ?? '';
+    expect(new Date(at).toDateString()).toBe(new Date().toDateString());
+    expect(screen.getByText(`Locked at ${dateAndTime(at)}.`)).toBeTruthy();
+  });
+
   test('a model chosen after looking carries its count and the reason for switching, or "no reason given"', async () => {
     const threadId = await ready();
     const a = await run(threadId, ['educ', 'exper']);
@@ -736,6 +745,8 @@ describe('the Export submenu', () => {
       ['Does schooling raise wages.html', 'html'],
       ['analysis.py', 'python'],
     ]);
+    const lockedAt = project().threads.find((t) => t.id === threadId)?.lockLog.at(-1)?.at ?? '';
+    expect(saved[0]?.content).toContain(`Locked at ${dateAndTime(lockedAt)}.`);
     expect(saved[0]?.content).not.toContain('Does experience raise wages?');
     expect(saved[1]?.content).toContain('Does experience raise wages?');
     for (const file of saved.slice(0, 2)) for (const secret of shown(2)) expect(file.content).not.toContain(secret);

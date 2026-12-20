@@ -8,7 +8,7 @@ type Names = { focus: string; outcome: string };
 export const LIST_NOTES: Note[] = [
   [
     'Reading the list',
-    "Each row is one assumption behind your estimate. A ticked circle means the test found no evidence against it, never that it is confirmed. Some can't be tested with data; for those you reason it through, and their best status is reasoned through.",
+    "Each row is one assumption behind your estimate. A ticked circle means the test found no evidence against it, never that it is confirmed; for normality it can also mean your SEs don't need it, and the card shows what the test found. Some can't be tested with data; for those you reason it through, and their best status is reasoned through.",
   ],
   [
     'Minimum detectable effect',

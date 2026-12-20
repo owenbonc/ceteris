@@ -393,7 +393,8 @@ describe('Check', () => {
     await settled();
     expect(statusOf('MLR.1 Linear')).toBe('Looks fine');
     expect(statusOf('MLR.5 Homo')).toBe('Violated');
-    expect(statusOf('MLR.6 Normality')).toBe('Violated');
+    // HC1 makes normality unneeded, so Jarque-Bera's rejection stays inside the card (5.6).
+    expect(statusOf('MLR.6 Normality')).toBe('Looks fine');
     expect(statusOf('MLR.3 No perfect')).toBe('Looks fine');
     expect(statusOf('MLR.2 Random')).toBe("Can't be tested");
     expect(statusOf('MLR.4 Zero')).toBe("Can't be tested");
@@ -412,6 +413,54 @@ describe('Check', () => {
     const card = await screen.findByRole('dialog');
     expect(card.textContent).toContain('RESET rejects the functional form (p\u00a0=\u00a00.003, n\u00a0=\u00a0526). A square, a log or an interaction may be missing; the model is still linear in its parameters.');
     expect(within(card).queryByRole('heading', { name: /^Tests?$/ })).toBeNull();
+  });
+
+  test("5.6: MLR.6 looks fine on a Jarque-Bera rejection only when normality isn't needed; the card still leads with the rejection", async () => {
+    p = { jarqueBera: { p: 0.0001, rejects: true } };
+    const threadId = await ready();
+    const lock = vi.spyOn(store.actions, 'lock');
+    const robust = show(threadId);
+    await settled();
+    expect(statusOf('MLR.6 Normality')).toBe('Looks fine');
+    expect(row('MLR.6 Normality').textContent).toContain('Not needed: robust SEs, 526 rows');
+    const user = userEvent.setup();
+    await user.click(row('MLR.6 Normality'));
+    const card = await screen.findByRole('dialog');
+    expect(card.querySelector('.peek-title [role="img"]')?.getAttribute('aria-label')).toBe('Looks fine');
+    expect(card.querySelector('.read')?.textContent).toBe('Jarque-Bera rejects normal residuals. Not needed: robust SEs.');
+    expect(card.textContent).toContain('Skewness of the residuals');
+    expect(card.textContent).toContain('Kurtosis of the residuals');
+    expect(within(card).getByText('Q-Q plot of the residuals')).toBeTruthy();
+    await user.keyboard('{Escape}');
+    // The lock records the same status: MLR.6 isn't open.
+    await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).not.toContain('MLR.6');
+    await user.click(within(dialog).getByRole('button', { name: 'Lock anyway' }));
+    await waitFor(() => {
+      expect(lock).toHaveBeenCalledTimes(1);
+    });
+    expect(lock.mock.calls[0]?.[2]).toEqual(['mlr2', 'mlr4']);
+    robust.unmount();
+
+    // Classical SEs with no HC3 column: normality is needed, so the status follows the test.
+    await store.actions.unlock(threadId);
+    await store.actions.estimate(threadId, { ...model(['educ', 'exper']), se: 'classical' });
+    show(threadId);
+    await settled();
+    expect(statusOf('MLR.6 Normality')).toBe('Violated');
+    expect(row('MLR.6 Normality').textContent).toContain('Matters for classical SEs in small samples');
+  });
+
+  test('5.6: classical SEs in a small-sample estimand: the conclusion follows HC3, so normality is not needed', async () => {
+    n = 120;
+    p = { jarqueBera: { p: 0.0001, rejects: true } };
+    const threadId = await ready();
+    await store.actions.estimate(threadId, { ...model(['educ', 'exper']), se: 'classical' });
+    show(threadId);
+    await settled();
+    expect(statusOf('MLR.6 Normality')).toBe('Looks fine');
+    expect(row('MLR.6 Normality').textContent).toContain('Not needed: robust SEs, 120 rows');
   });
 
   test('5.6: the MLR.5 card says robust SEs handle a rejection, and MLR.6 says what inference rests on whatever the test found', async () => {
@@ -769,6 +818,17 @@ describe('Check', () => {
     await act(() => estimated);
   });
 
+  test("5.6: MLR.1 keeps Wooldridge's name, with the quiet subtitle on its row and its card", async () => {
+    show(await ready());
+    await settled();
+    expect(row('MLR.1 Linear').querySelector('.check-name')?.textContent).toBe('MLR.1 Linear in parametersfunctional form (RESET)');
+    expect(row('MLR.1 Linear').querySelector('.check-sub')?.textContent).toBe('functional form (RESET)');
+    expect(document.querySelectorAll('.check-item .check-sub')).toHaveLength(1);
+    await userEvent.setup().click(row('MLR.1 Linear'));
+    await screen.findByRole('dialog');
+    expect(peekTitle()).toContain('MLR.1 Linear in parametersfunctional form (RESET)');
+  });
+
   test('the up and down keys leave the cards alone while an expanded view is open on top', async () => {
     const threadId = await ready();
     show(threadId);
@@ -782,6 +842,72 @@ describe('Check', () => {
     await user.keyboard('{ArrowDown}');
     await closeExpanded(user);
     expect(peekTitle()).toContain('MLR.1 Linear in parameters');
+  });
+
+  test("rule 7: a reasoning card's primary is Mark as reasoned through, with no Done; only the user's press marks it", async () => {
+    const threadId = await ready();
+    show(threadId);
+    await settled();
+    const user = userEvent.setup();
+    const footer = () => [...(screen.getByRole('dialog').querySelector('.peek-foot')?.querySelectorAll('button') ?? [])];
+    const reasoned = (card: string) => written?.threads[0]?.cards.find((c) => c.card === card)?.status === 'reasoned';
+    // A testable card keeps Fix in Model and the primary Done.
+    row('MLR.1 Linear').focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('dialog');
+    expect(footer().map((b) => b.textContent)).toEqual(['Fix in Model', 'Done']);
+    expect(footer().at(-1)?.className).toContain('btn-primary');
+    // Down twice reaches MLR.2: Done is gone, focus stays in the panel and never rests on the mark.
+    await user.keyboard('{ArrowDown}{ArrowDown}');
+    await waitFor(() => {
+      expect(peekTitle()).toContain('MLR.2 Random sampling');
+    });
+    for (const card of ['mlr2', 'mlr4'] as const) {
+      const mark = within(screen.getByRole('dialog')).getByRole('button', { name: 'Mark as reasoned through' });
+      expect(within(screen.getByRole('dialog')).queryByRole('button', { name: 'Done' })).toBeNull();
+      expect(footer().at(-1)).toBe(mark);
+      expect(mark.className).toContain('btn-primary');
+      expect(mark.getAttribute('aria-pressed')).toBe('false');
+      expect(mark).not.toHaveProperty('disabled', true);
+      expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
+      expect(document.activeElement).not.toBe(mark);
+      // Opening and moving onto the card marks nothing.
+      expect(reasoned(card === 'mlr2' ? 'mlr2' : 'mlr4-omitted')).toBe(false);
+      expect(statusOf(card === 'mlr2' ? 'MLR.2 Random' : 'MLR.4 Zero')).toBe("Can't be tested");
+      if (card === 'mlr2') await user.keyboard('{ArrowDown}');
+      await waitFor(() => {
+        expect(peekTitle()).toContain('MLR.4 Zero');
+      });
+    }
+    // Marked, it shows today's marked state, still with no Done.
+    await user.keyboard('{ArrowUp}');
+    await waitFor(() => {
+      expect(peekTitle()).toContain('MLR.2 Random sampling');
+    });
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Mark as reasoned through' }));
+    await waitFor(() => {
+      expect(reasoned('mlr2')).toBe(true);
+    });
+    const marked = within(screen.getByRole('dialog')).getByRole('button', { name: 'Reasoned through' });
+    expect(marked.getAttribute('aria-pressed')).toBe('true');
+    expect(marked.className).not.toContain('btn-primary');
+    expect(within(screen.getByRole('dialog')).queryByRole('button', { name: 'Done' })).toBeNull();
+    expect(statusOf('MLR.2 Random')).toBe('Reasoned through');
+    // Escape still closes a reasoning card and returns focus to its row.
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(document.activeElement).toBe(row('MLR.2 Random'));
+    // Opened straight from its row, MLR.4 puts focus in the panel, never on the mark.
+    row('MLR.4 Zero').focus();
+    await user.keyboard('{Enter}');
+    const peek = await screen.findByRole('dialog');
+    await waitFor(() => {
+      expect(peek.contains(document.activeElement)).toBe(true);
+    });
+    expect(document.activeElement).not.toBe(within(peek).getByRole('button', { name: 'Mark as reasoned through' }));
+    expect(reasoned('mlr4-omitted')).toBe(false);
   });
 
   test("criterion 13: each reasoning card's required content is there, and answers save with the estimand", async () => {
