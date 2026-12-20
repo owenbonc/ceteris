@@ -129,7 +129,12 @@ function CheckStep({
   const [busy, setBusy] = useState(false);
   const rows = useRef(new Map<CardId, HTMLButtonElement>());
   const back = useRef<HTMLElement | null>(null);
-  const done = useRef<HTMLButtonElement>(null);
+  // Where focus lands in the peek: Done on a testable card; on a reasoning card, which has no Done, the card's content,
+  // never the mark (a stray Enter would press it) nor the title's status (its tooltip would take the first Escape).
+  const landing = useRef<HTMLElement | null>(null);
+  const land = (node: HTMLElement | null) => {
+    landing.current = node;
+  };
   const { explanations } = useSettings();
 
   useEffect(() => {
@@ -225,10 +230,9 @@ function CheckStep({
   if (open !== null) back.current = rows.current.get(open) ?? null;
 
   // Moving to another card can unmount what had focus; focus stays in the peek, so Escape and the keys keep working.
-  // A reasoning card has no Done; focus falls back to the panel, never to the mark, which a stray Enter would press.
   useEffect(() => {
     const popup = document.querySelector<HTMLElement>('.peek');
-    if (open !== null && popup && !popup.contains(document.activeElement)) (done.current ?? popup).focus();
+    if (open !== null && popup && !popup.contains(document.activeElement)) landing.current?.focus();
   }, [open]);
 
   // Up and down move between cards without closing, unless a control that uses those keys has focus.
@@ -425,7 +429,7 @@ function CheckStep({
         onOpenChange={(next) => {
           if (!next) setOpen(null);
         }}
-        initialFocus={done}
+        initialFocus={landing}
         finalFocus={back}
         title={
           open && (
@@ -467,7 +471,7 @@ function CheckStep({
               {open === 'mlr4' && <MarkReasoned saved={savedCard(thread.id, thread.cards, tab)} />}
               {open !== 'mlr2' && open !== 'mlr4' && (
                 <Button
-                  ref={done}
+                  ref={land}
                   variant="primary"
                   onClick={() => {
                     setOpen(null);
@@ -481,7 +485,11 @@ function CheckStep({
         }
       >
         {open && (
-          <div className={cx('peek-wrap', explanations === 'detailed' && 'peek-cols')}>
+          <div
+            ref={open === 'mlr2' || open === 'mlr4' ? land : undefined}
+            tabIndex={-1}
+            className={cx('peek-wrap', explanations === 'detailed' && 'peek-cols')}
+          >
             <div className="peek-main">
               {open === 'mlr4' && <Tabs value={tab} onChange={setTab} />}
               <CardBody

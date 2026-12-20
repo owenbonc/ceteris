@@ -158,6 +158,9 @@
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+.peek-wrap:focus {
+  outline: none;
+}
 .peek-wrap {
   flex: 1;
   min-height: 0;
