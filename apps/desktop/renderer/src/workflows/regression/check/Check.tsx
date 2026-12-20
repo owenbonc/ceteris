@@ -225,9 +225,10 @@ function CheckStep({
   if (open !== null) back.current = rows.current.get(open) ?? null;
 
   // Moving to another card can unmount what had focus; focus stays in the peek, so Escape and the keys keep working.
+  // A reasoning card has no Done, so the panel itself takes focus rather than the mark, which a stray Enter would press.
   useEffect(() => {
     const popup = document.querySelector<HTMLElement>('.peek');
-    if (open !== null && popup && !popup.contains(document.activeElement)) done.current?.focus();
+    if (open !== null && popup && !popup.contains(document.activeElement)) (done.current ?? popup).focus();
   }, [open]);
 
   // Up and down move between cards without closing, unless a control that uses those keys has focus.
@@ -464,15 +465,17 @@ function CheckStep({
               {(open === 'mlr1' || open === 'mlr5') && <Button onClick={fixInModel}>Fix in Model</Button>}
               {open === 'mlr2' && <MarkReasoned saved={savedCard(thread.id, thread.cards, 'mlr2')} />}
               {open === 'mlr4' && <MarkReasoned saved={savedCard(thread.id, thread.cards, tab)} />}
-              <Button
-                ref={done}
-                variant="primary"
-                onClick={() => {
-                  setOpen(null);
-                }}
-              >
-                Done
-              </Button>
+              {open !== 'mlr2' && open !== 'mlr4' && (
+                <Button
+                  ref={done}
+                  variant="primary"
+                  onClick={() => {
+                    setOpen(null);
+                  }}
+                >
+                  Done
+                </Button>
+              )}
             </>
           )
         }

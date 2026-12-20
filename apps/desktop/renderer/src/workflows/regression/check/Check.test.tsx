@@ -844,6 +844,72 @@ describe('Check', () => {
     expect(peekTitle()).toContain('MLR.1 Linear in parameters');
   });
 
+  test("rule 7: a reasoning card's primary is Mark as reasoned through, with no Done; only the user's press marks it", async () => {
+    const threadId = await ready();
+    show(threadId);
+    await settled();
+    const user = userEvent.setup();
+    const footer = () => [...(screen.getByRole('dialog').querySelector('.peek-foot')?.querySelectorAll('button') ?? [])];
+    const reasoned = (card: string) => written?.threads[0]?.cards.find((c) => c.card === card)?.status === 'reasoned';
+    // A testable card keeps Fix in Model and the primary Done.
+    row('MLR.1 Linear').focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('dialog');
+    expect(footer().map((b) => b.textContent)).toEqual(['Fix in Model', 'Done']);
+    expect(footer().at(-1)?.className).toContain('btn-primary');
+    // Down twice reaches MLR.2: Done is gone, focus stays in the panel and never rests on the mark.
+    await user.keyboard('{ArrowDown}{ArrowDown}');
+    await waitFor(() => {
+      expect(peekTitle()).toContain('MLR.2 Random sampling');
+    });
+    for (const card of ['mlr2', 'mlr4'] as const) {
+      const mark = within(screen.getByRole('dialog')).getByRole('button', { name: 'Mark as reasoned through' });
+      expect(within(screen.getByRole('dialog')).queryByRole('button', { name: 'Done' })).toBeNull();
+      expect(footer().at(-1)).toBe(mark);
+      expect(mark.className).toContain('btn-primary');
+      expect(mark.getAttribute('aria-pressed')).toBe('false');
+      expect(mark).not.toHaveProperty('disabled', true);
+      expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
+      expect(document.activeElement).not.toBe(mark);
+      // Opening and moving onto the card marks nothing.
+      expect(reasoned(card === 'mlr2' ? 'mlr2' : 'mlr4-omitted')).toBe(false);
+      expect(statusOf(card === 'mlr2' ? 'MLR.2 Random' : 'MLR.4 Zero')).toBe("Can't be tested");
+      if (card === 'mlr2') await user.keyboard('{ArrowDown}');
+      await waitFor(() => {
+        expect(peekTitle()).toContain('MLR.4 Zero');
+      });
+    }
+    // Marked, it shows today's marked state, still with no Done.
+    await user.keyboard('{ArrowUp}');
+    await waitFor(() => {
+      expect(peekTitle()).toContain('MLR.2 Random sampling');
+    });
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Mark as reasoned through' }));
+    await waitFor(() => {
+      expect(reasoned('mlr2')).toBe(true);
+    });
+    const marked = within(screen.getByRole('dialog')).getByRole('button', { name: 'Reasoned through' });
+    expect(marked.getAttribute('aria-pressed')).toBe('true');
+    expect(marked.className).not.toContain('btn-primary');
+    expect(within(screen.getByRole('dialog')).queryByRole('button', { name: 'Done' })).toBeNull();
+    expect(statusOf('MLR.2 Random')).toBe('Reasoned through');
+    // Escape still closes a reasoning card and returns focus to its row.
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(document.activeElement).toBe(row('MLR.2 Random'));
+    // Opened straight from its row, MLR.4 puts focus in the panel, never on the mark.
+    row('MLR.4 Zero').focus();
+    await user.keyboard('{Enter}');
+    const peek = await screen.findByRole('dialog');
+    await waitFor(() => {
+      expect(peek.contains(document.activeElement)).toBe(true);
+    });
+    expect(document.activeElement).not.toBe(within(peek).getByRole('button', { name: 'Mark as reasoned through' }));
+    expect(reasoned('mlr4-omitted')).toBe(false);
+  });
+
   test("criterion 13: each reasoning card's required content is there, and answers save with the estimand", async () => {
     const threadId = await ready();
     show(threadId);
