@@ -111,9 +111,10 @@ function Fold({ name, open, onToggle }: { name: string; open: boolean; onToggle:
 
 /**
  * An estimand's row opens the step last open in it (4.1); clicked while the user is in it, it folds or unfolds its steps,
- * as the open project's row does, and its arrow folds it from anywhere. Its steps start at Estimand, its page.
+ * as the open project's row does, and its arrow folds it from anywhere. Its steps start at Estimand, its page. named: the
+ * project has two or more datasets, so the row names its own.
  */
-function EstimandRow({ entry, route, open, last, onToggle }: { entry: EstimandEntry; route: Route; open: boolean; last: string | undefined; onToggle: () => void }) {
+function EstimandRow({ entry, named, route, open, last, onToggle }: { entry: EstimandEntry; named: boolean; route: Route; open: boolean; last: string | undefined; onToggle: () => void }) {
   const go = (step: EstimandStep) => { actions.navigate({ screen: 'estimand', threadId: entry.id, step }); };
   if (entry.writing) {
     const onPage = entry.here && route.screen === 'estimand' && route.step === 'estimand';
@@ -121,7 +122,6 @@ function EstimandRow({ entry, route, open, last, onToggle }: { entry: EstimandEn
       <button type="button" className={cx('stg', 'qe', 'qsk', onPage && 'cur')} aria-current={onPage ? 'page' : undefined} aria-label="New estimand, being written" onClick={() => { go('estimand'); }}>
         <span className="qt" aria-hidden="true">
           <span className="skeleton skq" />
-          <span className="skeleton skc" />
         </span>
       </button>
     );
@@ -143,20 +143,14 @@ function EstimandRow({ entry, route, open, last, onToggle }: { entry: EstimandEn
         <span className="qt">
           <span className="qh">
             <span className="ql">{entry.question}</span>
-            <Fold name={entry.question} open={open} onToggle={onToggle} />
-          </span>
-          <span className="qm">
-            {entry.dataset && (
-              <span className="chip chip-xs" title={entry.dataset}>
-                {entry.dataset}
-              </span>
-            )}
             {entry.exploratory && (
               <span className="xpl" aria-hidden="true">
                 <Icon name="compass" small />
               </span>
             )}
+            <Fold name={entry.question} open={open} onToggle={onToggle} />
           </span>
+          {named && entry.dataset && <span className="qm">{entry.dataset}</span>}
         </span>
       </div>
       {open && (
@@ -204,7 +198,6 @@ function ProjectTree({ view, onToggle }: { view: ProjectView; onToggle: (key: st
                     else go(rowStep(d.steps, view.last[d.hash], 'data'));
                   }}
                 />
-                <Icon name="file" small />
                 <span className="nm">{d.name}</span>
                 <Fold name={d.name} open={isOpen(d.hash)} onToggle={() => { onToggle(d.hash); }} />
               </div>
@@ -228,7 +221,7 @@ function ProjectTree({ view, onToggle }: { view: ProjectView; onToggle: (key: st
           plus={<IconButton icon="plus" size="sm" label="New estimand" className="gplus" onClick={() => { attempt(actions.newEstimand('', only)); }} />}
         >
           {tree.estimands.map((entry) => (
-            <EstimandRow key={entry.id} entry={entry} route={route} open={isOpen(entry.id)} last={view.last[entry.id]} onToggle={() => { onToggle(entry.id); }} />
+            <EstimandRow key={entry.id} entry={entry} named={tree.datasets.length > 1} route={route} open={isOpen(entry.id)} last={view.last[entry.id]} onToggle={() => { onToggle(entry.id); }} />
           ))}
         </Section>
       )}
@@ -722,14 +715,13 @@ function Expanded({
         </div>
         {(naming?.kind === 'group' || shown.groups.length > 0) && (
           <div className="psec">
-            {naming?.kind === 'group' && <NameField icon="folder" value="New group" label="Name the new group" hint="Enter creates it, Escape cancels" onDone={finishGroup} />}
+            {naming?.kind === 'group' && <NameField value="New group" label="Name the new group" hint="Enter creates it, Escape cancels" onDone={finishGroup} />}
             {shown.groups.map(({ group, projects, count }) => {
               const isOpen = openGroups.has(group.id);
               return (
                 <GroupBlock key={group.id} id={`group:${group.id}`} label={group.name} valid={active !== null && active.groupId !== group.id}>
                   {naming?.kind === 'renameGroup' && naming.groupId === group.id ? (
                     <NameField
-                      icon="folder"
                       value={group.name}
                       label={`Rename the group ${group.name}`}
                       hint="Enter saves, Escape cancels"
@@ -742,7 +734,6 @@ function Expanded({
                   ) : (
                     <div className="sessrow hover-row" onContextMenu={rowMenu(() => { setGroupMenu(group.id); })}>
                       <button type="button" className="nav gh" data-row={group.id} aria-expanded={isOpen} onClick={() => { toggleGroup(group.id); }}>
-                        <Icon name="folder" />
                         <span className="nm">{group.name}</span>
                         <Icon name="chev" small className="tw" />
                         {/* A closed group's count, which steps aside for the dots and plus. */}
