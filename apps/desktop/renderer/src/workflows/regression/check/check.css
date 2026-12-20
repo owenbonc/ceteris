@@ -61,6 +61,14 @@
 .check-name {
   font-weight: 600;
 }
+.check-sub {
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  font-weight: 400;
+}
+.check-name .check-sub {
+  display: block;
+}
 .check-found {
   color: var(--ink-2);
   font-size: var(--text-sm);

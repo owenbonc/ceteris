@@ -10,6 +10,8 @@ export type ReasoningId = 'mlr4-omitted' | 'mlr4-measurement' | 'mlr4-proxy' | '
 
 type Card = {
   name: string;
+  /** A quiet line under the name, where the textbook's name hides what the card tests. */
+  subtitle?: string;
   /** The diagnostics a testable card's status follows. */
   tests: TestKind[];
   /** What breaks if the assumption fails, in one line (5.6). */
@@ -17,13 +19,12 @@ type Card = {
 };
 
 export const CARDS: Record<CardId, Card> = {
-  mlr1: { name: 'MLR.1 Linear in parameters', tests: ['reset'], fails: 'the estimates describe the wrong shape, so they are biased' },
+  mlr1: { name: 'MLR.1 Linear in parameters', subtitle: 'functional form (RESET)', tests: ['reset'], fails: 'the estimates describe the wrong shape, so they are biased' },
   mlr3: { name: 'MLR.3 No perfect collinearity', tests: [], fails: "the model can't be estimated at all" },
   mlr2: { name: 'MLR.2 Random sampling', tests: [], fails: 'cut on the outcome: biased. Cut on a regressor in the model: fine' },
   mlr4: { name: 'MLR.4 Zero conditional mean', tests: [], fails: "the estimate is biased, and more data doesn't fix it" },
   mlr5: {
     name: 'MLR.5 Homoskedasticity',
-   
     tests: ['breuschPagan', 'white'],
     fails: 'classical SEs and every test built on them are wrong. The estimates stay unbiased',
   },

@@ -818,6 +818,17 @@ describe('Check', () => {
     await act(() => estimated);
   });
 
+  test("5.6: MLR.1 keeps Wooldridge's name, with the quiet subtitle on its row and its card", async () => {
+    show(await ready());
+    await settled();
+    expect(row('MLR.1 Linear').querySelector('.check-name')?.textContent).toBe('MLR.1 Linear in parametersfunctional form (RESET)');
+    expect(row('MLR.1 Linear').querySelector('.check-sub')?.textContent).toBe('functional form (RESET)');
+    expect(document.querySelectorAll('.check-item .check-sub')).toHaveLength(1);
+    await userEvent.setup().click(row('MLR.1 Linear'));
+    await screen.findByRole('dialog');
+    expect(peekTitle()).toContain('MLR.1 Linear in parametersfunctional form (RESET)');
+  });
+
   test('the up and down keys leave the cards alone while an expanded view is open on top', async () => {
     const threadId = await ready();
     show(threadId);

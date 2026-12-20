@@ -330,7 +330,10 @@ function CheckStep({
                           <Icon name="pin" />
                         </span>
                       )}
-                      <span className="check-name">{CARDS[card].name}</span>
+                      <span className="check-name">
+                        {CARDS[card].name}
+                        {CARDS[card].subtitle && <span className="check-sub">{CARDS[card].subtitle}</span>}
+                      </span>
                       <span className="check-found tn">{found || (view ? '' : <Skeleton width={120} />)}</span>
                       <Icon name="chev" small />
                     </button>
@@ -428,6 +431,7 @@ function CheckStep({
             <span className="peek-name">
               {status(open) ? <StatusSymbol status={status(open) as Status} /> : <Icon name="pin" />}
               {CARDS[open].name}
+              {CARDS[open].subtitle && <span className="check-sub">{CARDS[open].subtitle}</span>}
               {status(open) && <InfoLink entry="status" />}
             </span>
           )
