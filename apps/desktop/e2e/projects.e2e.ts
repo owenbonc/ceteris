@@ -130,7 +130,7 @@ test('a double-clicked .ctrs opens in the one running app, and a file that isnâ€
   const startScreen = () => page.getByRole('heading', { name: 'What do you want to find out?' });
   /** A second launch, as Windows and Linux start one for a double-click: it hands its file to this app and quits. */
   const launchAgain = async (target: string) => {
-    const second = spawn(support.packaged, ['--test-hooks', target], { env: { ...process.env, CETERIS_USER_DATA: userData }, stdio: 'ignore' });
+    const second = spawn(support.packaged, ['--test-hooks', target], { env: { ...process.env, CETERIS_USER_DATA: userData, CETERIS_INACTIVE: '1' }, stdio: 'ignore' });
     expect(await once(second, 'exit')).toEqual([0, null]);
   };
 

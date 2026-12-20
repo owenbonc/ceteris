@@ -34,7 +34,7 @@ function recorded(minimized = false) {
   const call = (name: string) => () => {
     calls.push(name);
   };
-  return { calls, show: call('show'), showInactive: call('showInactive'), focus: call('focus'), restore: call('restore'), isMinimized: () => minimized };
+  return { calls, show: call('show'), focus: call('focus'), restore: call('restore'), isMinimized: () => minimized };
 }
 
 test('by default the window shows in front, and a second launch restores and focuses it', () => {
@@ -44,9 +44,9 @@ test('by default the window shows in front, and a second launch restores and foc
   expect(window.calls).toEqual(['show', 'restore', 'focus']);
 });
 
-test('under the inactive hook the window shows without activating and is never focused, so a test run leaves the keyboard alone', () => {
+test('under the inactive hook the window is never shown, raised or focused, so a test run leaves the screen and the keyboard alone', () => {
   const window = recorded(true);
   showWindow(window, true);
   bringForward(window, true);
-  expect(window.calls).toEqual(['showInactive']);
+  expect(window.calls).toEqual([]);
 });

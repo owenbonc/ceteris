@@ -11,7 +11,7 @@
     "build": "pnpm --filter @ceteris/engine-bridge fetch-pyodide && node scripts/build.mjs",
     "dist": "pnpm build && electron-builder --config electron-builder.yml",
     "package": "electron-builder --dir --config electron-builder.yml -c.electronDist=node_modules/electron/dist",
-    "e2e": "pnpm package && playwright test --config e2e/playwright.config.ts"
+    "e2e": "pnpm package && ../../scripts/e2e-queue.sh playwright test --config e2e/playwright.config.ts"
   },
   "devDependencies": {
     "@base-ui/react": "1.9.0",

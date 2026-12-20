@@ -1,11 +1,11 @@
 // Electron main: serves the app from app://ceteris/ under a strict CSP, refuses every other request, and answers IPC.
-import { app, BrowserWindow, ClipboardItem, Menu, clipboard, nativeTheme, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, ClipboardItem, Menu, clipboard, dialog, nativeTheme, protocol, session, shell } from 'electron';
 import { appendFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pickDataset } from './dataset';
 import { serve } from './ipc';
-import { testHooks } from './hooks';
+import { keepOffScreen, testHooks } from './hooks';
 import { appMenu, command, holdMenuWhileReloading, menuListening, setExports } from './menu';
 import { fileRequests, holdRequestsWhileReloading, launchPaths, receiveOpenFile } from './opening';
 import { projectFiles } from './projects';
@@ -45,6 +45,8 @@ const MIME: Record<string, string> = {
 
 const hooks = testHooks(app.commandLine.hasSwitch('test-hooks'), process.env);
 if (hooks.userData) app.setPath('userData', hooks.userData);
+// Before any window exists, so the Dock never shows the app.
+if (hooks.inactive) keepOffScreen(app, dialog, shell);
 const { requestLog } = hooks;
 if (requestLog) {
   const send = globalThis.fetch;

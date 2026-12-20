@@ -395,6 +395,8 @@ test('on macOS full screen takes the strip away with the traffic lights, as the 
   expect(await frame()).toMatchObject({ sidebarTop: 0, markLeft: 18 });
   await ceteris.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]?.setFullScreen(false); });
   await expect.poll(async () => (await frame()).strip, { timeout: 15_000 }).toBe(nativeBar);
+  // Full screen had to show the window; the rest of the file runs with it off the screen again.
+  await ceteris.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]?.hide(); });
 });
 
 test('on macOS a variable’s details card pushed up over the strip still takes its clicks there', async () => {

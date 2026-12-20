@@ -16,12 +16,11 @@ export function windowOptions(platform: NodeJS.Platform): BrowserWindowConstruct
   return { backgroundColor, titleBarStyle: 'hidden', titleBarOverlay: true };
 }
 
-type Shown = Pick<BrowserWindow, 'show' | 'showInactive' | 'focus' | 'restore' | 'isMinimized'>;
+type Shown = Pick<BrowserWindow, 'show' | 'focus' | 'restore' | 'isMinimized'>;
 
-/** Shows a new window in front with the keyboard; under the harness's inactive hook, behind whatever has it. */
+/** Shows a new window in front with the keyboard; under the harness's inactive hook it is never shown, so a test run stays off the screen. */
 export function showWindow(window: Shown, inactive: boolean): void {
-  if (inactive) window.showInactive();
-  else window.show();
+  if (!inactive) window.show();
 }
 
 /** Raises the window for a second launch; under the inactive hook it stays where it is. */
