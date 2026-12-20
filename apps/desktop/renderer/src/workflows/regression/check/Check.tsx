@@ -207,7 +207,7 @@ function CheckStep({
       case 'mlr4':
         return reasoned;
       case 'mlr5':
-        if (status('mlr5') === 'violated') return robust ? 'Handled by robust SEs' : 'Classical SEs assume equal spread';
+        if (status('mlr5') === 'violated') return robust ? `Handled by ${ses === 'hc3' ? 'HC3' : 'robust'} SEs` : 'Classical SEs assume equal spread';
         return status('mlr5') === 'looks-fine' ? 'No evidence against equal spread' : '';
       case 'mlr6':
         if (verdicts.jarqueBera && robust) return `Not needed: ${ses === 'hc3' ? 'HC3' : 'robust'} SEs, ${formatCount(view.n)} rows`;

@@ -117,7 +117,7 @@ export function testLead(card: 'mlr1' | 'mlr5' | 'mlr6', verdicts: Verdicts, ses
       if (bp === undefined || white === undefined) return null;
       if (!bp && !white) return { verdict: 'Neither test rejects equal spread.', then: '' };
       const verdict = bp && white ? 'Both tests reject equal spread.' : bp ? "Breusch-Pagan rejects equal spread; White doesn't." : "White rejects equal spread; Breusch-Pagan doesn't.";
-      return { verdict, then: ses === 'classical' ? 'Classical SEs assume it.' : 'Handled by robust SEs.' };
+      return { verdict, then: { robust: 'Handled by robust SEs.', hc3: 'Handled by the HC3 SEs.', classical: 'Classical SEs assume it.' }[ses] };
     }
     case 'mlr6': {
       const jb = verdicts.jarqueBera;

@@ -467,6 +467,41 @@ describe('Check', () => {
     expect(card.querySelector('.read')?.textContent).toBe('Jarque-Bera rejects normal residuals. Not needed: the conclusion follows the HC3 SEs.');
   });
 
+  test('5.6: robust SEs in a small-sample estimand: MLR.6 keeps the robust wording beside an HC3 column', async () => {
+    n = 120;
+    p = { jarqueBera: { p: 0.0001, rejects: true } };
+    show(await ready());
+    await settled();
+    expect(statusOf('MLR.6 Normality')).toBe('Looks fine');
+    expect(row('MLR.6 Normality').textContent).toContain('Not needed: robust SEs, 120 rows');
+    await userEvent.setup().click(row('MLR.6 Normality'));
+    expect((await screen.findByRole('dialog')).querySelector('.read')?.textContent).toBe('Jarque-Bera rejects normal residuals. Not needed: robust SEs.');
+  });
+
+  test('5.6: robust SEs in a small-sample estimand: MLR.5 keeps the robust wording beside an HC3 column', async () => {
+    n = 120;
+    p = { breuschPagan: { p: 0.01, rejects: true } };
+    show(await ready());
+    await settled();
+    expect(statusOf('MLR.5 Homo')).toBe('Violated');
+    expect(row('MLR.5 Homo').textContent).toContain('Handled by robust SEs');
+    await userEvent.setup().click(row('MLR.5 Homo'));
+    expect((await screen.findByRole('dialog')).querySelector('.read')?.textContent).toBe("Breusch-Pagan rejects equal spread; White doesn't. Handled by robust SEs.");
+  });
+
+  test('5.6: classical SEs in a small-sample estimand: an MLR.5 rejection is handled by the HC3 column, and the status still follows the test', async () => {
+    n = 120;
+    p = { breuschPagan: { p: 0.01, rejects: true } };
+    const threadId = await ready();
+    await store.actions.estimate(threadId, { ...model(['educ', 'exper']), se: 'classical' });
+    show(threadId);
+    await settled();
+    expect(statusOf('MLR.5 Homo')).toBe('Violated');
+    expect(row('MLR.5 Homo').textContent).toContain('Handled by HC3 SEs');
+    await userEvent.setup().click(row('MLR.5 Homo'));
+    expect((await screen.findByRole('dialog')).querySelector('.read')?.textContent).toBe("Breusch-Pagan rejects equal spread; White doesn't. Handled by the HC3 SEs.");
+  });
+
   test('5.6: the MLR.5 card says robust SEs handle a rejection, and MLR.6 says what inference rests on whatever the test found', async () => {
     p = { breuschPagan: { p: 0.01, rejects: true } };
     const threadId = await ready();
