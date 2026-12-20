@@ -4,7 +4,7 @@ import { expect, test, type ElectronApplication, type Page } from '@playwright/t
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launch } from './support';
+import { launch, pickVariable } from './support';
 
 // Untracked: each state at both window sizes (SPEC section 10).
 const shots = path.join(import.meta.dirname, 'screenshots');
@@ -59,9 +59,9 @@ test('Data shows the recipes WAGE1’s columns were found to have', async () => 
 test('with exper as the variable of interest, the loaded expersq is hidden before the lock and the builder offers it', async () => {
   await sidebar().getByRole('button', { name: 'New estimand, being written' }).click();
   await page.getByRole('button', { name: 'Outcome: choose a variable' }).click();
-  await page.getByRole('menuitem', { name: /^lwage( |$)/ }).click();
+  await pickVariable(page, 'lwage');
   await page.getByRole('button', { name: 'Variable of interest: choose a variable' }).click();
-  await page.getByRole('menuitem', { name: /^exper( |$)/ }).click();
+  await pickVariable(page, 'exper');
   await page.getByRole('combobox', { name: 'Unit of observation' }).fill('person');
   await page.getByRole('radio', { name: 'Causal effect' }).click();
   await page.getByRole('radio', { name: 'Positive' }).click();
