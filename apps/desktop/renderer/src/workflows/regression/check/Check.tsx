@@ -225,7 +225,7 @@ function CheckStep({
   if (open !== null) back.current = rows.current.get(open) ?? null;
 
   // Moving to another card can unmount what had focus; focus stays in the peek, so Escape and the keys keep working.
-  // A reasoning card has no Done, so the panel itself takes focus rather than the mark, which a stray Enter would press.
+  // A reasoning card has no Done; focus falls back to the panel, never to the mark, which a stray Enter would press.
   useEffect(() => {
     const popup = document.querySelector<HTMLElement>('.peek');
     if (open !== null && popup && !popup.contains(document.activeElement)) (done.current ?? popup).focus();
