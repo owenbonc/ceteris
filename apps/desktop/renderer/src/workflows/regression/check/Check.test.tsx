@@ -452,7 +452,7 @@ describe('Check', () => {
     expect(row('MLR.6 Normality').textContent).toContain('Matters for classical SEs in small samples');
   });
 
-  test('5.6: classical SEs in a small-sample estimand: the conclusion follows HC3, so normality is not needed', async () => {
+  test('5.6: classical SEs in a small-sample estimand: the conclusion follows HC3, so normality is not needed, and the row and card name HC3', async () => {
     n = 120;
     p = { jarqueBera: { p: 0.0001, rejects: true } };
     const threadId = await ready();
@@ -460,7 +460,11 @@ describe('Check', () => {
     show(threadId);
     await settled();
     expect(statusOf('MLR.6 Normality')).toBe('Looks fine');
-    expect(row('MLR.6 Normality').textContent).toContain('Not needed: robust SEs, 120 rows');
+    expect(row('MLR.6 Normality').textContent).toContain('Not needed: HC3 SEs, 120 rows');
+    const user = userEvent.setup();
+    await user.click(row('MLR.6 Normality'));
+    const card = await screen.findByRole('dialog');
+    expect(card.querySelector('.read')?.textContent).toBe('Jarque-Bera rejects normal residuals. Not needed: the conclusion follows the HC3 SEs.');
   });
 
   test('5.6: the MLR.5 card says robust SEs handle a rejection, and MLR.6 says what inference rests on whatever the test found', async () => {

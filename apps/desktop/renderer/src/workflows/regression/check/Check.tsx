@@ -8,7 +8,7 @@ import { actions, engine, useSession, useSettings, useShownRun } from '../../../
 import { Button, cx, IconButton, Tip } from '../../../ui/buttons';
 import { Card, DecisionBar, EmptyState, Skeleton, StepBody } from '../../../ui/card';
 import { Margin, Teach } from '../../../ui/explain';
-import { formatCount } from '../../../ui/format';
+import { clock, formatCount } from '../../../ui/format';
 import { attempt } from '../../../ui/failure';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
@@ -21,7 +21,7 @@ import { controlRows, pairReason, type ControlRow } from './controls';
 import { LockDialog, type OpenCard } from './LockDialog';
 import { cardNotes, LIST_NOTES } from './notes';
 import { BadControls, MarkReasoned, Measurement, Omitted, Proxy, Selection, savedCard } from './Reasoning';
-import { Influence, Mlr1, Mlr3, Mlr5, Mlr6, readings, robustSes, type Evidence, type Tests } from './TestCards';
+import { Influence, Mlr1, Mlr3, Mlr5, Mlr6, readings, sesOf, type Evidence, type Tests } from './TestCards';
 import './check.css';
 
 export function Check({ threadId }: { threadId: string }) {
@@ -94,8 +94,6 @@ function MdeRows({ precision, names, digits }: { precision: { mde: RunView['mde'
     </dl>
   );
 }
-
-const time = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
 /** clean, recipes: the run's snapshots, the ones focus was named from. */
 function CheckStep({
@@ -172,7 +170,8 @@ function CheckStep({
     const verdict = test ? rejects(test) : null;
     if (verdict !== null) verdicts[kind] = verdict;
   }
-  const robust = view !== null && robustSes(view);
+  const ses = view && sesOf(view);
+  const robust = view !== null && ses !== 'classical';
   const context = { cards: thread.cards, verdicts, estimated: view !== null, robust };
   const status = (card: CardId) => cardStatus(card, context);
   const locked = thread.lockedRunId === run.id;
@@ -211,7 +210,7 @@ function CheckStep({
         if (status('mlr5') === 'violated') return robust ? 'Handled by robust SEs' : 'Classical SEs assume equal spread';
         return status('mlr5') === 'looks-fine' ? 'No evidence against equal spread' : '';
       case 'mlr6':
-        if (verdicts.jarqueBera && robust) return `Not needed: robust SEs, ${formatCount(view.n)} rows`;
+        if (verdicts.jarqueBera && robust) return `Not needed: ${ses === 'hc3' ? 'HC3' : 'robust'} SEs, ${formatCount(view.n)} rows`;
         if (status('mlr6') === 'violated') return 'Matters for classical SEs in small samples';
         return status('mlr6') === 'looks-fine' ? `Jarque-Bera ${p('jarqueBera')}` : '';
       case 'influence': {
@@ -368,7 +367,7 @@ function CheckStep({
               </Tip>
               {lockedAt && (
                 <span className="small muted check-locked">
-                  <Icon name="lock" small /> Locked {time(lockedAt)}
+                  <Icon name="lock" small /> Locked {clock(lockedAt)}
                 </span>
               )}
             </>
@@ -573,7 +572,7 @@ function CheckStep({
         firstLook={first}
         whySwitch={whySwitch}
         label={labelIfLocked(log, thread.id, run.id)}
-        seen={lastLook ? { run: runLabel(lastLook.runId), at: time(lastLook.at) } : null}
+        seen={lastLook ? { run: runLabel(lastLook.runId), at: clock(lastLook.at) } : null}
         current={runLabel(run.id)}
         onLock={lock}
       />

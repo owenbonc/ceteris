@@ -93,12 +93,15 @@ export function cardNotes(card: CardId, tab: ReasoningId, { focus, outcome }: Na
   }
 }
 
+/** What inference rests on: robust SEs, classical SEs whose conclusion follows HC3 (rule 10), or classical SEs alone. */
+export type Ses = 'robust' | 'hc3' | 'classical';
+
 /**
  * A testable card's lead in Concise: its tests' verdicts at 5 percent in words, then what the model's SEs make of a
  * rejection. null until every test the card follows has answered. The engine's full sentences show in Detailed.
  * strength: RESET's p and the rows it was read on ("p < 0.001, n = 517"), so MLR.1 says how strong the evidence is.
  */
-export function testLead(card: 'mlr1' | 'mlr5' | 'mlr6', verdicts: Verdicts, robust: boolean, strength = ''): { verdict: string; then: string } | null {
+export function testLead(card: 'mlr1' | 'mlr5' | 'mlr6', verdicts: Verdicts, ses: Ses, strength = ''): { verdict: string; then: string } | null {
   switch (card) {
     case 'mlr1': {
       const reset = verdicts.reset;
@@ -114,13 +117,14 @@ export function testLead(card: 'mlr1' | 'mlr5' | 'mlr6', verdicts: Verdicts, rob
       if (bp === undefined || white === undefined) return null;
       if (!bp && !white) return { verdict: 'Neither test rejects equal spread.', then: '' };
       const verdict = bp && white ? 'Both tests reject equal spread.' : bp ? "Breusch-Pagan rejects equal spread; White doesn't." : "White rejects equal spread; Breusch-Pagan doesn't.";
-      return { verdict, then: robust ? 'Handled by robust SEs.' : 'Classical SEs assume it.' };
+      return { verdict, then: ses === 'classical' ? 'Classical SEs assume it.' : 'Handled by robust SEs.' };
     }
     case 'mlr6': {
       const jb = verdicts.jarqueBera;
       if (jb === undefined) return null;
       if (!jb) return { verdict: 'No evidence against normal residuals.', then: '' };
-      return { verdict: 'Jarque-Bera rejects normal residuals.', then: robust ? 'Not needed: robust SEs.' : 'Matters for classical SEs in small samples.' };
+      const then = { robust: 'Not needed: robust SEs.', hc3: 'Not needed: the conclusion follows the HC3 SEs.', classical: 'Matters for classical SEs in small samples.' }[ses];
+      return { verdict: 'Jarque-Bera rejects normal residuals.', then };
     }
   }
 }
