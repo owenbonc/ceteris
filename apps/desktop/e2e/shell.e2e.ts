@@ -327,7 +327,8 @@ test('⌘K opens Search over the app; typing, the arrows and Enter open an estim
   await expect(palette).toBeVisible();
   await expect(palette.getByRole('combobox', { name: 'Search' })).toBeFocused();
   // Search appears at once: neither it nor its scrim animates.
-  expect(await palette.evaluate((el) => [el, el.ownerDocument.querySelector('.pal-scrim')].map((e) => e?.getAnimations().length))).toEqual([0, 0]);
+  type Animated = { getAnimations(): unknown[]; ownerDocument: { querySelector(selector: string): Animated | null } };
+  expect(await palette.evaluate((el) => [el as unknown as Animated, (el as unknown as Animated).ownerDocument.querySelector('.pal-scrim')].map((e) => e?.getAnimations().length))).toEqual([0, 0]);
   await page.waitForTimeout(300);
   await shot('search-1512');
   await page.keyboard.press('Escape');

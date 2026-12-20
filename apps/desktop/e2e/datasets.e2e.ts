@@ -201,7 +201,8 @@ test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean c
   await expect(lead.getByRole('combobox', { name: 'Vertical axis' })).toHaveText(/lwage/);
   await expect(lead.getByRole('combobox', { name: 'Horizontal axis' })).toHaveText(/educ/);
   await expect(lead).toContainText(/Raw correlation 0\.4/);
-  await expect(page.locator('.su-corr thead')).toContainText('lwage');
+  // The correlation table still starts with the first six number columns, not the pair (5.3).
+  await expect(page.locator('.su-corr tbody tr')).toHaveCount(6);
   await shoot('summary-lead');
 
   await next('Next: Estimand');
