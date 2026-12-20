@@ -263,7 +263,6 @@ const broken = () =>
     if (!body) return ['no step body'];
     if (root.document.documentElement.scrollWidth > root.innerWidth) faults.push('the window scrolls sideways');
     if (body.scrollWidth > body.clientWidth) faults.push('the step scrolls sideways');
-    // The tests card's own scroll area never scrolls sideways: a long name wraps instead.
     const tests = body.querySelector('.spec-card .spec-scroll');
     if (tests && tests.scrollWidth > tests.clientWidth) {
       const edge = tests.getBoundingClientRect().right;
@@ -359,7 +358,6 @@ test('Result with 14 long-named terms, HC3 and classical SEs: the table beside t
   await expect(page.locator('.tl-item')).toContainText(X, { timeout: 60_000 });
   expect.soft(await rowsShown()).toBeGreaterThanOrEqual(7);
   await check('tested');
-  // The test's statistics, at the foot of the narrow card: each SE type's line wraps rather than scrolling sideways.
   for (const [width, height] of SIZES.slice(0, 2)) {
     await size(width, height);
     await page.locator('.spec-card .tl-stats').evaluate((table: { scrollIntoView(): void }) => {
@@ -381,6 +379,15 @@ test('Result with 14 long-named terms, HC3 and classical SEs: the table beside t
     path: path.join(shots, 'result-layout-model-1280.png'),
   });
   await size(1512, 945);
+  // Model's tests card, with a test on a long-named control, never scrolls sideways either.
+  await page.getByRole('button', { name: /^Is a coefficient different from a value/ }).click();
+  const modelBuilder = page.getByRole('dialog', { name: 'New test' });
+  await modelBuilder.getByRole('combobox', { name: 'Coefficient' }).click();
+  await page.getByRole('option', { name: controls[0], exact: true }).click();
+  await modelBuilder.getByRole('textbox', { name: 'Value' }).fill('0.1');
+  await modelBuilder.getByRole('button', { name: 'Run test' }).click();
+  await expect(page.locator('.spec-card .tl-item')).toContainText(controls[0] ?? '', { timeout: 60_000 });
+  await check('model-tested');
 
   await step('Robustness').click();
   await page.getByRole('button', { name: 'Next: Report' }).click();

@@ -77,10 +77,6 @@
   font-weight: 400;
   margin-left: var(--space-2);
 }
-/* A long name wraps in the narrow tests column rather than widening it past the step. */
-.result .spec-card {
-  overflow-wrap: break-word;
-}
 .result-table {
   flex: 1;
   min-width: 0;
