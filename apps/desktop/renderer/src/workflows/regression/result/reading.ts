@@ -63,7 +63,7 @@ export function sizeOf({ coef, helpers, focus, outcome, level, binary }: Size): 
     // With a logged outcome the engine's exact percentage change leads; with both logged the combination is an elasticity.
     const amount = (x: Combination) => (x.exact ? signed(x.exact.estimate, formatPercentage) : signed(x.estimate, view.form === 'log-log' ? formatPercentage : formatValue));
     const unit = view.form === 'log-level' || view.form === 'log-log' ? level : outcome;
-    const per = view.form === 'log-log' ? `per 1% more ${focus}` : one;
+    const per = view.form === 'log-log' || view.form === 'level-log' ? `per 1% more ${focus}` : one;
     const mean = request.kind !== 'logs' && request.at === undefined ? ' (its mean)' : '';
     if (view.kind === 'interaction' && request.kind === 'interaction') {
       const [first, ...rest] = view.effects;

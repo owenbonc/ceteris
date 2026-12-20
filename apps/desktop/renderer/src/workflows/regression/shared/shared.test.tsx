@@ -451,4 +451,26 @@ describe('Helpers', () => {
     ]);
     expect(rows.find((row) => row[0] === 'One more educ at female = 0: exact % change')?.[1]).toMatch(/^9\.448/);
   });
+
+  test('with only the term logged each effect of a square or an interaction is per 1% more of it (5.5)', () => {
+    shownHelpers(
+      [
+        {
+          request: { kind: 'interaction', term: 'lexper', by: 'female', interaction: 'lexper_female', at: [0] },
+          view: { state: 'shown', kind: 'interaction', form: 'level-log', effects: [{ at: 0, estimate: 0.012, ...ci }] },
+        },
+        {
+          request: { kind: 'quadratic', term: 'lexper', square: 'lexpersq', at: 1 },
+          view: { state: 'shown', kind: 'quadratic', form: 'level-log', at: 1, marginal: { estimate: 0.01, ...ci }, turningPoint: { estimate: 3, ...ci }, sharePast: 0.1 },
+        },
+      ],
+      { precision: 'full' },
+    );
+    expect(rowsOf(document.body).map((row) => row[0])).toEqual([
+      'Reading',
+      'Effect of 1% more lexper at female = 0',
+      'Turning point of lexper · 10.00% of rows past it',
+      'Effect of 1% more lexper at lexper = 1',
+    ]);
+  });
 });

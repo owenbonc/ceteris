@@ -152,4 +152,15 @@ describe('the reading on Result (5.7, rule 10)', () => {
     const byRoe: HelperRequest = { kind: 'interaction', term: 'educ', by: 'roe', interaction: 'educ_roe' };
     expect(size([{ request: byRoe, view: elasticity }])).toBe('+0.25% wage per 1% more educ at roe = 17.180 (its mean)');
   });
+
+  test('with only the variable of interest logged a square or an interaction reads per 1% more of it, as Check does (5.5)', () => {
+    const lexper = (request: HelperRequest, view: HelperView) =>
+      sizeOf({ coef: { ...coef(1.2, 0.0001, significant), term: 'lexper' }, helpers: [{ request, view }], focus: 'lexper', outcome: 'wage', level: 'wage', binary: false });
+    const marginal = { estimate: 0.01008, ...ci };
+    const square: HelperView = { state: 'shown', kind: 'quadratic', form: 'level-log', at: 2.6, marginal, turningPoint: { estimate: 3, ...ci }, sharePast: 0 };
+    expect(lexper({ kind: 'quadratic', term: 'lexper', square: 'lexpersq' }, square)).toBe('+0.010 wage per 1% more lexper at lexper = 2.600 (its mean)');
+    const byFemale: HelperView = { state: 'shown', kind: 'interaction', form: 'level-log', effects: [{ at: 0, estimate: 0.012, ...ci }, { at: 1, estimate: 0.004, ...ci }] };
+    const interaction: HelperRequest = { kind: 'interaction', term: 'lexper', by: 'female', interaction: 'lexper_female', at: [0, 1] };
+    expect(lexper(interaction, byFemale)).toBe('+0.012 wage per 1% more lexper at female = 0, +0.004 at female = 1');
+  });
 });

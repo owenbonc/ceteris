@@ -1,5 +1,5 @@
 // Result's one-line reading on WAGE1 with lwage, a log of wage (5.7, C12): with an interaction, a square or neither,
-// and with a product of two 0/1 variables as the variable of interest. Each project is seeded with the domain's own
+// with wage in levels and lexper, a log of exper, read through a square or an interaction, and with a product of two 0/1 variables as the variable of interest. Each project is seeded with the domain's own
 // functions, one run locked and its look logged, and opened as a double-click on its file would; the engine refits it.
 import type { CeterisApi, ChannelInput, ColumnMeta, DatasetMeta, LogEntry, ModelSpec, Project, TermRecipe } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
@@ -23,6 +23,7 @@ let page: Page;
 const at = (minute: number) => `2026-12-20T09:${String(minute).padStart(2, '0')}:00.000Z`;
 const question = 'What is the effect of education on wages?';
 const lwage = { kind: 'log' as const, inputs: ['wage'] as [string], params: {} };
+const lexper: TermRecipe = { id: 'lx', name: 'lexper', kind: 'log', inputs: ['exper'], params: { dropNonPositive: false } };
 const recipe = (id: string, name: string, kind: 'interaction' | 'power', inputs: string[]): TermRecipe =>
   kind === 'power'
     ? { id, name, kind, inputs: [inputs[0] ?? ''], params: { power: 2 } }
@@ -69,7 +70,7 @@ async function seed(name: string, model: ModelSpec, terms: TermRecipe[], focus: 
   const term = terms.find((t) => t.name === focus);
   const estimand = {
     text: question,
-    outcome: { column: 'lwage' },
+    outcome: { column: model.outcome },
     focus: term ? { term: term.id } : { column: focus },
     unit: 'person',
     reading: 'causal' as const,
@@ -99,16 +100,16 @@ async function seed(name: string, model: ModelSpec, terms: TermRecipe[], focus: 
   return file;
 }
 
-/** Opens the seeded file on Result; the one-line reading and the readings table's rows. */
-async function readResult(file: string): Promise<{ headline: string; rows: string[] }> {
+/** Opens the seeded file on Result; the one-line reading and the readings table's rows, behind their fold when folded. */
+async function readResult(file: string, folded = true): Promise<{ headline: string; rows: string[] }> {
   await support.openFile(ceteris, file);
   const result = page.locator('.steps').getByRole('button', { name: 'Result', exact: true });
   await expect(result).toBeVisible({ timeout: 60_000 });
   await result.click();
   const headline = page.locator('.result-headline');
   await expect(headline).toContainText(' · ', { timeout: 60_000 });
-  // Every case here has more than two readings, so they wait behind their fold until it is opened.
-  await page.getByRole('button', { name: /^Readings · / }).click();
+  // More than two readings wait behind their fold until it is opened; the level-log cases have two.
+  if (folded) await page.getByRole('button', { name: /^Readings · / }).click();
   await expect(page.locator('.readings').first()).toBeVisible();
   return { headline: await headline.innerText(), rows: await page.locator('.readings tbody th').allInnerTexts() };
 }
@@ -157,4 +158,21 @@ test('with lwage, a product of two 0/1 variables of interest compares its two gr
   // 100(e^b − 1) of its coefficient, −0.3156, as native statsmodels gives it.
   expect(headline).toMatch(/^−27\.06% wage for female_married = 1 against female_married = 0, other things equal · /);
   await close('product');
+});
+
+test('with wage in levels and lexper logged, a square and an interaction read per 1% more lexper, as Check does (5.5)', async () => {
+  test.setTimeout(240_000);
+  const squared = [lexper, recipe('lsq', 'lexper_sq', 'power', ['lexper'])];
+  const square = await readResult(await seed('level-log-square', { outcome: 'wage', regressors: ['lexper', 'lexper_sq', 'educ', 'tenure'], se: 'HC1' }, squared, 'lexper'), false);
+  // Native statsmodels: t_test("0.01*lexper + 0.0479*lexper_sq") at the mean of lexper, 2.3945, is 0.003298.
+  expect(square.headline).toMatch(/^\+0\.003 wage per 1% more lexper at lexper = 2\.394 \(its mean\) · /);
+  // A row ends in the field that reads the effect elsewhere.
+  expect(square.rows[1]).toMatch(/^Effect of 1% more lexper at lexper = 2\.394 \(its mean\)\n/);
+  await close('level-log-square');
+  const crossed = [lexper, recipe('lf', 'lexper_female', 'interaction', ['lexper', 'female'])];
+  const interaction = await readResult(await seed('level-log-interaction', { outcome: 'wage', regressors: ['lexper', 'female', 'lexper_female', 'educ', 'tenure'], se: 'HC1' }, crossed, 'lexper'), false);
+  // Native statsmodels: 0.01 of lexper's coefficient is 0.01137, and of lexper's plus the interaction's 0.00206.
+  expect(interaction.headline).toMatch(/^\+0\.011 wage per 1% more lexper at female = 0, \+0\.002 at female = 1 · /);
+  expect(interaction.rows).toEqual(expect.arrayContaining(['Effect of 1% more lexper at female = 0', 'Effect of 1% more lexper at female = 1']));
+  await close('level-log-interaction');
 });

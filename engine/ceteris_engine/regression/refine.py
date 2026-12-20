@@ -272,8 +272,8 @@ def helper(
     """Log readings, a quadratic's marginal effect and turning point (delta method), or an interaction's effect at
     values of by (its sample mean unless values are given), each with its SE and confidence interval under spec's SE
     type; with a logged outcome and term in levels, a square's or an interaction's combination also as its exact
-    percentage change. A term reads by its recipe, built in Model (recipes) or a loaded column's (columns, by frame
-    name, 5.1)."""
+    percentage change, and with only term logged, per 1 percent of term. A term reads by its recipe, built in Model
+    (recipes) or a loaded column's (columns, by frame name, 5.1)."""
     f = fit(frame, spec, small_sample=small_sample)
     exog = f.sample.exog
     absent = [request[key] for key in ("term", "square", "interaction") if key in request and request[key] not in exog]
@@ -290,8 +290,11 @@ def helper(
     form = _LOG_FORMS.get((spec["outcome"] in logs, term in logs))
 
     def reading(weights: dict[str, float]) -> dict:
-        """The combination; with a logged outcome and term in levels, also its exact percentage change (5.7)."""
+        """The combination; with a logged outcome and term in levels, also its exact percentage change; with only
+        term logged, per 1 percent of term, as its logs reading is (5.5, 5.7)."""
         exact = {"exact": _with_ci(f, _exact_percent(weights))} if form is not None and form.form == "log-level" else {}
+        if form is not None and form.form == "level-log":
+            weights = {name: form.weight * weight for name, weight in weights.items()}
         return {**_with_ci(f, _combination(weights)), **exact}
 
     if request["kind"] == "logs":

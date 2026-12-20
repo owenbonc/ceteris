@@ -65,6 +65,8 @@ export function Helpers({ helpers, binary, precision = 'display', onAt }: Helper
     const step = stepOf(request.term, binary.has(request.term));
     // A sentence may start with "One more", never with a capitalised variable name.
     const lead = step.replace(/^one more/, 'One more');
+    // With only the term logged, the engine reads a square's or an interaction's effect per 1% of it (5.5).
+    const effectOf = view.kind !== 'logs' && view.form === 'level-log' ? `1% more ${request.term}` : step;
     if (view.kind === 'quadratic' && request.kind === 'quadratic') {
       readings.push(
         {
@@ -80,7 +82,7 @@ export function Helpers({ helpers, binary, precision = 'display', onAt }: Helper
           key,
           name: (
             <>
-              Effect of {step} at {request.term} = {atText(view.at, f.value)}
+              Effect of {effectOf} at {request.term} = {atText(view.at, f.value)}
               {request.at === undefined && ' (its mean)'}
             </>
           ),
@@ -129,7 +131,7 @@ export function Helpers({ helpers, binary, precision = 'display', onAt }: Helper
           key: `${key}:${String(e.at)}`,
           name: (
             <>
-              Effect of {step} at {request.by} = {atText(e.at, f.value)}
+              Effect of {effectOf} at {request.by} = {atText(e.at, f.value)}
               {request.at === undefined && ' (its mean)'}
             </>
           ),

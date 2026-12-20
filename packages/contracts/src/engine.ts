@@ -205,7 +205,7 @@ export const helperResult = z.discriminatedUnion('kind', [
     effect: withCi,
     exact: withCi.optional(),
   }),
-  // form: which of the outcome and the term are logged, so the combination reads in percent, as an elasticity or in levels.
+  // form: which of the outcome and the term are logged, so the combination reads in percent, as an elasticity, per 1 percent of the term (level-log, its weights scaled by 1/100) or in levels.
   z.strictObject({
     kind: z.literal('quadratic'),
     form: z.enum(['level', ...logForm.options]),

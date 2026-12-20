@@ -632,6 +632,59 @@ def test_with_a_logged_outcome_the_quadratic_marginal_effect_carries_its_exact_p
     assert "hc3" not in result["marginal"]["exact"]
 
 
+def assert_scaled(reading: dict, test, hc3_test) -> None:
+    close(reading["estimate"], float(np.squeeze(test.effect)))
+    close(reading["se"], float(np.squeeze(test.sd)))
+    close(reading["ci"], np.squeeze(test.conf_int()).tolist())
+    close(reading["hc3"]["se"], float(np.squeeze(hc3_test.sd)))
+    close(reading["hc3"]["ci"], np.squeeze(hc3_test.conf_int()).tolist())
+    assert "exact" not in reading
+
+
+LSALESSQ = {"id": "r-ss", "name": "lsalessq", "kind": "power", "inputs": ["lsales"], "params": {"power": 2}}
+LSALES_ROE = {"id": "r-sr", "name": "lsales_roe", "kind": "interaction", "inputs": ["lsales", "roe"], "params": {}}
+
+
+@pytest.mark.parametrize("at", [None, 0.0, 1.0])
+def test_level_log_reads_a_squares_combination_per_1_percent_of_x(wooldridge_data, at):
+    ceo = wooldridge_data("ceosal1").assign(lsalessq=lambda d: d.lsales**2)
+    regressors = ["lsales", "lsalessq", "roe"]
+    request = {"kind": "quadratic", "term": "lsales", "square": "lsalessq", **({} if at is None else {"at": at})}
+    result = helper(
+        ceo,
+        spec("HC1", regressors, "salary"),
+        request,
+        recipes=[LSALESSQ],
+        columns=loaded(lsales="sales"),
+        small_sample=True,
+    )
+    value = float(ceo.lsales.mean()) if at is None else at
+    hypothesis = f"0.01 * lsales + {0.02 * value!r} * lsalessq = 0"
+    fit, hc3 = (native(ceo, "salary", regressors, se) for se in ("HC1", "HC3"))
+    assert (result["form"], result["at"]) == ("level-log", value)
+    assert_scaled(result["marginal"], fit.t_test(hypothesis), hc3.t_test(hypothesis))
+
+
+def test_level_log_reads_an_interactions_combination_per_1_percent_of_x(wooldridge_data):
+    ceo = wooldridge_data("ceosal1").assign(lsales_roe=lambda d: d.lsales * d.roe)
+    regressors = ["lsales", "roe", "lsales_roe"]
+    mean = float(ceo.roe.mean())
+    request = {"kind": "interaction", "term": "lsales", "by": "roe", "interaction": "lsales_roe", "at": [mean, 0, 1]}
+    result = helper(
+        ceo,
+        spec("HC1", regressors, "salary"),
+        request,
+        recipes=[LSALES_ROE],
+        columns=loaded(lsales="sales"),
+        small_sample=True,
+    )
+    fit, hc3 = (native(ceo, "salary", regressors, se) for se in ("HC1", "HC3"))
+    assert result["form"] == "level-log"
+    for effect, value in zip(result["effects"], [mean, 0, 1], strict=True):
+        hypothesis = f"0.01 * lsales + {0.01 * value!r} * lsales_roe = 0"
+        assert_scaled(effect, fit.t_test(hypothesis), hc3.t_test(hypothesis))
+
+
 def test_a_square_or_an_interaction_reads_in_levels_or_as_an_elasticity_with_no_exact_percentage(
     wooldridge_data, wage1
 ):
