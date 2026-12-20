@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { clock } from '../../../ui/format';
 
 const hash = 'a'.repeat(64);
 const columns = [
@@ -180,6 +181,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
 });
 
 const model = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, se: 'HC1' });
@@ -452,7 +454,7 @@ describe('Check', () => {
     expect(row('MLR.6 Normality').textContent).toContain('Matters for classical SEs in small samples');
   });
 
-  test('5.6: classical SEs in a small-sample estimand: the conclusion follows HC3, so normality is not needed', async () => {
+  test('5.6: classical SEs in a small-sample estimand: the conclusion follows HC3, so normality is not needed, and the row and card name HC3', async () => {
     n = 120;
     p = { jarqueBera: { p: 0.0001, rejects: true } };
     const threadId = await ready();
@@ -460,7 +462,46 @@ describe('Check', () => {
     show(threadId);
     await settled();
     expect(statusOf('MLR.6 Normality')).toBe('Looks fine');
+    expect(row('MLR.6 Normality').textContent).toContain('Not needed: HC3 SEs, 120 rows');
+    const user = userEvent.setup();
+    await user.click(row('MLR.6 Normality'));
+    const card = await screen.findByRole('dialog');
+    expect(card.querySelector('.read')?.textContent).toBe('Jarque-Bera rejects normal residuals. Not needed: the conclusion follows the HC3 SEs.');
+  });
+
+  test('5.6: robust SEs in a small-sample estimand: MLR.6 keeps the robust wording beside an HC3 column', async () => {
+    n = 120;
+    p = { jarqueBera: { p: 0.0001, rejects: true } };
+    show(await ready());
+    await settled();
+    expect(statusOf('MLR.6 Normality')).toBe('Looks fine');
     expect(row('MLR.6 Normality').textContent).toContain('Not needed: robust SEs, 120 rows');
+    await userEvent.setup().click(row('MLR.6 Normality'));
+    expect((await screen.findByRole('dialog')).querySelector('.read')?.textContent).toBe('Jarque-Bera rejects normal residuals. Not needed: robust SEs.');
+  });
+
+  test('5.6: robust SEs in a small-sample estimand: MLR.5 keeps the robust wording beside an HC3 column', async () => {
+    n = 120;
+    p = { breuschPagan: { p: 0.01, rejects: true } };
+    show(await ready());
+    await settled();
+    expect(statusOf('MLR.5 Homo')).toBe('Violated');
+    expect(row('MLR.5 Homo').textContent).toContain('Handled by robust SEs');
+    await userEvent.setup().click(row('MLR.5 Homo'));
+    expect((await screen.findByRole('dialog')).querySelector('.read')?.textContent).toBe("Breusch-Pagan rejects equal spread; White doesn't. Handled by robust SEs.");
+  });
+
+  test('5.6: classical SEs in a small-sample estimand: an MLR.5 rejection is handled by the HC3 column, and the status still follows the test', async () => {
+    n = 120;
+    p = { breuschPagan: { p: 0.01, rejects: true } };
+    const threadId = await ready();
+    await store.actions.estimate(threadId, { ...model(['educ', 'exper']), se: 'classical' });
+    show(threadId);
+    await settled();
+    expect(statusOf('MLR.5 Homo')).toBe('Violated');
+    expect(row('MLR.5 Homo').textContent).toContain('Handled by HC3 SEs');
+    await userEvent.setup().click(row('MLR.5 Homo'));
+    expect((await screen.findByRole('dialog')).querySelector('.read')?.textContent).toBe("Breusch-Pagan rejects equal spread; White doesn't. Handled by the HC3 SEs.");
   });
 
   test('5.6: the MLR.5 card says robust SEs handle a rejection, and MLR.6 says what inference rests on whatever the test found', async () => {
@@ -590,6 +631,27 @@ describe('Check', () => {
     });
     expect(lock.mock.calls[1]?.[3]).toBe('tenure is a channel of education');
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  });
+
+  test.each([
+    ['today: the time alone', 0],
+    ['another day: the date with the time', 2],
+  ])('the lock dialog dates the last look as the clock does, %s', async (_, daysLater) => {
+    const lookedAt = '2026-12-13T09:30:00.000Z';
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(lookedAt));
+    const threadId = await ready();
+    await store.actions.lock(threadId, store.shownRun(threadId)?.id ?? '', []);
+    await store.actions.unlock(threadId);
+    await store.actions.estimate(threadId, model(['educ', 'exper']));
+    const now = new Date(Date.parse(lookedAt) + daysLater * 86_400_000);
+    vi.setSystemTime(now);
+    show(threadId);
+    await settled();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toMatch(/You saw Run \d+'s result at /);
+    expect(dialog.textContent).toContain(`'s result at ${clock(lookedAt, now)}. `);
   });
 
   test('criterion 9: relocking the model locked at the first look asks no Why switch', async () => {

@@ -337,11 +337,13 @@
   flex-direction: column;
   min-height: 0;
 }
+/* A long name wraps in the narrow tests column rather than widening it past the step, on Model and Result. */
 .spec-card {
   display: flex;
   flex-direction: column;
   min-height: 0;
   max-height: 100%;
+  overflow-wrap: break-word;
 }
 .spec-scroll {
   overflow: auto;

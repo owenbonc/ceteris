@@ -6,6 +6,7 @@ import { flushSync } from 'react-dom';
 import { actions, plainMessage, useGroups, useRecentProjects, useRecoverable, useSession, type DatasetSource } from '../state';
 import { Button, IconButton, Tip, cx } from '../ui/buttons';
 import { Chip, Notice } from '../ui/card';
+import { clock } from '../ui/format';
 import { Icon } from '../ui/icons';
 import { Menu, MenuChoices, MenuItem, MenuSeparator } from '../ui/menu';
 import { useDraft, usePlaceKey } from '../ui/place';
@@ -35,7 +36,7 @@ function Restore() {
     >
       {r.refused === undefined ? (
         <>
-          Ceteris closed before <b>{r.name}</b> was saved. Its work up to {new Date(r.savedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} can be restored.
+          Ceteris closed before <b>{r.name}</b> was saved. Its work up to {clock(r.savedAt)} can be restored.
         </>
       ) : (
         <>

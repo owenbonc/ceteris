@@ -1,7 +1,7 @@
 // The report's lines in words (5.10): the log-derived label and marking, tests, Clean blocks and each run's part.
 import type { CleanBlock, Estimand, TestRequest, Thread } from '@ceteris/contracts';
 import type { EstimandMarking, ModelLabel } from '@ceteris/project';
-import { formatPercent } from '../../ui/format';
+import { dateAndTime, formatPercent } from '../../ui/format';
 import { questionOf } from '../../workflows/regression/shared';
 
 const DIAGNOSTIC_NAMES = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White', jarqueBera: 'Jarque-Bera' };
@@ -51,13 +51,12 @@ export function blockLine(block: CleanBlock): string {
 export function roleOf(
   runId: string,
   thread: Pick<Thread, 'lockedRunId' | 'robustness' | 'lockLog'>,
-  clock: (iso: string) => string,
   number: (runId: string) => number,
 ): string {
   const lockedAt = thread.lockLog.filter((entry) => entry.runId === runId).at(-1)?.at;
   const rowOf = Object.entries(thread.robustness).flatMap(([lockedId, rows]) => (rows.some((row) => row.runId === runId) ? [lockedId] : []));
   return [
-    thread.lockedRunId === runId ? 'Reported model, shown above' : lockedAt && `Locked ${clock(lockedAt)}, then changed`,
+    thread.lockedRunId === runId ? 'Reported model, shown above' : lockedAt && `Locked ${dateAndTime(lockedAt)}, then changed`,
     ...rowOf.map((lockedId) => (lockedId === thread.lockedRunId ? 'Robustness row' : `Robustness row of Run ${String(number(lockedId))}`)),
   ]
     .filter(Boolean)

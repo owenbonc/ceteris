@@ -21,6 +21,8 @@ export type HelpersProps = {
   helpers: HelperItem[];
   /** The run's 0/1 regressors, as the engine found them (RunView.binary): each reads as its two groups compared, not one more of it. */
   binary: ReadonlySet<string>;
+  /** A term before its log (exper for lexper), which a 1 percent change is of; the term itself when it isn't a log. */
+  level: (term: string) => string;
   /** Beyond 'display' (the expanded view, the exported report), every reading shows open. */
   precision?: Precision;
   /** Reads a helper at another value of x: next is the request to run in place of request (no at: the sample mean). */
@@ -43,6 +45,9 @@ export const atText = (x: number, format = formatValue) => (Number.isInteger(x) 
 /** One step of x in a reading: one more of it, or for a 0/1 variable its two groups compared (5.7). */
 export const stepOf = (x: string, binary: boolean) => (binary ? `${x} = 1 against ${x} = 0` : `one more ${x}`);
 
+/** Whether a reading's effect is per 1% of the term's level: the term is logged, with or without the outcome (5.5). */
+export const perPercent = (form: Extract<HelperView, { state: 'shown' }>['form']) => form === 'log-log' || form === 'level-log';
+
 /** "per one more educ", or "for female = 1 against female = 0": what an effect in a reading is per (5.7). */
 export const perStep = (x: string, binary: boolean) => `${binary ? 'for' : 'per'} ${stepOf(x, binary)}`;
 
@@ -55,7 +60,7 @@ function readAt(request: AtRequest, at: number | undefined): AtRequest {
 /** A reading's row: its words, the figure with its SE and intervals, and a field to read it elsewhere. */
 type Reading = { key: string; name: ReactNode; x: WithCi; percent?: boolean; at?: ReactNode };
 
-export function Helpers({ helpers, binary, precision = 'display', onAt }: HelpersProps) {
+export function Helpers({ helpers, binary, level, precision = 'display', onAt }: HelpersProps) {
   const f = formats(precision);
   const readings: Reading[] = [];
   const teach: { key: string; text: ReactNode }[] = [];
@@ -65,8 +70,8 @@ export function Helpers({ helpers, binary, precision = 'display', onAt }: Helper
     const step = stepOf(request.term, binary.has(request.term));
     // A sentence may start with "One more", never with a capitalised variable name.
     const lead = step.replace(/^one more/, 'One more');
-    // With only the term logged, the engine reads a square's or an interaction's effect per 1% of it (5.5).
-    const effectOf = view.kind !== 'logs' && view.form === 'level-log' ? `1% more ${request.term}` : step;
+    // With the term logged, the engine reads a square's or an interaction's effect per 1% of it (5.5).
+    const effectOf = view.kind !== 'logs' && perPercent(view.form) ? `1% more ${level(request.term)}` : step;
     if (view.kind === 'quadratic' && request.kind === 'quadratic') {
       readings.push(
         {
@@ -110,7 +115,7 @@ export function Helpers({ helpers, binary, precision = 'display', onAt }: Helper
             ? `${lead}: % change in the outcome`
             : view.form === 'log-log'
               ? `Elasticity of the outcome to ${request.term}`
-              : `1% more ${request.term}: change in the outcome`,
+              : `1% more ${level(request.term)}: change in the outcome`,
         x: view.effect,
         percent: view.form === 'log-level',
       });
@@ -121,8 +126,8 @@ export function Helpers({ helpers, binary, precision = 'display', onAt }: Helper
           view.form === 'log-level'
             ? `With a logged outcome, 100 × β is close to the percent change for ${step}; the exact change is 100(e^β − 1), which matters once β is large.`
             : view.form === 'log-log'
-              ? `With both logged, a 1% change in ${request.term} goes with a β% change in the outcome.`
-              : `With only ${request.term} logged, a 1% change in it goes with a change of β/100 in the outcome, in the outcome's units.`,
+              ? `With both logged, a 1% change in ${level(request.term)} goes with a β% change in the outcome.`
+              : `With only ${request.term} logged, a 1% change in ${level(request.term)} goes with a change of β/100 in the outcome, in the outcome's units.`,
       });
     }
     if (view.kind === 'interaction' && request.kind === 'interaction') {

@@ -30,6 +30,7 @@ import {
   TestList,
   helperRequests,
   isRestrictionTest,
+  levelOf,
   listed,
   seName,
   termsOf,
@@ -160,6 +161,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   // The run's results, tests and helpers name its variables as its own frame does, so they are matched by those names.
   const frame = run && frameOf(project, dataset, run);
   const runFocus = (run && focusIn(project, thread, dataset, run)) ?? focus;
+  const levelName = (name: string) => (frame ? levelOf(name, frame.terms, columnRecipes(dataset.meta.columns, frame.clean)) : name);
   const runFocusTerms = frame ? builtFrom(runFocus, frame.terms, datasetColumns(dataset, frame.clean)) : focusTerms;
   const logged = new Set([...Object.entries(columnRecipes(dataset.meta.columns, dataset.clean)).flatMap(([name, r]) => (r.kind === 'log' ? [name] : [])), ...dataset.terms.filter((r) => r.kind === 'log').map((r) => r.name)]);
   const items = trayItems(dataset, outcome).filter((item) => !item.terms.every((t) => terms.includes(t)));
@@ -511,6 +513,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
             <Helpers
               helpers={helpers}
               binary={binary}
+              level={levelName}
               onAt={(request, next) => {
                 attempt(
                   actions.runHelper(run.id, next).then((result) => {
@@ -769,7 +772,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           }}
           title={`Results · Run ${String(number(run))}`}
         >
-          <ResultsTable runs={[shown]} focus={[runFocus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} binary={binary} precision="full" />} />
+          <ResultsTable runs={[shown]} focus={[runFocus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} binary={binary} level={levelName} precision="full" />} />
         </ExpandView>
       )}
       {run && (

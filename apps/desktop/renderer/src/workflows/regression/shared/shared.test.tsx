@@ -295,14 +295,15 @@ describe('TestList', () => {
     for (const li of items) expect(li.querySelector('.null')?.textContent).toMatch(/^H0: \S/);
     expect(items[1]?.textContent).toContain('Var(u | x₁, …, xₖ) = Var(u)');
     const rows = (li: HTMLElement | undefined) => rowsOf(li as HTMLElement);
+    // A p cell carries its own label, which shows only where the card is too narrow for the table's headings.
     expect(rows(items[1])).toEqual([
       ['SEs', 'Statistic', 'p'],
-      ['HC1', 'LM(3) = 4.20', '0.015'],
+      ['HC1', 'LM(3) = 4.20', 'p 0.015'],
     ]);
     expect(rows(items[0])).toEqual([
       ['SEs', 'Statistic', 'p'],
-      ['HC1', 'F(2, 520) = 4.20', '0.015'],
-      ['classical', 'F(2, 520) = 4.10', '0.020'],
+      ['HC1', 'F(2, 520) = 4.20', 'p 0.015'],
+      ['classical', 'F(2, 520) = 4.10', 'p 0.020'],
     ]);
     expect(items[7]?.textContent).toContain('The smaller run used 526 rows');
     expect(items[7]?.querySelector('.null')?.textContent).toBe('H0: βtenure = 0');
@@ -330,7 +331,7 @@ describe('Helpers', () => {
   const shownHelpers = (items: HelperItem[], props: Partial<Parameters<typeof Helpers>[0]> = {}) =>
     render(
       <TipProvider>
-        <Helpers helpers={items} binary={new Set()} {...props} />
+        <Helpers helpers={items} binary={new Set()} level={(term) => term} {...props} />
       </TipProvider>,
     );
 
@@ -452,9 +453,10 @@ describe('Helpers', () => {
     expect(rows.find((row) => row[0] === 'One more educ at female = 0: exact % change')?.[1]).toMatch(/^9\.448/);
   });
 
-  test('with only the term logged each effect of a square or an interaction is per 1% more of it (5.5)', () => {
+  test('with only the term logged each effect of a square or an interaction, and its log reading, is per 1% more of its level (5.5)', () => {
     shownHelpers(
       [
+        { request: { kind: 'logs', term: 'lexper' }, view: { state: 'shown', kind: 'logs', form: 'level-log', effect: { estimate: 0.012, ...ci } } },
         {
           request: { kind: 'interaction', term: 'lexper', by: 'female', interaction: 'lexper_female', at: [0] },
           view: { state: 'shown', kind: 'interaction', form: 'level-log', effects: [{ at: 0, estimate: 0.012, ...ci }] },
@@ -464,13 +466,36 @@ describe('Helpers', () => {
           view: { state: 'shown', kind: 'quadratic', form: 'level-log', at: 1, marginal: { estimate: 0.01, ...ci }, turningPoint: { estimate: 3, ...ci }, sharePast: 0.1 },
         },
       ],
-      { precision: 'full' },
+      { precision: 'full', level: (term) => (term === 'lexper' ? 'exper' : term) },
     );
     expect(rowsOf(document.body).map((row) => row[0])).toEqual([
       'Reading',
-      'Effect of 1% more lexper at female = 0',
+      '1% more exper: change in the outcome',
+      'Effect of 1% more exper at female = 0',
       'Turning point of lexper · 10.00% of rows past it',
-      'Effect of 1% more lexper at lexper = 1',
+      'Effect of 1% more exper at lexper = 1',
+    ]);
+  });
+
+  test('with the outcome and the term both logged each effect of a square or an interaction is per 1% more of its level, as the reading says (5.5)', () => {
+    shownHelpers(
+      [
+        {
+          request: { kind: 'interaction', term: 'lexper', by: 'female', interaction: 'lexper_female', at: [0] },
+          view: { state: 'shown', kind: 'interaction', form: 'log-log', effects: [{ at: 0, estimate: 0.012, ...ci }] },
+        },
+        {
+          request: { kind: 'quadratic', term: 'lexper', square: 'lexpersq', at: 1 },
+          view: { state: 'shown', kind: 'quadratic', form: 'log-log', at: 1, marginal: { estimate: 0.01, ...ci }, turningPoint: { estimate: 3, ...ci }, sharePast: 0.1 },
+        },
+      ],
+      { precision: 'full', level: (term) => (term === 'lexper' ? 'exper' : term) },
+    );
+    expect(rowsOf(document.body).map((row) => row[0])).toEqual([
+      'Reading',
+      'Effect of 1% more exper at female = 0',
+      'Turning point of lexper · 10.00% of rows past it',
+      'Effect of 1% more exper at lexper = 1',
     ]);
   });
 });

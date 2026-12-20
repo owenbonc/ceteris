@@ -86,7 +86,8 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const { clean, terms: recipes } = frameOf(project, dataset, locked);
   const focusTerms = builtFrom(focus, recipes, datasetColumns(dataset, clean));
   const outcome = locked.spec.outcome;
-  const level = levelOf(outcome, recipes, columnRecipes(dataset.meta.columns, clean));
+  const loaded = columnRecipes(dataset.meta.columns, clean);
+  const levelName = (name: string) => levelOf(name, recipes, loaded);
   // Only a view of the locked run is ever drawn, and it carries only what its look revealed.
   const shown = view?.runId === locked.id ? view : null;
   const binary = new Set(shown?.binary);
@@ -163,7 +164,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
       <Reading
         run={shown}
         coef={coef}
-        size={sizeOf({ coef, helpers, focus, outcome, level, binary: binary.has(focus) })}
+        size={sizeOf({ coef, helpers, focus, outcome, level: levelName(outcome), focusLevel: levelName(focus), binary: binary.has(focus) })}
         focus={focus}
         se={locked.spec.se}
         expected={direction}
@@ -232,7 +233,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               }
             >
               {shown ? (
-                <ResultsTable runs={[shown]} focus={[focus]} classical={classical} footer={<Helpers helpers={helpers} binary={binary} onAt={readAt} />} />
+                <ResultsTable runs={[shown]} focus={[focus]} classical={classical} footer={<Helpers helpers={helpers} binary={binary} level={levelName} onAt={readAt} />} />
               ) : (
                 <div className="result-wait" aria-label="Loading the table">
                   {[70, 90, 80, 60].map((w) => (
@@ -388,7 +389,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
           }}
           title="Full table"
         >
-          <ResultsTable runs={[shown]} focus={[focus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} binary={binary} precision="full" />} />
+          <ResultsTable runs={[shown]} focus={[focus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} binary={binary} level={levelName} precision="full" />} />
         </ExpandView>
       )}
     </>

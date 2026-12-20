@@ -11,7 +11,7 @@ import { InfoLink } from '../../../ui/help';
 import { Table, Td, Th } from '../../../ui/table';
 import { formats, pText, seName, type Precision } from '../shared';
 import { CARDS, rejects, type CardId, type Verdicts } from './cards';
-import { testLead } from './notes';
+import { testLead, type Ses } from './notes';
 import { Bar, Scatter } from './plots';
 
 export type Tests = Partial<Record<TestKind, TestView>>;
@@ -25,8 +25,8 @@ export type Evidence = {
   related: (a: string, b: string) => string;
 };
 
-/** The model's SEs are robust, or the conclusion follows HC3 (rule 10). */
-export const robustSes = (view: RunView) => view.seType !== 'classical' || view.coefs.some((c) => c.hc3 !== undefined);
+/** What the run's inference rests on; with robust SEs or an HC3-led conclusion, normality isn't needed. */
+export const sesOf = (view: RunView): Ses => (view.seType !== 'classical' ? 'robust' : view.coefs.some((c) => c.hc3 !== undefined) ? 'hc3' : 'classical');
 
 /** The engine's full sentences for a card's tests: teaching text, so Detailed only. */
 export function readings(card: CardId, tests: Tests): string[] {
@@ -47,7 +47,7 @@ function Lead({ card, tests, view }: { card: 'mlr1' | 'mlr5' | 'mlr6'; tests: Te
   const reset = tests.reset;
   // Non-breaking spaces, so "p < 0.001" and "n = 517" never part across lines.
   const strength = reset?.state === 'shown' ? `p ${pText(formatP(reset.p))}, n = ${formatCount(view.n)}`.replace(/ (?=[<=\d])|(?<=[<=]) /g, '\u00a0') : '';
-  const lead = testLead(card, verdicts, robustSes(view), strength);
+  const lead = testLead(card, verdicts, sesOf(view), strength);
   if (!lead) return null;
   return (
     <p className="read">
