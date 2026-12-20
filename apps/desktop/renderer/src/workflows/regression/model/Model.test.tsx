@@ -172,9 +172,21 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
     }
     case 'helper':
       if ((payload.helper as { kind: string }).kind === 'interaction')
-        return { kind: 'interaction', effects: [0, 1].map((at) => ({ at, estimate: 0.0123 + at, se: 0.001, ci: [0.0103 + at, 0.0143 + at] })) };
+        // exact: the percent reading a logged outcome adds (5.7), as hidden as the effect it is built from.
+        return {
+          kind: 'interaction',
+          form: focus === 'female' ? 'log-level' : 'level',
+          effects: [0, 1].map((at) => ({
+            at,
+            estimate: 0.0123 + at,
+            se: 0.001,
+            ci: [0.0103 + at, 0.0143 + at],
+            ...(focus === 'female' && { exact: { estimate: 77.77 + at, se: 0.1, ci: [77.5, 78.1] } }),
+          })),
+        };
       return {
         kind: 'quadratic',
+        form: 'level',
         at: 12.56,
         marginal: { estimate: 0.31, se: 0.01, ci: [0.29, 0.33] },
         turningPoint: { estimate: SECRET.turning, se: 1.1, ci: [10.1, 14.5] },
@@ -1025,15 +1037,18 @@ describe('Model', () => {
     await add('femaleeduc');
     await estimate();
     expect(page()).toContain('0.027');
-    for (const secret of [...secrets, '0.012']) expect(page(), secret).not.toContain(secret);
+    for (const secret of [...secrets, '0.012', '77.7', '78.7']) expect(page(), secret).not.toContain(secret);
     expect(page()).not.toContain('female = 1 against female = 0');
 
     await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
     before.unmount();
     show(threadId);
+    fireEvent.click(await screen.findByRole('button', { name: /^Readings · 4/ }));
     expect(await screen.findByText(/Effect of female = 1 against female = 0 at educ = 0/)).toBeTruthy();
     expect(page()).toContain('0.012');
     expect(page()).toContain('0.432');
+    expect(await screen.findByText(/female = 1 against female = 0 at educ = 0 \(its mean\): exact % change/)).toBeTruthy();
+    expect(page()).toContain('77.77');
     expect(page()).not.toContain('one more female');
   });
 

@@ -76,6 +76,8 @@ export type TestBuilderProps = {
   direction?: '+' | '-';
   /** A line under the question, such as where the tests with the variable of interest are. */
   note?: ReactNode;
+  /** The run's 0/1 regressors, as the engine found them (RunView.binary): a test of one reads as its two groups. */
+  binary: ReadonlySet<string>;
   onRun: (test: TestOf) => Promise<void>;
   onClose: () => void;
 };
@@ -154,7 +156,7 @@ function Combination({
 }
 
 /** Builds one of the four tests from its question; Escape or Close leaves it, and focus returns to what opened it. */
-export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, onRun, onClose }: TestBuilderProps) {
+export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, binary, onRun, onClose }: TestBuilderProps) {
   const [draft, setDraft] = useState<Draft>(() => blankDraft(ask));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -327,7 +329,7 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, on
             {typeof request === 'string' ? <span className="small muted">H₀ appears once the test is filled in</span> : <Formula lines={formulaOf(request)} />}
             <span className="small muted">{seLabel} · classical alongside</span>
           </div>
-          {typeof request !== 'string' && <Teach>{wordsOf(request)}</Teach>}
+          {typeof request !== 'string' && <Teach>{wordsOf(request, binary)}</Teach>}
         </div>
       )}
       {note && <p className="small muted">{note}</p>}
@@ -351,11 +353,13 @@ export type TestListProps = {
   tests: TestItem[];
   /** The run's SE type, named before the statistics of a test that follows it. */
   seLabel: string;
+  /** The run's 0/1 regressors, as the engine found them (RunView.binary): a test of one reads as its two groups. */
+  binary: ReadonlySet<string>;
   precision?: Precision;
 };
 
 /** Each test led by its question and reading, then its null, in words in Detailed, and its statistics as a table. */
-export function TestList({ tests, seLabel, precision }: TestListProps) {
+export function TestList({ tests, seLabel, binary, precision }: TestListProps) {
   const f = formats(precision);
   return (
     <ul className="tl">
@@ -376,7 +380,7 @@ export function TestList({ tests, seLabel, precision }: TestListProps) {
             <b>{questionOf(request, terms)}</b>
             <span>{view.reading}</span>
             <Formula lines={nullOf(request, terms)} />
-            <Teach>{wordsOf(request, terms)}</Teach>
+            <Teach>{wordsOf(request, binary, terms)}</Teach>
             <Table className="tl-stats">
               <thead>
                 <tr>

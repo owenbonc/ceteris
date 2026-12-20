@@ -227,13 +227,14 @@ def _combination(weights: dict[str, float]) -> Measure:
     return measure
 
 
-def _exact_percent(term: str) -> Measure:
-    """100(e^b - 1): its SE by the delta method, its CI the transformed ends of b's, which keeps their coverage."""
+def _exact_percent(weights: dict[str, float]) -> Measure:
+    """100(e^c - 1) of the combination c: its SE by the delta method, its CI the transformed ends of c's, which keeps
+    their coverage."""
+    combination = _combination(weights)
 
     def measure(results: RegressionResultsWrapper) -> tuple[float, float, list[float]]:
-        b = results.params[term]
-        ci = results.conf_int().loc[term].to_numpy()
-        return float(100 * np.expm1(b)), float(100 * np.exp(b) * results.bse[term]), (100 * np.expm1(ci)).tolist()
+        c, se, ci = combination(results)
+        return float(100 * np.expm1(c)), float(100 * np.exp(c) * se), (100 * np.expm1(ci)).tolist()
 
     return measure
 
@@ -270,7 +271,9 @@ def helper(
 ) -> HelperResult:
     """Log readings, a quadratic's marginal effect and turning point (delta method), or an interaction's effect at
     values of by (its sample mean unless values are given), each with its SE and confidence interval under spec's SE
-    type. A term reads by its recipe, built in Model (recipes) or a loaded column's (columns, by frame name, 5.1)."""
+    type; with a logged outcome and term in levels, a square's or an interaction's combination also as its exact
+    percentage change, and with only term logged, per 1 percent of term. A term reads by its recipe, built in Model
+    (recipes) or a loaded column's (columns, by frame name, 5.1)."""
     f = fit(frame, spec, small_sample=small_sample)
     exog = f.sample.exog
     absent = [request[key] for key in ("term", "square", "interaction") if key in request and request[key] not in exog]
@@ -283,15 +286,25 @@ def helper(
         recipe = built.get(name)
         return recipe is not None and recipe["kind"] == kind and set(recipe["inputs"]) == inputs
 
+    logs = {name for name, recipe in built.items() if recipe["kind"] == "log"}
+    form = _LOG_FORMS.get((spec["outcome"] in logs, term in logs))
+
+    def reading(weights: dict[str, float]) -> dict:
+        """The combination; with a logged outcome and term in levels, also its exact percentage change; with only
+        term logged, per 1 percent of term, as its logs reading is (5.5, 5.7)."""
+        exact = {"exact": _with_ci(f, _exact_percent(weights))} if form is not None and form.form == "log-level" else {}
+        if form is not None and form.form == "level-log":
+            weights = {name: form.weight * weight for name, weight in weights.items()}
+        return {**_with_ci(f, _combination(weights)), **exact}
+
     if request["kind"] == "logs":
-        logs = {name for name, recipe in built.items() if recipe["kind"] == "log"}
-        form = _LOG_FORMS.get((spec["outcome"] in logs, term in logs))
         if form is None:
             raise EngineError("bad-request", f"Neither {term} nor the outcome is a log, so there is no log reading.")
         result = {"kind": "logs", "form": form.form, "effect": _with_ci(f, _combination({term: form.weight}))}
         if form.form == "log-level":
-            result["exact"] = _with_ci(f, _exact_percent(term))
+            result["exact"] = _with_ci(f, _exact_percent({term: 1.0}))
         return result
+    shape = form.form if form is not None else "level"
 
     if request["kind"] == "quadratic":
         square, x = request["square"], exog[term]
@@ -302,8 +315,9 @@ def helper(
         turning = _with_ci(f, _turning_point(term, square))
         return {
             "kind": "quadratic",
+            "form": shape,
             "at": at,
-            "marginal": _with_ci(f, _combination({term: 1.0, square: 2 * at})),
+            "marginal": reading({term: 1.0, square: 2 * at}),
             "turningPoint": turning,
             "sharePast": float((x > turning["estimate"]).mean()),
         }
@@ -314,5 +328,5 @@ def helper(
     ):
         raise EngineError("bad-request", f"{product} isn't {term} times {by}, so there is no interaction reading.")
     values = request.get("at", [float(frame.loc[exog.index, by].mean())])
-    effects = [{"at": value, **_with_ci(f, _combination({term: 1.0, product: value}))} for value in values]
-    return {"kind": "interaction", "effects": effects}
+    effects = [{"at": value, **reading({term: 1.0, product: value})} for value in values]
+    return {"kind": "interaction", "form": shape, "effects": effects}

@@ -576,3 +576,149 @@ def test_in_a_small_sample_estimand_a_clustered_helper_follows_its_cluster_se_wi
     close(result["turningPoint"]["se"], se)
     close(result["turningPoint"]["ci"], [-b1 / (2 * b2) - half, -b1 / (2 * b2) + half])
     assert "hc3" not in result["marginal"] and "hc3" not in result["turningPoint"]
+
+
+def exact_of(test) -> tuple[float, float, list[float]]:
+    """100(e^c - 1) of a native t_test's combination c: SE by the delta method, CI the transformed ends of c's."""
+    c, sd, ci = float(np.squeeze(test.effect)), float(np.squeeze(test.sd)), np.squeeze(test.conf_int())
+    return 100 * np.expm1(c), 100 * np.exp(c) * sd, (100 * np.expm1(ci)).tolist()
+
+
+def assert_exact(reading: dict, test) -> None:
+    estimate, se, ci = exact_of(test)
+    close(reading["estimate"], estimate)
+    close(reading["se"], se)
+    close(reading["ci"], ci)
+
+
+FEMEDUC = {"id": "r-fe", "name": "femeduc", "kind": "interaction", "inputs": ["female", "educ"], "params": {}}
+EDUCSQ = {"id": "r-sq", "name": "educsq", "kind": "power", "inputs": ["educ"], "params": {"power": 2}}
+
+
+@WAGE_LOGS
+def test_with_a_logged_outcome_each_interaction_effect_carries_its_exact_percentage_change(wage1, logs):
+    frame = wage1.assign(femeduc=wage1.female * wage1.educ)
+    regressors = ["educ", "female", "femeduc", "exper", "tenure"]
+    request = {"kind": "interaction", "term": "educ", "by": "female", "interaction": "femeduc", "at": [0, 1]}
+    recipes = [*logs["recipes"], FEMEDUC]
+    result = helper(
+        frame, spec("HC1", regressors), request, recipes=recipes, columns=logs["columns"], small_sample=True
+    )
+    fit, hc3 = (native(frame, "lwage", regressors, se) for se in ("HC1", "HC3"))
+    assert result["form"] == "log-level"
+    for effect, hypothesis in zip(result["effects"], ["educ = 0", "educ + femeduc = 0"], strict=True):
+        close(effect["estimate"], float(np.squeeze(fit.t_test(hypothesis).effect)))
+        assert_exact(effect["exact"], fit.t_test(hypothesis))
+        _, se, ci = exact_of(hc3.t_test(hypothesis))
+        close(effect["exact"]["hc3"]["se"], se)
+        close(effect["exact"]["hc3"]["ci"], ci)
+
+
+@WAGE_LOGS
+def test_with_a_logged_outcome_the_quadratic_marginal_effect_carries_its_exact_percentage_change(wage1, logs):
+    frame = wage1.assign(educsq=wage1.educ**2)
+    regressors = ["educ", "educsq", "exper", "tenure"]
+    request = {"kind": "quadratic", "term": "educ", "square": "educsq"}
+    recipes = [*logs["recipes"], EDUCSQ]
+    result = helper(
+        frame, spec("HC1", regressors), request, recipes=recipes, columns=logs["columns"], small_sample=False
+    )
+    fit = native(frame, "lwage", regressors, "HC1")
+    mean = float(frame.educ.mean())
+    marginal = fit.t_test(f"educ + {2 * mean!r} * educsq = 0")
+    assert result["form"] == "log-level"
+    close(result["marginal"]["estimate"], float(np.squeeze(marginal.effect)))
+    assert_exact(result["marginal"]["exact"], marginal)
+    assert "hc3" not in result["marginal"]["exact"]
+
+
+def assert_scaled(reading: dict, test, hc3_test) -> None:
+    close(reading["estimate"], float(np.squeeze(test.effect)))
+    close(reading["se"], float(np.squeeze(test.sd)))
+    close(reading["ci"], np.squeeze(test.conf_int()).tolist())
+    close(reading["hc3"]["se"], float(np.squeeze(hc3_test.sd)))
+    close(reading["hc3"]["ci"], np.squeeze(hc3_test.conf_int()).tolist())
+    assert "exact" not in reading
+
+
+LSALESSQ = {"id": "r-ss", "name": "lsalessq", "kind": "power", "inputs": ["lsales"], "params": {"power": 2}}
+LSALES_ROE = {"id": "r-sr", "name": "lsales_roe", "kind": "interaction", "inputs": ["lsales", "roe"], "params": {}}
+
+
+@pytest.mark.parametrize("at", [None, 0.0, 1.0])
+def test_level_log_reads_a_squares_combination_per_1_percent_of_x(wooldridge_data, at):
+    ceo = wooldridge_data("ceosal1").assign(lsalessq=lambda d: d.lsales**2)
+    regressors = ["lsales", "lsalessq", "roe"]
+    request = {"kind": "quadratic", "term": "lsales", "square": "lsalessq", **({} if at is None else {"at": at})}
+    result = helper(
+        ceo,
+        spec("HC1", regressors, "salary"),
+        request,
+        recipes=[LSALESSQ],
+        columns=loaded(lsales="sales"),
+        small_sample=True,
+    )
+    value = float(ceo.lsales.mean()) if at is None else at
+    hypothesis = f"0.01 * lsales + {0.02 * value!r} * lsalessq = 0"
+    fit, hc3 = (native(ceo, "salary", regressors, se) for se in ("HC1", "HC3"))
+    assert (result["form"], result["at"]) == ("level-log", value)
+    assert_scaled(result["marginal"], fit.t_test(hypothesis), hc3.t_test(hypothesis))
+
+
+def test_level_log_reads_an_interactions_combination_per_1_percent_of_x(wooldridge_data):
+    ceo = wooldridge_data("ceosal1").assign(lsales_roe=lambda d: d.lsales * d.roe)
+    regressors = ["lsales", "roe", "lsales_roe"]
+    mean = float(ceo.roe.mean())
+    request = {"kind": "interaction", "term": "lsales", "by": "roe", "interaction": "lsales_roe", "at": [mean, 0, 1]}
+    result = helper(
+        ceo,
+        spec("HC1", regressors, "salary"),
+        request,
+        recipes=[LSALES_ROE],
+        columns=loaded(lsales="sales"),
+        small_sample=True,
+    )
+    fit, hc3 = (native(ceo, "salary", regressors, se) for se in ("HC1", "HC3"))
+    assert result["form"] == "level-log"
+    for effect, value in zip(result["effects"], [mean, 0, 1], strict=True):
+        hypothesis = f"0.01 * lsales + {0.01 * value!r} * lsales_roe = 0"
+        assert_scaled(effect, fit.t_test(hypothesis), hc3.t_test(hypothesis))
+
+
+def test_a_square_or_an_interaction_reads_in_levels_or_as_an_elasticity_with_no_exact_percentage(
+    wooldridge_data, wage1
+):
+    frame = wage1.assign(femeduc=wage1.female * wage1.educ, educsq=wage1.educ**2)
+    request = {"kind": "interaction", "term": "educ", "by": "female", "interaction": "femeduc"}
+    level = helper(
+        frame,
+        spec("HC1", ["educ", "female", "femeduc"], "wage"),
+        request,
+        recipes=[FEMEDUC],
+        columns={},
+        small_sample=False,
+    )
+    assert level["form"] == "level"
+    assert "exact" not in level["effects"][0]
+    square = {"kind": "quadratic", "term": "educ", "square": "educsq"}
+    level = helper(
+        frame, spec("HC1", ["educ", "educsq"], "wage"), square, recipes=[EDUCSQ], columns={}, small_sample=False
+    )
+    assert (level["form"], "exact" in level["marginal"]) == ("level", False)
+    ceo = wooldridge_data("ceosal1").assign(lsales_roe=lambda d: d.lsales * d.roe)
+    product = {"id": "r-sr", "name": "lsales_roe", "kind": "interaction", "inputs": ["lsales", "roe"], "params": {}}
+    model = spec("HC1", ["lsales", "roe", "lsales_roe"], "lsalary")
+    request = {"kind": "interaction", "term": "lsales", "by": "roe", "interaction": "lsales_roe"}
+    columns = loaded(lsalary="salary", lsales="sales")
+    elasticity = helper(ceo, model, request, recipes=[product], columns=columns, small_sample=False)
+    assert elasticity["form"] == "log-log"
+    assert "exact" not in elasticity["effects"][0]
+    at = float(ceo.roe.mean())
+    close(
+        elasticity["effects"][0]["estimate"],
+        float(
+            np.squeeze(
+                native(ceo, "lsalary", model["regressors"], "HC1").t_test(f"lsales + {at!r} * lsales_roe = 0").effect
+            )
+        ),
+    )

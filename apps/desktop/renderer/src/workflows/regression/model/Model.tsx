@@ -533,6 +533,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           terms={specTerms}
           ask={builder}
           seLabel={seName(run.spec.se)}
+          binary={binary}
           note={
             <>
               Tests with {focus} or a term built from it are on Result, once the model is locked <InfoLink entry="lockrule" />
@@ -572,7 +573,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     >
       {shownTests.length > 0 ? (
         <div className="spec-scroll">
-          <TestList tests={shownTests} seLabel={seName(run.spec.se)} />
+          <TestList tests={shownTests} seLabel={seName(run.spec.se)} binary={binary} />
         </div>
       ) : (
         <ul className="spec-asks">
@@ -779,7 +780,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           }}
           title="Specification tests"
         >
-          <TestList tests={shownTests} seLabel={seName(run.spec.se)} precision="full" />
+          <TestList tests={shownTests} seLabel={seName(run.spec.se)} binary={binary} precision="full" />
         </ExpandView>
       )}
     </>

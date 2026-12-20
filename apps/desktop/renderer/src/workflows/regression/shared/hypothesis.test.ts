@@ -1,7 +1,7 @@
-import type { ColumnRecipe, TermRecipe } from '@ceteris/contracts';
+import type { ColumnRecipe, TermRecipe, TestRequest } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
 import { helperRequests } from './helperRequests';
-import { blankDraft, formulaOf, questionOf, requestOf, termsOf } from './hypothesis';
+import { blankDraft, formulaOf, questionOf, requestOf, termsOf, wordsOf } from './hypothesis';
 
 describe('the test builder', () => {
   test('asks each of the four kinds as its request', () => {
@@ -167,13 +167,12 @@ describe('helperRequests', () => {
     },
   ];
 
-  test('reads quadratics, interactions with the variable of interest first, and with a logged outcome every regressor but a power or interaction', () => {
+  test('reads quadratics, interactions with the variable of interest first, and with a logged outcome every regressor not read through them', () => {
     const spec = {
       outcome: 'lwage',
       regressors: ['educ', 'educsq', 'expercu', 'female', 'female_educ', 'lsales', 'exper'],
     };
     expect(helperRequests(spec, recipes, { lwage: { kind: 'log', inputs: ['wage'], params: {} } }, 'educ')).toEqual([
-      { kind: 'logs', term: 'educ' },
       { kind: 'logs', term: 'female' },
       { kind: 'logs', term: 'lsales' },
       { kind: 'logs', term: 'exper' },
@@ -208,13 +207,22 @@ describe('helperRequests on loaded columns', () => {
     const spec = { outcome: 'lwage', regressors: ['educ', 'exper', 'expersq', 'female', 'educfem', 'tenure', 'tenbins'] };
     expect(helperRequests(spec, [], loaded, 'exper')).toEqual([
       { kind: 'logs', term: 'educ' },
-      { kind: 'logs', term: 'exper' },
-      { kind: 'logs', term: 'female' },
       { kind: 'logs', term: 'tenure' },
       { kind: 'logs', term: 'tenbins' },
       { kind: 'quadratic', term: 'exper', square: 'expersq' },
       { kind: 'interaction', term: 'female', by: 'educ', interaction: 'educfem' },
     ]);
     expect(helperRequests({ outcome: 'wage', regressors: ['tenure', 'tenbins'] }, [], loaded, 'tenure')).toEqual([]);
+  });
+});
+
+describe('the null in words (5.12)', () => {
+  const value = (term: string, v = 0): TestRequest => ({ kind: 'linear', combination: [{ term, weight: 1 }], value: v });
+  test('a 0/1 term, as the engine reports it, compares its two groups; any other term is one more of it (5.7)', () => {
+    const binary = new Set(['female']);
+    expect(wordsOf(value('female'), binary)).toBe('The difference between female = 1 and female = 0 is exactly 0, other things equal.');
+    expect(wordsOf(value('female', -0.1), binary)).toBe('The difference between female = 1 and female = 0 is exactly −0.1, other things equal.');
+    expect(wordsOf(value('educ'), binary)).toBe('The effect of one more unit of educ is exactly 0.');
+    expect(wordsOf(value('female'), new Set())).toBe('The effect of one more unit of female is exactly 0.');
   });
 });

@@ -279,7 +279,7 @@ describe('TestList', () => {
   ];
 
   test('shows every kind the engine returns, each with its question, reading and null, and nothing of a withheld one', () => {
-    render(<TestList tests={all} seLabel="HC1" />);
+    render(<TestList tests={all} seLabel="HC1" binary={new Set()} />);
     const items = screen.getAllByRole('listitem');
     expect(items).toHaveLength(8);
     expect(items.map((li) => li.querySelector('b')?.textContent)).toEqual([
@@ -311,7 +311,7 @@ describe('TestList', () => {
 
   test('a test’s SE types come in the results table’s order: the model’s own, HC3, then classical', () => {
     const small = result('joint', { classical: { statistic: 4.1, p: 0.02 }, hc3: { statistic: 3.9, p: 0.021 } });
-    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel="HC1" />);
+    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel="HC1" binary={new Set()} />);
     expect(rowsOf(screen.getByRole('listitem')).map((row) => row[0])).toEqual(['SEs', 'HC1', 'HC3', 'classical']);
   });
 
@@ -325,7 +325,7 @@ describe('Helpers', () => {
   });
   const quadratic: HelperItem = {
     request: { kind: 'quadratic', term: 'exper', square: 'expersq' },
-    view: { state: 'shown', kind: 'quadratic', at: 17.02, marginal: { estimate: 0.012, ...ci }, turningPoint: { estimate: 24.4, ...ci }, sharePast: 0.4 },
+    view: { state: 'shown', kind: 'quadratic', form: 'level', at: 17.02, marginal: { estimate: 0.012, ...ci }, turningPoint: { estimate: 24.4, ...ci }, sharePast: 0.4 },
   };
   const shownHelpers = (items: HelperItem[], props: Partial<Parameters<typeof Helpers>[0]> = {}) =>
     render(
@@ -395,7 +395,7 @@ describe('Helpers', () => {
       [
         {
           request: { kind: 'interaction', term: 'educ', by: 'female', interaction: 'educ_female', at: [0, 1] },
-          view: { state: 'shown', kind: 'interaction', effects: [effect(0, 0.08), effect(1, 0.05)] },
+          view: { state: 'shown', kind: 'interaction', form: 'level', effects: [effect(0, 0.08), effect(1, 0.05)] },
         },
       ],
       { onAt: vi.fn() },
@@ -410,7 +410,7 @@ describe('Helpers', () => {
         logs('female'),
         {
           request: { kind: 'interaction', term: 'female', by: 'educ', interaction: 'female_educ', at: [12] },
-          view: { state: 'shown', kind: 'interaction', effects: [{ at: 12, estimate: -0.3, ...ci }] },
+          view: { state: 'shown', kind: 'interaction', form: 'level', effects: [{ at: 12, estimate: -0.3, ...ci }] },
         },
       ],
       { binary: new Set(['female']), precision: 'full' },
@@ -420,6 +420,57 @@ describe('Helpers', () => {
       'female = 1 against female = 0: % change in the outcome',
       'female = 1 against female = 0: exact % change',
       'Effect of female = 1 against female = 0 at educ = 12',
+    ]);
+  });
+
+  test('with a logged outcome each effect of a square or an interaction is followed by its exact % change, in percent (C12)', () => {
+    const effect = (at: number, estimate: number, exact: number) => ({ at, estimate, ...ci, exact: { estimate: exact, ...ci } });
+    shownHelpers(
+      [
+        {
+          request: { kind: 'interaction', term: 'educ', by: 'female', interaction: 'educ_female', at: [0, 1] },
+          view: { state: 'shown', kind: 'interaction', form: 'log-level', effects: [effect(0, 0.09027, 9.448), effect(1, 0.08303, 8.658)] },
+        },
+        {
+          request: { kind: 'quadratic', term: 'exper', square: 'expersq' },
+          view: { state: 'shown', kind: 'quadratic', form: 'log-level', at: 17, marginal: { estimate: 0.01, ...ci, exact: { estimate: 1.005, ...ci } }, turningPoint: { estimate: 24.4, ...ci }, sharePast: 0.4 },
+        },
+      ],
+      { precision: 'full' },
+    );
+    const rows = rowsOf(document.body);
+    expect(rows.map((row) => row[0])).toEqual([
+      'Reading',
+      'Effect of one more educ at female = 0',
+      'One more educ at female = 0: exact % change',
+      'Effect of one more educ at female = 1',
+      'One more educ at female = 1: exact % change',
+      'Turning point of exper · 40.00% of rows past it',
+      'Effect of one more exper at exper = 17 (its mean)',
+      'One more exper at exper = 17 (its mean): exact % change',
+    ]);
+    expect(rows.find((row) => row[0] === 'One more educ at female = 0: exact % change')?.[1]).toMatch(/^9\.448/);
+  });
+
+  test('with only the term logged each effect of a square or an interaction is per 1% more of it (5.5)', () => {
+    shownHelpers(
+      [
+        {
+          request: { kind: 'interaction', term: 'lexper', by: 'female', interaction: 'lexper_female', at: [0] },
+          view: { state: 'shown', kind: 'interaction', form: 'level-log', effects: [{ at: 0, estimate: 0.012, ...ci }] },
+        },
+        {
+          request: { kind: 'quadratic', term: 'lexper', square: 'lexpersq', at: 1 },
+          view: { state: 'shown', kind: 'quadratic', form: 'level-log', at: 1, marginal: { estimate: 0.01, ...ci }, turningPoint: { estimate: 3, ...ci }, sharePast: 0.1 },
+        },
+      ],
+      { precision: 'full' },
+    );
+    expect(rowsOf(document.body).map((row) => row[0])).toEqual([
+      'Reading',
+      'Effect of 1% more lexper at female = 0',
+      'Turning point of lexper · 10.00% of rows past it',
+      'Effect of 1% more lexper at lexper = 1',
     ]);
   });
 });
