@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The sidebar's two sections fold alike, and a folded one shows only what the user is working in (4.1). Inside the open
 // project nothing folds by itself, and a dataset's or estimand's row opens the step last open in it.
-import type { Project, ProjectGroup, RecentProject } from '@ceteris/contracts';
+import type { LogEntry, Project, ProjectGroup, RecentProject } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, newEstimand, reach, setCard } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -221,8 +221,8 @@ describe("the open project's tree", () => {
     where = useRoute();
     return null;
   }
-  const mount = (project: Project) => {
-    open.session = { project, path: wages.path, log: [], warnings: [] };
+  const mount = (project: Project, log: LogEntry[] = []) => {
+    open.session = { project, path: wages.path, log, warnings: [] };
     cleanup();
     return render(
       <TipProvider>
@@ -334,6 +334,29 @@ describe("the open project's tree", () => {
     mount({ ...seeded(), id: 'fresh' });
     expect(arrow(page.text).getAttribute('aria-expanded')).toBe('true');
     expect(arrow('WAGE1').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  /** What an entry's row shows, its folding arrow aside. */
+  const rowText = (name: string | RegExp) => row(name).closest('.erow')?.textContent;
+
+  test('an estimand names its dataset under its question only when the project has two or more datasets', () => {
+    mount(seeded());
+    expect(rowText(/^Does schooling/)).toBe(page.text);
+    const wage2 = { meta: { name: 'WAGE2', format: 'sample' as const, rows: 935, hash: 'b'.repeat(64), columns: [] }, clean: [], terms: [], overlap: [], recipeHistory: [] };
+    mount(addDataset(seeded(), { dataset: wage2, now: at }).project);
+    expect(rowText(/^Does schooling/)).toBe(`${page.text}WAGE1`);
+  });
+
+  test('an exploratory estimand keeps its compass in its accessible name, and adds no line with one dataset', () => {
+    // Started after a look at another estimand's result on the same data (5.4).
+    const log: LogEntry[] = [
+      { type: 'estimandCreated', at, threadId: 'x', dataset: hash },
+      { type: 'look', at, runId: 'A', threadId: 'x' },
+      { type: 'estimandCreated', at, threadId: 't', dataset: hash },
+    ];
+    mount(seeded(), log);
+    expect(row(/^Does schooling/).getAttribute('aria-label')).toMatch(/^Does schooling raise wages\? On WAGE1\. Exploratory: /);
+    expect(rowText(/^Does schooling/)).toBe(page.text);
   });
 
   test('a row opens only a step it still lists, through the same guard as a click on it: an incomplete page opens the page', async () => {

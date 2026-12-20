@@ -216,7 +216,7 @@ Corners are concentric and never go below half their container's radius: cards a
 - **Disabled:** a control that can't be used yet is not drawn; it appears once it can be used (Show it when it's needed). A control that is busy for a moment, such as Start while the file is read, stays in place at 55 percent opacity.
 
 ### Chips
-White, hairline border, 8px corners, 12px text. A chip that is a choice shows a soft plum border when on. Extra-small chips (11px text, 6px corners) name a dataset on an estimand's row.
+White, hairline border, 8px corners, 12px text. A chip that is a choice shows a soft plum border when on. Extra-small chips have 11px text and 6px corners.
 
 ### Key caps
 `.kbd`, everywhere a key is named (Search's ⌘K, the palette's footer, Help's Keyboard list): flat, a 1px Not-checked (#857C93) outline all round, 6px corners, 11px text, no shadow, gradient or heavier bottom edge (Owen, December 14).
@@ -225,7 +225,7 @@ White, hairline border, 8px corners, 12px text. A chip that is a choice shows a 
 White, hairline border, 16px corners, no shadow, never nested. A header row (title at 600, end actions) sits above a hairline divider; dividers and space separate the content. Every card that reports numbers carries the expand button in its header.
 
 ### Sidebar rows
-8px by 7px padding, 10px corners. Hover fills with plum at 7 percent. The selected row takes the selected slice and weight 600, so where you are never rests on the slice's 1.21:1 tint alone. A folding row's arrow sits right after its name; a dataset's or estimand's arrow is a button of its own that folds the entry and never navigates, with a 6px hit slop around it and soft plum turning to ink on hover. A row's three dots and its plus show only on hover or keyboard focus, fading in over 150ms while growing from 0.9 (out over 100ms; no growth under reduced motion). The row stays put; a group's count hides and the name's ellipsis moves in to leave the dots their slot.
+8px by 7px padding, 10px corners. Hover fills with plum at 7 percent. The selected row takes the selected slice and weight 600, so where you are never rests on the slice's 1.21:1 tint alone. A folding row's arrow sits right after its name; a dataset's or estimand's arrow is a button of its own that folds the entry and never navigates, with a 6px hit slop around it and soft plum turning to ink on hover. A row's three dots and its plus show only on hover or keyboard focus, fading in over 150ms while growing from 0.9 (out over 100ms; no growth under reduced motion). The row stays put; a group's count hides and the name's ellipsis moves in to leave the dots their slot. An estimand's row shows its question in up to two lines, then an ellipsis; an exploratory one's compass sits at the end of the question's first line; with two or more datasets in the project, the dataset it uses follows on a line of its own in 11px soft plum, with no box (Owen, December 20).
 
 **Resize handle** (Owen, December 14): the sidebar's right edge is a 6px handle centred on its border, with the column-resize pointer. Hovered or dragged it shows the strong hairline, and focused from the keyboard a 4px line in the action colour; the arrows move it 16px and a double-click puts it back to 272px.
 
