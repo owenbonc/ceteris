@@ -8,12 +8,11 @@ import { actions, useSession } from '../../state';
 import { Button, IconButton, cx } from '../../ui/buttons';
 import { Panel } from '../../ui/card';
 import { attempt } from '../../ui/failure';
+import { clock } from '../../ui/format';
 import { Icon } from '../../ui/icons';
 import { useDraft, usePlaceKey } from '../../ui/place';
 import { MAX_COMPARED } from './runs';
 import './history.css';
-
-export const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 export type HistoryProps = {
   threadId: string;

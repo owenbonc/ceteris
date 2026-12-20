@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatCount, formatExact, formatFull, formatP, formatPercent, formatPercentage, formatPercentageValue, formatR2, formatStat, formatValue } from './format';
+import { clock, dateAndTime, formatCount, formatExact, formatFull, formatP, formatPercent, formatPercentage, formatPercentageValue, formatR2, formatStat, formatValue } from './format';
 
 describe('formatValue: estimates, SEs, confidence limits and summary statistics at 3 decimals (section 10)', () => {
   it.each([
@@ -165,5 +165,36 @@ describe('formatExact: every digit the double carries, for the exported report',
     [526, '526'],
   ])('%d shows as %s', (value, shown) => {
     expect(formatExact(value)).toBe(shown);
+  });
+});
+
+describe('clock and dateAndTime: when something happened, in local time', () => {
+  // Built from local parts, so the tests hold in any time zone; the time reads as the app's locale writes it.
+  const local = (day: number, hour: number, minute: number, year = 2026) => new Date(year, 11, day, hour, minute).toISOString();
+  const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const now = new Date(2026, 11, 14, 15, 0);
+
+  it('today: the time alone', () => {
+    expect(clock(local(14, 3, 26), now)).toBe(time(local(14, 3, 26)));
+  });
+
+  it('yesterday: the date and the time', () => {
+    expect(clock(local(13, 23, 59), now)).toBe(`13 Dec 2026, ${time(local(13, 23, 59))}`);
+  });
+
+  it('another year: the date carries it', () => {
+    expect(clock(local(14, 3, 26, 2025), now)).toBe(`14 Dec 2025, ${time(local(14, 3, 26, 2025))}`);
+  });
+
+  it('just before and just after local midnight fall on their own days', () => {
+    const justAfter = new Date(2026, 11, 15, 0, 1);
+    expect(clock(local(14, 23, 59), justAfter)).toBe(`14 Dec 2026, ${time(local(14, 23, 59))}`);
+    expect(clock(local(15, 0, 0), justAfter)).toBe(time(local(15, 0, 0)));
+    const justBefore = new Date(2026, 11, 14, 23, 59);
+    expect(clock(local(14, 0, 0), justBefore)).toBe(time(local(14, 0, 0)));
+  });
+
+  it('the report always carries the date, even for today', () => {
+    expect(dateAndTime(local(14, 3, 26))).toBe(`14 Dec 2026, ${time(local(14, 3, 26))}`);
   });
 });
