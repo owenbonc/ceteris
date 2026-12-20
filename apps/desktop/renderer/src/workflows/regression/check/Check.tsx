@@ -129,7 +129,12 @@ function CheckStep({
   const [busy, setBusy] = useState(false);
   const rows = useRef(new Map<CardId, HTMLButtonElement>());
   const back = useRef<HTMLElement | null>(null);
-  const done = useRef<HTMLButtonElement>(null);
+  // Where focus lands in the peek: Done on a testable card; on a reasoning card, which has no Done, the card's content,
+  // never the mark (a stray Enter would press it) nor the title's status (its tooltip would take the first Escape).
+  const landing = useRef<HTMLElement | null>(null);
+  const land = (node: HTMLElement | null) => {
+    landing.current = node;
+  };
   const { explanations } = useSettings();
 
   useEffect(() => {
@@ -167,7 +172,8 @@ function CheckStep({
     const verdict = test ? rejects(test) : null;
     if (verdict !== null) verdicts[kind] = verdict;
   }
-  const context = { cards: thread.cards, verdicts, estimated: view !== null };
+  const robust = view !== null && robustSes(view);
+  const context = { cards: thread.cards, verdicts, estimated: view !== null, robust };
   const status = (card: CardId) => cardStatus(card, context);
   const locked = thread.lockedRunId === run.id;
   const columns = dataset.meta.columns.map((c) => columnName(c.name, clean));
@@ -179,7 +185,6 @@ function CheckStep({
     run.spec.regressors.filter((r) => !built.has(r)),
     { columns: dataset.meta.columns, clean, recipes, loaded },
   );
-  const robust = view !== null && robustSes(view);
   const reasoned = reasonedLine(thread.cards);
 
   function finding(card: CardId, precision: Precision): string {
@@ -206,7 +211,8 @@ function CheckStep({
         if (status('mlr5') === 'violated') return robust ? 'Handled by robust SEs' : 'Classical SEs assume equal spread';
         return status('mlr5') === 'looks-fine' ? 'No evidence against equal spread' : '';
       case 'mlr6':
-        if (status('mlr6') === 'violated') return robust ? `Not needed: robust SEs, ${formatCount(view.n)} rows` : 'Matters for classical SEs in small samples';
+        if (verdicts.jarqueBera && robust) return `Not needed: robust SEs, ${formatCount(view.n)} rows`;
+        if (status('mlr6') === 'violated') return 'Matters for classical SEs in small samples';
         return status('mlr6') === 'looks-fine' ? `Jarque-Bera ${p('jarqueBera')}` : '';
       case 'influence': {
         if (!diagnose) return '';
@@ -226,7 +232,7 @@ function CheckStep({
   // Moving to another card can unmount what had focus; focus stays in the peek, so Escape and the keys keep working.
   useEffect(() => {
     const popup = document.querySelector<HTMLElement>('.peek');
-    if (open !== null && popup && !popup.contains(document.activeElement)) done.current?.focus();
+    if (open !== null && popup && !popup.contains(document.activeElement)) landing.current?.focus();
   }, [open]);
 
   // Up and down move between cards without closing, unless a control that uses those keys has focus.
@@ -329,7 +335,10 @@ function CheckStep({
                           <Icon name="pin" />
                         </span>
                       )}
-                      <span className="check-name">{CARDS[card].name}</span>
+                      <span className="check-name">
+                        {CARDS[card].name}
+                        {CARDS[card].subtitle && <span className="check-sub">{CARDS[card].subtitle}</span>}
+                      </span>
                       <span className="check-found tn">{found || (view ? '' : <Skeleton width={120} />)}</span>
                       <Icon name="chev" small />
                     </button>
@@ -420,13 +429,14 @@ function CheckStep({
         onOpenChange={(next) => {
           if (!next) setOpen(null);
         }}
-        initialFocus={done}
+        initialFocus={landing}
         finalFocus={back}
         title={
           open && (
             <span className="peek-name">
               {status(open) ? <StatusSymbol status={status(open) as Status} /> : <Icon name="pin" />}
               {CARDS[open].name}
+              {CARDS[open].subtitle && <span className="check-sub">{CARDS[open].subtitle}</span>}
               {status(open) && <InfoLink entry="status" />}
             </span>
           )
@@ -459,21 +469,27 @@ function CheckStep({
               {(open === 'mlr1' || open === 'mlr5') && <Button onClick={fixInModel}>Fix in Model</Button>}
               {open === 'mlr2' && <MarkReasoned saved={savedCard(thread.id, thread.cards, 'mlr2')} />}
               {open === 'mlr4' && <MarkReasoned saved={savedCard(thread.id, thread.cards, tab)} />}
-              <Button
-                ref={done}
-                variant="primary"
-                onClick={() => {
-                  setOpen(null);
-                }}
-              >
-                Done
-              </Button>
+              {open !== 'mlr2' && open !== 'mlr4' && (
+                <Button
+                  ref={land}
+                  variant="primary"
+                  onClick={() => {
+                    setOpen(null);
+                  }}
+                >
+                  Done
+                </Button>
+              )}
             </>
           )
         }
       >
         {open && (
-          <div className={cx('peek-wrap', explanations === 'detailed' && 'peek-cols')}>
+          <div
+            ref={open === 'mlr2' || open === 'mlr4' ? land : undefined}
+            tabIndex={-1}
+            className={cx('peek-wrap', explanations === 'detailed' && 'peek-cols')}
+          >
             <div className="peek-main">
               {open === 'mlr4' && <Tabs value={tab} onChange={setTab} />}
               <CardBody
