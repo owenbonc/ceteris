@@ -167,7 +167,8 @@ function CheckStep({
     const verdict = test ? rejects(test) : null;
     if (verdict !== null) verdicts[kind] = verdict;
   }
-  const context = { cards: thread.cards, verdicts, estimated: view !== null };
+  const robust = view !== null && robustSes(view);
+  const context = { cards: thread.cards, verdicts, estimated: view !== null, robust };
   const status = (card: CardId) => cardStatus(card, context);
   const locked = thread.lockedRunId === run.id;
   const columns = dataset.meta.columns.map((c) => columnName(c.name, clean));
@@ -179,7 +180,6 @@ function CheckStep({
     run.spec.regressors.filter((r) => !built.has(r)),
     { columns: dataset.meta.columns, clean, recipes, loaded },
   );
-  const robust = view !== null && robustSes(view);
   const reasoned = reasonedLine(thread.cards);
 
   function finding(card: CardId, precision: Precision): string {
@@ -206,7 +206,8 @@ function CheckStep({
         if (status('mlr5') === 'violated') return robust ? 'Handled by robust SEs' : 'Classical SEs assume equal spread';
         return status('mlr5') === 'looks-fine' ? 'No evidence against equal spread' : '';
       case 'mlr6':
-        if (status('mlr6') === 'violated') return robust ? `Not needed: robust SEs, ${formatCount(view.n)} rows` : 'Matters for classical SEs in small samples';
+        if (verdicts.jarqueBera && robust) return `Not needed: robust SEs, ${formatCount(view.n)} rows`;
+        if (status('mlr6') === 'violated') return 'Matters for classical SEs in small samples';
         return status('mlr6') === 'looks-fine' ? `Jarque-Bera ${p('jarqueBera')}` : '';
       case 'influence': {
         if (!diagnose) return '';

@@ -393,7 +393,8 @@ describe('Check', () => {
     await settled();
     expect(statusOf('MLR.1 Linear')).toBe('Looks fine');
     expect(statusOf('MLR.5 Homo')).toBe('Violated');
-    expect(statusOf('MLR.6 Normality')).toBe('Violated');
+    // HC1 makes normality unneeded, so Jarque-Bera's rejection stays inside the card (5.6).
+    expect(statusOf('MLR.6 Normality')).toBe('Looks fine');
     expect(statusOf('MLR.3 No perfect')).toBe('Looks fine');
     expect(statusOf('MLR.2 Random')).toBe("Can't be tested");
     expect(statusOf('MLR.4 Zero')).toBe("Can't be tested");
@@ -412,6 +413,54 @@ describe('Check', () => {
     const card = await screen.findByRole('dialog');
     expect(card.textContent).toContain('RESET rejects the functional form (p\u00a0=\u00a00.003, n\u00a0=\u00a0526). A square, a log or an interaction may be missing; the model is still linear in its parameters.');
     expect(within(card).queryByRole('heading', { name: /^Tests?$/ })).toBeNull();
+  });
+
+  test("5.6: MLR.6 looks fine on a Jarque-Bera rejection only when normality isn't needed; the card still leads with the rejection", async () => {
+    p = { jarqueBera: { p: 0.0001, rejects: true } };
+    const threadId = await ready();
+    const lock = vi.spyOn(store.actions, 'lock');
+    const robust = show(threadId);
+    await settled();
+    expect(statusOf('MLR.6 Normality')).toBe('Looks fine');
+    expect(row('MLR.6 Normality').textContent).toContain('Not needed: robust SEs, 526 rows');
+    const user = userEvent.setup();
+    await user.click(row('MLR.6 Normality'));
+    const card = await screen.findByRole('dialog');
+    expect(card.querySelector('.peek-title [role="img"]')?.getAttribute('aria-label')).toBe('Looks fine');
+    expect(card.querySelector('.read')?.textContent).toBe('Jarque-Bera rejects normal residuals. Not needed: robust SEs.');
+    expect(card.textContent).toContain('Skewness of the residuals');
+    expect(card.textContent).toContain('Kurtosis of the residuals');
+    expect(within(card).getByText('Q-Q plot of the residuals')).toBeTruthy();
+    await user.keyboard('{Escape}');
+    // The lock records the same status: MLR.6 isn't open.
+    await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).not.toContain('MLR.6');
+    await user.click(within(dialog).getByRole('button', { name: 'Lock anyway' }));
+    await waitFor(() => {
+      expect(lock).toHaveBeenCalledTimes(1);
+    });
+    expect(lock.mock.calls[0]?.[2]).toEqual(['mlr2', 'mlr4']);
+    robust.unmount();
+
+    // Classical SEs with no HC3 column: normality is needed, so the status follows the test.
+    await store.actions.unlock(threadId);
+    await store.actions.estimate(threadId, { ...model(['educ', 'exper']), se: 'classical' });
+    show(threadId);
+    await settled();
+    expect(statusOf('MLR.6 Normality')).toBe('Violated');
+    expect(row('MLR.6 Normality').textContent).toContain('Matters for classical SEs in small samples');
+  });
+
+  test('5.6: classical SEs in a small-sample estimand: the conclusion follows HC3, so normality is not needed', async () => {
+    n = 120;
+    p = { jarqueBera: { p: 0.0001, rejects: true } };
+    const threadId = await ready();
+    await store.actions.estimate(threadId, { ...model(['educ', 'exper']), se: 'classical' });
+    show(threadId);
+    await settled();
+    expect(statusOf('MLR.6 Normality')).toBe('Looks fine');
+    expect(row('MLR.6 Normality').textContent).toContain('Not needed: robust SEs, 120 rows');
   });
 
   test('5.6: the MLR.5 card says robust SEs handle a rejection, and MLR.6 says what inference rests on whatever the test found', async () => {
