@@ -7,6 +7,7 @@ from scipy import stats
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression import estimate as engine
+from ceteris_engine.terms import build_terms
 
 LOG = {"kind": "log", "params": {}}
 
@@ -345,6 +346,20 @@ def test_binary_names_the_regressors_whose_values_in_the_sample_are_exactly_0_an
     # A 0/1 column with missing values is 0/1 over the rows the model uses.
     result = estimate(frame, spec("HC1", ["woman", "educ"]), focus="woman", small_sample=False)
     assert result["binary"] == ["woman"]
+
+
+def test_a_product_of_two_0_1_variables_built_as_an_interaction_is_named_0_1_too(wage1):
+    recipe = {
+        "id": "r-fm",
+        "name": "female_married",
+        "kind": "interaction",
+        "inputs": ["female", "married"],
+        "params": {},
+    }
+    frame, _ = build_terms(wage1, [recipe])
+    model = spec("HC1", ["female_married", "female", "married", "educ"])
+    result = estimate(frame, model, recipes=[recipe], focus="female_married", small_sample=False)
+    assert result["binary"] == ["female_married", "female", "married"]
 
 
 def test_a_column_of_only_zeros_never_reads_as_0_and_1_because_it_never_estimates(wage1):
