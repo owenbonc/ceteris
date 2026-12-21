@@ -471,6 +471,53 @@ describe('the block editor', () => {
     expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Value' })).value).toBe('20');
   });
 
+  /** The store applies each Clean change to the session, as the real one does, so a rerender shows the new pipeline. */
+  const applying = () => {
+    store.actions.changeClean.mockImplementation((_, update) => {
+      const dataset = store.session?.project.datasets[0];
+      if (dataset) dataset.clean = update(dataset.clean);
+      return Promise.resolve();
+    });
+  };
+  const pipeline = () => store.session?.project.datasets[0]?.clean;
+
+  test('an unsaved edit, then a block added from a finding: the new editor shows the new block, and Apply can’t overwrite the old one', async () => {
+    const user = userEvent.setup();
+    applying();
+    said.health = { ...healthy, missing: [{ column: 'educ', count: 1, rows: [2], handled: false }] };
+    open([rename, filter]);
+    const { rerender } = show(<Clean dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: /^Filter/ }));
+    const value = await screen.findByRole('textbox', { name: 'Value' });
+    await user.clear(value);
+    await user.type(value, '15');
+    await user.click(screen.getByRole('button', { name: 'Drop missing' }));
+    rerender(<Clean dataset={hash} />);
+    await act(() => Promise.resolve());
+    expect(screen.queryByRole('textbox', { name: 'Value' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Apply change' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Remove educ' })).not.toBeNull();
+    expect(pipeline()).toEqual([rename, filter, { id: expect.any(String) as unknown, enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } }]);
+  });
+
+  test('an unsaved edit, then the block’s switch: after leaving and coming back, Apply keeps the switch’s state', async () => {
+    const user = userEvent.setup();
+    applying();
+    open([rename, filter]);
+    const first = show(<Clean dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: /^Filter/ }));
+    const value = await screen.findByRole('textbox', { name: 'Value' });
+    await user.clear(value);
+    await user.type(value, '15');
+    await user.click(screen.getByRole('switch', { name: 'Filter: hourly_wage < 20' }));
+    first.unmount();
+
+    show(<Clean dataset={hash} />);
+    expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Value' })).value).toBe('15');
+    await user.click(screen.getByRole('button', { name: 'Apply change' }));
+    expect(pipeline()).toEqual([rename, { ...filter, enabled: false, params: { ...filter.params, value: 15 } }]);
+  });
+
   test.each([
     ['a column of text', ['educ'], ['99', '−1']],
     ['a column of numbers', [], [99, -1]],
