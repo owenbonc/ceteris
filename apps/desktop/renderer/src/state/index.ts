@@ -891,7 +891,13 @@ export const actions = {
     await theBridge().estimate(current().project, runId);
     await persist((project) => domain.lock(project, { threadId, runId, openCards, reason, now: now(), log: current().log }));
     show(threadId, runId);
-    return reveal(runId);
+    try {
+      return await reveal(runId);
+    } catch (error) {
+      // A lock whose look never reached the log would leave the estimand locked with no result: it is undone.
+      if (!current().log.some((e) => e.type === 'look' && e.runId === runId)) await persist((project) => domain.unlock(project, { threadId, now: now() }));
+      throw error;
+    }
   },
 
   async release(threadId: string, column: string, released: boolean): Promise<void> {

@@ -882,6 +882,27 @@ describe('log first', () => {
     expect(saved?.log).toEqual(session().log);
   });
 
+  it('undoes a lock whose look could not be logged, so the estimand is never locked with no result (rule 5)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const isLook = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'look');
+    const release = main.hold('project:appendLog', isLook);
+    const locked = store.actions.lock(threadId, run.id, []);
+    await vi.waitFor(() => {
+      expect(main.sent('project:appendLog').some(isLook)).toBe(true);
+    });
+    release(new Error('disk full'));
+    await expect(locked).rejects.toThrow('disk full');
+    const saved = main.copies.get(session().project.id);
+    for (const { project, log } of [session(), saved]) {
+      expect(project?.threads[0]?.lockedRunId).toBeNull();
+      expect(log?.slice(-2).map((e) => e.type)).toEqual(['lock', 'unlock']);
+    }
+    // Locking again shows the result, logged as the estimand's first look.
+    await expect(store.actions.lock(threadId, run.id, [])).resolves.toMatchObject({ visibility: 'revealed' });
+    expect(modelLabel(session().log, threadId)).toEqual({ kind: 'pre-specified' });
+  });
+
   it('writes each change’s own project, never one holding a later change whose entries aren’t appended yet', async () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, spec(['educ']));
