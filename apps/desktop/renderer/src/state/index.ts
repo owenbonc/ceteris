@@ -892,11 +892,10 @@ export const actions = {
    */
   async lock(threadId: string, runId: string, openCards: string[], reason?: string): Promise<RunView> {
     await theBridge().estimate(current().project, runId);
-    let before = domain.threadOf(current().project, threadId);
-    await persist((project) => {
-      before = domain.threadOf(project, threadId);
-      return domain.lock(project, { threadId, runId, openCards, reason, now: now(), log: current().log });
-    });
+    const { before } = await persist((project) => ({
+      ...domain.lock(project, { threadId, runId, openCards, reason, now: now(), log: current().log }),
+      before: domain.threadOf(project, threadId),
+    }));
     show(threadId, runId);
     try {
       return await reveal(runId);
