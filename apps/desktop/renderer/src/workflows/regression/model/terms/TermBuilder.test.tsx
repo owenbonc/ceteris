@@ -262,6 +262,8 @@ describe('the term builder while a variable is made', () => {
     const add = within(form).getByRole('button', { name: 'Add to tray' });
     await user.click(add);
     expect(add.getAttribute('aria-disabled')).toBe('true');
+    // jsdom keeps focus on a button disabled inside this dialog, where a browser drops it: so the button must stay enabled.
+    expect(add).toHaveProperty('disabled', false);
     expect(document.activeElement).toBe(add);
     await user.click(add);
     await user.keyboard('{Enter}');
