@@ -44,3 +44,12 @@ test('a file that is not JSON gives every default, and what set writes, get read
   await settingsFile(dir).set(saved);
   expect(await settingsFile(dir).get()).toEqual(saved);
 });
+
+test('a read asked for while a write is still under way answers what that write saves', async () => {
+  const file = settingsFile(dir);
+  await file.set(defaults);
+  const saved: Settings = { ...defaults, explanations: 'detailed' };
+  const writing = file.set(saved);
+  expect(await file.get()).toEqual(saved);
+  await writing;
+});
