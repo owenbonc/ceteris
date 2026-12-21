@@ -283,7 +283,6 @@ def mde(results: RegressionResultsWrapper, rows: pd.DataFrame, focus: str, unit:
     se = float(np.squeeze(results.t_test(np.array([list(weights.values())])).sd))
     detectable = 2.8 * se
     if unit == "percent" and detectable > _LARGEST_EXPONENT:
-        # The percentage is too large for a number to hold, so the effect reads in log points of the outcome.
         unit = "level"
     value = (
         100 * np.expm1(detectable) if unit == "percent" else detectable / 100 if unit == "perPercent" else detectable

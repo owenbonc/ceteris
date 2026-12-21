@@ -583,7 +583,6 @@ describe('the engine in Pyodide', () => {
 
   it('reads in log points a detectable percentage too large for a number: 400 rows of a rate in [1e-6, 5e-6] under a logged outcome', async () => {
     const engineClient = client(noRestore);
-    // Deterministic stand-ins for uniform draws, so the CSV is the same on every run.
     const draw = (i: number, k: number) => ((Math.sin(i * 12.9898 + k * 78.233) * 43758.5453) % 1 + 1) % 1;
     const lines = Array.from({ length: 400 }, (_, i) => `${String(1e-6 + 4e-6 * draw(i, 1))},${String(draw(i, 2))},${String(draw(i, 3))}`);
     const bytes = new TextEncoder().encode(['rate,z,lwage', ...lines].join('\n'));
