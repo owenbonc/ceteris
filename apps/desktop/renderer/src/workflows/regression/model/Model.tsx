@@ -276,6 +276,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
    * lock (5.5), and the new run stays on screen.
    */
   const estimate = async (regressors: string[], choice: SeChoice, changes = false): Promise<boolean> => {
+    if (busy) return false;
     const first = runs.length === 0;
     if (first && card.current) top.current = card.current.getBoundingClientRect().top;
     setBusy(true);
@@ -423,7 +424,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       />
       {!estimated && (
         <div className="eq-act">
-          <Button variant="primary" icon="play" disabled={busy} onClick={() => void estimate(terms, se)}>
+          <Button variant="primary" icon="play" aria-disabled={busy} onClick={() => void estimate(terms, se)}>
             {busy ? 'Estimating…' : 'Estimate'}
           </Button>
         </div>
@@ -495,7 +496,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           runs={[shown]}
           focus={[runFocus]}
           classical={classical}
-          controls={<SeChip value={choiceOf(runNow)} columns={clusterColumns} disabled={busy} onChange={(next) => void changeSe(next)} />}
+          controls={<SeChip value={choiceOf(runNow)} columns={clusterColumns} busy={busy} onChange={(next) => void changeSe(next)} />}
           footer={
             <Helpers
               helpers={helpers}
@@ -706,7 +707,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           }
         >
           {stale ? (
-            <Button variant="primary" icon="play" disabled={busy} onClick={() => void estimate(terms, se)}>
+            <Button variant="primary" icon="play" aria-disabled={busy} onClick={() => void estimate(terms, se)}>
               {busy ? 'Estimating…' : 'Estimate'}
             </Button>
           ) : (

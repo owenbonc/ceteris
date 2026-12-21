@@ -1,6 +1,7 @@
 // The SE type chip (rule 10): HC1 by default, HC0 to HC3, classical, or clustered by a column the user picks. The SE
 // type is part of the model, so a change makes a new run.
 import type { SeType } from '@ceteris/contracts';
+import { useState } from 'react';
 import { Icon } from '../../../ui/icons';
 import { Menu, MenuChoices, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 
@@ -27,18 +28,19 @@ export const seChoiceLabel = (choice: SeChoice): string => (choice.se === 'clust
 /** The columns a model can cluster by: grouping columns first (categorical, text, binary), then the rest. */
 export type ClusterColumns = { grouping: string[]; other: string[] };
 
-/** disabled: while a change is being estimated. */
+/** busy: while a change is being estimated; the chip keeps its focus and opens no menu. */
 export function SeChip({
   value,
   columns,
-  disabled = false,
+  busy = false,
   onChange,
 }: {
   value: SeChoice;
   columns: ClusterColumns;
-  disabled?: boolean;
+  busy?: boolean;
   onChange: (next: SeChoice) => void;
 }) {
+  const [open, setOpen] = useState(false);
   const item = (column: string) => (
     <MenuItem
       key={column}
@@ -54,8 +56,12 @@ export function SeChip({
   return (
     <Menu
       label="Standard error type"
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next && !busy);
+      }}
       trigger={
-        <button type="button" className="chip chip-button" disabled={disabled} aria-label={`Standard error type: ${shown}. Change it`}>
+        <button type="button" className="chip chip-button" aria-disabled={busy} aria-label={`Standard error type: ${shown}. Change it`}>
           SE: {value.se === 'cluster' ? `cluster (${value.clusterBy})` : value.se}
           <Icon name="chevd" small />
         </button>
