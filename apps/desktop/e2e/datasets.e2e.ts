@@ -116,7 +116,7 @@ test('Clean on WAGE1: the health check passes, and a block is added, applied, tu
   await page.getByRole('button', { name: 'Add block' }).click();
   await expect(pipeline().locator('.cl-block')).toHaveCount(2);
 
-  await page.getByRole('switch', { name: 'Filter on' }).click();
+  await page.getByRole('switch', { name: 'Filter: wage < 20' }).click();
   await expect(pipeline()).toContainText('wage < 20 · off');
   await expect(pipeline().locator('.cl-used')).toHaveText('526');
 
@@ -217,7 +217,7 @@ test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean c
   // A Clean change after a run: Model says so and estimates on the new data; the old data reopens its run (5.5).
   const toggleFilter = async () => {
     await toDataset('WAGE1', 'Clean');
-    await page.getByRole('switch', { name: 'Filter on' }).click();
+    await page.getByRole('switch', { name: 'Filter: wage < 20' }).click();
     await unfold('Estimands');
     await sidebar().getByRole('button', { name: /^What is the return to a year of education\?/ }).click();
     await page.locator('.steps').getByRole('button', { name: 'Model', exact: true }).click();
@@ -326,7 +326,7 @@ test('a second dataset gets its own steps, its overlap, and a health check that 
 
   await health.getByRole('listitem').filter({ hasText: '“None”' }).getByRole('button', { name: 'Mark as missing' }).click();
   await expect(health.getByRole('listitem').filter({ hasText: '“None”' })).toContainText('Mark as missing added');
-  await expect(pipeline()).toContainText('status = "None" · 15 values changed');
+  await expect(pipeline()).toContainText('status = “None” · 15 values changed');
   // The values it marks get their own Drop missing offer (criterion 3).
   const made = health.getByRole('listitem').filter({ hasText: 'status: 15 values made missing' });
   await expect(made.getByRole('button', { name: 'Drop missing' })).toBeVisible();

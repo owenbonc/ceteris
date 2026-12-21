@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { About, NOTICES } from './help';
+import { About, HowTo, NOTICES, WHY } from './help';
 
 afterEach(() => {
   cleanup();
@@ -61,5 +61,27 @@ describe('Help › Licences', () => {
   test('says where Chromium’s notices are', () => {
     render(<About version="0.1.0" engine={null} update={null} />);
     expect(screen.queryByText(/LICENSES\.chromium\.html/)).not.toBeNull();
+  });
+});
+
+describe('Help', () => {
+  test('the standard errors entry says what cluster-robust SEs are and when the app shows them', () => {
+    const se = WHY.find((entry) => entry.id === 'se');
+    const text = `${se?.rule ?? ''} ${se?.why ?? ''} ${se?.means ?? ''}`;
+    expect(text).toMatch(/cluster-robust/i);
+    expect(text).toMatch(/group/);
+    expect(text).toMatch(/MLR\.2/);
+  });
+
+  test('the keyboard list names Search’s key, moving a sidebar section and opening a menu from the keyboard', () => {
+    render(<HowTo />);
+    const rows = [...document.querySelectorAll('.key-row')].map((row) => [[...row.querySelectorAll('kbd')].map((k) => k.textContent).join('+'), row.querySelector('dd')?.textContent]);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        [expect.stringMatching(/^(⌘|Ctrl)\+K$/), expect.stringMatching(/Search/)],
+        ['Alt', 'Move the focused sidebar section, with ↑ or ↓'],
+        ['Shift+F10', expect.stringMatching(/menu/)],
+      ]),
+    );
   });
 });

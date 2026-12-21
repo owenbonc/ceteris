@@ -102,10 +102,13 @@ function StepLink({ label, here, onClick }: { label: string; here: boolean; onCl
 
 /** An entry's arrow, a toggle of its own: it folds and unfolds the entry's steps and never navigates (4.1). */
 function Fold({ name, open, onToggle }: { name: string; open: boolean; onToggle: () => void }) {
+  const label = `Steps of ${name}`;
   return (
-    <button type="button" className="fold" aria-label={`Steps of ${name}`} aria-expanded={open} onClick={onToggle}>
-      <Icon name="chev" small className="tw" />
-    </button>
+    <Tip label={label} side="right">
+      <button type="button" className="fold" aria-label={label} aria-expanded={open} onClick={onToggle}>
+        <Icon name="chev" small className="tw" />
+      </button>
+    </Tip>
   );
 }
 

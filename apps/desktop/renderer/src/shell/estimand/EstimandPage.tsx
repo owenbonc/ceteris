@@ -15,6 +15,7 @@ import { clock, formatCount } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon, type IconName } from '../../ui/icons';
 import { Menu, MenuItem, MenuSeparator } from '../../ui/menu';
+import { Name } from '../../ui/name';
 import { useDraft, usePlaceKey } from '../../ui/place';
 import { TermBuilder, VariableDetails, useVariableDetails } from '../../workflows/regression/model/terms';
 import { isNumber, variableHint, variablesOf, type Variable } from '../../workflows/regression/model/terms/recipes';
@@ -246,7 +247,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                 </div>
                 <div className="field">
                   <span className="field-label est-label">
-                    Expected sign{focusName ? ` of ${focusName}` : ''} <InfoLink entry="question" />
+                    Expected sign{focusName && <> of <Name>{focusName}</Name></>} <InfoLink entry="question" />
                   </span>
                   {fixed && estimand.expected ? (
                     <Fixed lock>
@@ -295,9 +296,15 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
         </StepBody>
         <Margin>
           <Teach title="An estimand">
-            {focusName && outcomeName
-              ? `is the quantity you set out to estimate: here, the coefficient on ${focusName} in a model of ${outcomeName}${estimand.unit ? `, per ${estimand.unit}` : ''}${estimand.reading ? `, read as ${estimand.reading === 'causal' ? 'causal' : 'a descriptive association'}` : ''}.`
-              : 'is the quantity you set out to estimate: the coefficient on your variable of interest, for a given outcome, unit and reading.'}
+            {focusName && outcomeName ? (
+              <>
+                is the quantity you set out to estimate: here, the coefficient on <Name>{focusName}</Name> in a model of <Name>{outcomeName}</Name>
+                {estimand.unit ? `, per ${estimand.unit}` : ''}
+                {estimand.reading ? `, read as ${estimand.reading === 'causal' ? 'causal' : 'a descriptive association'}` : ''}.
+              </>
+            ) : (
+              'is the quantity you set out to estimate: the coefficient on your variable of interest, for a given outcome, unit and reading.'
+            )}
           </Teach>
           <Teach title="Ask first">
             Say what you are asking before you build anything. The outcome, the variable of interest, the reading and the sign you expect are fixed at your first estimate, so the test you run later is a test of what you set out to ask.

@@ -2,6 +2,7 @@
 // a health finding offers, what each block did, which change rule 3 lists, and which pair Summary leads with.
 import type { Cell, CleanBlock, ColumnKind, ColumnMeta, DatasetMeta, HealthReport, LogEntry, PipelineResult, Project } from '@ceteris/contracts';
 import { builtFrom, columnName, datasetColumns, variableName } from '@ceteris/project';
+import type { Words } from '../../ui/name';
 import { datasetLabel } from '../tree';
 
 const NUMBER_KINDS: ColumnKind[] = ['numeric', 'log', 'binary'];
@@ -143,23 +144,32 @@ export const KIND_NAMES: Record<CleanBlock['kind'], string> = {
   rename: 'Rename',
 };
 
-const shown = (value: Cell) => (typeof value === 'string' ? `"${value}"` : String(value));
+/** A cell as the block's line, its chip and a finding write it: text in quotes, a number with a minus sign (U+2212). */
+export const shown = (value: Cell) => (typeof value === 'string' ? `“${value}”` : String(value).replace(/^-/, '−'));
+
+type Op = Extract<CleanBlock, { kind: 'filter' }>['params']['op'];
+export const OP_SIGNS: Record<Op, string> = { '==': '=', '!=': '≠', '<': '<', '<=': '≤', '>': '>', '>=': '≥' };
 
 /** What the block's settings say, for its row: "wage < 20", "income = −99", "tenure → job_tenure". */
-export function blockParams(block: CleanBlock): string {
+export function blockWords(block: CleanBlock): Words {
+  const names = (columns: string[]) => columns.flatMap((name, i) => (i === 0 ? [{ name }] : [', ', { name }]));
   switch (block.kind) {
     case 'dropMissing':
-      return block.params.columns.join(', ');
+      return names(block.params.columns);
     case 'filter':
-      return `${block.params.column} ${block.params.op === '==' ? '=' : block.params.op === '!=' ? '≠' : block.params.op} ${shown(block.params.value)}`;
+      return [{ name: block.params.column }, ` ${OP_SIGNS[block.params.op]} ${shown(block.params.value)}`];
     case 'markMissing':
-      return `${block.params.columns.join(', ')} = ${block.params.values.map(shown).join(' or ')}`;
+      return [...names(block.params.columns), ` = ${block.params.values.map(shown).join(' or ')}`];
     case 'dropDuplicates':
-      return 'exact repeats';
+      return ['exact repeats'];
     case 'rename':
-      return `${block.params.from} → ${block.params.to}`;
+      return [{ name: block.params.from }, ' → ', { name: block.params.to }];
   }
 }
 
 /** A value as typed: a number when the column holds numbers and it reads as one, else the text itself. */
-export const parseCell = (text: string, numbers: boolean): Cell => (numbers && text.trim() !== '' && Number.isFinite(Number(text)) ? Number(text) : text);
+export function parseCell(text: string, numbers: boolean): Cell {
+  // A minus sign (U+2212), as this app writes one and a paste brings it, reads as the hyphen-minus a number takes.
+  const plain = text.trim().replace(/^\u2212/, '-');
+  return numbers && plain !== '' && Number.isFinite(Number(plain)) ? Number(plain) : text;
+}

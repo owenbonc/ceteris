@@ -42,6 +42,8 @@ let saved: { name: string; kind: string; content: string }[] = [];
 let copied: { html: string; text: string }[] = [];
 let packaged: { projectId: string; report: string; analysis: string }[] = [];
 let tested: unknown[] = [];
+// While set, the engine answers runTest only once it resolves, so a test can act while one is in flight.
+let held: Promise<undefined> | null = null;
 
 function engine(type: string, payload: Record<string, unknown>): unknown {
   switch (type) {
@@ -144,7 +146,7 @@ vi.mock('@ceteris/engine-bridge', async (original) => {
     createBridge: (options: Parameters<typeof bridge.createBridge>[0]) =>
       new bridge.Bridge({
         ...options,
-        engine: { request: (type: string, payload: Record<string, unknown>) => Promise.resolve(engine(type, payload)), cancel: () => undefined } as never,
+        engine: { request: (type: string, payload: Record<string, unknown>) => (type === 'runTest' && held ? held : Promise.resolve()).then(() => engine(type, payload)), cancel: () => undefined } as never,
       }),
   };
 });
@@ -160,6 +162,7 @@ beforeEach(async () => {
   copied = [];
   packaged = [];
   tested = [];
+  held = null;
   vi.stubGlobal('ceteris', fakeMain());
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -384,7 +387,7 @@ describe('Compare', () => {
     expect(screen.queryByRole('button', { name: /extra terms/ })).toBeNull();
   });
 
-  test('Test the difference floats from the header: closed at first, so the table takes the card; Escape closes it and focus returns to Σ', async () => {
+  test('Test the difference floats from the header: closed at first, so the table takes the card; Escape closes it and focus returns to Σ, even while a test runs', async () => {
     const threadId = await ready();
     const r1 = await run(threadId, ['educ', 'exper']);
     const r2 = await run(threadId, ['educ', 'exper', 'tenure'], r1);
@@ -397,10 +400,21 @@ describe('Compare', () => {
     expect(sigma.getAttribute('aria-expanded')).toBe('true');
     const dialog = screen.getByRole('dialog', { name: 'Test the difference' });
     expect(dialog.contains(document.activeElement)).toBe(true);
-    await user.click(within(dialog).getByRole('button', { name: "Test Run 2's extra terms" }));
+    const { promise, resolve: release } = Promise.withResolvers<undefined>();
+    held = promise;
+    const testRun = within(dialog).getByRole('button', { name: "Test Run 2's extra terms" });
+    await user.click(testRun);
+    expect(testRun.textContent).toBe('Testing…');
+    expect(testRun.getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement).toBe(testRun);
+    await user.click(testRun);
+    await user.keyboard('{Enter}');
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: 'Test the difference' })).toBeNull();
     expect(document.activeElement).toBe(sigma);
+    release(undefined);
+    await settle();
+    expect(tested).toHaveLength(1);
   });
 });
 

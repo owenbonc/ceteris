@@ -5,7 +5,7 @@ import type { Cell, CleanBlock, Dataset } from '@ceteris/contracts';
 import { columnName, namesOnly } from '@ceteris/project';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, plainMessage, useSession } from '../../state';
-import { Button, IconButton, cx } from '../../ui/buttons';
+import { Button, IconButton, Tip, cx } from '../../ui/buttons';
 import { Card, DecisionBar, EmptyState, Skeleton, StepBody } from '../../ui/card';
 import { Teach } from '../../ui/explain';
 import { attempt } from '../../ui/failure';
@@ -14,9 +14,10 @@ import { formatCount, formatValue } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { Menu, MenuItem } from '../../ui/menu';
+import { Name, Said, plain, type Words } from '../../ui/name';
 import { ConfirmDialog } from '../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../ui/place';
-import { KIND_NAMES, afterLook, blockParams, filtersOutcome, findingKey, findings, isNumberKind, move, parseCell, type BlockEffect, type Finding } from './logic';
+import { KIND_NAMES, OP_SIGNS, afterLook, blockWords, filtersOutcome, findingKey, findings, isNumberKind, move, parseCell, shown, type BlockEffect, type Finding } from './logic';
 import { useAsLoaded, usePipeline, useRequest, type Answer } from './requests';
 import { RowsGrid } from './RowsGrid';
 import { datasetLabel } from '../tree';
@@ -38,6 +39,12 @@ export function Clean({ dataset: hash }: { dataset: string }) {
   const dataset = session?.project.datasets.find((d) => d.meta.hash === hash);
   const place = usePlaceKey();
   const [editing, setEditing] = useDraft<Editing>(place, 'editing', null);
+  // The open block's settings as edited and not yet applied: they come back with the step (section 10).
+  const [draft, setDraft, clearDraft] = useDraft<Draft | null>(place, 'draft', null);
+  const edit = (next: Editing) => {
+    if (JSON.stringify(next) !== JSON.stringify(editing)) clearDraft();
+    setEditing(next);
+  };
   // The finding whose rows show on the right while no block is open: null for the first, false for none.
   const [picked, setPicked] = useDraft<string | false | null>(place, 'finding', null);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -54,7 +61,10 @@ export function Clean({ dataset: hash }: { dataset: string }) {
     setError(null);
     try {
       await actions.changeClean(hash, update);
-      if (select !== undefined) setEditing({ id: select });
+      if (select !== undefined) {
+        clearDraft();
+        setEditing({ id: select });
+      }
       if (move !== undefined) setMoved(move);
     } catch (failure) {
       setError(plainMessage(failure));
@@ -86,7 +96,7 @@ export function Clean({ dataset: hash }: { dataset: string }) {
             selected={shown && findingKey(shown)}
             onSelect={(finding) => {
               setPicked(findingKey(finding));
-              setEditing(null);
+              edit(null);
             }}
             onAdd={(block) => { change({ update: (blocks) => [...blocks, block], select: block.id }); }}
           />
@@ -104,10 +114,10 @@ export function Clean({ dataset: hash }: { dataset: string }) {
               used={current.data?.meta.rows ?? null}
               selected={editing && 'id' in editing ? editing.id : null}
               moved={moved}
-              onSelect={(id) => { setEditing({ id }); }}
+              onSelect={(id) => { edit({ id }); }}
               onChange={change}
               onFocused={() => { setMoved(null); }}
-              onAdd={(kind) => { setEditing({ fresh: kind }); }}
+              onAdd={(kind) => { edit({ fresh: kind }); }}
             />
             {error && <p className="pad small grid-error" role="alert">{error}</p>}
           </Card>
@@ -120,11 +130,13 @@ export function Clean({ dataset: hash }: { dataset: string }) {
           dataset={dataset}
           index={selected >= 0 ? selected : editing && 'fresh' in editing ? clean.length : -1}
           editing={editing}
+          draft={draft}
+          onDraft={setDraft}
           effect={selected >= 0 ? (effects?.find((e) => e.block === clean[selected]?.id) ?? null) : null}
           onSave={(block) => {
             change({ update: (blocks) => (blocks.some((b) => b.id === block.id) ? blocks.map((b) => (b.id === block.id ? block : b)) : [...blocks, block]), select: block.id });
           }}
-          onClose={() => { setEditing(null); }}
+          onClose={() => { edit(null); }}
         />
         )}
       </StepBody>
@@ -238,15 +250,13 @@ function Health({
   );
 }
 
-const value = (v: Cell) => (typeof v === 'string' ? `“${v}”` : String(v).replace('-', '−'));
-
 function describe(finding: Finding, rows: number): ReactNode {
   switch (finding.kind) {
     case 'missing':
       return (
         <>
           <b>
-            {finding.column}: {formatCount(finding.count)} missing value{finding.count === 1 ? '' : 's'}
+            <Name>{finding.column}</Name>: {formatCount(finding.count)} missing value{finding.count === 1 ? '' : 's'}
           </b>{' '}
           · of {formatCount(rows)} rows
         </>
@@ -255,7 +265,7 @@ function describe(finding: Finding, rows: number): ReactNode {
       return (
         <>
           <b>
-            {finding.column}: {formatCount(finding.count)} value{finding.count === 1 ? '' : 's'} made missing
+            <Name>{finding.column}</Name>: {formatCount(finding.count)} value{finding.count === 1 ? '' : 's'} made missing
           </b>{' '}
           · by Mark as missing
         </>
@@ -264,7 +274,7 @@ function describe(finding: Finding, rows: number): ReactNode {
       return (
         <>
           <b>
-            {finding.column}: {value(finding.value)} on {formatCount(finding.count)} row{finding.count === 1 ? '' : 's'}
+            <Name>{finding.column}</Name>: {shown(finding.value)} on {formatCount(finding.count)} row{finding.count === 1 ? '' : 's'}
           </b>{' '}
           · likely a missing code
         </>
@@ -281,7 +291,9 @@ function describe(finding: Finding, rows: number): ReactNode {
     case 'constant':
       return (
         <>
-          <b>{finding.column} never varies</b> · can’t enter a model
+          <b>
+            <Name>{finding.column}</Name> never varies
+          </b> · can’t enter a model
         </>
       );
   }
@@ -305,7 +317,7 @@ function FindingRows({
       aria-label="The selected finding’s rows"
       title={
         <>
-          {title}
+          <Said words={title} />
           <span className="sub">
             {formatCount(finding.count)} row{finding.count === 1 ? '' : 's'}
             {finding.kind === 'code' && finding.nearest !== null && ` · nearest other value ${formatValue(finding.nearest)}`}
@@ -315,7 +327,7 @@ function FindingRows({
       actions={<IconButton icon="x" label="Close" onClick={onClose} />}
     >
       {frame.data ? (
-        <RowsGrid frame={frame.data.key} columns={frame.data.meta.columns.map((c) => c.name)} total={finding.rows.length} positions={finding.rows} label={`Rows of ${title}`} />
+        <RowsGrid frame={frame.data.key} columns={frame.data.meta.columns.map((c) => c.name)} total={finding.rows.length} positions={finding.rows} label={`Rows of ${plain(title)}`} />
       ) : (
         frame.error && <p className="pad grid-error">{frame.error}</p>
       )}
@@ -328,16 +340,16 @@ function FindingRows({
   );
 }
 
-function findingTitle(finding: WithRows): string {
+function findingTitle(finding: WithRows): Words {
   switch (finding.kind) {
     case 'missing':
-      return `${finding.column} missing`;
+      return [{ name: finding.column }, ' missing'];
     case 'created':
-      return `${finding.column} made missing`;
+      return [{ name: finding.column }, ' made missing'];
     case 'code':
-      return `${finding.column} = ${value(finding.value)}`;
+      return [{ name: finding.column }, ` = ${shown(finding.value)}`];
     case 'duplicates':
-      return 'Duplicate rows';
+      return ['Duplicate rows'];
   }
 }
 
@@ -405,7 +417,9 @@ function Pipeline({
         const effect = effects?.find((e) => e.block === block.id);
         const name = KIND_NAMES[block.kind];
         const outcome = session ? filtersOutcome(session.project, meta.hash, block, i) : false;
-        const detail = `${blockParams(block)} · ${block.enabled ? effectText(block, effect) : 'off'}`;
+        const detail: Words = [...blockWords(block), ` · ${block.enabled ? effectText(block, effect) : 'off'}`];
+        // Two blocks of one kind differ by their detail, so each control names it.
+        const label = `${name}: ${plain(blockWords(block))}`;
         return (
           <li
             key={block.id}
@@ -432,34 +446,38 @@ function Pipeline({
               setOver(null);
             }}
           >
-            <button
-              type="button"
-              className="cl-grip"
-              aria-label={`Move ${name}: up and down arrow keys`}
-              title="Drag to move, or use the up and down arrow keys"
-              onKeyDown={(event) => {
-                const to = event.key === 'ArrowUp' ? i - 1 : event.key === 'ArrowDown' ? i + 1 : null;
-                if (to === null || to < 0 || to >= clean.length) return;
-                event.preventDefault();
-                onChange({ update: moveTo(block.id, to), move: block.id });
-              }}
-            >
-              <Icon name="grip" small />
-            </button>
-            <button
-              type="button"
-              role="switch"
-              className="cl-switch"
-              aria-checked={block.enabled}
-              aria-label={`${name} on`}
-              onClick={() => { onChange({ update: (blocks) => blocks.map((b) => (b.id === block.id ? { ...b, enabled: !block.enabled } : b)) }); }}
-            >
-              <span />
-            </button>
+            <Tip label={`Move ${label}: drag, or the up and down arrow keys`}>
+              <button
+                type="button"
+                className="cl-grip"
+                aria-label={`Move ${label}`}
+                aria-keyshortcuts="ArrowUp ArrowDown"
+                onKeyDown={(event) => {
+                  const to = event.key === 'ArrowUp' ? i - 1 : event.key === 'ArrowDown' ? i + 1 : null;
+                  if (to === null || to < 0 || to >= clean.length) return;
+                  event.preventDefault();
+                  onChange({ update: moveTo(block.id, to), move: block.id });
+                }}
+              >
+                <Icon name="grip" small />
+              </button>
+            </Tip>
+            <Tip label={`${label}, ${block.enabled ? 'on' : 'off'}`}>
+              <button
+                type="button"
+                role="switch"
+                className="cl-switch"
+                aria-checked={block.enabled}
+                aria-label={label}
+                onClick={() => { onChange({ update: (blocks) => blocks.map((b) => (b.id === block.id ? { ...b, enabled: !block.enabled } : b)) }); }}
+              >
+                <span />
+              </button>
+            </Tip>
             <button type="button" className="cl-row-text cl-open" onClick={() => { onSelect(block.id); }} aria-current={block.id === selected ? 'true' : undefined}>
               <b>{name}</b>
-              <span className="small muted nm" title={detail}>
-                {detail}
+              <span className="small muted nm" title={plain(detail)}>
+                <Said words={detail} />
               </span>
               {outcome && (
                 <span className="small cl-warn">
@@ -470,7 +488,7 @@ function Pipeline({
             {outcome && <InfoLink entry="sample" />}
             {bar(block.enabled ? (effect?.kept ?? null) : null, !block.enabled)}
             <span className="cl-count tn">{block.enabled ? count(effect?.kept ?? null) : ''}</span>
-            <IconButton icon="trash" size="sm" label={`Delete ${name}`} onClick={() => { onChange({ update: (blocks) => blocks.filter((b) => b.id !== block.id) }); }} />
+            <IconButton icon="trash" size="sm" label={`Delete ${label}`} onClick={() => { onChange({ update: (blocks) => blocks.filter((b) => b.id !== block.id) }); }} />
           </li>
         );
       })}
@@ -511,11 +529,11 @@ function effectText(block: CleanBlock, effect: BlockEffect | undefined): string 
 
 /** A new block of the kind, with every setting still to choose. */
 function blank(kind: CleanBlock['kind']): Draft {
-  return { id: newId(), enabled: true, kind, columns: [], column: '', op: '==', value: '', values: [], to: '' };
+  return { id: newId(), enabled: true, kind, columns: [], column: '', op: '==', value: '', codes: [], to: '' };
 }
 
 /** A block being edited, with room for settings not yet complete. */
-type Draft = { id: string; enabled: boolean; kind: CleanBlock['kind']; columns: string[]; column: string; op: Extract<CleanBlock, { kind: 'filter' }>['params']['op']; value: string; values: Cell[]; to: string };
+type Draft = { id: string; enabled: boolean; kind: CleanBlock['kind']; columns: string[]; column: string; op: Extract<CleanBlock, { kind: 'filter' }>['params']['op']; value: string; codes: string[]; to: string };
 
 function draftOf(block: CleanBlock): Draft {
   const base = blank(block.kind);
@@ -526,7 +544,7 @@ function draftOf(block: CleanBlock): Draft {
     case 'filter':
       return { ...base, id, enabled, column: block.params.column, op: block.params.op, value: String(block.params.value) };
     case 'markMissing':
-      return { ...base, id, enabled, columns: block.params.columns, values: block.params.values };
+      return { ...base, id, enabled, columns: block.params.columns, codes: typedCodes(block.params.values) };
     case 'dropDuplicates':
       return { ...base, id, enabled };
     case 'rename':
@@ -542,8 +560,11 @@ function blockOf(draft: Draft, numbers: (column: string) => boolean): CleanBlock
       return draft.columns.length > 0 ? { id, enabled, kind: 'dropMissing', params: { columns: draft.columns } } : null;
     case 'filter':
       return draft.column && draft.value.trim() ? { id, enabled, kind: 'filter', params: { column: draft.column, op: draft.op, value: parseCell(draft.value, numbers(draft.column)) } } : null;
-    case 'markMissing':
-      return draft.columns.length > 0 && draft.values.length > 0 ? { id, enabled, kind: 'markMissing', params: { columns: draft.columns, values: draft.values } } : null;
+    case 'markMissing': {
+      // Codes stay as typed until the block is built, so they are read by the kinds of the columns finally picked.
+      const values = [...new Set(draft.codes.flatMap((code) => readCode(code, draft.columns.map(numbers))))];
+      return draft.columns.length > 0 && values.length > 0 ? { id, enabled, kind: 'markMissing', params: { columns: draft.columns, values } } : null;
+    }
     case 'dropDuplicates':
       return { id, enabled, kind: 'dropDuplicates', params: {} };
     case 'rename':
@@ -551,20 +572,22 @@ function blockOf(draft: Draft, numbers: (column: string) => boolean): CleanBlock
   }
 }
 
-const OPS = [
-  { value: '==', label: '=' },
-  { value: '!=', label: '≠' },
-  { value: '<', label: '<' },
-  { value: '<=', label: '≤' },
-  { value: '>', label: '>' },
-  { value: '>=', label: '≥' },
-] as const;
+/** A code in each form the chosen columns read it (a number column's before any is chosen): the engine matches each column by its own type. */
+const readCode = (code: string, numbers: boolean[]): Cell[] => [...new Set((numbers.length > 0 ? numbers : [true]).map((n) => parseCell(code, n)))];
+
+/** The codes as typed, from the values readCode made of them: a number is a text code's other form when that text reads as it. */
+const typedCodes = (values: Cell[]): string[] =>
+  values.filter((v) => typeof v === 'string' || !values.some((t) => typeof t === 'string' && parseCell(t, true) === v)).map(String);
+
+const OPS = (['==', '!=', '<', '<=', '>', '>='] as const).map((value) => ({ value, label: OP_SIGNS[value] }));
 
 /** The selected block's settings and the rows it leaves, or a new block's settings until it is added. */
 function Editor({
   dataset,
   index,
   editing,
+  draft: stored,
+  onDraft,
   effect,
   onSave,
   onClose,
@@ -572,6 +595,8 @@ function Editor({
   dataset: Dataset;
   index: number;
   editing: Editing;
+  draft: Draft | null;
+  onDraft: (draft: Draft) => void;
   effect: BlockEffect | null;
   onSave: (block: CleanBlock) => void;
   onClose: () => void;
@@ -579,12 +604,14 @@ function Editor({
   const session = useSession();
   const { clean, meta } = dataset;
   const block = index >= 0 && index < clean.length ? clean[index] : undefined;
-  const [draft, setDraft] = useState<Draft | null>(() => (block ? draftOf(block) : editing && 'fresh' in editing ? blank(editing.fresh) : null));
+  const [initial] = useState<Draft | null>(() => (block ? draftOf(block) : editing && 'fresh' in editing ? blank(editing.fresh) : null));
+  const draft = stored ?? initial;
   const above = clean.slice(0, index < 0 ? clean.length : index);
   // The columns as the blocks above leave them: their names after any Rename, and which hold numbers.
   const before = usePipeline(meta.hash, above, NO_TERMS);
   const numbers = new Set(before.data?.meta.columns.filter((c) => isNumberKind(c.kind)).map((c) => c.name));
-  const made = draft && blockOf(draft, (column) => numbers.has(column));
+  // On or off is the switch's to set, so a draft kept from before a switch never turns the block back.
+  const made = draft && blockOf({ ...draft, enabled: block?.enabled ?? draft.enabled }, (column) => numbers.has(column));
   // The preview runs the draft in the block's place, so a change is seen before it is applied and logged.
   const frame = usePipeline(meta.hash, !draft ? clean : made ? [...above, made] : block ? [...above, block] : above, NO_TERMS);
   const names = meta.columns.map((c) => columnName(c.name, above));
@@ -599,7 +626,7 @@ function Editor({
     );
   }
   const changed = made !== null && (block === undefined || JSON.stringify(made) !== JSON.stringify(block));
-  const set = (change: Partial<Draft>) => { setDraft({ ...draft, ...change }); };
+  const set = (change: Partial<Draft>) => { onDraft({ ...draft, ...change }); };
   const placed = made && session ? filtersOutcome(session.project, meta.hash, made, index) : false;
   return (
     <Card
@@ -618,12 +645,12 @@ function Editor({
         {(draft.kind === 'dropMissing' || draft.kind === 'markMissing') && (
           <Picks label="Columns" items={draft.columns} options={options.filter((o) => !draft.columns.includes(o.value))} onChange={(columns) => { set({ columns }); }} />
         )}
-        {draft.kind === 'markMissing' && <Codes values={draft.values} numbers={draft.columns.every((c) => numbers.has(c))} onChange={(values) => { set({ values }); }} />}
+        {draft.kind === 'markMissing' && <Codes codes={draft.codes} numbers={draft.columns.map((c) => numbers.has(c))} onChange={(codes) => { set({ codes }); }} />}
         {draft.kind === 'filter' && (
           <span className="cl-line">
             <span>Keep rows where</span>
             <Select label="Column" value={draft.column || null} placeholder="column" options={options} onChange={(column) => { set({ column }); }} />
-            <Select label="Comparison" value={draft.op} options={[...OPS]} onChange={(op) => { set({ op }); }} />
+            <Select label="Comparison" value={draft.op} options={OPS} onChange={(op) => { set({ op }); }} />
             <input className="field-input cl-value" aria-label="Value" placeholder="value" value={draft.value} onChange={(event) => { set({ value: event.target.value }); }} />
           </span>
         )}
@@ -677,21 +704,21 @@ function Picks({ label, items, options, onChange }: { label: string; items: stri
   );
 }
 
-/** The codes that stand for missing, as chips, and a field to type another (Enter adds it). */
-function Codes({ values, numbers, onChange }: { values: Cell[]; numbers: boolean; onChange: (values: Cell[]) => void }) {
+/** The codes that stand for missing, as chips read as the chosen columns read them, and a field to type another (Enter adds it). */
+function Codes({ codes, numbers, onChange }: { codes: string[]; numbers: boolean[]; onChange: (codes: string[]) => void }) {
   const [text, setText] = useState('');
   const add = () => {
-    const code = parseCell(text.trim(), numbers);
-    if (text.trim() && !values.includes(code)) onChange([...values, code]);
+    const code = text.trim();
+    if (code && !codes.includes(code)) onChange([...codes, code]);
     setText('');
   };
   return (
     <span className="cl-line">
       <span className="small cl-label">Codes</span>
-      {values.map((code) => (
-        <span key={String(code)} className="chip tn">
-          {value(code)}
-          <IconButton icon="x" size="sm" label={`Remove ${String(code)}`} onClick={() => { onChange(values.filter((v) => v !== code)); }} />
+      {codes.map((code) => (
+        <span key={code} className="chip tn">
+          {readCode(code, numbers).map(shown).join(' or ')}
+          <IconButton icon="x" size="sm" label={`Remove ${code}`} onClick={() => { onChange(codes.filter((c) => c !== code)); }} />
         </span>
       ))}
       <input

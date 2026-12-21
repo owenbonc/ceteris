@@ -184,6 +184,37 @@ def test_a_code_shows_only_when_it_is_far_more_common_than_the_whole_numbers_nea
     assert [(code["column"], code["value"], code["count"]) for code in report["codes"]] == [("income", 9999, 8)]
 
 
+# Each column holds a 99 and decoys near it: the digits in the other type, a leading zero, a decimal point, 9 and 990.
+DECOYS = "score,label\n99,099\n99.0,99\n9,99.0\n990,x\n1,9\n2,990\n"
+
+
+def marked(values: list) -> tuple[set[tuple[int, str]], int]:
+    """The cells a Mark as missing block over both columns turns missing, and the count it reports."""
+    dataset = load(DECOYS)
+    result = built(dataset, [block("markMissing", {"columns": ["score", "label"], "values": values})])
+    page = ask("rows", {"key": key(dataset, result), "offset": 0, "limit": 6})
+    cells = {
+        (row, name)
+        for row, (score, label) in enumerate(page["values"])
+        for name, cell in [("score", score), ("label", label)]
+        if cell is None
+    }
+    return cells, result["effects"][0]["changed"]
+
+
+@pytest.mark.parametrize(
+    ("values", "cells"),
+    [
+        ([99], {(0, "score"), (1, "score")}),
+        (["99"], {(1, "label")}),
+        ([99, "99"], {(0, "score"), (1, "score"), (1, "label")}),
+        ([99, 99, "99", "99"], {(0, "score"), (1, "score"), (1, "label")}),
+    ],
+)
+def test_a_missing_code_matches_each_column_by_its_own_type_and_nothing_near_it(values: list, cells: set):
+    assert marked(values) == (cells, len(cells))
+
+
 def test_each_finding_is_fixed_by_its_block_and_the_effect_is_reported():
     dataset = load()
     blocks = [

@@ -166,8 +166,9 @@ function Difference({ runs, views, number, onClose }: { runs: Run[]; views: Map<
           variant="primary"
           icon="play"
           className="cmp-run"
-          disabled={busy}
+          aria-disabled={busy}
           onClick={() => {
+            if (busy) return;
             setBusy(true);
             actions
               .runTest(bigger.id, test)

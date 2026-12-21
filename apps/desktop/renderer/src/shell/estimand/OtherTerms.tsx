@@ -10,6 +10,7 @@ import { attempt } from '../../ui/failure';
 import { Select } from '../../ui/fields';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
+import { Name, Said, plain } from '../../ui/name';
 import { useRequest } from '../datasets/requests';
 import { builtTerms, parents, type BuiltTerm, type Releasable } from './estimand';
 
@@ -94,7 +95,7 @@ export function OtherTerms({ dataset, thread, focus, focusRef, built, asks }: { 
         Are there other terms built from <span className="nm">{focus}</span>?
       </h2>
       <p className="est-built-why small muted">
-        Their results stay hidden with {focus}’s until you lock the model. <InfoLink entry="builtfrom" />
+        Their results stay hidden with <Name>{focus}</Name>’s until you lock the model. <InfoLink entry="builtfrom" />
       </p>
       {error !== null && (
         <p className="est-built-error small" role="note">
@@ -128,8 +129,8 @@ export function OtherTerms({ dataset, thread, focus, focusRef, built, asks }: { 
               <span className="nm" title={t.name}>
                 {t.name}
               </span>
-              <span className="muted small nm" title={t.reason}>
-                {t.reason}
+              <span className="muted small nm" title={plain(t.reason)}>
+                <Said words={t.reason} />
               </span>
             </li>
           ))}

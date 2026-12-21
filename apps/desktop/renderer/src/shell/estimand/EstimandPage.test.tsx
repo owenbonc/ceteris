@@ -8,7 +8,11 @@ import * as store from '../../workflows/regression/model/terms/fake-state.test-u
 import { clock } from '../../ui/format';
 import { EstimandPage } from './EstimandPage';
 
-vi.mock('../../state', () => import('../../workflows/regression/model/terms/fake-state.test-util'));
+const explanations = vi.hoisted((): { level: 'concise' | 'detailed' } => ({ level: 'concise' }));
+vi.mock('../../state', async () => {
+  const fake = await import('../../workflows/regression/model/terms/fake-state.test-util');
+  return { ...fake, useSettings: () => ({ ...fake.useSettings(), explanations: explanations.level }) };
+});
 
 const hash = 'a'.repeat(64);
 const at = (minute: number) => `2026-12-13T14:${String(minute).padStart(2, '0')}:00.000Z`;
@@ -78,6 +82,7 @@ const ready = (focus: Estimand['focus']): Estimand => ({ ...filled, focus, readi
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  explanations.level = 'concise';
   vi.useRealTimers();
 });
 
@@ -246,7 +251,7 @@ describe('other terms built from the variable of interest', () => {
     const term = { id: 'i1', name: 'exper_female', kind: 'interaction' as const, inputs: ['exper', 'female'] as [string, string], params: {} };
     page(ready({ column: 'female' }), undefined, { terms: [term] });
     expect(screen.getByRole('heading', { level: 2, name: 'Are there other terms built from female?' })).toBeTruthy();
-    expect(within(section()).getByText(/Their results stay hidden with female’s until you lock the model\./)).toBeTruthy();
+    expect(section().querySelector('.est-built-why')?.textContent).toMatch(/^Their results stay hidden with female’s until you lock the model\./);
     expect(within(section()).getByRole('button', { name: 'Why: Terms built from your variable of interest' })).toBeTruthy();
     await waitFor(async () => {
       expect(await rows()).toEqual(['exper_female: exper × female', 'marrfem: found in the data', 'singfem: built from female']);
@@ -364,6 +369,17 @@ describe('other terms built from the variable of interest', () => {
       expect(await rows()).toEqual(['singfem: built from female', 'status: every value falls inside one group of female', 'singmale: hidden with status']);
     });
     expect(within(within(section()).getByRole('list')).getAllByRole('checkbox').map((box) => box.getAttribute('aria-label'))).toEqual(['Hide status with female until the lock']);
+    const reasons = [...section().querySelectorAll('li > .small')];
+    expect(reasons.map((r) => [...r.querySelectorAll('bdi')].map((b) => b.textContent))).toEqual([['female'], ['female'], ['status']]);
+    expect(reasons.map((r) => r.getAttribute('title'))).toEqual(reasons.map((r) => r.textContent));
+  });
+
+  test('the expected sign’s label and the estimand’s explanation isolate each name in their sentence', () => {
+    explanations.level = 'detailed';
+    engine();
+    page(ready({ column: 'female' }));
+    expect(screen.getByText(/^Expected sign of/).querySelector('bdi')?.textContent).toBe('female');
+    expect([...(screen.getByText('An estimand').parentElement?.querySelectorAll('bdi') ?? [])].map((b) => b.textContent)).toEqual(['female', 'lwage']);
   });
 
   test('locking and unlocking ask nothing again', async () => {
