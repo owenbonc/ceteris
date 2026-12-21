@@ -246,7 +246,7 @@ describe('other terms built from the variable of interest', () => {
     const term = { id: 'i1', name: 'exper_female', kind: 'interaction' as const, inputs: ['exper', 'female'] as [string, string], params: {} };
     page(ready({ column: 'female' }), undefined, { terms: [term] });
     expect(screen.getByRole('heading', { level: 2, name: 'Are there other terms built from female?' })).toBeTruthy();
-    expect(within(section()).getByText(/Their results stay hidden with female’s until you lock the model\./)).toBeTruthy();
+    expect(section().querySelector('.est-built-why')?.textContent).toMatch(/^Their results stay hidden with female’s until you lock the model\./);
     expect(within(section()).getByRole('button', { name: 'Why: Terms built from your variable of interest' })).toBeTruthy();
     await waitFor(async () => {
       expect(await rows()).toEqual(['exper_female: exper × female', 'marrfem: found in the data', 'singfem: built from female']);

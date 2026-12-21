@@ -2,6 +2,7 @@
 // a health finding offers, what each block did, which change rule 3 lists, and which pair Summary leads with.
 import type { Cell, CleanBlock, ColumnKind, ColumnMeta, DatasetMeta, HealthReport, LogEntry, PipelineResult, Project } from '@ceteris/contracts';
 import { builtFrom, columnName, datasetColumns, variableName } from '@ceteris/project';
+import type { Words } from '../../ui/name';
 import { datasetLabel } from '../tree';
 
 const NUMBER_KINDS: ColumnKind[] = ['numeric', 'log', 'binary'];
@@ -146,18 +147,19 @@ export const KIND_NAMES: Record<CleanBlock['kind'], string> = {
 const shown = (value: Cell) => (typeof value === 'string' ? `"${value}"` : String(value));
 
 /** What the block's settings say, for its row: "wage < 20", "income = −99", "tenure → job_tenure". */
-export function blockParams(block: CleanBlock): string {
+export function blockWords(block: CleanBlock): Words {
+  const names = (columns: string[]) => columns.flatMap((name, i) => (i === 0 ? [{ name }] : [', ', { name }]));
   switch (block.kind) {
     case 'dropMissing':
-      return block.params.columns.join(', ');
+      return names(block.params.columns);
     case 'filter':
-      return `${block.params.column} ${block.params.op === '==' ? '=' : block.params.op === '!=' ? '≠' : block.params.op} ${shown(block.params.value)}`;
+      return [{ name: block.params.column }, ` ${block.params.op === '==' ? '=' : block.params.op === '!=' ? '≠' : block.params.op} ${shown(block.params.value)}`];
     case 'markMissing':
-      return `${block.params.columns.join(', ')} = ${block.params.values.map(shown).join(' or ')}`;
+      return [...names(block.params.columns), ` = ${block.params.values.map(shown).join(' or ')}`];
     case 'dropDuplicates':
-      return 'exact repeats';
+      return ['exact repeats'];
     case 'rename':
-      return `${block.params.from} → ${block.params.to}`;
+      return [{ name: block.params.from }, ' → ', { name: block.params.to }];
   }
 }
 

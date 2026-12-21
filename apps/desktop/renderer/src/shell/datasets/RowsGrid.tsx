@@ -104,11 +104,14 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
             <tr key={index} aria-rowindex={index + 2} style={{ height: ROW }}>
               {/* The row's place in the original file, counted from 1 as a spreadsheet does. */}
               <td className="tn muted">{position === null ? <Skeleton width={32} /> : formatCount(position + 1)}</td>
-              {columns.map((name, c) => (
-                <td key={name} className="num nm">
-                  {values ? shown(values[c] ?? null) : <Skeleton width="70%" className="grid-sk" />}
-                </td>
-              ))}
+              {columns.map((name, c) => {
+                const text = values ? shown(values[c] ?? null) : null;
+                return (
+                  <td key={name} className="num nm" title={text ?? undefined}>
+                    {text ?? <Skeleton width="70%" className="grid-sk" />}
+                  </td>
+                );
+              })}
             </tr>
           ))}
           {last < total && <tr aria-hidden="true" style={{ height: (total - last) * ROW }} />}

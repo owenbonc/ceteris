@@ -283,6 +283,16 @@
   align-items: center;
   gap: var(--space-2);
   font-weight: 600;
+  max-width: 100%;
+}
+/* Six long names would push every figure out of the card: each name is cut to a cap and keeps its whole text in a tooltip. */
+.su-name {
+  display: block;
+  max-width: 10rem;
+}
+th > .su-name {
+  max-width: 6.5rem;
+  margin-left: auto;
 }
 .su-plot {
   flex: 1;

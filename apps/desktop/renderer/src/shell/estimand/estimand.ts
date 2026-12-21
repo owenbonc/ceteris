@@ -4,7 +4,8 @@ import type { Dataset, LogEntry, Project, Thread, VariableRef } from '@ceteris/c
 import { columnName, estimandMarking, variableName } from '@ceteris/project';
 import { formatPercent } from '../../ui/format';
 import { groupText, recipeText, variablesOf, type Variable } from '../../workflows/regression/model/terms/recipes';
-import { builtText } from '../datasets/builtFrom';
+import { plain } from '../../ui/name';
+import { builtWords } from '../datasets/builtFrom';
 import { datasetLabel } from '../tree';
 
 /**
@@ -58,7 +59,7 @@ function reasonOf(dataset: Dataset, v: Variable, hidden: ReadonlySet<string>): s
   const current = dataset.meta.columns.find((c) => c.name === column)?.recipe;
   const before = dataset.recipeHistory.filter((h) => h.column === column).map((h) => h.recipe).reverse();
   const recorded = [current, ...before].find((r) => r?.inputs.some((input) => hidden.has(columnName(input, dataset.clean))));
-  return recorded ? builtText(recorded) : 'found in the data';
+  return recorded ? plain(builtWords(recorded)) : 'found in the data';
 }
 
 export type MarkingNote = { exploratory: boolean; text: string };

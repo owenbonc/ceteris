@@ -14,9 +14,10 @@ import { formatCount, formatValue } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { Menu, MenuItem } from '../../ui/menu';
+import { Name, Said, plain, type Words } from '../../ui/name';
 import { ConfirmDialog } from '../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../ui/place';
-import { KIND_NAMES, afterLook, blockParams, filtersOutcome, findingKey, findings, isNumberKind, move, parseCell, type BlockEffect, type Finding } from './logic';
+import { KIND_NAMES, afterLook, blockWords, filtersOutcome, findingKey, findings, isNumberKind, move, parseCell, type BlockEffect, type Finding } from './logic';
 import { useAsLoaded, usePipeline, useRequest, type Answer } from './requests';
 import { RowsGrid } from './RowsGrid';
 import { datasetLabel } from '../tree';
@@ -257,7 +258,7 @@ function describe(finding: Finding, rows: number): ReactNode {
       return (
         <>
           <b>
-            {finding.column}: {formatCount(finding.count)} missing value{finding.count === 1 ? '' : 's'}
+            <Name>{finding.column}</Name>: {formatCount(finding.count)} missing value{finding.count === 1 ? '' : 's'}
           </b>{' '}
           · of {formatCount(rows)} rows
         </>
@@ -266,7 +267,7 @@ function describe(finding: Finding, rows: number): ReactNode {
       return (
         <>
           <b>
-            {finding.column}: {formatCount(finding.count)} value{finding.count === 1 ? '' : 's'} made missing
+            <Name>{finding.column}</Name>: {formatCount(finding.count)} value{finding.count === 1 ? '' : 's'} made missing
           </b>{' '}
           · by Mark as missing
         </>
@@ -275,7 +276,7 @@ function describe(finding: Finding, rows: number): ReactNode {
       return (
         <>
           <b>
-            {finding.column}: {value(finding.value)} on {formatCount(finding.count)} row{finding.count === 1 ? '' : 's'}
+            <Name>{finding.column}</Name>: {value(finding.value)} on {formatCount(finding.count)} row{finding.count === 1 ? '' : 's'}
           </b>{' '}
           · likely a missing code
         </>
@@ -292,7 +293,9 @@ function describe(finding: Finding, rows: number): ReactNode {
     case 'constant':
       return (
         <>
-          <b>{finding.column} never varies</b> · can’t enter a model
+          <b>
+            <Name>{finding.column}</Name> never varies
+          </b> · can’t enter a model
         </>
       );
   }
@@ -316,7 +319,7 @@ function FindingRows({
       aria-label="The selected finding’s rows"
       title={
         <>
-          {title}
+          <Said words={title} />
           <span className="sub">
             {formatCount(finding.count)} row{finding.count === 1 ? '' : 's'}
             {finding.kind === 'code' && finding.nearest !== null && ` · nearest other value ${formatValue(finding.nearest)}`}
@@ -326,7 +329,7 @@ function FindingRows({
       actions={<IconButton icon="x" label="Close" onClick={onClose} />}
     >
       {frame.data ? (
-        <RowsGrid frame={frame.data.key} columns={frame.data.meta.columns.map((c) => c.name)} total={finding.rows.length} positions={finding.rows} label={`Rows of ${title}`} />
+        <RowsGrid frame={frame.data.key} columns={frame.data.meta.columns.map((c) => c.name)} total={finding.rows.length} positions={finding.rows} label={`Rows of ${plain(title)}`} />
       ) : (
         frame.error && <p className="pad grid-error">{frame.error}</p>
       )}
@@ -339,16 +342,16 @@ function FindingRows({
   );
 }
 
-function findingTitle(finding: WithRows): string {
+function findingTitle(finding: WithRows): Words {
   switch (finding.kind) {
     case 'missing':
-      return `${finding.column} missing`;
+      return [{ name: finding.column }, ' missing'];
     case 'created':
-      return `${finding.column} made missing`;
+      return [{ name: finding.column }, ' made missing'];
     case 'code':
-      return `${finding.column} = ${value(finding.value)}`;
+      return [{ name: finding.column }, ` = ${value(finding.value)}`];
     case 'duplicates':
-      return 'Duplicate rows';
+      return ['Duplicate rows'];
   }
 }
 
@@ -416,9 +419,9 @@ function Pipeline({
         const effect = effects?.find((e) => e.block === block.id);
         const name = KIND_NAMES[block.kind];
         const outcome = session ? filtersOutcome(session.project, meta.hash, block, i) : false;
-        const detail = `${blockParams(block)} · ${block.enabled ? effectText(block, effect) : 'off'}`;
+        const detail: Words = [...blockWords(block), ` · ${block.enabled ? effectText(block, effect) : 'off'}`];
         // Two blocks of one kind differ by their detail, so each control names it.
-        const label = `${name}: ${blockParams(block)}`;
+        const label = `${name}: ${plain(blockWords(block))}`;
         return (
           <li
             key={block.id}
@@ -475,8 +478,8 @@ function Pipeline({
             </Tip>
             <button type="button" className="cl-row-text cl-open" onClick={() => { onSelect(block.id); }} aria-current={block.id === selected ? 'true' : undefined}>
               <b>{name}</b>
-              <span className="small muted nm" title={detail}>
-                {detail}
+              <span className="small muted nm" title={plain(detail)}>
+                <Said words={detail} />
               </span>
               {outcome && (
                 <span className="small cl-warn">

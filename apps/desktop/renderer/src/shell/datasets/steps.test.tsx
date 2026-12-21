@@ -142,6 +142,16 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('Data', () => {
+  test('every cell of the rows grid keeps its whole value in a tooltip, as its headers keep their names, for a cell cut short', async () => {
+    open([]);
+    show(<Data dataset={hash} />);
+    const grid = await screen.findByRole('region', { name: /^Rows of / });
+    await waitFor(() => { expect(within(grid).getAllByText('3.24')).not.toHaveLength(0); });
+    const cells = [...grid.querySelectorAll('tbody td.num')];
+    expect(cells).toHaveLength(9);
+    for (const cell of cells) expect(cell.getAttribute('title')).toBe(cell.textContent);
+  });
+
   test('Escape in a column’s description cancels the typing: nothing is saved and the field shows the saved text again', async () => {
     const user = userEvent.setup();
     open([]);
@@ -223,7 +233,7 @@ describe('Data', () => {
     const meta = store.session?.project.datasets[0]?.meta;
     if (meta) meta.columns[2] = { name: 'educ', kind: 'numeric', recipe: { kind: 'dummies', inputs: ['wage'], params: { values: [3] } } };
     show(<Data dataset={hash} />);
-    expect(await screen.findByText('1 where wage = 3')).toBeTruthy();
+    expect(await screen.findByTitle('1 where wage = 3')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'educ isn’t built from other columns' }));
     expect(store.actions.setColumnRecipe).toHaveBeenCalledWith(hash, 'educ', null);
   });
@@ -253,7 +263,7 @@ describe('Clean', () => {
     show(<Clean dataset={hash} />);
     const original = await screen.findByText('wage1.csv, never changed');
     expect(original.getAttribute('title')).toBe('wage1.csv, never changed');
-    const block = await screen.findByText(/^hourly_wage < 20 · /);
+    const block = await screen.findByTitle(/^hourly_wage < 20 · /);
     expect(block.getAttribute('title')).toBe(block.textContent);
   });
 
@@ -269,6 +279,18 @@ describe('Clean', () => {
         'Move Filter: educ >= 12', 'Filter: educ >= 12', 'Delete Filter: educ >= 12',
       ]),
     );
+  });
+
+  test('a right-to-left column name sits isolated in a finding’s sentence and a block’s line, so the words around it keep their order', async () => {
+    columns = ['الدخل', 'lwage', 'educ'];
+    said.health = { ...healthy, missing: [{ column: 'الدخل', count: 37, rows: [2], handled: false }] };
+    open([{ id: 'f1', enabled: true, kind: 'filter', params: { column: 'الدخل', op: '<', value: 20 } }]);
+    show(<Clean dataset={hash} />);
+    const finding = await screen.findByText(/37 missing values/);
+    expect(finding.querySelector('bdi')?.textContent).toBe('الدخل');
+    const line = await screen.findByTitle(/^الدخل < 20 · /);
+    expect(line.querySelector('bdi')?.textContent).toBe('الدخل');
+    expect(line.getAttribute('title')).toBe(line.textContent);
   });
 
   test('two quick switches both land: each change is built from the pipeline the one before it left', async () => {
@@ -537,6 +559,21 @@ describe('Summary', () => {
       expect(screen.queryByRole('button', { name: `Show all ${String(categories)}` }) !== null).toBe(asks);
       expect(screen.queryAllByText('c49').length > 0).toBe(!asks);
     });
+  });
+
+  test('long names are cut to a cap in the correlations and the distribution picker, each keeping its whole name in a tooltip', async () => {
+    const long = 'household_income_reported_by_the_main_respondent_in_euros';
+    columns = [long, 'lwage', 'educ'];
+    open([]);
+    show(<Summary dataset={hash} />);
+    const table = await waitFor(() => {
+      const found = document.querySelector('.su-corr table');
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    for (const name of [...table.querySelectorAll('.su-name')]) expect(name.getAttribute('title')).toBe(name.textContent);
+    expect(table.querySelectorAll('.su-name')).toHaveLength(6);
+    expect((await screen.findByRole('combobox', { name: 'Column to show' })).getAttribute('title')).toBe(long);
   });
 
   test('leads with the outcome against the variable of interest and their raw correlation, with no look', async () => {

@@ -13,6 +13,7 @@ import { attempt } from '../../ui/failure';
 import { Select } from '../../ui/fields';
 import { formatCount, formatFull, formatValue } from '../../ui/format';
 import { Icon } from '../../ui/icons';
+import { Name } from '../../ui/name';
 import { ExpandView } from '../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../ui/place';
 import { Table, Td, Th } from '../../ui/table';
@@ -228,7 +229,7 @@ function DistributionCard({ columns, preferred }: { columns: ColumnSummary[] | n
       column.frequencies.length > MANY && !allowed.includes(column.name) ? (
         <div className="pad stack su-many">
           <p>
-            {column.name} has {formatCount(column.frequencies.length)} categories.
+            <Name>{column.name}</Name> has {formatCount(column.frequencies.length)} categories.
           </p>
           <Button onClick={() => { setAllowed([...allowed, column.name]); }}>Show all {formatCount(column.frequencies.length)}</Button>
         </div>
@@ -259,14 +260,18 @@ function DistributionCard({ columns, preferred }: { columns: ColumnSummary[] | n
       title={
         <span className="su-pairhead">
           Distribution
-          {column && <Select label="Column to show" value={column.name} options={shown.map((c) => ({ value: c.name, label: c.name }))} onChange={setPicked} />}
+          {column && <Select label="Column to show" title={column.name} value={column.name} options={shown.map((c) => ({ value: c.name, label: c.name }))} onChange={setPicked} />}
         </span>
       }
       onExpand={column ? () => { setOpen(true); } : undefined}
     >
       <div className="su-plot">{body}</div>
       {column && (
-        <ExpandView open={open} onOpenChange={setOpen} title={`Distribution of ${column.name}`}>
+        <ExpandView open={open} onOpenChange={setOpen} title={
+            <>
+              Distribution of <Name>{column.name}</Name>
+            </>
+          }>
           <div className="ds-scroll">
             <DistributionTable column={column} />
           </div>
@@ -315,8 +320,10 @@ function CorrelationTable({ result, format }: { result: SummaryResult['correlati
         <tr>
           <Th />
           {result.columns.map((c) => (
-            <Th key={c} num className="nm">
-              {c}
+            <Th key={c} num>
+              <span className="nm su-name" title={c}>
+                {c}
+              </span>
             </Th>
           ))}
         </tr>
@@ -324,7 +331,11 @@ function CorrelationTable({ result, format }: { result: SummaryResult['correlati
       <tbody>
         {result.columns.map((row, i) => (
           <tr key={row}>
-            <Td className="nm">{row}</Td>
+            <Td>
+              <span className="nm su-name" title={row}>
+                {row}
+              </span>
+            </Td>
             {result.columns.map((c, j) => {
               const r = result.matrix[i]?.[j] ?? null;
               return (

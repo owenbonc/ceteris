@@ -1,6 +1,7 @@
 // What a loaded column is built from, as the Data step names it by hand (5.1): the kinds Model builds from one or two
 // columns, or only the columns when its form is none of them. A log is named through the type, Log.
 import type { ColumnRecipe } from '@ceteris/contracts';
+import type { Words } from '../../ui/name';
 
 export type BuiltKind = 'square' | 'cube' | 'product' | 'multiple' | 'other';
 
@@ -52,19 +53,20 @@ export function recipeOf({ kind, inputs, factor }: BuiltDraft): ColumnRecipe | n
   }
 }
 
-export function builtText(recipe: ColumnRecipe): string {
+export function builtWords(recipe: ColumnRecipe): Words {
+  const [a = '', b = ''] = recipe.inputs;
   switch (recipe.kind) {
     case 'log':
-      return `log of ${recipe.inputs[0]}`;
+      return ['log of ', { name: a }];
     case 'power':
-      return `${recipe.params.power === 2 ? 'square' : 'cube'} of ${recipe.inputs[0]}`;
+      return [`${recipe.params.power === 2 ? 'square' : 'cube'} of `, { name: a }];
     case 'interaction':
-      return `${recipe.inputs[0]} × ${recipe.inputs[1]}`;
+      return [{ name: a }, ' × ', { name: b }];
     case 'rescale':
-      return `${String(recipe.params.factor)} × ${recipe.inputs[0]}`;
+      return [`${String(recipe.params.factor)} × `, { name: a }];
     case 'dummies':
-      return `1 where ${recipe.inputs.map((input, i) => `${input} = ${String(recipe.params.values[i])}`).join(' and ')}`;
+      return ['1 where ', ...recipe.inputs.flatMap((input, i) => [...(i === 0 ? [] : [' and ']), { name: input }, ` = ${String(recipe.params.values[i])}`])];
     case 'other':
-      return `built from ${recipe.inputs.join(', ')}`;
+      return ['built from ', ...recipe.inputs.flatMap((input, i) => (i === 0 ? [{ name: input }] : [', ', { name: input }]))];
   }
 }

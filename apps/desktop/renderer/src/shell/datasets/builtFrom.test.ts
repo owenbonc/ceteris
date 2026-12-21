@@ -1,6 +1,7 @@
 import type { ColumnRecipe } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
-import { builtText, draftOf, recipeOf } from './builtFrom';
+import { plain } from '../../ui/name';
+import { builtWords, draftOf, recipeOf } from './builtFrom';
 
 describe('naming what a column is built from', () => {
   test('a complete draft names its recipe, and the recipe reads back as the same draft', () => {
@@ -30,9 +31,11 @@ describe('naming what a column is built from', () => {
   });
 
   test('reads each recipe in words', () => {
-    expect(builtText({ kind: 'power', inputs: ['exper'], params: { power: 2 } })).toBe('square of exper');
-    expect(builtText({ kind: 'rescale', inputs: ['exper'], params: { factor: 12 } })).toBe('12 × exper');
-    expect(builtText({ kind: 'dummies', inputs: ['female', 'married'], params: { values: [0, 1] } })).toBe('1 where female = 0 and married = 1');
-    expect(builtText({ kind: 'other', inputs: ['tenure', 'exper'], params: {} })).toBe('built from tenure, exper');
+    expect(plain(builtWords({ kind: 'power', inputs: ['exper'], params: { power: 2 } }))).toBe('square of exper');
+    expect(plain(builtWords({ kind: 'rescale', inputs: ['exper'], params: { factor: 12 } }))).toBe('12 × exper');
+    expect(plain(builtWords({ kind: 'dummies', inputs: ['female', 'married'], params: { values: [0, 1] } }))).toBe('1 where female = 0 and married = 1');
+    expect(plain(builtWords({ kind: 'other', inputs: ['tenure', 'exper'], params: {} }))).toBe('built from tenure, exper');
+    // Each name stays apart, so the screen can isolate a right-to-left one.
+    expect(builtWords({ kind: 'interaction', inputs: ['الدخل', 'educ'], params: {} })).toEqual([{ name: 'الدخل' }, ' × ', { name: 'educ' }]);
   });
 });

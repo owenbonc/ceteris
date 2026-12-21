@@ -12,10 +12,11 @@ import { Select } from '../../ui/fields';
 import { formatCount, formatPercent } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
+import { Said, plain } from '../../ui/name';
 import { Table, Td, Th } from '../../ui/table';
 import { overlapLines, pastTarget, typeOptions, type OverlapLine } from './logic';
 import { useAsLoaded, useRequest } from './requests';
-import { BUILT_KINDS, builtText, draftOf, inputCount, recipeOf, type BuiltDraft } from './builtFrom';
+import { BUILT_KINDS, builtWords, draftOf, inputCount, recipeOf, type BuiltDraft } from './builtFrom';
 import { RowsGrid } from './RowsGrid';
 import { datasetLabel } from '../tree';
 import './datasets.css';
@@ -338,8 +339,8 @@ function BuiltFrom({ dataset, column }: { dataset: Dataset; column: ColumnMeta }
   if (recipe && !draft) {
     return (
       <span className="ds-built">
-        <span className="muted small nm" title={builtText(recipe)}>
-          {builtText(recipe)}
+        <span className="muted small nm" title={plain(builtWords(recipe))}>
+          <Said words={builtWords(recipe)} />
         </span>
         {remove}
       </span>
