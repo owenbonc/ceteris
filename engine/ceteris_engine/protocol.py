@@ -94,14 +94,37 @@ def handle(request: Any) -> dict[str, Any]:
         payload = request.get("payload")
         if not isinstance(payload, dict):
             raise EngineError("bad-request", "A request's payload must be an object.")
-        return {"id": request_id, "ok": True, "result": handler(payload)}
+        result = handler(payload)
+        where = _non_finite(result, "")
+        if where is not None:
+            raise EngineError(
+                "bad-request",
+                f"The answer holds a number too large or undefined to state, at {where}. Rescale the model's "
+                "variables so their values lie nearer 1, or leave out the one that is far off.",
+            )
+        return {"id": request_id, "ok": True, "result": result}
     except EngineError as error:
         return {"id": request_id, "ok": False, "error": error.body()}
-    except NotImplementedError as error:
-        return {"id": request_id, "ok": False, "error": {"kind": "internal", "message": f"not implemented: {error}"}}
     except Exception as error:
         message = f"The engine hit an unexpected error ({type(error).__name__}: {error})."
         return {"id": request_id, "ok": False, "error": {"kind": "internal", "message": message}}
+
+
+def _non_finite(value: Any, where: str) -> str | None:
+    """The path to the first infinite or undefined number in value, which JSON can't carry (section 8)."""
+    if isinstance(value, float | numpy.floating):
+        return None if numpy.isfinite(value) else where or "the result"
+    if isinstance(value, dict):
+        found = (_non_finite(item, f"{where}.{key}" if where else str(key)) for key, item in value.items())
+    elif isinstance(value, list | tuple):
+        if all(type(item) is float or type(item) is int for item in value):
+            # A plain list of numbers, such as a plot's points, checked at once.
+            bad = numpy.flatnonzero(~numpy.isfinite(numpy.asarray(value, dtype=float)))
+            return f"{where}[{bad[0]}]" if len(bad) else None
+        found = (_non_finite(item, f"{where}[{i}]") for i, item in enumerate(value))
+    else:
+        return None
+    return next((path for path in found if path is not None), None)
 
 
 def _init(_: dict[str, Any]) -> dict[str, Any]:

@@ -3,6 +3,7 @@ import hashlib
 import json
 from io import BytesIO
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -204,16 +205,25 @@ def test_a_malformed_block_recipe_test_or_helper_is_refused_before_any_module_se
     assert response["error"]["message"].startswith(f"The engine got a malformed request: {where} should be")
 
 
-def test_a_result_holding_nan_becomes_an_internal_error_not_invalid_json(data_modules, monkeypatch):
-    monkeypatch.setattr(estimate, "estimate", lambda *_, **__: {"r2": float("nan")})
+@pytest.mark.parametrize("number", [float("nan"), float("inf"), np.float64("-inf")])
+def test_a_result_holding_a_non_finite_number_is_refused_naming_it(data_modules, monkeypatch, number):
+    result = {"r2": 0.5, "coefs": [{"term": "educ", "se": 0.1}, {"term": "exper", "se": number}]}
+    monkeypatch.setattr(estimate, "estimate", lambda *_, **__: result)
     dataset = load()
     held = pipeline(dataset)
     key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
     response = ask(
         "estimate", {"key": key, "spec": SPEC, "focus": "educ", "smallSample": False, "recipes": {}}, id_="r9"
     )
-    assert response["id"] == "r9"
-    assert response["error"]["kind"] == "internal"
+    assert response == {
+        "id": "r9",
+        "ok": False,
+        "error": {
+            "kind": "bad-request",
+            "message": "The answer holds a number too large or undefined to state, at coefs[1].se. Rescale the "
+            "model's variables so their values lie nearer 1, or leave out the one that is far off.",
+        },
+    }
 
 
 def test_an_unexpected_failure_keeps_the_id_and_explains_itself(data_modules, monkeypatch):
