@@ -35,6 +35,7 @@ import {
   type TermRecipe,
   type TestRequest,
   type TestView,
+  type Thread,
 } from '@ceteris/contracts';
 import { createBridge, type Bridge } from '@ceteris/engine-bridge';
 import * as domain from '@ceteris/project';
@@ -258,12 +259,16 @@ function persist<C extends domain.Change>(change: (project: Project) => C): Prom
   return queued(() => save(change(current().project)));
 }
 
-/** persist's body, for a job already in the queue. */
+/**
+ * persist's body, for a job already in the queue. The log is the record: a change stands once its entries are on disk,
+ * and what the log decides reopens from the log (enter), so a failed project write after them never contradicts it.
+ */
 async function save<C extends domain.Change>(next: C): Promise<C> {
   if (next.entries.length > 0) await api().invoke('project:appendLog', { projectId: next.project.id, entries: next.entries });
   const session = current();
   set({ session: { ...session, project: next.project, log: [...session.log, ...next.entries] } });
-  await api().invoke('project:write', { project: next.project });
+  // Entries alone, such as a look, leave nothing to write, so a look on disk always reveals.
+  if (next.project !== session.project) await api().invoke('project:write', { project: next.project });
   return next;
 }
 
@@ -407,10 +412,21 @@ let closed: { session: number; projectId: string } | null = null;
 /** Set when a quit couldn't write the project's file, so asking again quits; a close that goes through clears it. */
 let quitFailed = false;
 
+/** The estimand's lock and lock log as its log entries made them, an undone lock taken back (domain.lock, unlock, undoLock). */
+function locks(log: LogEntry[], threadId: string): Pick<Thread, 'lockedRunId' | 'lockLog'> {
+  const lockLog = domain.threadLog(log, threadId).flatMap((e): Thread['lockLog'] => {
+    if (e.type === 'lock') return [{ at: e.at, runId: e.runId, openCards: e.openCards, ...(e.reason !== undefined && { reason: e.reason }) }];
+    return e.type === 'unlock' ? [{ at: e.at, runId: null, openCards: [] }] : [];
+  });
+  return { lockedRunId: lockLog.at(-1)?.runId ?? null, lockLog };
+}
+
 function enter(saved: OpenedProject, route: Route = landing(saved.project, saved.place)): void {
   sessions++;
-  // A run's lookedAt is what the log says, so one saved between its look and its lookedAt still reads looked at (rule 6).
-  const project = saved.log.reduce((p, e) => (e.type === 'look' ? domain.markLooked(p, e) : p), saved.project);
+  // A run's lookedAt and each estimand's lock are what the log says, so a project write that failed after its entries
+  // reached the log reopens as the log has it (rule 2, rule 6).
+  const looked = saved.log.reduce((p, e) => (e.type === 'look' ? domain.markLooked(p, e) : p), saved.project);
+  const project = { ...looked, threads: looked.threads.map((t) => ({ ...t, ...locks(saved.log, t.id) })) };
   const opened = { ...saved, project };
   theBridge().open(project, opened.log);
   set({ session: opened, route, recoverable: state.recoverable.filter((r) => r.projectId !== opened.project.id) });

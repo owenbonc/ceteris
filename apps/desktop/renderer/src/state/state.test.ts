@@ -989,6 +989,55 @@ describe('log first', () => {
     expect(reading(threadId, [x, a, b])).toEqual(before);
   });
 
+  it('a failed switch whose undo reached the log but not the working copy reopens on the lock the log keeps (rule 2)', async () => {
+    const threadId = await ready();
+    const x = (await store.actions.estimate(threadId, spec(['educ', 'tenure']))).run.id;
+    await store.actions.lock(threadId, x, []);
+    await store.actions.unlock(threadId);
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, [], 'tenure is a bad control');
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    const before = reading(threadId, [x, a, b]);
+    const isLook = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'look');
+    const releaseLook = main.hold('project:appendLog', isLook);
+    const locked = store.actions.lock(threadId, b, [], 'exper drives wages');
+    await vi.waitFor(() => {
+      expect(main.sent('project:appendLog').filter(isLook)).toHaveLength(3);
+    });
+    releaseLook(new Error('disk full'));
+    // The undo's own write, which puts A back as the lock.
+    const releaseUndo = main.hold('project:write', (input) => threadOf(input.project as Project, threadId).lockedRunId === a);
+    await vi.waitFor(() => {
+      expect(types(main.copies.get(session().project.id)?.log ?? []).at(-1)).toBe('lockUndone');
+    });
+    releaseUndo(new Error('disk full'));
+    await expect(locked).rejects.toThrow('disk full');
+    expect(threadOf(main.copies.get(session().project.id)?.project ?? session().project, threadId).lockedRunId).toBe(b);
+    expect(reading(threadId, [x, a, b])).toEqual(before);
+    await reopen();
+    expect(reading(threadId, [x, a, b])).toEqual(before);
+  });
+
+  it('shows a result whose look reached the log when the write after it fails, with no second look (rule 5)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    const looked = () => main.sent('project:appendLog').some((input) => (input.entries as LogEntry[]).some((e) => e.type === 'look'));
+    // The first write once the look is on disk.
+    let held = false;
+    const release = main.hold('project:write', () => (held ||= looked()));
+    const locked = store.actions.lock(threadId, run.id, []);
+    await vi.waitFor(() => {
+      expect(held).toBe(true);
+    });
+    release(new Error('disk full'));
+    await expect(locked).rejects.toThrow('disk full');
+    expect(await store.actions.runView(run.id)).toMatchObject({ visibility: 'revealed' });
+    expect(session().log.filter((e) => e.type === 'look')).toHaveLength(1);
+    await reopen();
+    expect(await store.actions.runView(run.id)).toMatchObject({ visibility: 'revealed' });
+    expect(session().project.runs.find((r) => r.id === run.id)?.lookedAt).toBe(lookTime);
+  });
+
   it('a failed switch from a pre-specified model leaves it pre-specified, in the session and after a reopen', async () => {
     const threadId = await ready();
     const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
@@ -1059,7 +1108,7 @@ describe('log first', () => {
     expect(types(session().log).slice(-2)).toEqual(['lock', 'look']);
   });
 
-  it('takes a run’s lookedAt from its first look in the session, as a reopen does, when a relock logs a second (rule 6)', async () => {
+  it('a relock after a failed write of the lookedAt logs no second look, and lookedAt stays that look’s time (rules 5, 6)', async () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, spec(['educ']));
     let writes = 0;
@@ -1074,7 +1123,7 @@ describe('log first', () => {
     await store.actions.unlock(threadId);
     await store.actions.lock(threadId, run.id, []);
     const looks = session().log.flatMap((e) => (e.type === 'look' && e.runId === run.id ? [e.at] : []));
-    expect(looks).toEqual([lookTime, lookNow]);
+    expect(looks).toEqual([lookTime]);
     const lookedAt = () => session().project.runs.find((r) => r.id === run.id)?.lookedAt;
     expect(lookedAt()).toBe(lookTime);
     await reopen();
