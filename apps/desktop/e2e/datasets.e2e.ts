@@ -326,7 +326,7 @@ test('a second dataset gets its own steps, its overlap, and a health check that 
 
   await health.getByRole('listitem').filter({ hasText: '“None”' }).getByRole('button', { name: 'Mark as missing' }).click();
   await expect(health.getByRole('listitem').filter({ hasText: '“None”' })).toContainText('Mark as missing added');
-  await expect(pipeline()).toContainText('status = "None" · 15 values changed');
+  await expect(pipeline()).toContainText('status = “None” · 15 values changed');
   // The values it marks get their own Drop missing offer (criterion 3).
   const made = health.getByRole('listitem').filter({ hasText: 'status: 15 values made missing' });
   await expect(made.getByRole('button', { name: 'Drop missing' })).toBeVisible();

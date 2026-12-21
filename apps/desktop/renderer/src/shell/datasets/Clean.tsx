@@ -17,7 +17,7 @@ import { Menu, MenuItem } from '../../ui/menu';
 import { Name, Said, plain, type Words } from '../../ui/name';
 import { ConfirmDialog } from '../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../ui/place';
-import { KIND_NAMES, OP_SIGNS, afterLook, blockWords, filtersOutcome, findingKey, findings, isNumberKind, move, parseCell, type BlockEffect, type Finding } from './logic';
+import { KIND_NAMES, OP_SIGNS, afterLook, blockWords, filtersOutcome, findingKey, findings, isNumberKind, move, parseCell, shown, type BlockEffect, type Finding } from './logic';
 import { useAsLoaded, usePipeline, useRequest, type Answer } from './requests';
 import { RowsGrid } from './RowsGrid';
 import { datasetLabel } from '../tree';
@@ -250,8 +250,6 @@ function Health({
   );
 }
 
-const value = (v: Cell) => (typeof v === 'string' ? `“${v}”` : String(v).replace('-', '−'));
-
 function describe(finding: Finding, rows: number): ReactNode {
   switch (finding.kind) {
     case 'missing':
@@ -276,7 +274,7 @@ function describe(finding: Finding, rows: number): ReactNode {
       return (
         <>
           <b>
-            <Name>{finding.column}</Name>: {value(finding.value)} on {formatCount(finding.count)} row{finding.count === 1 ? '' : 's'}
+            <Name>{finding.column}</Name>: {shown(finding.value)} on {formatCount(finding.count)} row{finding.count === 1 ? '' : 's'}
           </b>{' '}
           · likely a missing code
         </>
@@ -349,7 +347,7 @@ function findingTitle(finding: WithRows): Words {
     case 'created':
       return [{ name: finding.column }, ' made missing'];
     case 'code':
-      return [{ name: finding.column }, ` = ${value(finding.value)}`];
+      return [{ name: finding.column }, ` = ${shown(finding.value)}`];
     case 'duplicates':
       return ['Duplicate rows'];
   }
@@ -546,7 +544,7 @@ function draftOf(block: CleanBlock): Draft {
     case 'filter':
       return { ...base, id, enabled, column: block.params.column, op: block.params.op, value: String(block.params.value) };
     case 'markMissing':
-      return { ...base, id, enabled, columns: block.params.columns, codes: block.params.values.map(String) };
+      return { ...base, id, enabled, columns: block.params.columns, codes: typedCodes(block.params.values) };
     case 'dropDuplicates':
       return { ...base, id, enabled };
     case 'rename':
@@ -576,6 +574,10 @@ function blockOf(draft: Draft, numbers: (column: string) => boolean): CleanBlock
 
 /** A code in each form the chosen columns read it (a number column's before any is chosen): the engine matches each column by its own type. */
 const readCode = (code: string, numbers: boolean[]): Cell[] => [...new Set((numbers.length > 0 ? numbers : [true]).map((n) => parseCell(code, n)))];
+
+/** The codes as typed, from the values readCode made of them: a number is a text code's other form when that text reads as it. */
+const typedCodes = (values: Cell[]): string[] =>
+  values.filter((v) => typeof v === 'string' || !values.some((t) => typeof t === 'string' && parseCell(t, true) === v)).map(String);
 
 const OPS = (['==', '!=', '<', '<=', '>', '>='] as const).map((value) => ({ value, label: OP_SIGNS[value] }));
 
@@ -715,7 +717,7 @@ function Codes({ codes, numbers, onChange }: { codes: string[]; numbers: boolean
       <span className="small cl-label">Codes</span>
       {codes.map((code) => (
         <span key={code} className="chip tn">
-          {readCode(code, numbers).map(value).join(' or ')}
+          {readCode(code, numbers).map(shown).join(' or ')}
           <IconButton icon="x" size="sm" label={`Remove ${code}`} onClick={() => { onChange(codes.filter((c) => c !== code)); }} />
         </span>
       ))}

@@ -144,10 +144,10 @@ export const KIND_NAMES: Record<CleanBlock['kind'], string> = {
   rename: 'Rename',
 };
 
-const shown = (value: Cell) => (typeof value === 'string' ? `"${value}"` : String(value));
+/** A cell as the block's line, its chip and a finding write it: text in quotes, a number with a minus sign (U+2212). */
+export const shown = (value: Cell) => (typeof value === 'string' ? `“${value}”` : String(value).replace(/^-/, '−'));
 
 type Op = Extract<CleanBlock, { kind: 'filter' }>['params']['op'];
-/** Each comparison as the editor and the block's line write it. */
 export const OP_SIGNS: Record<Op, string> = { '==': '=', '!=': '≠', '<': '<', '<=': '≤', '>': '>', '>=': '≥' };
 
 /** What the block's settings say, for its row: "wage < 20", "income = −99", "tenure → job_tenure". */

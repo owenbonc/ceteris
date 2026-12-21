@@ -554,6 +554,65 @@ describe('the block editor', () => {
     expect(screen.getByRole('button', { name: 'Remove 99' }).parentElement?.textContent).toBe('99 or “99”');
   });
 
+  const codeChips = () => [...(screen.getByRole('textbox', { name: 'Add a code that stands for missing' }).parentElement?.querySelectorAll('.chip') ?? [])].map((chip) => chip.textContent);
+  const NUMBER = { columns: ['wage'], text: [] };
+  const TEXT = { columns: ['educ'], text: ['educ'] };
+  const MIX = { columns: ['wage', 'educ'], text: ['educ'] };
+  test.each([
+    ['numbers', ['99'], NUMBER, [99], ['99']],
+    ['numbers', ['-1'], NUMBER, [-1], ['−1']],
+    ['numbers', ['−1'], NUMBER, [-1], ['−1']],
+    ['numbers', ['099'], NUMBER, [99], ['99']],
+    ['numbers', ['9.0'], NUMBER, [9], ['9']],
+    ['numbers', ['NA'], NUMBER, ['NA'], ['“NA”']],
+    ['numbers', ['99'], { columns: ['wage', 'lwage'], text: [] }, [99], ['99']],
+    ['text', ['99'], TEXT, ['99'], ['“99”']],
+    ['text', ['-1'], TEXT, ['-1'], ['“-1”']],
+    ['text', ['−1'], TEXT, ['−1'], ['“−1”']],
+    ['text', ['099'], TEXT, ['099'], ['“099”']],
+    ['text', ['9.0'], TEXT, ['9.0'], ['“9.0”']],
+    ['text', ['NA'], TEXT, ['NA'], ['“NA”']],
+    ['a mix', ['99'], MIX, [99, '99'], ['99 or “99”']],
+    ['a mix', ['-1'], MIX, [-1, '-1'], ['−1 or “-1”']],
+    ['a mix', ['−1'], MIX, [-1, '−1'], ['−1 or “−1”']],
+    ['a mix', ['099'], MIX, [99, '099'], ['99 or “099”']],
+    ['a mix', ['9.0'], MIX, [9, '9.0'], ['9 or “9.0”']],
+    ['a mix', ['NA'], MIX, ['NA'], ['“NA”']],
+    ['a mix', ['99', '-1', '−1', '099', '9.0', 'NA'], MIX, [99, '99', -1, '-1', '−1', '099', 9, '9.0', 'NA'], ['99 or “99”', '−1 or “-1”', '−1 or “−1”', '99 or “099”', '9 or “9.0”', '“NA”'], '99 or “99” or −1 or “-1” or “−1” or “099” or 9 or “9.0” or “NA”'],
+  ])('a saved missing-codes block over %s, typed %j, reopens with the codes as typed, once each, and changes nothing until one really changes', async (_, typed, { columns: picked, text }, values, chips, line = chips.join(' or ')) => {
+    const user = userEvent.setup();
+    applying();
+    said.text = text;
+    open([]);
+    const first = show(<Clean dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: 'Add a block' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^Mark as missing/ }));
+    await user.type(await screen.findByRole('textbox', { name: 'Add a code that stands for missing' }), typed.map((code) => `${code}{Enter}`).join(''));
+    for (const column of picked) {
+      await user.click(screen.getByRole('combobox', { name: 'Add a column to columns' }));
+      await user.click(await screen.findByRole('option', { name: column }));
+    }
+    await waitFor(() => { expect(codeChips()).toEqual(chips); });
+    await user.click(screen.getByRole('button', { name: 'Add block' }));
+    const saved = pipeline()?.[0];
+    expect(saved).toEqual({ id: expect.any(String) as unknown, enabled: true, kind: 'markMissing', params: { columns: picked, values } });
+    expect(screen.getAllByRole('switch').map((s) => s.getAttribute('aria-label'))).toEqual([`Mark as missing: ${picked.join(', ')} = ${line}`]);
+    first.unmount();
+
+    places++;
+    store.requests = [];
+    show(<Clean dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: /^Mark as missing/ }));
+    await waitFor(() => { expect(codeChips()).toEqual(chips); });
+    expect(screen.queryByRole('button', { name: 'Apply change' })).toBeNull();
+    expect(pipelines().filter((clean) => JSON.stringify(clean) !== '[]' && JSON.stringify(clean) !== JSON.stringify([saved]))).toEqual([]);
+    const codes = screen.getByRole('textbox', { name: 'Add a code that stands for missing' }).parentElement;
+    for (const chip of [...(codes?.querySelectorAll('.chip button') ?? [])]) await user.click(chip);
+    await user.type(screen.getByRole('textbox', { name: 'Add a code that stands for missing' }), typed.map((code) => `${code}{Enter}`).join(''));
+    expect(codeChips()).toEqual(chips);
+    expect(screen.queryByRole('button', { name: 'Apply change' })).toBeNull();
+  });
+
   test('previews the draft in the block’s place before anything is applied or logged', async () => {
     const user = userEvent.setup();
     open([rename, filter], [thread('educ', 'lwage')], [look]);
