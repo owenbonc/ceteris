@@ -55,7 +55,7 @@ Robustness: other reasonable choices sit under the locked result and never repla
 
 ## Status
 
-Phase 1 (guided OLS on cross-section data, no agents) is in development on the `phase-1` branch. There is no release or installer yet. When there is one, it will be a download for macOS and Windows from this repository's GitHub Releases.
+Phase 1 (guided OLS on cross-section data, no agents) is built. There is no release or installer yet. When there is one, it will be a download for macOS and Windows from this repository's GitHub Releases.
 
 Later phases, as named in [`SPEC.md`](SPEC.md) section 11:
 
