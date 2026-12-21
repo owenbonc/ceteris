@@ -822,6 +822,26 @@ export function lock(
   };
 }
 
+/**
+ * Undoes a lock of runId whose result was never shown (rule 2): the estimand's lock and lock log go back to before,
+ * so nothing calls the run locked, and log.jsonl says what happened: its unlock, then the earlier model locked again.
+ */
+export function undoLock(
+  project: Project,
+  { threadId, runId, before, now }: { threadId: string; runId: string; before: Pick<Thread, 'lockedRunId' | 'lockLog'>; now: string },
+): Change {
+  const { lockedRunId } = threadOf(project, threadId);
+  if (lockedRunId !== runId || before.lockedRunId === runId) return unchanged(project);
+  const earlier = lastLock(before, before.lockedRunId);
+  const relock: LogEntry[] = earlier?.runId
+    ? [{ type: 'lock', at: now, threadId, runId: earlier.runId, openCards: earlier.openCards, ...(earlier.reason !== undefined && { reason: earlier.reason }) }]
+    : [];
+  return {
+    project: updateThread(project, threadId, (t) => ({ ...t, lockedRunId: before.lockedRunId, lockLog: before.lockLog })),
+    entries: [{ type: 'unlock', at: now, threadId, runId }, ...relock],
+  };
+}
+
 /** The run's last lock in the estimand's lock log: when, with the cards left open and any reason; none for no run. */
 export const lastLock = (thread: Pick<Thread, 'lockLog'>, runId: string | null): Thread['lockLog'][number] | undefined =>
   runId === null ? undefined : thread.lockLog.findLast((entry) => entry.runId === runId);

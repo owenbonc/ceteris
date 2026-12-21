@@ -893,13 +893,20 @@ export const actions = {
    */
   async lock(threadId: string, runId: string, openCards: string[], reason?: string): Promise<RunView> {
     await theBridge().estimate(current().project, runId);
-    await persist((project) => domain.lock(project, { threadId, runId, openCards, reason, now: now(), log: current().log }));
+    let before = domain.threadOf(current().project, threadId);
+    await persist((project) => {
+      before = domain.threadOf(project, threadId);
+      return domain.lock(project, { threadId, runId, openCards, reason, now: now(), log: current().log });
+    });
     show(threadId, runId);
     try {
       return await reveal(runId);
     } catch (error) {
-      // A lock whose look never reached the log would leave the estimand locked with no result: it is undone.
-      if (!current().log.some((e) => e.type === 'look' && e.runId === runId)) await persist((project) => domain.unlock(project, { threadId, now: now() }));
+      // A lock whose look never reached the log showed no result, so the estimand goes back to its earlier lock.
+      if (!current().log.some((e) => e.type === 'look' && e.runId === runId)) {
+        // The caller needs the cause; a failed undo leaves the lock, and locking again reveals it.
+        await persist((project) => domain.undoLock(project, { threadId, runId, before, now: now() })).catch(() => undefined);
+      }
       throw error;
     }
   },
