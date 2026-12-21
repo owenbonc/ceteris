@@ -452,6 +452,32 @@ describe('the working copy', () => {
     const opened = await invoke('project:open', { path: file, groupId: null, versions });
     expect(opened.log.at(-1)).toEqual(look);
     expect(opened.warnings).toEqual(['Ceteris restored the changes made to this project before it last closed unexpectedly.']);
+    expect(projects.isOpen()).toBe(true);
+    expect((await invoke('project:recent')).map((r) => r.id)).toEqual(['p1']);
+  });
+
+  it('is kept as a separate project with no file when another file of the project is opened, which opens as itself', async () => {
+    const group = await invoke('groups:create', { name: 'Dissertation' });
+    const { project, entries } = await started('p1', group.id);
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    const other = path.join(dir, 'returns from a colleague.ctrs');
+    await writeFile(other, await readFile(file));
+    const look: LogEntry = { type: 'look', at: at(9), runId: 'A', threadId: 't1' };
+    await invoke('project:appendLog', { projectId: 'p1', entries: [look] });
+
+    main = handlers();
+    const opened = await invoke('project:open', { path: other, groupId: null, versions });
+    expect(opened).toMatchObject({ project, path: other, log: entries });
+    expect(opened.warnings).toEqual([
+      '“Returns to education” had changes in Ceteris that this file doesn’t, so Ceteris kept them as a separate project with no file, under the same name.',
+    ]);
+    const kept = (await invoke('project:recent')).find((r) => r.id !== 'p1');
+    expect(kept).toMatchObject({ path: null, name: 'Returns to education' });
+    expect((await invoke('groups:list'))[0]?.projects.sort()).toEqual(['p1', kept?.id].sort());
+    await invoke('project:close', { projectId: 'p1', analysis: '', versions, place: null });
+    expect((await invoke('project:restore', { projectId: kept?.id ?? '' })).log).toEqual([...entries, look]);
   });
 
   it('is checked on open as a file is: one an earlier build left is offered as refused, and neither restores nor opens', async () => {

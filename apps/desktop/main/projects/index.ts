@@ -181,20 +181,30 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         if (groupId !== null) await library.group(groupId);
         const unpacked = await unpack(await readFile(file));
         const { id } = unpacked.project;
-        const restoring = current !== id && (await working.exists(id));
         let before: string | null = null;
-        const copy = await inCopy(id, async () => {
+        const { copy, warnings } = await inCopy(id, async () => {
+          const stale = current !== id && (await working.exists(id)) ? await working.read(id) : null;
+          const restoring = stale !== null && stale.path === file;
+          const notes = restoring ? ['Ceteris restored the changes made to this project before it last closed unexpectedly.'] : [];
+          if (stale !== null && !restoring) {
+            // A copy linked to another file, or to none, is never overwritten: it lives on as its own project with no file.
+            const kept = { ...stale.project, id: randomUUID() };
+            await working.copy(id, kept);
+            await library.opened(kept, null, now());
+            await library.fileWith(kept.id, id);
+            await working.remove(id);
+            notes.push(`“${kept.name}” had changes in Ceteris that this file doesn’t, so Ceteris kept them as a separate project with no file, under the same name.`);
+          }
           const fresh = current !== id && !restoring;
           if (fresh) await working.unpack({ project: unpacked.project, log: unpacked.raw.log, results: unpacked.raw.results, data: unpacked.data }, file);
-          const opening = fresh ? { project: unpacked.project, path: file, log: unpacked.log } : await working.read(id);
+          const opening = restoring ? stale : fresh ? { project: unpacked.project, path: file, log: unpacked.log } : await working.read(id);
           before = current;
           current = id;
-          return opening;
+          return { copy: opening, warnings: notes };
         });
         try {
           if (groupId !== null) await library.move(id, groupId);
           await library.opened(copy.project, copy.path ?? file, now());
-          const warnings = restoring ? ['Ceteris restored the changes made to this project before it last closed unexpectedly.'] : [];
           return {
             ...copy,
             warnings: [...warnings, ...versionWarnings(unpacked.versions, { app: version, ...versions })],
