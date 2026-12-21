@@ -6,12 +6,13 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 const electron = vi.hoisted(() => {
   const listeners = new Map<string, (...args: unknown[]) => void>();
-  const state = { switches: new Set<string>(), userData: '', dockHidden: false, windows: [] as { calls: string[]; ready: () => void }[] };
+  type Window = { calls: string[]; ready: () => void; options: { webPreferences: { spellcheck?: boolean } } };
+  const state = { switches: new Set<string>(), userData: '', dockHidden: false, windows: [] as Window[], spellchecker: [] as unknown[][] };
   class BrowserWindow {
     calls: string[] = [];
     ready = () => {};
     webContents = { on() {}, setWindowOpenHandler() {}, send() {}, isCrashed: () => false };
-    constructor() {
+    constructor(readonly options: Window['options']) {
       state.windows.push(this);
     }
     once(event: string, listener: () => void) {
@@ -54,7 +55,15 @@ const electron = vi.hoisted(() => {
     clipboard: { write() {} },
     nativeTheme: {},
     protocol: { registerSchemesAsPrivileged() {}, handle() {} },
-    session: { defaultSession: { webRequest: { onBeforeRequest() {} }, setPermissionRequestHandler() {}, setSpellCheckerEnabled() {}, on() {} } },
+    session: {
+      defaultSession: {
+        webRequest: { onBeforeRequest() {} },
+        setPermissionRequestHandler() {},
+        setSpellCheckerEnabled: (enable: boolean) => state.spellchecker.push(['enabled', enable]),
+        setSpellCheckerLanguages: (languages: string[]) => state.spellchecker.push(['languages', languages]),
+        on() {},
+      },
+    },
     shell: { openExternal: () => Promise.resolve() },
     ipcMain: { handle() {} },
     dialog: {},
@@ -70,7 +79,7 @@ const onPlatform = (value: NodeJS.Platform) => Object.defineProperty(process, 'p
 beforeEach(() => {
   vi.resetModules();
   electron.listeners.clear();
-  Object.assign(electron.state, { switches: new Set(), dockHidden: false, userData: mkdtempSync(path.join(tmpdir(), 'ceteris-index-')), windows: [] });
+  Object.assign(electron.state, { switches: new Set(), dockHidden: false, userData: mkdtempSync(path.join(tmpdir(), 'ceteris-index-')), windows: [], spellchecker: [] });
   process.argv = ['electron'];
   vi.stubEnv('CETERIS_USER_DATA', electron.state.userData);
 });
@@ -124,4 +133,18 @@ test('CETERIS_INACTIVE without --test-hooks changes nothing', async () => {
   vi.stubEnv('CETERIS_INACTIVE', '1');
   expect(await launch()).toEqual(['show', 'focus']);
   expect(electron.state.dockHidden).toBe(false);
+});
+
+test('off macOS the session spellchecks no languages and the window not at all, so no dictionary download begins', async () => {
+  onPlatform('linux');
+  await launch();
+  expect(electron.state.spellchecker).toEqual([['enabled', false], ['languages', []]]);
+  expect(electron.state.windows[0]?.options.webPreferences.spellcheck).toBe(false);
+});
+
+test('on macOS the OS spellchecker stays on, its session untouched', async () => {
+  onPlatform('darwin');
+  await launch();
+  expect(electron.state.spellchecker).toEqual([]);
+  expect(electron.state.windows[0]?.options.webPreferences.spellcheck).toBe(true);
 });

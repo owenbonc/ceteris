@@ -87,7 +87,13 @@ function openWindow(hold: ReturnType<typeof holdFor>) {
     show: false,
     title: 'Ceteris',
     ...windowOptions(process.platform),
-    webPreferences: { preload: path.join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, sandbox: true },
+    webPreferences: {
+      preload: path.join(import.meta.dirname, '../preload/index.cjs'),
+      contextIsolation: true,
+      sandbox: true,
+      // Off macOS a renderer's spellchecker asks for hunspell dictionaries (SPEC §6).
+      spellcheck: process.platform === 'darwin',
+    },
   });
   const contents = window.webContents;
   holdMenuWhileReloading(contents);
@@ -144,7 +150,11 @@ void app.whenReady().then(async () => {
 
   const ses = session.defaultSession;
   // Off macOS the spellchecker fetches hunspell dictionaries from Chromium's CDN (SPEC §6); macOS uses the OS's own.
-  if (process.platform !== 'darwin') ses.setSpellCheckerEnabled(false);
+  if (process.platform !== 'darwin') {
+    ses.setSpellCheckerEnabled(false);
+    // Disabled, it still loads the languages Electron fills from the OS locale at each launch; with none it fetches nothing.
+    ses.setSpellCheckerLanguages([]);
+  }
   if (requestLog) {
     ses.on('spellcheck-dictionary-download-begin', (_event, language) => {
       appendFileSync(requestLog, `spellcheck-dictionary-download-begin ${language}\n`);
