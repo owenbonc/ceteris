@@ -33,6 +33,7 @@ export {
   chanceLines,
   countLine,
   estimandMarking,
+  locks,
   modelLabel,
   sampleChanges,
   threadLog,
@@ -823,17 +824,16 @@ export function lock(
 }
 
 /**
- * Undoes a lock of runId whose result was never shown (rule 2): the estimand's lock and lock log go back to before,
- * so nothing calls the run locked, and log.jsonl says the lock was undone, which its readers take as a reversal.
+ * Undoes the lock of runId made at lockedAt, whose result was never shown (rule 2), while it is still the estimand's last
+ * lock-log entry: the lock log loses it and the lock goes back to the entry before, as locks() folds log.jsonl.
  */
-export function undoLock(
-  project: Project,
-  { threadId, runId, before, now }: { threadId: string; runId: string; before: Pick<Thread, 'lockedRunId' | 'lockLog'>; now: string },
-): Change {
-  const { lockedRunId } = threadOf(project, threadId);
-  if (lockedRunId !== runId || before.lockedRunId === runId) return unchanged(project);
+export function undoLock(project: Project, { threadId, runId, lockedAt, now }: { threadId: string; runId: string; lockedAt: string; now: string }): Change {
+  const { lockLog } = threadOf(project, threadId);
+  const last = lockLog.at(-1);
+  if (last?.runId !== runId || last.at !== lockedAt) return unchanged(project);
+  const kept = lockLog.slice(0, -1);
   return {
-    project: updateThread(project, threadId, (t) => ({ ...t, lockedRunId: before.lockedRunId, lockLog: before.lockLog })),
+    project: updateThread(project, threadId, (t) => ({ ...t, lockedRunId: kept.at(-1)?.runId ?? null, lockLog: kept })),
     entries: [{ type: 'lockUndone', at: now, threadId, runId }],
   };
 }

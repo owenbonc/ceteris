@@ -1,6 +1,6 @@
 import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectGroup, type ProjectPlace, type RecentProject, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import { EngineError, type Bridge, type Restore } from '@ceteris/engine-bridge';
-import { confirmCard, estimandMarking, lastLock, modelLabel, threadLog, threadOf } from '@ceteris/project';
+import { confirmCard, estimandMarking, lastLock, locks, modelLabel, threadLog, threadOf } from '@ceteris/project';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -1092,6 +1092,35 @@ describe('log first', () => {
     await expect(store.actions.lock(threadId, run.id, [])).resolves.toMatchObject({ visibility: 'revealed' });
     expect(threadOf(session().project, threadId).lockedRunId).toBe(run.id);
     expect(types(session().log).slice(-2)).toEqual(['lock', 'look']);
+  });
+
+  it('a failed lock’s late undo leaves a relock of the same run made since, the project and the log agreeing (rule 2)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    const isLook = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'look');
+    const release = main.hold('project:appendLog', isLook);
+    const first = store.actions.lock(threadId, b, []);
+    await vi.waitFor(() => {
+      expect(main.sent('project:appendLog').filter(isLook)).toHaveLength(2);
+    });
+    // Queued behind the first lock's look: an unlock, then B locked again.
+    const unlocking = store.actions.unlock(threadId);
+    const again = store.actions.lock(threadId, b, []);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    release(new Error('disk full'));
+    await expect(first).rejects.toThrow(/^disk full$/);
+    await unlocking;
+    await expect(again).resolves.toMatchObject({ visibility: 'revealed' });
+    const agree = () => {
+      const { lockedRunId, lockLog } = threadOf(session().project, threadId);
+      expect({ lockedRunId, lockLog }).toEqual(locks(session().log, threadId));
+      expect(lockedRunId).toBe(b);
+    };
+    agree();
+    await reopen();
+    agree();
   });
 
   it('keeps a lock whose look reached the log when the reveal fails after it (rule 5)', async () => {

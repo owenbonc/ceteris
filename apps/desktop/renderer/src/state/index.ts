@@ -35,7 +35,6 @@ import {
   type TermRecipe,
   type TestRequest,
   type TestView,
-  type Thread,
 } from '@ceteris/contracts';
 import { createBridge, type Bridge } from '@ceteris/engine-bridge';
 import * as domain from '@ceteris/project';
@@ -412,21 +411,12 @@ let closed: { session: number; projectId: string } | null = null;
 /** Set when a quit couldn't close the project, so asking again quits; a close that goes through clears it. */
 let quitFailed = false;
 
-/** The estimand's lock and lock log as its log entries made them, an undone lock taken back (domain.lock, unlock, undoLock). */
-function locks(log: LogEntry[], threadId: string): Pick<Thread, 'lockedRunId' | 'lockLog'> {
-  const lockLog = domain.threadLog(log, threadId).flatMap((e): Thread['lockLog'] => {
-    if (e.type === 'lock') return [{ at: e.at, runId: e.runId, openCards: e.openCards, ...(e.reason !== undefined && { reason: e.reason }) }];
-    return e.type === 'unlock' ? [{ at: e.at, runId: null, openCards: [] }] : [];
-  });
-  return { lockedRunId: lockLog.at(-1)?.runId ?? null, lockLog };
-}
-
 function enter(saved: OpenedProject, route: Route = landing(saved.project, saved.place)): void {
   sessions++;
   // A run's lookedAt and each estimand's lock are what the log says, so a project write that failed after its entries
   // reached the log reopens as the log has it (rule 2, rule 6).
   const looked = saved.log.reduce((p, e) => (e.type === 'look' ? domain.markLooked(p, e) : p), saved.project);
-  const project = { ...looked, threads: looked.threads.map((t) => ({ ...t, ...locks(saved.log, t.id) })) };
+  const project = { ...looked, threads: looked.threads.map((t) => ({ ...t, ...domain.locks(saved.log, t.id) })) };
   const opened = { ...saved, project };
   theBridge().open(project, opened.log);
   set({ session: opened, route, recoverable: state.recoverable.filter((r) => r.projectId !== opened.project.id) });
@@ -959,19 +949,19 @@ export const actions = {
    */
   async lock(threadId: string, runId: string, openCards: string[], reason?: string): Promise<RunView> {
     await theBridge().estimate(current().project, runId);
-    const { before } = await persist((project) => ({
-      ...domain.lock(project, { threadId, runId, openCards, reason, now: now(), log: current().log }),
-      before: domain.threadOf(project, threadId),
-    }));
+    const lockedAt = now();
+    const { entries } = await persist((project) => domain.lock(project, { threadId, runId, openCards, reason, now: lockedAt, log: current().log }));
     show(threadId, runId);
     try {
       return await reveal(runId);
     } catch (error) {
       // A lock whose look never reached the log showed no result, so the estimand goes back to its earlier lock.
       if (!current().log.some((e) => e.type === 'look' && e.runId === runId)) {
-        await persist((project) => domain.undoLock(project, { threadId, runId, before, now: now() })).catch(() => undefined);
+        await persist((project) => domain.undoLock(project, { threadId, runId, lockedAt, now: now() })).catch(() => undefined);
         // A failed undo leaves this run locked with its result masked; Check offers Unlock, and locking again shows it.
-        if (domain.threadOf(current().project, threadId).lockedRunId === runId) {
+        // A relock of runId made since is another lock's to answer for; a lock already in place before this one is still this.
+        const last = domain.threadOf(current().project, threadId).lockLog.at(-1);
+        if (last?.runId === runId && (last.at === lockedAt || entries.length === 0)) {
           throw new Error(`${plainMessage(error)} This model is locked without its result: unlock it and lock it again to see it.`, { cause: error });
         }
       }
