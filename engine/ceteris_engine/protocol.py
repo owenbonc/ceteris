@@ -95,12 +95,12 @@ def handle(request: Any) -> dict[str, Any]:
         if not isinstance(payload, dict):
             raise EngineError("bad-request", "A request's payload must be an object.")
         result = handler(payload)
-        where = _non_finite(result, "")
-        if where is not None:
+        term = _non_finite(result)
+        if term is not None:
             raise EngineError(
                 "bad-request",
-                f"The answer holds a number too large or undefined to state, at {where}. Rescale the model's "
-                "variables so their values lie nearer 1, or leave out the one that is far off.",
+                f"The answer holds a number too large or undefined to state{f' for {term}' if term else ''}. Rescale "
+                "the model's variables so their values lie nearer 1, or leave out the one that is far off.",
             )
         return {"id": request_id, "ok": True, "result": result}
     except EngineError as error:
@@ -110,21 +110,20 @@ def handle(request: Any) -> dict[str, Any]:
         return {"id": request_id, "ok": False, "error": {"kind": "internal", "message": message}}
 
 
-def _non_finite(value: Any, where: str) -> str | None:
-    """The path to the first infinite or undefined number in value, which JSON can't carry (section 8)."""
+def _non_finite(value: Any) -> str | None:
+    """None when every number in value is finite, which JSON needs (section 8); otherwise the term the first other
+    number belongs to, or "" when it belongs to none. Names only, never a number (rule 5)."""
     if isinstance(value, float | numpy.floating):
-        return None if numpy.isfinite(value) else where or "the result"
+        return None if numpy.isfinite(value) else ""
     if isinstance(value, dict):
-        found = (_non_finite(item, f"{where}.{key}" if where else str(key)) for key, item in value.items())
-    elif isinstance(value, list | tuple):
+        found = next((term for term in map(_non_finite, value.values()) if term is not None), None)
+        own = value.get("term")
+        return own if found == "" and isinstance(own, str) else found
+    if isinstance(value, list | tuple):
         if all(type(item) is float or type(item) is int for item in value):
-            # A plain list of numbers, such as a plot's points, checked at once.
-            bad = numpy.flatnonzero(~numpy.isfinite(numpy.asarray(value, dtype=float)))
-            return f"{where}[{bad[0]}]" if len(bad) else None
-        found = (_non_finite(item, f"{where}[{i}]") for i, item in enumerate(value))
-    else:
-        return None
-    return next((path for path in found if path is not None), None)
+            return "" if not numpy.isfinite(numpy.asarray(value, dtype=float)).all() else None
+        return next((term for term in map(_non_finite, value) if term is not None), None)
+    return None
 
 
 def _init(_: dict[str, Any]) -> dict[str, Any]:

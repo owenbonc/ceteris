@@ -206,9 +206,21 @@ def test_a_malformed_block_recipe_test_or_helper_is_refused_before_any_module_se
 
 
 @pytest.mark.parametrize("number", [float("nan"), float("inf"), np.float64("-inf")])
-def test_a_result_holding_a_non_finite_number_is_refused_naming_it(data_modules, monkeypatch, number):
-    result = {"r2": 0.5, "coefs": [{"term": "educ", "se": 0.1}, {"term": "exper", "se": number}]}
-    monkeypatch.setattr(estimate, "estimate", lambda *_, **__: result)
+@pytest.mark.parametrize(
+    ("result", "said"),
+    [
+        (
+            lambda n: {"r2": 0.5, "coefs": [{"term": "educ", "se": 0.1}, {"term": "exper", "hc3": {"ci": [0, n]}}]},
+            " for exper",
+        ),
+        (lambda n: {"r2": n, "coefs": [{"term": "educ", "se": 0.1}]}, ""),
+    ],
+    ids=["a term's", "the fit's"],
+)
+def test_a_result_holding_a_non_finite_number_is_refused_naming_its_term_in_words(
+    data_modules, monkeypatch, number, result, said
+):
+    monkeypatch.setattr(estimate, "estimate", lambda *_, **__: result(number))
     dataset = load()
     held = pipeline(dataset)
     key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
@@ -220,8 +232,8 @@ def test_a_result_holding_a_non_finite_number_is_refused_naming_it(data_modules,
         "ok": False,
         "error": {
             "kind": "bad-request",
-            "message": "The answer holds a number too large or undefined to state, at coefs[1].se. Rescale the "
-            "model's variables so their values lie nearer 1, or leave out the one that is far off.",
+            "message": f"The answer holds a number too large or undefined to state{said}. Rescale the model's "
+            "variables so their values lie nearer 1, or leave out the one that is far off.",
         },
     }
 
