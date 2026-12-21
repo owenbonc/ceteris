@@ -127,7 +127,10 @@ export function libraryFile(userData: string) {
     setSidebar: (sidebar: SidebarLayout) => update((l) => (sameValue(l.sidebar, sidebar) ? l : { ...l, sidebar })),
     /** Files a project in the group its original is in: Save As keeps the copy beside it. */
     fileWith: (projectId: string, original: string) =>
-      update((l) => ({ ...l, groups: l.groups.map((g) => (g.projects.includes(original) ? { ...g, projects: [...g.projects, projectId] } : g)) })),
+      update((l) => ({
+        ...l,
+        groups: l.groups.map((g) => (g.projects.includes(original) && !g.projects.includes(projectId) ? { ...g, projects: [...g.projects, projectId] } : g)),
+      })),
     async createGroup(name: string): Promise<ProjectGroup> {
       const group = { id: randomUUID(), name, projects: [], archived: false };
       await update((l) => ({ ...l, groups: [...l.groups, group] }));

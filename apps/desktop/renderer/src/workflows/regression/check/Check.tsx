@@ -2,7 +2,7 @@
 // precision beside Lock and see result, the app's one reveal path from a step (rule 5). Nothing here reads a hidden
 // number: the run's view carries none before the lock, and only actions.lock reveals.
 import type { CleanBlock, Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TermRecipe, TestKind, Thread } from '@ceteris/contracts';
-import { builtFrom, columnName, columnRecipes, datasetColumns, variableName } from '@ceteris/project';
+import { builtFrom, columnName, columnRecipes, datasetColumns, lastLock, variableName } from '@ceteris/project';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { actions, engine, useSession, useSettings, useShownRun } from '../../../state';
 import { Button, cx, IconButton, Tip } from '../../../ui/buttons';
@@ -15,7 +15,7 @@ import { Icon } from '../../../ui/icons';
 import { ExpandView, SidePeek } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { STATUS, StatusLegend, StatusSymbol, type Status } from '../../../ui/status';
-import { DataChanged, formats, mdeNames, mdeReading, pText, seName, type MdeNames, type Precision } from '../shared';
+import { DataChanged, formats, mdeNames, mdeReading, pText, seName, useHidden, type MdeNames, type Precision } from '../shared';
 import { asksWhySwitch, CARDS, cardStatus, DIAGNOSTICS, firstLook, GROUPS, labelIfLocked, openCards, ORDER, REASONING, reasonedLine, rejects, type CardId, type ReasoningId, type Verdicts } from './cards';
 import { controlRows, pairReason, type ControlRow } from './controls';
 import { LockDialog, type OpenCard } from './LockDialog';
@@ -179,7 +179,8 @@ function CheckStep({
   const loaded = columnRecipes(dataset.meta.columns, clean);
   const binary = view?.binary ?? [];
   const evidence: Evidence = { view, tests, diagnose, focus, outcome, related: (a, b) => pairReason(a, b, recipes, loaded) };
-  const built = builtFrom(focus, recipes, datasetColumns(dataset, clean));
+  // A column the data show is built from the variable of interest is no control either (5.1).
+  const built = useHidden(run, builtFrom(focus, recipes, datasetColumns(dataset, clean)));
   const controls = controlRows(
     run.spec.regressors.filter((r) => !built.has(r)),
     { columns: dataset.meta.columns, clean, recipes, loaded },
@@ -283,7 +284,7 @@ function CheckStep({
 
   const focusCoef = view?.coefs.find((c) => c.term === focus);
   const precision = focusCoef && view && { label: focusCoef.hc3 ? 'HC3' : seName(view.seType), mde: view.mde };
-  const lockedAt = thread.lockLog.findLast((entry) => entry.runId === run.id)?.at;
+  const lockedAt = lastLock(thread, run.id)?.at;
 
   return (
     <>

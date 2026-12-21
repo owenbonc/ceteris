@@ -1,8 +1,9 @@
 import type { OpenedProject } from '@ceteris/contracts';
 import { describe, expect, it, vi } from 'vitest';
-import { call } from './ipc';
+import { call, serve, type Handlers } from './ipc';
 
-vi.mock('electron', () => ({ ipcMain: {} }));
+const ipcMain = vi.hoisted(() => ({ handle: vi.fn() }));
+vi.mock('electron', () => ({ ipcMain }));
 
 const hash = (c: string) => c.repeat(64);
 const at = '2026-12-12T14:31:00.000Z';
@@ -51,16 +52,43 @@ describe('an IPC message', () => {
   const handlers = { 'project:rename': vi.fn(), 'project:open': vi.fn() };
 
   it.each([
-    ['a blank name', { path: '/projects/returns.ctrs', name: '' }],
-    ['no path', { name: 'Wages' }],
-    ['a key it doesn’t know', { path: '/projects/returns.ctrs', name: 'Wages', overwrite: true }],
+    ['a blank name', { projectId: 'p1', name: '' }],
+    ['no project id', { name: 'Wages' }],
+    ['a key it doesn’t know', { projectId: 'p1', name: 'Wages', overwrite: true }],
   ])('to rename a project is refused before main acts on it with %s', async (_, input) => {
     await expect(call(handlers, 'project:rename', input)).rejects.toThrow();
     expect(handlers['project:rename']).not.toHaveBeenCalled();
   });
 
+  it('to rename a project reaches main when it fits its channel', async () => {
+    await call(handlers, 'project:rename', { projectId: 'p1', name: 'Wages' });
+    expect(handlers['project:rename']).toHaveBeenCalledWith({ projectId: 'p1', name: 'Wages' });
+  });
+
   it('to open a project is refused before main acts on it with a blank group', async () => {
     await expect(call(handlers, 'project:open', { path: '/projects/returns.ctrs', groupId: '', versions })).rejects.toThrow();
     expect(handlers['project:open']).not.toHaveBeenCalled();
+  });
+});
+
+describe('the IPC entry point', () => {
+  const info = { version: '0.1.0', electron: '45.7.0', chrome: '1', node: '1' };
+  const handlers = { 'app:info': vi.fn(() => info) } as unknown as Handlers;
+  serve(handlers);
+  const [[, listener]] = ipcMain.handle.mock.calls as [[string, (event: unknown, name: unknown, input: unknown) => Promise<unknown>]];
+  const from = (url: string | undefined) => listener({ senderFrame: url === undefined ? null : { url } }, 'app:info', undefined);
+
+  it('answers the app’s own page', async () => {
+    await expect(from('app://ceteris/index.html')).resolves.toEqual(info);
+  });
+
+  it.each([
+    ['another origin', 'https://example.com/'],
+    ['another app:// host', 'app://elsewhere/index.html'],
+    ['a frame that is gone', undefined],
+  ])('refuses %s before any handler runs', (_, url) => {
+    vi.mocked(handlers['app:info']).mockClear();
+    expect(() => from(url)).toThrow('IPC from outside the app.');
+    expect(handlers['app:info']).not.toHaveBeenCalled();
   });
 });

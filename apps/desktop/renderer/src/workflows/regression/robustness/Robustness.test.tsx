@@ -5,7 +5,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { MAIN, fakeBridge, hash, page, ready, setUp, show, state, type Kit } from '../result/fake';
+import { MAIN, fakeBridge, hash, page, ready, setUp, show, state, type Kit } from '../result/fake.test-util';
 
 vi.mock('@ceteris/engine-bridge', (original) => fakeBridge(original as never));
 
@@ -54,12 +54,15 @@ async function locked(): Promise<{ threadId: string; earlier: string; main: stri
   return { threadId, earlier, main };
 }
 
-/** Waits until the rows Robustness fills in are all there. */
+/** Waits until the rows Robustness fills in are all there, however long the engine takes to fill them under load. */
 async function rowsIn(rows: number) {
-  await waitFor(() => {
-    expect(rowNames()).toHaveLength(rows + 1);
-    expect(screen.queryByRole('row', { name: 'Adding a row' })).toBeNull();
-  });
+  await waitFor(
+    () => {
+      expect(rowNames()).toHaveLength(rows + 1);
+      expect(screen.queryByRole('row', { name: 'Adding a row' })).toBeNull();
+    },
+    { timeout: 4_000 },
+  );
   await settle();
 }
 

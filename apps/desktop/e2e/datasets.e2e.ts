@@ -242,11 +242,11 @@ test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean c
   await expect.poll(() => invoke(page, 'project:recent').then((recent) => recent.some((r) => r.path === file))).toBe(true);
   await fileMenu('Close Project');
   await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible();
-  await saved(file, async ({ project }) => {
+  await saved(file, async ({ project, log }) => {
     const [thread, run] = [project.threads[0], project.runs[0]];
     if (!thread || !run) throw new Error('The estimand has no run.');
     const at = new Date().toISOString();
-    const locked = lock(project, { threadId: thread.id, runId: run.id, openCards: [], now: at });
+    const locked = lock(project, { threadId: thread.id, runId: run.id, openCards: [], now: at, log });
     await invoke(page, 'project:appendLog', { projectId: project.id, entries: [...locked.entries, { type: 'look', at, runId: run.id, threadId: thread.id }] });
     await invoke(page, 'project:write', { project: locked.project });
     await invoke(page, 'project:save', { projectId: project.id, as: false, analysis: '', versions });

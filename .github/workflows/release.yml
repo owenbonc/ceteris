@@ -20,7 +20,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A tag must be vX.Y.Z and name the app's own version: the update check compares the two and skips pre-releases.
+  tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: github.ref_type == 'tag'
+        run: |
+          version="$(node -p "require('./apps/desktop/package.json').version")"
+          if ! printf '%s\n' "$TAG" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "::error::$TAG isn't a release tag: tag vX.Y.Z, such as v$version."
+            exit 1
+          fi
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::$TAG doesn't match the app's version $version in apps/desktop/package.json."
+            exit 1
+          fi
+        env:
+          TAG: ${{ github.ref_name }}
+
   build:
+    needs: tag
     strategy:
       matrix:
         include:

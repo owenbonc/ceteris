@@ -3,10 +3,10 @@
 import { logEntry, project as projectSchema, type LogEntry, type Project } from '@ceteris/contracts';
 import { runResults, type RunResults } from '@ceteris/contracts/engine';
 import { sameValue } from '@ceteris/project';
-import { mkdir, open, readdir, readFile, rm, stat, truncate } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, rm, stat, truncate } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { parseJson, readText, safeName, sha256, writeAtomic } from './files';
+import { isMissing, parseJson, readText, safeName, sha256, writeAtomic } from './files';
 
 const results = z.record(z.string(), runResults);
 const where = z.strictObject({ path: z.string().min(1).nullable() });
@@ -38,8 +38,12 @@ export function workingCopies(userData: string) {
     if (text === null) throw new Error('This project has no working copy.');
     return parseJson(projectSchema, text, 'The working copy’s recipe.json');
   };
+  // Only a missing file is empty: any other read error fails the save, which keeps the working copy.
   const raw = (projectId: string, name: 'recipe.json' | 'log.jsonl' | 'results.json') =>
-    readFile(file(projectId, name)).catch(() => Buffer.from(name === 'results.json' ? '{}' : ''));
+    readFile(file(projectId, name)).catch((error: unknown) => {
+      if (isMissing(error)) return Buffer.from(name === 'results.json' ? '{}' : '');
+      throw error;
+    });
   const linked = async (projectId: string) => parseJson(where, (await readText(file(projectId, 'where.json'))) ?? '{"path":null}', 'where.json').path;
 
   /** Everything the copy stores, each checked by its schema as a .ctrs file's is on open; changes nothing on disk. */
@@ -53,6 +57,8 @@ export function workingCopies(userData: string) {
   return {
     dir,
     project,
+    /** The path of the copy's .ctrs file, null until its first save. */
+    linked,
     /** recipe.json goes last, so a working copy without it was never finished and is ignored. */
     exists: (projectId: string) => stat(file(projectId, 'recipe.json')).then(() => true, () => false),
 
@@ -93,6 +99,33 @@ export function workingCopies(userData: string) {
     async copy(from: string, to: Project): Promise<void> {
       const data = await Promise.all(to.datasets.map(({ meta }) => this.readData(from, meta.hash)));
       await this.unpack({ project: to, log: await raw(from, 'log.jsonl'), results: await raw(from, 'results.json'), data }, null);
+    },
+
+    /** What names a kept copy: its recipe with the id blanked (raw when it won't parse), log and results, so a redone keep names the same id. */
+    async content(projectId: string): Promise<Buffer> {
+      const recipe = await project(projectId).catch(() => null);
+      const named = recipe === null ? await raw(projectId, 'recipe.json') : Buffer.from(JSON.stringify({ ...recipe, id: '' }));
+      return Buffer.concat([named, await raw(projectId, 'log.jsonl'), await raw(projectId, 'results.json')]);
+    },
+
+    /**
+     * Whether a copy is already kept under keptId: the id names the content, so a folder there with other content is
+     * refused rather than touched.
+     */
+    async keptAs(projectId: string, keptId: string): Promise<boolean> {
+      if (!(await this.exists(keptId))) return false;
+      if ((await this.content(keptId)).equals(await this.content(projectId))) return true;
+      throw new Error(`Ceteris can’t keep the unsaved copy in ${dir(projectId)} apart, because ${dir(keptId)} is already there and holds something else. Nothing was changed.`);
+    },
+
+    /**
+     * Moves a copy to another id with its log, results and data untouched; kept: its recipe under that id, or null to leave
+     * an unreadable recipe as it is. The folder moves last, so a move stopped midway is redone under the same id.
+     */
+    async setAside(projectId: string, keptId: string, kept: Project | null): Promise<void> {
+      await writeAtomic(file(projectId, 'where.json'), JSON.stringify({ path: null }));
+      if (kept !== null) await writeAtomic(file(projectId, 'recipe.json'), JSON.stringify(kept));
+      await rename(dir(projectId), dir(keptId));
     },
 
     write: (changed: Project) => writeAtomic(file(changed.id, 'recipe.json'), JSON.stringify(changed)),

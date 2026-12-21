@@ -220,9 +220,22 @@ export function Selection({
             <b>Cut on a regressor:</b> fine if the variables it was cut on are in the model.
           </>
         ) : cut === 'none' ? (
-          <b>No sign of selection on the outcome.</b>
+          <>
+            {missing === 'no' ? (
+              <>
+                <b>Not cut and no rows missing for a reason, as you answered:</b> no selection on the outcome to worry about.
+              </>
+            ) : missing === 'yes' ? (
+              <>
+                <b>Not cut, as you answered,</b> but rows missing for a reason act like a cut on whatever drives them.
+              </>
+            ) : (
+              <b>Not cut, as you answered.</b>
+            )}{' '}
+            The data can’t test this, so it is your reasoning, not evidence from the data.
+          </>
         ) : null}
-        {missing === 'yes' && ' Rows missing for a reason act like a cut on whatever drives them.'}
+        {cut !== 'none' && missing === 'yes' && ' Rows missing for a reason act like a cut on whatever drives them.'}
       </Verdict>
     </>
   );
@@ -643,7 +656,12 @@ export function BadControls({ saved, cards, focus, outcome, controls }: { saved:
             {doubtful.map(name).join('; ')}.
           </>
         ) : controls.length > 0 && controls.every((row) => answer(row, 'channel') === 'no' && answer(row, 'caused') === 'no') ? (
-          <b>No bad controls.</b>
+          <>
+            <b>
+              No control is a channel of {focus} or caused by {outcome}, as you answered:
+            </b>{' '}
+            the data can’t test this, so it is your reasoning, not evidence from the data.
+          </>
         ) : null}
       </Verdict>
     </>

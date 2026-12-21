@@ -1,6 +1,6 @@
 import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectGroup, type ProjectPlace, type RecentProject, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import { EngineError, type Bridge, type Restore } from '@ceteris/engine-bridge';
-import { confirmCard, modelLabel, threadOf } from '@ceteris/project';
+import { confirmCard, estimandMarking, lastLock, modelLabel, threadLog, threadOf } from '@ceteris/project';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,6 +8,7 @@ import path from 'node:path';
 import { unzipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { call } from '../../../main/ipc';
+import { asksWhySwitch } from '../workflows/regression/check/cards';
 import { projectFiles } from '../../../main/projects';
 
 type BridgeOptions = ConstructorParameters<typeof Bridge>[0];
@@ -17,6 +18,8 @@ const file = createHash('sha256').update(bytes).digest('hex');
 const sample = 'e'.repeat(64);
 const columns = ['lwage', 'educ', 'exper'].map((name) => ({ name, kind: 'numeric' as const }));
 const lookTime = '2026-12-12T15:00:00.000Z';
+/** The bridge's clock for each look, lookTime unless a test moves it. */
+let lookNow = lookTime;
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 /** The engine's far side: answers by request type, and keeps every request it got. */
@@ -305,12 +308,13 @@ vi.mock('@ceteris/engine-bridge', async (original) => {
     ...bridge,
     createBridge: (options: Parameters<typeof bridge.createBridge>[0]) => {
       restore = options.restore;
-      return new bridge.Bridge({ ...options, engine: engine.engine, now: () => lookTime });
+      return new bridge.Bridge({ ...options, engine: engine.engine, now: () => lookNow });
     },
   };
 });
 
 beforeEach(async () => {
+  lookNow = lookTime;
   engine = fakeEngine();
   main = fakeMain();
   vi.stubGlobal('window', { ceteris: main.api });
@@ -680,6 +684,40 @@ describe('the run on screen, which Model and Check share', () => {
     expect(store.shownRun(other)).toBeNull();
   });
 
+  it('is never a run the app made for a robustness row, which can never be locked: reopened after an unlock, it is the model the user locked (5.6, rule 3)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const rows = [
+      { model: { ...spec(['educ', 'exper']), se: 'HC0' as const }, standard: true as const },
+      { model: { ...spec(['educ', 'exper']), excludeRows: [0] }, standard: true as const },
+      // A row without a control the user marked debatable: theirs, but no model they put on screen.
+      { model: spec(['educ']), standard: undefined },
+    ];
+    const made = [];
+    for (const { model, standard } of rows) {
+      const row = await store.actions.estimateAlternative(threadId, a, model, standard);
+      if (!row) throw new Error('no row');
+      await store.actions.promote(threadId, a, row.id, standard);
+      made.push(row.id);
+    }
+    await store.actions.unlock(threadId);
+    await store.actions.saveProject(false);
+    const { path } = session();
+    await store.actions.closeProject();
+    await store.actions.openProject(path);
+    expect(shown(threadId)).toBe(a);
+    // Put on screen by hand, a row the app made is passed over, and lock refuses it.
+    for (const row of made.slice(0, 2)) {
+      store.actions.showRun(threadId, row);
+      expect(shown(threadId)).toBe(a);
+      // The store is imported afresh for each test, so its error class is matched by name.
+      await expect(store.actions.lock(threadId, row, [])).rejects.toMatchObject({ name: 'AppMadeRunError', runId: row });
+    }
+    expect(session().project.threads[0]?.lockedRunId).toBeNull();
+    expect(session().log.filter((e) => e.type === 'lock').map((e) => e.runId)).toEqual([a]);
+  });
+
   it('is forgotten when the project closes: reopened, it starts from the locked run, else the latest', async () => {
     const threadId = await ready();
     const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
@@ -846,6 +884,201 @@ describe('log first', () => {
     const saved = main.copies.get(before.project.id);
     expect(saved?.project.threads[0]?.lockedRunId).toBeNull();
     expect(saved?.log).toEqual(session().log);
+  });
+
+  it('undoes a lock whose look could not be logged, so the estimand is never locked with no result (rule 5)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const isLook = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'look');
+    const release = main.hold('project:appendLog', isLook);
+    const locked = store.actions.lock(threadId, run.id, []);
+    await vi.waitFor(() => {
+      expect(main.sent('project:appendLog').some(isLook)).toBe(true);
+    });
+    release(new Error('disk full'));
+    await expect(locked).rejects.toThrow('disk full');
+    const saved = main.copies.get(session().project.id);
+    for (const { project, log } of [session(), saved ?? session()]) {
+      expect(project.threads[0]?.lockedRunId).toBeNull();
+      expect(log.slice(-2)).toMatchObject([{ type: 'lock', runId: run.id }, { type: 'lockUndone', runId: run.id }]);
+      expect(modelLabel(log, threadId)).toBeNull();
+    }
+    expect(saved?.log).toEqual(session().log);
+    // Locking again shows the result, logged as the estimand's first look.
+    await expect(store.actions.lock(threadId, run.id, [])).resolves.toMatchObject({ visibility: 'revealed' });
+    expect(modelLabel(session().log, threadId)).toEqual({ kind: 'pre-specified' });
+  });
+
+  it('puts back the lock a failed switch replaced, its lock log as it was, so the result stays as the user locked it (rule 2)', async () => {
+    const threadId = await ready();
+    const { run: a } = await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.lock(threadId, a.id, []);
+    const { run: b } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const before = threadOf(session().project, threadId);
+    const isLook = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'look');
+    const release = main.hold('project:appendLog', isLook);
+    const locked = store.actions.lock(threadId, b.id, [], 'exper drives wages');
+    await vi.waitFor(() => {
+      expect(main.sent('project:appendLog').filter(isLook)).toHaveLength(2);
+    });
+    release(new Error('disk full'));
+    await expect(locked).rejects.toThrow('disk full');
+    const saved = main.copies.get(session().project.id);
+    for (const { project, log } of [session(), saved ?? session()]) {
+      expect(threadOf(project, threadId)).toMatchObject({ lockedRunId: a.id, lockLog: before.lockLog });
+      expect(log.slice(-2)).toMatchObject([
+        { type: 'lock', runId: b.id, reason: 'exper drives wages' },
+        { type: 'lockUndone', runId: b.id },
+      ]);
+    }
+    expect(saved?.log).toEqual(session().log);
+    expect(modelLabel(session().log, threadId)).toEqual({ kind: 'pre-specified' });
+    // B's result was never shown, so the report's Role column, which reads the lock log, never says it was locked.
+    expect(lastLock(threadOf(session().project, threadId), b.id)).toBeUndefined();
+  });
+
+  /** What the log and lock log say about the estimand, for comparing before and after a failed switch. */
+  const reading = (threadId: string, runIds: string[]) => {
+    const { log, project } = session();
+    const thread = threadOf(project, threadId);
+    const lockedAt = thread.lockedRunId === null ? undefined : lastLock(thread, thread.lockedRunId)?.at;
+    return {
+      label: modelLabel(log, threadId),
+      marking: estimandMarking(log, threadId),
+      whySwitch: runIds.map((runId) => asksWhySwitch(log, threadId, runId)),
+      lockedRunId: thread.lockedRunId,
+      lockLog: thread.lockLog,
+      // The log and the lock log agree on when the reported model was locked.
+      agrees: threadLog(log, threadId).findLast((e) => e.type === 'lock')?.at === lockedAt,
+    };
+  };
+
+  /** Locks runId while its look's append fails, as a switch whose result can't be shown. */
+  async function failedLock(threadId: string, runId: string) {
+    const isLook = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'look');
+    const looks = main.sent('project:appendLog').filter(isLook).length;
+    const release = main.hold('project:appendLog', isLook);
+    const locked = store.actions.lock(threadId, runId, [], 'exper drives wages');
+    await vi.waitFor(() => {
+      expect(main.sent('project:appendLog').filter(isLook)).toHaveLength(looks + 1);
+    });
+    release(new Error('disk full'));
+    await expect(locked).rejects.toThrow('disk full');
+  }
+
+  async function reopen() {
+    await store.actions.saveProject(false);
+    const { path } = session();
+    await store.actions.closeProject();
+    await store.actions.openProject(path);
+  }
+
+  it('a failed switch leaves the label, the lock and its time as they were, in the session and after a reopen (rule 2)', async () => {
+    const threadId = await ready();
+    const x = (await store.actions.estimate(threadId, spec(['educ', 'tenure']))).run.id;
+    await store.actions.lock(threadId, x, []);
+    await store.actions.unlock(threadId);
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, [], 'tenure is a bad control');
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    const before = reading(threadId, [x, a, b]);
+    expect(before).toMatchObject({ label: { kind: 'chosen-after', looked: 1, of: 2 }, lockedRunId: a, agrees: true });
+    await failedLock(threadId, b);
+    expect(reading(threadId, [x, a, b])).toEqual(before);
+    await reopen();
+    expect(reading(threadId, [x, a, b])).toEqual(before);
+  });
+
+  it('a failed switch from a pre-specified model leaves it pre-specified, in the session and after a reopen', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    const before = reading(threadId, [a, b]);
+    expect(before).toMatchObject({ label: { kind: 'pre-specified' }, lockedRunId: a, agrees: true });
+    await failedLock(threadId, b);
+    expect(reading(threadId, [a, b])).toEqual(before);
+    await reopen();
+    expect(reading(threadId, [a, b])).toEqual(before);
+  });
+
+  it('a failed lock with nothing locked before leaves nothing locked, and the next lock reads as if it never happened', async () => {
+    const threadId = await ready();
+    const x = (await store.actions.estimate(threadId, spec(['educ', 'tenure']))).run.id;
+    await store.actions.lock(threadId, x, []);
+    await store.actions.unlock(threadId);
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    const before = reading(threadId, [x, a, b]);
+    expect(before).toMatchObject({ label: null, lockedRunId: null });
+    await failedLock(threadId, b);
+    expect(reading(threadId, [x, a, b])).toEqual(before);
+    await reopen();
+    expect(reading(threadId, [x, a, b])).toEqual(before);
+    await store.actions.lock(threadId, a, []);
+    expect(modelLabel(session().log, threadId)).toEqual({ kind: 'chosen-after', looked: 1, of: 3 });
+  });
+
+  it('answers a failed lock with its cause when the undo fails too, and the estimand can be locked again', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    const has = (type: LogEntry['type']) => (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === type);
+    const releaseLook = main.hold('project:appendLog', has('look'));
+    const locked = store.actions.lock(threadId, run.id, []);
+    await vi.waitFor(() => {
+      expect(main.sent('project:appendLog').some(has('look'))).toBe(true);
+    });
+    releaseLook(new Error('disk full'));
+    const releaseUndo = main.hold('project:appendLog', has('lockUndone'));
+    await vi.waitFor(() => {
+      expect(main.sent('project:appendLog').some(has('lockUndone'))).toBe(true);
+    });
+    releaseUndo(new Error('second failure'));
+    // The estimand is left locked on the run with its result never shown, and the user is told so.
+    const error = (await locked.catch((e: unknown) => e)) as Error;
+    expect(error.message).toBe('disk full This model is locked without its result: unlock it and lock it again to see it.');
+    expect(threadOf(session().project, threadId).lockedRunId).toBe(run.id);
+    await expect(store.actions.lock(threadId, run.id, [])).resolves.toMatchObject({ visibility: 'revealed' });
+    expect(threadOf(session().project, threadId).lockedRunId).toBe(run.id);
+    expect(types(session().log).slice(-2)).toEqual(['lock', 'look']);
+  });
+
+  it('keeps a lock whose look reached the log when the reveal fails after it (rule 5)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    let writes = 0;
+    // The lock's own write goes through; the second, the look's, fails after the look is appended.
+    const release = main.hold('project:write', (input) => (input.project as Project).threads[0]?.lockedRunId === run.id && ++writes === 2);
+    const locked = store.actions.lock(threadId, run.id, []);
+    await vi.waitFor(() => {
+      expect(writes).toBe(2);
+    });
+    release(new Error('disk full'));
+    await expect(locked).rejects.toThrow('disk full');
+    expect(threadOf(session().project, threadId).lockedRunId).toBe(run.id);
+    expect(types(session().log).slice(-2)).toEqual(['lock', 'look']);
+  });
+
+  it('takes a run’s lookedAt from its first look in the session, as a reopen does, when a relock logs a second (rule 6)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    let writes = 0;
+    const release = main.hold('project:write', (input) => (input.project as Project).threads[0]?.lockedRunId === run.id && ++writes === 2);
+    const locked = store.actions.lock(threadId, run.id, []);
+    await vi.waitFor(() => {
+      expect(writes).toBe(2);
+    });
+    release(new Error('disk full'));
+    await expect(locked).rejects.toThrow('disk full');
+    lookNow = '2026-12-12T15:05:00.000Z';
+    await store.actions.unlock(threadId);
+    await store.actions.lock(threadId, run.id, []);
+    const looks = session().log.flatMap((e) => (e.type === 'look' && e.runId === run.id ? [e.at] : []));
+    expect(looks).toEqual([lookTime, lookNow]);
+    const lookedAt = () => session().project.runs.find((r) => r.id === run.id)?.lookedAt;
+    expect(lookedAt()).toBe(lookTime);
+    await reopen();
+    expect(lookedAt()).toBe(lookTime);
   });
 
   it('writes each change’s own project, never one holding a later change whose entries aren’t appended yet', async () => {

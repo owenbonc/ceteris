@@ -30,11 +30,12 @@ import {
   pText,
   seName,
   termsOf,
+  useHidden,
+  useRunTests,
   type Ask,
   type HelperItem,
   type Precision,
   type ShownCoef,
-  type TestItem,
   type TestOf,
 } from '../shared';
 import '../model/model.css';
@@ -78,13 +79,13 @@ type Props = {
 function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const key = usePlaceKey();
   const [view, setView] = useState<RunView | null>(null);
-  const [tests, setTests] = useState<TestItem[]>([]);
   const [helpers, setHelpers] = useState<HelperItem[]>([]);
   const [builder, setBuilder] = useState<Ask | null>(null);
   const [expanded, setExpanded] = useState<'reading' | 'tests' | 'table' | null>(null);
   const [classical, setClassical] = useDraft(key, 'classical', false);
   const { clean, terms: recipes } = frameOf(project, dataset, locked);
-  const focusTerms = builtFrom(focus, recipes, datasetColumns(dataset, clean));
+  const focusTerms = useHidden(locked, builtFrom(focus, recipes, datasetColumns(dataset, clean)));
+  const [tests, setTests] = useRunTests(locked);
   const outcome = locked.spec.outcome;
   const loaded = columnRecipes(dataset.meta.columns, clean);
   const levelName = (name: string) => levelOf(name, recipes, loaded);
@@ -103,24 +104,6 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
     return () => {
       live = false;
     };
-  }, [locked.id, locked.lookedAt]);
-
-  // The hypothesis tests already run on the locked model: those with the variable of interest or a term built from it.
-  useEffect(() => {
-    let live = true;
-    const asked = locked.tests.filter(isRestrictionTest).filter(about);
-    Promise.all(
-      asked.map(async (request) => ({
-        request,
-        view: await actions.runTest(locked.id, request),
-      })),
-    ).then((done) => {
-      if (live) setTests(done);
-    }, actions.fail);
-    return () => {
-      live = false;
-    };
-    // The run's own tests are fixed when it is shown; a test added here joins the list as it runs.
   }, [locked.id, locked.lookedAt]);
 
   useEffect(() => {
@@ -156,7 +139,8 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
     );
   };
 
-  const shownTests = tests.filter((t) => t.view.state === 'shown');
+  // Result lists only the tests with the variable of interest or a term built from it (5.7).
+  const shownTests = tests.filter((t) => t.view.state === 'shown' && isRestrictionTest(t.request) && about(t.request));
   const seLabel = seName(locked.spec.se);
   const reading = (precision: Precision) =>
     shown &&

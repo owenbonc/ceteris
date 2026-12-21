@@ -2,9 +2,9 @@
 // views (rule 5): before the look the variable of interest and its built terms show only their standard errors, and R² and
 // F are not in the page.
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
-import type { Dataset, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
+import type { Dataset, LogEntry, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
-import { builtFrom, changedSince, columnName, columnRecipes, datasetColumns, frameOf, refOf, runName, sameRef, sameValue, specNow, variableName } from '@ceteris/project';
+import { appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, frameOf, lastLock, refOf, runName, sameRef, sameValue, specNow, variableName } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, useSession, useShownRun } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
@@ -34,11 +34,12 @@ import {
   listed,
   seName,
   termsOf,
+  useHidden,
+  useRunTests,
   type Ask,
   type ClusterColumns,
   type HelperItem,
   type SeChoice,
-  type TestItem,
 } from '../shared';
 import { arrange, move } from './line';
 import { Equation } from './Equation';
@@ -53,11 +54,11 @@ export function Model({ threadId }: { threadId: string }) {
   const thread = project?.threads.find((t) => t.id === threadId);
   const dataset = project?.datasets.find((d) => d.meta.hash === thread?.dataset);
   // During a step transition the old route draws for a frame against the new state: draw nothing then.
-  if (!project || !thread || !dataset || !thread.estimand.outcome || !thread.estimand.focus) return null;
+  if (!session || !project || !thread || !dataset || !thread.estimand.outcome || !thread.estimand.focus) return null;
   const outcome = variableName(thread.estimand.outcome, dataset.clean, dataset.terms);
   const focus = variableName(thread.estimand.focus, dataset.clean, dataset.terms);
   if (!outcome || !focus) return null;
-  return <ModelStep key={thread.id} project={project} thread={thread} dataset={dataset} outcome={outcome} focus={focus} />;
+  return <ModelStep key={thread.id} project={project} log={session.log} thread={thread} dataset={dataset} outcome={outcome} focus={focus} />;
 }
 
 const choiceOf = (spec: ModelSpec): SeChoice => (spec.se === 'cluster' ? { se: 'cluster', clusterBy: spec.clusterBy } : { se: spec.se });
@@ -93,13 +94,14 @@ function trayItems(dataset: Dataset, outcome: string): TrayItem[] {
 
 type Props = {
   project: Project;
+  log: LogEntry[];
   thread: Thread;
   dataset: Dataset;
   outcome: string;
   focus: string;
 };
 
-function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
+function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const key = usePlaceKey();
   const runs = project.runs.filter((r) => r.threadId === thread.id);
   const locked = runs.find((r) => r.id === thread.lockedRunId) ?? null;
@@ -134,7 +136,6 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const [compared, setCompared] = useDraft<string[] | null>(key, 'compare', null);
   const [reopened, setReopened] = useState<string | null>(null);
   const [view, setView] = useState<RunView | null>(null);
-  const [tests, setTests] = useState<TestItem[]>([]);
   const [helpers, setHelpers] = useState<HelperItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<EngineFailure | null>(null);
@@ -162,7 +163,8 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
   const frame = run && frameOf(project, dataset, run);
   const runFocus = (run && focusIn(project, thread, dataset, run)) ?? focus;
   const levelName = (name: string) => (frame ? levelOf(name, frame.terms, columnRecipes(dataset.meta.columns, frame.clean)) : name);
-  const runFocusTerms = frame ? builtFrom(runFocus, frame.terms, datasetColumns(dataset, frame.clean)) : focusTerms;
+  const runFocusTerms = useHidden(run, frame ? builtFrom(runFocus, frame.terms, datasetColumns(dataset, frame.clean)) : focusTerms);
+  const [tests, setTests] = useRunTests(run);
   const logged = new Set([...Object.entries(columnRecipes(dataset.meta.columns, dataset.clean)).flatMap(([name, r]) => (r.kind === 'log' ? [name] : [])), ...dataset.terms.filter((r) => r.kind === 'log').map((r) => r.name)]);
   const items = trayItems(dataset, outcome).filter((item) => !item.terms.every((t) => terms.includes(t)));
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
@@ -185,26 +187,6 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     return () => {
       live = false;
     };
-  }, [run?.id]);
-
-  // The specification tests already run on the shown run: the bridge answers each from what it holds.
-  useEffect(() => {
-    setTests([]);
-    if (!run) return;
-    let live = true;
-    const asked = run.tests.filter(isRestrictionTest).filter((t) => !termsOf(t).some((term) => runFocusTerms.has(term)));
-    Promise.all(
-      asked.map(async (request) => ({
-        request,
-        view: await actions.runTest(run.id, request),
-      })),
-    ).then((done) => {
-      if (live) setTests(done);
-    }, actions.fail);
-    return () => {
-      live = false;
-    };
-    // The run's own tests are fixed when it is shown; a test added here joins the list as it runs.
   }, [run?.id]);
 
   // The run's interpretation helpers, read from its own recipe snapshot; again once its look reveals the withheld ones.
@@ -322,9 +304,14 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     }
   };
 
-  /** History's "start from this run": its model comes back into the equation, shown, and the next estimate grows from it. */
+  /**
+   * History's "start from this run": its model comes back into the equation, shown, and the next estimate grows from it.
+   * A row the app made comes back as its equation alone, beside the locked model it was made under, and never shows
+   * itself, so it never becomes the main model (5.6, 5.8).
+   */
   const startFrom = (from: Run) => {
-    actions.showRun(thread.id, from.id);
+    const shown = appMade(log, from.id) ? from.parentId : from.id;
+    if (shown !== undefined) actions.showRun(thread.id, shown);
     setReopened(null);
     const now = specNow(project, dataset, from);
     setTerms(now.regressors);
@@ -551,7 +538,8 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     </Card>
   );
 
-  const shownTests = tests.filter((t) => t.view.state === 'shown');
+  // Tests with the variable of interest or a term built from it are Result's (5.7).
+  const shownTests = tests.filter((t) => t.view.state === 'shown' && !(isRestrictionTest(t.request) && termsOf(t.request).some((term) => runFocusTerms.has(term))));
   const testsCard = run && (
     <Card
       className="spec-card"
@@ -712,7 +700,7 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
           note={
             locked?.lookedAt && (
               <span className="muted">
-                <Icon name="lock" small /> Locked {clock(thread.lockLog.findLast((e) => e.runId === locked.id)?.at ?? locked.lookedAt)}
+                <Icon name="lock" small /> Locked {clock(lastLock(thread, locked.id)?.at ?? locked.lookedAt)}
               </span>
             )
           }

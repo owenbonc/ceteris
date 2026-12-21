@@ -2,7 +2,7 @@
 // A project saved between a run's look and its lookedAt reopens with the run looked at on Model (rule 6, 5.11).
 import { cleanup, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
-import { MAIN, fakeBridge, ready, setUp, show, state } from '../workflows/regression/result/fake';
+import { MAIN, fakeBridge, ready, setUp, show, state } from '../workflows/regression/result/fake.test-util';
 
 vi.mock('@ceteris/engine-bridge', (original) => fakeBridge(original as never));
 

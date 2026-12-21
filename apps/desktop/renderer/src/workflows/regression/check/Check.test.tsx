@@ -38,6 +38,8 @@ let pairs: { terms: [string, string]; correlation: number }[] = [];
 let focus = 'educ';
 // The regressors the engine finds are exactly 0 and 1.
 let zeroOne = ['female'];
+// The columns the engine finds are built from the variable of interest row by row, with no recipe recorded (5.1).
+let inferred: string[] = [];
 // Diagnostics held until the test lets them answer, to lock before they do.
 let checking: Promise<void> | null = null;
 // Writes of the working copy held, to see the step while a change is half made.
@@ -80,7 +82,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
       };
     }
     case 'builtFromFocus':
-      return { built: [], releasable: [] };
+      return { built: inferred, releasable: [] };
     case 'runTest': {
       const test = payload.test as TestRequest;
       if (checking) await checking;
@@ -156,6 +158,7 @@ let ui: { TipProvider: typeof import('../../../ui/buttons').TipProvider; PlaceCo
 
 beforeEach(async () => {
   p = {};
+  inferred = [];
   focus = 'educ';
   zeroOne = ['female'];
   n = 526;
@@ -259,7 +262,8 @@ async function allReasoned(threadId: string) {
 }
 
 describe('Check', () => {
-  test('rule 5: before the lock the bar shows the SE and the MDE, and no hidden number is in the list, any card, tab, expanded view or note, Concise or Detailed', async () => {
+  // Each walk opens every card and scans the whole page dozens of times: under load that alone outlasts the default 5 s.
+  test.each(['concise', 'detailed'] as const)('rule 5: before the lock the bar shows the SE and the MDE, and no hidden number is in the list, any card, tab, expanded view or note (%s)', async (explanations) => {
     const threadId = await ready();
     show(threadId);
     await settled();
@@ -271,50 +275,48 @@ describe('Check', () => {
       const all = page();
       for (const secret of secrets) expect(all, secret).not.toContain(secret);
     };
-    for (const explanations of ['concise', 'detailed'] as const) {
-      await act(() => store.actions.setSettings({ explanations }));
-      clean();
-      await user.click(screen.getByRole('button', { name: 'Expand' }));
-      await waitFor(() => {
-        expect(expanded()?.textContent).toContain('MLR.6 Normality');
-      });
-      clean();
-      await closeExpanded(user);
-      await user.click(screen.getByRole('button', { name: 'Expand the minimum detectable effect' }));
-      await waitFor(() => {
-        expect(expanded()).not.toBeNull();
-      });
-      clean();
-      await closeExpanded(user);
+    await act(() => store.actions.setSettings({ explanations }));
+    clean();
+    await user.click(screen.getByRole('button', { name: 'Expand' }));
+    await waitFor(() => {
+      expect(expanded()?.textContent).toContain('MLR.6 Normality');
+    });
+    clean();
+    await closeExpanded(user);
+    await user.click(screen.getByRole('button', { name: 'Expand the minimum detectable effect' }));
+    await waitFor(() => {
+      expect(expanded()).not.toBeNull();
+    });
+    clean();
+    await closeExpanded(user);
 
-      await user.click(row('MLR.1 Linear'));
-      const seen = new Set<string>();
-      for (let i = 0; i < 7; i++) {
-        const peek = await screen.findByRole('dialog');
-        seen.add(peekTitle());
+    await user.click(row('MLR.1 Linear'));
+    const seen = new Set<string>();
+    for (let i = 0; i < 7; i++) {
+      const peek = await screen.findByRole('dialog');
+      seen.add(peekTitle());
+      clean();
+      for (const tab of within(peek).queryAllByRole('tab')) {
+        await user.click(tab);
         clean();
-        for (const tab of within(peek).queryAllByRole('tab')) {
-          await user.click(tab);
-          clean();
-        }
-        const expand = within(peek).queryByRole('button', { name: 'Expand' });
-        if (expand) {
-          await user.click(expand);
-          await waitFor(() => {
-            expect(expanded()).not.toBeNull();
-          });
-          clean();
-          await closeExpanded(user);
-        }
-        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Next card/ }));
       }
-      expect(seen.size).toBe(7);
-      await user.keyboard('{Escape}');
-      await waitFor(() => {
-        expect(screen.queryByRole('dialog')).toBeNull();
-      });
+      const expand = within(peek).queryByRole('button', { name: 'Expand' });
+      if (expand) {
+        await user.click(expand);
+        await waitFor(() => {
+          expect(expanded()).not.toBeNull();
+        });
+        clean();
+        await closeExpanded(user);
+      }
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Next card/ }));
     }
-  });
+    expect(seen.size).toBe(7);
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+  }, 30_000);
 
   test('5.5: the bar reads the detectable effect in the units of the result’s reading, at the mean it is read at with the SE it was made from, full in the expanded view, and shows no hidden number', async () => {
     const readings: [RunView['mde'], string][] = [
@@ -1025,6 +1027,81 @@ describe('Check', () => {
     });
     expect(within(screen.getByRole('dialog')).getByRole('img', { name: /Two scatter plots of y against x/ })).toBeTruthy();
     expect(within(screen.getByRole('dialog')).getByRole('radiogroup', { name: 'Was the sample cut on anything?' })).toBeTruthy();
+  });
+
+  test('rule 7: an untestable card’s verdict says what the user answered, never that the data found nothing wrong', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, model(['educ', 'exper']));
+    show(threadId);
+    await settled();
+    const user = userEvent.setup();
+    await user.click(row('MLR.2 Random'));
+    const selection = await screen.findByRole('dialog');
+    await user.click(within(within(selection).getByRole('radiogroup', { name: 'Was the sample cut on anything?' })).getByRole('radio', { name: 'Not cut' }));
+    expect(await within(selection).findByText(/^Not cut, as you answered\./)).toBeTruthy();
+    expect(selection.textContent).toContain('your reasoning, not evidence from the data');
+    expect(selection.textContent).not.toMatch(/No sign of/);
+    await user.keyboard('{Escape}');
+    await user.click(row('MLR.4 Zero'));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('tab', { name: 'Bad controls' }));
+    await pick(user, 'Is exper a channel of educ?', 'No');
+    await pick(user, 'Is exper caused by lwage?', 'No');
+    const bad = screen.getByRole('dialog');
+    expect(await within(bad).findByText(/^No control is a channel of educ or caused by lwage, as you answered:/)).toBeTruthy();
+    expect(bad.textContent).toContain('your reasoning, not evidence from the data');
+    expect(bad.textContent).not.toContain('No bad controls');
+  });
+
+  test('rule 7: the Selection verdict never says there is no selection to worry about while rows may be missing for a reason', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, model(['educ', 'exper']));
+    show(threadId);
+    await settled();
+    const user = userEvent.setup();
+    await user.click(row('MLR.2 Random'));
+    const selection = await screen.findByRole('dialog');
+    const answer = async (question: string, option: string) => {
+      await user.click(within(within(selection).getByRole('radiogroup', { name: question })).getByRole('radio', { name: option }));
+    };
+    const verdict = () => selection.querySelector('.check-verdict .read')?.textContent;
+    const untestable = ' The data can’t test this, so it is your reasoning, not evidence from the data.';
+    await answer('Was the sample cut on anything?', 'Not cut');
+    await waitFor(() => {
+      expect(verdict()).toBe(`Not cut, as you answered.${untestable}`);
+    });
+    await answer('Could rows be missing for a reason?', 'No');
+    await waitFor(() => {
+      expect(verdict()).toBe(`Not cut and no rows missing for a reason, as you answered: no selection on the outcome to worry about.${untestable}`);
+    });
+    await answer('Could rows be missing for a reason?', 'Yes');
+    await waitFor(() => {
+      expect(verdict()).toBe(`Not cut, as you answered, but rows missing for a reason act like a cut on whatever drives them.${untestable}`);
+    });
+    await answer('Could rows be missing for a reason?', 'Unsure');
+    await waitFor(() => {
+      expect(verdict()).toBe(`Not cut, as you answered.${untestable}`);
+    });
+    await answer('Was the sample cut on anything?', 'On the outcome');
+    await answer('Could rows be missing for a reason?', 'Yes');
+    await waitFor(() => {
+      expect(verdict()).toBe('Selection on the outcome: the estimate is likely biased. Rows missing for a reason act like a cut on whatever drives them.');
+    });
+  });
+
+  test('5.6: Bad controls never lists a column the data show is built from the variable of interest, with no recipe recorded (rule 5, 5.1)', async () => {
+    inferred = ['tenure'];
+    const threadId = await ready();
+    await store.actions.estimate(threadId, model(['educ', 'exper', 'tenure']));
+    show(threadId);
+    await settled();
+    const user = userEvent.setup();
+    await user.click(row('MLR.4 Zero'));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('tab', { name: 'Bad controls' }));
+    const peek = screen.getByRole('dialog');
+    await waitFor(() => {
+      expect(within(peek).queryByRole('combobox', { name: 'Is tenure a channel of educ?' })).toBeNull();
+    });
+    expect(within(peek).getByRole('combobox', { name: 'Is exper a channel of educ?' })).toBeTruthy();
   });
 
   test('5.6: Bad controls asks once per variable, and a control answered Maybe or Unsure can be marked debatable', async () => {

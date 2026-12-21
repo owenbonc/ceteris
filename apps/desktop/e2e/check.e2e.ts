@@ -78,7 +78,7 @@ async function seed(name: string, switched: boolean): Promise<string> {
       now: at(0),
     }).project;
     project = step(recordRun(project, { run: run('A', MODEL, 4), clean: [], terms: [], n: 526, now: at(4) }));
-    project = step(lock(project, { threadId: 't1', runId: 'A', openCards: ['mlr2', 'mlr4'], now: at(5) }));
+    project = step(lock(project, { threadId: 't1', runId: 'A', openCards: ['mlr2', 'mlr4'], now: at(5), log: entries }));
     entries.push({ type: 'look', at: at(5), runId: 'A', threadId: 't1' });
     project = markLooked(project, { runId: 'A', at: at(5) });
     project = step(unlock(project, { threadId: 't1', now: at(6) }));

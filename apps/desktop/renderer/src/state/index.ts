@@ -146,11 +146,16 @@ export const useEngineStatus = () => useStore((s) => s.engine);
 export const useFailure = () => useStore((s) => s.failure);
 export const useLoadingDataset = () => useStore((s) => s.loading);
 
-/** The estimand's run on screen: the one last shown while it is still the estimand's, else the locked run, else the latest. */
+/**
+ * The estimand's run on screen: the one last shown while it is still the estimand's, else the locked run, else the
+ * latest that is no robustness row. Never a run the app made for a row, which is never the main model (5.6, 5.8).
+ */
 function shownOf({ session, shown }: State, threadId: string): Run | null {
-  const runs = session?.project.runs.filter((r) => r.threadId === threadId) ?? [];
-  const locked = session?.project.threads.find((t) => t.id === threadId)?.lockedRunId;
-  return runs.find((r) => r.id === shown[threadId]) ?? runs.find((r) => r.id === locked) ?? runs.at(-1) ?? null;
+  if (!session) return null;
+  const thread = session.project.threads.find((t) => t.id === threadId);
+  const runs = session.project.runs.filter((r) => r.threadId === threadId && !domain.appMade(session.log, r.id));
+  const rows = new Set(Object.values(thread?.robustness ?? {}).flatMap((row) => row.map((r) => r.runId)));
+  return runs.find((r) => r.id === shown[threadId]) ?? runs.find((r) => r.id === thread?.lockedRunId) ?? runs.findLast((r) => !rows.has(r.id)) ?? runs.at(-1) ?? null;
 }
 export const useShownRun = (threadId: string) => useStore((s) => shownOf(s, threadId));
 export const shownRun = (threadId: string): Run | null => shownOf(state, threadId);
@@ -451,7 +456,7 @@ async function quit(): Promise<void> {
 async function reveal(runId: string): Promise<RunView> {
   await theBridge().estimate(current().project, runId);
   const view = await theBridge().reveal(runId);
-  const look = current().log.findLast((e): e is LookEntry => e.type === 'look' && e.runId === runId);
+  const look = current().log.find((e): e is LookEntry => e.type === 'look' && e.runId === runId);
   if (look && current().project.runs.find((r) => r.id === runId)?.lookedAt === undefined) await edit((project) => domain.markLooked(project, look));
   return view;
 }
@@ -864,6 +869,9 @@ export const actions = {
 
   runView: (runId: string): Promise<RunView> => theBridge().estimate(current().project, runId),
 
+  /** Rule 5's hidden set for the run, as the bridge masks it, which no test or control list outside Result offers (5.1). */
+  hidden: (runId: string): Promise<Set<string>> => theBridge().hidden(current().project, runId),
+
   async runTest(runId: string, test: TestRequest): Promise<TestView> {
     const view = await theBridge().test(current().project, runId, test);
     // A test the run already holds is read, not written again.
@@ -884,9 +892,24 @@ export const actions = {
    */
   async lock(threadId: string, runId: string, openCards: string[], reason?: string): Promise<RunView> {
     await theBridge().estimate(current().project, runId);
-    await persist((project) => domain.lock(project, { threadId, runId, openCards, reason, now: now() }));
+    const { before } = await persist((project) => ({
+      ...domain.lock(project, { threadId, runId, openCards, reason, now: now(), log: current().log }),
+      before: domain.threadOf(project, threadId),
+    }));
     show(threadId, runId);
-    return reveal(runId);
+    try {
+      return await reveal(runId);
+    } catch (error) {
+      // A lock whose look never reached the log showed no result, so the estimand goes back to its earlier lock.
+      if (!current().log.some((e) => e.type === 'look' && e.runId === runId)) {
+        await persist((project) => domain.undoLock(project, { threadId, runId, before, now: now() })).catch(() => undefined);
+        // A failed undo leaves this run locked with its result masked; Check offers Unlock, and locking again shows it.
+        if (domain.threadOf(current().project, threadId).lockedRunId === runId) {
+          throw new Error(`${plainMessage(error)} This model is locked without its result: unlock it and lock it again to see it.`, { cause: error });
+        }
+      }
+      throw error;
+    }
   },
 
   async release(threadId: string, column: string, released: boolean): Promise<void> {

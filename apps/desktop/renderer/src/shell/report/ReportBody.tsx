@@ -3,7 +3,7 @@
 // model estimated. Nothing prints twice: the reported model's table and tests are under its result only. Every number
 // comes from a masked view through the shared pieces, so a run not looked at shows none of its hidden numbers (rule 5).
 import type { Dataset, LogEntry } from '@ceteris/contracts';
-import { chanceLines, columnName, countLine, estimandMarking, modelLabel, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
+import { chanceLines, columnName, countLine, estimandMarking, lastLock, modelLabel, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
 import type { ReactNode } from 'react';
 import { Teach } from '../../ui/explain';
 import { dateAndTime, formatCount, formatPercent } from '../../ui/format';
@@ -82,7 +82,7 @@ function Reported({ data, estimand }: { data: ReportData; estimand: EstimandData
   const { thread, runs } = estimand;
   const label = modelLabel(data.log, thread.id);
   const locked = runs.find((r) => r.run.id === thread.lockedRunId);
-  const lockEntry = thread.lockLog.filter((entry) => entry.runId === thread.lockedRunId).at(-1);
+  const lockEntry = lastLock(thread, thread.lockedRunId);
   if (!label || !locked || !lockEntry)
     return (
       <section className="rep-sec">
@@ -242,7 +242,7 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
   };
   const dataset = data.project.datasets.find((d) => d.meta.hash === thread.dataset);
   const renamed = dataset && renameLine(dataset.clean);
-  const open = thread.lockLog.filter((entry) => entry.runId === thread.lockedRunId).at(-1)?.openCards ?? [];
+  const open = lastLock(thread, thread.lockedRunId)?.openCards ?? [];
   const list = (items: ReactNode[]) => (items.length === 0 ? <p className="small">None.</p> : <ul className="rep-list small">{items}</ul>);
   return (
     <>

@@ -10,7 +10,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 const store = vi.hoisted(() => ({
   session: null as { project: Project; log: []; path: null; warnings: string[] } | null,
   run: null as Run | null,
-  actions: { runView: vi.fn(() => new Promise<never>(() => undefined)), runTest: vi.fn(), navigate: vi.fn(), fail: vi.fn() },
+  actions: { runView: vi.fn(() => new Promise<never>(() => undefined)), hidden: vi.fn(() => new Promise<never>(() => undefined)), runTest: vi.fn(), navigate: vi.fn(), fail: vi.fn() },
   request: vi.fn(() => new Promise<never>(() => undefined)),
 }));
 

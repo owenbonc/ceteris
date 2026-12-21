@@ -199,7 +199,7 @@ function story(): { project: Project; entries: LogEntry[] } {
   project = reach(project, { threadId: 't1', step: 'model' });
   const run = { id: 'A', threadId: 't1', createdAt: at(5), spec: { outcome: 'wage', regressors: ['educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
   apply(recordRun(project, { run, clean: [], terms: [], n: 5, now: at(5) }));
-  apply(lock(project, { threadId: 't1', runId: 'A', openCards: [], now: at(6) }));
+  apply(lock(project, { threadId: 't1', runId: 'A', openCards: [], now: at(6), log: entries }));
   entries.push({ type: 'look', at: at(6), runId: 'A', threadId: 't1' });
   apply(newEstimand(project, { threadId: 't2', text: 'Is the return to education higher for women?', dataset: sha(first), now: at(7) }));
   return { project, entries };
