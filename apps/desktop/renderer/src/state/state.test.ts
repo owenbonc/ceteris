@@ -1352,6 +1352,42 @@ describe('quitting', () => {
     expect([...main.copies.values()][0]?.project.name).toBe('Edited just before quitting');
   });
 
+  const lostWords = 'disk full Quit again to leave it: the changes since Ceteris last saved this project aren’t in its working copy, so they are lost.';
+  const keptWords = 'disk full Quit again to leave it: Ceteris keeps your work and offers it back when it next opens.';
+
+  it('says the work is kept when only the quit’s own write fails after every autosave went through (5.11)', async () => {
+    await ready();
+    await store.actions.renameProject('Saved');
+    main.writesFail(new Error('disk full'));
+    main.emit('app:closeRequested');
+    await vi.waitFor(() => {
+      expect(store.useFailure()).toBe(keptWords);
+    });
+  });
+
+  it('says the changes are lost when a write this session failed and none went through since', async () => {
+    await ready();
+    main.writesFail(new Error('disk full'));
+    await expect(store.actions.renameProject('Unsaved')).rejects.toThrow('disk full');
+    main.emit('app:closeRequested');
+    await vi.waitFor(() => {
+      expect(store.useFailure()).toBe(lostWords);
+    });
+  });
+
+  it('says the work is kept when a write this session failed but a later one went through', async () => {
+    await ready();
+    main.writesFail(new Error('disk full'));
+    await expect(store.actions.renameProject('Unsaved')).rejects.toThrow('disk full');
+    main.writesFail(null);
+    await store.actions.renameProject('Saved');
+    main.writesFail(new Error('disk full'));
+    main.emit('app:closeRequested');
+    await vi.waitFor(() => {
+      expect(store.useFailure()).toBe(keptWords);
+    });
+  });
+
   it('closes a project with no file without waiting on the engine, which its close needs nothing from', async () => {
     await ready();
     engine.intercept((type) => type === 'exportPython', () => new Promise(() => undefined));

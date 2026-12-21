@@ -287,9 +287,16 @@ async function save<C extends domain.Change>(next: C): Promise<C> {
   if (next.entries.length > 0) await api().invoke('project:appendLog', { projectId: next.project.id, entries: next.entries });
   const session = current();
   set({ session: { ...session, project: next.project, log: [...session.log, ...next.entries] } });
-  if (next.project !== session.project) await api().invoke('project:write', { project: next.project });
+  if (next.project !== session.project) {
+    unwritten = true;
+    await api().invoke('project:write', { project: next.project });
+    unwritten = false;
+  }
   return next;
 }
+
+/** Set while the latest of this session's project writes failed: its changes are in the session alone. */
+let unwritten = false;
 
 async function edit(change: (project: Project) => Project): Promise<void> {
   await persist((project) => ({ project: change(project), entries: [] }));
@@ -455,7 +462,7 @@ function enter(saved: OpenedProject, route?: Route): void {
   void refreshLibrary();
 }
 
-/** A close whose working-copy write failed: the changes since the last write that went through are in the session alone. */
+/** A close whose working-copy write failed after a change's own write had failed: that change is in the session alone. */
 class UnsavedError extends Error {}
 
 /**
@@ -473,8 +480,9 @@ async function close(): Promise<void> {
     const { project, path } = current();
     // A change whose own write failed after its entries is in the session alone, and main packs the working copy.
     await api().invoke('project:write', { project }).catch((error: unknown) => {
-      throw new UnsavedError(plainMessage(error), { cause: error });
+      throw unwritten ? new UnsavedError(plainMessage(error), { cause: error }) : error;
     });
+    unwritten = false;
     const file = path === null ? null : { analysis: await script(project), versions: await versions() };
     await api().invoke('project:close', { projectId: project.id, file, place });
     closed = { session: closing, projectId: project.id };
