@@ -269,3 +269,18 @@ def test_check_refuses_a_term_one_row_alone_identifies_as_estimate_does(wage, ch
     model = {"outcome": "lwage", "regressors": ["educ", "only"], "se": "HC1"}
     with pytest.raises(EngineError, match=r"The model fits row 5 exactly \(leverage 1\): only can't be estimated"):
         diagnose(frame, model) if check == "diagnose" else diagnostic_test(frame, model, check, small_sample=False)
+
+
+def test_regressors_equal_to_a_relative_1e_9_have_an_infinite_vif_and_are_refused_as_collinear():
+    rng = np.random.default_rng(5)
+    a = rng.normal(size=100)
+    frame = pd.DataFrame(
+        {"a": a, "b": a + 1e-9 * rng.normal(size=100), "c": rng.normal(size=100), "y": rng.normal(size=100)}
+    )
+    model = {"outcome": "y", "regressors": ["c", "a", "b"], "se": "HC1"}
+    exog = np.column_stack([np.ones(100), frame.c, frame.a, frame.b])
+    assert np.isinf([variance_inflation_factor(exog, i) for i in (2, 3)]).all()
+    with pytest.raises(EngineError) as raised:
+        diagnose(frame, model)
+    assert (raised.value.kind, raised.value.fields["terms"]) == ("collinear", ["a", "b"])
+    assert raised.value.message.startswith("Perfectly collinear: a and b.")

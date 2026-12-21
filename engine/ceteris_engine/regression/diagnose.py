@@ -10,7 +10,7 @@ from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.stats.stattools import jarque_bera
 
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
-from .estimate import Conclusion, Sample, conclusion, follows_hc3, inference_df, ols, sample, wald
+from .estimate import Conclusion, Sample, collinear_error, conclusion, follows_hc3, inference_df, ols, sample, wald
 
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
 LARGE = 10_000
@@ -140,6 +140,13 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     terms = [term for term in s.exog.columns if term != "const"]
     correlation = s.exog[terms].corr()
     pairs = [(a, b, float(correlation.loc[a, b])) for i, a in enumerate(terms) for b in terms[i + 1 :]]
+    vifs = {term: float(variance_inflation_factor(exog, i)) for i, term in enumerate(s.exog.columns) if term != "const"}
+    infinite = [term for term, vif in vifs.items() if not np.isfinite(vif)]
+    if infinite:
+        # Collinear within rounding though sample's exact check passed; a lone one is named with its nearest partner.
+        if len(infinite) == 1:
+            infinite = sorted([*infinite, max(set(terms) - set(infinite), key=vifs.__getitem__)], key=terms.index)
+        raise collinear_error([infinite])
     return {
         "rows": rows,
         "fitted": fit.fittedvalues.tolist(),
@@ -151,12 +158,7 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
         "qq": {"theoretical": qq.theoretical_quantiles.tolist(), "sample": qq.sample_quantiles.tolist()},
         "skewness": float(skewness),
         "kurtosis": float(kurtosis),
-        "vif": [
-            {"term": term, "value": vif, "seFactor": vif**0.5}
-            for i, term in enumerate(s.exog.columns)
-            if term != "const"
-            for vif in [float(variance_inflation_factor(exog, i))]
-        ],
+        "vif": [{"term": term, "value": vif, "seFactor": vif**0.5} for term, vif in vifs.items()],
         "pairs": [
             {"terms": [a, b], "correlation": r}
             for a, b, r in sorted(pairs, key=lambda pair: -abs(pair[2]))[:CLOSEST_PAIRS]
