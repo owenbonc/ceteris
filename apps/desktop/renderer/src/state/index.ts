@@ -211,7 +211,7 @@ const readSidebar = reader(async () => {
   sidebarRead = true;
   set({ sidebar, sidebarShown: sidebar });
 });
-const unread = (what: string, error: unknown) => new Error(`Ceteris couldn’t read your ${what}, even on a second try, so it changed nothing: ${plainMessage(error)}`, { cause: error });
+const unread = (what: string, error: unknown) => new Error(`Ceteris couldn’t read your ${what}, so it changed nothing: ${plainMessage(error)}`, { cause: error });
 
 /** Settings, the recent list, groups and crash leftovers, read once when the first screen subscribes, each on its own. */
 function load(): void {

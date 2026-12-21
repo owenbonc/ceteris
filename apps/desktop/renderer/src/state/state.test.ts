@@ -1781,7 +1781,7 @@ describe('the library and settings', () => {
       expect(main.sent('settings:get')).toHaveLength(2);
     });
     failAgain(new Error('settings.json is unreadable.'));
-    await expect(change).rejects.toThrow('Ceteris couldn’t read your settings, even on a second try, so it changed nothing: settings.json is unreadable.');
+    await expect(change).rejects.toThrow('Ceteris couldn’t read your settings, so it changed nothing: settings.json is unreadable.');
     await store.actions.retireTip('drag-variable');
     expect(main.sent('settings:set')).toEqual([]);
     expect(store.useSettings().explanations).toBe('concise');
@@ -1813,7 +1813,7 @@ describe('the library and settings', () => {
       expect(main.sent('sidebar:get')).toHaveLength(2);
     });
     failAgain(new Error('sidebar.json is unreadable.'));
-    await expect(change).rejects.toThrow('Ceteris couldn’t read your sidebar layout, even on a second try, so it changed nothing: sidebar.json is unreadable.');
+    await expect(change).rejects.toThrow('Ceteris couldn’t read your sidebar layout, so it changed nothing: sidebar.json is unreadable.');
     expect(flip).not.toHaveBeenCalled();
     expect(main.sent('sidebar:set')).toEqual([]);
     expect(store.useSidebarLayout()).toEqual(shown);
