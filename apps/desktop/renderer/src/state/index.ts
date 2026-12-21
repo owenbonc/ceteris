@@ -75,7 +75,9 @@ type State = {
   /** The groups in the sidebar; archivedGroups: those Archive group took out of it, which Search lists under Archived. */
   groups: ProjectGroup[];
   archivedGroups: ProjectGroup[];
+  /** The sidebar's layout as saved; sidebarShown: as on screen, behind it only while a swap's slide waits for its frame. */
   sidebar: SidebarLayout;
+  sidebarShown: SidebarLayout;
   recoverable: Recoverable[];
   /** null until main has answered, so no how-to hint flashes for a returning user. */
   settings: Settings | null;
@@ -93,6 +95,8 @@ export type LoadingDataset = { name: string; format: DatasetMeta['format']; byte
 
 const concise: Settings = { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: SIDEBAR_WIDTH.start, projectViews: {} };
 
+const startLayout: SidebarLayout = { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } };
+
 let state: State = {
   route: { screen: 'start', groupId: null },
   session: null,
@@ -100,7 +104,8 @@ let state: State = {
   archived: [],
   groups: [],
   archivedGroups: [],
-  sidebar: { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } },
+  sidebar: startLayout,
+  sidebarShown: startLayout,
   recoverable: [],
   settings: null,
   engine: { state: 'starting' },
@@ -134,7 +139,7 @@ export const useRecentProjects = () => useStore((s) => s.recent);
 export const useArchived = () => useStore((s) => s.archived);
 export const useGroups = () => useStore((s) => s.groups);
 export const useArchivedGroups = () => useStore((s) => s.archivedGroups);
-export const useSidebarLayout = () => useStore((s) => s.sidebar);
+export const useSidebarLayout = () => useStore((s) => s.sidebarShown);
 export const useRecoverable = () => useStore((s) => s.recoverable);
 export const useSettings = () => useStore((s) => s.settings ?? concise);
 export const useTipsDone = () => useStore((s) => s.settings?.tipsDone ?? null);
@@ -185,18 +190,22 @@ function current(): Session {
 
 let loading = false;
 
-/** Settings, the recent list, groups and crash leftovers, read once when the first screen subscribes. */
+/** Settings, the recent list, groups and crash leftovers, read once when the first screen subscribes, each on its own. */
 function load(): void {
   if (loading) return;
   loading = true;
   api().on('app:closeRequested', () => void quit());
-  void Promise.all([api().invoke('settings:get'), api().invoke('sidebar:get'), refreshLibrary(), api().invoke('project:recoverable')]).then(
-    ([settings, sidebar, , recoverable]) => {
-      set({ settings, sidebar, recoverable });
-      void pruneViews().catch(actions.fail);
-    },
-    actions.fail,
-  );
+  api().invoke('settings:get').then((settings) => {
+    set({ settings });
+    void pruneViews().catch(actions.fail);
+  }, actions.fail);
+  api().invoke('sidebar:get').then((sidebar) => {
+    set({ sidebar, sidebarShown: sidebar });
+  }, actions.fail);
+  api().invoke('project:recoverable').then((recoverable) => {
+    set({ recoverable });
+  }, actions.fail);
+  void refreshLibrary();
 }
 
 // Whether the recent list on screen is main's answer, not the empty stand-in a failed read leaves.
@@ -625,14 +634,21 @@ export const actions = {
     await api().invoke('project:reveal', { projectId });
   },
 
-  async setSidebarLayout(change: Partial<SidebarLayout>): Promise<void> {
+  /**
+   * Saves the layout at once; show puts it on screen, at once unless the caller holds that for a slide's frame. A layout
+   * main fails to keep goes back, on screen too.
+   */
+  async setSidebarLayout(change: Partial<SidebarLayout>, show = (flip: () => void) => { flip(); }): Promise<void> {
     const before = state.sidebar;
     const sidebar = { ...before, ...change };
     set({ sidebar });
+    const saved = queuedSidebar(() => api().invoke('sidebar:set', sidebar));
+    // The latest layout asked for, which a change made while this one waited for its frame has moved past.
+    show(() => { set({ sidebarShown: state.sidebar }); });
     try {
-      await queuedSidebar(() => api().invoke('sidebar:set', sidebar));
+      await saved;
     } catch (error) {
-      if (state.sidebar === sidebar) set({ sidebar: before });
+      if (state.sidebar === sidebar) set({ sidebar: before, sidebarShown: before });
       throw error;
     }
   },
@@ -658,18 +674,22 @@ export const actions = {
     await refreshLibrary();
   },
 
-  /** Takes the change at once onto the settings as they are now, so changes close together all stick, then saves it. */
+  /**
+   * Takes the change at once onto the settings as they are now, so changes close together all stick, then saves it.
+   * Refused while the settings are unread, so the defaults never overwrite the stored ones.
+   */
   async setSettings(change: Partial<Settings> | ((now: Settings) => Partial<Settings>)): Promise<void> {
-    const now = state.settings ?? concise;
+    const now = state.settings;
+    if (!now) throw new Error('Ceteris hasn’t been able to read your settings, so it left them as they were.');
     const settings = { ...now, ...(typeof change === 'function' ? change(now) : change) };
     set({ settings });
     await queuedSettings(() => api().invoke('settings:set', settings));
   },
 
-  /** Retires a how-to hint when its action first happens; retiring it again does nothing. */
+  /** Retires a how-to hint when its action first happens; retiring it again, or before the settings are read, does nothing. */
   async retireTip(id: string): Promise<void> {
-    const { tipsDone } = state.settings ?? concise;
-    if (!tipsDone.includes(id)) await actions.setSettings({ tipsDone: [...tipsDone, id] });
+    const tipsDone = state.settings?.tipsDone;
+    if (tipsDone && !tipsDone.includes(id)) await actions.setSettings({ tipsDone: [...tipsDone, id] });
   },
 
   /** Shows a failed action where the user is looking, until dismissed. */

@@ -590,13 +590,13 @@ function Expanded({
   /** Puts first at the top: from the keyboard or the menu the sections slide past each other; a drop lands at once. */
   const putFirst = (first: Section, slide: boolean) => {
     if (first === layout.first) return;
-    const change = () => { attempt(actions.setSidebarLayout({ first })); };
     // A drop is announced by the drag's own words.
     if (!slide) {
-      change();
+      attempt(actions.setSidebarLayout({ first }));
       return;
     }
-    transition('swap', change);
+    // Saved at once; only the flip on screen waits for the slide's frame.
+    attempt(actions.setSidebarLayout({ first }, (flip) => { transition('swap', flip); }));
     say(movedWords(first));
   };
   const moveSection = (section: Section, up: boolean) => { putFirst(up ? section : other(section), true); };

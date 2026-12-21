@@ -1376,6 +1376,30 @@ describe('the library and settings', () => {
     expect(store.useFailure()).toBe('The recent list is unreadable.');
   });
 
+  it('writes nothing over the stored settings while they are unread, saying so, and retires no tip', async () => {
+    const fail = main.hold('settings:get', () => true);
+    store.useTipsDone();
+    fail(new Error('settings.json is unreadable.'));
+    await vi.waitFor(() => {
+      expect(store.useFailure()).toBe('settings.json is unreadable.');
+    });
+    await expect(store.actions.setSettings({ explanations: 'detailed' })).rejects.toThrow('Ceteris hasn’t been able to read your settings, so it left them as they were.');
+    await store.actions.retireTip('drag-variable');
+    expect(main.sent('settings:set')).toEqual([]);
+    expect(store.useSettings().explanations).toBe('concise');
+  });
+
+  it('reads the settings even when another start-up read fails', async () => {
+    const fail = main.hold('project:recoverable', () => true);
+    store.useTipsDone();
+    fail(new Error('A working copy is unreadable.'));
+    await vi.waitFor(() => {
+      expect(store.useTipsDone()).toEqual([]);
+    });
+    await store.actions.setSettings({ explanations: 'detailed' });
+    expect(main.sent('settings:set')).toEqual([{ explanations: 'detailed', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} }]);
+  });
+
   it('keeps every tip retired and the Explanations flip when they come close together, writing each tip once', async () => {
     expect(store.useTipsDone()).toBeNull();
     await vi.waitFor(() => {
