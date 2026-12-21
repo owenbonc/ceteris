@@ -33,14 +33,18 @@ export function pack(files: Record<string, Uint8Array | string>): Promise<Uint8A
   });
 }
 
-/** Reads only the entries Ceteris wrote, so no path in the archive can reach outside the working copy. */
-export async function unpack(bytes: Uint8Array): Promise<Unpacked> {
-  const files = await new Promise<Unzipped>((resolve, reject) => {
-    unzip(bytes, { filter: ({ name }) => READ.has(name) || DATA.test(name) }, (error, unzipped) => {
+function unzipped(bytes: Uint8Array, keep: (name: string) => boolean = () => true): Promise<Unzipped> {
+  return new Promise((resolve, reject) => {
+    unzip(bytes, { filter: ({ name }) => keep(name) }, (error, files) => {
       if (error) reject(new Error('This isn’t a Ceteris project file: it doesn’t open as a zip archive.'));
-      else resolve(unzipped);
+      else resolve(files);
     });
   });
+}
+
+/** Reads only the entries Ceteris wrote, so no path in the archive can reach outside the working copy. */
+export async function unpack(bytes: Uint8Array): Promise<Unpacked> {
+  const files = await unzipped(bytes, (name) => READ.has(name) || DATA.test(name));
   const text = (name: string) => {
     const data = files[name];
     return data && new TextDecoder().decode(data);
@@ -70,12 +74,7 @@ export async function unpack(bytes: Uint8Array): Promise<Unpacked> {
 }
 
 export async function renamed(bytes: Uint8Array, name: string): Promise<{ project: Project; bytes: Uint8Array }> {
-  const files = await new Promise<Unzipped>((resolve, reject) => {
-    unzip(bytes, (error, unzipped) => {
-      if (error) reject(new Error('This isn’t a Ceteris project file: it doesn’t open as a zip archive.'));
-      else resolve(unzipped);
-    });
-  });
+  const files = await unzipped(bytes);
   const recipe = files['recipe.json'];
   if (recipe === undefined) throw new Error('This isn’t a Ceteris project file: it has no recipe.json.');
   const project = renameProject(parseJson(projectSchema, new TextDecoder().decode(recipe), 'Its recipe.json'), name);
