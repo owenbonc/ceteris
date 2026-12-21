@@ -6,6 +6,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as store from './fake-state.test-util';
+import { BuildForm } from './BuildForm';
 import { TermBuilder } from './index';
 
 vi.mock('../../../../state', () => import('./fake-state.test-util'));
@@ -188,6 +189,32 @@ describe('the term builder', () => {
         ['marrfem', [1, 1]],
       ],
     });
+  });
+
+  test('a saved dummy set opened for editing has nothing to save until something changes', async () => {
+    const marital: TermRecipe = {
+      id: 'marital',
+      name: 'marital',
+      kind: 'dummies',
+      inputs: ['female', 'married'],
+      params: {
+        dummies: [
+          { id: 'mm', name: 'marrmale', values: [0, 1] },
+          { id: 'sf', name: 'singfem', values: [1, 0] },
+          { id: 'mf', name: 'marrfem', values: [1, 1] },
+        ],
+        base: [0, 0],
+      },
+    };
+    const project = store.project();
+    const dataset = { ...wage1, terms: [marital] };
+    store.seed({ ...project, datasets: [dataset] });
+    const user = userEvent.setup();
+    render(<BuildForm project={store.project()} dataset={dataset} kind="dummies" editing={{ recipe: marital, goes: true }} submitLabel="Save" submitIcon="check" onSubmit={() => Promise.resolve()} onLevels={() => undefined} />);
+    const field = await screen.findByRole('textbox', { name: 'Name of the dummy for female = 1, married = 0' });
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true);
+    await user.type(field, '_x');
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false);
   });
 
   test.each([
