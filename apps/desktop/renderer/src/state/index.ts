@@ -483,7 +483,7 @@ async function close(): Promise<void> {
   void refreshLibrary();
 }
 
-/** How long a quit waits on the engine and the changes queued before its close before it says so (5.11). */
+/** How long a quit waits on the work queued before its close (the engine, a Save dialog) before it says so (5.11). */
 const QUIT_WAIT_MS = 20_000;
 /** Set while a quit's close is still waiting past QUIT_WAIT_MS, so asked again the app quits without waiting again. */
 let stalled = false;
@@ -526,7 +526,7 @@ function closeWithin(ms: number): Promise<void> {
       stalled = true;
       reject(
         new Error(
-          `Ceteris’s engine hasn’t answered for ${String(ms / 1000)} seconds, so this project isn’t closed yet. Ceteris quits once it is; quit again to leave now: Ceteris keeps every change it saved and offers it back when it next opens; a change still waiting on the engine is lost.`,
+          `Ceteris has waited ${String(ms / 1000)} seconds for earlier work to finish (the engine, or a Save dialog still open), so this project isn’t closed yet. Ceteris quits once it is; quit again to leave now: Ceteris keeps every change it saved and offers it back when it next opens; a change still waiting then is lost.`,
         ),
       );
       closing

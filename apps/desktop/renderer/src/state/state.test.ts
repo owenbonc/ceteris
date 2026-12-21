@@ -1341,7 +1341,7 @@ describe('quitting', () => {
   });
 
   const stalledWords =
-    'Ceteris’s engine hasn’t answered for 20 seconds, so this project isn’t closed yet. Ceteris quits once it is; quit again to leave now: Ceteris keeps every change it saved and offers it back when it next opens; a change still waiting on the engine is lost.';
+    'Ceteris has waited 20 seconds for earlier work to finish (the engine, or a Save dialog still open), so this project isn’t closed yet. Ceteris quits once it is; quit again to leave now: Ceteris keeps every change it saved and offers it back when it next opens; a change still waiting then is lost.';
 
   /** A linked project whose close waits on an engine that hasn't answered for 20 seconds; answer() lets the engine go on. */
   async function stalledQuit() {
@@ -1359,6 +1359,26 @@ describe('quitting', () => {
       resolve(undefined);
     };
   }
+
+  it('says a Save dialog left open holds the quit as the engine would, past 20 seconds, and quits once the save is done', async () => {
+    await ready();
+    const release = main.hold('project:save', () => true);
+    const saving = store.actions.saveProject(true);
+    vi.useFakeTimers();
+    try {
+      main.emit('app:closeRequested');
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(store.useFailure()).toBe(stalledWords);
+      expect(main.sent('app:quit')).toEqual([]);
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      await saving;
+      expect(main.sent('project:close')).toHaveLength(1);
+      expect(main.sent('app:quit')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('quits once a close that outlasted the 20 seconds is done, its file written, as the student asked', async () => {
     try {
