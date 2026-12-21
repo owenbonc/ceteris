@@ -456,7 +456,7 @@ async function quit(): Promise<void> {
 async function reveal(runId: string): Promise<RunView> {
   await theBridge().estimate(current().project, runId);
   const view = await theBridge().reveal(runId);
-  const look = current().log.findLast((e): e is LookEntry => e.type === 'look' && e.runId === runId);
+  const look = current().log.find((e): e is LookEntry => e.type === 'look' && e.runId === runId);
   if (look && current().project.runs.find((r) => r.id === runId)?.lookedAt === undefined) await edit((project) => domain.markLooked(project, look));
   return view;
 }

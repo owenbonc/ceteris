@@ -18,6 +18,8 @@ const file = createHash('sha256').update(bytes).digest('hex');
 const sample = 'e'.repeat(64);
 const columns = ['lwage', 'educ', 'exper'].map((name) => ({ name, kind: 'numeric' as const }));
 const lookTime = '2026-12-12T15:00:00.000Z';
+/** The bridge's clock for each look, lookTime unless a test moves it. */
+let lookNow = lookTime;
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 /** The engine's far side: answers by request type, and keeps every request it got. */
@@ -306,12 +308,13 @@ vi.mock('@ceteris/engine-bridge', async (original) => {
     ...bridge,
     createBridge: (options: Parameters<typeof bridge.createBridge>[0]) => {
       restore = options.restore;
-      return new bridge.Bridge({ ...options, engine: engine.engine, now: () => lookTime });
+      return new bridge.Bridge({ ...options, engine: engine.engine, now: () => lookNow });
     },
   };
 });
 
 beforeEach(async () => {
+  lookNow = lookTime;
   engine = fakeEngine();
   main = fakeMain();
   vi.stubGlobal('window', { ceteris: main.api });
@@ -1054,6 +1057,28 @@ describe('log first', () => {
     await expect(locked).rejects.toThrow('disk full');
     expect(threadOf(session().project, threadId).lockedRunId).toBe(run.id);
     expect(types(session().log).slice(-2)).toEqual(['lock', 'look']);
+  });
+
+  it('takes a run’s lookedAt from its first look in the session, as a reopen does, when a relock logs a second (rule 6)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    let writes = 0;
+    const release = main.hold('project:write', (input) => (input.project as Project).threads[0]?.lockedRunId === run.id && ++writes === 2);
+    const locked = store.actions.lock(threadId, run.id, []);
+    await vi.waitFor(() => {
+      expect(writes).toBe(2);
+    });
+    release(new Error('disk full'));
+    await expect(locked).rejects.toThrow('disk full');
+    lookNow = '2026-12-12T15:05:00.000Z';
+    await store.actions.unlock(threadId);
+    await store.actions.lock(threadId, run.id, []);
+    const looks = session().log.flatMap((e) => (e.type === 'look' && e.runId === run.id ? [e.at] : []));
+    expect(looks).toEqual([lookTime, lookNow]);
+    const lookedAt = () => session().project.runs.find((r) => r.id === run.id)?.lookedAt;
+    expect(lookedAt()).toBe(lookTime);
+    await reopen();
+    expect(lookedAt()).toBe(lookTime);
   });
 
   it('writes each change’s own project, never one holding a later change whose entries aren’t appended yet', async () => {
