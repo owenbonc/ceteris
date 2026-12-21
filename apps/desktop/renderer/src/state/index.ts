@@ -445,9 +445,10 @@ async function close(): Promise<void> {
   const place = route.screen === 'dataset' || route.screen === 'estimand' ? route : null;
   await queued(async () => {
     if (closing !== sessions) return;
-    const { project } = current();
-    const [analysis, running] = await Promise.all([script(project), versions()]);
-    await api().invoke('project:close', { projectId: project.id, analysis, versions: running, place });
+    const { project, path } = current();
+    // A project with no file writes none, so its close asks the engine for nothing.
+    const file = path === null ? null : { analysis: await script(project), versions: await versions() };
+    await api().invoke('project:close', { projectId: project.id, file, place });
     closed = { session: closing, projectId: project.id };
     quitFailed = false;
     sessions++;
@@ -457,24 +458,53 @@ async function close(): Promise<void> {
   void refreshLibrary();
 }
 
+/** How long a quit waits on the engine and the changes queued before its close, so a hung engine never holds it (5.11). */
+const QUIT_WAIT_MS = 20_000;
+/** Set while a quit's close is still waiting past QUIT_WAIT_MS, so asked again the app quits without waiting again. */
+let stalled = false;
+
 /**
- * Quitting closes the open project as Close does. When its file can't be written the app stays open to say so; asked
- * again, it quits, keeping the working copy, which the next launch offers to restore (5.11).
+ * Quitting closes the open project as Close does. When its file can't be written, or the engine doesn't answer in time,
+ * the app stays open to say so; asked again, it quits, keeping the working copy, which the next launch offers back (5.11).
  */
 async function quit(): Promise<void> {
+  const late = new Error(
+    `Ceteris’s engine hasn’t answered for ${String(QUIT_WAIT_MS / 1000)} seconds, so this project wasn’t closed. Quit again to leave it: Ceteris keeps every change it saved and offers it back when it next opens; a change still waiting on the engine is lost.`,
+  );
   try {
-    // A project still starting or opening is open once its turn is done, so the close waits for it.
-    await queuedOpen(() => Promise.resolve());
-    await queued(() => Promise.resolve());
-    await close();
+    if (!stalled) await closeWithin(QUIT_WAIT_MS, late);
   } catch (error) {
     if (!quitFailed) {
       quitFailed = true;
-      actions.fail(new Error(`${plainMessage(error)} Quit again to leave it: Ceteris keeps your work and offers it back when it next opens.`));
+      actions.fail(error === late ? late : new Error(`${plainMessage(error)} Quit again to leave it: Ceteris keeps your work and offers it back when it next opens.`));
       return;
     }
   }
   await api().invoke('app:quit');
+}
+
+/** Closes once the project starting or opening and every change before it are done, or rejects with late after ms. */
+async function closeWithin(ms: number, late: Error): Promise<void> {
+  const closing = (async () => {
+    // A project still starting or opening is open once its turn is done, so the close waits for it.
+    await queuedOpen(() => Promise.resolve());
+    await queued(() => Promise.resolve());
+    await close();
+  })();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      stalled = true;
+      reject(late);
+    }, ms);
+  });
+  // Settling, the close no longer holds a quit, and its failure is the race's to report.
+  void closing.then(() => { stalled = false; }, () => { stalled = false; });
+  try {
+    await Promise.race([closing, timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Holds the run in the bridge, refitting it after a reopen, then reveals it: the look is logged before any number shows. */

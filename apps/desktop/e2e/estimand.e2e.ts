@@ -222,7 +222,7 @@ test('an estimand started after another’s look says it is exploratory while it
   const file = path.join(dir, 'later.ctrs');
   await saveTo(ceteris, file);
   await invoke(page, 'project:save', { projectId: 'later', as: false, analysis: '', versions });
-  await invoke(page, 'project:close', { projectId: 'later', analysis: '', versions, place: null });
+  await invoke(page, 'project:close', { projectId: 'later', file: { analysis: '', versions }, place: null });
   await openFile(ceteris, file);
   // It opens on its latest estimand, the one being written.
   await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue('Is the return to education higher for women?', { timeout: 60_000 });
@@ -311,7 +311,7 @@ test('releasing a nested control shows its result before the lock, through the e
   const file = path.join(dir, 'schools.ctrs');
   await saveTo(ceteris, file);
   await invoke(page, 'project:save', { projectId: 'schools', as: false, analysis: '', versions });
-  await invoke(page, 'project:close', { projectId: 'schools', analysis: '', versions, place: null });
+  await invoke(page, 'project:close', { projectId: 'schools', file: { analysis: '', versions }, place: null });
   await openFile(ceteris, file);
 
   // It opens on Model, the furthest step reached, with every school-level column hidden.

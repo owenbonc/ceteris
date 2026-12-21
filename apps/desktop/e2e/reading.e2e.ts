@@ -97,7 +97,7 @@ async function seed(name: string, model: ModelSpec, terms: TermRecipe[], focus: 
   const file = path.join(dir, `${name}.ctrs`);
   await support.saveTo(ceteris, file);
   await support.invoke(page, 'project:save', { projectId: created.id, as: false, analysis: '', versions });
-  await support.invoke(page, 'project:close', { projectId: created.id, analysis: '', versions, place: null });
+  await support.invoke(page, 'project:close', { projectId: created.id, file: { analysis: '', versions }, place: null });
   return file;
 }
 
@@ -126,7 +126,7 @@ async function shoot(name: string) {
 
 async function close(name: string) {
   const { versions } = await ask<{ versions: ChannelInput<'project:save'>['versions'] }>('init', {});
-  await support.invoke(page, 'project:close', { projectId: `reading-${name}`, analysis: '', versions, place: null });
+  await support.invoke(page, 'project:close', { projectId: `reading-${name}`, file: { analysis: '', versions }, place: null });
 }
 
 test.beforeAll(async () => {

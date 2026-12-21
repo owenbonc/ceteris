@@ -211,8 +211,7 @@ async function seed(): Promise<string> {
   });
   await support.invoke(page, 'project:close', {
     projectId: created.id,
-    analysis: '',
-    versions,
+    file: { analysis: '', versions },
     place: null,
   });
   return file;

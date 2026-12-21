@@ -82,7 +82,7 @@ test('a project saves to a .ctrs with its data and the running libraries’ vers
   expect(JSON.parse(decode(files['versions.json']))).toEqual({ app: '0.1.0', ...versions });
   expect(JSON.parse(decode(files['results.json']))).toEqual({ A: results });
 
-  await invoke('project:close', { projectId: 'e2e', analysis: '', versions, place: null });
+  await invoke('project:close', { projectId: 'e2e', file: { analysis: '', versions }, place: null });
   expect(await invoke('project:recoverable')).toEqual([]);
   expect(await invoke('project:open', { path: file, groupId: null, versions })).toEqual({ project, path: file, log: entries, warnings: [], place: null });
   expect(await invoke('project:recent')).toMatchObject([{ id: 'e2e', path: file, name: 'Synthetic wages' }]);
@@ -103,7 +103,7 @@ test('after the app is killed, the working copy is offered and restores with eve
 
 test('quitting closes the open project: its file gets the session’s log and the engine’s versions, and no restore is offered', async () => {
   const file = path.join(dir, 'synthetic.ctrs');
-  await invoke('project:close', { projectId: 'e2e', analysis: '', versions, place: null });
+  await invoke('project:close', { projectId: 'e2e', file: { analysis: '', versions }, place: null });
   // Opened as a double-click opens it; main takes the session's entries once it is open.
   await support.openFile(ceteris, file);
   const look: LogEntry = { type: 'look', at: at(10), runId: 'A', threadId: 't1' };
@@ -123,7 +123,7 @@ test('quitting closes the open project: its file gets the session’s log and th
 test('a double-clicked .ctrs opens in the one running app, and a file that isn’t a project opens nothing and says so', async () => {
   const file = path.join(dir, 'synthetic.ctrs');
   const userData = path.join(dir, 'user-data');
-  await invoke('project:close', { projectId: 'e2e', analysis: '', versions, place: null });
+  await invoke('project:close', { projectId: 'e2e', file: { analysis: '', versions }, place: null });
   await ceteris.close();
   const sidebar = () => page.getByRole('complementary', { name: 'Sidebar', exact: true });
   const opened = () => sidebar().locator('.sess[aria-expanded]');
@@ -176,7 +176,7 @@ test('files asked to open back to back open one at a time: the last is open and 
     await invoke('project:write', { project: added.project });
     await saveTo(files[id]);
     await invoke('project:save', { projectId: id, as: false, analysis: '', versions });
-    await invoke('project:close', { projectId: id, analysis: '', versions, place: null });
+    await invoke('project:close', { projectId: id, file: { analysis: '', versions }, place: null });
   }
 
   // The second arrives while the first loads; then, with Beta open, while the first closes it.

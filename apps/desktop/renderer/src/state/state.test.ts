@@ -192,7 +192,9 @@ function fakeMain() {
         if (input.place) places.set(saved.project.id, input.place as ProjectPlace);
         // A project with no file keeps its working copy (5.11).
         if (saved.path !== null) {
-          files.set(saved.path, structuredClone({ ...saved, analysis: input.analysis }));
+          const written = input.file as { analysis: string } | null;
+          if (!written) throw new Error('A linked file closed without its script.');
+          files.set(saved.path, structuredClone({ ...saved, analysis: written.analysis }));
           copies.delete(saved.project.id);
         }
         return undefined;
