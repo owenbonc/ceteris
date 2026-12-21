@@ -3,7 +3,7 @@ import type { RunResults } from '@ceteris/contracts/engine';
 import { addDataset, createProject, newEstimand, recordRun } from '@ceteris/project';
 import { unzipSync, zipSync } from 'fflate';
 import { createHash } from 'node:crypto';
-import { appendFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -478,6 +478,73 @@ describe('the working copy', () => {
     expect((await invoke('groups:list'))[0]?.projects.sort()).toEqual(['p1', kept?.id].sort());
     await invoke('project:close', { projectId: 'p1', analysis: '', versions, place: null });
     expect((await invoke('project:restore', { projectId: kept?.id ?? '' })).log).toEqual([...entries, look]);
+  });
+
+  it('restores when its own file is opened by another spelling of its path, such as through a symlinked folder', async () => {
+    await started();
+    await mkdir(path.join(dir, 'real'));
+    await symlink(path.join(dir, 'real'), path.join(dir, 'link'));
+    const file = path.join(dir, 'real', 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    const look: LogEntry = { type: 'look', at: at(9), runId: 'A', threadId: 't1' };
+    await invoke('project:appendLog', { projectId: 'p1', entries: [look] });
+
+    main = handlers();
+    const opened = await invoke('project:open', { path: path.join(dir, 'link', 'returns.ctrs'), groupId: null, versions });
+    expect(opened.log.at(-1)).toEqual(look);
+    expect(opened.warnings).toEqual(['Ceteris restored the changes made to this project before it last closed unexpectedly.']);
+    expect((await invoke('project:recent')).map((r) => r.id)).toEqual(['p1']);
+  });
+
+  it('keeps one copy apart however often the open is retried after a step fails', async () => {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    const other = path.join(dir, 'returns from a colleague.ctrs');
+    await writeFile(other, await readFile(file));
+    await invoke('project:appendLog', { projectId: 'p1', entries: [{ type: 'look', at: at(9), runId: 'A', threadId: 't1' }] });
+
+    main = handlers();
+    const list = path.join(userData, 'projects.json');
+    let failed = false;
+    vi.mocked(rename).mockImplementation(async (from, to) => {
+      if (to === list && !failed) {
+        failed = true;
+        throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+      }
+      return fs.rename(from, to);
+    });
+    await expect(invoke('project:open', { path: other, groupId: null, versions })).rejects.toThrow('disk full');
+    vi.mocked(rename).mockImplementation(fs.rename);
+    await invoke('project:open', { path: other, groupId: null, versions });
+    expect(await readdir(path.join(userData, 'working'))).toHaveLength(2);
+    expect((await invoke('project:recent')).filter((r) => r.id !== 'p1')).toHaveLength(1);
+  });
+
+  it('is left alone when it can’t be read and another file of the project is opened, which opens as a project of its own', async () => {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    const other = path.join(dir, 'returns from a colleague.ctrs');
+    await writeFile(other, await readFile(file));
+    const stale = path.join(userData, 'working', 'p1');
+    await rm(path.join(stale, 'data'), { recursive: true });
+    const left = await readdir(stale);
+
+    main = handlers();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const opened = await invoke('project:open', { path: other, groupId: null, versions });
+    expect(opened).toMatchObject({ path: other, project: { name: 'Returns to education' } });
+    expect(opened.project.id).not.toBe('p1');
+    expect(opened.warnings).toEqual(['An unsaved copy of this project in Ceteris couldn’t be read, so Ceteris left it alone and opened this file as a separate project.']);
+    expect(await readdir(stale)).toEqual(left);
+    expect(await invoke('project:recoverable')).toMatchObject([{ projectId: 'p1' }]);
+
+    await invoke('project:close', { projectId: opened.project.id, analysis: '', versions, place: null });
+    expect((await invoke('project:open', { path: other, groupId: null, versions })).project.id).toBe(opened.project.id);
   });
 
   it('is checked on open as a file is: one an earlier build left is offered as refused, and neither restores nor opens', async () => {

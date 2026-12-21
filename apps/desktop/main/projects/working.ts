@@ -57,6 +57,8 @@ export function workingCopies(userData: string) {
   return {
     dir,
     project,
+    /** The path of the copy's .ctrs file, null until its first save. */
+    linked,
     /** recipe.json goes last, so a working copy without it was never finished and is ignored. */
     exists: (projectId: string) => stat(file(projectId, 'recipe.json')).then(() => true, () => false),
 

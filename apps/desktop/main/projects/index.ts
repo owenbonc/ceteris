@@ -1,15 +1,15 @@
 // Project files (5.11) and the recent list with its groups, which live in the settings folder (§7).
-import type { ChannelInput } from '@ceteris/contracts';
+import type { ChannelInput, Project } from '@ceteris/contracts';
 import { renameProject } from '@ceteris/project';
 import { dialog, shell, type BrowserWindow, type MessageBoxOptions, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { access, readFile } from 'node:fs/promises';
+import { access, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { Handlers } from '../ipc';
-import { pack, readme, renamed, replicationReadme, unpack, versionWarnings } from './ctrs';
-import { serial, withExtension, writeAtomic } from './files';
+import { pack, readme, renamed, replicationReadme, unpack, versionWarnings, type Unpacked } from './ctrs';
+import { serial, sha256, withExtension, writeAtomic } from './files';
 import { libraryFile } from './library';
-import { workingCopies } from './working';
+import { workingCopies, type WorkingCopy } from './working';
 
 export type ProjectChannel = Extract<keyof Handlers, `project:${string}` | `groups:${string}` | `sidebar:${string}`>;
 export type ProjectHandlers = Pick<Handlers, ProjectChannel>;
@@ -120,6 +120,59 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     return response === 0;
   }
 
+  /** Where a file is on disk, so one file by two spellings (a symlink, a case-insensitive disk) is one; a gone path is itself. */
+  const located = (file: string) => realpath(file).catch(() => file);
+
+  /**
+   * The stale copy of another file of the project, under an id its content names, so a retried open makes no second
+   * one; null when it can't be read, so it is left as it is.
+   */
+  async function keptApart(id: string): Promise<Project | null> {
+    try {
+      const stale = await working.read(id);
+      const bytes = await Promise.all((['recipe.json', 'log.jsonl', 'results.json'] as const).map((name) => working.raw(id, name)));
+      const kept = { ...stale.project, id: sha256(Buffer.concat(bytes)) };
+      await working.copy(id, kept);
+      return kept;
+    } catch (error) {
+      console.error('A stale working copy couldn’t be read:', error instanceof Error ? error.message : String(error));
+      return null;
+    }
+  }
+
+  /** The working copy a .ctrs file opens as (5.11, §7); enter: marks it open, inside its job. */
+  function opening(unpacked: Unpacked, file: string, enter: (id: string) => void, notes: string[] = []): Promise<{ copy: WorkingCopy; warnings: string[] }> {
+    const { id } = unpacked.project;
+    const open = (copy: WorkingCopy, warnings: string[]) => {
+      enter(id);
+      return { copy, warnings };
+    };
+    return inCopy(id, async () => {
+      if (current === id) return open(await working.read(id), notes);
+      if (await working.exists(id)) {
+        const linked = await working.linked(id);
+        if (linked !== null && (await located(linked)) === (await located(file))) {
+          return open(await working.read(id), [...notes, 'Ceteris restored the changes made to this project before it last closed unexpectedly.']);
+        }
+        const kept = await keptApart(id);
+        if (kept === null) {
+          // Its own id, the same each time this file is opened, so the unreadable copy is never overwritten.
+          const own = { ...unpacked.project, id: sha256(Buffer.from(`${id}\n${await located(file)}`)) };
+          return opening({ ...unpacked, project: own }, file, enter, [
+            ...notes,
+            'An unsaved copy of this project in Ceteris couldn’t be read, so Ceteris left it alone and opened this file as a separate project.',
+          ]);
+        }
+        await library.opened(kept, null, now());
+        await library.fileWith(kept.id, id);
+        await working.remove(id);
+        notes = [...notes, `“${kept.name}” had changes in Ceteris that this file doesn’t, so Ceteris kept them as a separate project with no file, under the same name.`];
+      }
+      await working.unpack({ project: unpacked.project, log: unpacked.raw.log, results: unpacked.raw.results, data: unpacked.data }, file);
+      return open({ project: unpacked.project, path: file, log: unpacked.log }, notes);
+    });
+  }
+
   const handlers: ProjectHandlers = {
     'project:recent': () => library.recent(),
     'project:forget': ({ projectId }) => library.forget(projectId),
@@ -180,28 +233,12 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
       inTurn(async () => {
         if (groupId !== null) await library.group(groupId);
         const unpacked = await unpack(await readFile(file));
-        const { id } = unpacked.project;
         let before: string | null = null;
-        const { copy, warnings } = await inCopy(id, async () => {
-          const stale = current !== id && (await working.exists(id)) ? await working.read(id) : null;
-          const restoring = stale !== null && stale.path === file;
-          const notes = restoring ? ['Ceteris restored the changes made to this project before it last closed unexpectedly.'] : [];
-          if (stale !== null && !restoring) {
-            // A copy linked to another file, or to none, is never overwritten: it lives on as its own project with no file.
-            const kept = { ...stale.project, id: randomUUID() };
-            await working.copy(id, kept);
-            await library.opened(kept, null, now());
-            await library.fileWith(kept.id, id);
-            await working.remove(id);
-            notes.push(`“${kept.name}” had changes in Ceteris that this file doesn’t, so Ceteris kept them as a separate project with no file, under the same name.`);
-          }
-          const fresh = current !== id && !restoring;
-          if (fresh) await working.unpack({ project: unpacked.project, log: unpacked.raw.log, results: unpacked.raw.results, data: unpacked.data }, file);
-          const opening = restoring ? stale : fresh ? { project: unpacked.project, path: file, log: unpacked.log } : await working.read(id);
+        const { copy, warnings } = await opening(unpacked, file, (id) => {
           before = current;
           current = id;
-          return { copy: opening, warnings: notes };
         });
+        const { id } = copy.project;
         try {
           if (groupId !== null) await library.move(id, groupId);
           await library.opened(copy.project, copy.path ?? file, now());
