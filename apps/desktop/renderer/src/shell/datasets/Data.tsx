@@ -12,11 +12,10 @@ import { Select } from '../../ui/fields';
 import { formatCount, formatPercent } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
-import { Said, plain } from '../../ui/name';
 import { Table, Td, Th } from '../../ui/table';
-import { overlapLines, pastTarget, typeOptions, type OverlapLine } from './logic';
+import { isNumberKind, overlapLines, pastTarget, typeOptions, type OverlapLine } from './logic';
 import { useAsLoaded, useRequest } from './requests';
-import { BUILT_KINDS, builtWords, draftOf, inputCount, recipeOf, type BuiltDraft } from './builtFrom';
+import { BUILT_KINDS, draftOf, inputCount, recipeOf, type BuiltDraft } from './builtFrom';
 import { RowsGrid } from './RowsGrid';
 import { datasetLabel } from '../tree';
 import './datasets.css';
@@ -320,9 +319,10 @@ function BuiltFrom({ dataset, column }: { dataset: Dataset; column: ColumnMeta }
       const now = columnName(c.name, dataset.clean);
       return { value: c.name, label: c.name, ...(now !== c.name && { hint: `now ${now}` }) };
     });
+  const numbers = (input: string) => isNumberKind(dataset.meta.columns.find((c) => c.name === input)?.kind ?? 'text');
   const change = (next: BuiltDraft) => {
     setDraft(next);
-    const named = recipeOf(next);
+    const named = recipeOf(next, numbers);
     if (named && !sameValue(named, recipe)) attempt(actions.setColumnRecipe(hash, column.name, named));
     else if (!next.inputs.length && recipe) attempt(actions.setColumnRecipe(hash, column.name, null));
   };
@@ -336,16 +336,6 @@ function BuiltFrom({ dataset, column }: { dataset: Dataset; column: ColumnMeta }
   if (!recipe && !naming) {
     return <IconButton className="ds-built-add" icon="plus" size="sm" label={`Name what ${column.name} is built from`} onClick={() => { setNaming(true); }} />;
   }
-  if (recipe && !draft) {
-    return (
-      <span className="ds-built">
-        <span className="muted small nm" title={plain(builtWords(recipe))}>
-          <Said words={builtWords(recipe)} />
-        </span>
-        {remove}
-      </span>
-    );
-  }
   const count = draft ? inputCount(draft.kind) : 1;
   const inputs = draft?.inputs ?? [];
   const at = (i: number, input: string) => {
@@ -358,7 +348,10 @@ function BuiltFrom({ dataset, column }: { dataset: Dataset; column: ColumnMeta }
         value={draft?.kind ?? null}
         placeholder="Built from…"
         options={BUILT_KINDS}
-        onChange={(kind) => { change({ kind, inputs: inputs.slice(0, inputCount(kind) ?? inputs.length), factor }); }}
+        onChange={(kind) => {
+          const kept = inputCount(kind) ?? inputs.length;
+          change({ kind, inputs: inputs.slice(0, kept), factor, values: (draft?.values ?? []).slice(0, kept) });
+        }}
       />
       {draft && count !== null &&
         Array.from({ length: count }, (_, i) => (
@@ -366,12 +359,35 @@ function BuiltFrom({ dataset, column }: { dataset: Dataset; column: ColumnMeta }
         ))}
       {draft && count === null && (
         <>
-          {inputs.map((input) => (
+          {inputs.map((input, i) => (
             <Chip key={input} size="xs" className="ds-built-input">
               <span className="nm" title={input}>
                 {input}
               </span>
-              <IconButton icon="x" size="sm" label={`Not built from ${input}`} onClick={() => { change({ ...draft, inputs: inputs.filter((i) => i !== input) }); }} />
+              {draft.kind === 'dummy' && (
+                <>
+                  =
+                  <input
+                    className="field-input ds-factor"
+                    aria-label={`${column.name} is 1 where ${input} is`}
+                    placeholder="value"
+                    value={draft.values[i] ?? ''}
+                    onChange={(event) => { setDraft({ ...draft, values: Object.assign([...draft.values], { [i]: event.target.value }) }); }}
+                    onBlur={() => { change(draft); }}
+                    onKeyDown={(event) => {
+                      if (event.key !== 'Enter') return;
+                      event.preventDefault();
+                      change(draft);
+                    }}
+                  />
+                </>
+              )}
+              <IconButton
+                icon="x"
+                size="sm"
+                label={`Not built from ${input}`}
+                onClick={() => { change({ ...draft, inputs: inputs.filter((_, j) => j !== i), values: draft.values.filter((_, j) => j !== i) }); }}
+              />
             </Chip>
           ))}
           <Select

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // The Datasets steps over a stand-in store: the Log picker stores loaded-file names, a Clean change after a look asks
 // first (rule 3), and Summary leads with the estimand's pair before any look.
-import type { CleanBlock, Dataset, LogEntry, Project, Thread } from '@ceteris/contracts';
-import { columnName, createProject } from '@ceteris/project';
+import type { CleanBlock, ColumnMeta, Dataset, LogEntry, Project, Thread } from '@ceteris/contracts';
+import { builtFrom, columnName, createProject, datasetColumns } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
@@ -227,13 +227,32 @@ describe('Data', () => {
     expect(store.actions.setColumnRecipe).toHaveBeenCalledWith(hash, 'educ', { kind: 'interaction', inputs: ['wage', 'lwage'], params: {} });
   });
 
+  test('Built from offers a dummy: its columns, each with the category it is 1 for, and the column stays hidden with its input (rule 5)', async () => {
+    const user = userEvent.setup();
+    open([]);
+    show(<Data dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: 'Name what educ is built from' }));
+    await user.click(screen.getByRole('combobox', { name: 'What educ is built from' }));
+    await user.click(await screen.findByRole('option', { name: /Dummy for/ }));
+    await user.click(screen.getByRole('combobox', { name: 'Add a column educ is built from' }));
+    await user.click(await screen.findByRole('option', { name: /^wage/ }));
+    expect(store.actions.setColumnRecipe).not.toHaveBeenCalled();
+    await user.type(screen.getByRole('textbox', { name: 'educ is 1 where wage is' }), '3{Enter}');
+    expect(store.actions.setColumnRecipe).toHaveBeenCalledWith(hash, 'educ', { kind: 'dummies', inputs: ['wage'], params: { values: [3] } });
+    const dataset = store.session?.project.datasets[0];
+    if (!dataset) throw new Error('no dataset');
+    const columns = dataset.meta.columns.map((c): ColumnMeta => (c.name === 'educ' ? { name: 'educ', kind: 'numeric', recipe: { kind: 'dummies', inputs: ['wage'], params: { values: [3] } } } : c));
+    expect(builtFrom('wage', [], datasetColumns({ ...dataset, meta: { ...dataset.meta, columns } }, []))).toContain('educ');
+  });
+
   test('a column with a recipe shows it, and the cross clears it', async () => {
     const user = userEvent.setup();
     open([]);
     const meta = store.session?.project.datasets[0]?.meta;
     if (meta) meta.columns[2] = { name: 'educ', kind: 'numeric', recipe: { kind: 'dummies', inputs: ['wage'], params: { values: [3] } } };
     show(<Data dataset={hash} />);
-    expect(await screen.findByTitle('1 where wage = 3')).toBeTruthy();
+    expect((await screen.findByRole('combobox', { name: 'What educ is built from' })).textContent).toContain('Dummy for');
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'educ is 1 where wage is' }).value).toBe('3');
     await user.click(screen.getByRole('button', { name: 'educ isn’t built from other columns' }));
     expect(store.actions.setColumnRecipe).toHaveBeenCalledWith(hash, 'educ', null);
   });
