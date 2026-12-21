@@ -574,8 +574,7 @@ function blockOf(draft: Draft, numbers: (column: string) => boolean): CleanBlock
   }
 }
 
-/** A code as each kind of chosen column reads it, as a number in one of numbers and as text in one of text: the engine
- * matches each column by its own type. With no column chosen yet, as a number column reads it. */
+/** A code in each form the chosen columns read it (a number column's before any is chosen): the engine matches each column by its own type. */
 const readCode = (code: string, numbers: boolean[]): Cell[] => [...new Set((numbers.length > 0 ? numbers : [true]).map((n) => parseCell(code, n)))];
 
 const OPS = (['==', '!=', '<', '<=', '>', '>='] as const).map((value) => ({ value, label: OP_SIGNS[value] }));
