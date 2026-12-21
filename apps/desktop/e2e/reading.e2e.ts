@@ -124,9 +124,13 @@ async function shoot(name: string) {
   }
 }
 
-async function close(name: string) {
-  const { versions } = await ask<{ versions: ChannelInput<'project:save'>['versions'] }>('init', {});
-  await support.invoke(page, 'project:close', { projectId: `reading-${name}`, file: { analysis: '', versions }, place: null });
+/** Closes the open project as File › Close Project does, so the next seed opens with none open. */
+async function close() {
+  await ceteris.evaluate(({ Menu }) => {
+    const item = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu?.items.find((m) => m.label === 'Close Project');
+    (item?.click as () => void)();
+  });
+  await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible({ timeout: 60_000 });
 }
 
 test.beforeAll(async () => {
@@ -152,7 +156,7 @@ test('with lwage, an interaction with female reads the exact percentage change a
   expect(rows).not.toContain('One more educ: exact % change');
   // female's own coefficient is its gap at educ = 0, so it has no row of its own (5.5).
   expect(rows.filter((row) => row.startsWith('female'))).toEqual([]);
-  await close('interaction');
+  await close();
 });
 
 test('with lwage, a square reads the exact percentage change at the mean of educ', async () => {
@@ -162,7 +166,7 @@ test('with lwage, a square reads the exact percentage change at the mean of educ
   expect(headline).toMatch(/^\+10\.56% wage per one more educ at educ = 12\.563 \(its mean\) · /);
   expect(rows).toContain('One more educ at educ = 12.563 (its mean): exact % change');
   expect(rows).not.toContain('One more educ: exact % change');
-  await close('square');
+  await close();
 });
 
 test('with lwage, a product of two 0/1 variables of interest compares its two groups in percent', async () => {
@@ -171,7 +175,7 @@ test('with lwage, a product of two 0/1 variables of interest compares its two gr
   const { headline } = await readResult(await seed('product', spec(['female_married', 'female', 'married', 'educ', 'exper', 'tenure']), terms, 'female_married'));
   // 100(e^b − 1) of its coefficient, −0.3156, as native statsmodels gives it.
   expect(headline).toMatch(/^−27\.06% wage for female_married = 1 against female_married = 0, other things equal · /);
-  await close('product');
+  await close();
 });
 
 test('with wage in levels and lexper logged, a square and an interaction read per 1% more exper, its level, as Check does (5.5)', async () => {
@@ -183,11 +187,11 @@ test('with wage in levels and lexper logged, a square and an interaction read pe
   expect(square.headline).toMatch(/^\+0\.003 wage per 1% more exper at lexper = 2\.394 \(its mean\) · /);
   // A row ends in the field that reads the effect elsewhere.
   expect(square.rows[1]).toMatch(/^Effect of 1% more exper at lexper = 2\.394 \(its mean\)\n/);
-  await close('level-log-square');
+  await close();
   const crossed = [lexper, recipe('lf', 'lexper_female', 'interaction', ['lexper', 'female'])];
   const interaction = await readResult(await seed('level-log-interaction', { outcome: 'wage', regressors: ['lexper', 'female', 'lexper_female', 'educ', 'tenure'], se: 'HC1' }, crossed, 'lexper'), false);
   // Native statsmodels: 0.01 of lexper's coefficient is 0.01137, and of lexper's plus the interaction's 0.00206.
   expect(interaction.headline).toMatch(/^\+0\.011 wage per 1% more exper at female = 0, \+0\.002 at female = 1 · /);
   expect(interaction.rows).toEqual(expect.arrayContaining(['Effect of 1% more exper at female = 0', 'Effect of 1% more exper at female = 1']));
-  await close('level-log-interaction');
+  await close();
 });
