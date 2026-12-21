@@ -163,6 +163,9 @@ export function BuildForm({
   );
 }
 
+/** busy: the variable is being made; unchanged: an edit that changes nothing, which has nothing to submit. */
+type SubmitState = { busy: boolean; unchanged: boolean };
+
 function SingleForm({
   project,
   dataset,
@@ -180,7 +183,7 @@ function SingleForm({
   onSubmit,
   onExisting,
   onLevels,
-}: {
+}: SubmitState & {
   project: Project;
   dataset: Dataset;
   draft: Single;
@@ -188,9 +191,6 @@ function SingleForm({
   taken: ReadonlySet<string>;
   typed: string | null;
   note: string | undefined;
-  /** busy: the variable is being made; unchanged: an edit that changes nothing, which has nothing to submit. */
-  busy: boolean;
-  unchanged: boolean;
   submitLabel: string;
   submitIcon: 'plus' | 'check';
   onChange: (draft: Draft) => void;
@@ -388,15 +388,12 @@ function DummiesForm({
   onChange,
   onSubmit,
   onLevels,
-}: {
+}: SubmitState & {
   dataset: Dataset;
   draft: Dummies;
   variables: Variable[];
   taken: ReadonlySet<string>;
   note: string | undefined;
-  /** busy: the variable is being made; unchanged: an edit that changes nothing, which has nothing to submit. */
-  busy: boolean;
-  unchanged: boolean;
   submitLabel: string;
   submitIcon: 'plus' | 'check';
   asFocus: boolean;
