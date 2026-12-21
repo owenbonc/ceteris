@@ -691,6 +691,17 @@ describe('a loaded column built from the focus', () => {
     await bridge.estimate(ageProject(columnsOf({ agesq: power('age'), pira })), 'A');
     expect(engine.estimateRecipes).toEqual([{ agesq: power('age') }, { agesq: power('age'), pira }]);
   });
+
+  it('fits again for a caller that waited on a fit made under the recipes before a retype', async () => {
+    const { bridge, engine } = setup();
+    const pira: ColumnRecipe = { kind: 'log', inputs: ['wealth'], params: {} };
+    const release = engine.gate('estimate');
+    const before = bridge.estimate(ageProject(columnsOf({ agesq: power('age') })), 'A');
+    const after = bridge.estimate(ageProject(columnsOf({ agesq: power('age'), pira })), 'A');
+    release();
+    await Promise.all([before, after]);
+    expect(engine.estimateRecipes).toEqual([{ agesq: power('age') }, { agesq: power('age'), pira }]);
+  });
 });
 
 describe('reveal', () => {
@@ -983,6 +994,43 @@ describe('the project file', () => {
     await bridge.test(makeProject(runs, { smallSample: false }), 'A', joint(['educ']));
     await bridge.estimate(makeProject(runs), 'A');
     expect(records.at(-1)?.[1].tests).toEqual([{ request: joint(['educ']), result: expect.objectContaining({ hc3: expect.any(Object) as unknown }) as unknown }]);
+  });
+
+  it('fits a run once when its first estimate and a test race, and records the test with that fit', async () => {
+    const { bridge, engine, records } = setup();
+    const project = makeProject([makeRun('A')]);
+    const release = engine.gate('estimate');
+    const view = bridge.estimate(project, 'A');
+    const tested = bridge.test(project, 'A', joint(['exper']));
+    release();
+    await Promise.all([view, tested]);
+    expect(engine.calls.filter((type) => type === 'estimate')).toHaveLength(1);
+    expect(records.at(-1)?.[1].tests).toEqual([{ request: joint(['exper']), result: expect.objectContaining({ test: 'joint' }) as unknown }]);
+  });
+
+  it('fits again under the small-sample rule for a caller that waited on a fit made before it turned on (rule 10)', async () => {
+    const { bridge, engine } = setup();
+    const runs = [makeRun('A')];
+    const release = engine.gate('estimate');
+    const large = bridge.estimate(makeProject(runs, { smallSample: false }), 'A');
+    const small = bridge.estimate(makeProject(runs), 'A');
+    release();
+    await expect(large).resolves.toMatchObject({ mde: { value: 0.0456 } });
+    await expect(small).resolves.toMatchObject({ mde: { value: 0.0123 } });
+    expect(engine.calls.filter((type) => type === 'estimate')).toHaveLength(2);
+  });
+
+  it('fits again for a caller that waited on a fit whose record failed', async () => {
+    let failures = 1;
+    const { bridge, engine, records } = setup({ record: () => (failures-- > 0 ? Promise.reject(new Error('disk full')) : Promise.resolve()) });
+    const project = makeProject([makeRun('A')]);
+    const release = engine.gate('estimate');
+    const first = bridge.estimate(project, 'A');
+    const waiter = bridge.estimate(project, 'A');
+    release();
+    await expect(first).rejects.toThrow('disk full');
+    await expect(waiter).resolves.toMatchObject({ n: 200 });
+    expect(records.map(([runId]) => runId)).toEqual(['A']);
   });
 
   it('retries a run whose record failed, and holds it only once recorded', async () => {
