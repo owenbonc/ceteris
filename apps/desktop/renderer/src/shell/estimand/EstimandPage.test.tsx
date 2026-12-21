@@ -8,7 +8,6 @@ import * as store from '../../workflows/regression/model/terms/fake-state.test-u
 import { clock } from '../../ui/format';
 import { EstimandPage } from './EstimandPage';
 
-// Explanations at Concise unless a test asks for Detailed, which shows the margin's notes.
 const explanations = vi.hoisted((): { level: 'concise' | 'detailed' } => ({ level: 'concise' }));
 vi.mock('../../state', async () => {
   const fake = await import('../../workflows/regression/model/terms/fake-state.test-util');
@@ -370,7 +369,6 @@ describe('other terms built from the variable of interest', () => {
       expect(await rows()).toEqual(['singfem: built from female', 'status: every value falls inside one group of female', 'singmale: hidden with status']);
     });
     expect(within(within(section()).getByRole('list')).getAllByRole('checkbox').map((box) => box.getAttribute('aria-label'))).toEqual(['Hide status with female until the lock']);
-    // Each name in a reason sits isolated, so a right-to-left name keeps the words around it in order.
     const reasons = [...section().querySelectorAll('li > .small')];
     expect(reasons.map((r) => [...r.querySelectorAll('bdi')].map((b) => b.textContent))).toEqual([['female'], ['female'], ['status']]);
     expect(reasons.map((r) => r.getAttribute('title'))).toEqual(reasons.map((r) => r.textContent));
