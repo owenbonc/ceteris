@@ -1198,6 +1198,44 @@ describe('quitting', () => {
     expect([...main.copies.values()][0]?.project.name).toBe('Edited just before quitting');
   });
 
+  it('closes a project with no file without waiting on the engine, which its close needs nothing from', async () => {
+    await ready();
+    engine.intercept((type) => type === 'exportPython', () => new Promise(() => undefined));
+    main.emit('app:closeRequested');
+    await vi.waitFor(() => {
+      expect(main.sent('app:quit')).toHaveLength(1);
+    });
+    expect(main.sent('project:close')).toMatchObject([{ file: null }]);
+    expect(engine.of('exportPython')).toEqual([]);
+  });
+
+  it('waits 20 seconds at most for an engine that doesn’t answer, then stays open saying so, and quits at once when asked again', async () => {
+    await ready();
+    await store.actions.saveProject(false);
+    const { project, path } = session();
+    const file = structuredClone(main.files.get(path ?? ''));
+    engine.intercept((type) => type === 'exportPython', () => new Promise(() => undefined));
+    vi.useFakeTimers();
+    try {
+      main.emit('app:closeRequested');
+      await vi.advanceTimersByTimeAsync(19_999);
+      expect(store.useFailure()).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(store.useFailure()).toBe(
+        'Ceteris’s engine hasn’t answered for 20 seconds, so this project wasn’t closed. Quit again to leave it: Ceteris keeps every change it saved and offers it back when it next opens; a change still waiting on the engine is lost.',
+      );
+      expect(main.sent('app:quit')).toEqual([]);
+      main.emit('app:closeRequested');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(main.sent('app:quit')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(main.sent('project:close')).toEqual([]);
+    expect(main.files.get(path ?? '')).toEqual(file);
+    expect(main.copies.get(project.id)?.project).toEqual(session().project);
+  });
+
   it('closes once when quit is asked twice in a row, and quits', async () => {
     await ready();
     main.emit('app:closeRequested');
