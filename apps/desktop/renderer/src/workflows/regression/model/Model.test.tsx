@@ -980,6 +980,31 @@ describe('Model', () => {
     expect(screen.getByRole('button', { name: 'Next: Check' })).toBeTruthy();
   });
 
+  test('an SE type picked by keyboard gives the chip its focus back once the new run is shown', async () => {
+    show(await ready());
+    await add('exper');
+    await estimate();
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'estimate', until: gate.promise };
+    const user = userEvent.setup();
+    act(() => {
+      seChip().focus();
+    });
+    await user.keyboard('{Enter}');
+    act(() => {
+      screen.getByRole('menuitemradio', { name: /^HC0/ }).focus();
+    });
+    await user.keyboard('{Enter}');
+    gate.resolve(undefined);
+    held = null;
+    await waitFor(() => {
+      expect(seChip().getAttribute('aria-label')).toMatch(/^Standard error type: HC0/);
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(seChip());
+    });
+  });
+
   test('changing the SE type of a locked model unlocks it and shows the new run: its estimate and R², no t, p, CI or F (rule 10)', async () => {
     const threadId = await ready();
     const first = show(threadId);

@@ -174,6 +174,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const since = run && changedSince(project, dataset, run, specOf(terms, se));
   const stale = !since || since.equation || since.data;
   const shown = view?.runId === run?.id ? view : null;
+  const chip = useRef<HTMLButtonElement>(null);
+  // Set by an SE change: the new run's card mounts a new chip, and focus, dropped to the page meanwhile, goes back to it.
+  const chipBack = useRef(false);
   const binary = new Set(shown?.binary);
   const looked = runs.some((r) => r.lookedAt !== undefined);
   const number = (r: Run) => runs.indexOf(r) + 1;
@@ -325,8 +328,15 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   /** A new SE type for the model on screen; a failure leaves the chip and the card on the run shown. */
   const changeSe = async (next: SeChoice) => {
     if (!runNow) return;
-    await estimate(runNow.regressors, next, true);
+    chipBack.current = true;
+    if (!(await estimate(runNow.regressors, next, true))) chipBack.current = false;
   };
+
+  useEffect(() => {
+    if (!shown || !chipBack.current) return;
+    chipBack.current = false;
+    if (document.activeElement === document.body) chip.current?.focus();
+  }, [shown]);
 
   const runTest = async (test: TestRequest) => {
     if (!run) return;
@@ -496,7 +506,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           runs={[shown]}
           focus={[runFocus]}
           classical={classical}
-          controls={<SeChip value={choiceOf(runNow)} columns={clusterColumns} busy={busy} onChange={(next) => void changeSe(next)} />}
+          controls={<SeChip ref={chip} value={choiceOf(runNow)} columns={clusterColumns} busy={busy} onChange={(next) => void changeSe(next)} />}
           footer={
             <Helpers
               helpers={helpers}

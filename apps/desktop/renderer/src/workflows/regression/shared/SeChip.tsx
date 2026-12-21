@@ -1,7 +1,7 @@
 // The SE type chip (rule 10): HC1 by default, HC0 to HC3, classical, or clustered by a column the user picks. The SE
 // type is part of the model, so a change makes a new run.
 import type { SeType } from '@ceteris/contracts';
-import { useState } from 'react';
+import { useState, type Ref } from 'react';
 import { Icon } from '../../../ui/icons';
 import { Menu, MenuChoices, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 
@@ -33,11 +33,13 @@ export function SeChip({
   value,
   columns,
   busy = false,
+  ref,
   onChange,
 }: {
   value: SeChoice;
   columns: ClusterColumns;
   busy?: boolean;
+  ref?: Ref<HTMLButtonElement>;
   onChange: (next: SeChoice) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -61,7 +63,7 @@ export function SeChip({
         setOpen(next && !busy);
       }}
       trigger={
-        <button type="button" className="chip chip-button" aria-disabled={busy} aria-label={`Standard error type: ${shown}. Change it`}>
+        <button ref={ref} type="button" className="chip chip-button" aria-disabled={busy} aria-label={`Standard error type: ${shown}. Change it`}>
           SE: {value.se === 'cluster' ? `cluster (${value.clusterBy})` : value.se}
           <Icon name="chevd" small />
         </button>
