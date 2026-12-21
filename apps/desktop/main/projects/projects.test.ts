@@ -69,6 +69,7 @@ import pandas
 `;
 const fallback = "# Ceteris couldn't write this script: the engine stopped.\n# Ceteris ran Python 3.14.2 with these libraries:\n#     pip install other\n";
 
+const KEPT = '“Returns to education” had changes in Ceteris that this file doesn’t, so Ceteris kept them as a separate project with no file, in the sidebar under the same name.';
 const EARLIER = 'This project was saved by an earlier build of Ceteris and can’t be opened in this one.';
 // results.json as an earlier build wrote it, before the estimate named its 0/1 regressors.
 const earlierResults = () => JSON.stringify({ A: { result: { ...results.result, binary: undefined }, tests: [] } });
@@ -466,15 +467,16 @@ describe('the working copy', () => {
     await writeFile(other, await readFile(file));
     const look: LogEntry = { type: 'look', at: at(9), runId: 'A', threadId: 't1' };
     await invoke('project:appendLog', { projectId: 'p1', entries: [look] });
+    await appendFile(path.join(userData, 'working', 'p1', 'log.jsonl'), '{"type":"look","at":"2026-12');
+    const log = await readFile(path.join(userData, 'working', 'p1', 'log.jsonl'));
 
     main = handlers();
     const opened = await invoke('project:open', { path: other, groupId: null, versions });
     expect(opened).toMatchObject({ project, path: other, log: entries });
-    expect(opened.warnings).toEqual([
-      '“Returns to education” had changes in Ceteris that this file doesn’t, so Ceteris kept them as a separate project with no file, under the same name.',
-    ]);
+    expect(opened.warnings).toEqual([KEPT]);
     const kept = (await invoke('project:recent')).find((r) => r.id !== 'p1');
     expect(kept).toMatchObject({ path: null, name: 'Returns to education' });
+    expect(await readFile(path.join(userData, 'working', kept?.id ?? '', 'log.jsonl'))).toEqual(log);
     expect((await invoke('groups:list'))[0]?.projects.sort()).toEqual(['p1', kept?.id].sort());
     await invoke('project:close', { projectId: 'p1', analysis: '', versions, place: null });
     expect((await invoke('project:restore', { projectId: kept?.id ?? '' })).log).toEqual([...entries, look]);
@@ -523,28 +525,76 @@ describe('the working copy', () => {
     expect((await invoke('project:recent')).filter((r) => r.id !== 'p1')).toHaveLength(1);
   });
 
-  it('is left alone when it can’t be read and another file of the project is opened, which opens as a project of its own', async () => {
+  it('keeps one copy apart when a move stopped midway is redone', async () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
     await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
     const other = path.join(dir, 'returns from a colleague.ctrs');
     await writeFile(other, await readFile(file));
-    const stale = path.join(userData, 'working', 'p1');
-    await rm(path.join(stale, 'data'), { recursive: true });
-    const left = await readdir(stale);
+    await invoke('project:appendLog', { projectId: 'p1', entries: [{ type: 'look', at: at(9), runId: 'A', threadId: 't1' }] });
 
     main = handlers();
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const opened = await invoke('project:open', { path: other, groupId: null, versions });
-    expect(opened).toMatchObject({ path: other, project: { name: 'Returns to education' } });
-    expect(opened.project.id).not.toBe('p1');
-    expect(opened.warnings).toEqual(['An unsaved copy of this project in Ceteris couldn’t be read, so Ceteris left it alone and opened this file as a separate project.']);
-    expect(await readdir(stale)).toEqual(left);
-    expect(await invoke('project:recoverable')).toMatchObject([{ projectId: 'p1' }]);
+    const stale = path.join(userData, 'working', 'p1');
+    let failed = false;
+    vi.mocked(rename).mockImplementation(async (from, to) => {
+      if (from === stale && !failed) {
+        failed = true;
+        throw Object.assign(new Error('the app was stopped'), { code: 'EINTR' });
+      }
+      return fs.rename(from, to);
+    });
+    await expect(invoke('project:open', { path: other, groupId: null, versions })).rejects.toThrow('the app was stopped');
+    vi.mocked(rename).mockImplementation(fs.rename);
+    await invoke('project:open', { path: other, groupId: null, versions });
+    expect(await readdir(path.join(userData, 'working'))).toHaveLength(2);
+    expect((await invoke('project:recent')).filter((r) => r.id !== 'p1')).toHaveLength(1);
+  });
 
-    await invoke('project:close', { projectId: opened.project.id, analysis: '', versions, place: null });
-    expect((await invoke('project:open', { path: other, groupId: null, versions })).project.id).toBe(opened.project.id);
+  it('is kept apart byte for byte when its data can’t be read and another file of the project is opened, which opens as itself', async () => {
+    const { project, entries } = await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    const other = path.join(dir, 'returns from a colleague.ctrs');
+    await writeFile(other, await readFile(file));
+    const stale = path.join(userData, 'working', 'p1');
+    await writeFile(path.join(stale, 'data', hash, 'wage1.csv'), 'wage,lwage,educ,exper\n9.99,2.302,16,2\n');
+    await appendFile(path.join(stale, 'log.jsonl'), '{"type":"look","at":"2026-12');
+    const log = await readFile(path.join(stale, 'log.jsonl'));
+
+    main = handlers();
+    const opened = await invoke('project:open', { path: other, groupId: null, versions });
+    expect(opened).toMatchObject({ project, path: other, log: entries, warnings: [KEPT] });
+    const kept = (await invoke('project:recent')).find((r) => r.id !== 'p1')?.id ?? '';
+    expect(await readFile(path.join(userData, 'working', kept, 'log.jsonl'))).toEqual(log);
+
+    await invoke('project:close', { projectId: 'p1', analysis: '', versions, place: null });
+    expect(JSON.parse(text((await unzipped(other))['recipe.json']))).toMatchObject({ id: 'p1' });
+    expect((await invoke('project:restore', { projectId: kept })).project.id).toBe(kept);
+    await expect(invoke('project:readData', { projectId: kept, hash })).rejects.toThrow('wage1.csv no longer matches its SHA-256 hash');
+  });
+
+  it('is moved aside unchanged when even its recipe can’t be read, and another file of the project opens as itself', async () => {
+    const { project } = await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    const other = path.join(dir, 'returns from a colleague.ctrs');
+    await writeFile(other, await readFile(file));
+    const stale = path.join(userData, 'working', 'p1');
+    await writeFile(path.join(stale, 'recipe.json'), '{"id":');
+    const log = await readFile(path.join(stale, 'log.jsonl'));
+
+    main = handlers();
+    const opened = await invoke('project:open', { path: other, groupId: null, versions });
+    expect(opened).toMatchObject({ project, path: other });
+    const aside = (await readdir(path.join(userData, 'working'))).find((id) => id !== 'p1') ?? '';
+    expect(opened.warnings).toEqual([
+      `An unsaved copy of this project in Ceteris couldn’t be read, so Ceteris moved it aside as it was, to ${path.join(userData, 'working', aside)}.`,
+    ]);
+    expect(await readFile(path.join(userData, 'working', aside, 'recipe.json'), 'utf8')).toBe('{"id":');
+    expect(await readFile(path.join(userData, 'working', aside, 'log.jsonl'))).toEqual(log);
   });
 
   it('is checked on open as a file is: one an earlier build left is offered as refused, and neither restores nor opens', async () => {

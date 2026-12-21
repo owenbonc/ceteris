@@ -3,7 +3,7 @@
 import { logEntry, project as projectSchema, type LogEntry, type Project } from '@ceteris/contracts';
 import { runResults, type RunResults } from '@ceteris/contracts/engine';
 import { sameValue } from '@ceteris/project';
-import { mkdir, open, readdir, readFile, rm, stat, truncate } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, rm, stat, truncate } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { isMissing, parseJson, readText, safeName, sha256, writeAtomic } from './files';
@@ -99,6 +99,16 @@ export function workingCopies(userData: string) {
     async copy(from: string, to: Project): Promise<void> {
       const data = await Promise.all(to.datasets.map(({ meta }) => this.readData(from, meta.hash)));
       await this.unpack({ project: to, log: await raw(from, 'log.jsonl'), results: await raw(from, 'results.json'), data }, null);
+    },
+
+    /**
+     * Moves a copy to another id with its log, results and data untouched; kept: its recipe under that id, or null to leave
+     * an unreadable recipe as it is. The folder moves last, so a move stopped midway is redone under the same id.
+     */
+    async setAside(projectId: string, keptId: string, kept: Project | null): Promise<void> {
+      await writeAtomic(file(projectId, 'where.json'), JSON.stringify({ path: null }));
+      if (kept !== null) await writeAtomic(file(projectId, 'recipe.json'), JSON.stringify(kept));
+      await rename(dir(projectId), dir(keptId));
     },
 
     write: (changed: Project) => writeAtomic(file(changed.id, 'recipe.json'), JSON.stringify(changed)),
