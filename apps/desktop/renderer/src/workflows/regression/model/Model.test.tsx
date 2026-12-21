@@ -42,8 +42,8 @@ let explanations: 'concise' | 'detailed' = 'concise';
 let written: Project | undefined;
 let writes = 0;
 let asked: { type: string; payload: Record<string, unknown> }[] = [];
-// An estimate held until the test lets it finish, to see the step while it runs.
-let held: Promise<void> | null = null;
+// A request of this type held until the test lets it finish, to see the step while it runs.
+let held: { type: string; until: Promise<unknown> } | null = null;
 // The term whose numbers are the hidden SECRET ones: the variable of interest.
 let focus = 'educ';
 // The regressors the engine finds are exactly 0 and 1.
@@ -239,7 +239,7 @@ vi.mock('@ceteris/engine-bridge', async (original) => {
         engine: {
           async request(type: string, payload: Record<string, unknown>) {
             const answer = engine(type, payload);
-            if (type === 'estimate' && held) await held;
+            if (type === held?.type) await held.until;
             if (answer && typeof answer === 'object' && 'failure' in answer) throw new bridge.EngineError(answer.failure as typeof FAILS);
             return answer;
           },
@@ -891,29 +891,137 @@ describe('Model', () => {
     expect(written?.threads[0]?.lockedRunId).toBe(runId);
   });
 
+  test.each([
+    ['the first Estimate', () => Promise.resolve()],
+    ['Estimate on a changed equation', async () => {
+      await estimate();
+      await add('tenure');
+    }],
+  ])('%s keeps focus while it runs, says it is busy, and estimates once however often it is pressed', async (_, before) => {
+    show(await ready());
+    await add('exper');
+    await before();
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'estimate', until: gate.promise };
+    const from = asked.length;
+    const user = userEvent.setup();
+    const button = screen.getByRole('button', { name: 'Estimate' });
+    await user.click(button);
+    expect(button.textContent).toBe('Estimating…');
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement).toBe(button);
+    await user.click(button);
+    await user.keyboard('{Enter}');
+    gate.resolve(undefined);
+    await waitFor(() => {
+      expect(document.querySelector('.res-run')?.textContent).toMatch(/^Run \d:/);
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(asked.slice(from).filter((a) => a.type === 'estimate')).toHaveLength(1);
+  });
+
+  test('Run test keeps focus while the test runs and runs it once; Escape still closes the builder, and focus returns to what opened it', async () => {
+    show(await ready());
+    await add('exper');
+    await add('tenure');
+    await estimate();
+    const opener = screen.getByRole('button', { name: /Do several terms matter together/ });
+    const user = userEvent.setup();
+    await user.click(opener);
+    const builder = screen.getByRole('dialog', { name: 'New test' });
+    await user.click(within(builder).getByRole('button', { name: 'exper' }));
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'runTest', until: gate.promise };
+    const from = asked.length;
+    const run = within(builder).getByRole('button', { name: /Run test/ });
+    await user.click(run);
+    expect(run.getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement).toBe(run);
+    await user.click(run);
+    await user.keyboard('{Enter}');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'New test' })).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    gate.resolve(undefined);
+    await screen.findByText(/tenure and tenursq matter together/);
+    expect(asked.slice(from).filter((a) => a.type === 'runTest')).toHaveLength(1);
+  });
+
   test('the SE type chip waits while a change is estimated; a failed change leaves the chip and the card on the run shown', async () => {
     show(await ready());
     await add('exper');
     await add('tenure');
     await estimate();
     const gate = Promise.withResolvers<undefined>();
-    held = gate.promise.then(() => undefined);
+    held = { type: 'estimate', until: gate.promise };
+    const from = asked.length;
     await pickSe('HC0');
+    const chip = seChip();
     await waitFor(() => {
-      expect(seChip()).toHaveProperty('disabled', true);
+      expect(chip.getAttribute('aria-disabled')).toBe('true');
     });
+    expect(document.activeElement).toBe(chip);
+    const user = userEvent.setup();
+    await user.click(chip);
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('menu')).toBeNull();
     gate.resolve(undefined);
     held = null;
     await waitFor(() => {
       expect(seChip().getAttribute('aria-label')).toMatch(/^Standard error type: HC0/);
     });
-    expect(seChip()).toHaveProperty('disabled', false);
+    expect(seChip().getAttribute('aria-disabled')).toBe('false');
+    expect(asked.slice(from).filter((a) => a.type === 'estimate')).toHaveLength(1);
 
     await pickSe('Cluster by', 'wage');
     await screen.findByText(FAILS.message);
     expect(seChip().getAttribute('aria-label')).toMatch(/^Standard error type: HC0/);
     expect(screen.queryByText(/Equation changed/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Next: Check' })).toBeTruthy();
+  });
+
+  test('an SE type picked by keyboard gives the chip its focus back once the new run is shown', async () => {
+    show(await ready());
+    await add('exper');
+    await estimate();
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'estimate', until: gate.promise };
+    const user = userEvent.setup();
+    act(() => {
+      seChip().focus();
+    });
+    await user.keyboard('{Enter}');
+    act(() => {
+      screen.getByRole('menuitemradio', { name: /^HC0/ }).focus();
+    });
+    await user.keyboard('{Enter}');
+    gate.resolve(undefined);
+    held = null;
+    await waitFor(() => {
+      expect(seChip().getAttribute('aria-label')).toMatch(/^Standard error type: HC0/);
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(seChip());
+    });
+  });
+
+  test('the focus return never takes focus from a control the user moved to while the SE change was estimated', async () => {
+    show(await ready());
+    await add('exper');
+    await estimate();
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'estimate', until: gate.promise };
+    await pickSe('HC0');
+    const next = screen.getByRole('button', { name: 'Next: Check' });
+    act(() => {
+      next.focus();
+    });
+    gate.resolve(undefined);
+    held = null;
+    await waitFor(() => {
+      expect(seChip().getAttribute('aria-label')).toMatch(/^Standard error type: HC0/);
+    });
+    expect(document.activeElement).toBe(next);
   });
 
   test('changing the SE type of a locked model unlocks it and shows the new run: its estimate and R², no t, p, CI or F (rule 10)', async () => {
