@@ -9,7 +9,7 @@ import { clock } from '../../ui/format';
 import { EstimandPage } from './EstimandPage';
 
 // Explanations at Concise unless a test asks for Detailed, which shows the margin's notes.
-const explanations = vi.hoisted(() => ({ level: 'concise' as 'concise' | 'detailed' }));
+const explanations = vi.hoisted((): { level: 'concise' | 'detailed' } => ({ level: 'concise' }));
 vi.mock('../../state', async () => {
   const fake = await import('../../workflows/regression/model/terms/fake-state.test-util');
   return { ...fake, useSettings: () => ({ ...fake.useSettings(), explanations: explanations.level }) };
