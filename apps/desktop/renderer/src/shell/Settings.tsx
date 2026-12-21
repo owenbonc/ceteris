@@ -42,8 +42,8 @@ function General() {
         )}
         <Button
           onClick={() => {
-            setReset(true);
-            attempt(actions.setSettings({ tipsDone: [] }));
+            setReset(false);
+            attempt(actions.setSettings({ tipsDone: [] }).then(() => { setReset(true); }));
           }}
         >
           Show tips again

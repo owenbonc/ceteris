@@ -138,6 +138,8 @@ function fakeMain() {
         return undefined;
       case 'sidebar:get':
         return { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } };
+      case 'sidebar:set':
+        return undefined;
       case 'groups:list':
         return groups;
       case 'project:recent':
@@ -1719,31 +1721,85 @@ describe('the library and settings', () => {
     expect(store.useFailure()).toBe('The recent list is unreadable.');
   });
 
-  it('writes nothing over the stored settings while they are unread, saying so, and retires no tip', async () => {
+  const stored = { explanations: 'concise', tipsDone: ['press-plus'], updateDismissed: null, sidebarWidth: 300, projectViews: {} };
+
+  it('a settings change made while they are still being read waits for them and lands on the stored settings', async () => {
+    main.storesSettings(stored);
+    const release = main.hold('settings:get', () => true);
+    store.useTipsDone();
+    const changes = [store.actions.setSettings({ explanations: 'detailed' }), store.actions.retireTip('drag-variable'), store.actions.setSettings({ sidebarWidth: 320 })];
+    release();
+    await expect(Promise.all(changes)).resolves.toEqual([undefined, undefined, undefined]);
+    const both = { ...stored, explanations: 'detailed', sidebarWidth: 320 };
+    expect(main.sent('settings:set').at(-1)).toEqual(both);
+    expect(store.useSettings()).toEqual(both);
+  });
+
+  it('a settings change after a failed read reads them once more, and lands on them when that read goes through', async () => {
+    main.storesSettings(stored);
     const fail = main.hold('settings:get', () => true);
     store.useTipsDone();
     fail(new Error('settings.json is unreadable.'));
     await vi.waitFor(() => {
       expect(store.useFailure()).toBe('settings.json is unreadable.');
     });
-    await expect(store.actions.setSettings({ explanations: 'detailed' })).rejects.toThrow('Ceteris hasn’t been able to read your settings, so it left them as they were.');
+    await expect(store.actions.setSettings({ explanations: 'detailed' })).resolves.toBeUndefined();
+    expect(main.sent('settings:get')).toHaveLength(2);
+    expect(main.sent('settings:set')).toEqual([{ ...stored, explanations: 'detailed' }]);
+  });
+
+  it('writes nothing over settings that stay unreadable when read again, saying so, and retires no tip', async () => {
+    const fail = main.hold('settings:get', () => true);
+    store.useTipsDone();
+    fail(new Error('settings.json is unreadable.'));
+    await vi.waitFor(() => {
+      expect(store.useFailure()).toBe('settings.json is unreadable.');
+    });
+    const failAgain = main.hold('settings:get', () => true);
+    const change = store.actions.setSettings({ explanations: 'detailed' });
+    await vi.waitFor(() => {
+      expect(main.sent('settings:get')).toHaveLength(2);
+    });
+    failAgain(new Error('settings.json is unreadable.'));
+    await expect(change).rejects.toThrow('Ceteris couldn’t read your settings, even on a second try, so it changed nothing: settings.json is unreadable.');
     await store.actions.retireTip('drag-variable');
     expect(main.sent('settings:set')).toEqual([]);
     expect(store.useSettings().explanations).toBe('concise');
   });
 
-  it('writes nothing over the stored sidebar layout while it is unread, saying so, and moves nothing on screen', async () => {
+  const layout = { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } };
+
+  it('a sidebar change made while the layout is still being read waits for it, then saves and shows it', async () => {
+    const release = main.hold('sidebar:get', () => true);
+    store.useSidebarLayout();
+    const change = store.actions.setSidebarLayout({ sort: 'name' });
+    release();
+    await expect(change).resolves.toBeUndefined();
+    expect(main.sent('sidebar:set')).toEqual([{ ...layout, sort: 'name' }]);
+    expect(store.useSidebarLayout()).toEqual({ ...layout, sort: 'name' });
+  });
+
+  it('writes nothing over a sidebar layout that stays unreadable when read again, saying so, and moves nothing on screen', async () => {
     const fail = main.hold('sidebar:get', () => true);
     const shown = store.useSidebarLayout();
     fail(new Error('sidebar.json is unreadable.'));
     await vi.waitFor(() => {
       expect(store.useFailure()).toBe('sidebar.json is unreadable.');
     });
+    const failAgain = main.hold('sidebar:get', () => true);
     const flip = vi.fn((show: () => void) => { show(); });
-    await expect(store.actions.setSidebarLayout({ sort: 'name' }, flip)).rejects.toThrow('Ceteris hasn’t been able to read your sidebar layout, so it left it as it was.');
+    const change = store.actions.setSidebarLayout({ sort: 'name' }, flip);
+    await vi.waitFor(() => {
+      expect(main.sent('sidebar:get')).toHaveLength(2);
+    });
+    failAgain(new Error('sidebar.json is unreadable.'));
+    await expect(change).rejects.toThrow('Ceteris couldn’t read your sidebar layout, even on a second try, so it changed nothing: sidebar.json is unreadable.');
     expect(flip).not.toHaveBeenCalled();
     expect(main.sent('sidebar:set')).toEqual([]);
     expect(store.useSidebarLayout()).toEqual(shown);
+    // Read the third time, the next change goes through.
+    await store.actions.setSidebarLayout({ sort: 'name' }, flip);
+    expect(main.sent('sidebar:set')).toEqual([{ ...layout, sort: 'name' }]);
   });
 
   it('reads the settings even when another start-up read fails', async () => {

@@ -35,7 +35,7 @@ test('a sidebar whose layout main couldn’t read moves nothing and says so, nev
   screen.getByRole('button', { name: 'Groups' }).focus();
   await userEvent.setup().keyboard('{Alt>}{ArrowDown}{/Alt}');
   await waitFor(() => {
-    expect(screen.getByRole('alert').textContent).toBe('Ceteris hasn’t been able to read your sidebar layout, so it left it as it was.');
+    expect(screen.getByRole('alert').textContent).toBe('Ceteris couldn’t read your sidebar layout, even on a second try, so it changed nothing: sidebar.json is unreadable.');
   });
   expect(sections()).toEqual(['groups', 'projects']);
   expect(document.querySelector('.sr-said')?.textContent ?? '').toBe('');

@@ -189,22 +189,39 @@ function current(): Session {
 }
 
 let loading = false;
-// Whether the layout is main's answer, so a failed read's start layout never overwrites the stored one.
+// Whether the layout on screen is main's answer, so a failed read's start layout never overwrites the stored one.
 let sidebarRead = false;
+
+/** One read at a time: a change waits for the read in flight, and after a failed one starts another. */
+function reader<T>(read: () => Promise<T>): () => Promise<T> {
+  let reading: Promise<T> | null = null;
+  return () =>
+    (reading ??= read().catch((error: unknown) => {
+      reading = null;
+      throw error;
+    }));
+}
+const readSettings = reader(async () => {
+  const settings = await api().invoke('settings:get');
+  set({ settings });
+  return settings;
+});
+const readSidebar = reader(async () => {
+  const sidebar = await api().invoke('sidebar:get');
+  sidebarRead = true;
+  set({ sidebar, sidebarShown: sidebar });
+});
+const unread = (what: string, error: unknown) => new Error(`Ceteris couldn’t read your ${what}, even on a second try, so it changed nothing: ${plainMessage(error)}`, { cause: error });
 
 /** Settings, the recent list, groups and crash leftovers, read once when the first screen subscribes, each on its own. */
 function load(): void {
   if (loading) return;
   loading = true;
   api().on('app:closeRequested', () => void quit());
-  api().invoke('settings:get').then((settings) => {
-    set({ settings });
+  readSettings().then(() => {
     void pruneViews().catch(actions.fail);
   }, actions.fail);
-  api().invoke('sidebar:get').then((sidebar) => {
-    sidebarRead = true;
-    set({ sidebar, sidebarShown: sidebar });
-  }, actions.fail);
+  readSidebar().catch(actions.fail);
   api().invoke('project:recoverable').then((recoverable) => {
     set({ recoverable });
   }, actions.fail);
@@ -714,10 +731,10 @@ export const actions = {
 
   /**
    * Saves the layout at once; show puts it on screen, at once unless the caller holds that for a slide's frame. A layout
-   * main fails to keep goes back, on screen too. Refused while the layout is unread, as setSettings is.
+   * main fails to keep goes back, on screen too. Waits for the layout to be read, as setSettings does.
    */
   async setSidebarLayout(change: Partial<SidebarLayout>, show = (flip: () => void) => { flip(); }): Promise<void> {
-    if (!sidebarRead) throw new Error('Ceteris hasn’t been able to read your sidebar layout, so it left it as it was.');
+    if (!sidebarRead) await readSidebar().catch((error: unknown) => { throw unread('sidebar layout', error); });
     const before = state.sidebar;
     const sidebar = { ...before, ...change };
     set({ sidebar });
@@ -755,11 +772,12 @@ export const actions = {
 
   /**
    * Takes the change at once onto the settings as they are now, so changes close together all stick, then saves it.
-   * Refused while the settings are unread, so the defaults never overwrite the stored ones.
+   * Waits for the settings to be read, reading them again after a failed read, so the defaults never overwrite them.
    */
   async setSettings(change: Partial<Settings> | ((now: Settings) => Partial<Settings>)): Promise<void> {
-    const now = state.settings;
-    if (!now) throw new Error('Ceteris hasn’t been able to read your settings, so it left them as they were.');
+    const read = state.settings ?? (await readSettings().catch((error: unknown) => { throw unread('settings', error); }));
+    // A change that waited with this one may have landed first, on the settings the read set.
+    const now = state.settings ?? read;
     const settings = { ...now, ...(typeof change === 'function' ? change(now) : change) };
     set({ settings });
     await queuedSettings(() => api().invoke('settings:set', settings));
