@@ -407,26 +407,22 @@ function BuiltFrom({ dataset, column }: { dataset: Dataset; column: ColumnMeta }
 /** The column's plain-English description, saved when the field is left (5.1). */
 function Description({ hash, column }: { hash: string; column: ColumnMeta }) {
   const saved = column.description ?? '';
-  const [text, setText] = useState(saved);
   return (
     <input
       className="ds-desc"
       aria-label={`Description of ${column.name}`}
       placeholder="Add a description"
-      value={text}
-      onChange={(event) => { setText(event.target.value); }}
-      onBlur={() => {
+      defaultValue={saved}
+      onBlur={(event) => {
+        const text = event.currentTarget.value;
         if (text.trim() !== saved) attempt(actions.describeColumn(hash, column.name, text));
       }}
       onKeyDown={(event) => {
-        if (event.key === 'Enter') {
-          event.preventDefault();
-          event.currentTarget.blur();
-        }
-        if (event.key === 'Escape') {
-          setText(saved);
-          event.currentTarget.blur();
-        }
+        if (event.key !== 'Enter' && event.key !== 'Escape') return;
+        // The key is spent leaving the field, so it can't also press whatever takes focus next.
+        event.preventDefault();
+        if (event.key === 'Escape') event.currentTarget.value = saved;
+        event.currentTarget.blur();
       }}
     />
   );

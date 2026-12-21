@@ -142,6 +142,21 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('Data', () => {
+  test('Escape in a column’s description cancels the typing: nothing is saved and the field shows the saved text again', async () => {
+    const user = userEvent.setup();
+    open([]);
+    show(<Data dataset={hash} />);
+    const field = await screen.findByRole('textbox', { name: 'Description of lwage' });
+    await user.type(field, 'log of the hourly wage');
+    await user.keyboard('{Escape}');
+    expect(store.actions.describeColumn).not.toHaveBeenCalled();
+    expect((field as HTMLInputElement).value).toBe('');
+    expect(document.activeElement).not.toBe(field);
+    await user.click(field);
+    await user.tab();
+    expect(store.actions.describeColumn).not.toHaveBeenCalled();
+  });
+
   test('a field that saves on Enter spends the key, so the key presses nothing that takes focus next', async () => {
     open([]);
     show(<Data dataset={hash} />);
