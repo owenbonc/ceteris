@@ -494,6 +494,9 @@ describe('the working copy', () => {
     await writeFile(other, await readFile(file));
     await invoke('project:appendLog', { projectId: 'p1', entries: [{ type: 'look', at: at(9), runId: 'A', threadId: 't1' }] });
     const stale = path.join(userData, 'working', 'p1');
+    // A dataset loaded after the copy left this file behind, which only the copy holds.
+    await mkdir(path.join(stale, 'data', 'd'.repeat(64)));
+    await writeFile(path.join(stale, 'data', 'd'.repeat(64), 'later.csv'), 'x\n1\n');
     const crash = path.join(dir, 'crash');
     await cp(stale, crash, { recursive: true });
 
@@ -510,6 +513,7 @@ describe('the working copy', () => {
     expect((await readdir(path.join(userData, 'working'))).sort()).toEqual(['p1', kept].sort());
     expect((await invoke('project:recent')).filter((r) => r.id !== 'p1').map((r) => r.id)).toEqual([kept]);
     expect(await readFile(path.join(userData, 'working', kept, 'log.jsonl'))).toEqual(keptLog);
+    expect(await readdir(path.join(stale, 'data'))).toEqual([hash]);
   });
 
   it('refuses the open and changes nothing when the folder its copy would be kept in holds something else', async () => {
