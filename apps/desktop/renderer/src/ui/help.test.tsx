@@ -79,7 +79,7 @@ describe('Help', () => {
     expect(rows).toEqual(
       expect.arrayContaining([
         [expect.stringMatching(/^(⌘|Ctrl)\+K$/), expect.stringMatching(/Search/)],
-        ['Alt+↑+↓', expect.stringMatching(/section/)],
+        ['Alt', 'Move the focused sidebar section, with ↑ or ↓'],
         ['Shift+F10', expect.stringMatching(/menu/)],
       ]),
     );

@@ -177,7 +177,7 @@ const KEYS: [string[], string][] = [
   [['Space'], "Open a variable's details"],
   [['↑', '↓'], 'Previous or next assumption card'],
   [['Esc'], 'Close a panel, card or dialog'],
-  [['Alt', '↑', '↓'], 'Move the focused sidebar section up or down'],
+  [['Alt'], 'Move the focused sidebar section, with ↑ or ↓'],
   [['Shift', 'F10'], 'Open the sidebar’s menu, or the focused row’s, as a right-click does'],
   [['Tab'], 'Move to the next control'],
 ];
