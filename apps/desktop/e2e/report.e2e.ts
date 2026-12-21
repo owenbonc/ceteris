@@ -97,6 +97,35 @@ async function educOf(file: string, runId: string): Promise<string> {
   return formatExact(estimate);
 }
 
+/** Copy table, as main hands it to the clipboard, captured instead of reaching the system clipboard. */
+async function copyCaptured(): Promise<{ html: string; text: string }> {
+  const written = await support.captureClipboard(ceteris);
+  await page.locator('.cmp-card').getByRole('button', { name: 'Copy table' }).click();
+  await expect.poll(() => written.evaluate((items) => items.length)).toBe(1);
+  return written.evaluate(async ([item]) => ({ html: item ? await (await item.getType('text/html')).text() : '', text: item ? await (await item.getType('text/plain')).text() : '' }));
+}
+
+/** Copy table through the real system clipboard, putting back what the person at the machine had on it afterwards. */
+async function copyThroughClipboard(): Promise<{ html: string; text: string }> {
+  // Read each form now: the items clipboard.read() returns fetch their data lazily, after the copy has replaced it.
+  const saved = await ceteris.evaluateHandle(async ({ clipboard, ClipboardItem }) => {
+    const items = await clipboard.read();
+    return Promise.all(items.map(async (item) => new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async (type) => [type, await item.getType(type)] as const))))));
+  });
+  try {
+    await page.locator('.cmp-card').getByRole('button', { name: 'Copy table' }).click();
+    return await ceteris.evaluate(async ({ clipboard }) => {
+      const [item] = await clipboard.read();
+      return { html: item ? await (await item.getType('text/html')).text() : '', text: await clipboard.readText() };
+    });
+  } finally {
+    await ceteris.evaluate(async ({ clipboard }, items) => {
+      if (items.length) await clipboard.write(items);
+      else clipboard.clear();
+    }, saved);
+  }
+}
+
 test.beforeAll(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'ceteris-e2e-report-'));
   await mkdir(shots, { recursive: true });
@@ -135,11 +164,7 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   await compare.getByRole('button', { name: 'Test the difference', exact: true }).click();
   await compare.getByRole('button', { name: "Test Run 2's extra terms" }).click();
   await expect(compare.locator('.tl-item')).toContainText(`Test the difference: do tenure and ${LONG} matter together?`, { timeout: 60_000 });
-  await compare.getByRole('button', { name: 'Copy table' }).click();
-  const clip = await ceteris.evaluate(async ({ clipboard }) => {
-    const [item] = await clipboard.read();
-    return { html: item ? await (await item.getType('text/html')).text() : '', text: await clipboard.readText() };
-  });
+  const clip = await (support.intrusive ? copyThroughClipboard() : copyCaptured());
   expect(clip.html).toContain('<table');
   expect(clip.text.split('\n')[0]).toMatch(/^Term\tRun 1/);
   await shoot('compare');

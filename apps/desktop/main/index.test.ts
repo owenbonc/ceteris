@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 const electron = vi.hoisted(() => {
   const listeners = new Map<string, (...args: unknown[]) => void>();
-  const state = { switches: new Set<string>(), userData: '', windows: [] as { calls: string[]; ready: () => void }[] };
+  const state = { switches: new Set<string>(), userData: '', dockHidden: false, windows: [] as { calls: string[]; ready: () => void }[] };
   class BrowserWindow {
     calls: string[] = [];
     ready = () => {};
@@ -27,6 +27,12 @@ const electron = vi.hoisted(() => {
   }
   const app = {
     isPackaged: false,
+    dock: {
+      // Hidden only counts before a window exists, or the Dock would show the app while it opens.
+      hide() {
+        state.dockHidden = state.windows.length === 0;
+      },
+    },
     commandLine: { hasSwitch: (name: string) => state.switches.has(name), appendSwitch() {} },
     setPath(_name: string, value: string) {
       state.userData = value;
@@ -58,17 +64,20 @@ const electron = vi.hoisted(() => {
 vi.mock('electron', () => ({ ...electron.module, default: electron.module }));
 
 const argv = process.argv;
+const platform = process.platform;
+const onPlatform = (value: NodeJS.Platform) => Object.defineProperty(process, 'platform', { value });
 
 beforeEach(() => {
   vi.resetModules();
   electron.listeners.clear();
-  Object.assign(electron.state, { switches: new Set(), userData: mkdtempSync(path.join(tmpdir(), 'ceteris-index-')), windows: [] });
+  Object.assign(electron.state, { switches: new Set(), dockHidden: false, userData: mkdtempSync(path.join(tmpdir(), 'ceteris-index-')), windows: [] });
   process.argv = ['electron'];
   vi.stubEnv('CETERIS_USER_DATA', electron.state.userData);
 });
 
 afterEach(() => {
   process.argv = argv;
+  onPlatform(platform);
   vi.unstubAllEnvs();
 });
 
@@ -85,16 +94,27 @@ async function launch(): Promise<string[]> {
   return window.calls;
 }
 
-test('by default the window shows in front, and a second launch focuses it', async () => {
+test('by default the window shows in front, a second launch focuses it, and the Dock shows the app', async () => {
   expect(await launch()).toEqual(['show', 'focus']);
+  expect(electron.state.dockHidden).toBe(false);
 });
 
 test('under --test-hooks without CETERIS_INACTIVE the window still shows in front', async () => {
   electron.state.switches.add('test-hooks');
   expect(await launch()).toEqual(['show', 'focus']);
+  expect(electron.state.dockHidden).toBe(false);
 });
 
-test('under --test-hooks with CETERIS_INACTIVE the window shows inactive and is never focused', async () => {
+test('under --test-hooks with CETERIS_INACTIVE on macOS the window is never shown or focused, and the Dock is hidden before it exists', async () => {
+  onPlatform('darwin');
+  electron.state.switches.add('test-hooks');
+  vi.stubEnv('CETERIS_INACTIVE', '1');
+  expect(await launch()).toEqual([]);
+  expect(electron.state.dockHidden).toBe(true);
+});
+
+test('under --test-hooks with CETERIS_INACTIVE on Linux the window shows without taking the keyboard and is never focused', async () => {
+  onPlatform('linux');
   electron.state.switches.add('test-hooks');
   vi.stubEnv('CETERIS_INACTIVE', '1');
   expect(await launch()).toEqual(['showInactive']);
@@ -103,4 +123,5 @@ test('under --test-hooks with CETERIS_INACTIVE the window shows inactive and is 
 test('CETERIS_INACTIVE without --test-hooks changes nothing', async () => {
   vi.stubEnv('CETERIS_INACTIVE', '1');
   expect(await launch()).toEqual(['show', 'focus']);
+  expect(electron.state.dockHidden).toBe(false);
 });

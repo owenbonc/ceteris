@@ -18,10 +18,14 @@ export function windowOptions(platform: NodeJS.Platform): BrowserWindowConstruct
 
 type Shown = Pick<BrowserWindow, 'show' | 'showInactive' | 'focus' | 'restore' | 'isMinimized'>;
 
-/** Shows a new window in front with the keyboard; under the harness's inactive hook, behind whatever has it. */
-export function showWindow(window: Shown, inactive: boolean): void {
-  if (inactive) window.showInactive();
-  else window.show();
+/**
+ * Shows a new window in front with the keyboard. Under the harness's inactive hook it never takes the keyboard: on macOS,
+ * where a person sits at the screen, it is never shown; elsewhere it shows behind whatever has the keyboard, since a
+ * never-shown window is proven only on macOS and CI's Linux display is virtual.
+ */
+export function showWindow(window: Shown, inactive: boolean, platform: NodeJS.Platform): void {
+  if (!inactive) window.show();
+  else if (platform !== 'darwin') window.showInactive();
 }
 
 /** Raises the window for a second launch; under the inactive hook it stays where it is. */
