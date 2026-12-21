@@ -409,7 +409,7 @@ function furthest(project: Project): Route {
 let sessions = 0;
 /** The session the last close ended and its project, so a rename queued behind that close still reaches it. */
 let closed: { session: number; projectId: string } | null = null;
-/** Set when a quit couldn't write the project's file, so asking again quits; a close that goes through clears it. */
+/** Set when a quit couldn't close the project, so asking again quits; a close that goes through clears it. */
 let quitFailed = false;
 
 /** The estimand's lock and lock log as its log entries made them, an undone lock taken back (domain.lock, unlock, undoLock). */
@@ -498,7 +498,7 @@ async function closeWithin(ms: number, late: Error): Promise<void> {
       reject(late);
     }, ms);
   });
-  // Settling, the close no longer holds a quit, and its failure is the race's to report.
+  // Once settled it no longer stalls a quit; a failure is the race's to report.
   void closing.then(() => { stalled = false; }, () => { stalled = false; });
   try {
     await Promise.race([closing, timedOut]);
