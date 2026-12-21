@@ -118,6 +118,7 @@ function fakeMain() {
   const sent: { channel: Channel; input: Record<string, unknown> }[] = [];
   const listeners = new Map<AppEvent, (payload: unknown) => void>();
   let closing: Error | null = null;
+  let writing: Error | null = null;
   let opensWith: string[] = [];
   let picked: string | null = null;
   // The files the operating system asked to open, by request id, as main keeps them.
@@ -172,6 +173,7 @@ function fakeMain() {
         copy(input.projectId as string).results[input.runId as string] = input.results;
         return undefined;
       case 'project:write':
+        if (writing) throw writing;
         copy((input.project as Project).id).project = input.project as Project;
         return undefined;
       case 'project:save': {
@@ -274,6 +276,10 @@ function fakeMain() {
     requests,
     closeFails(error: Error | null) {
       closing = error;
+    },
+    /** Every project:write fails with error from now on, as on a disk too full for recipe.json but not for log lines. */
+    writesFail(error: Error | null) {
+      writing = error;
     },
     /** Holds the answers to matching calls until the returned function is called, which fails them when given an error. */
     hold(channel: Channel, when: (input: Record<string, unknown>) => boolean) {
@@ -1084,6 +1090,32 @@ describe('log first', () => {
     await crashAndRestore();
     expect(lockOf(threadId)).toBeNull();
     expect(threadOf(session().project, threadId)).toMatchObject(locks(session().log, threadId));
+  });
+
+  it('reopens no lock on a run the project lost when every write failed, says so once, and the quit message says the changes are lost (rules 2, 6)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    main.writesFail(new Error('disk full'));
+    await expect(store.actions.estimate(threadId, spec(['educ', 'exper']))).rejects.toThrow('disk full');
+    const b = session().log.findLast((e) => e.type === 'run')?.runId ?? '';
+    await expect(store.actions.lock(threadId, b, [], 'exper drives wages')).rejects.toThrow('disk full');
+    main.emit('app:closeRequested');
+    await vi.waitFor(() => {
+      expect(store.useFailure()).toBe('disk full Quit again to leave it: the changes since Ceteris last saved this project aren’t in its working copy, so they are lost.');
+    });
+    main.emit('app:closeRequested');
+    await vi.waitFor(() => {
+      expect(main.sent('app:quit')).toHaveLength(1);
+    });
+    main.writesFail(null);
+    const kept = main.copies.get(session().project.id);
+    expect(kept?.log.some((e) => e.type === 'lock' && e.runId === b)).toBe(true);
+    expect(kept?.project.runs.map((r) => r.id)).toEqual([a]);
+    await crashAndRestore();
+    expect(lockOf(threadId)).toBeNull();
+    expect(store.shownRun(threadId)?.id).toBe(a);
+    expect(session().warnings).toEqual(['The last changes before Ceteris failed to save this project weren’t kept: 1 model estimated then is in its log but not in the project. Estimate it again on Model to have it back.']);
   });
 
   it('shows a result whose look reached the log when the write after it fails, with no second look (rule 5)', async () => {

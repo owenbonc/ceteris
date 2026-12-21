@@ -413,17 +413,30 @@ let closed: { session: number; projectId: string } | null = null;
 /** Set when a quit couldn't close the project, so asking again quits; a close that goes through clears it. */
 let quitFailed = false;
 
+const lostWarning = (lost: number) => {
+  const [models, them] = lost === 1 ? ['1 model estimated then is', 'it'] : [`${String(lost)} models estimated then are`, 'them'];
+  return `The last changes before Ceteris failed to save this project weren’t kept: ${models} in its log but not in the project. Estimate ${them} again on Model to have ${them} back.`;
+};
+
 function enter(saved: OpenedProject, route: Route = landing(saved.project, saved.place)): void {
   sessions++;
   // A run's lookedAt and each estimand's lock are what the log says, so a project write that failed after its entries
   // reached the log reopens as the log has it (rule 2, rule 6).
   const looked = saved.log.reduce((p, e) => (e.type === 'look' ? domain.markLooked(p, e) : p), saved.project);
-  const project = { ...looked, threads: looked.threads.map((t) => ({ ...t, ...domain.locks(saved.log, t.id) })) };
-  const opened = { ...saved, project };
+  const held = new Set(looked.runs.map((r) => r.id));
+  // A lock on a run whose writes all failed is no lock: the project can't show that model, nor put an earlier one in its place.
+  const lockOn = ({ lockedRunId, lockLog }: ReturnType<typeof domain.locks>) => ({ lockLog, lockedRunId: lockedRunId !== null && held.has(lockedRunId) ? lockedRunId : null });
+  const project = { ...looked, threads: looked.threads.map((t) => ({ ...t, ...lockOn(domain.locks(saved.log, t.id)) })) };
+  const lost = new Set(saved.log.flatMap((e) => (e.type === 'run' && !held.has(e.runId) ? [e.runId] : []))).size;
+  const warnings = lost === 0 ? saved.warnings : [...saved.warnings, lostWarning(lost)];
+  const opened = { ...saved, project, warnings };
   theBridge().open(project, opened.log);
   set({ session: opened, route, recoverable: state.recoverable.filter((r) => r.projectId !== opened.project.id) });
   void refreshLibrary();
 }
+
+/** A close whose working-copy write failed: the changes since the last write that went through are in the session alone. */
+class UnsavedError extends Error {}
 
 /**
  * Closes the open project once every change before it has reached the working copy; it never asks (5.11). A failed
@@ -439,7 +452,9 @@ async function close(): Promise<void> {
     if (closing !== sessions) return;
     const { project, path } = current();
     // A change whose own write failed after its entries is in the session alone, and main packs the working copy.
-    await api().invoke('project:write', { project });
+    await api().invoke('project:write', { project }).catch((error: unknown) => {
+      throw new UnsavedError(plainMessage(error), { cause: error });
+    });
     const file = path === null ? null : { analysis: await script(project), versions: await versions() };
     await api().invoke('project:close', { projectId: project.id, file, place });
     closed = { session: closing, projectId: project.id };
@@ -473,7 +488,10 @@ async function quit(): Promise<void> {
   await api().invoke('app:quit');
 }
 
-const unclosed = (error: unknown) => new Error(`${plainMessage(error)} Quit again to leave it: Ceteris keeps your work and offers it back when it next opens.`);
+const unclosed = (error: unknown) =>
+  new Error(
+    `${plainMessage(error)} Quit again to leave it: ${error instanceof UnsavedError ? 'the changes since Ceteris last saved this project aren’t in its working copy, so they are lost.' : 'Ceteris keeps your work and offers it back when it next opens.'}`,
+  );
 
 /**
  * Closes once the project starting or opening and every change before it are done. Past ms it rejects with the stall,
