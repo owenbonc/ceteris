@@ -32,7 +32,7 @@ export function History({ threadId, current, reopened, compared, onCompare, onSt
   const key = usePlaceKey();
   const [picked, setPicked] = useDraft<string[]>(key, 'history:picked', compared ?? []);
   const [noting, setNoting] = useState<string | null>(null);
-  // Said under a start from a run that leaves rows out, while the model it was made under is on screen.
+  // The card's live line after a start from a run that leaves rows out, while the model it was made under is on screen.
   const [said, setSaid] = useState<{ runId: string; text: string } | null>(null);
   const project = session?.project;
   const thread = project?.threads.find((t) => t.id === threadId);
