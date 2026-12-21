@@ -14,7 +14,6 @@ import {
   type DatasetStep,
   type Estimand,
   type EstimandStep,
-  type FrameKey,
   type LogEntry,
   type ModelSpec,
   type Project,
@@ -25,7 +24,7 @@ import {
   type VariableRef,
 } from '@ceteris/contracts';
 import { appMade } from './history';
-import { columnName, datasetColumns, hiddenFrom, refOf, sameRef, termNames, variableName } from './variables';
+import { columnName, refOf, sameRef, termNames, variableName } from './variables';
 
 export { builtFrom, columnName, columnRecipes, datasetColumns, hiddenFrom, refOf, sameRef, termNames, variableName, type BuiltColumn } from './variables';
 export { datasetLabel, projectStage, projectSummary } from './summary';
