@@ -143,8 +143,8 @@ void app.whenReady().then(async () => {
   });
 
   const ses = session.defaultSession;
-  // Off macOS the session's spellchecker fetches hunspell dictionaries from Chromium's CDN (SPEC §6): off everywhere.
-  ses.setSpellCheckerEnabled(false);
+  // Off macOS the spellchecker fetches hunspell dictionaries from Chromium's CDN (SPEC §6); macOS uses the OS's own.
+  if (process.platform !== 'darwin') ses.setSpellCheckerEnabled(false);
   if (requestLog) {
     ses.on('spellcheck-dictionary-download-begin', (_event, language) => {
       appendFileSync(requestLog, `spellcheck-dictionary-download-begin ${language}\n`);

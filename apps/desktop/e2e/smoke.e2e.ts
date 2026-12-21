@@ -43,8 +43,9 @@ test('the built app opens, its engine reports ready, and nothing is requested ou
   expect(await page.evaluate(() => (globalThis as PageGlobal).ceteris.invoke('app:info'))).toMatchObject({ electron: '45.7.0' });
   // The suite exercises the app as installers ship it (criterion 25).
   expect(await ceteris.evaluate(({ app }) => app.isPackaged)).toBe(true);
-  // A spellchecker left on would fetch dictionaries off macOS; any download it starts is in the request log below.
-  expect(await ceteris.evaluate(({ session }) => session.defaultSession.isSpellCheckerEnabled())).toBe(false);
+  // macOS checks spelling with the OS's own dictionaries; elsewhere a spellchecker left on would fetch them, and any
+  // download it starts is in the request log below.
+  expect(await ceteris.evaluate(({ session }) => session.defaultSession.isSpellCheckerEnabled())).toBe(process.platform === 'darwin');
   const settings = { explanations: 'loud', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} } as unknown as Settings;
   const malformed = page.evaluate((input) => (globalThis as PageGlobal).ceteris.invoke('settings:set', input), settings);
   await expect(malformed).rejects.toThrow('explanations');
