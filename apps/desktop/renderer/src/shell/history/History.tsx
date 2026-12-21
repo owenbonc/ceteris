@@ -32,6 +32,8 @@ export function History({ threadId, current, reopened, compared, onCompare, onSt
   const key = usePlaceKey();
   const [picked, setPicked] = useDraft<string[]>(key, 'history:picked', compared ?? []);
   const [noting, setNoting] = useState<string | null>(null);
+  // Said under a start from a run that leaves rows out, while the model it was made under is on screen.
+  const [said, setSaid] = useState<{ runId: string; text: string } | null>(null);
   const project = session?.project;
   const thread = project?.threads.find((t) => t.id === threadId);
   const runs = project?.runs.filter((r) => r.threadId === threadId) ?? [];
@@ -68,6 +70,7 @@ export function History({ threadId, current, reopened, compared, onCompare, onSt
       }
     >
       <p className="hist-said" aria-live="polite">
+        {said?.runId === current && !reopened && said.text}
         {reopened && `Reopened Run ${String(runs.findIndex((r) => r.id === current) + 1)}: the same model, so nothing was run again.`}
       </p>
       <ul className="hist-list">
@@ -107,6 +110,8 @@ export function History({ threadId, current, reopened, compared, onCompare, onSt
                     size="sm"
                     label={`Start the next change from Run ${n}`}
                     onClick={() => {
+                      const parent = run.spec.excludeRows?.length ? runs.find((r) => r.id === run.parentId) : undefined;
+                      setSaid(parent ? { runId: parent.id, text: `Rows left out stay in Robustness. The equation starts from Run ${String(number(parent))}.` } : null);
                       onStart(run);
                     }}
                   />

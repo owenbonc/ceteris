@@ -995,8 +995,10 @@ describe('Model', () => {
     expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 1:/);
     expect(line()).toEqual(['educ', 'exper']);
     expect(screen.getByRole('button', { name: /Next: Check/ })).toBeTruthy();
+    expect(screen.getByText('Rows left out stay in Robustness. The equation starts from Run 1.')).toBeTruthy();
     // Run 3 is the locked model under HC0: its SE type comes into the draft, and estimating it makes it the user's own.
     await user.click(screen.getByRole('button', { name: 'Start the next change from Run 3' }));
+    expect(screen.queryByText(/Rows left out/)).toBeNull();
     expect(store.shownRun(threadId)?.id).toBe(a);
     expect(await screen.findByText(/Equation changed since Run 1\. Showing Run 1\./)).toBeTruthy();
     await estimate();
@@ -1010,6 +1012,7 @@ describe('Model', () => {
     await user.click(screen.getByRole('button', { name: 'Start the next change from Run 2' }));
     expect(store.shownRun(threadId)?.id).toBe(a);
     expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 1:/);
+    expect(screen.getByText('Rows left out stay in Robustness. The equation starts from Run 1.')).toBeTruthy();
   });
 
   test('switching back to a run reads its stored tests without writing the project', async () => {
