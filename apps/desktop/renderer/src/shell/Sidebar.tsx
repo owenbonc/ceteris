@@ -595,9 +595,11 @@ function Expanded({
       attempt(actions.setSidebarLayout({ first }));
       return;
     }
-    // Saved at once; only the flip on screen waits for the slide's frame.
-    attempt(actions.setSidebarLayout({ first }, (flip) => { transition('swap', flip); }));
-    say(movedWords(first));
+    // Said as the sections move, so a refused move says nothing.
+    attempt(actions.setSidebarLayout({ first }, (flip) => {
+      say(movedWords(first));
+      transition('swap', flip);
+    }));
   };
   const moveSection = (section: Section, up: boolean) => { putFirst(up ? section : other(section), true); };
 

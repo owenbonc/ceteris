@@ -1634,6 +1634,20 @@ describe('the library and settings', () => {
     expect(store.useSettings().explanations).toBe('concise');
   });
 
+  it('writes nothing over the stored sidebar layout while it is unread, saying so, and moves nothing on screen', async () => {
+    const fail = main.hold('sidebar:get', () => true);
+    const shown = store.useSidebarLayout();
+    fail(new Error('sidebar.json is unreadable.'));
+    await vi.waitFor(() => {
+      expect(store.useFailure()).toBe('sidebar.json is unreadable.');
+    });
+    const flip = vi.fn((show: () => void) => { show(); });
+    await expect(store.actions.setSidebarLayout({ sort: 'name' }, flip)).rejects.toThrow('Ceteris hasn’t been able to read your sidebar layout, so it left it as it was.');
+    expect(flip).not.toHaveBeenCalled();
+    expect(main.sent('sidebar:set')).toEqual([]);
+    expect(store.useSidebarLayout()).toEqual(shown);
+  });
+
   it('reads the settings even when another start-up read fails', async () => {
     const fail = main.hold('project:recoverable', () => true);
     store.useTipsDone();

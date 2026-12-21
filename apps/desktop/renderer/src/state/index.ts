@@ -189,6 +189,8 @@ function current(): Session {
 }
 
 let loading = false;
+// Whether the layout is main's answer, so a failed read's start layout never overwrites the stored one.
+let sidebarRead = false;
 
 /** Settings, the recent list, groups and crash leftovers, read once when the first screen subscribes, each on its own. */
 function load(): void {
@@ -200,6 +202,7 @@ function load(): void {
     void pruneViews().catch(actions.fail);
   }, actions.fail);
   api().invoke('sidebar:get').then((sidebar) => {
+    sidebarRead = true;
     set({ sidebar, sidebarShown: sidebar });
   }, actions.fail);
   api().invoke('project:recoverable').then((recoverable) => {
@@ -693,9 +696,10 @@ export const actions = {
 
   /**
    * Saves the layout at once; show puts it on screen, at once unless the caller holds that for a slide's frame. A layout
-   * main fails to keep goes back, on screen too.
+   * main fails to keep goes back, on screen too. Refused while the layout is unread, as setSettings is.
    */
   async setSidebarLayout(change: Partial<SidebarLayout>, show = (flip: () => void) => { flip(); }): Promise<void> {
+    if (!sidebarRead) throw new Error('Ceteris hasn’t been able to read your sidebar layout, so it left it as it was.');
     const before = state.sidebar;
     const sidebar = { ...before, ...change };
     set({ sidebar });
