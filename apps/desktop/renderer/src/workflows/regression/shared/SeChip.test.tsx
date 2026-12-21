@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The SE chip while a change is estimated: it keeps its focus and no key or click opens its menu.
+// The SE chip while a change is estimated: no key or click opens its menu.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, test } from 'vitest';
