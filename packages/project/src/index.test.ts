@@ -18,6 +18,7 @@ import {
   editEstimand,
   findRun,
   findRunNow,
+  lastLock,
   lock,
   markLooked,
   nests,
@@ -685,6 +686,8 @@ describe('locking', () => {
         { at: at(7), runId: 'B', openCards: [], reason: 'tenure affects both' },
       ],
     });
+    const thread = threadOf(story.project, 't1');
+    expect([lastLock(thread, 'A')?.openCards, lastLock(thread, 'B')?.at, lastLock(thread, 'C'), lastLock(thread, null)]).toEqual([['mlr4'], at(7), undefined, undefined]);
   });
 
   it('does nothing when the model is already locked, or already unlocked', () => {

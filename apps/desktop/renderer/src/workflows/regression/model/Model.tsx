@@ -4,7 +4,7 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, LogEntry, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
-import { appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, frameOf, refOf, runName, sameRef, sameValue, specNow, variableName } from '@ceteris/project';
+import { appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, frameOf, lastLock, refOf, runName, sameRef, sameValue, specNow, variableName } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, useSession, useShownRun } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
@@ -700,7 +700,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           note={
             locked?.lookedAt && (
               <span className="muted">
-                <Icon name="lock" small /> Locked {clock(thread.lockLog.findLast((e) => e.runId === locked.id)?.at ?? locked.lookedAt)}
+                <Icon name="lock" small /> Locked {clock(lastLock(thread, locked.id)?.at ?? locked.lookedAt)}
               </span>
             )
           }

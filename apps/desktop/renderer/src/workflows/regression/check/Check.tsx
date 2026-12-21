@@ -2,7 +2,7 @@
 // precision beside Lock and see result, the app's one reveal path from a step (rule 5). Nothing here reads a hidden
 // number: the run's view carries none before the lock, and only actions.lock reveals.
 import type { CleanBlock, Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TermRecipe, TestKind, Thread } from '@ceteris/contracts';
-import { builtFrom, columnName, columnRecipes, datasetColumns, variableName } from '@ceteris/project';
+import { builtFrom, columnName, columnRecipes, datasetColumns, lastLock, variableName } from '@ceteris/project';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { actions, engine, useSession, useSettings, useShownRun } from '../../../state';
 import { Button, cx, IconButton, Tip } from '../../../ui/buttons';
@@ -284,7 +284,7 @@ function CheckStep({
 
   const focusCoef = view?.coefs.find((c) => c.term === focus);
   const precision = focusCoef && view && { label: focusCoef.hc3 ? 'HC3' : seName(view.seType), mde: view.mde };
-  const lockedAt = thread.lockLog.findLast((entry) => entry.runId === run.id)?.at;
+  const lockedAt = lastLock(thread, run.id)?.at;
 
   return (
     <>

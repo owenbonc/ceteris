@@ -1,7 +1,7 @@
 // What Result and Robustness share: they show the estimand's locked model (thread.lockedRunId) and nothing else, say
 // what they need when there is none (4.2), and end in the same bar.
 import type { Dataset, ModelSpec, Project, Run, Thread } from '@ceteris/contracts';
-import { frameOf, variableName } from '@ceteris/project';
+import { frameOf, lastLock, variableName } from '@ceteris/project';
 import type { ReactNode } from 'react';
 import { actions } from '../../../state';
 import { Button } from '../../../ui/buttons';
@@ -49,7 +49,7 @@ export function NoLockedModel({ threadId }: { threadId: string }) {
 
 /** Unlock on the left with when the model was locked, the step's way back and its Next at the right. */
 export function LockedBar({ thread, children }: { thread: Thread; children: ReactNode }) {
-  const at = thread.lockLog.findLast((entry) => entry.runId === thread.lockedRunId)?.at;
+  const at = lastLock(thread, thread.lockedRunId)?.at;
   return (
     <DecisionBar
       back={

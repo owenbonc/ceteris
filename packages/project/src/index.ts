@@ -822,6 +822,10 @@ export function lock(
   };
 }
 
+/** The run's last lock in the estimand's lock log: when, with the cards left open and any reason; none for no run. */
+export const lastLock = (thread: Pick<Thread, 'lockLog'>, runId: string | null): Thread['lockLog'][number] | undefined =>
+  runId === null ? undefined : thread.lockLog.findLast((entry) => entry.runId === runId);
+
 export function unlock(project: Project, { threadId, now }: { threadId: string; now: string }): Change {
   const { lockedRunId } = threadOf(project, threadId);
   if (lockedRunId === null) return unchanged(project);

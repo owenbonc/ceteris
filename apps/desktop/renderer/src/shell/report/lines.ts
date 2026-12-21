@@ -1,6 +1,6 @@
 // The report's lines in words (5.10): the log-derived label and marking, tests, Clean blocks and each run's part.
 import type { CleanBlock, Estimand, TestRequest, Thread } from '@ceteris/contracts';
-import type { EstimandMarking, ModelLabel } from '@ceteris/project';
+import { lastLock, type EstimandMarking, type ModelLabel } from '@ceteris/project';
 import { dateAndTime, formatPercent } from '../../ui/format';
 import { questionOf } from '../../workflows/regression/shared';
 
@@ -53,7 +53,7 @@ export function roleOf(
   thread: Pick<Thread, 'lockedRunId' | 'robustness' | 'lockLog'>,
   number: (runId: string) => number,
 ): string {
-  const lockedAt = thread.lockLog.filter((entry) => entry.runId === runId).at(-1)?.at;
+  const lockedAt = lastLock(thread, runId)?.at;
   const rowOf = Object.entries(thread.robustness).flatMap(([lockedId, rows]) => (rows.some((row) => row.runId === runId) ? [lockedId] : []));
   return [
     thread.lockedRunId === runId ? 'Reported model, shown above' : lockedAt && `Locked ${dateAndTime(lockedAt)}, then changed`,
