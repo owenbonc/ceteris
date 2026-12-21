@@ -853,14 +853,6 @@ h2.hf {
   align-items: center;
   gap: 10px;
 }
-.placeholder {
-  max-width: 640px;
-}
-.placeholder p {
-  padding: var(--space-4) 18px;
-  overflow-wrap: anywhere;
-}
-
 /* ---------- settings ---------- */
 .settings {
   flex: 1;
