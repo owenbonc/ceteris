@@ -581,6 +581,26 @@ describe('the engine in Pyodide', () => {
     });
   });
 
+  it('reads in log points a detectable percentage too large for a number: 400 rows of a rate in [1e-6, 5e-6] under a logged outcome', async () => {
+    const engineClient = client(noRestore);
+    // Deterministic stand-ins for uniform draws, so the CSV is the same on every run.
+    const draw = (i: number, k: number) => ((Math.sin(i * 12.9898 + k * 78.233) * 43758.5453) % 1 + 1) % 1;
+    const lines = Array.from({ length: 400 }, (_, i) => `${String(1e-6 + 4e-6 * draw(i, 1))},${String(draw(i, 2))},${String(draw(i, 3))}`);
+    const bytes = new TextEncoder().encode(['rate,z,lwage', ...lines].join('\n'));
+    const meta = await engineClient.request('loadDataset', { name: 'rates.csv', format: 'csv', bytes });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    const result = await engineClient.request('estimate', {
+      key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash },
+      spec: { outcome: 'lwage', regressors: ['rate', 'z'], se: 'HC1' },
+      smallSample: false,
+      focus: 'rate',
+      recipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} } },
+    });
+    expect(result.mde.unit).toBe('level');
+    expect(Number.isFinite(Math.expm1(result.mde.value))).toBe(false);
+    expect(result.mde.value).toBeCloseTo(2.8 * result.mde.se, 6);
+  });
+
   it('answers a request the engine can’t take with a typed error', async () => {
     const response: unknown = JSON.parse(await engine.handle({ id: '9', type: 'rows', payload: { key: {}, offset: 0, limit: 5 } }));
     expect(response).toMatchObject({ id: '9', ok: false, error: { kind: 'bad-request' } });

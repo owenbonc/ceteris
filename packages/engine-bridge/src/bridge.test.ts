@@ -985,6 +985,18 @@ describe('the project file', () => {
     expect(records.at(-1)?.[1].tests).toEqual([{ request: joint(['educ']), result: expect.objectContaining({ hc3: expect.any(Object) as unknown }) as unknown }]);
   });
 
+  it('fits a run once when its first estimate and a test race, and records the test with that fit', async () => {
+    const { bridge, engine, records } = setup();
+    const project = makeProject([makeRun('A')]);
+    const release = engine.gate('estimate');
+    const view = bridge.estimate(project, 'A');
+    const tested = bridge.test(project, 'A', joint(['exper']));
+    release();
+    await Promise.all([view, tested]);
+    expect(engine.calls.filter((type) => type === 'estimate')).toHaveLength(1);
+    expect(records.at(-1)?.[1].tests).toEqual([{ request: joint(['exper']), result: expect.objectContaining({ test: 'joint' }) as unknown }]);
+  });
+
   it('retries a run whose record failed, and holds it only once recorded', async () => {
     let fail = true;
     const { bridge, engine, records } = setup({ record: () => (fail ? Promise.reject(new Error('disk full')) : Promise.resolve()) });
