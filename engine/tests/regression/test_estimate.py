@@ -609,9 +609,9 @@ def test_a_row_far_out_on_a_regressor_that_alone_fixes_its_slope_is_refused_nami
     rng = np.random.default_rng(3)
     frame = pd.DataFrame({"income": rng.normal(60, 15, 40), "y": rng.normal(size=40)})
     frame.loc[7, "income"] = 9_999_999
-    with pytest.raises(EngineError) as raised:
+    with pytest.raises(Exception) as raised:
         estimate(frame, {"outcome": "y", "regressors": ["income"], "se": "HC1"}, focus="income", small_sample=False)
-    assert raised.value.kind == "bad-request"
+    assert isinstance(raised.value, EngineError) and raised.value.kind == "bad-request", raised.value
     assert raised.value.message.startswith(
         "The model fits row 7 exactly (leverage 1): income can't be estimated from the other rows"
     )
@@ -621,7 +621,8 @@ def test_a_row_far_out_on_a_regressor_that_alone_fixes_its_slope_is_refused_nami
 def test_an_infinite_value_in_a_model_variable_is_refused_naming_the_column_and_its_rows(wage1, cell):
     frame = wage1.astype({"exper": float})
     frame.loc[[3, 8], "exper"] = cell
-    with pytest.raises(EngineError) as raised:
+    # Any exception, so a LinAlgError from the fit fails the assertion below rather than the test's run.
+    with pytest.raises(Exception) as raised:
         estimate(frame, spec("HC1", ["educ", "exper"]), focus="educ", small_sample=False)
-    assert raised.value.kind == "bad-request"
+    assert isinstance(raised.value, EngineError) and raised.value.kind == "bad-request", raised.value
     assert raised.value.message.startswith("exper is infinite in rows 3 and 8")
