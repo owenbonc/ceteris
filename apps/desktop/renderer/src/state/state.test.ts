@@ -1514,6 +1514,14 @@ describe('saving and reopening', () => {
     expect(engine.of('estimate')).toHaveLength(fits + 1);
   });
 
+  it('builds the saved script in Save’s turn, from the project a change asked for just before it left', async () => {
+    await ready();
+    const renaming = store.actions.renameProject('Renamed just before saving');
+    await store.actions.saveProject(false);
+    await renaming;
+    expect(engine.of('exportPython').map((p) => (p.project as Project).name)).toEqual(['Renamed just before saving']);
+  });
+
   it('still saves when the engine’s message spans lines, every line of it a comment, so no text of it runs as Python', async () => {
     await ready();
     engine.intercept((type) => type === 'exportPython', () => Promise.reject(new Error('first\r\nsecond\rthird\nprint("ran")')));

@@ -553,9 +553,10 @@ export const actions = {
 
   /** as: always ask where, for Save As; saved as another file, the project carries on under that file's new id. */
   async saveProject(as: boolean): Promise<void> {
-    const [analysis, running] = await Promise.all([script(current().project), versions()]);
     await queued(async () => {
-      const saved = await api().invoke('project:save', { projectId: current().project.id, as, analysis, versions: running });
+      const { project } = current();
+      const [analysis, running] = await Promise.all([script(project), versions()]);
+      const saved = await api().invoke('project:save', { projectId: project.id, as, analysis, versions: running });
       const session = current();
       if (saved) set({ session: { ...session, project: { ...session.project, id: saved.projectId }, path: saved.path } });
     });
