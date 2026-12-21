@@ -43,6 +43,8 @@ test('the built app opens, its engine reports ready, and nothing is requested ou
   expect(await page.evaluate(() => (globalThis as PageGlobal).ceteris.invoke('app:info'))).toMatchObject({ electron: '45.7.0' });
   // The suite exercises the app as installers ship it (criterion 25).
   expect(await ceteris.evaluate(({ app }) => app.isPackaged)).toBe(true);
+  // A spellchecker left on would fetch dictionaries off macOS; any download it starts is in the request log below.
+  expect(await ceteris.evaluate(({ session }) => session.defaultSession.isSpellCheckerEnabled())).toBe(false);
   const settings = { explanations: 'loud', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} } as unknown as Settings;
   const malformed = page.evaluate((input) => (globalThis as PageGlobal).ceteris.invoke('settings:set', input), settings);
   await expect(malformed).rejects.toThrow('explanations');
@@ -68,7 +70,7 @@ test('the window refuses navigation, new windows and permission requests', async
   expect(await page.evaluate(() => (globalThis as PageGlobal).Notification.requestPermission())).toBe('denied');
 });
 
-test('every app:// answer carries the CSP, and a malformed path gets 400', async () => {
+test('every app:// answer carries the CSP, a malformed path gets 400, and one outside the web root 404', async () => {
   const answer = (url: string) =>
     page.evaluate(async (target) => {
       const response = await fetch(target);
@@ -78,4 +80,6 @@ test('every app:// answer carries the CSP, and a malformed path gets 400', async
   expect(await answer('app://ceteris/index.html')).toEqual({ status: 200, csp });
   expect(await answer('app://ceteris/missing.js')).toEqual({ status: 404, csp });
   expect(await answer('app://ceteris/%E0%A4%A')).toEqual({ status: 400, csp });
+  // Encoded slashes survive URL parsing, so only the web-root guard stops this reaching /etc/passwd.
+  expect(await answer(`app://ceteris/${'..%2f'.repeat(20)}etc%2fpasswd`)).toEqual({ status: 404, csp });
 });

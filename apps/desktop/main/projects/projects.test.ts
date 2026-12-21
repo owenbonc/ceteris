@@ -478,6 +478,12 @@ describe('the working copy', () => {
     await expect(invoke('project:create', { project: { ...other, id: '../escape' }, groupId: null })).rejects.toThrow('project id');
   });
 
+  it('refuses to read a dataset whose bytes were changed in the working copy, naming it', async () => {
+    await started();
+    await writeFile(path.join(userData, 'working', 'p1', 'data', hash, 'wage1.csv'), 'wage,lwage,educ,exper\n9.99,2.302,16,2\n');
+    await expect(invoke('project:readData', { projectId: 'p1', hash })).rejects.toThrow('wage1.csv no longer matches its SHA-256 hash');
+  });
+
   it('is never started over: creating a project whose id has a working copy is refused and changes nothing', async () => {
     const { project, entries } = await started();
     const group = await invoke('groups:create', { name: 'Dissertation' });
