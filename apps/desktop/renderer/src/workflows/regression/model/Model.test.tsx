@@ -1005,6 +1005,25 @@ describe('Model', () => {
     });
   });
 
+  test('the focus return never takes focus from a control the user moved to while the SE change was estimated', async () => {
+    show(await ready());
+    await add('exper');
+    await estimate();
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'estimate', until: gate.promise };
+    await pickSe('HC0');
+    const next = screen.getByRole('button', { name: 'Next: Check' });
+    act(() => {
+      next.focus();
+    });
+    gate.resolve(undefined);
+    held = null;
+    await waitFor(() => {
+      expect(seChip().getAttribute('aria-label')).toMatch(/^Standard error type: HC0/);
+    });
+    expect(document.activeElement).toBe(next);
+  });
+
   test('changing the SE type of a locked model unlocks it and shows the new run: its estimate and R², no t, p, CI or F (rule 10)', async () => {
     const threadId = await ready();
     const first = show(threadId);
