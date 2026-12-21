@@ -4,7 +4,7 @@
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { MAIN, fakeBridge, hash, page, ready, secrets, setUp, show, state, type Kit } from './fake';
+import { MAIN, fakeBridge, hash, page, ready, secrets, setUp, show, state, type Kit } from './fake.test-util';
 
 vi.mock('@ceteris/engine-bridge', (original) => fakeBridge(original as never));
 

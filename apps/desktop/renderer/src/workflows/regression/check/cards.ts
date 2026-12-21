@@ -1,7 +1,7 @@
 // Check's assumption cards (5.6) as plain data and rules: the catalogue, each card's status, the cards a lock leaves open
 // and what a lock would say (4.3). Statistics and every test's verdict come from the engine.
 import type { CardState, LogEntry, TestKind, TestView } from '@ceteris/contracts';
-import { modelLabel, type ModelLabel } from '@ceteris/project';
+import { modelLabel, threadLog, type ModelLabel } from '@ceteris/project';
 import type { Status } from '../../../ui/status';
 
 export type CardId = 'mlr1' | 'mlr2' | 'mlr3' | 'mlr4' | 'mlr5' | 'mlr6' | 'influence';
@@ -99,10 +99,8 @@ export function openCards(context: Parameters<typeof cardStatus>[1]): CardId[] {
   });
 }
 
-const ofThread = (log: LogEntry[], threadId: string) => log.filter((entry) => 'threadId' in entry && entry.threadId === threadId);
-
 /** No result of the estimand has been shown yet: its next lock is its first look (4.3). */
-export const firstLook = (log: LogEntry[], threadId: string) => !ofThread(log, threadId).some((entry) => entry.type === 'look');
+export const firstLook = (log: LogEntry[], threadId: string) => !threadLog(log, threadId).some((entry) => entry.type === 'look');
 
 /** The 5.10 label the run would carry if this lock's model is the one reported. */
 export function labelIfLocked(log: LogEntry[], threadId: string, runId: string): ModelLabel | null {
@@ -115,6 +113,6 @@ export function labelIfLocked(log: LogEntry[], threadId: string, runId: string):
  * model locked at the first look is no switch, since it stays pre-specified (5.10).
  */
 export function asksWhySwitch(log: LogEntry[], threadId: string, runId: string): boolean {
-  const last = ofThread(log, threadId).findLast((entry) => entry.type === 'lock')?.runId;
+  const last = threadLog(log, threadId).findLast((entry) => entry.type === 'lock')?.runId;
   return !firstLook(log, threadId) && last !== runId && labelIfLocked(log, threadId, runId)?.kind !== 'pre-specified';
 }

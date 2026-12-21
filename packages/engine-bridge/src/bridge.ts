@@ -170,6 +170,11 @@ export class Bridge {
     return helperView(helperTerms(helper), this.#visibility(context), result, hidden);
   }
 
+  /** Rule 5's hidden set for the run, the one its views mask, which no picker or control list outside Result offers. */
+  hidden(project: Project, runId: string): Promise<Set<string>> {
+    return this.#hidden(contextOf(project, runId), this.#session);
+  }
+
   /** The only way a hidden number reaches the UI: logs the run's first look, then returns its full view. */
   async reveal(runId: string): Promise<RunView> {
     const session = this.#session;

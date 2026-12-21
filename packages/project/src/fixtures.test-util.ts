@@ -43,9 +43,9 @@ export class Story {
     return this.apply(recordRun(this.project, { run, clean: [], terms: [], n, now: at(minute) }));
   }
   /** A run the app makes for a standard robustness row of the locked model, as the store's estimateAlternative does. */
-  standardRun(threadId: string, runId: string, regressors: string[], minute: number, se: Exclude<ModelSpec['se'], 'cluster'>): this {
+  standardRun(threadId: string, runId: string, regressors: string[], minute: number, se: Exclude<ModelSpec['se'], 'cluster'>, excludeRows?: number[]): this {
     const parentId = this.project.threads.find((t) => t.id === threadId)?.lockedRunId ?? undefined;
-    const spec: ModelSpec = { outcome: 'lwage', regressors, se };
+    const spec: ModelSpec = { outcome: 'lwage', regressors, se, ...(excludeRows && { excludeRows }) };
     const run: Run = { id: runId, threadId, createdAt: at(minute), spec, pipelineHash: hash('b'), recipeHash: hash('c'), tests: [], ...(parentId && { parentId }) };
     return this.apply(addRun(this.project, { run, clean: [], terms: [], now: at(minute), standard: true }));
   }
@@ -54,7 +54,7 @@ export class Story {
   }
   /** Lock and see result, as the store does it: the lock entry, then the bridge's look for a run not yet looked at. */
   lock(threadId: string, runId: string, minute: number): this {
-    this.apply(lock(this.project, { threadId, runId, openCards: [], now: at(minute) }));
+    this.apply(lock(this.project, { threadId, runId, openCards: [], now: at(minute), log: this.log }));
     if (!this.log.some((e) => e.type === 'look' && e.runId === runId)) this.log.push({ type: 'look', at: at(minute), runId, threadId });
     return this;
   }

@@ -173,6 +173,7 @@ async function seed(): Promise<string> {
     runId: 'run2',
     openCards: [],
     now: at(8),
+    log: entries,
   });
   project = markLooked(locked.project, { runId: 'run2', at: at(8) });
   entries.push(...locked.entries, {

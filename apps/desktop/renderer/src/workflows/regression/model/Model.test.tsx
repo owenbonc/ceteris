@@ -48,6 +48,8 @@ let held: Promise<void> | null = null;
 let focus = 'educ';
 // The regressors the engine finds are exactly 0 and 1.
 let zeroOne = ['female'];
+// The columns the engine finds are built from the variable of interest row by row, with no recipe recorded (5.1).
+let inferred: string[] = [];
 const FAILS = { kind: 'bad-request' as const, message: 'Cluster-robust SEs need more clusters than slopes.' };
 const REFUSED = { kind: 'bad-request' as const, message: 'female is the same for every row left.' };
 function engine(type: string, payload: Record<string, unknown>): unknown {
@@ -157,7 +159,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       };
     }
     case 'builtFromFocus':
-      return { built: [], releasable: [] };
+      return { built: inferred.filter((name) => !(payload.released as string[]).includes(name)), releasable: [] };
     case 'runTest': {
       const test = payload.test as TestRequest;
       return {
@@ -258,6 +260,7 @@ beforeEach(async () => {
   n = 526;
   focus = 'educ';
   zeroOne = ['female'];
+  inferred = [];
   explanations = 'concise';
   writes = 0;
   asked = [];
@@ -491,6 +494,20 @@ describe('Model', () => {
       .getAllByRole('button')
       .map((b) => b.textContent);
     expect(offered).toEqual(['exper', 'tenure']);
+  });
+
+  test('the specification test builder never offers a column the data show is built from the variable of interest, with no recipe recorded (rule 5, 5.1)', async () => {
+    inferred = ['tenure'];
+    show(await ready());
+    await add('exper');
+    await add('tenure');
+    await estimate();
+    await userEvent.setup().click(screen.getByRole('button', { name: /Do several terms matter together/ }));
+    const builder = screen.getByRole('dialog', { name: 'New test' });
+    const offered = within(within(builder).getByRole('group', { name: 'Terms' }))
+      .getAllByRole('button')
+      .map((b) => b.textContent);
+    expect(offered).toEqual(['exper']);
   });
 
   test('the HC3 column shows from the first model under 250 rows, never beside a clustered one', async () => {
@@ -958,6 +975,44 @@ describe('Model', () => {
     await store.actions.unlock(threadId);
     show(threadId);
     expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 1:/);
+  });
+
+  test('History’s start from a row the app made brings back its equation beside the locked model, never the row itself (5.6, rule 3)', async () => {
+    const threadId = await ready();
+    const spec: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'HC1' };
+    const a = (await store.actions.estimate(threadId, spec)).run.id;
+    await store.actions.lock(threadId, a, []);
+    for (const row of [{ ...spec, excludeRows: [7, 9] }, { ...spec, se: 'HC0' as const }]) {
+      const run = await store.actions.estimateAlternative(threadId, a, row, true);
+      if (!run) throw new Error('no row');
+      await store.actions.promote(threadId, a, run.id, true);
+    }
+    show(threadId);
+    const user = userEvent.setup();
+    // Run 2 leaves out the influential rows: its equation is the locked model's, which stays on screen, ready for Check.
+    await user.click(await screen.findByRole('button', { name: 'Start the next change from Run 2' }));
+    expect(store.shownRun(threadId)?.id).toBe(a);
+    expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 1:/);
+    expect(line()).toEqual(['educ', 'exper']);
+    expect(screen.getByRole('button', { name: /Next: Check/ })).toBeTruthy();
+    expect(screen.getByText('Rows left out stay in Robustness. The equation starts from Run 1.')).toBeTruthy();
+    // Run 3 is the locked model under HC0: its SE type comes into the draft, and estimating it makes it the user's own.
+    await user.click(screen.getByRole('button', { name: 'Start the next change from Run 3' }));
+    expect(screen.queryByText(/Rows left out/)).toBeNull();
+    expect(store.shownRun(threadId)?.id).toBe(a);
+    expect(await screen.findByText(/Equation changed since Run 1\. Showing Run 1\./)).toBeTruthy();
+    await estimate();
+    await waitFor(() => {
+      expect(seChip().textContent).toMatch(/HC0/);
+    });
+    expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 3:/);
+    // With nothing locked and a later model on screen, the row still comes back beside the model it was made under.
+    await act(() => store.actions.unlock(threadId));
+    await act(() => store.actions.estimate(threadId, { ...spec, regressors: ['educ', 'exper', 'tenure'] }));
+    await user.click(screen.getByRole('button', { name: 'Start the next change from Run 2' }));
+    expect(store.shownRun(threadId)?.id).toBe(a);
+    expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 1:/);
+    expect(screen.getByText('Rows left out stay in Robustness. The equation starts from Run 1.')).toBeTruthy();
   });
 
   test('switching back to a run reads its stored tests without writing the project', async () => {

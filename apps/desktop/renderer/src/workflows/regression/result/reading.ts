@@ -62,9 +62,10 @@ export function sizeOf({ coef, helpers, focus, outcome, level, focusLevel, binar
   if (!helper) return `${signed(coef.estimate)} ${outcome} ${held}`;
   const { request, view } = helper;
   if (view.kind !== 'logs') {
-    // With a logged outcome the engine's exact percentage change leads; with both logged the combination is an elasticity.
+    // With a logged outcome the engine's exact percentage change of the level leads, and where it is too large for a
+    // number, log points of the outcome, as the detectable effect reads then; with both logged it is an elasticity.
     const amount = (x: Combination) => (x.exact ? signed(x.exact.estimate, formatPercentage) : signed(x.estimate, view.form === 'log-log' ? formatPercentage : formatValue));
-    const unit = view.form === 'log-level' || view.form === 'log-log' ? level : outcome;
+    const unit = (x: Combination) => (x.exact || view.form === 'log-log' ? level : outcome);
     const per = perPercent(view.form) ? `per 1% more ${focusLevel}` : one;
     const mean = request.kind !== 'logs' && request.at === undefined ? ' (its mean)' : '';
     if (view.kind === 'interaction' && request.kind === 'interaction') {
@@ -72,12 +73,14 @@ export function sizeOf({ coef, helpers, focus, outcome, level, focusLevel, binar
       if (!first) return `${signed(coef.estimate)} ${outcome} ${held}`;
       // A 0/1 variable reads at both of its values: "… at female = 0, +0.050 at female = 1".
       const at = (x: number) => `at ${request.by} = ${atText(x)}`;
-      return [`${amount(first)} ${unit} ${per} ${at(first.at)}${mean}`, ...rest.map((e) => `${amount(e)} ${at(e.at)}`)].join(', ');
+      // A later value names its unit only when it differs from the first's: the engine left one exact change out.
+      const named = (e: Combination) => (unit(e) === unit(first) ? amount(e) : `${amount(e)} ${unit(e)}`);
+      return [`${amount(first)} ${unit(first)} ${per} ${at(first.at)}${mean}`, ...rest.map((e) => `${named(e)} ${at(e.at)}`)].join(', ');
     }
-    if (view.kind === 'quadratic' && request.kind === 'quadratic') return `${amount(view.marginal)} ${unit} ${per} at ${focus} = ${atText(view.at)}${mean}`;
+    if (view.kind === 'quadratic' && request.kind === 'quadratic') return `${amount(view.marginal)} ${unit(view.marginal)} ${per} at ${focus} = ${atText(view.at)}${mean}`;
   }
   if (view.kind === 'logs') {
-    if (view.form === 'log-level') return `${signed((view.exact ?? view.effect).estimate, formatPercentage)} ${level} ${held}`;
+    if (view.form === 'log-level') return view.exact ? `${signed(view.exact.estimate, formatPercentage)} ${level} ${held}` : `${signed(coef.estimate)} ${outcome} ${held}`;
     if (view.form === 'log-log') return `${signed(view.effect.estimate, formatPercentage)} ${level} per 1% more ${focusLevel}`;
     return `${signed(view.effect.estimate)} ${outcome} per 1% more ${focusLevel}`;
   }

@@ -1,7 +1,7 @@
 import type { Dataset } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
 import { at, hash, Story, wage1 } from './fixtures.test-util';
-import { askOnAnotherDataset, chanceLines, changeClean, countLine, estimandMarking, modelLabel, pickDataset, sampleChanges } from './index';
+import { askOnAnotherDataset, chanceLines, changeClean, countLine, estimandMarking, lock, modelLabel, pickDataset, sampleChanges, threadLog } from './index';
 
 const educ = ['educ', 'exper'];
 const tenure = ['educ', 'exper', 'tenure'];
@@ -45,6 +45,22 @@ describe('the model label (5.10)', () => {
     expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 1, of: 3 });
   });
 
+  it('reads a lock that was undone as never made, whatever was locked before it (rule 2)', () => {
+    const undone = (story: Story, runId: string, minute: number) => {
+      story.apply(lock(story.project, { threadId: 't1', runId, openCards: [], now: at(minute), log: story.log }));
+      story.log.push({ type: 'lockUndone', at: at(minute), threadId: 't1', runId });
+      return story;
+    };
+    const chosen = () => threeRuns().lock('t1', 'A', 6).unlock('t1', 7).lock('t1', 'B', 8);
+    expect(modelLabel(undone(chosen(), 'C', 9).log, 't1')).toEqual(modelLabel(chosen().log, 't1'));
+    expect(modelLabel(undone(threeRuns().lock('t1', 'A', 6), 'B', 7).log, 't1')).toEqual({ kind: 'pre-specified' });
+    expect(modelLabel(undone(threeRuns().lock('t1', 'A', 6).unlock('t1', 7), 'B', 8).log, 't1')).toBeNull();
+    // An undo naming another run than the last lock's takes nothing back.
+    const story = chosen();
+    story.log.push({ type: 'lockUndone', at: at(9), threadId: 't1', runId: 'A' });
+    expect(threadLog(story.log, 't1').filter((e) => e.type === 'lock').map((e) => e.runId)).toEqual(['A', 'B']);
+  });
+
   /** A locked, then the two standard rows the app makes for it. */
   const standardRows = () => {
     const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', educ, 3).lock('t1', 'A', 4);
@@ -79,12 +95,18 @@ describe('the model label (5.10)', () => {
     }
   });
 
-  it('counts a standard row the user later locked', () => {
-    const story = standardRows();
-    story.unlock('t1', 7).lock('t1', 'S0', 8).unlock('t1', 9).run('t1', 'B', tenure, 10).lock('t1', 'B', 11);
-    story.unlock('t1', 12).run('t1', 'C', female, 13).lock('t1', 'C', 14);
-    // A, S0 and B looked at; A, S0, B and C created: S3 stays out.
-    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 3, of: 4 });
+  it('counts the reported model when it began as a standard row: estimated on Model, then locked, it is 2 of 2 (5.10)', () => {
+    const story = standardRows().unlock('t1', 7).claim('S0', 8).lock('t1', 'S0', 9);
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 2, of: 2 });
+  });
+
+  it('counts a row without influential points, which leaves rows out, only once the user promoted it themselves', () => {
+    const app = standardRows().standardRun('t1', 'P', educ, 7, 'HC1', [3]).promote('t1', 'P', 7, true);
+    const user = standardRows().standardRun('t1', 'P', educ, 7, 'HC1', [3]).promote('t1', 'P', 7, true).promote('t1', 'P', 8);
+    for (const story of [app, user]) story.claim('P', 8).unlock('t1', 9).run('t1', 'B', tenure, 10).lock('t1', 'B', 11);
+    // The user can't estimate a run that leaves rows out, so a claim never makes it theirs.
+    expect(modelLabel(app.log, 't1')).toEqual({ kind: 'chosen-after', looked: 1, of: 2 });
+    expect(modelLabel(user.log, 't1')).toEqual({ kind: 'chosen-after', looked: 2, of: 3 });
   });
 
   it('reads only its own estimand', () => {
