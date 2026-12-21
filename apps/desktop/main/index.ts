@@ -144,6 +144,13 @@ void app.whenReady().then(async () => {
 
   // Main's own requests (Node's fetch, for the update check) don't pass through this filter.
   const ses = session.defaultSession;
+  // Off macOS the session's spellchecker fetches hunspell dictionaries from Chromium's CDN (SPEC §6): off everywhere.
+  ses.setSpellCheckerEnabled(false);
+  if (requestLog) {
+    ses.on('spellcheck-dictionary-download-begin', (_event, language) => {
+      appendFileSync(requestLog, `spellcheck-dictionary-download-begin ${language}\n`);
+    });
+  }
   ses.webRequest.onBeforeRequest((details, callback) => {
     if (requestLog) appendFileSync(requestLog, `${details.url.slice(0, 300)}\n`);
     callback({ cancel: !details.url.startsWith(ORIGIN) });

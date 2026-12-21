@@ -54,7 +54,7 @@ const electron = vi.hoisted(() => {
     clipboard: { write() {} },
     nativeTheme: {},
     protocol: { registerSchemesAsPrivileged() {}, handle() {} },
-    session: { defaultSession: { webRequest: { onBeforeRequest() {} }, setPermissionRequestHandler() {} } },
+    session: { defaultSession: { webRequest: { onBeforeRequest() {} }, setPermissionRequestHandler() {}, setSpellCheckerEnabled() {}, on() {} } },
     shell: { openExternal: () => Promise.resolve() },
     ipcMain: { handle() {} },
     dialog: {},
