@@ -33,7 +33,7 @@ export const appMade = (log: LogEntry[], runId: string): boolean => {
   return runs.length > 0 && runs.every((e) => e.type === 'run' && (e.standard || (e.spec.excludeRows?.length ?? 0) > 0));
 };
 
-/** The estimand's entries, each lock that was undone left out with its undo, so every reader sees only decisions (rule 2). */
+/** The estimand's entries with each undone lock left out along with its undo, so the label reads no lock whose result was never shown (rule 2). */
 export function threadLog(log: LogEntry[], threadId: string): LogEntry[] {
   const kept: LogEntry[] = [];
   for (const entry of log) {
