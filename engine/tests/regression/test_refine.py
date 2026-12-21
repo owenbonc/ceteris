@@ -1,6 +1,7 @@
 import json
 
 import numpy as np
+import pandas as pd
 import pytest
 from reference import EXAMPLE_76, PANEL, close, example76, native, printed, workers
 from scipy import stats
@@ -722,3 +723,23 @@ def test_a_square_or_an_interaction_reads_in_levels_or_as_an_elasticity_with_no_
             )
         ),
     )
+
+
+def test_an_exact_percentage_too_large_for_a_number_is_left_out_beside_its_log_point_reading():
+    """rate in [1e-6, 5e-6] under a logged outcome: e^b and its CI's ends are beyond what a float holds."""
+    rng = np.random.default_rng(7)
+    frame = pd.DataFrame(
+        {"rate": rng.uniform(1e-6, 5e-6, 400), "z": rng.normal(size=400), "lwage": rng.normal(size=400)}
+    )
+    frame["rate_z"] = frame.rate * frame.z
+    logs = {"recipes": [], "columns": {"lwage": {"kind": "log", "inputs": ["wage"], "params": {}}}}
+    model = spec("HC1", ["rate", "z", "rate_z"])
+    fit = native(frame, "lwage", ["rate", "z", "rate_z"], "HC1")
+    assert np.abs(fit.conf_int().loc["rate"]).max() > np.log(np.finfo(float).max)
+    result = helper(frame, model, {"kind": "logs", "term": "rate"}, **logs, small_sample=False)
+    assert "exact" not in result
+    close(result["effect"]["estimate"], 100 * fit.params["rate"])
+    request = {"kind": "interaction", "term": "rate", "by": "z", "interaction": "rate_z", "at": [0.0]}
+    [effect] = helper(frame, model, request, **logs, small_sample=False)["effects"]
+    assert "exact" not in effect
+    close(effect["estimate"], fit.params["rate"])

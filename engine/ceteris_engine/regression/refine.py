@@ -234,9 +234,23 @@ def _exact_percent(weights: dict[str, float]) -> Measure:
 
     def measure(results: RegressionResultsWrapper) -> tuple[float, float, list[float]]:
         c, se, ci = combination(results)
-        return float(100 * np.expm1(c)), float(100 * np.exp(c) * se), (100 * np.expm1(ci)).tolist()
+        with np.errstate(over="ignore"):
+            return float(100 * np.expm1(c)), float(100 * np.exp(c) * se), (100 * np.expm1(ci)).tolist()
 
     return measure
+
+
+def _exact(f: Fit, weights: dict[str, float]) -> dict:
+    """{"exact": the combination's exact percentage change}, or nothing when a number of it is beyond what a float
+    holds: no answer carries an infinite number (section 8)."""
+    exact = _with_ci(f, _exact_percent(weights))
+    numbers = [
+        exact["estimate"],
+        exact["se"],
+        *exact["ci"],
+        *[v for h in [exact.get("hc3")] if h for v in [h["se"], *h["ci"]]],
+    ]
+    return {"exact": exact} if np.isfinite(numbers).all() else {}
 
 
 def _turning_point(term: str, square: str) -> Measure:
@@ -292,7 +306,7 @@ def helper(
     def reading(weights: dict[str, float]) -> dict:
         """The combination; with a logged outcome and term in levels, also its exact percentage change; with only
         term logged, per 1 percent of term, as its logs reading is (5.5, 5.7)."""
-        exact = {"exact": _with_ci(f, _exact_percent(weights))} if form is not None and form.form == "log-level" else {}
+        exact = _exact(f, weights) if form is not None and form.form == "log-level" else {}
         if form is not None and form.form == "level-log":
             weights = {name: form.weight * weight for name, weight in weights.items()}
         return {**_with_ci(f, _combination(weights)), **exact}
@@ -301,9 +315,7 @@ def helper(
         if form is None:
             raise EngineError("bad-request", f"Neither {term} nor the outcome is a log, so there is no log reading.")
         result = {"kind": "logs", "form": form.form, "effect": _with_ci(f, _combination({term: form.weight}))}
-        if form.form == "log-level":
-            result["exact"] = _with_ci(f, _exact_percent({term: 1.0}))
-        return result
+        return result | (_exact(f, {term: 1.0}) if form.form == "log-level" else {})
     shape = form.form if form is not None else "level"
 
     if request["kind"] == "quadratic":
