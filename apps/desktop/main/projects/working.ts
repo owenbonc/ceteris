@@ -38,8 +38,12 @@ export function workingCopies(userData: string) {
     if (text === null) throw new Error('This project has no working copy.');
     return parseJson(projectSchema, text, 'The working copy’s recipe.json');
   };
+  // Only a missing file is empty: any other read error fails the save, which keeps the working copy.
   const raw = (projectId: string, name: 'recipe.json' | 'log.jsonl' | 'results.json') =>
-    readFile(file(projectId, name)).catch(() => Buffer.from(name === 'results.json' ? '{}' : ''));
+    readFile(file(projectId, name)).catch((error: unknown) => {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return Buffer.from(name === 'results.json' ? '{}' : '');
+      throw error;
+    });
   const linked = async (projectId: string) => parseJson(where, (await readText(file(projectId, 'where.json'))) ?? '{"path":null}', 'where.json').path;
 
   /** Everything the copy stores, each checked by its schema as a .ctrs file's is on open; changes nothing on disk. */

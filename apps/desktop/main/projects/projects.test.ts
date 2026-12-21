@@ -572,6 +572,28 @@ describe('closing and quitting', () => {
     expect(new Uint8Array(await invoke('project:readData', { projectId: 'p1', hash }))).toEqual(csv);
   });
 
+  it('fails the save and keeps the working copy and the old file when the log can’t be read, never writing it empty', async () => {
+    const { entries } = await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    const before = await readFile(file);
+    const log = path.join(userData, 'working', 'p1', 'log.jsonl');
+    // The read of the log's bytes for the file fails as a scanner holding it would; the earlier read as text succeeds.
+    vi.mocked(readFile).mockImplementation((async (target: string, encoding?: BufferEncoding) => {
+      if (encoding !== undefined) return fs.readFile(target, encoding);
+      if (target === log) throw Object.assign(new Error('i/o error'), { code: 'EIO' });
+      return fs.readFile(target);
+    }) as typeof readFile);
+    await expect(invoke('project:close', { projectId: 'p1', analysis: '', versions, place: null })).rejects.toThrow(/couldn’t write returns\.ctrs: .*Save As/);
+    vi.mocked(readFile).mockReset();
+    vi.mocked(readFile).mockImplementation(fs.readFile);
+
+    expect(projects.isOpen()).toBe(true);
+    expect(await readFile(file)).toEqual(before);
+    expect((await invoke('project:restore', { projectId: 'p1' })).log).toEqual(entries);
+  });
+
   it('keeps the project open with its working copy when the file can’t be written, and says to use Save As', async () => {
     const { project } = await started();
     const file = path.join(dir, 'gone', 'returns.ctrs');
