@@ -172,7 +172,7 @@ export function Start({ groupId }: { groupId: string | null }) {
                 }
               }}
             />
-            {ready && <IconButton icon="up" look="circle" label="Start" className="go" disabled={busy} onClick={() => void start(file && { file })} />}
+            {ready && <IconButton icon="up" look="circle" label="Start" className="go" aria-disabled={busy} onClick={() => void start(file && { file })} />}
           </div>
           {file && (
             <div className="box-files">
@@ -203,7 +203,7 @@ export function Start({ groupId }: { groupId: string | null }) {
             <span className="muted small">Samples</span>
             {sampleName.options.map((sample) => (
               <Tip key={sample} label={SAMPLES[sample].holds}>
-                <button type="button" className="chip chip-button" disabled={busy} onClick={() => void start({ sample })}>
+                <button type="button" className="chip chip-button" aria-disabled={busy} onClick={() => void start({ sample })}>
                   {SAMPLES[sample].label}
                 </button>
               </Tip>
@@ -228,6 +228,7 @@ export function PickDataset({ thread }: { thread: Thread }) {
   const [error, setError] = useState<string | null>(null);
 
   async function choose() {
+    if (busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -271,7 +272,7 @@ export function PickDataset({ thread }: { thread: Thread }) {
             <IconButton ref={edit} icon="pen" label="Edit the question" onClick={() => { setEditing(true); }} />
           </div>
         )}
-        <Button variant="primary" icon="folder" disabled={busy} onClick={() => void choose()}>
+        <Button variant="primary" icon="folder" aria-disabled={busy} onClick={() => void choose()}>
           Choose a file
         </Button>
         {error && <Notice>{error}</Notice>}
