@@ -786,6 +786,31 @@ describe('Check', () => {
     expect(since.filter((e) => e.type === 'look')).toHaveLength(relock ? 0 : 1);
   });
 
+  test('rules 2 and 5: two presses on the dialog’s own lock button before React re-renders make one lock and one look', async () => {
+    const threadId = await ready();
+    await allReasoned(threadId);
+    const lock = vi.spyOn(store.actions, 'lock');
+    show(threadId);
+    await settled();
+    const from = appended.length;
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const button = within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Lock and see result' });
+    // In the app the popup stays clickable through its exit; jsdom unmounts it, so both presses land in one act.
+    act(() => {
+      button.click();
+      button.click();
+    });
+    await waitFor(() => {
+      expect(written?.threads[0]?.lockedRunId).not.toBeNull();
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(lock).toHaveBeenCalledTimes(1);
+    const since = appended.slice(from);
+    expect(since.filter((e) => e.type === 'lock')).toHaveLength(1);
+    expect(since.filter((e) => e.type === 'look')).toHaveLength(1);
+  });
+
   test('locking before the checks answer lists the testable cards as still checking, and records them open', async () => {
     const threadId = await ready();
     checking = new Promise(() => undefined);
