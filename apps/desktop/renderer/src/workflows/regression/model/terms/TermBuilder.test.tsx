@@ -236,6 +236,46 @@ describe('the term builder', () => {
   });
 });
 
+describe('the term builder while a variable is made', () => {
+  test.each([
+    ['Power', async (user: ReturnType<typeof userEvent.setup>, form: HTMLElement) => {
+      await pick(user, form, 'Variable to raise to the power', 'exper');
+    }],
+    ['Dummies', async (user: ReturnType<typeof userEvent.setup>, form: HTMLElement) => {
+      await user.click(within(form).getByRole('button', { name: 'Choose a column' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'female' }));
+      await user.click(within(form).getByRole('button', { name: 'Add a column' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'married' }));
+      await within(form).findByRole('table');
+    }],
+  ])('%s: Add to tray keeps focus while the variable is made, makes it once however often it is pressed, and Escape still closes the builder', async (tab, fill) => {
+    const user = userEvent.setup();
+    const { onClose, onDone } = await open();
+    await user.click(screen.getByRole('tab', { name: tab }));
+    const form = panel(tab);
+    await fill(user, form);
+    // The pipeline that makes the new variable answers only once released; the dummies' group probes answer at once.
+    const made = Promise.withResolvers<undefined>();
+    store.answer((type, payload) =>
+      type === 'applyPipeline' && (payload.terms as TermRecipe[]).some((r) => !r.name.startsWith('__probe_')) ? made.promise.then(() => wage1Engine(type, payload)) : wage1Engine(type, payload),
+    );
+    const add = within(form).getByRole('button', { name: 'Add to tray' });
+    await user.click(add);
+    expect(add.getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement).toBe(add);
+    await user.click(add);
+    await user.keyboard('{Enter}');
+    await user.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    made.resolve(undefined);
+    await waitFor(() => {
+      expect(terms()).toHaveLength(1);
+    });
+    expect(store.actions.changeTerms).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('the term builder offers what exists (5.5)', () => {
   /** WAGE1 with exper's square loaded as expersq, and the product educ × exper built earlier as educ_exper. */
   function seedExisting() {

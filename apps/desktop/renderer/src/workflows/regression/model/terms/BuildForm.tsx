@@ -104,6 +104,7 @@ export function BuildForm({
   const [failure, setFailure] = useState<string | null>(null);
 
   async function submit(recipe: TermRecipe, dummy?: string) {
+    if (busy) return;
     setBusy(true);
     setFailure(null);
     try {
@@ -125,7 +126,8 @@ export function BuildForm({
         variables={variables}
         taken={taken}
         note={editing?.recipe.note}
-        busy={busy || unchanged}
+        busy={busy}
+        unchanged={unchanged}
         submitLabel={submitLabel}
         submitIcon={submitIcon}
         asFocus={asFocus}
@@ -142,7 +144,8 @@ export function BuildForm({
         taken={taken}
         typed={typed}
         note={editing?.recipe.note}
-        busy={busy || unchanged}
+        busy={busy}
+        unchanged={unchanged}
         submitLabel={submitLabel}
         submitIcon={submitIcon}
         onChange={update}
@@ -169,6 +172,7 @@ function SingleForm({
   typed,
   note,
   busy,
+  unchanged,
   submitLabel,
   submitIcon,
   onChange,
@@ -184,7 +188,9 @@ function SingleForm({
   taken: ReadonlySet<string>;
   typed: string | null;
   note: string | undefined;
+  /** busy: the variable is being made; unchanged: an edit that changes nothing, which has nothing to submit. */
   busy: boolean;
+  unchanged: boolean;
   submitLabel: string;
   submitIcon: 'plus' | 'check';
   onChange: (draft: Draft) => void;
@@ -307,7 +313,7 @@ function SingleForm({
             error={problem}
             onChange={(event) => { onName(event.target.value.trim()); }}
           />
-          <Button variant="primary" icon={submitIcon} disabled={busy || problem !== null || refused === 'checking'} onClick={() => { onSubmit(recipe); }}>
+          <Button variant="primary" icon={submitIcon} disabled={unchanged || problem !== null || refused === 'checking'} aria-disabled={busy} onClick={() => { onSubmit(recipe); }}>
             {submitLabel}
           </Button>
         </div>
@@ -375,6 +381,7 @@ function DummiesForm({
   taken,
   note,
   busy,
+  unchanged,
   submitLabel,
   submitIcon,
   asFocus,
@@ -387,7 +394,9 @@ function DummiesForm({
   variables: Variable[];
   taken: ReadonlySet<string>;
   note: string | undefined;
+  /** busy: the variable is being made; unchanged: an edit that changes nothing, which has nothing to submit. */
   busy: boolean;
+  unchanged: boolean;
   submitLabel: string;
   submitIcon: 'plus' | 'check';
   asFocus: boolean;
@@ -560,7 +569,8 @@ function DummiesForm({
             <Button
               variant="primary"
               icon={submitIcon}
-              disabled={busy || dummies.length === 0 || [...problems.values()].some(Boolean) || (asFocus && !focus)}
+              disabled={unchanged || dummies.length === 0 || [...problems.values()].some(Boolean) || (asFocus && !focus)}
+              aria-disabled={busy}
               onClick={() => {
                 const made = recipe(ready, base);
                 const dummy = made.kind === 'dummies' && focus ? made.params.dummies.find((d) => groupKey(d.values) === groupKey(focus.values))?.id : undefined;
