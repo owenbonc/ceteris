@@ -1020,6 +1020,72 @@ describe('log first', () => {
     expect(reading(threadId, [x, a, b])).toEqual(before);
   });
 
+  /** The app crashed: nothing closed the project, and the next run restores its working copy as main left it. */
+  async function crashAndRestore() {
+    const { id } = session().project;
+    vi.resetModules();
+    store = await import('./index');
+    await store.actions.restoreProject(id);
+  }
+  const lockOf = (threadId: string) => threadOf(session().project, threadId).lockedRunId;
+
+  it('a failed switch whose undo reached the log but not the working copy restores after a crash on the lock the log keeps (rule 2)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    const isLook = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'look');
+    const releaseLook = main.hold('project:appendLog', isLook);
+    const locked = store.actions.lock(threadId, b, [], 'exper drives wages');
+    await vi.waitFor(() => {
+      expect(main.sent('project:appendLog').filter(isLook)).toHaveLength(2);
+    });
+    releaseLook(new Error('disk full'));
+    const releaseUndo = main.hold('project:write', (input) => threadOf(input.project as Project, threadId).lockedRunId === a);
+    await vi.waitFor(() => {
+      expect(types(main.copies.get(session().project.id)?.log ?? []).at(-1)).toBe('lockUndone');
+    });
+    releaseUndo(new Error('disk full'));
+    await expect(locked).rejects.toThrow('disk full');
+    expect(threadOf(main.copies.get(session().project.id)?.project ?? session().project, threadId).lockedRunId).toBe(b);
+    await crashAndRestore();
+    expect(lockOf(threadId)).toBe(a);
+    expect(threadOf(session().project, threadId)).toMatchObject(locks(session().log, threadId));
+  });
+
+  it('a lock whose own write failed restores after a crash locked, as the log says (rule 2)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const release = main.hold('project:write', (input) => threadOf(input.project as Project, threadId).lockedRunId === a);
+    const locked = store.actions.lock(threadId, a, []);
+    await vi.waitFor(() => {
+      expect(main.sent('project:write').some((input) => threadOf(input.project as Project, threadId).lockedRunId === a)).toBe(true);
+    });
+    release(new Error('disk full'));
+    await expect(locked).rejects.toThrow('disk full');
+    expect(threadOf(main.copies.get(session().project.id)?.project ?? session().project, threadId).lockedRunId).toBeNull();
+    await crashAndRestore();
+    expect(lockOf(threadId)).toBe(a);
+    expect(threadOf(session().project, threadId)).toMatchObject(locks(session().log, threadId));
+  });
+
+  it('an unlock whose write failed restores after a crash unlocked, as the log says (rule 2)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const release = main.hold('project:write', (input) => threadOf(input.project as Project, threadId).lockedRunId === null);
+    const unlocking = store.actions.unlock(threadId);
+    await vi.waitFor(() => {
+      expect(types(main.copies.get(session().project.id)?.log ?? []).at(-1)).toBe('unlock');
+    });
+    release(new Error('disk full'));
+    await expect(unlocking).rejects.toThrow('disk full');
+    expect(threadOf(main.copies.get(session().project.id)?.project ?? session().project, threadId).lockedRunId).toBe(a);
+    await crashAndRestore();
+    expect(lockOf(threadId)).toBeNull();
+    expect(threadOf(session().project, threadId)).toMatchObject(locks(session().log, threadId));
+  });
+
   it('shows a result whose look reached the log when the write after it fails, with no second look (rule 5)', async () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, spec(['educ']));
