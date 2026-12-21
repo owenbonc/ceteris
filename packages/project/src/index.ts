@@ -876,26 +876,6 @@ export function promote(
   };
 }
 
-/** What the engine's builtFromFocus is asked: on a frame, the columns built row by row from the hidden ones, releases aside. */
-export type FocusQuery = { key: FrameKey; focus: string[]; released: string[] };
-
-/**
- * Rule 5's hidden set for a run, as the bridge masks it (5.1): the variable of interest and what is built from it, by
- * recipe or as the engine finds row by row (found), on the run's own frame after the estimand's releases.
- */
-export function hiddenOf(project: Project, runId: string, found: (query: FocusQuery) => Promise<string[]>): Promise<Set<string>> {
-  const run = project.runs.find((r) => r.id === runId);
-  if (!run) throw new Error(`The project has no run ${runId}.`);
-  const thread = threadOf(project, run.threadId);
-  const clean = project.pipelines[run.pipelineHash];
-  const recipes = project.recipes[run.recipeHash];
-  const focus = thread.estimand.focus && clean && recipes && variableName(thread.estimand.focus, clean, recipes);
-  if (thread.dataset === null || !clean || !recipes || !focus) throw new Error(`Run ${runId} has no variable of interest in its own frame.`);
-  const key = { dataset: thread.dataset, pipeline: run.pipelineHash, recipes: run.recipeHash };
-  const released = thread.released.map((column) => columnName(column, clean));
-  return hiddenFrom(focus, recipes, datasetColumns(datasetOf(project, thread.dataset), clean), (hidden) => found({ key, focus: hidden, released }));
-}
-
 /** Records a run's first look, once the bridge's reveal has logged it. */
 export function markLooked(project: Project, { runId, at }: { runId: string; at: string }): Project {
   return updateRun(project, runId, (run) => (run.lookedAt === undefined ? { ...run, lookedAt: at } : run));

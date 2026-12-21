@@ -625,6 +625,18 @@ describe('a loaded column built from the focus', () => {
     expect(engine.hiddenSets).toHaveLength(3);
   });
 
+  it('answers a picker the same hidden set its views mask, from the same answers, with no new engine call', async () => {
+    const sqInc: TermRecipe = { id: 't1', name: 'sq_inc', kind: 'interaction', inputs: ['agesq', 'inc'], params: {} };
+    const run = makeRun('A', { spec: { outcome: 'pira', regressors: ['age', 'agesq', 'inc', 'sq_inc', 'binsq', 'incsq'] } });
+    const project = makeProject([run], { focus: { column: 'age' }, columns: columnsOf({}), terms: [], recipes: { [hash('c')]: [sqInc] } });
+    const { bridge, engine } = setup({ built: { agesq: ['age'], binsq: ['sq_inc'], incsq: ['inc'] } });
+    const estimate = await bridge.estimate(project, 'A');
+    const masked = estimate.coefs.flatMap((c) => (c.state === 'hidden' ? [c.term] : []));
+    const calls = engine.calls.length;
+    expect([...(await bridge.hidden(project, 'A'))].sort()).toEqual(masked.sort());
+    expect(engine.calls).toHaveLength(calls);
+  });
+
   it('keeps hiding a column once built from the focus after its recipe is cleared or changed, and so what is built from it', async () => {
     const cleared = ageProject(columnsOf({ incsq: power('inc') }), [
       { column: 'agesq', recipe: power('age') },
