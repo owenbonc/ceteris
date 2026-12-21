@@ -1004,6 +1004,12 @@ describe('Model', () => {
       expect(seChip().textContent).toMatch(/HC0/);
     });
     expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 3:/);
+    // With nothing locked and a later model on screen, the row still comes back beside the model it was made under.
+    await act(() => store.actions.unlock(threadId));
+    await act(() => store.actions.estimate(threadId, { ...spec, regressors: ['educ', 'exper', 'tenure'] }));
+    await user.click(screen.getByRole('button', { name: 'Start the next change from Run 2' }));
+    expect(store.shownRun(threadId)?.id).toBe(a);
+    expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 1:/);
   });
 
   test('switching back to a run reads its stored tests without writing the project', async () => {
