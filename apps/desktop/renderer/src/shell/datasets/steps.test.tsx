@@ -43,6 +43,7 @@ vi.mock('../../state', () => ({
 }));
 
 const { PlaceContext } = await import('../../ui/place');
+const { expectIconButtonsTipped } = await import('../../ui/tips.testing');
 const { Data } = await import('./Data');
 const { Clean } = await import('./Clean');
 const { Summary } = await import('./Summary');
@@ -228,7 +229,7 @@ describe('Clean', () => {
     const user = userEvent.setup();
     open([rename, filter]);
     show(<Clean dataset={hash} />);
-    await user.click(await screen.findByRole('switch', { name: 'Filter on' }));
+    await user.click(await screen.findByRole('switch', { name: 'Filter: hourly_wage < 20' }));
     expect(changed()).toEqual([rename, { ...filter, enabled: false }]);
   });
 
@@ -241,12 +242,26 @@ describe('Clean', () => {
     expect(block.getAttribute('title')).toBe(block.textContent);
   });
 
+  test('two blocks of one kind get distinct names from their detail, and each icon-only control has a tooltip in its words', async () => {
+    const second: CleanBlock = { id: 'f2', enabled: false, kind: 'filter', params: { column: 'educ', op: '>=', value: 12 } };
+    open([filter, second]);
+    show(<Clean dataset={hash} />);
+    await screen.findByRole('switch', { name: 'Filter: hourly_wage < 20' });
+    const pipeline = screen.getByText('Pipeline').closest('section') ?? document.body;
+    expect(await expectIconButtonsTipped(pipeline)).toEqual(
+      expect.arrayContaining([
+        'Move Filter: hourly_wage < 20', 'Filter: hourly_wage < 20', 'Delete Filter: hourly_wage < 20',
+        'Move Filter: educ >= 12', 'Filter: educ >= 12', 'Delete Filter: educ >= 12',
+      ]),
+    );
+  });
+
   test('two quick switches both land: each change is built from the pipeline the one before it left', async () => {
     const user = userEvent.setup();
     open([rename, filter]);
     show(<Clean dataset={hash} />);
-    await user.click(await screen.findByRole('switch', { name: 'Filter on' }));
-    await user.click(screen.getByRole('switch', { name: 'Rename on' }));
+    await user.click(await screen.findByRole('switch', { name: 'Filter: hourly_wage < 20' }));
+    await user.click(screen.getByRole('switch', { name: 'Rename: wage → hourly_wage' }));
     expect(changed()).toEqual([{ ...rename, enabled: false }, { ...filter, enabled: false }]);
   });
 
@@ -257,7 +272,7 @@ describe('Clean', () => {
     show(<Clean dataset={hash} />);
     // The filter cuts the sample on the outcome, under its renamed name.
     expect(await screen.findByText(/On the outcome: selection risk/)).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Delete Filter' }));
+    await user.click(screen.getByRole('button', { name: 'Delete Filter: hourly_wage < 20' }));
     expect(store.actions.changeClean).not.toHaveBeenCalled();
     expect(screen.queryByRole('alertdialog')?.textContent ?? '').toContain('sample change');
     await user.click(screen.getByRole('button', { name: 'Apply change' }));
@@ -285,8 +300,8 @@ describe('a Rename after a look', () => {
   const look: LogEntry = { type: 'look', at: '2026-12-13T00:00:00.000Z', runId: 'r', threadId: 't1' };
 
   test.each([
-    ['switched off', async (user: ReturnType<typeof userEvent.setup>) => { await user.click(await screen.findByRole('switch', { name: 'Rename on' })); }],
-    ['deleted', async (user: ReturnType<typeof userEvent.setup>) => { await user.click(await screen.findByRole('button', { name: 'Delete Rename' })); }],
+    ['switched off', async (user: ReturnType<typeof userEvent.setup>) => { await user.click(await screen.findByRole('switch', { name: 'Rename: wage → hourly_wage' })); }],
+    ['deleted', async (user: ReturnType<typeof userEvent.setup>) => { await user.click(await screen.findByRole('button', { name: 'Delete Rename: wage → hourly_wage' })); }],
     [
       'edited',
       async (user: ReturnType<typeof userEvent.setup>) => {
@@ -370,7 +385,7 @@ describe('moving a block from the keyboard after a look', () => {
     expect(screen.queryByRole('alertdialog')?.textContent ?? '').toContain('sample change');
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(store.actions.changeClean).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('switch', { name: 'Filter on' }));
+    await user.click(screen.getByRole('switch', { name: 'Filter: hourly_wage < 20' }));
     await user.click(screen.getByRole('button', { name: 'Apply change' }));
     open([rename, { ...filter, enabled: false }], [thread('educ', 'lwage')], [look]);
     rerender(<Clean dataset={hash} />);
@@ -448,13 +463,13 @@ describe('a refused pipeline change', () => {
     const look: LogEntry = { type: 'look', at: '2026-12-13T00:00:00.000Z', runId: 'r', threadId: 't1' };
     open([rename, filter], [thread('educ', 'lwage')], [look]);
     show(<Clean dataset={hash} />);
-    await user.click(await screen.findByRole('switch', { name: 'Filter on' }));
+    await user.click(await screen.findByRole('switch', { name: 'Filter: hourly_wage < 20' }));
     await user.click(screen.getByRole('button', { name: 'Apply change' }));
     const pipeline = screen.getByText('Pipeline').closest('section') ?? document.body;
     await waitFor(() => {
       expect(pipeline.textContent).toContain('no column called hourly_wage');
     });
-    expect(screen.getByRole('switch', { name: 'Filter on' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('switch', { name: 'Filter: hourly_wage < 20' }).getAttribute('aria-checked')).toBe('true');
   });
 });
 

@@ -5,7 +5,7 @@ import type { Cell, CleanBlock, Dataset } from '@ceteris/contracts';
 import { columnName, namesOnly } from '@ceteris/project';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, plainMessage, useSession } from '../../state';
-import { Button, IconButton, cx } from '../../ui/buttons';
+import { Button, IconButton, Tip, cx } from '../../ui/buttons';
 import { Card, DecisionBar, EmptyState, Skeleton, StepBody } from '../../ui/card';
 import { Teach } from '../../ui/explain';
 import { attempt } from '../../ui/failure';
@@ -406,6 +406,8 @@ function Pipeline({
         const name = KIND_NAMES[block.kind];
         const outcome = session ? filtersOutcome(session.project, meta.hash, block, i) : false;
         const detail = `${blockParams(block)} · ${block.enabled ? effectText(block, effect) : 'off'}`;
+        // Two blocks of one kind differ by their detail, so each control names it.
+        const label = `${name}: ${blockParams(block)}`;
         return (
           <li
             key={block.id}
@@ -432,30 +434,34 @@ function Pipeline({
               setOver(null);
             }}
           >
-            <button
-              type="button"
-              className="cl-grip"
-              aria-label={`Move ${name}: up and down arrow keys`}
-              title="Drag to move, or use the up and down arrow keys"
-              onKeyDown={(event) => {
-                const to = event.key === 'ArrowUp' ? i - 1 : event.key === 'ArrowDown' ? i + 1 : null;
-                if (to === null || to < 0 || to >= clean.length) return;
-                event.preventDefault();
-                onChange({ update: moveTo(block.id, to), move: block.id });
-              }}
-            >
-              <Icon name="grip" small />
-            </button>
-            <button
-              type="button"
-              role="switch"
-              className="cl-switch"
-              aria-checked={block.enabled}
-              aria-label={`${name} on`}
-              onClick={() => { onChange({ update: (blocks) => blocks.map((b) => (b.id === block.id ? { ...b, enabled: !block.enabled } : b)) }); }}
-            >
-              <span />
-            </button>
+            <Tip label={`Move ${label}: drag, or the up and down arrow keys`}>
+              <button
+                type="button"
+                className="cl-grip"
+                aria-label={`Move ${label}`}
+                aria-keyshortcuts="ArrowUp ArrowDown"
+                onKeyDown={(event) => {
+                  const to = event.key === 'ArrowUp' ? i - 1 : event.key === 'ArrowDown' ? i + 1 : null;
+                  if (to === null || to < 0 || to >= clean.length) return;
+                  event.preventDefault();
+                  onChange({ update: moveTo(block.id, to), move: block.id });
+                }}
+              >
+                <Icon name="grip" small />
+              </button>
+            </Tip>
+            <Tip label={`${label}, ${block.enabled ? 'on' : 'off'}`}>
+              <button
+                type="button"
+                role="switch"
+                className="cl-switch"
+                aria-checked={block.enabled}
+                aria-label={label}
+                onClick={() => { onChange({ update: (blocks) => blocks.map((b) => (b.id === block.id ? { ...b, enabled: !block.enabled } : b)) }); }}
+              >
+                <span />
+              </button>
+            </Tip>
             <button type="button" className="cl-row-text cl-open" onClick={() => { onSelect(block.id); }} aria-current={block.id === selected ? 'true' : undefined}>
               <b>{name}</b>
               <span className="small muted nm" title={detail}>
@@ -470,7 +476,7 @@ function Pipeline({
             {outcome && <InfoLink entry="sample" />}
             {bar(block.enabled ? (effect?.kept ?? null) : null, !block.enabled)}
             <span className="cl-count tn">{block.enabled ? count(effect?.kept ?? null) : ''}</span>
-            <IconButton icon="trash" size="sm" label={`Delete ${name}`} onClick={() => { onChange({ update: (blocks) => blocks.filter((b) => b.id !== block.id) }); }} />
+            <IconButton icon="trash" size="sm" label={`Delete ${label}`} onClick={() => { onChange({ update: (blocks) => blocks.filter((b) => b.id !== block.id) }); }} />
           </li>
         );
       })}

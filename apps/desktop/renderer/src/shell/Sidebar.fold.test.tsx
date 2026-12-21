@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Session } from '../state';
 import { focusedMenu } from '../ui/menu.testing';
+import { expectIconButtonsTipped } from '../ui/tips.testing';
 
 const open = vi.hoisted(() => ({ session: null as Session | null }));
 vi.mock('../state', async (original) => ({ ...(await original<typeof import('../state')>()), useSession: () => open.session }));
@@ -327,6 +328,15 @@ describe("the open project's tree", () => {
     await user.tab();
     expect(document.activeElement).toBe(arrow(page.text));
     expect(where).toEqual({ screen: 'estimand', threadId: 't', step: 'model' });
+  });
+
+  test('every icon-only control in the sidebar and its rail has an accessible name and a tooltip in the same words (section 10)', async () => {
+    mount(seeded());
+    act(() => { actions.navigate({ screen: 'estimand', threadId: 't', step: 'model' }); });
+    const names = await expectIconButtonsTipped(screen.getByRole('complementary', { name: 'Sidebar' }));
+    expect(names).toEqual(expect.arrayContaining(['Collapse sidebar', 'Steps of WAGE1', `Steps of ${page.text}`]));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+    expect(await expectIconButtonsTipped(await screen.findByRole('complementary', { name: 'Sidebar, collapsed' }))).toEqual(['Expand sidebar', 'New project', 'Import project', 'Search', 'Settings']);
   });
 
   test('a project opened for the first time unfolds where it lands', () => {

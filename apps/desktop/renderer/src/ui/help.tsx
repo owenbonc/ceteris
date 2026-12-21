@@ -39,9 +39,9 @@ export const WHY: HelpEntry[] = [
   {
     id: 'se',
     title: "Standard errors",
-    rule: "HC1 robust standard errors are the headline. Once any model in an estimand has under 250 rows, an HC3 column sits beside them for every model in that estimand and the conclusion follows HC3. Once on, it never switches off for that estimand. No test picks the type.",
-    why: "HC1 is what Stata and most published work report, so you can check numbers. HC3 behaves better in small samples. Choosing by a pretest distorts the final test.",
-    means: "If HC1 and HC3 disagree at the 5 percent level, the reading calls the result borderline. Changing only the SE type after a look keeps the estimate and R-squared you already saw; the new t, p, confidence interval and F wait for the next lock.",
+    rule: "HC1 robust standard errors are the headline. Once any model in an estimand has under 250 rows, an HC3 column sits beside them for every model in that estimand and the conclusion follows HC3. Once on, it never switches off for that estimand. When observations come in groups (students in schools, workers in firms, repeated years of one unit), cluster-robust SEs by the grouping column are one of the types: name that column in Check's MLR.2 card and it suggests them, with a link to set them in Model, and Robustness adds a cluster-robust row. No test picks the type.",
+    why: "HC1 is what Stata and most published work report, so you can check numbers. HC3 behaves better in small samples. Rows in one group share shocks, so SEs that treat them as independent come out too small; cluster-robust SEs allow any correlation within a group. Choosing by a pretest distorts the final test.",
+    means: "If HC1 and HC3 disagree at the 5 percent level, the reading calls the result borderline. A clustered model's conclusion and minimum detectable effect follow its cluster-robust SE, with the number of clusters minus 1 degrees of freedom, and the HC3 column shows only beside models that aren't clustered. Changing only the SE type after a look keeps the estimate and R-squared you already saw; the new t, p, confidence interval and F wait for the next lock. Clustering uses only the rows that have the grouping column, so a change into, out of or between cluster columns starts a new hidden result.",
     source: "Long and Ervin (2000).",
   },
   {
@@ -166,7 +166,10 @@ const STEPS: [string, string, string][] = [
   ['', 'Report', "Read this estimand's report, then export it and the Python script. The project's menu exports every estimand in one report."],
 ];
 
+const MOD = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl';
+
 const KEYS: [string[], string][] = [
+  [[MOD, 'K'], 'Search projects, groups, estimands and datasets'],
   [['Enter'], 'Add the focused variable to the equation; confirm a dialog'],
   [['Delete'], 'Remove the focused term'],
   [['Alt'], 'Move the focused term, with ← or →'],
@@ -174,6 +177,8 @@ const KEYS: [string[], string][] = [
   [['Space'], "Open a variable's details"],
   [['↑', '↓'], 'Previous or next assumption card'],
   [['Esc'], 'Close a panel, card or dialog'],
+  [['Alt', '↑', '↓'], 'Move the focused sidebar section up or down'],
+  [['Shift', 'F10'], 'Open the sidebar’s menu, or the focused row’s, as a right-click does'],
   [['Tab'], 'Move to the next control'],
 ];
 
