@@ -982,8 +982,8 @@ export const actions = {
       // A lock whose look never reached the log showed no result, so the estimand goes back to its earlier lock.
       if (!current().log.some((e) => e.type === 'look' && e.runId === runId)) {
         await persist((project) => domain.undoLock(project, { threadId, runId, lockedAt, now: now() })).catch(() => undefined);
-        // A failed undo leaves this run locked with its result masked; Check offers Unlock, and locking again shows it.
-        // A relock of runId made since is another lock's to answer for; a lock already in place before this one is still this.
+        // A failed undo leaves this lock (or the one it found in place) with its result masked, and Check offers Unlock; a
+        // relock made since answers for itself.
         const last = domain.threadOf(current().project, threadId).lockLog.at(-1);
         if (last?.runId === runId && (last.at === lockedAt || entries.length === 0)) {
           throw new Error(`${plainMessage(error)} This model is locked without its result: unlock it and lock it again to see it.`, { cause: error });
