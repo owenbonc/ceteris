@@ -811,6 +811,29 @@ describe('Check', () => {
     expect(since.filter((e) => e.type === 'look')).toHaveLength(1);
   });
 
+  test('a lock that fails leaves Lock usable: the next press locks', async () => {
+    const threadId = await ready();
+    await allReasoned(threadId);
+    show(threadId);
+    await settled();
+    const lock = vi.spyOn(store.actions, 'lock').mockRejectedValueOnce(new Error('The disk is full.'));
+    const fail = vi.spyOn(store.actions, 'fail');
+    const user = userEvent.setup();
+    const press = async () => {
+      await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+      await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Lock and see result' }));
+    };
+    await press();
+    await waitFor(() => {
+      expect(fail).toHaveBeenCalledWith(new Error('The disk is full.'));
+    });
+    await press();
+    expect(lock).toHaveBeenCalledTimes(2);
+    await waitFor(() => {
+      expect(written?.threads[0]?.lockedRunId).not.toBeNull();
+    });
+  });
+
   test('locking before the checks answer lists the testable cards as still checking, and records them open', async () => {
     const threadId = await ready();
     checking = new Promise(() => undefined);
