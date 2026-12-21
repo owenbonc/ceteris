@@ -742,37 +742,6 @@ describe('the recent list', () => {
     return file;
   }
 
-  it('loads whole a list written before projects could have no file or folds: entries with files, groups, archived marks, places, both sections unfolded', async () => {
-    const entry = (id: string, name: string) => ({
-      id,
-      path: path.join(dir, `${name}.ctrs`),
-      name,
-      openedAt: at(1),
-      createdAt: at(0),
-      stage: 'specify',
-      datasets: [{ hash, name: 'wage1.csv' }],
-      estimands: [{ id: 't1', question: 'What is the effect of education on wages?' }],
-    });
-    const before = {
-      recent: [entry('p1', 'returns'), entry('p2', 'houses')],
-      archived: ['p2'],
-      groups: [{ id: 'g1', name: 'Dissertation', projects: ['p1'] }],
-      places: { p1: { screen: 'estimand', threadId: 't1', step: 'model' } },
-      sidebar: { first: 'projects', sort: 'name' },
-    };
-    const settings = path.join(userData, 'projects.json');
-    await writeFile(settings, JSON.stringify(before));
-    expect(await invoke('project:recent')).toEqual(before.recent);
-    expect(await invoke('project:archived')).toEqual(['p2']);
-    const flagged = before.groups.map((g) => ({ ...g, archived: false }));
-    expect(await invoke('groups:list')).toEqual(flagged);
-    const unfolded = { ...before.sidebar, folded: { groups: false, projects: false } };
-    expect(await invoke('sidebar:get')).toEqual(unfolded);
-    await invoke('project:archive', { projectId: 'p2', archived: false });
-    expect(JSON.parse(await readFile(settings, 'utf8'))).toEqual({ ...before, archived: [], groups: flagged, sidebar: unfolded });
-    expect(await readdir(userData)).toEqual(['projects.json']);
-  });
-
   it('records each project’s stage, datasets by name and estimands by question when it is written and closed', async () => {
     const { project } = await started();
     const file = path.join(dir, 'returns.ctrs');
@@ -1149,6 +1118,7 @@ describe('archiving and the sidebar’s layout', () => {
     expect(await invoke('sidebar:get')).toEqual({ first: 'projects', sort: 'name', folded: { groups: true, projects: false } });
     await expect(invoke('sidebar:set', { first: 'projects', sort: 'size' } as never)).rejects.toThrow();
     await expect(invoke('sidebar:set', { first: 'middle', sort: 'name' } as never)).rejects.toThrow();
+    await expect(invoke('sidebar:set', { first: 'projects', sort: 'name' } as never)).rejects.toThrow('folded');
     expect(await invoke('sidebar:get')).toEqual({ first: 'projects', sort: 'name', folded: { groups: true, projects: false } });
   });
 

@@ -101,9 +101,9 @@ describe('the project model', () => {
     expect(project.parse(wage1Project)).toEqual(wage1Project);
   });
 
-  it('reads a thread saved before any release as releasing nothing', () => {
+  it('refuses a thread without its released columns: nothing is filled in for a file that lacks them', () => {
     const saved = wage1Project.threads.map((t) => ({ ...t, released: undefined }));
-    expect(project.parse({ ...wage1Project, threads: saved }).threads[0]?.released).toEqual([]);
+    expect(project.safeParse({ ...wage1Project, threads: saved }).success).toBe(false);
   });
 
   it('rejects unknown fields, so a misspelt key fails at the boundary', () => {
@@ -147,10 +147,10 @@ describe('the project model', () => {
     expect(built({ kind: 'other', inputs: [], params: {} })).toBe(false);
   });
 
-  it('groups projects by id, outside any project file; a group kept before Archive group loads as not archived', () => {
-    const group = { id: 'g1', name: 'Dissertation', projects: ['p1'] };
-    expect(projectGroup.parse(group)).toEqual({ ...group, archived: false });
-    expect(projectGroup.parse({ ...group, archived: true })).toEqual({ ...group, archived: true });
+  it('groups projects by id, outside any project file, each group marked archived or not', () => {
+    const group = { id: 'g1', name: 'Dissertation', projects: ['p1'], archived: true };
+    expect(projectGroup.parse(group)).toEqual(group);
+    expect(projectGroup.safeParse({ ...group, archived: undefined }).success).toBe(false);
     expect(projectGroup.safeParse({ ...group, projects: [''] }).success).toBe(false);
   });
 

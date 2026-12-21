@@ -250,7 +250,7 @@ export const thread = z.strictObject({
   // Robustness rows by the locked run they were added under (5.8); standard: a row the app filled in, not yet the user's.
   robustness: z.record(name, z.array(z.strictObject({ runId: name, standard: z.literal(true).optional() }))),
   // The columns released in the confirm step, by their loaded-file names, as the variable of interest is (5.1).
-  released: z.array(name).default([]),
+  released: z.array(name),
 });
 export type Thread = z.infer<typeof thread>;
 
@@ -273,7 +273,7 @@ export type Run = z.infer<typeof run>;
  * Kept in the app's settings folder, never in a .ctrs file (§7); projects: project ids; archived: Archive group took its
  * row out of the sidebar until it or one of its projects is restored (4.1).
  */
-export const projectGroup = z.strictObject({ id: name, name, projects: z.array(name), archived: z.boolean().default(false) });
+export const projectGroup = z.strictObject({ id: name, name, projects: z.array(name), archived: z.boolean() });
 export type ProjectGroup = z.infer<typeof projectGroup>;
 
 export const project = z.strictObject({
