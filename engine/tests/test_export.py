@@ -7,6 +7,7 @@ import platform
 import re
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 import numpy as np
@@ -454,3 +455,19 @@ def test_a_version_mismatch_warns_and_still_runs(tmp_path):
     )
     assert f"Ceteris used pandas 0.0.0 and this is pandas {pd.__version__}" in done.stderr
     assert "Run 1: lwage on educ, HC1 SEs" in done.stdout
+
+
+def test_a_control_or_format_character_in_project_text_reaches_the_script_as_a_space():
+    """A NUL would make analysis.py unrunnable, and a bidirectional override could make code look like a comment."""
+    project = {
+        "name": "a\x00b\u202ec\x1bd\u2066e",
+        "datasets": [],
+        "threads": [],
+        "runs": [],
+        "pipelines": {},
+        "recipes": {},
+    }
+    script = export_python(project)
+    assert "# Ceteris analysis script for the project a b c d e.\n" in script
+    assert not [c for c in script if c != "\n" and unicodedata.category(c).startswith("C")]
+    compile(script, "analysis.py", "exec")

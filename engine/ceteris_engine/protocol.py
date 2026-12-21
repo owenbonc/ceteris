@@ -94,14 +94,36 @@ def handle(request: Any) -> dict[str, Any]:
         payload = request.get("payload")
         if not isinstance(payload, dict):
             raise EngineError("bad-request", "A request's payload must be an object.")
-        return {"id": request_id, "ok": True, "result": handler(payload)}
+        result = handler(payload)
+        term = _non_finite(result)
+        if term is not None:
+            raise EngineError(
+                "bad-request",
+                f"The answer holds a number too large or undefined to state{f' for {term}' if term else ''}. Rescale "
+                "the model's variables so their values lie nearer 1, or leave out the one that is far off.",
+            )
+        return {"id": request_id, "ok": True, "result": result}
     except EngineError as error:
         return {"id": request_id, "ok": False, "error": error.body()}
-    except NotImplementedError as error:
-        return {"id": request_id, "ok": False, "error": {"kind": "internal", "message": f"not implemented: {error}"}}
     except Exception as error:
         message = f"The engine hit an unexpected error ({type(error).__name__}: {error})."
         return {"id": request_id, "ok": False, "error": {"kind": "internal", "message": message}}
+
+
+def _non_finite(value: Any) -> str | None:
+    """None when every number in value is finite, which JSON needs (section 8); otherwise the term the first other
+    number belongs to, or "" when it belongs to none. Names only, never a number (rule 5)."""
+    if isinstance(value, float | numpy.floating):
+        return None if numpy.isfinite(value) else ""
+    if isinstance(value, dict):
+        found = next((term for term in map(_non_finite, value.values()) if term is not None), None)
+        own = value.get("term")
+        return own if found == "" and isinstance(own, str) else found
+    if isinstance(value, list | tuple):
+        if all(type(item) is float or type(item) is int for item in value):
+            return "" if not numpy.isfinite(numpy.asarray(value, dtype=float)).all() else None
+        return next((term for term in map(_non_finite, value) if term is not None), None)
+    return None
 
 
 def _init(_: dict[str, Any]) -> dict[str, Any]:
