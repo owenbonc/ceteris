@@ -92,6 +92,8 @@ export class Bridge {
   // Runs whose look is logged, kept whole so a model differing only in SE type can show its estimates (rule 10).
   readonly #revealed = new Map<string, Run>();
   readonly #revealing = new Map<string, Promise<void>>();
+  // One fit in flight per run: a second caller waits for it, so a run is never fitted twice at once.
+  readonly #holding = new Map<string, Promise<Held>>();
   // By frame key, hidden set and releases: a built frame's content never changes.
   readonly #builtFromFocus = new Map<string, string[]>();
   // Bumped by open: work started under an earlier project is dropped when it finishes.
@@ -117,6 +119,7 @@ export class Bridge {
     this.#held.clear();
     this.#revealed.clear();
     this.#revealing.clear();
+    this.#holding.clear();
     const looked = new Set(log.flatMap((entry) => (entry.type === 'look' ? [entry.runId] : [])));
     for (const run of project.runs) if (run.lookedAt !== undefined || looked.has(run.id)) this.#revealed.set(run.id, run);
   }
@@ -193,10 +196,26 @@ export class Bridge {
   }
 
   async #hold(context: RunContext, session: number): Promise<Held> {
-    const held = this.#held.get(context.run.id);
+    const runId = context.run.id;
+    for (let pending = this.#holding.get(runId); pending; pending = this.#holding.get(runId)) {
+      // Its own caller reports its failure; this one fits again if it is still needed.
+      await pending.catch(() => undefined);
+      this.#live(session);
+    }
+    const held = this.#held.get(runId);
     // A run's spec and snapshots never change; the estimand's small-sample rule can, only on (rule 10), and a retyped
     // loaded column changes the recipes the detectable effect reads its unit from (5.5).
     if (held && (held.context.smallSample || !context.smallSample) && sameValue(held.context.recipesNow, context.recipesNow)) return held;
+    const fitting = this.#fit(context, session, held);
+    this.#holding.set(runId, fitting);
+    try {
+      return await fitting;
+    } finally {
+      if (this.#holding.get(runId) === fitting) this.#holding.delete(runId);
+    }
+  }
+
+  async #fit(context: RunContext, session: number, held: Held | undefined): Promise<Held> {
     const result = await this.#options.engine.request('estimate', { ...keyed(context), focus: context.focus, recipes: context.recipesNow });
     this.#live(session);
     // Under the rule, the run's tests, with any the replaced fit ran that the project hasn't recorded yet, are run

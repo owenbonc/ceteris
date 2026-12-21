@@ -64,6 +64,15 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     kept = frame.loc[~frame.index.isin(spec.get("excludeRows", [])), names]
     lost = {name: int(kept[name].isna().sum()) for name in names}
     rows = kept.dropna()
+    for name in [outcome, *regressors]:
+        infinite = rows.index[np.isinf(rows[name].to_numpy(dtype=float))].astype(str).tolist()
+        if infinite:
+            where = f"row {infinite[0]}" if len(infinite) == 1 else f"rows {listed(infinite)}"
+            raise EngineError(
+                "bad-request",
+                f"{name} is infinite in {where}, which OLS can't use. Filter those rows out in Clean, or mark the "
+                "value as missing.",
+            )
     endog = rows[outcome].astype(float)
     exog = sm.add_constant(rows[regressors].astype(float), has_constant="add")
     if len(rows) <= exog.shape[1]:
@@ -79,15 +88,7 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
         )
     collinear = _collinear(exog)
     if collinear:
-        raise EngineError(
-            "collinear",
-            " ".join(
-                f"Perfectly collinear: {_named(terms)}. One is an exact combination of the others, so their separate "
-                "effects can't be estimated (MLR.3). Leave one of them out."
-                for terms in collinear
-            ),
-            terms=list(dict.fromkeys(term for terms in collinear for term in terms)),
-        )
+        raise collinear_error(collinear)
     groups = pd.factorize(rows[cluster])[0] if cluster else None
     if groups is not None and groups.max() + 1 <= exog.shape[1] - 1:
         raise EngineError(
@@ -101,7 +102,8 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
         positions = exog.index[exact].astype(str).tolist()
         where = f"row {positions[0]}" if len(positions) == 1 else f"rows {listed(positions)}"
         identified = {term for terms in _collinear(exog[~exact]) for term in terms}
-        terms = [term for term in exog.columns[1:] if term in identified]
+        # Without such a term the rows sit so far out on a regressor that they fix its slope alone, within rounding.
+        terms = [term for term in exog.columns[1:] if term in identified] or [_farthest(exog, exact)]
         raise EngineError(
             "bad-request",
             f"The model fits {where} exactly (leverage 1): {listed(terms)} can't be estimated from the other rows, so "
@@ -117,6 +119,25 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             f"{outcome} or a rescale of it is among them. Leave out the regressor that restates {outcome}.",
         )
     return Sample(endog, exog, groups, lost)
+
+
+def collinear_error(sets: list[list[str]]) -> EngineError:
+    """The refusal of each independent set of terms in an exact linear relation (MLR.3)."""
+    return EngineError(
+        "collinear",
+        " ".join(
+            f"Perfectly collinear: {_named(terms)}. One is an exact combination of the others, so their separate "
+            "effects can't be estimated (MLR.3). Leave one of them out."
+            for terms in sets
+        ),
+        terms=list(dict.fromkeys(term for terms in sets for term in terms)),
+    )
+
+
+def _farthest(exog: pd.DataFrame, rows: np.ndarray) -> str:
+    """The regressor whose values in rows lie the most standard deviations from its mean."""
+    slopes = exog.iloc[:, 1:]
+    return str(((slopes[rows] - slopes.mean()).abs() / slopes.std()).max().idxmax())
 
 
 def _named(terms: list[str]) -> str:
@@ -197,6 +218,8 @@ def _column(results: RegressionResultsWrapper, term: str) -> dict:
     }
 
 
+# The largest x whose 100(e^x - 1) a float holds.
+_LARGEST_EXPONENT = np.log(np.finfo(float).max / 100)
 # The minimum detectable effect's unit by whether the outcome and the variable of interest are logged (5.5).
 _UNITS = {(False, False): "level", (True, False): "percent", (True, True): "elasticity", (False, True): "perPercent"}
 
@@ -259,7 +282,11 @@ def mde(results: RegressionResultsWrapper, rows: pd.DataFrame, focus: str, unit:
         weights[h.term] += h.factor * np.prod([means[v] ** k for v, k in h.powers.items()])
     se = float(np.squeeze(results.t_test(np.array([list(weights.values())])).sd))
     detectable = 2.8 * se
-    value = {"percent": 100 * np.expm1(detectable), "perPercent": detectable / 100}.get(unit, detectable)
+    if unit == "percent" and detectable > _LARGEST_EXPONENT:
+        unit = "level"
+    value = (
+        100 * np.expm1(detectable) if unit == "percent" else detectable / 100 if unit == "perPercent" else detectable
+    )
     return {"value": float(value), "unit": unit, "se": se, **({"at": means} if means else {})}
 
 

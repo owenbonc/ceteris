@@ -1,6 +1,7 @@
 import json
 
 import numpy as np
+import pandas as pd
 import pytest
 from reference import EXAMPLE_76, PANEL, SE_TYPES, close, example76, native, printed, term, workers
 from scipy import stats
@@ -583,3 +584,45 @@ def test_a_recipe_built_from_itself_is_refused(wage1):
     with pytest.raises(EngineError, match="built from educfem itself") as raised:
         estimate(frame, model, focus="educ", small_sample=False, columns=columns)
     assert raised.value.kind == "bad-request"
+
+
+def small_scale(rows: int = 400) -> pd.DataFrame:
+    """A logged outcome on a variable of interest in [1e-6, 5e-6]: its SE is so large that the percentage
+    100(e^{2.8 SE} - 1) is beyond what a float holds."""
+    rng = np.random.default_rng(7)
+    return pd.DataFrame(
+        {"rate": rng.uniform(1e-6, 5e-6, rows), "z": rng.normal(size=rows), "lwage": rng.normal(size=rows)}
+    )
+
+
+def test_a_detectable_percentage_too_large_for_a_number_reads_in_log_points_of_the_outcome():
+    frame = small_scale()
+    model = {"outcome": "lwage", "regressors": ["rate", "z"], "se": "HC1"}
+    result = estimate(frame, model, focus="rate", small_sample=False, columns={"lwage": log_of("wage")})
+    reference = native(frame, "lwage", ["rate", "z"], "HC1")
+    assert 2.8 * reference.bse["rate"] > np.log(np.finfo(float).max)
+    detects(result, 2.8 * reference.bse["rate"], "level")
+    json.dumps(result, allow_nan=False)
+
+
+def test_a_row_far_out_on_a_regressor_that_alone_fixes_its_slope_is_refused_naming_the_term_and_the_row():
+    rng = np.random.default_rng(3)
+    frame = pd.DataFrame({"income": rng.normal(60, 15, 40), "y": rng.normal(size=40)})
+    frame.loc[7, "income"] = 9_999_999
+    with pytest.raises(Exception) as raised:
+        estimate(frame, {"outcome": "y", "regressors": ["income"], "se": "HC1"}, focus="income", small_sample=False)
+    assert isinstance(raised.value, EngineError) and raised.value.kind == "bad-request", raised.value
+    assert raised.value.message.startswith(
+        "The model fits row 7 exactly (leverage 1): income can't be estimated from the other rows"
+    )
+
+
+@pytest.mark.parametrize("cell", [np.inf, -np.inf])
+def test_an_infinite_value_in_a_model_variable_is_refused_naming_the_column_and_its_rows(wage1, cell):
+    frame = wage1.astype({"exper": float})
+    frame.loc[[3, 8], "exper"] = cell
+    # Any exception, so a LinAlgError from the fit fails the assertion below rather than the test's run.
+    with pytest.raises(Exception) as raised:
+        estimate(frame, spec("HC1", ["educ", "exper"]), focus="educ", small_sample=False)
+    assert isinstance(raised.value, EngineError) and raised.value.kind == "bad-request", raised.value
+    assert raised.value.message.startswith("exper is infinite in rows 3 and 8")
