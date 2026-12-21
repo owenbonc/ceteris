@@ -4,7 +4,7 @@ import type { Dataset, LogEntry, Project, Thread, VariableRef } from '@ceteris/c
 import { columnName, estimandMarking, variableName } from '@ceteris/project';
 import { formatPercent } from '../../ui/format';
 import { groupText, recipeText, variablesOf, type Variable } from '../../workflows/regression/model/terms/recipes';
-import { plain } from '../../ui/name';
+import type { Words } from '../../ui/name';
 import { builtWords } from '../datasets/builtFrom';
 import { datasetLabel } from '../tree';
 
@@ -12,7 +12,7 @@ import { datasetLabel } from '../tree';
  * A term the page lists as built from the variable of interest: its name in the frame, and why, where that is known.
  * releasable: the data show it only by nesting, so the user may release it (5.1).
  */
-export type BuiltTerm = { name: string; ref: VariableRef; reason: string; releasable: boolean };
+export type BuiltTerm = { name: string; ref: VariableRef; reason: Words; releasable: boolean };
 
 /** The releasable columns, each with null when its own release shows it, else the column it stays hidden with. */
 export type Releasable = ReadonlyMap<string, string | null>;
@@ -44,22 +44,22 @@ export function builtTerms(dataset: Dataset, focus: string, hidden: ReadonlySet<
   const variables = variablesOf(dataset).filter((v) => v.name !== focus && hidden.has(v.name));
   return [...variables.filter((v) => v.kind === 'built'), ...variables.filter((v) => v.kind !== 'built')].map((v) => {
     const parent = releasable.get(v.name);
-    if (parent === null) return { name: v.name, ref: v.ref, reason: `every value falls inside one group of ${focus}`, releasable: true };
-    return { name: v.name, ref: v.ref, reason: parent === undefined ? reasonOf(dataset, v, hidden) : `hidden with ${parent}`, releasable: false };
+    if (parent === null) return { name: v.name, ref: v.ref, reason: ['every value falls inside one group of ', { name: focus }], releasable: true };
+    return { name: v.name, ref: v.ref, reason: parent === undefined ? reasonOf(dataset, v, hidden) : ['hidden with ', { name: parent }], releasable: false };
   });
 }
 
-function reasonOf(dataset: Dataset, v: Variable, hidden: ReadonlySet<string>): string {
+function reasonOf(dataset: Dataset, v: Variable, hidden: ReadonlySet<string>): Words {
   if (v.recipe) {
     const { ref, recipe } = v;
     const dummy = recipe.kind === 'dummies' && 'dummy' in ref && recipe.params.dummies.find((d) => d.id === ref.dummy);
-    return dummy ? groupText(recipe.inputs, dummy.values) : recipeText(recipe);
+    return [dummy ? groupText(recipe.inputs, dummy.values) : recipeText(recipe)];
   }
   const column = 'column' in v.ref ? v.ref.column : v.name;
   const current = dataset.meta.columns.find((c) => c.name === column)?.recipe;
   const before = dataset.recipeHistory.filter((h) => h.column === column).map((h) => h.recipe).reverse();
   const recorded = [current, ...before].find((r) => r?.inputs.some((input) => hidden.has(columnName(input, dataset.clean))));
-  return recorded ? plain(builtWords(recorded)) : 'found in the data';
+  return recorded ? builtWords(recorded) : ['found in the data'];
 }
 
 export type MarkingNote = { exploratory: boolean; text: string };

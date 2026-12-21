@@ -8,7 +8,12 @@ import * as store from '../../workflows/regression/model/terms/fake-state.test-u
 import { clock } from '../../ui/format';
 import { EstimandPage } from './EstimandPage';
 
-vi.mock('../../state', () => import('../../workflows/regression/model/terms/fake-state.test-util'));
+// Explanations at Concise unless a test asks for Detailed, which shows the margin's notes.
+const explanations = vi.hoisted(() => ({ level: 'concise' as 'concise' | 'detailed' }));
+vi.mock('../../state', async () => {
+  const fake = await import('../../workflows/regression/model/terms/fake-state.test-util');
+  return { ...fake, useSettings: () => ({ ...fake.useSettings(), explanations: explanations.level }) };
+});
 
 const hash = 'a'.repeat(64);
 const at = (minute: number) => `2026-12-13T14:${String(minute).padStart(2, '0')}:00.000Z`;
@@ -78,6 +83,7 @@ const ready = (focus: Estimand['focus']): Estimand => ({ ...filled, focus, readi
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  explanations.level = 'concise';
   vi.useRealTimers();
 });
 
@@ -364,6 +370,18 @@ describe('other terms built from the variable of interest', () => {
       expect(await rows()).toEqual(['singfem: built from female', 'status: every value falls inside one group of female', 'singmale: hidden with status']);
     });
     expect(within(within(section()).getByRole('list')).getAllByRole('checkbox').map((box) => box.getAttribute('aria-label'))).toEqual(['Hide status with female until the lock']);
+    // Each name in a reason sits isolated, so a right-to-left name keeps the words around it in order.
+    const reasons = [...section().querySelectorAll('li > .small')];
+    expect(reasons.map((r) => [...r.querySelectorAll('bdi')].map((b) => b.textContent))).toEqual([['female'], ['female'], ['status']]);
+    expect(reasons.map((r) => r.getAttribute('title'))).toEqual(reasons.map((r) => r.textContent));
+  });
+
+  test('the expected sign’s label and the estimand’s explanation isolate each name in their sentence', () => {
+    explanations.level = 'detailed';
+    engine();
+    page(ready({ column: 'female' }));
+    expect(screen.getByText(/^Expected sign of/).querySelector('bdi')?.textContent).toBe('female');
+    expect([...(screen.getByText('An estimand').parentElement?.querySelectorAll('bdi') ?? [])].map((b) => b.textContent)).toEqual(['female', 'lwage']);
   });
 
   test('locking and unlocking ask nothing again', async () => {
