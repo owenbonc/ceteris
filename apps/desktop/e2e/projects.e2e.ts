@@ -237,8 +237,12 @@ test.describe('autosave (5.11)', () => {
       const entry = JSON.parse(line) as LogEntry;
       return entry.type === 'run' ? [entry.runId] : [];
     });
-    const estimated = runIds(decode(await readFile(working('log.jsonl'))));
-    expect(estimated).toHaveLength(1);
+    const logged = async () => runIds(decode(await readFile(working('log.jsonl'))));
+    await expect.poll(logged).toHaveLength(1);
+    const estimated = await logged();
+    // Autosaved before any close, which writes the project again.
+    const written = async () => (JSON.parse(await readFile(working('recipe.json'), 'utf8')) as Project).runs.map((r) => r.id);
+    await expect.poll(written).toEqual(estimated);
 
     await ceteris.close();
     await relaunch();
