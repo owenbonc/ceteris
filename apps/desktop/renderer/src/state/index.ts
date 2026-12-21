@@ -266,7 +266,6 @@ async function save<C extends domain.Change>(next: C): Promise<C> {
   if (next.entries.length > 0) await api().invoke('project:appendLog', { projectId: next.project.id, entries: next.entries });
   const session = current();
   set({ session: { ...session, project: next.project, log: [...session.log, ...next.entries] } });
-  // Entries alone, such as a look, leave nothing to write, so a look on disk always reveals.
   if (next.project !== session.project) await api().invoke('project:write', { project: next.project });
   return next;
 }
@@ -425,7 +424,7 @@ function enter(saved: OpenedProject, route: Route = landing(saved.project, saved
 
 /**
  * Closes the open project once every change before it has reached the working copy; it never asks (5.11). A failed
- * write of its file keeps it open. Closing again, or with none open, does nothing.
+ * write of the working copy or the file keeps it open. Closing again, or with none open, does nothing.
  */
 async function close(): Promise<void> {
   if (!state.session) return;
@@ -436,7 +435,8 @@ async function close(): Promise<void> {
   await queued(async () => {
     if (closing !== sessions) return;
     const { project, path } = current();
-    // A project with no file writes none, so its close asks the engine for nothing.
+    // A change whose own write failed after its entries is in the session alone, and main packs the working copy.
+    await api().invoke('project:write', { project });
     const file = path === null ? null : { analysis: await script(project), versions: await versions() };
     await api().invoke('project:close', { projectId: project.id, file, place });
     closed = { session: closing, projectId: project.id };

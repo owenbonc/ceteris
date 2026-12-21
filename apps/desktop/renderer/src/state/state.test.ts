@@ -1391,6 +1391,66 @@ describe('quitting', () => {
     expect(store.useRoute()).toEqual({ screen: 'estimand', threadId, step: 'estimand' });
   });
 
+  /** Closing as Close does, or as a quit does. */
+  const closings = {
+    close: () => store.actions.closeProject(),
+    quit: async () => {
+      main.emit('app:closeRequested');
+      await vi.waitFor(() => {
+        expect(main.sent('app:quit')).toHaveLength(1);
+      });
+    },
+  };
+
+  for (const [how, closeIt] of Object.entries(closings)) {
+    it(`a run whose project write failed after its log entry is in the project once it reopens, after a ${how} (rule 6)`, async () => {
+      const threadId = await ready();
+      await store.actions.saveProject(false);
+      const { path } = session();
+      const release = main.hold('project:write', (input) => (input.project as Project).runs.length > 0);
+      const estimating = store.actions.estimate(threadId, spec(['educ']));
+      await vi.waitFor(() => {
+        expect(main.sent('project:write').some((input) => (input.project as Project).runs.length > 0)).toBe(true);
+      });
+      release(new Error('disk full'));
+      await expect(estimating).rejects.toThrow('disk full');
+      const runId = session().log.findLast((e) => e.type === 'run')?.runId;
+      await closeIt();
+      await store.actions.openProject(path);
+      expect(session().project.runs.map((r) => r.id)).toEqual([runId]);
+    });
+
+    it(`a rename whose project write failed reopens under the new name, after a ${how}`, async () => {
+      await ready();
+      await store.actions.saveProject(false);
+      const { path } = session();
+      const release = main.hold('project:write', (input) => (input.project as Project).name === 'Renamed');
+      const renaming = store.actions.renameProject('Renamed');
+      await vi.waitFor(() => {
+        expect(main.sent('project:write').some((input) => (input.project as Project).name === 'Renamed')).toBe(true);
+      });
+      release(new Error('disk full'));
+      await expect(renaming).rejects.toThrow('disk full');
+      await closeIt();
+      await store.actions.openProject(path);
+      expect(session().project.name).toBe('Renamed');
+    });
+  }
+
+  it('keeps the project open, saying why, when its close can’t write the working copy, and closes nothing', async () => {
+    await ready();
+    const { project } = session();
+    const release = main.hold('project:write', () => true);
+    const closing = store.actions.closeProject();
+    await vi.waitFor(() => {
+      expect(main.sent('project:write').length).toBeGreaterThan(0);
+    });
+    release(new Error('The disk is full.'));
+    await expect(closing).rejects.toThrow('The disk is full.');
+    expect(main.sent('project:close')).toEqual([]);
+    expect(session().project).toEqual(project);
+  });
+
   it('keeps the project open when Close can’t write its file', async () => {
     await ready();
     main.closeFails(new Error('Ceteris couldn’t write returns.ctrs: its folder is gone.'));
