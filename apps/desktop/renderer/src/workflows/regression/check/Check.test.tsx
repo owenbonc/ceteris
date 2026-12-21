@@ -259,7 +259,8 @@ async function allReasoned(threadId: string) {
 }
 
 describe('Check', () => {
-  test('rule 5: before the lock the bar shows the SE and the MDE, and no hidden number is in the list, any card, tab, expanded view or note, Concise or Detailed', async () => {
+  // Each walk opens every card and scans the whole page dozens of times: under load that alone outlasts the default 5 s.
+  test.each(['concise', 'detailed'] as const)('rule 5: before the lock the bar shows the SE and the MDE, and no hidden number is in the list, any card, tab, expanded view or note (%s)', async (explanations) => {
     const threadId = await ready();
     show(threadId);
     await settled();
@@ -271,50 +272,48 @@ describe('Check', () => {
       const all = page();
       for (const secret of secrets) expect(all, secret).not.toContain(secret);
     };
-    for (const explanations of ['concise', 'detailed'] as const) {
-      await act(() => store.actions.setSettings({ explanations }));
-      clean();
-      await user.click(screen.getByRole('button', { name: 'Expand' }));
-      await waitFor(() => {
-        expect(expanded()?.textContent).toContain('MLR.6 Normality');
-      });
-      clean();
-      await closeExpanded(user);
-      await user.click(screen.getByRole('button', { name: 'Expand the minimum detectable effect' }));
-      await waitFor(() => {
-        expect(expanded()).not.toBeNull();
-      });
-      clean();
-      await closeExpanded(user);
+    await act(() => store.actions.setSettings({ explanations }));
+    clean();
+    await user.click(screen.getByRole('button', { name: 'Expand' }));
+    await waitFor(() => {
+      expect(expanded()?.textContent).toContain('MLR.6 Normality');
+    });
+    clean();
+    await closeExpanded(user);
+    await user.click(screen.getByRole('button', { name: 'Expand the minimum detectable effect' }));
+    await waitFor(() => {
+      expect(expanded()).not.toBeNull();
+    });
+    clean();
+    await closeExpanded(user);
 
-      await user.click(row('MLR.1 Linear'));
-      const seen = new Set<string>();
-      for (let i = 0; i < 7; i++) {
-        const peek = await screen.findByRole('dialog');
-        seen.add(peekTitle());
+    await user.click(row('MLR.1 Linear'));
+    const seen = new Set<string>();
+    for (let i = 0; i < 7; i++) {
+      const peek = await screen.findByRole('dialog');
+      seen.add(peekTitle());
+      clean();
+      for (const tab of within(peek).queryAllByRole('tab')) {
+        await user.click(tab);
         clean();
-        for (const tab of within(peek).queryAllByRole('tab')) {
-          await user.click(tab);
-          clean();
-        }
-        const expand = within(peek).queryByRole('button', { name: 'Expand' });
-        if (expand) {
-          await user.click(expand);
-          await waitFor(() => {
-            expect(expanded()).not.toBeNull();
-          });
-          clean();
-          await closeExpanded(user);
-        }
-        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Next card/ }));
       }
-      expect(seen.size).toBe(7);
-      await user.keyboard('{Escape}');
-      await waitFor(() => {
-        expect(screen.queryByRole('dialog')).toBeNull();
-      });
+      const expand = within(peek).queryByRole('button', { name: 'Expand' });
+      if (expand) {
+        await user.click(expand);
+        await waitFor(() => {
+          expect(expanded()).not.toBeNull();
+        });
+        clean();
+        await closeExpanded(user);
+      }
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Next card/ }));
     }
-  });
+    expect(seen.size).toBe(7);
+    await user.keyboard('{Escape}');
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+  }, 30_000);
 
   test('5.5: the bar reads the detectable effect in the units of the result’s reading, at the mean it is read at with the SE it was made from, full in the expanded view, and shows no hidden number', async () => {
     const readings: [RunView['mde'], string][] = [
@@ -1025,6 +1024,29 @@ describe('Check', () => {
     });
     expect(within(screen.getByRole('dialog')).getByRole('img', { name: /Two scatter plots of y against x/ })).toBeTruthy();
     expect(within(screen.getByRole('dialog')).getByRole('radiogroup', { name: 'Was the sample cut on anything?' })).toBeTruthy();
+  });
+
+  test('rule 7: an untestable card’s verdict says what the user answered, never that the data found nothing wrong', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, model(['educ', 'exper']));
+    show(threadId);
+    await settled();
+    const user = userEvent.setup();
+    await user.click(row('MLR.2 Random'));
+    const selection = await screen.findByRole('dialog');
+    await user.click(within(within(selection).getByRole('radiogroup', { name: 'Was the sample cut on anything?' })).getByRole('radio', { name: 'Not cut' }));
+    expect(await within(selection).findByText(/^Not cut, as you answered:/)).toBeTruthy();
+    expect(selection.textContent).toContain('your reasoning, not evidence from the data');
+    expect(selection.textContent).not.toMatch(/No sign of/);
+    await user.keyboard('{Escape}');
+    await user.click(row('MLR.4 Zero'));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('tab', { name: 'Bad controls' }));
+    await pick(user, 'Is exper a channel of educ?', 'No');
+    await pick(user, 'Is exper caused by lwage?', 'No');
+    const bad = screen.getByRole('dialog');
+    expect(await within(bad).findByText(/^No control is a channel of educ or caused by lwage, as you answered:/)).toBeTruthy();
+    expect(bad.textContent).toContain('your reasoning, not evidence from the data');
+    expect(bad.textContent).not.toContain('No bad controls');
   });
 
   test('5.6: Bad controls asks once per variable, and a control answered Maybe or Unsure can be marked debatable', async () => {

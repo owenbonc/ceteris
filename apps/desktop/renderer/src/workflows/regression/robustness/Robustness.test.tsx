@@ -54,12 +54,15 @@ async function locked(): Promise<{ threadId: string; earlier: string; main: stri
   return { threadId, earlier, main };
 }
 
-/** Waits until the rows Robustness fills in are all there. */
+/** Waits until the rows Robustness fills in are all there, however long the engine takes to fill them under load. */
 async function rowsIn(rows: number) {
-  await waitFor(() => {
-    expect(rowNames()).toHaveLength(rows + 1);
-    expect(screen.queryByRole('row', { name: 'Adding a row' })).toBeNull();
-  });
+  await waitFor(
+    () => {
+      expect(rowNames()).toHaveLength(rows + 1);
+      expect(screen.queryByRole('row', { name: 'Adding a row' })).toBeNull();
+    },
+    { timeout: 4_000 },
+  );
   await settle();
 }
 
