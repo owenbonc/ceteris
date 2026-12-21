@@ -101,6 +101,23 @@ export function workingCopies(userData: string) {
       await this.unpack({ project: to, log: await raw(from, 'log.jsonl'), results: await raw(from, 'results.json'), data }, null);
     },
 
+    /** What names a kept copy: its recipe with the id blanked (raw when it won't parse), log and results, so a redone keep names the same id. */
+    async content(projectId: string): Promise<Buffer> {
+      const recipe = await project(projectId).catch(() => null);
+      const named = recipe === null ? await raw(projectId, 'recipe.json') : Buffer.from(JSON.stringify({ ...recipe, id: '' }));
+      return Buffer.concat([named, await raw(projectId, 'log.jsonl'), await raw(projectId, 'results.json')]);
+    },
+
+    /**
+     * Whether a copy is already kept under keptId: the id names the content, so a folder there with other content is
+     * refused rather than touched.
+     */
+    async keptAs(projectId: string, keptId: string): Promise<boolean> {
+      if (!(await this.exists(keptId))) return false;
+      if ((await this.content(keptId)).equals(await this.content(projectId))) return true;
+      throw new Error(`Ceteris can’t keep the unsaved copy in ${dir(projectId)} apart, because ${dir(keptId)} is already there and holds something else. Nothing was changed.`);
+    },
+
     /**
      * Moves a copy to another id with its log, results and data untouched; kept: its recipe under that id, or null to leave
      * an unreadable recipe as it is. The folder moves last, so a move stopped midway is redone under the same id.

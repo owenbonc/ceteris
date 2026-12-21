@@ -124,20 +124,23 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
   const located = (file: string) => realpath(file).catch(() => file);
 
   /**
-   * Moves the stale copy of another file of the project aside under an id its content names, so a retried open moves it
+   * Moves the stale copy of another file of the project aside under an id its content names, so a retried open keeps it
    * once; says what was kept and where. The list is written first, so a failed write leaves the disk as it was.
    */
   async function keptApart(id: string): Promise<string> {
     const recipe = await working.project(id).catch(() => null);
-    // The id is blanked so a move stopped after the recipe is rewritten names the same id when it is redone.
-    const named = recipe === null ? await working.raw(id, 'recipe.json') : Buffer.from(JSON.stringify({ ...recipe, id: '' }));
-    const keptId = sha256(Buffer.concat([named, await working.raw(id, 'log.jsonl'), await working.raw(id, 'results.json')]));
+    const keptId = sha256(await working.content(id));
     const kept = recipe === null ? null : { ...recipe, id: keptId };
-    if (kept !== null) {
-      await library.opened(kept, null, now());
-      await library.fileWith(keptId, id);
+    if (await working.keptAs(id, keptId)) {
+      // The same crash left again: the copy already kept is this one.
+      await working.remove(id);
+    } else {
+      if (kept !== null) {
+        await library.opened(kept, null, now());
+        await library.fileWith(keptId, id);
+      }
+      await working.setAside(id, keptId, kept);
     }
-    await working.setAside(id, keptId, kept);
     return kept === null
       ? `An unsaved copy of this project in Ceteris couldn’t be read, so Ceteris moved it aside as it was, to ${working.dir(keptId)}.`
       : `“${kept.name}” had changes in Ceteris that this file doesn’t, so Ceteris kept them as a separate project with no file, in the sidebar under the same name.`;
