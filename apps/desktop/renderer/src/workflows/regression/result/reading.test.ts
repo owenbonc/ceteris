@@ -154,6 +154,34 @@ describe('the reading on Result (5.7, rule 10)', () => {
     expect(size([{ request: byRoe, view: elasticity }])).toBe('+0.25% wage per 1% more educ at roe = 17.180 (its mean)');
   });
 
+  test('with a logged outcome and no exact percentage from the engine, the reading is in log points of the outcome, as the detectable effect is (5.7)', () => {
+    // The engine's answers for rate in [1e-6, 5e-6] under lwage (seed 7, 400 rows, HC1): e^b is beyond a float, so it leaves exact out.
+    const rate = (estimate: number, helpers: { request: HelperRequest; view: HelperView }[]) =>
+      sizeOf({ coef: { ...coef(estimate, 0.59, { significant: false, borderline: false }), term: 'rate' }, helpers, focus: 'rate', outcome: 'lwage', level: 'wage', focusLevel: 'rate', binary: false });
+    const logs: HelperView = { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: -2236179.613842418, se: 4137269.8639277923, ci: [-10369876.034334552, 5897516.806649717] } };
+    expect(rate(-22361.79613842418, [{ request: { kind: 'logs', term: 'rate' }, view: logs }])).toBe('−22,361.796 lwage per one more rate');
+    const atZero = { at: 0, estimate: -24653.629847523604, se: 41456.79499867591, ci: [-106156.55324985788, 56849.29355481068] as [number, number] };
+    const byZ: HelperView = { state: 'shown', kind: 'interaction', form: 'log-level', effects: [atZero] };
+    expect(rate(-1, [{ request: { kind: 'interaction', term: 'rate', by: 'z', interaction: 'rate_z', at: [0] }, view: byZ }])).toBe(
+      '−24,653.630 lwage per one more rate at z = 0',
+    );
+    // Where one value's exact change fits a number and another's doesn't, each names its own unit.
+    const mixed: HelperView = { ...byZ, effects: [{ at: 1, estimate: 0.05, se: 0.01, ci: [0.03, 0.07], exact: { estimate: 5.13, se: 1, ci: [3, 7] } }, atZero] };
+    expect(rate(-1, [{ request: { kind: 'interaction', term: 'rate', by: 'z', interaction: 'rate_z', at: [1, 0] }, view: mixed }])).toBe(
+      '+5.13% wage per one more rate at z = 1, −24,653.630 lwage at z = 0',
+    );
+    const square: HelperView = {
+      state: 'shown',
+      kind: 'quadratic',
+      form: 'log-level',
+      at: 3.0167093872762993e-6,
+      marginal: { estimate: -23447.399424724295, se: 41213.45882007798, ci: [-104471.93056528541, 57577.13171583682] },
+      turningPoint: { estimate: 2.541517087413255e-6, se: 1.2144261462545903e-6, ci: [1.539885488674944e-7, 4.929045625959016e-6] },
+      sharePast: 0.6125,
+    };
+    expect(rate(-1, [{ request: { kind: 'quadratic', term: 'rate', square: 'ratesq' }, view: square }])).toMatch(/^−23,447\.399 lwage per one more rate at rate = /);
+  });
+
   test('with only the variable of interest logged a square or an interaction reads per 1% more of its level, as Check does (5.5)', () => {
     const lexper = (request: HelperRequest, view: HelperView) =>
       sizeOf({ coef: { ...coef(1.2, 0.0001, significant), term: 'lexper' }, helpers: [{ request, view }], focus: 'lexper', outcome: 'wage', level: 'wage', focusLevel: 'exper', binary: false });
