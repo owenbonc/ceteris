@@ -221,11 +221,21 @@ export function Selection({
           </>
         ) : cut === 'none' ? (
           <>
-            <b>Not cut, as you answered:</b> no selection on the outcome to worry about. The data can’t test this, so it is
-            your reasoning, not evidence from the data.
+            {missing === 'no' ? (
+              <>
+                <b>Not cut and no rows missing for a reason, as you answered:</b> no selection on the outcome to worry about.
+              </>
+            ) : missing === 'yes' ? (
+              <>
+                <b>Not cut, as you answered,</b> but rows missing for a reason act like a cut on whatever drives them.
+              </>
+            ) : (
+              <b>Not cut, as you answered.</b>
+            )}{' '}
+            The data can’t test this, so it is your reasoning, not evidence from the data.
           </>
         ) : null}
-        {missing === 'yes' && ' Rows missing for a reason act like a cut on whatever drives them.'}
+        {cut !== 'none' && missing === 'yes' && ' Rows missing for a reason act like a cut on whatever drives them.'}
       </Verdict>
     </>
   );

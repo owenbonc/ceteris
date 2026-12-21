@@ -1038,7 +1038,7 @@ describe('Check', () => {
     await user.click(row('MLR.2 Random'));
     const selection = await screen.findByRole('dialog');
     await user.click(within(within(selection).getByRole('radiogroup', { name: 'Was the sample cut on anything?' })).getByRole('radio', { name: 'Not cut' }));
-    expect(await within(selection).findByText(/^Not cut, as you answered:/)).toBeTruthy();
+    expect(await within(selection).findByText(/^Not cut, as you answered\./)).toBeTruthy();
     expect(selection.textContent).toContain('your reasoning, not evidence from the data');
     expect(selection.textContent).not.toMatch(/No sign of/);
     await user.keyboard('{Escape}');
@@ -1050,6 +1050,42 @@ describe('Check', () => {
     expect(await within(bad).findByText(/^No control is a channel of educ or caused by lwage, as you answered:/)).toBeTruthy();
     expect(bad.textContent).toContain('your reasoning, not evidence from the data');
     expect(bad.textContent).not.toContain('No bad controls');
+  });
+
+  test('rule 7: the Selection verdict never says there is no selection to worry about while rows may be missing for a reason', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, model(['educ', 'exper']));
+    show(threadId);
+    await settled();
+    const user = userEvent.setup();
+    await user.click(row('MLR.2 Random'));
+    const selection = await screen.findByRole('dialog');
+    const answer = async (question: string, option: string) => {
+      await user.click(within(within(selection).getByRole('radiogroup', { name: question })).getByRole('radio', { name: option }));
+    };
+    const verdict = () => selection.querySelector('.check-verdict .read')?.textContent;
+    const untestable = ' The data can’t test this, so it is your reasoning, not evidence from the data.';
+    await answer('Was the sample cut on anything?', 'Not cut');
+    await waitFor(() => {
+      expect(verdict()).toBe(`Not cut, as you answered.${untestable}`);
+    });
+    await answer('Could rows be missing for a reason?', 'No');
+    await waitFor(() => {
+      expect(verdict()).toBe(`Not cut and no rows missing for a reason, as you answered: no selection on the outcome to worry about.${untestable}`);
+    });
+    await answer('Could rows be missing for a reason?', 'Yes');
+    await waitFor(() => {
+      expect(verdict()).toBe(`Not cut, as you answered, but rows missing for a reason act like a cut on whatever drives them.${untestable}`);
+    });
+    await answer('Could rows be missing for a reason?', 'Unsure');
+    await waitFor(() => {
+      expect(verdict()).toBe(`Not cut, as you answered.${untestable}`);
+    });
+    await answer('Was the sample cut on anything?', 'On the outcome');
+    await answer('Could rows be missing for a reason?', 'Yes');
+    await waitFor(() => {
+      expect(verdict()).toBe('Selection on the outcome: the estimate is likely biased. Rows missing for a reason act like a cut on whatever drives them.');
+    });
   });
 
   test('5.6: Bad controls never lists a column the data show is built from the variable of interest, with no recipe recorded (rule 5, 5.1)', async () => {
