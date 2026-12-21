@@ -162,4 +162,8 @@ export function blockParams(block: CleanBlock): string {
 }
 
 /** A value as typed: a number when the column holds numbers and it reads as one, else the text itself. */
-export const parseCell = (text: string, numbers: boolean): Cell => (numbers && text.trim() !== '' && Number.isFinite(Number(text)) ? Number(text) : text);
+export function parseCell(text: string, numbers: boolean): Cell {
+  // A minus sign (U+2212), as this app writes one and a paste brings it, reads as the hyphen-minus a number takes.
+  const plain = text.trim().replace(/^\u2212/, '-');
+  return numbers && plain !== '' && Number.isFinite(Number(plain)) ? Number(plain) : text;
+}

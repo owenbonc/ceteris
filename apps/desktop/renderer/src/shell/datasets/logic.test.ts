@@ -117,6 +117,9 @@ describe('Clean', () => {
   it('reads a value as a number only for a column of numbers', () => {
     expect(parseCell('20', true)).toBe(20);
     expect(parseCell('-99', true)).toBe(-99);
+    expect(parseCell('−99', true)).toBe(-99);
+    expect(parseCell('−1.5', true)).toBe(-1.5);
+    expect(parseCell('−99', false)).toBe('−99');
     expect(parseCell('01', false)).toBe('01');
     expect(parseCell('None', true)).toBe('None');
     expect(parseCell('', true)).toBe('');

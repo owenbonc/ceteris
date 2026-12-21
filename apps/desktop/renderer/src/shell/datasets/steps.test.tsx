@@ -413,6 +413,42 @@ describe('the block editor', () => {
   const look: LogEntry = { type: 'look', at: '2026-12-13T00:00:00.000Z', runId: 'r', threadId: 't1' };
   const pipelines = () => store.requests.filter((r) => r.type === 'applyPipeline').map((r) => r.payload.clean);
 
+  test('an unsaved edit comes back after leaving the step, and Close forgets it (section 10)', async () => {
+    const user = userEvent.setup();
+    open([rename, filter]);
+    const first = show(<Clean dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: /^Filter/ }));
+    const value = await screen.findByRole('textbox', { name: 'Value' });
+    await user.clear(value);
+    await user.type(value, '15');
+    first.unmount();
+
+    show(<Clean dataset={hash} />);
+    expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Value' })).value).toBe('15');
+    expect(store.actions.changeClean).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await user.click(await screen.findByRole('button', { name: /^Filter/ }));
+    expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Value' })).value).toBe('20');
+  });
+
+  test.each([
+    ['a column of text', ['educ'], ['99', '−1']],
+    ['a column of numbers', [], [99, -1]],
+  ])('missing codes typed before the column is picked are read by that column’s kind: %s', async (_, text, values) => {
+    const user = userEvent.setup();
+    said.text = text;
+    open([]);
+    show(<Clean dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: 'Add a block' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^Mark as missing/ }));
+    await user.type(await screen.findByRole('textbox', { name: 'Add a code that stands for missing' }), '99{Enter}−1{Enter}');
+    await user.click(screen.getByRole('combobox', { name: 'Add a column to columns' }));
+    await user.click(await screen.findByRole('option', { name: 'educ' }));
+    await waitFor(() => {
+      expect(pipelines()).toContainEqual([{ id: expect.any(String) as unknown, enabled: true, kind: 'markMissing', params: { columns: ['educ'], values } }]);
+    });
+  });
+
   test('previews the draft in the block’s place before anything is applied or logged', async () => {
     const user = userEvent.setup();
     open([rename, filter], [thread('educ', 'lwage')], [look]);

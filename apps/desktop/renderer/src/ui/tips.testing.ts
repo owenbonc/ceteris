@@ -3,7 +3,7 @@ import { expect } from 'vitest';
 
 /** The buttons under root that show an icon or a switch and no words; a bare hit area over a row's visible name is not one. */
 const iconOnly = (root: ParentNode) =>
-  [...root.querySelectorAll<HTMLElement>('button, [role="switch"]')].filter((b) => !b.textContent?.trim() && (b.querySelector('svg') !== null || b.getAttribute('role') === 'switch'));
+  [...root.querySelectorAll<HTMLElement>('button, [role="switch"]')].filter((b) => !b.textContent.trim() && (b.querySelector('svg') !== null || b.getAttribute('role') === 'switch'));
 
 /**
  * Every icon-only button under root has an accessible name, and focusing it shows a tooltip that starts with that name
@@ -15,7 +15,7 @@ export async function expectIconButtonsTipped(root: ParentNode): Promise<string[
     const name = button.getAttribute('aria-label') ?? '';
     expect(name, button.outerHTML).not.toBe('');
     act(() => { button.focus(); });
-    await waitFor(() => { expect([...document.querySelectorAll('.tip')].map((t) => t.textContent).some((t) => t?.startsWith(name)), `${name} has no tooltip`).toBe(true); });
+    await waitFor(() => { expect([...document.querySelectorAll('.tip')].map((t) => t.textContent).some((t) => t.startsWith(name)), `${name} has no tooltip`).toBe(true); });
     act(() => { button.blur(); });
     names.push(name);
   }

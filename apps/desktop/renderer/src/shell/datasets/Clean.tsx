@@ -38,6 +38,12 @@ export function Clean({ dataset: hash }: { dataset: string }) {
   const dataset = session?.project.datasets.find((d) => d.meta.hash === hash);
   const place = usePlaceKey();
   const [editing, setEditing] = useDraft<Editing>(place, 'editing', null);
+  // The open block's settings as edited and not yet applied: they come back with the step (section 10).
+  const [draft, setDraft, clearDraft] = useDraft<Draft | null>(place, 'draft', null);
+  const edit = (next: Editing) => {
+    if (JSON.stringify(next) !== JSON.stringify(editing)) clearDraft();
+    setEditing(next);
+  };
   // The finding whose rows show on the right while no block is open: null for the first, false for none.
   const [picked, setPicked] = useDraft<string | false | null>(place, 'finding', null);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -54,7 +60,10 @@ export function Clean({ dataset: hash }: { dataset: string }) {
     setError(null);
     try {
       await actions.changeClean(hash, update);
-      if (select !== undefined) setEditing({ id: select });
+      if (select !== undefined) {
+        clearDraft();
+        setEditing({ id: select });
+      }
       if (move !== undefined) setMoved(move);
     } catch (failure) {
       setError(plainMessage(failure));
@@ -86,7 +95,7 @@ export function Clean({ dataset: hash }: { dataset: string }) {
             selected={shown && findingKey(shown)}
             onSelect={(finding) => {
               setPicked(findingKey(finding));
-              setEditing(null);
+              edit(null);
             }}
             onAdd={(block) => { change({ update: (blocks) => [...blocks, block], select: block.id }); }}
           />
@@ -104,10 +113,10 @@ export function Clean({ dataset: hash }: { dataset: string }) {
               used={current.data?.meta.rows ?? null}
               selected={editing && 'id' in editing ? editing.id : null}
               moved={moved}
-              onSelect={(id) => { setEditing({ id }); }}
+              onSelect={(id) => { edit({ id }); }}
               onChange={change}
               onFocused={() => { setMoved(null); }}
-              onAdd={(kind) => { setEditing({ fresh: kind }); }}
+              onAdd={(kind) => { edit({ fresh: kind }); }}
             />
             {error && <p className="pad small grid-error" role="alert">{error}</p>}
           </Card>
@@ -120,11 +129,13 @@ export function Clean({ dataset: hash }: { dataset: string }) {
           dataset={dataset}
           index={selected >= 0 ? selected : editing && 'fresh' in editing ? clean.length : -1}
           editing={editing}
+          draft={draft}
+          onDraft={setDraft}
           effect={selected >= 0 ? (effects?.find((e) => e.block === clean[selected]?.id) ?? null) : null}
           onSave={(block) => {
             change({ update: (blocks) => (blocks.some((b) => b.id === block.id) ? blocks.map((b) => (b.id === block.id ? block : b)) : [...blocks, block]), select: block.id });
           }}
-          onClose={() => { setEditing(null); }}
+          onClose={() => { edit(null); }}
         />
         )}
       </StepBody>
@@ -517,11 +528,11 @@ function effectText(block: CleanBlock, effect: BlockEffect | undefined): string 
 
 /** A new block of the kind, with every setting still to choose. */
 function blank(kind: CleanBlock['kind']): Draft {
-  return { id: newId(), enabled: true, kind, columns: [], column: '', op: '==', value: '', values: [], to: '' };
+  return { id: newId(), enabled: true, kind, columns: [], column: '', op: '==', value: '', codes: [], to: '' };
 }
 
 /** A block being edited, with room for settings not yet complete. */
-type Draft = { id: string; enabled: boolean; kind: CleanBlock['kind']; columns: string[]; column: string; op: Extract<CleanBlock, { kind: 'filter' }>['params']['op']; value: string; values: Cell[]; to: string };
+type Draft = { id: string; enabled: boolean; kind: CleanBlock['kind']; columns: string[]; column: string; op: Extract<CleanBlock, { kind: 'filter' }>['params']['op']; value: string; codes: string[]; to: string };
 
 function draftOf(block: CleanBlock): Draft {
   const base = blank(block.kind);
@@ -532,7 +543,7 @@ function draftOf(block: CleanBlock): Draft {
     case 'filter':
       return { ...base, id, enabled, column: block.params.column, op: block.params.op, value: String(block.params.value) };
     case 'markMissing':
-      return { ...base, id, enabled, columns: block.params.columns, values: block.params.values };
+      return { ...base, id, enabled, columns: block.params.columns, codes: block.params.values.map(String) };
     case 'dropDuplicates':
       return { ...base, id, enabled };
     case 'rename':
@@ -548,8 +559,11 @@ function blockOf(draft: Draft, numbers: (column: string) => boolean): CleanBlock
       return draft.columns.length > 0 ? { id, enabled, kind: 'dropMissing', params: { columns: draft.columns } } : null;
     case 'filter':
       return draft.column && draft.value.trim() ? { id, enabled, kind: 'filter', params: { column: draft.column, op: draft.op, value: parseCell(draft.value, numbers(draft.column)) } } : null;
-    case 'markMissing':
-      return draft.columns.length > 0 && draft.values.length > 0 ? { id, enabled, kind: 'markMissing', params: { columns: draft.columns, values: draft.values } } : null;
+    case 'markMissing': {
+      // Codes stay as typed until the block is built, so they are read by the kind of the columns finally picked.
+      const values = [...new Set(draft.codes.map((code) => parseCell(code, draft.columns.every(numbers))))];
+      return draft.columns.length > 0 && values.length > 0 ? { id, enabled, kind: 'markMissing', params: { columns: draft.columns, values } } : null;
+    }
     case 'dropDuplicates':
       return { id, enabled, kind: 'dropDuplicates', params: {} };
     case 'rename':
@@ -571,6 +585,8 @@ function Editor({
   dataset,
   index,
   editing,
+  draft: stored,
+  onDraft,
   effect,
   onSave,
   onClose,
@@ -578,6 +594,8 @@ function Editor({
   dataset: Dataset;
   index: number;
   editing: Editing;
+  draft: Draft | null;
+  onDraft: (draft: Draft) => void;
   effect: BlockEffect | null;
   onSave: (block: CleanBlock) => void;
   onClose: () => void;
@@ -585,12 +603,14 @@ function Editor({
   const session = useSession();
   const { clean, meta } = dataset;
   const block = index >= 0 && index < clean.length ? clean[index] : undefined;
-  const [draft, setDraft] = useState<Draft | null>(() => (block ? draftOf(block) : editing && 'fresh' in editing ? blank(editing.fresh) : null));
+  const [initial] = useState<Draft | null>(() => (block ? draftOf(block) : editing && 'fresh' in editing ? blank(editing.fresh) : null));
+  const draft = stored ?? initial;
   const above = clean.slice(0, index < 0 ? clean.length : index);
   // The columns as the blocks above leave them: their names after any Rename, and which hold numbers.
   const before = usePipeline(meta.hash, above, NO_TERMS);
   const numbers = new Set(before.data?.meta.columns.filter((c) => isNumberKind(c.kind)).map((c) => c.name));
-  const made = draft && blockOf(draft, (column) => numbers.has(column));
+  // On or off is the switch's to set, so a draft kept from before a switch never turns the block back.
+  const made = draft && blockOf({ ...draft, enabled: block?.enabled ?? draft.enabled }, (column) => numbers.has(column));
   // The preview runs the draft in the block's place, so a change is seen before it is applied and logged.
   const frame = usePipeline(meta.hash, !draft ? clean : made ? [...above, made] : block ? [...above, block] : above, NO_TERMS);
   const names = meta.columns.map((c) => columnName(c.name, above));
@@ -605,7 +625,7 @@ function Editor({
     );
   }
   const changed = made !== null && (block === undefined || JSON.stringify(made) !== JSON.stringify(block));
-  const set = (change: Partial<Draft>) => { setDraft({ ...draft, ...change }); };
+  const set = (change: Partial<Draft>) => { onDraft({ ...draft, ...change }); };
   const placed = made && session ? filtersOutcome(session.project, meta.hash, made, index) : false;
   return (
     <Card
@@ -624,7 +644,7 @@ function Editor({
         {(draft.kind === 'dropMissing' || draft.kind === 'markMissing') && (
           <Picks label="Columns" items={draft.columns} options={options.filter((o) => !draft.columns.includes(o.value))} onChange={(columns) => { set({ columns }); }} />
         )}
-        {draft.kind === 'markMissing' && <Codes values={draft.values} numbers={draft.columns.every((c) => numbers.has(c))} onChange={(values) => { set({ values }); }} />}
+        {draft.kind === 'markMissing' && <Codes codes={draft.codes} numbers={draft.columns.every((c) => numbers.has(c))} onChange={(codes) => { set({ codes }); }} />}
         {draft.kind === 'filter' && (
           <span className="cl-line">
             <span>Keep rows where</span>
@@ -683,21 +703,21 @@ function Picks({ label, items, options, onChange }: { label: string; items: stri
   );
 }
 
-/** The codes that stand for missing, as chips, and a field to type another (Enter adds it). */
-function Codes({ values, numbers, onChange }: { values: Cell[]; numbers: boolean; onChange: (values: Cell[]) => void }) {
+/** The codes that stand for missing, as chips read as the chosen columns read them, and a field to type another (Enter adds it). */
+function Codes({ codes, numbers, onChange }: { codes: string[]; numbers: boolean; onChange: (codes: string[]) => void }) {
   const [text, setText] = useState('');
   const add = () => {
-    const code = parseCell(text.trim(), numbers);
-    if (text.trim() && !values.includes(code)) onChange([...values, code]);
+    const code = text.trim();
+    if (code && !codes.includes(code)) onChange([...codes, code]);
     setText('');
   };
   return (
     <span className="cl-line">
       <span className="small cl-label">Codes</span>
-      {values.map((code) => (
-        <span key={String(code)} className="chip tn">
-          {value(code)}
-          <IconButton icon="x" size="sm" label={`Remove ${String(code)}`} onClick={() => { onChange(values.filter((v) => v !== code)); }} />
+      {codes.map((code) => (
+        <span key={code} className="chip tn">
+          {value(parseCell(code, numbers))}
+          <IconButton icon="x" size="sm" label={`Remove ${code}`} onClick={() => { onChange(codes.filter((c) => c !== code)); }} />
         </span>
       ))}
       <input
