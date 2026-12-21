@@ -720,12 +720,12 @@ test('a project archived from its menu, the open one too, leaves the sidebar wit
 });
 
 test('the section order and sort survive a restart', async () => {
-  // The last test's Search hands focus back as it closes, so the heading is focused only once it has gone.
+  // Base UI unmounts the Search in a flushSync whose effects hand focus back in the same task, so once it has gone nothing moves focus.
   await expect(page.getByRole('dialog', { name: 'Search' })).toHaveCount(0);
   const groups = sidebar().getByRole('button', { name: 'Groups' });
   await groups.focus();
   await expect(groups).toBeFocused();
-  await page.keyboard.press('Alt+ArrowDown');
+  await groups.press('Alt+ArrowDown');
   await expect.poll(async () => (await invoke(page, 'sidebar:get')).first).toBe('projects');
   await file('Close Project');
   await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible();
