@@ -6,7 +6,7 @@ import { sameValue } from '@ceteris/project';
 import { mkdir, open, readdir, readFile, rm, stat, truncate } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { parseJson, readText, safeName, sha256, writeAtomic } from './files';
+import { isMissing, parseJson, readText, safeName, sha256, writeAtomic } from './files';
 
 const results = z.record(z.string(), runResults);
 const where = z.strictObject({ path: z.string().min(1).nullable() });
@@ -41,7 +41,7 @@ export function workingCopies(userData: string) {
   // Only a missing file is empty: any other read error fails the save, which keeps the working copy.
   const raw = (projectId: string, name: 'recipe.json' | 'log.jsonl' | 'results.json') =>
     readFile(file(projectId, name)).catch((error: unknown) => {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return Buffer.from(name === 'results.json' ? '{}' : '');
+      if (isMissing(error)) return Buffer.from(name === 'results.json' ? '{}' : '');
       throw error;
     });
   const linked = async (projectId: string) => parseJson(where, (await readText(file(projectId, 'where.json'))) ?? '{"path":null}', 'where.json').path;
