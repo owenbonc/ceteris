@@ -590,15 +590,11 @@ function Expanded({
   /** Puts first at the top: from the keyboard or the menu the sections slide past each other; a drop lands at once. */
   const putFirst = (first: Section, slide: boolean) => {
     if (first === layout.first) return;
-    // A drop is announced by the drag's own words.
-    if (!slide) {
-      attempt(actions.setSidebarLayout({ first }));
-      return;
-    }
-    // Said as the sections move, so a refused move says nothing.
+    // Said as the sections move, from the keyboard, the menu or a drop, so a refused move says nothing.
     attempt(actions.setSidebarLayout({ first }, (flip) => {
       say(movedWords(first));
-      transition('swap', flip);
+      if (slide) transition('swap', flip);
+      else flip();
     }));
   };
   const moveSection = (section: Section, up: boolean) => { putFirst(up ? section : other(section), true); };
@@ -611,7 +607,7 @@ function Expanded({
       if (!over || a.data.current?.kind === 'section') return undefined;
       return `${String(a.data.current?.name)} is over ${over.id === 'projects' ? 'Projects. Release to take it out of its group.' : `${place(over.id)}. Release to file it there.`}`;
     },
-    // A section's drop is said by onDragEnd, which knows whether it passed the other.
+    // A section's drop is said by onDragEnd as put back, or by putFirst once the swap shows.
     onDragEnd: ({ active: a, over }) => {
       if (a.data.current?.kind === 'section') return undefined;
       if (!over) return `${String(a.data.current?.name)} put back.`;
@@ -627,7 +623,7 @@ function Expanded({
       swapStart.current = null;
       const swapped = at !== null && blockPassed(at.dragged, at.other, delta.y);
       if (swapped) putFirst(other(layout.first), false);
-      say(swapped ? movedWords(other(layout.first)) : `${String(a.data.current.name)} put back.`);
+      else say(`${String(a.data.current.name)} put back.`);
       return;
     }
     if (!over) return;
