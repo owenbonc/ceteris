@@ -720,7 +720,11 @@ test('a project archived from its menu, the open one too, leaves the sidebar wit
 });
 
 test('the section order and sort survive a restart', async () => {
-  await sidebar().getByRole('button', { name: 'Groups' }).focus();
+  // The last test's Search hands focus back as it closes, so the heading is focused only once it has gone.
+  await expect(page.getByRole('dialog', { name: 'Search' })).toHaveCount(0);
+  const groups = sidebar().getByRole('button', { name: 'Groups' });
+  await groups.focus();
+  await expect(groups).toBeFocused();
   await page.keyboard.press('Alt+ArrowDown');
   await expect.poll(async () => (await invoke(page, 'sidebar:get')).first).toBe('projects');
   await file('Close Project');
