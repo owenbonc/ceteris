@@ -756,6 +756,7 @@ describe('Check', () => {
       await store.actions.lock(threadId, store.shownRun(threadId)?.id ?? '', []);
       await store.actions.unlock(threadId);
     }
+    const lock = vi.spyOn(store.actions, 'lock');
     show(threadId);
     await settled();
     const from = appended.length;
@@ -770,6 +771,7 @@ describe('Check', () => {
     });
     expect(document.activeElement).toBe(button);
     await user.click(button);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
     await user.keyboard('{Enter}');
     expect(screen.queryByRole('alertdialog')).toBeNull();
     appending = null;
@@ -778,6 +780,7 @@ describe('Check', () => {
       expect(written?.threads[0]?.lockedRunId).not.toBeNull();
     });
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(lock).toHaveBeenCalledTimes(1);
     const since = appended.slice(from);
     expect(since.filter((e) => e.type === 'lock')).toHaveLength(1);
     expect(since.filter((e) => e.type === 'look')).toHaveLength(relock ? 0 : 1);
