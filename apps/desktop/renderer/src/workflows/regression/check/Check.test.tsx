@@ -2,7 +2,7 @@
 // Check over the real store and bridge, with the engine's far side faked: rule 5 on the step (criterion 7), statuses
 // following the current run's tests (criterion 10), the lock and Why switch (criterion 8, 4.3), the reasoning cards'
 // content (criterion 13) and MLR.2's cluster suggestion (criterion 24).
-import { channels, type Channel, type ModelSpec, type Project, type RunView, type TestRequest } from '@ceteris/contracts';
+import { channels, type Channel, type LogEntry, type ModelSpec, type Project, type RunView, type TestRequest } from '@ceteris/contracts';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -44,6 +44,9 @@ let inferred: string[] = [];
 let checking: Promise<void> | null = null;
 // Writes of the working copy held, to see the step while a change is half made.
 let writing: Promise<void> | null = null;
+// Every entry appended to the project's log, and appends held, to act while a lock is in flight.
+let appended: LogEntry[] = [];
+let appending: Promise<void> | null = null;
 // Each diagnostic's reading, worded as the engine words it.
 const READINGS: Record<string, string> = {
   breuschPagan: 'Breusch-Pagan rejects at the 5 percent level: the error variance changes with the regressors (heteroskedasticity). Handled by robust SEs, which this model uses.',
@@ -134,6 +137,10 @@ function fakeMain() {
         if (writing) await writing;
         written = (parsed as { project: Project }).project;
       }
+      if (channel === 'project:appendLog') {
+        if (appending) await appending;
+        appended.push(...channels['project:appendLog'].input.parse(input).entries);
+      }
       return channels[channel].output.parse(answer(channel));
     },
     on: () => () => undefined,
@@ -167,6 +174,8 @@ beforeEach(async () => {
   pairs = [{ terms: ['exper', 'tenure'], correlation: 0.4991 }];
   checking = null;
   writing = null;
+  appended = [];
+  appending = null;
   vi.stubGlobal('ceteris', fakeMain());
   vi.stubGlobal(
     'ResizeObserver',
@@ -735,6 +744,43 @@ describe('Check', () => {
     });
     await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
     expect(within(await screen.findByRole('alertdialog')).getByRole('textbox', { name: /Why switch/ })).toHaveProperty('value', 'tenure belongs');
+  });
+
+  test.each([
+    ['the first look, through the dialog', false],
+    ['a relock, straight from the bar', true],
+  ])('rules 2 and 5: Lock keeps focus while it locks, and however often it is pressed makes one lock and at most one look (%s)', async (_, relock) => {
+    const threadId = await ready();
+    await allReasoned(threadId);
+    if (relock) {
+      await store.actions.lock(threadId, store.shownRun(threadId)?.id ?? '', []);
+      await store.actions.unlock(threadId);
+    }
+    show(threadId);
+    await settled();
+    const from = appended.length;
+    const { promise, resolve: release } = Promise.withResolvers<undefined>();
+    appending = promise;
+    const user = userEvent.setup();
+    const button = screen.getByRole('button', { name: 'Lock and see result' });
+    await user.click(button);
+    if (!relock) await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Lock and see result' }));
+    await waitFor(() => {
+      expect(button.getAttribute('aria-disabled')).toBe('true');
+    });
+    expect(document.activeElement).toBe(button);
+    await user.click(button);
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    appending = null;
+    release(undefined);
+    await waitFor(() => {
+      expect(written?.threads[0]?.lockedRunId).not.toBeNull();
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    const since = appended.slice(from);
+    expect(since.filter((e) => e.type === 'lock')).toHaveLength(1);
+    expect(since.filter((e) => e.type === 'look')).toHaveLength(relock ? 0 : 1);
   });
 
   test('locking before the checks answer lists the testable cards as still checking, and records them open', async () => {

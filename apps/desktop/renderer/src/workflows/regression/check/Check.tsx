@@ -412,8 +412,9 @@ function CheckStep({
             variant="primary"
             icon="lock"
             aria-haspopup="dialog"
-            disabled={busy}
+            aria-disabled={busy}
             onClick={() => {
+              if (busy) return;
               if (stillOpen.length === 0 && !whySwitch && !first) void lock();
               else setLocking(true);
             }}
