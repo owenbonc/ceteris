@@ -24,6 +24,7 @@ describe('the SE chip', () => {
     // A plain click event: in jsdom, user-event's pointer sequence opens and closes Base UI's menu in one press.
     const click = () => {
       fireEvent.click(chip);
+      return Promise.resolve();
     };
     for (const press of [() => key('{Enter}'), () => key(' '), () => key('{ArrowDown}'), click]) {
       await press();
