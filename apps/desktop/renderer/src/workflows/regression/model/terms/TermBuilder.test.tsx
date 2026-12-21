@@ -6,6 +6,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as store from './fake-state.test-util';
+import { BuildForm } from './BuildForm';
 import { TermBuilder } from './index';
 
 vi.mock('../../../../state', () => import('./fake-state.test-util'));
@@ -190,6 +191,32 @@ describe('the term builder', () => {
     });
   });
 
+  test('a saved dummy set opened for editing has nothing to save until something changes', async () => {
+    const marital: TermRecipe = {
+      id: 'marital',
+      name: 'marital',
+      kind: 'dummies',
+      inputs: ['female', 'married'],
+      params: {
+        dummies: [
+          { id: 'mm', name: 'marrmale', values: [0, 1] },
+          { id: 'sf', name: 'singfem', values: [1, 0] },
+          { id: 'mf', name: 'marrfem', values: [1, 1] },
+        ],
+        base: [0, 0],
+      },
+    };
+    const project = store.project();
+    const dataset = { ...wage1, terms: [marital] };
+    store.seed({ ...project, datasets: [dataset] });
+    const user = userEvent.setup();
+    render(<BuildForm project={store.project()} dataset={dataset} kind="dummies" editing={{ recipe: marital, goes: true }} submitLabel="Save" submitIcon="check" onSubmit={() => Promise.resolve()} onLevels={() => undefined} />);
+    const field = await screen.findByRole('textbox', { name: 'Name of the dummy for female = 1, married = 0' });
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true);
+    await user.type(field, '_x');
+    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false);
+  });
+
   test.each([
     [50, false],
     [51, true],
@@ -233,6 +260,48 @@ describe('the term builder', () => {
     const [recipe] = terms();
     const dummy = recipe?.kind === 'dummies' ? recipe.params.dummies.find((d) => d.name === 'female1_married1') : undefined;
     expect(onDone).toHaveBeenCalledWith({ term: recipe?.id, dummy: dummy?.id });
+  });
+});
+
+describe('the term builder while a variable is made', () => {
+  test.each([
+    ['Power', async (user: ReturnType<typeof userEvent.setup>, form: HTMLElement) => {
+      await pick(user, form, 'Variable to raise to the power', 'exper');
+    }],
+    ['Dummies', async (user: ReturnType<typeof userEvent.setup>, form: HTMLElement) => {
+      await user.click(within(form).getByRole('button', { name: 'Choose a column' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'female' }));
+      await user.click(within(form).getByRole('button', { name: 'Add a column' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'married' }));
+      await within(form).findByRole('table');
+    }],
+  ])('%s: Add to tray keeps focus while the variable is made, makes it once however often it is pressed, and Escape still closes the builder', async (tab, fill) => {
+    const user = userEvent.setup();
+    const { onClose, onDone } = await open();
+    await user.click(screen.getByRole('tab', { name: tab }));
+    const form = panel(tab);
+    await fill(user, form);
+    // The pipeline that makes the new variable answers only once released; the dummies' group probes answer at once.
+    const made = Promise.withResolvers<undefined>();
+    store.answer((type, payload) =>
+      type === 'applyPipeline' && (payload.terms as TermRecipe[]).some((r) => !r.name.startsWith('__probe_')) ? made.promise.then(() => wage1Engine(type, payload)) : wage1Engine(type, payload),
+    );
+    const add = within(form).getByRole('button', { name: 'Add to tray' });
+    await user.click(add);
+    expect(add.getAttribute('aria-disabled')).toBe('true');
+    // jsdom keeps focus on a button disabled inside this dialog, where a browser drops it: so the button must stay enabled.
+    expect(add).toHaveProperty('disabled', false);
+    expect(document.activeElement).toBe(add);
+    await user.click(add);
+    await user.keyboard('{Enter}');
+    await user.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    made.resolve(undefined);
+    await waitFor(() => {
+      expect(terms()).toHaveLength(1);
+    });
+    expect(store.actions.changeTerms).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -174,6 +174,7 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, bi
     setError(null);
   };
   const run = async () => {
+    if (busy) return;
     if (typeof request === 'string') {
       setError(request);
       return;
@@ -338,7 +339,7 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, bi
         <p className="field-error" id={errorId} aria-live="polite">
           {error}
         </p>
-        <Button variant="primary" icon="play" disabled={busy || terms.length === 0} aria-describedby={errorId} onClick={() => void run()}>
+        <Button variant="primary" icon="play" disabled={terms.length === 0} aria-disabled={busy} aria-describedby={errorId} onClick={() => void run()}>
           Run test
         </Button>
       </div>

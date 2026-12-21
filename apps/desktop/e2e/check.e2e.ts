@@ -5,6 +5,7 @@
 import type { Channel, ChannelInput, ColumnMeta, LogEntry, Project, Run, TermRecipe } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf, unlock } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { unzipSync } from 'fflate';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -145,7 +146,8 @@ const addByKeyboard = async (name: string) => {
 
 test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answered, and a lock with cards open', async () => {
   // The estimand written on its page: the outcome and the variable of interest from their menus, the reading and the sign.
-  await open(await seed('first', false));
+  const file = await seed('first', false);
+  await open(file);
   await page.getByRole('button', { name: 'Outcome: choose a variable' }).click({ timeout: 60_000 });
   await support.pickVariable(page, 'lwage');
   await page.getByRole('button', { name: 'Variable of interest: choose a variable' }).click();
@@ -266,9 +268,14 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
   // Rule 5: up to the press, no hidden number is anywhere in the page, its text or its attributes.
   const before = await page.content();
   for (const hidden of HIDDEN) expect(before).not.toContain(hidden);
-  await dialog.getByRole('button', { name: 'Lock anyway' }).click();
+  // Rules 2 and 5: after a double click on the dialog's lock button, the saved log holds one lock and one look.
+  await dialog.getByRole('button', { name: 'Lock anyway' }).dblclick();
   await expect(page.locator('.top-title')).toHaveText('Result', { timeout: 60_000 });
   await expect(page.locator('.result-row')).toContainText('educ0.079', { timeout: 60_000 });
+  await invoke('project:save', { projectId: 'check-first', as: false, analysis: '', versions });
+  const log = new TextDecoder().decode(unzipSync(await readFile(file))['log.jsonl']).trimEnd().split('\n').map((line) => (JSON.parse(line) as LogEntry).type);
+  expect(log.filter((type) => type === 'lock')).toHaveLength(1);
+  expect(log.filter((type) => type === 'look')).toHaveLength(1);
 });
 
 test('WAGE1: locking a different model after a look asks Why switch, and the answer goes with the lock', async () => {

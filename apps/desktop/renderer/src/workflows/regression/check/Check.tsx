@@ -125,6 +125,8 @@ function CheckStep({
   const [expanded, setExpanded] = useState<'list' | 'card' | 'mde' | null>(null);
   const [locking, setLocking] = useState(false);
   const [busy, setBusy] = useState(false);
+  // A second press can land before React re-renders, when `busy` still reads false (rules 2 and 5: one lock, one look).
+  const inFlight = useRef(false);
   const rows = useRef(new Map<CardId, HTMLButtonElement>());
   const back = useRef<HTMLElement | null>(null);
   // Where focus lands in the peek: Done on a testable card; on a reasoning card, which has no Done, the card's content,
@@ -269,6 +271,8 @@ function CheckStep({
   const first = firstLook(log, thread.id);
 
   const lock = async (reason?: string): Promise<boolean> => {
+    if (inFlight.current) return false;
+    inFlight.current = true;
     setBusy(true);
     try {
       await actions.lock(thread.id, run.id, stillOpen, reason);
@@ -278,6 +282,7 @@ function CheckStep({
       actions.fail(error);
       return false;
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
@@ -412,8 +417,10 @@ function CheckStep({
             variant="primary"
             icon="lock"
             aria-haspopup="dialog"
-            disabled={busy}
+            aria-disabled={busy}
             onClick={() => {
+              // lock() guards the lock itself; this keeps the dialog from opening again while one is in flight.
+              if (busy) return;
               if (stillOpen.length === 0 && !whySwitch && !first) void lock();
               else setLocking(true);
             }}
