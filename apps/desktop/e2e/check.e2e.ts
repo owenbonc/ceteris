@@ -268,7 +268,7 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
   // Rule 5: up to the press, no hidden number is anywhere in the page, its text or its attributes.
   const before = await page.content();
   for (const hidden of HIDDEN) expect(before).not.toContain(hidden);
-  // Rules 2 and 5: a double-click lands twice while the dialog closes, and still locks once and logs one look.
+  // Rules 2 and 5: after a double click on the dialog's lock button, the saved log holds one lock and one look.
   await dialog.getByRole('button', { name: 'Lock anyway' }).dblclick();
   await expect(page.locator('.top-title')).toHaveText('Result', { timeout: 60_000 });
   await expect(page.locator('.result-row')).toContainText('educ0.079', { timeout: 60_000 });
