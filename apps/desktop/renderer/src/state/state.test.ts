@@ -1240,6 +1240,73 @@ describe('quitting', () => {
     expect(engine.of('exportPython')).toEqual([]);
   });
 
+  const stalledWords =
+    'Ceteris’s engine hasn’t answered for 20 seconds, so this project isn’t closed yet. Ceteris quits once it is; quit again to leave now: Ceteris keeps every change it saved and offers it back when it next opens; a change still waiting on the engine is lost.';
+
+  /** A linked project whose close waits on an engine that hasn't answered for 20 seconds; answer() lets the engine go on. */
+  async function stalledQuit() {
+    await ready();
+    await store.actions.saveProject(false);
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    engine.intercept((type) => type === 'exportPython', () => promise);
+    vi.useFakeTimers();
+    main.emit('app:closeRequested');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(store.useFailure()).toBe(stalledWords);
+    expect(main.sent('app:quit')).toEqual([]);
+    return () => {
+      engine.intercept(() => false, () => Promise.resolve());
+      resolve(undefined);
+    };
+  }
+
+  it('quits once a close that outlasted the 20 seconds is done, its file written, as the student asked', async () => {
+    try {
+      const answer = await stalledQuit();
+      const { log, path } = session();
+      answer();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(main.sent('project:close')).toHaveLength(1);
+      expect(main.sent('app:quit')).toHaveLength(1);
+      expect(main.files.get(path ?? '')?.log).toEqual(log);
+      expect(store.useSession()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stays open saying why when a close that outlasted the 20 seconds then can’t write its file', async () => {
+    try {
+      const answer = await stalledQuit();
+      main.closeFails(new Error('Ceteris couldn’t write returns.ctrs: the disk is full.'));
+      answer();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.useFailure()).toBe('Ceteris couldn’t write returns.ctrs: the disk is full. Quit again to leave it: Ceteris keeps your work and offers it back when it next opens.');
+      expect(main.sent('app:quit')).toEqual([]);
+      expect(store.useSession()).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('closes again when quit is asked after a late close failed, and quits with the file written', async () => {
+    try {
+      const answer = await stalledQuit();
+      main.closeFails(new Error('Ceteris couldn’t write returns.ctrs: the disk is full.'));
+      answer();
+      await vi.advanceTimersByTimeAsync(0);
+      main.closeFails(null);
+      const { log, path } = session();
+      main.emit('app:closeRequested');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(main.sent('project:close')).toHaveLength(2);
+      expect(main.sent('app:quit')).toHaveLength(1);
+      expect(main.files.get(path ?? '')?.log).toEqual(log);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('waits 20 seconds at most for an engine that doesn’t answer, then stays open saying so, and quits at once when asked again', async () => {
     await ready();
     await store.actions.saveProject(false);
@@ -1253,7 +1320,7 @@ describe('quitting', () => {
       expect(store.useFailure()).toBeNull();
       await vi.advanceTimersByTimeAsync(1);
       expect(store.useFailure()).toBe(
-        'Ceteris’s engine hasn’t answered for 20 seconds, so this project wasn’t closed. Quit again to leave it: Ceteris keeps every change it saved and offers it back when it next opens; a change still waiting on the engine is lost.',
+        stalledWords,
       );
       expect(main.sent('app:quit')).toEqual([]);
       main.emit('app:closeRequested');

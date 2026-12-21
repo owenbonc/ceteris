@@ -448,53 +448,73 @@ async function close(): Promise<void> {
   void refreshLibrary();
 }
 
-/** How long a quit waits on the engine and the changes queued before its close, so a hung engine never holds it (5.11). */
+/** How long a quit waits on the engine and the changes queued before its close before it says so (5.11). */
 const QUIT_WAIT_MS = 20_000;
 /** Set while a quit's close is still waiting past QUIT_WAIT_MS, so asked again the app quits without waiting again. */
 let stalled = false;
 
 /**
- * Quitting closes the open project as Close does. When its file can't be written, or the engine doesn't answer in time,
- * the app stays open to say so; asked again, it quits, keeping the working copy, which the next launch offers back (5.11).
+ * Quitting closes the open project as Close does. When its file can't be written the app stays open to say so; past
+ * QUIT_WAIT_MS it says so and quits once the close is done. Asked again, it quits, keeping the working copy (5.11).
  */
 async function quit(): Promise<void> {
-  const late = new Error(
-    `Ceteris’s engine hasn’t answered for ${String(QUIT_WAIT_MS / 1000)} seconds, so this project wasn’t closed. Quit again to leave it: Ceteris keeps every change it saved and offers it back when it next opens; a change still waiting on the engine is lost.`,
-  );
   try {
-    if (!stalled) await closeWithin(QUIT_WAIT_MS, late);
+    if (!stalled) await closeWithin(QUIT_WAIT_MS);
   } catch (error) {
     if (!quitFailed) {
       quitFailed = true;
-      actions.fail(error === late ? late : new Error(`${plainMessage(error)} Quit again to leave it: Ceteris keeps your work and offers it back when it next opens.`));
+      actions.fail(error);
       return;
     }
   }
   await api().invoke('app:quit');
 }
 
-/** Closes once the project starting or opening and every change before it are done, or rejects with late after ms. */
-async function closeWithin(ms: number, late: Error): Promise<void> {
+const unclosed = (error: unknown) => new Error(`${plainMessage(error)} Quit again to leave it: Ceteris keeps your work and offers it back when it next opens.`);
+
+/**
+ * Closes once the project starting or opening and every change before it are done. Past ms it rejects with the stall,
+ * and the close carries on: done, the app quits; failed, it says why.
+ */
+function closeWithin(ms: number): Promise<void> {
   const closing = (async () => {
     // A project still starting or opening is open once its turn is done, so the close waits for it.
     await queuedOpen(() => Promise.resolve());
     await queued(() => Promise.resolve());
     await close();
   })();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timedOut = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
       stalled = true;
-      reject(late);
+      reject(
+        new Error(
+          `Ceteris’s engine hasn’t answered for ${String(ms / 1000)} seconds, so this project isn’t closed yet. Ceteris quits once it is; quit again to leave now: Ceteris keeps every change it saved and offers it back when it next opens; a change still waiting on the engine is lost.`,
+        ),
+      );
+      closing
+        .then(
+          () => {
+            stalled = false;
+            return api().invoke('app:quit');
+          },
+          (error: unknown) => {
+            stalled = false;
+            actions.fail(unclosed(error));
+          },
+        )
+        .catch(actions.fail);
     }, ms);
+    closing.then(
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(unclosed(error));
+      },
+    );
   });
-  // Once settled it no longer stalls a quit; a failure is the race's to report.
-  void closing.then(() => { stalled = false; }, () => { stalled = false; });
-  try {
-    await Promise.race([closing, timedOut]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 /** Holds the run in the bridge, refitting it after a reopen, then reveals it: the look is logged before any number shows. */
