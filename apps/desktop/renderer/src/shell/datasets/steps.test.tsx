@@ -290,8 +290,7 @@ describe('Clean', () => {
     const second: CleanBlock = { id: 'f2', enabled: false, kind: 'filter', params: { column: 'educ', op: '>=', value: 12 } };
     open([filter, second]);
     show(<Clean dataset={hash} />);
-    await screen.findByRole('switch', { name: 'Filter: hourly_wage < 20' });
-    const pipeline = screen.getByText('Pipeline').closest('section') ?? document.body;
+    const pipeline = (await screen.findByText('Pipeline')).closest('section') ?? document.body;
     expect(await expectIconButtonsTipped(pipeline)).toEqual(
       expect.arrayContaining([
         'Move Filter: hourly_wage < 20', 'Filter: hourly_wage < 20', 'Delete Filter: hourly_wage < 20',
