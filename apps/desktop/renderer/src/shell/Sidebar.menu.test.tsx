@@ -156,6 +156,33 @@ test('Alt with the arrows on a focused heading swaps the sections, keeps the foc
   expect(side().querySelector('.sr-said')?.textContent).toBe('Groups moved above Projects.');
 });
 
+test('a swap saves the new order before the slide gets its frame, and the sections flip only when it does', async () => {
+  const user = userEvent.setup();
+  const frames: (() => void)[] = [];
+  Object.assign(window, { matchMedia: () => ({ matches: false }) });
+  Object.assign(document, { startViewTransition: ({ update }: { update: () => void }) => frames.push(update) });
+  try {
+    screen.getByRole('button', { name: 'Groups' }).focus();
+    await user.keyboard('{Alt>}{ArrowDown}{/Alt}');
+    expect(frames).toHaveLength(1);
+    expect(invoke).toHaveBeenCalledWith('sidebar:set', { first: 'projects', sort: 'recent', folded: { groups: false, projects: false } });
+    expect(sections()).toEqual(['groups', 'projects']);
+    act(() => { frames[0]?.(); });
+    expect(sections()).toEqual(['projects', 'groups']);
+    // A change made while a slide waits builds on the swap, and the late frame never shows an older layout.
+    screen.getByRole('button', { name: 'Projects' }).focus();
+    await user.keyboard('{Alt>}{ArrowDown}{/Alt}');
+    await act(() => actions.setSidebarLayout({ sort: 'name' }));
+    expect(invoke).toHaveBeenLastCalledWith('sidebar:set', { first: 'groups', sort: 'name', folded: { groups: false, projects: false } });
+    act(() => { frames[1]?.(); });
+    expect(sections()).toEqual(['groups', 'projects']);
+    expect(loose()).toEqual(['Crime and police', 'Returns to education']);
+  } finally {
+    Reflect.deleteProperty(document, 'startViewTransition');
+    Reflect.deleteProperty(window, 'matchMedia');
+  }
+});
+
 test('Collapse all folds every group; Expand all opens every group', async () => {
   const user = userEvent.setup();
   fireEvent.contextMenu(screen.getByRole('navigation', { name: 'Projects' }));

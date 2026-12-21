@@ -346,12 +346,13 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         return target;
       }),
 
-    async 'project:close'({ projectId, analysis, versions, place }) {
+    async 'project:close'({ projectId, file, place }) {
       const closed = await inCopy(projectId, async () => {
         if (current !== projectId) return null;
         const { project, path: linked } = await working.read(projectId);
         if (linked !== null) {
-          await writeLinked(projectId, linked, analysis, versions);
+          if (file === null) throw new Error(`Ceteris didn’t write ${path.basename(linked)}: the close came without its script. Use File › Save, then close it again.`);
+          await writeLinked(projectId, linked, file.analysis, file.versions);
           await working.remove(projectId);
         }
         current = null;

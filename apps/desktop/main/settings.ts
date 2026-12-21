@@ -1,7 +1,8 @@
 import { SIDEBAR_WIDTH, projectView, settings, type Settings } from '@ceteris/contracts';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import { serial, writeAtomic } from './projects/files';
 
 const defaults: Settings = { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: SIDEBAR_WIDTH.start, projectViews: {} };
 
@@ -24,17 +25,15 @@ const stored = z.object({
 export function settingsFile(userData: string) {
   const file = path.join(userData, 'settings.json');
   return {
-    /** Defaults when the file is missing or unreadable. */
-    async get(): Promise<Settings> {
-      try {
-        return stored.parse(JSON.parse(await readFile(file, 'utf8')));
-      } catch {
-        return defaults;
-      }
-    },
-    async set(value: Settings): Promise<void> {
-      await writeFile(`${file}.tmp`, JSON.stringify(value));
-      await rename(`${file}.tmp`, file);
-    },
+    /** Defaults when the file is missing or unreadable; after every write asked for before it, so it reads what they saved. */
+    get: (): Promise<Settings> =>
+      serial(file, async () => {
+        try {
+          return stored.parse(JSON.parse(await readFile(file, 'utf8')));
+        } catch {
+          return defaults;
+        }
+      }),
+    set: (value: Settings): Promise<void> => serial(file, () => writeAtomic(file, JSON.stringify(value))),
   };
 }

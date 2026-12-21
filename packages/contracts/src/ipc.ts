@@ -180,8 +180,12 @@ export const channels = {
   'project:exportPackage': { input: projectId.extend({ report: document, analysis: z.string(), versions }), output: id.nullable() },
   // Never asks: a project with a file has it written, then its working copy goes; one with no file keeps its working
   // copy. A failed write keeps the project open. Closing a project that isn't open does nothing.
-  // place: the step open as it closes, which reopening returns to; null keeps the one recorded before.
-  'project:close': { input: projectId.extend({ analysis: z.string(), versions, place: projectPlace.nullable() }), output: done },
+  // place: the step open as it closes, which reopening returns to; null keeps the one recorded before. file: what the
+  // linked file records, null for a project with no file, whose close needs nothing from the engine.
+  'project:close': {
+    input: projectId.extend({ file: z.strictObject({ analysis: z.string(), versions }).nullable(), place: projectPlace.nullable() }),
+    output: done,
+  },
 } satisfies Record<string, { input: z.ZodType; output: z.ZodType }>;
 
 export type Channels = typeof channels;

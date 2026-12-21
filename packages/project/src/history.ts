@@ -1,6 +1,6 @@
 // What log.jsonl alone says about an estimand (5.4, 5.10): its model's label, whether it was planned, and the report's
 // count, chance and sample-change lines.
-import type { LogEntry } from '@ceteris/contracts';
+import type { LogEntry, Thread } from '@ceteris/contracts';
 
 /** The reported model's label (5.10). */
 export type ModelLabel = { kind: 'pre-specified' } | { kind: 'chosen-after'; looked: number; of: number };
@@ -45,6 +45,15 @@ export function threadLog(log: LogEntry[], threadId: string): LogEntry[] {
     }
   }
   return kept;
+}
+
+/** The estimand's lock and lock log as its entries made them (lock, unlock, undoLock), which a reopen takes over the project's. */
+export function locks(log: LogEntry[], threadId: string): Pick<Thread, 'lockedRunId' | 'lockLog'> {
+  const lockLog = threadLog(log, threadId).flatMap((e): Thread['lockLog'] => {
+    if (e.type === 'lock') return [{ at: e.at, runId: e.runId, openCards: e.openCards, ...(e.reason !== undefined && { reason: e.reason }) }];
+    return e.type === 'unlock' ? [{ at: e.at, runId: null, openCards: [] }] : [];
+  });
+  return { lockedRunId: lockLog.at(-1)?.runId ?? null, lockLog };
 }
 
 /** null until the estimand has a locked model. */

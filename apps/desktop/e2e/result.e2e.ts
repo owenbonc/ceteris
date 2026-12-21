@@ -132,7 +132,7 @@ async function seed(): Promise<string> {
   const file = path.join(dir, 'wage1.ctrs');
   await support.saveTo(ceteris, file);
   await support.invoke(page, 'project:save', { projectId: created.id, as: false, analysis: '', versions });
-  await support.invoke(page, 'project:close', { projectId: created.id, analysis: '', versions, place: null });
+  await support.invoke(page, 'project:close', { projectId: created.id, file: { analysis: '', versions }, place: null });
   return file;
 }
 

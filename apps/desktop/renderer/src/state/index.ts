@@ -35,6 +35,7 @@ import {
   type TermRecipe,
   type TestRequest,
   type TestView,
+  type Thread,
 } from '@ceteris/contracts';
 import { createBridge, type Bridge } from '@ceteris/engine-bridge';
 import * as domain from '@ceteris/project';
@@ -75,7 +76,9 @@ type State = {
   /** The groups in the sidebar; archivedGroups: those Archive group took out of it, which Search lists under Archived. */
   groups: ProjectGroup[];
   archivedGroups: ProjectGroup[];
+  /** The sidebar's layout as saved; sidebarShown: as on screen, behind it only while a swap's slide waits for its frame. */
   sidebar: SidebarLayout;
+  sidebarShown: SidebarLayout;
   recoverable: Recoverable[];
   /** null until main has answered, so no how-to hint flashes for a returning user. */
   settings: Settings | null;
@@ -93,6 +96,8 @@ export type LoadingDataset = { name: string; format: DatasetMeta['format']; byte
 
 const concise: Settings = { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: SIDEBAR_WIDTH.start, projectViews: {} };
 
+const startLayout: SidebarLayout = { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } };
+
 let state: State = {
   route: { screen: 'start', groupId: null },
   session: null,
@@ -100,7 +105,8 @@ let state: State = {
   archived: [],
   groups: [],
   archivedGroups: [],
-  sidebar: { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } },
+  sidebar: startLayout,
+  sidebarShown: startLayout,
   recoverable: [],
   settings: null,
   engine: { state: 'starting' },
@@ -134,7 +140,7 @@ export const useRecentProjects = () => useStore((s) => s.recent);
 export const useArchived = () => useStore((s) => s.archived);
 export const useGroups = () => useStore((s) => s.groups);
 export const useArchivedGroups = () => useStore((s) => s.archivedGroups);
-export const useSidebarLayout = () => useStore((s) => s.sidebar);
+export const useSidebarLayout = () => useStore((s) => s.sidebarShown);
 export const useRecoverable = () => useStore((s) => s.recoverable);
 export const useSettings = () => useStore((s) => s.settings ?? concise);
 export const useTipsDone = () => useStore((s) => s.settings?.tipsDone ?? null);
@@ -184,19 +190,43 @@ function current(): Session {
 }
 
 let loading = false;
+// Whether the layout on screen is main's answer, so a failed read's start layout never overwrites the stored one.
+let sidebarRead = false;
 
-/** Settings, the recent list, groups and crash leftovers, read once when the first screen subscribes. */
+/** One read at a time: a change waits for the read in flight, and after a failed one starts another. */
+function reader<T>(read: () => Promise<T>): () => Promise<T> {
+  let reading: Promise<T> | null = null;
+  return () =>
+    (reading ??= read().catch((error: unknown) => {
+      reading = null;
+      throw error;
+    }));
+}
+const readSettings = reader(async () => {
+  const settings = await api().invoke('settings:get');
+  set({ settings });
+  return settings;
+});
+const readSidebar = reader(async () => {
+  const sidebar = await api().invoke('sidebar:get');
+  sidebarRead = true;
+  set({ sidebar, sidebarShown: sidebar });
+});
+const unread = (what: string, error: unknown) => new Error(`Ceteris couldn’t read your ${what}, so it changed nothing: ${plainMessage(error)}`, { cause: error });
+
+/** Settings, the recent list, groups and crash leftovers, read once when the first screen subscribes, each on its own. */
 function load(): void {
   if (loading) return;
   loading = true;
   api().on('app:closeRequested', () => void quit());
-  void Promise.all([api().invoke('settings:get'), api().invoke('sidebar:get'), refreshLibrary(), api().invoke('project:recoverable')]).then(
-    ([settings, sidebar, , recoverable]) => {
-      set({ settings, sidebar, recoverable });
-      void pruneViews().catch(actions.fail);
-    },
-    actions.fail,
-  );
+  readSettings().then(() => {
+    void pruneViews().catch(actions.fail);
+  }, actions.fail);
+  readSidebar().catch(actions.fail);
+  api().invoke('project:recoverable').then((recoverable) => {
+    set({ recoverable });
+  }, actions.fail);
+  void refreshLibrary();
 }
 
 // Whether the recent list on screen is main's answer, not the empty stand-in a failed read leaves.
@@ -249,14 +279,24 @@ function persist<C extends domain.Change>(change: (project: Project) => C): Prom
   return queued(() => save(change(current().project)));
 }
 
-/** persist's body, for a job already in the queue. */
+/**
+ * persist's body, for a job already in the queue. The log is the record: a change stands once its entries are on disk,
+ * and what the log decides reopens from the log (enter), so a failed project write after them never contradicts it.
+ */
 async function save<C extends domain.Change>(next: C): Promise<C> {
   if (next.entries.length > 0) await api().invoke('project:appendLog', { projectId: next.project.id, entries: next.entries });
   const session = current();
   set({ session: { ...session, project: next.project, log: [...session.log, ...next.entries] } });
-  await api().invoke('project:write', { project: next.project });
+  if (next.project !== session.project) {
+    unwritten = true;
+    await api().invoke('project:write', { project: next.project });
+    unwritten = false;
+  }
   return next;
 }
+
+/** Set while the latest of this session's project writes failed: its changes are in the session alone. */
+let unwritten = false;
 
 async function edit(change: (project: Project) => Project): Promise<void> {
   await persist((project) => ({ project: change(project), entries: [] }));
@@ -395,22 +435,39 @@ function furthest(project: Project): Route {
 let sessions = 0;
 /** The session the last close ended and its project, so a rename queued behind that close still reaches it. */
 let closed: { session: number; projectId: string } | null = null;
-/** Set when a quit couldn't write the project's file, so asking again quits; a close that goes through clears it. */
+/** Set when a quit couldn't close the project, so asking again quits; a close that goes through clears it. */
 let quitFailed = false;
 
-function enter(saved: OpenedProject, route: Route = landing(saved.project, saved.place)): void {
+const lostWarning = (lost: number) => {
+  const [models, them] = lost === 1 ? ['1 model estimated then is', 'it'] : [`${String(lost)} models estimated then are`, 'them'];
+  return `The last changes before Ceteris failed to save this project weren’t kept: ${models} in its log but not in the project. Estimate ${them} again on Model to have ${them} back.`;
+};
+
+/** Opens saved at route, or where its place lands once the log has decided its locks. */
+function enter(saved: OpenedProject, route?: Route): void {
   sessions++;
-  // A run's lookedAt is what the log says, so one saved between its look and its lookedAt still reads looked at (rule 6).
-  const project = saved.log.reduce((p, e) => (e.type === 'look' ? domain.markLooked(p, e) : p), saved.project);
-  const opened = { ...saved, project };
+  // A run's lookedAt and each estimand's lock are what the log says, so a project write that failed after its entries
+  // reached the log reopens as the log has it (rule 2, rule 6).
+  const looked = saved.log.reduce((p, e) => (e.type === 'look' ? domain.markLooked(p, e) : p), saved.project);
+  const held = new Set(looked.runs.map((r) => r.id));
+  // A lock on a run whose writes all failed is no lock: the project can't show that model, nor put an earlier one in its place.
+  const lockOn = (thread: Thread, { lockedRunId, lockLog }: ReturnType<typeof domain.locks>): Thread =>
+    lockedRunId !== null && held.has(lockedRunId) ? { ...thread, lockLog, lockedRunId, reached: domain.lockedSteps(thread.reached) } : { ...thread, lockLog, lockedRunId: null };
+  const project = { ...looked, threads: looked.threads.map((t) => lockOn(t, domain.locks(saved.log, t.id))) };
+  const lost = new Set(saved.log.flatMap((e) => (e.type === 'run' && !held.has(e.runId) ? [e.runId] : []))).size;
+  const warnings = lost === 0 ? saved.warnings : [...saved.warnings, lostWarning(lost)];
+  const opened = { ...saved, project, warnings };
   theBridge().open(project, opened.log);
-  set({ session: opened, route, recoverable: state.recoverable.filter((r) => r.projectId !== opened.project.id) });
+  set({ session: opened, route: route ?? landing(project, saved.place), recoverable: state.recoverable.filter((r) => r.projectId !== opened.project.id) });
   void refreshLibrary();
 }
 
+/** A close whose working-copy write failed after a change's own write had failed: that change is in the session alone. */
+class UnsavedError extends Error {}
+
 /**
  * Closes the open project once every change before it has reached the working copy; it never asks (5.11). A failed
- * write of its file keeps it open. Closing again, or with none open, does nothing.
+ * write of the working copy or the file keeps it open. Closing again, or with none open, does nothing.
  */
 async function close(): Promise<void> {
   if (!state.session) return;
@@ -420,9 +477,14 @@ async function close(): Promise<void> {
   const place = route.screen === 'dataset' || route.screen === 'estimand' ? route : null;
   await queued(async () => {
     if (closing !== sessions) return;
-    const { project } = current();
-    const [analysis, running] = await Promise.all([script(project), versions()]);
-    await api().invoke('project:close', { projectId: project.id, analysis, versions: running, place });
+    const { project, path } = current();
+    // A change whose own write failed after its entries is in the session alone, and main packs the working copy.
+    await api().invoke('project:write', { project }).catch((error: unknown) => {
+      throw unwritten ? new UnsavedError(plainMessage(error), { cause: error }) : error;
+    });
+    unwritten = false;
+    const file = path === null ? null : { analysis: await script(project), versions: await versions() };
+    await api().invoke('project:close', { projectId: project.id, file, place });
     closed = { session: closing, projectId: project.id };
     quitFailed = false;
     sessions++;
@@ -432,24 +494,76 @@ async function close(): Promise<void> {
   void refreshLibrary();
 }
 
+/** How long a quit waits on the work queued before its close (the engine, a Save dialog) before it says so (5.11). */
+const QUIT_WAIT_MS = 20_000;
+/** Set while a quit's close is still waiting past QUIT_WAIT_MS, so asked again the app quits without waiting again. */
+let stalled = false;
+
 /**
- * Quitting closes the open project as Close does. When its file can't be written the app stays open to say so; asked
- * again, it quits, keeping the working copy, which the next launch offers to restore (5.11).
+ * Quitting closes the open project as Close does. When its file can't be written the app stays open to say so; past
+ * QUIT_WAIT_MS it says so and quits once the close is done. Asked again, it quits, keeping the working copy (5.11).
  */
 async function quit(): Promise<void> {
   try {
-    // A project still starting or opening is open once its turn is done, so the close waits for it.
-    await queuedOpen(() => Promise.resolve());
-    await queued(() => Promise.resolve());
-    await close();
+    if (!stalled) await closeWithin(QUIT_WAIT_MS);
   } catch (error) {
     if (!quitFailed) {
       quitFailed = true;
-      actions.fail(new Error(`${plainMessage(error)} Quit again to leave it: Ceteris keeps your work and offers it back when it next opens.`));
+      actions.fail(error);
       return;
     }
   }
   await api().invoke('app:quit');
+}
+
+const unclosed = (error: unknown) =>
+  new Error(
+    `${plainMessage(error)} Quit again to leave it: ${error instanceof UnsavedError ? 'the changes since Ceteris last saved this project aren’t in its working copy, so they are lost.' : 'Ceteris keeps your work and offers it back when it next opens.'}`,
+  );
+
+/**
+ * Closes once the project starting or opening and every change before it are done. Past ms it rejects with the stall,
+ * and the close carries on: done, the app quits; failed, it says why.
+ */
+function closeWithin(ms: number): Promise<void> {
+  const closing = (async () => {
+    // A project still starting or opening is open once its turn is done, so the close waits for it.
+    await queuedOpen(() => Promise.resolve());
+    await queued(() => Promise.resolve());
+    await close();
+  })();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      stalled = true;
+      reject(
+        new Error(
+          `Ceteris has waited ${String(ms / 1000)} seconds for earlier work to finish (the engine, or a Save dialog still open), so this project isn’t closed yet. Ceteris quits once it is; quit again to leave now: Ceteris keeps every change it saved and offers it back when it next opens; a change still waiting then is lost.`,
+        ),
+      );
+      closing
+        .then(
+          () => {
+            stalled = false;
+            return api().invoke('app:quit');
+          },
+          (error: unknown) => {
+            stalled = false;
+            actions.fail(unclosed(error));
+          },
+        )
+        .catch(actions.fail);
+    }, ms);
+    closing.then(
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(unclosed(error));
+      },
+    );
+  });
 }
 
 /** Holds the run in the bridge, refitting it after a reopen, then reveals it: the look is logged before any number shows. */
@@ -509,7 +623,7 @@ export const actions = {
     await queuedOpen(async () => {
       await close();
       const opened = await api().invoke('project:open', { path: file, groupId, versions: await versions() });
-      enter(opened, landing(opened.project, place ?? opened.place));
+      enter({ ...opened, place: place ?? opened.place });
     });
   },
 
@@ -525,7 +639,7 @@ export const actions = {
         throw error;
       }
       const opened = await api().invoke('app:openRequested', { request, versions: running });
-      enter(opened, landing(opened.project, opened.place));
+      enter(opened);
     });
   },
 
@@ -534,7 +648,7 @@ export const actions = {
     await queuedOpen(async () => {
       await close();
       const opened = await api().invoke('project:restore', { projectId });
-      enter(opened, landing(opened.project, place ?? opened.place));
+      enter({ ...opened, place: place ?? opened.place });
     });
   },
 
@@ -544,9 +658,10 @@ export const actions = {
 
   /** as: always ask where, for Save As; saved as another file, the project carries on under that file's new id. */
   async saveProject(as: boolean): Promise<void> {
-    const [analysis, running] = await Promise.all([script(current().project), versions()]);
     await queued(async () => {
-      const saved = await api().invoke('project:save', { projectId: current().project.id, as, analysis, versions: running });
+      const { project } = current();
+      const [analysis, running] = await Promise.all([script(project), versions()]);
+      const saved = await api().invoke('project:save', { projectId: project.id, as, analysis, versions: running });
       const session = current();
       if (saved) set({ session: { ...session, project: { ...session.project, id: saved.projectId }, path: saved.path } });
     });
@@ -625,14 +740,22 @@ export const actions = {
     await api().invoke('project:reveal', { projectId });
   },
 
-  async setSidebarLayout(change: Partial<SidebarLayout>): Promise<void> {
+  /**
+   * Saves the layout at once; show puts it on screen, at once unless the caller holds that for a slide's frame. A layout
+   * main fails to keep goes back, on screen too. Waits for the layout to be read, as setSettings does.
+   */
+  async setSidebarLayout(change: Partial<SidebarLayout>, show = (flip: () => void) => { flip(); }): Promise<void> {
+    if (!sidebarRead) await readSidebar().catch((error: unknown) => { throw unread('sidebar layout', error); });
     const before = state.sidebar;
     const sidebar = { ...before, ...change };
     set({ sidebar });
+    const saved = queuedSidebar(() => api().invoke('sidebar:set', sidebar));
+    // The latest layout asked for, which a change made while this one waited for its frame has moved past.
+    show(() => { set({ sidebarShown: state.sidebar }); });
     try {
-      await queuedSidebar(() => api().invoke('sidebar:set', sidebar));
+      await saved;
     } catch (error) {
-      if (state.sidebar === sidebar) set({ sidebar: before });
+      if (state.sidebar === sidebar) set({ sidebar: before, sidebarShown: before });
       throw error;
     }
   },
@@ -658,18 +781,23 @@ export const actions = {
     await refreshLibrary();
   },
 
-  /** Takes the change at once onto the settings as they are now, so changes close together all stick, then saves it. */
+  /**
+   * Takes the change at once onto the settings as they are now, so changes close together all stick, then saves it.
+   * Waits for the settings to be read, reading them again after a failed read, so the defaults never overwrite them.
+   */
   async setSettings(change: Partial<Settings> | ((now: Settings) => Partial<Settings>)): Promise<void> {
-    const now = state.settings ?? concise;
+    const read = state.settings ?? (await readSettings().catch((error: unknown) => { throw unread('settings', error); }));
+    // A change that waited with this one may have landed first, on the settings the read set.
+    const now = state.settings ?? read;
     const settings = { ...now, ...(typeof change === 'function' ? change(now) : change) };
     set({ settings });
     await queuedSettings(() => api().invoke('settings:set', settings));
   },
 
-  /** Retires a how-to hint when its action first happens; retiring it again does nothing. */
+  /** Retires a how-to hint when its action first happens; retiring it again, or before the settings are read, does nothing. */
   async retireTip(id: string): Promise<void> {
-    const { tipsDone } = state.settings ?? concise;
-    if (!tipsDone.includes(id)) await actions.setSettings({ tipsDone: [...tipsDone, id] });
+    const tipsDone = state.settings?.tipsDone;
+    if (tipsDone && !tipsDone.includes(id)) await actions.setSettings({ tipsDone: [...tipsDone, id] });
   },
 
   /** Shows a failed action where the user is looking, until dismissed. */
@@ -892,19 +1020,19 @@ export const actions = {
    */
   async lock(threadId: string, runId: string, openCards: string[], reason?: string): Promise<RunView> {
     await theBridge().estimate(current().project, runId);
-    const { before } = await persist((project) => ({
-      ...domain.lock(project, { threadId, runId, openCards, reason, now: now(), log: current().log }),
-      before: domain.threadOf(project, threadId),
-    }));
+    const lockedAt = now();
+    const { entries } = await persist((project) => domain.lock(project, { threadId, runId, openCards, reason, now: lockedAt, log: current().log }));
     show(threadId, runId);
     try {
       return await reveal(runId);
     } catch (error) {
       // A lock whose look never reached the log showed no result, so the estimand goes back to its earlier lock.
       if (!current().log.some((e) => e.type === 'look' && e.runId === runId)) {
-        await persist((project) => domain.undoLock(project, { threadId, runId, before, now: now() })).catch(() => undefined);
-        // A failed undo leaves this run locked with its result masked; Check offers Unlock, and locking again shows it.
-        if (domain.threadOf(current().project, threadId).lockedRunId === runId) {
+        await persist((project) => domain.undoLock(project, { threadId, runId, lockedAt, now: now() })).catch(() => undefined);
+        // A failed undo leaves this lock (or the one it found in place) with its result masked, and Check offers Unlock; a
+        // relock made since answers for itself.
+        const last = domain.threadOf(current().project, threadId).lockLog.at(-1);
+        if (last?.runId === runId && (last.at === lockedAt || entries.length === 0)) {
           throw new Error(`${plainMessage(error)} This model is locked without its result: unlock it and lock it again to see it.`, { cause: error });
         }
       }

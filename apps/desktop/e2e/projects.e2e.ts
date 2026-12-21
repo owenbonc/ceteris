@@ -82,7 +82,7 @@ test('a project saves to a .ctrs with its data and the running libraries’ vers
   expect(JSON.parse(decode(files['versions.json']))).toEqual({ app: '0.1.0', ...versions });
   expect(JSON.parse(decode(files['results.json']))).toEqual({ A: results });
 
-  await invoke('project:close', { projectId: 'e2e', analysis: '', versions, place: null });
+  await invoke('project:close', { projectId: 'e2e', file: { analysis: '', versions }, place: null });
   expect(await invoke('project:recoverable')).toEqual([]);
   expect(await invoke('project:open', { path: file, groupId: null, versions })).toEqual({ project, path: file, log: entries, warnings: [], place: null });
   expect(await invoke('project:recent')).toMatchObject([{ id: 'e2e', path: file, name: 'Synthetic wages' }]);
@@ -103,7 +103,7 @@ test('after the app is killed, the working copy is offered and restores with eve
 
 test('quitting closes the open project: its file gets the session’s log and the engine’s versions, and no restore is offered', async () => {
   const file = path.join(dir, 'synthetic.ctrs');
-  await invoke('project:close', { projectId: 'e2e', analysis: '', versions, place: null });
+  await invoke('project:close', { projectId: 'e2e', file: { analysis: '', versions }, place: null });
   // Opened as a double-click opens it; main takes the session's entries once it is open.
   await support.openFile(ceteris, file);
   const look: LogEntry = { type: 'look', at: at(10), runId: 'A', threadId: 't1' };
@@ -123,7 +123,7 @@ test('quitting closes the open project: its file gets the session’s log and th
 test('a double-clicked .ctrs opens in the one running app, and a file that isn’t a project opens nothing and says so', async () => {
   const file = path.join(dir, 'synthetic.ctrs');
   const userData = path.join(dir, 'user-data');
-  await invoke('project:close', { projectId: 'e2e', analysis: '', versions, place: null });
+  await invoke('project:close', { projectId: 'e2e', file: { analysis: '', versions }, place: null });
   await ceteris.close();
   const sidebar = () => page.getByRole('complementary', { name: 'Sidebar', exact: true });
   const opened = () => sidebar().locator('.sess[aria-expanded]');
@@ -176,7 +176,7 @@ test('files asked to open back to back open one at a time: the last is open and 
     await invoke('project:write', { project: added.project });
     await saveTo(files[id]);
     await invoke('project:save', { projectId: id, as: false, analysis: '', versions });
-    await invoke('project:close', { projectId: id, analysis: '', versions, place: null });
+    await invoke('project:close', { projectId: id, file: { analysis: '', versions }, place: null });
   }
 
   // The second arrives while the first loads; then, with Beta open, while the first closes it.
@@ -220,25 +220,41 @@ test.describe('autosave (5.11)', () => {
     const [entry] = await invoke('project:recent');
     expect(entry).toMatchObject({ path: null, name: question });
     id = entry?.id ?? '';
-    // A run as Model records one, written the way the store writes: the log first, then the project.
-    const project = JSON.parse(await readFile(working('recipe.json'), 'utf8')) as Project;
-    const threadId = project.threads[0]?.id ?? '';
-    const run = { id: 'R1', threadId, createdAt: at(30), spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
-    const recorded = recordRun(project, { run, clean: [], terms: [], n: 526, now: at(30) });
-    await invoke('project:appendLog', { projectId: id, entries: recorded.entries });
-    await invoke('project:write', { project: recorded.project });
+    // A run estimated on Model, which the store logs and writes as it does every change.
+    await sidebar().getByRole('button', { name: 'New estimand, being written' }).click();
+    await page.getByRole('button', { name: 'Outcome: choose a variable' }).click();
+    await support.pickVariable(page, 'lwage');
+    await page.getByRole('button', { name: 'Variable of interest: choose a variable' }).click();
+    await support.pickVariable(page, 'educ');
+    await page.getByRole('combobox', { name: 'Unit of observation' }).fill('person');
+    await page.getByRole('radio', { name: 'Causal effect' }).click();
+    await page.getByRole('radio', { name: 'Positive' }).click();
+    await page.getByRole('button', { name: 'No others' }).click();
+    await page.getByRole('button', { name: 'Next: Model' }).click();
+    await page.getByRole('button', { name: 'Estimate', exact: true }).click();
+    await expect(page.locator('.res-table')).toBeVisible({ timeout: 60_000 });
+    const runIds = (log: string) => log.trimEnd().split('\n').flatMap((line) => {
+      const entry = JSON.parse(line) as LogEntry;
+      return entry.type === 'run' ? [entry.runId] : [];
+    });
+    const logged = async () => runIds(decode(await readFile(working('log.jsonl'))));
+    await expect.poll(logged).toHaveLength(1);
+    const estimated = await logged();
+    // Autosaved before any close, which writes the project again.
+    const written = async () => (JSON.parse(await readFile(working('recipe.json'), 'utf8')) as Project).runs.map((r) => r.id);
+    await expect.poll(written).toEqual(estimated);
 
     await ceteris.close();
     await relaunch();
     await expect(row()).toBeVisible();
     await expect(page.getByRole('button', { name: 'Restore' })).toHaveCount(0);
     await row().click();
-    await expect(page.locator('.crumb')).toHaveText('Datasets · WAGE1', { timeout: 60_000 });
-    await sidebar().getByRole('button', { name: 'New estimand, being written' }).click();
-    await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue(question);
+    await expect(page.locator('.res-table')).toBeVisible({ timeout: 60_000 });
     const kept = JSON.parse(await readFile(working('recipe.json'), 'utf8')) as Project;
-    expect(kept.runs.map((r) => r.id)).toEqual(['R1']);
-    expect(decode(await readFile(working('log.jsonl')))).toContain('"runId":"R1"');
+    expect(kept.datasets).toHaveLength(1);
+    expect(kept.threads.map((t) => t.estimand.text)).toEqual([question]);
+    expect(kept.runs.map((r) => r.id)).toEqual(estimated);
+    expect(runIds(decode(await readFile(working('log.jsonl'))))).toEqual(estimated);
   });
 
   test('killed instead of quitting, it is simply there with no restore card', async () => {

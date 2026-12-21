@@ -164,7 +164,7 @@ const fileMenu = (label: string) =>
 async function saved(file: string, change?: (opened: OpenedProject) => Promise<void>): Promise<OpenedProject> {
   const opened = await invoke(page, 'project:open', { path: file, groupId: null, versions });
   await change?.(opened);
-  await invoke(page, 'project:close', { projectId: opened.project.id, analysis: '', versions, place: null });
+  await invoke(page, 'project:close', { projectId: opened.project.id, file: { analysis: '', versions }, place: null });
   return opened;
 }
 

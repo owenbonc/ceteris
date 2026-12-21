@@ -1,6 +1,6 @@
 import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectGroup, type ProjectPlace, type RecentProject, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import { EngineError, type Bridge, type Restore } from '@ceteris/engine-bridge';
-import { confirmCard, estimandMarking, lastLock, modelLabel, threadLog, threadOf } from '@ceteris/project';
+import { confirmCard, estimandMarking, lastLock, locks, modelLabel, threadLog, threadOf } from '@ceteris/project';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -118,6 +118,7 @@ function fakeMain() {
   const sent: { channel: Channel; input: Record<string, unknown> }[] = [];
   const listeners = new Map<AppEvent, (payload: unknown) => void>();
   let closing: Error | null = null;
+  let writing: Error | null = null;
   let opensWith: string[] = [];
   let picked: string | null = null;
   // The files the operating system asked to open, by request id, as main keeps them.
@@ -137,6 +138,8 @@ function fakeMain() {
         return undefined;
       case 'sidebar:get':
         return { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } };
+      case 'sidebar:set':
+        return undefined;
       case 'groups:list':
         return groups;
       case 'project:recent':
@@ -172,6 +175,7 @@ function fakeMain() {
         copy(input.projectId as string).results[input.runId as string] = input.results;
         return undefined;
       case 'project:write':
+        if (writing) throw writing;
         copy((input.project as Project).id).project = input.project as Project;
         return undefined;
       case 'project:save': {
@@ -192,7 +196,9 @@ function fakeMain() {
         if (input.place) places.set(saved.project.id, input.place as ProjectPlace);
         // A project with no file keeps its working copy (5.11).
         if (saved.path !== null) {
-          files.set(saved.path, structuredClone({ ...saved, analysis: input.analysis }));
+          const written = input.file as { analysis: string } | null;
+          if (!written) throw new Error('A linked file closed without its script.');
+          files.set(saved.path, structuredClone({ ...saved, analysis: written.analysis }));
           copies.delete(saved.project.id);
         }
         return undefined;
@@ -272,6 +278,10 @@ function fakeMain() {
     requests,
     closeFails(error: Error | null) {
       closing = error;
+    },
+    /** Every project:write fails with error from now on, as on a disk too full for recipe.json but not for log lines. */
+    writesFail(error: Error | null) {
+      writing = error;
     },
     /** Holds the answers to matching calls until the returned function is called, which fails them when given an error. */
     hold(channel: Channel, when: (input: Record<string, unknown>) => boolean) {
@@ -989,6 +999,170 @@ describe('log first', () => {
     expect(reading(threadId, [x, a, b])).toEqual(before);
   });
 
+  it('a failed switch whose undo reached the log but not the working copy reopens on the lock the log keeps (rule 2)', async () => {
+    const threadId = await ready();
+    const x = (await store.actions.estimate(threadId, spec(['educ', 'tenure']))).run.id;
+    await store.actions.lock(threadId, x, []);
+    await store.actions.unlock(threadId);
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, [], 'tenure is a bad control');
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    const before = reading(threadId, [x, a, b]);
+    const isLook = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'look');
+    const releaseLook = main.hold('project:appendLog', isLook);
+    const locked = store.actions.lock(threadId, b, [], 'exper drives wages');
+    await vi.waitFor(() => {
+      expect(main.sent('project:appendLog').filter(isLook)).toHaveLength(3);
+    });
+    releaseLook(new Error('disk full'));
+    // The undo's own write, which puts A back as the lock.
+    const releaseUndo = main.hold('project:write', (input) => threadOf(input.project as Project, threadId).lockedRunId === a);
+    await vi.waitFor(() => {
+      expect(types(main.copies.get(session().project.id)?.log ?? []).at(-1)).toBe('lockUndone');
+    });
+    releaseUndo(new Error('disk full'));
+    await expect(locked).rejects.toThrow('disk full');
+    expect(threadOf(main.copies.get(session().project.id)?.project ?? session().project, threadId).lockedRunId).toBe(b);
+    expect(reading(threadId, [x, a, b])).toEqual(before);
+    await reopen();
+    expect(reading(threadId, [x, a, b])).toEqual(before);
+  });
+
+  /** The app crashed: nothing closed the project, and the next run restores its working copy as main left it. */
+  async function crashAndRestore() {
+    const { id } = session().project;
+    vi.resetModules();
+    store = await import('./index');
+    await store.actions.restoreProject(id);
+  }
+  const lockOf = (threadId: string) => threadOf(session().project, threadId).lockedRunId;
+
+  it('a failed switch whose undo reached the log but not the working copy restores after a crash on the lock the log keeps (rule 2)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    const isLook = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'look');
+    const releaseLook = main.hold('project:appendLog', isLook);
+    const locked = store.actions.lock(threadId, b, [], 'exper drives wages');
+    await vi.waitFor(() => {
+      expect(main.sent('project:appendLog').filter(isLook)).toHaveLength(2);
+    });
+    releaseLook(new Error('disk full'));
+    const releaseUndo = main.hold('project:write', (input) => threadOf(input.project as Project, threadId).lockedRunId === a);
+    await vi.waitFor(() => {
+      expect(types(main.copies.get(session().project.id)?.log ?? []).at(-1)).toBe('lockUndone');
+    });
+    releaseUndo(new Error('disk full'));
+    await expect(locked).rejects.toThrow('disk full');
+    expect(threadOf(main.copies.get(session().project.id)?.project ?? session().project, threadId).lockedRunId).toBe(b);
+    await crashAndRestore();
+    expect(lockOf(threadId)).toBe(a);
+    expect(threadOf(session().project, threadId)).toMatchObject(locks(session().log, threadId));
+  });
+
+  it('a lock whose own write failed restores after a crash locked, as the log says (rule 2)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const release = main.hold('project:write', (input) => threadOf(input.project as Project, threadId).lockedRunId === a);
+    const locked = store.actions.lock(threadId, a, []);
+    await vi.waitFor(() => {
+      expect(main.sent('project:write').some((input) => threadOf(input.project as Project, threadId).lockedRunId === a)).toBe(true);
+    });
+    release(new Error('disk full'));
+    await expect(locked).rejects.toThrow('disk full');
+    expect(threadOf(main.copies.get(session().project.id)?.project ?? session().project, threadId).lockedRunId).toBeNull();
+    await crashAndRestore();
+    expect(lockOf(threadId)).toBe(a);
+    expect(threadOf(session().project, threadId)).toMatchObject(locks(session().log, threadId));
+  });
+
+  it('a lock restored from the log after a crash has its Result and Robustness steps, and the route reaches them (4.2)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const release = main.hold('project:write', (input) => threadOf(input.project as Project, threadId).lockedRunId === a);
+    const locked = store.actions.lock(threadId, a, []);
+    await vi.waitFor(() => {
+      expect(main.sent('project:write').some((input) => threadOf(input.project as Project, threadId).lockedRunId === a)).toBe(true);
+    });
+    release(new Error('disk full'));
+    await expect(locked).rejects.toThrow('disk full');
+    await crashAndRestore();
+    expect(threadOf(session().project, threadId).reached).toEqual(expect.arrayContaining(['result', 'robustness']));
+    expect(store.useRoute()).toEqual({ screen: 'estimand', threadId, step: 'robustness' });
+  });
+
+  it('an estimand not locked restores after a crash with the steps it reached and no more', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, spec(['educ']));
+    const { reached } = threadOf(session().project, threadId);
+    await crashAndRestore();
+    expect(threadOf(session().project, threadId).reached).toEqual(reached);
+  });
+
+  it('an unlock whose write failed restores after a crash unlocked, as the log says (rule 2)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const release = main.hold('project:write', (input) => threadOf(input.project as Project, threadId).lockedRunId === null);
+    const unlocking = store.actions.unlock(threadId);
+    await vi.waitFor(() => {
+      expect(types(main.copies.get(session().project.id)?.log ?? []).at(-1)).toBe('unlock');
+    });
+    release(new Error('disk full'));
+    await expect(unlocking).rejects.toThrow('disk full');
+    expect(threadOf(main.copies.get(session().project.id)?.project ?? session().project, threadId).lockedRunId).toBe(a);
+    await crashAndRestore();
+    expect(lockOf(threadId)).toBeNull();
+    expect(threadOf(session().project, threadId)).toMatchObject(locks(session().log, threadId));
+  });
+
+  it('reopens no lock on a run the project lost when every write failed, says so once, and the quit message says the changes are lost (rules 2, 6)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    main.writesFail(new Error('disk full'));
+    await expect(store.actions.estimate(threadId, spec(['educ', 'exper']))).rejects.toThrow('disk full');
+    const b = session().log.findLast((e) => e.type === 'run')?.runId ?? '';
+    await expect(store.actions.lock(threadId, b, [], 'exper drives wages')).rejects.toThrow('disk full');
+    main.emit('app:closeRequested');
+    await vi.waitFor(() => {
+      expect(store.useFailure()).toBe('disk full Quit again to leave it: the changes since Ceteris last saved this project aren’t in its working copy, so they are lost.');
+    });
+    main.emit('app:closeRequested');
+    await vi.waitFor(() => {
+      expect(main.sent('app:quit')).toHaveLength(1);
+    });
+    main.writesFail(null);
+    const kept = main.copies.get(session().project.id);
+    expect(kept?.log.some((e) => e.type === 'lock' && e.runId === b)).toBe(true);
+    expect(kept?.project.runs.map((r) => r.id)).toEqual([a]);
+    await crashAndRestore();
+    expect(lockOf(threadId)).toBeNull();
+    expect(store.shownRun(threadId)?.id).toBe(a);
+    expect(session().warnings).toEqual(['The last changes before Ceteris failed to save this project weren’t kept: 1 model estimated then is in its log but not in the project. Estimate it again on Model to have it back.']);
+  });
+
+  it('shows a result whose look reached the log when the write after it fails, with no second look (rule 5)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    const looked = () => main.sent('project:appendLog').some((input) => (input.entries as LogEntry[]).some((e) => e.type === 'look'));
+    // The first write once the look is on disk.
+    let held = false;
+    const release = main.hold('project:write', () => (held ||= looked()));
+    const locked = store.actions.lock(threadId, run.id, []);
+    await vi.waitFor(() => {
+      expect(held).toBe(true);
+    });
+    release(new Error('disk full'));
+    await expect(locked).rejects.toThrow('disk full');
+    expect(await store.actions.runView(run.id)).toMatchObject({ visibility: 'revealed' });
+    expect(session().log.filter((e) => e.type === 'look')).toHaveLength(1);
+    await reopen();
+    expect(await store.actions.runView(run.id)).toMatchObject({ visibility: 'revealed' });
+    expect(session().project.runs.find((r) => r.id === run.id)?.lookedAt).toBe(lookTime);
+  });
+
   it('a failed switch from a pre-specified model leaves it pre-specified, in the session and after a reopen', async () => {
     const threadId = await ready();
     const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
@@ -1043,6 +1217,35 @@ describe('log first', () => {
     expect(types(session().log).slice(-2)).toEqual(['lock', 'look']);
   });
 
+  it('a failed lock’s late undo leaves a relock of the same run made since, the project and the log agreeing (rule 2)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    const isLook = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'look');
+    const release = main.hold('project:appendLog', isLook);
+    const first = store.actions.lock(threadId, b, []);
+    await vi.waitFor(() => {
+      expect(main.sent('project:appendLog').filter(isLook)).toHaveLength(2);
+    });
+    // Queued behind the first lock's look: an unlock, then B locked again.
+    const unlocking = store.actions.unlock(threadId);
+    const again = store.actions.lock(threadId, b, []);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    release(new Error('disk full'));
+    await expect(first).rejects.toThrow(/^disk full$/);
+    await unlocking;
+    await expect(again).resolves.toMatchObject({ visibility: 'revealed' });
+    const agree = () => {
+      const { lockedRunId, lockLog } = threadOf(session().project, threadId);
+      expect({ lockedRunId, lockLog }).toEqual(locks(session().log, threadId));
+      expect(lockedRunId).toBe(b);
+    };
+    agree();
+    await reopen();
+    agree();
+  });
+
   it('keeps a lock whose look reached the log when the reveal fails after it (rule 5)', async () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, spec(['educ']));
@@ -1059,7 +1262,7 @@ describe('log first', () => {
     expect(types(session().log).slice(-2)).toEqual(['lock', 'look']);
   });
 
-  it('takes a run’s lookedAt from its first look in the session, as a reopen does, when a relock logs a second (rule 6)', async () => {
+  it('a relock after a failed write of the lookedAt logs no second look, and lookedAt stays that look’s time (rules 5, 6)', async () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, spec(['educ']));
     let writes = 0;
@@ -1074,7 +1277,7 @@ describe('log first', () => {
     await store.actions.unlock(threadId);
     await store.actions.lock(threadId, run.id, []);
     const looks = session().log.flatMap((e) => (e.type === 'look' && e.runId === run.id ? [e.at] : []));
-    expect(looks).toEqual([lookTime, lookNow]);
+    expect(looks).toEqual([lookTime]);
     const lookedAt = () => session().project.runs.find((r) => r.id === run.id)?.lookedAt;
     expect(lookedAt()).toBe(lookTime);
     await reopen();
@@ -1147,6 +1350,167 @@ describe('quitting', () => {
     const order = main.calls().map((c) => c.channel);
     expect(order.lastIndexOf('project:write')).toBeLessThan(order.indexOf('project:close'));
     expect([...main.copies.values()][0]?.project.name).toBe('Edited just before quitting');
+  });
+
+  const lostWords = 'disk full Quit again to leave it: the changes since Ceteris last saved this project aren’t in its working copy, so they are lost.';
+  const keptWords = 'disk full Quit again to leave it: Ceteris keeps your work and offers it back when it next opens.';
+
+  it('says the work is kept when only the quit’s own write fails after every autosave went through (5.11)', async () => {
+    await ready();
+    await store.actions.renameProject('Saved');
+    main.writesFail(new Error('disk full'));
+    main.emit('app:closeRequested');
+    await vi.waitFor(() => {
+      expect(store.useFailure()).toBe(keptWords);
+    });
+  });
+
+  it('says the changes are lost when a write this session failed and none went through since', async () => {
+    await ready();
+    main.writesFail(new Error('disk full'));
+    await expect(store.actions.renameProject('Unsaved')).rejects.toThrow('disk full');
+    main.emit('app:closeRequested');
+    await vi.waitFor(() => {
+      expect(store.useFailure()).toBe(lostWords);
+    });
+  });
+
+  it('says the work is kept when a write this session failed but a later one went through', async () => {
+    await ready();
+    main.writesFail(new Error('disk full'));
+    await expect(store.actions.renameProject('Unsaved')).rejects.toThrow('disk full');
+    main.writesFail(null);
+    await store.actions.renameProject('Saved');
+    main.writesFail(new Error('disk full'));
+    main.emit('app:closeRequested');
+    await vi.waitFor(() => {
+      expect(store.useFailure()).toBe(keptWords);
+    });
+  });
+
+  it('closes a project with no file without waiting on the engine, which its close needs nothing from', async () => {
+    await ready();
+    engine.intercept((type) => type === 'exportPython', () => new Promise(() => undefined));
+    main.emit('app:closeRequested');
+    await vi.waitFor(() => {
+      expect(main.sent('app:quit')).toHaveLength(1);
+    });
+    expect(main.sent('project:close')).toMatchObject([{ file: null }]);
+    expect(engine.of('exportPython')).toEqual([]);
+  });
+
+  const stalledWords =
+    'Ceteris has waited 20 seconds for earlier work to finish (the engine, or a Save dialog still open), so this project isn’t closed yet. Ceteris quits once it is; quit again to leave now: Ceteris keeps every change it saved and offers it back when it next opens; a change still waiting then is lost.';
+
+  /** A linked project whose close waits on an engine that hasn't answered for 20 seconds; answer() lets the engine go on. */
+  async function stalledQuit() {
+    await ready();
+    await store.actions.saveProject(false);
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    engine.intercept((type) => type === 'exportPython', () => promise);
+    vi.useFakeTimers();
+    main.emit('app:closeRequested');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(store.useFailure()).toBe(stalledWords);
+    expect(main.sent('app:quit')).toEqual([]);
+    return () => {
+      engine.intercept(() => false, () => Promise.resolve());
+      resolve(undefined);
+    };
+  }
+
+  it('says a Save dialog left open holds the quit as the engine would, past 20 seconds, and quits once the save is done', async () => {
+    await ready();
+    const release = main.hold('project:save', () => true);
+    const saving = store.actions.saveProject(true);
+    vi.useFakeTimers();
+    try {
+      main.emit('app:closeRequested');
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(store.useFailure()).toBe(stalledWords);
+      expect(main.sent('app:quit')).toEqual([]);
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      await saving;
+      expect(main.sent('project:close')).toHaveLength(1);
+      expect(main.sent('app:quit')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('quits once a close that outlasted the 20 seconds is done, its file written, as the student asked', async () => {
+    try {
+      const answer = await stalledQuit();
+      const { log, path } = session();
+      answer();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(main.sent('project:close')).toHaveLength(1);
+      expect(main.sent('app:quit')).toHaveLength(1);
+      expect(main.files.get(path ?? '')?.log).toEqual(log);
+      expect(store.useSession()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stays open saying why when a close that outlasted the 20 seconds then can’t write its file', async () => {
+    try {
+      const answer = await stalledQuit();
+      main.closeFails(new Error('Ceteris couldn’t write returns.ctrs: the disk is full.'));
+      answer();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.useFailure()).toBe('Ceteris couldn’t write returns.ctrs: the disk is full. Quit again to leave it: Ceteris keeps your work and offers it back when it next opens.');
+      expect(main.sent('app:quit')).toEqual([]);
+      expect(store.useSession()).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('closes again when quit is asked after a late close failed, and quits with the file written', async () => {
+    try {
+      const answer = await stalledQuit();
+      main.closeFails(new Error('Ceteris couldn’t write returns.ctrs: the disk is full.'));
+      answer();
+      await vi.advanceTimersByTimeAsync(0);
+      main.closeFails(null);
+      const { log, path } = session();
+      main.emit('app:closeRequested');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(main.sent('project:close')).toHaveLength(2);
+      expect(main.sent('app:quit')).toHaveLength(1);
+      expect(main.files.get(path ?? '')?.log).toEqual(log);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('waits 20 seconds at most for an engine that doesn’t answer, then stays open saying so, and quits at once when asked again', async () => {
+    await ready();
+    await store.actions.saveProject(false);
+    const { project, path } = session();
+    const file = structuredClone(main.files.get(path ?? ''));
+    engine.intercept((type) => type === 'exportPython', () => new Promise(() => undefined));
+    vi.useFakeTimers();
+    try {
+      main.emit('app:closeRequested');
+      await vi.advanceTimersByTimeAsync(19_999);
+      expect(store.useFailure()).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(store.useFailure()).toBe(
+        stalledWords,
+      );
+      expect(main.sent('app:quit')).toEqual([]);
+      main.emit('app:closeRequested');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(main.sent('app:quit')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(main.sent('project:close')).toEqual([]);
+    expect(main.files.get(path ?? '')).toEqual(file);
+    expect(main.copies.get(project.id)?.project).toEqual(session().project);
   });
 
   it('closes once when quit is asked twice in a row, and quits', async () => {
@@ -1273,6 +1637,66 @@ describe('quitting', () => {
     expect(store.useRoute()).toEqual({ screen: 'estimand', threadId, step: 'estimand' });
   });
 
+  /** Closing as Close does, or as a quit does. */
+  const closings = {
+    close: () => store.actions.closeProject(),
+    quit: async () => {
+      main.emit('app:closeRequested');
+      await vi.waitFor(() => {
+        expect(main.sent('app:quit')).toHaveLength(1);
+      });
+    },
+  };
+
+  for (const [how, closeIt] of Object.entries(closings)) {
+    it(`a run whose project write failed after its log entry is in the project once it reopens, after a ${how} (rule 6)`, async () => {
+      const threadId = await ready();
+      await store.actions.saveProject(false);
+      const { path } = session();
+      const release = main.hold('project:write', (input) => (input.project as Project).runs.length > 0);
+      const estimating = store.actions.estimate(threadId, spec(['educ']));
+      await vi.waitFor(() => {
+        expect(main.sent('project:write').some((input) => (input.project as Project).runs.length > 0)).toBe(true);
+      });
+      release(new Error('disk full'));
+      await expect(estimating).rejects.toThrow('disk full');
+      const runId = session().log.findLast((e) => e.type === 'run')?.runId;
+      await closeIt();
+      await store.actions.openProject(path);
+      expect(session().project.runs.map((r) => r.id)).toEqual([runId]);
+    });
+
+    it(`a rename whose project write failed reopens under the new name, after a ${how}`, async () => {
+      await ready();
+      await store.actions.saveProject(false);
+      const { path } = session();
+      const release = main.hold('project:write', (input) => (input.project as Project).name === 'Renamed');
+      const renaming = store.actions.renameProject('Renamed');
+      await vi.waitFor(() => {
+        expect(main.sent('project:write').some((input) => (input.project as Project).name === 'Renamed')).toBe(true);
+      });
+      release(new Error('disk full'));
+      await expect(renaming).rejects.toThrow('disk full');
+      await closeIt();
+      await store.actions.openProject(path);
+      expect(session().project.name).toBe('Renamed');
+    });
+  }
+
+  it('keeps the project open, saying why, when its close can’t write the working copy, and closes nothing', async () => {
+    await ready();
+    const { project } = session();
+    const release = main.hold('project:write', () => true);
+    const closing = store.actions.closeProject();
+    await vi.waitFor(() => {
+      expect(main.sent('project:write').length).toBeGreaterThan(0);
+    });
+    release(new Error('The disk is full.'));
+    await expect(closing).rejects.toThrow('The disk is full.');
+    expect(main.sent('project:close')).toEqual([]);
+    expect(session().project).toEqual(project);
+  });
+
   it('keeps the project open when Close can’t write its file', async () => {
     await ready();
     main.closeFails(new Error('Ceteris couldn’t write returns.ctrs: its folder is gone.'));
@@ -1374,6 +1798,98 @@ describe('the library and settings', () => {
       expect(store.useRecentProjects()).toEqual([]);
     });
     expect(store.useFailure()).toBe('The recent list is unreadable.');
+  });
+
+  const stored = { explanations: 'concise', tipsDone: ['press-plus'], updateDismissed: null, sidebarWidth: 300, projectViews: {} };
+
+  it('a settings change made while they are still being read waits for them and lands on the stored settings', async () => {
+    main.storesSettings(stored);
+    const release = main.hold('settings:get', () => true);
+    store.useTipsDone();
+    const changes = [store.actions.setSettings({ explanations: 'detailed' }), store.actions.retireTip('drag-variable'), store.actions.setSettings({ sidebarWidth: 320 })];
+    release();
+    await expect(Promise.all(changes)).resolves.toEqual([undefined, undefined, undefined]);
+    const both = { ...stored, explanations: 'detailed', sidebarWidth: 320 };
+    expect(main.sent('settings:set').at(-1)).toEqual(both);
+    expect(store.useSettings()).toEqual(both);
+  });
+
+  it('a settings change after a failed read reads them once more, and lands on them when that read goes through', async () => {
+    main.storesSettings(stored);
+    const fail = main.hold('settings:get', () => true);
+    store.useTipsDone();
+    fail(new Error('settings.json is unreadable.'));
+    await vi.waitFor(() => {
+      expect(store.useFailure()).toBe('settings.json is unreadable.');
+    });
+    await expect(store.actions.setSettings({ explanations: 'detailed' })).resolves.toBeUndefined();
+    expect(main.sent('settings:get')).toHaveLength(2);
+    expect(main.sent('settings:set')).toEqual([{ ...stored, explanations: 'detailed' }]);
+  });
+
+  it('writes nothing over settings that stay unreadable when read again, saying so, and retires no tip', async () => {
+    const fail = main.hold('settings:get', () => true);
+    store.useTipsDone();
+    fail(new Error('settings.json is unreadable.'));
+    await vi.waitFor(() => {
+      expect(store.useFailure()).toBe('settings.json is unreadable.');
+    });
+    const failAgain = main.hold('settings:get', () => true);
+    const change = store.actions.setSettings({ explanations: 'detailed' });
+    await vi.waitFor(() => {
+      expect(main.sent('settings:get')).toHaveLength(2);
+    });
+    failAgain(new Error('settings.json is unreadable.'));
+    await expect(change).rejects.toThrow('Ceteris couldn’t read your settings, so it changed nothing: settings.json is unreadable.');
+    await store.actions.retireTip('drag-variable');
+    expect(main.sent('settings:set')).toEqual([]);
+    expect(store.useSettings().explanations).toBe('concise');
+  });
+
+  const layout = { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } };
+
+  it('a sidebar change made while the layout is still being read waits for it, then saves and shows it', async () => {
+    const release = main.hold('sidebar:get', () => true);
+    store.useSidebarLayout();
+    const change = store.actions.setSidebarLayout({ sort: 'name' });
+    release();
+    await expect(change).resolves.toBeUndefined();
+    expect(main.sent('sidebar:set')).toEqual([{ ...layout, sort: 'name' }]);
+    expect(store.useSidebarLayout()).toEqual({ ...layout, sort: 'name' });
+  });
+
+  it('writes nothing over a sidebar layout that stays unreadable when read again, saying so, and moves nothing on screen', async () => {
+    const fail = main.hold('sidebar:get', () => true);
+    const shown = store.useSidebarLayout();
+    fail(new Error('sidebar.json is unreadable.'));
+    await vi.waitFor(() => {
+      expect(store.useFailure()).toBe('sidebar.json is unreadable.');
+    });
+    const failAgain = main.hold('sidebar:get', () => true);
+    const flip = vi.fn((show: () => void) => { show(); });
+    const change = store.actions.setSidebarLayout({ sort: 'name' }, flip);
+    await vi.waitFor(() => {
+      expect(main.sent('sidebar:get')).toHaveLength(2);
+    });
+    failAgain(new Error('sidebar.json is unreadable.'));
+    await expect(change).rejects.toThrow('Ceteris couldn’t read your sidebar layout, so it changed nothing: sidebar.json is unreadable.');
+    expect(flip).not.toHaveBeenCalled();
+    expect(main.sent('sidebar:set')).toEqual([]);
+    expect(store.useSidebarLayout()).toEqual(shown);
+    // Read the third time, the next change goes through.
+    await store.actions.setSidebarLayout({ sort: 'name' }, flip);
+    expect(main.sent('sidebar:set')).toEqual([{ ...layout, sort: 'name' }]);
+  });
+
+  it('reads the settings even when another start-up read fails', async () => {
+    const fail = main.hold('project:recoverable', () => true);
+    store.useTipsDone();
+    fail(new Error('A working copy is unreadable.'));
+    await vi.waitFor(() => {
+      expect(store.useTipsDone()).toEqual([]);
+    });
+    await store.actions.setSettings({ explanations: 'detailed' });
+    expect(main.sent('settings:set')).toEqual([{ explanations: 'detailed', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} }]);
   });
 
   it('keeps every tip retired and the Explanations flip when they come close together, writing each tip once', async () => {
@@ -1488,6 +2004,14 @@ describe('saving and reopening', () => {
     const fits = engine.of('estimate').length;
     expect(await store.actions.runView(run.id)).toMatchObject({ visibility: 'revealed' });
     expect(engine.of('estimate')).toHaveLength(fits + 1);
+  });
+
+  it('builds the saved script in Save’s turn, from the project a change asked for just before it left', async () => {
+    await ready();
+    const renaming = store.actions.renameProject('Renamed just before saving');
+    await store.actions.saveProject(false);
+    await renaming;
+    expect(engine.of('exportPython').map((p) => (p.project as Project).name)).toEqual(['Renamed just before saving']);
   });
 
   it('still saves when the engine’s message spans lines, every line of it a comment, so no text of it runs as Python', async () => {

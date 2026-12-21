@@ -1,7 +1,23 @@
 import type { Dataset } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
 import { at, hash, Story, wage1 } from './fixtures.test-util';
-import { askOnAnotherDataset, chanceLines, changeClean, countLine, estimandMarking, lock, modelLabel, pickDataset, sampleChanges, threadLog } from './index';
+import {
+  askOnAnotherDataset,
+  chanceLines,
+  changeClean,
+  countLine,
+  estimandMarking,
+  lock,
+  locks,
+  modelLabel,
+  pickDataset,
+  promote,
+  sampleChanges,
+  threadLog,
+  threadOf,
+  undoLock,
+  unlock,
+} from './index';
 
 const educ = ['educ', 'exper'];
 const tenure = ['educ', 'exper', 'tenure'];
@@ -113,6 +129,51 @@ describe('the model label (5.10)', () => {
     const story = threeRuns().estimand('t2', 6).run('t2', 'D', educ, 7).lock('t2', 'D', 8).unlock('t2', 9);
     story.lock('t1', 'B', 10);
     expect(modelLabel(story.log, 't1')).toEqual({ kind: 'pre-specified' });
+  });
+});
+
+describe('the lock the log records (rule 2)', () => {
+  /** A deterministic stream of numbers in [0, 1), so a failing sequence replays. */
+  const random = (seed: number) => () => ((seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648);
+
+  it('undoing a lock takes back that lock alone, never a later relock of the same run', () => {
+    const story = threeRuns().lock('t1', 'A', 6).lock('t1', 'B', 7).unlock('t1', 8).lock('t1', 'B', 9);
+    story.apply(undoLock(story.project, { threadId: 't1', runId: 'B', lockedAt: at(7), now: at(10) }));
+    expect(threadOf(story.project, 't1').lockedRunId).toBe('B');
+    expect(story.log.at(-1)?.type).toBe('lock');
+    story.apply(undoLock(story.project, { threadId: 't1', runId: 'B', lockedAt: at(9), now: at(11) }));
+    expect(threadOf(story.project, 't1')).toMatchObject({ lockedRunId: null, lockLog: [{ runId: 'A' }, { runId: 'B' }, { runId: null }] });
+    expect(locks(story.log, 't1')).toEqual(pick(threadOf(story.project, 't1')));
+  });
+
+  const pick = ({ lockedRunId, lockLog }: { lockedRunId: string | null; lockLog: unknown[] }) => ({ lockedRunId, lockLog });
+
+  it('folds the log to the project’s lock and lock log under any order of locks, switches, unlocks, rows and late undos', () => {
+    for (let seed = 1; seed <= 400; seed++) {
+      const next = random(seed);
+      const choose = <T>(items: T[]): T | undefined => items[Math.floor(next() * items.length)];
+      const story = threeRuns();
+      // Locks whose reveal is still pending, any of which may fail and be undone later, in any order.
+      const pending: { runId: string; lockedAt: string }[] = [];
+      for (let step = 0; step < 30; step++) {
+        const now = `2026-12-12T15:00:00.${String(step).padStart(3, '0')}Z`;
+        const locked = threadOf(story.project, 't1').lockedRunId;
+        const kind = next();
+        if (kind < 0.4) {
+          const runId = choose(['A', 'B', 'C']) ?? 'A';
+          story.apply(lock(story.project, { threadId: 't1', runId, openCards: [], now, log: story.log }));
+          if (story.log.at(-1)?.at === now) pending.push({ runId, lockedAt: now });
+        } else if (kind < 0.6) story.apply(unlock(story.project, { threadId: 't1', now }));
+        else if (kind < 0.7 && locked !== null) {
+          const runId = choose(['A', 'B', 'C'].filter((r) => r !== locked)) ?? 'A';
+          story.apply(promote(story.project, { threadId: 't1', runId, lockedRunId: locked, now }));
+        } else if (pending.length > 0) {
+          const [undone] = pending.splice(Math.floor(next() * pending.length), 1);
+          if (undone) story.apply(undoLock(story.project, { threadId: 't1', ...undone, now }));
+        }
+        expect(locks(story.log, 't1'), `seed ${String(seed)}, step ${String(step)}`).toEqual(pick(threadOf(story.project, 't1')));
+      }
+    }
   });
 });
 

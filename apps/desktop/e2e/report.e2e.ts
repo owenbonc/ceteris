@@ -41,7 +41,7 @@ async function seed(file: string): Promise<void> {
   await invoke('project:write', { project });
   await support.saveTo(ceteris, file);
   await invoke('project:save', { projectId: created.id, as: false, analysis: '', versions });
-  await invoke('project:close', { projectId: created.id, analysis: '', versions, place: null });
+  await invoke('project:close', { projectId: created.id, file: { analysis: '', versions }, place: null });
 }
 
 const open = (file: string) =>
@@ -225,7 +225,7 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   const opened = await invoke('project:open', { path: file, groupId: null, versions });
   const [first, second] = opened.project.runs;
   if (!first || !second) throw new Error('The project lost its runs.');
-  await invoke('project:close', { projectId: opened.project.id, analysis: '', versions, place: null });
+  await invoke('project:close', { projectId: opened.project.id, file: { analysis: '', versions }, place: null });
   expect(exported).toContain(await educOf(file, second.id));
   expect(exported).not.toContain(await educOf(file, first.id));
 

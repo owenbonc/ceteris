@@ -109,8 +109,7 @@ test('a group is created from the Groups heading’s plus, and dragging the proj
   // dnd-kit swallows clicks for 50ms after a drop, so a click that ends the drag doesn't also open the row.
   await page.waitForTimeout(100);
   await expect(page.locator('.lift')).toHaveCount(0);
-  const groups = await invoke(page, 'groups:list');
-  expect(groups[0]?.projects).toHaveLength(1);
+  await expect.poll(async () => (await invoke(page, 'groups:list'))[0]?.projects).toHaveLength(1);
   await expect(sidebar().locator('[data-section="projects"] .sess')).toHaveCount(0);
   await shot('sidebar-filed-1512');
 });
@@ -130,7 +129,7 @@ test('Settings switches the explanations, and Help has About with the engine, Ho
   await expect(coin).toHaveAttribute('aria-pressed', 'false');
   await coin.click();
   await expect(coin).toHaveAttribute('aria-pressed', 'true');
-  expect((await invoke(page, 'settings:get')).explanations).toBe('detailed');
+  await expect.poll(async () => (await invoke(page, 'settings:get')).explanations).toBe('detailed');
   await coin.click();
   await shot('settings-1512');
   await page.getByRole('button', { name: 'About' }).click();
@@ -313,8 +312,12 @@ test('Import project on the start screen files the chosen file in the picked gro
   }, target);
   await page.getByRole('button', { name: 'Import project' }).click();
   await expect(page.locator('.crumb')).toBeVisible({ timeout: 60_000 });
-  const opened = (await invoke(page, 'project:recent')).find((r) => r.path === target);
-  await expect.poll(async () => (await invoke(page, 'groups:list')).find((g) => g.name === 'Dissertation')?.projects).toContain(opened?.id);
+  await expect
+    .poll(async () => {
+      const opened = (await invoke(page, 'project:recent')).find((r) => r.path === target);
+      return opened !== undefined && (await invoke(page, 'groups:list')).find((g) => g.name === 'Dissertation')?.projects.includes(opened.id);
+    })
+    .toBe(true);
 });
 
 test('⌘K opens Search over the app; typing, the arrows and Enter open an estimand in its project; Escape hands focus back', async () => {
@@ -378,7 +381,7 @@ test('an unopened project shows its stage and dataset, and renames from its row 
   await field.fill('House prices');
   await field.press('Enter');
   await expect(sidebar().getByRole('button', { name: 'House prices', exact: true })).toBeFocused();
-  expect((await invoke(page, 'project:recent')).find((r) => r.path === first)?.name).toBe('House prices');
+  await expect.poll(async () => (await invoke(page, 'project:recent')).find((r) => r.path === first)?.name).toBe('House prices');
   await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -677,7 +680,7 @@ test('a project archived from its menu, the open one too, leaves the sidebar wit
   await page.keyboard.press('Enter');
   await expect(page.locator('.crumb')).toBeVisible({ timeout: 60_000 });
   await expect(sidebar().getByRole('button', { name: 'House prices', exact: true })).toBeVisible();
-  expect(await invoke(page, 'project:archived')).toEqual([]);
+  await expect.poll(() => invoke(page, 'project:archived')).toEqual([]);
 
   // The open project archives too: it closes as Close does, writing its file, and the start screen shows.
   const open = sidebar().locator('.sess[aria-expanded]');
@@ -686,8 +689,8 @@ test('a project archived from its menu, the open one too, leaves the sidebar wit
   await page.getByRole('menuitem', { name: /^Archive/ }).click();
   await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible();
   await expect(row).toHaveCount(0);
-  expect(await invoke(page, 'project:archived')).toHaveLength(1);
-  expect(await invoke(page, 'project:recoverable')).toEqual([]);
+  await expect.poll(() => invoke(page, 'project:archived')).toHaveLength(1);
+  await expect.poll(() => invoke(page, 'project:recoverable')).toEqual([]);
   await page.keyboard.press('ControlOrMeta+k');
   await expect(palette.getByRole('combobox', { name: 'Search' })).toBeFocused();
   await page.keyboard.press('ArrowLeft');
@@ -705,7 +708,7 @@ test('a project archived from its menu, the open one too, leaves the sidebar wit
   await sidebar().getByRole('button', { name: 'Chapter two: group menu, rename, archive or delete' }).click();
   await page.getByRole('menuitem', { name: /^Archive group/ }).click();
   await expect(chapter).toHaveCount(0);
-  expect((await invoke(page, 'groups:list')).find((g) => g.name === 'Chapter two')?.archived).toBe(true);
+  await expect.poll(async () => (await invoke(page, 'groups:list')).find((g) => g.name === 'Chapter two')?.archived).toBe(true);
   await page.keyboard.press('ControlOrMeta+k');
   await expect(palette.getByRole('combobox', { name: 'Search' })).toBeFocused();
   await page.keyboard.press('ArrowLeft');
@@ -715,7 +718,7 @@ test('a project archived from its menu, the open one too, leaves the sidebar wit
   await page.keyboard.press('Escape');
   await expect(chapter).toBeVisible();
   await expect(row).toBeVisible();
-  expect(await invoke(page, 'project:archived')).toEqual([]);
+  await expect.poll(() => invoke(page, 'project:archived')).toEqual([]);
   expect(errors).toEqual([]);
 });
 
