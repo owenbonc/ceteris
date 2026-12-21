@@ -184,6 +184,13 @@ def test_a_code_shows_only_when_it_is_far_more_common_than_the_whole_numbers_nea
     assert [(code["column"], code["value"], code["count"]) for code in report["codes"]] == [("income", 9999, 8)]
 
 
+@pytest.mark.parametrize(("values", "changed"), [([99], 1), (["99"], 1), ([99, "99"], 2)])
+def test_a_missing_code_matches_each_column_by_its_own_type(values: list, changed: int):
+    dataset = load("score,label\n99,x\n1,99\n2,y\n")
+    result = built(dataset, [block("markMissing", {"columns": ["score", "label"], "values": values})])
+    assert result["effects"] == [{"block": "b1", "dropped": 0, "changed": changed, "kept": 3}]
+
+
 def test_each_finding_is_fixed_by_its_block_and_the_effect_is_reported():
     dataset = load()
     blocks = [

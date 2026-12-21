@@ -563,8 +563,8 @@ function blockOf(draft: Draft, numbers: (column: string) => boolean): CleanBlock
     case 'filter':
       return draft.column && draft.value.trim() ? { id, enabled, kind: 'filter', params: { column: draft.column, op: draft.op, value: parseCell(draft.value, numbers(draft.column)) } } : null;
     case 'markMissing': {
-      // Codes stay as typed until the block is built, so they are read by the kind of the columns finally picked.
-      const values = [...new Set(draft.codes.map((code) => parseCell(code, draft.columns.every(numbers))))];
+      // Codes stay as typed until the block is built, so they are read by the kinds of the columns finally picked.
+      const values = [...new Set(draft.codes.flatMap((code) => readCode(code, draft.columns.map(numbers))))];
       return draft.columns.length > 0 && values.length > 0 ? { id, enabled, kind: 'markMissing', params: { columns: draft.columns, values } } : null;
     }
     case 'dropDuplicates':
@@ -573,6 +573,10 @@ function blockOf(draft: Draft, numbers: (column: string) => boolean): CleanBlock
       return draft.column && draft.to.trim() && draft.to.trim() !== draft.column ? { id, enabled, kind: 'rename', params: { from: draft.column, to: draft.to.trim() } } : null;
   }
 }
+
+/** A code as each kind of chosen column reads it, as a number in one of numbers and as text in one of text: the engine
+ * matches each column by its own type. With no column chosen yet, as a number column reads it. */
+const readCode = (code: string, numbers: boolean[]): Cell[] => [...new Set((numbers.length > 0 ? numbers : [true]).map((n) => parseCell(code, n)))];
 
 const OPS = (['==', '!=', '<', '<=', '>', '>='] as const).map((value) => ({ value, label: OP_SIGNS[value] }));
 
@@ -640,7 +644,7 @@ function Editor({
         {(draft.kind === 'dropMissing' || draft.kind === 'markMissing') && (
           <Picks label="Columns" items={draft.columns} options={options.filter((o) => !draft.columns.includes(o.value))} onChange={(columns) => { set({ columns }); }} />
         )}
-        {draft.kind === 'markMissing' && <Codes codes={draft.codes} numbers={draft.columns.every((c) => numbers.has(c))} onChange={(codes) => { set({ codes }); }} />}
+        {draft.kind === 'markMissing' && <Codes codes={draft.codes} numbers={draft.columns.map((c) => numbers.has(c))} onChange={(codes) => { set({ codes }); }} />}
         {draft.kind === 'filter' && (
           <span className="cl-line">
             <span>Keep rows where</span>
@@ -700,7 +704,7 @@ function Picks({ label, items, options, onChange }: { label: string; items: stri
 }
 
 /** The codes that stand for missing, as chips read as the chosen columns read them, and a field to type another (Enter adds it). */
-function Codes({ codes, numbers, onChange }: { codes: string[]; numbers: boolean; onChange: (codes: string[]) => void }) {
+function Codes({ codes, numbers, onChange }: { codes: string[]; numbers: boolean[]; onChange: (codes: string[]) => void }) {
   const [text, setText] = useState('');
   const add = () => {
     const code = text.trim();
@@ -712,7 +716,7 @@ function Codes({ codes, numbers, onChange }: { codes: string[]; numbers: boolean
       <span className="small cl-label">Codes</span>
       {codes.map((code) => (
         <span key={code} className="chip tn">
-          {value(parseCell(code, numbers))}
+          {readCode(code, numbers).map(value).join(' or ')}
           <IconButton icon="x" size="sm" label={`Remove ${code}`} onClick={() => { onChange(codes.filter((c) => c !== code)); }} />
         </span>
       ))}

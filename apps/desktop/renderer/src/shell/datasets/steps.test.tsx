@@ -536,6 +536,24 @@ describe('the block editor', () => {
     });
   });
 
+  test('a missing code over a column of numbers and a column of text is sent in both forms, so each column matches it by its own type', async () => {
+    const user = userEvent.setup();
+    said.text = ['educ'];
+    open([]);
+    show(<Clean dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: 'Add a block' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^Mark as missing/ }));
+    await user.type(await screen.findByRole('textbox', { name: 'Add a code that stands for missing' }), '99{Enter}NA{Enter}');
+    for (const column of ['wage', 'educ']) {
+      await user.click(screen.getByRole('combobox', { name: 'Add a column to columns' }));
+      await user.click(await screen.findByRole('option', { name: column }));
+    }
+    await waitFor(() => {
+      expect(pipelines()).toContainEqual([{ id: expect.any(String) as unknown, enabled: true, kind: 'markMissing', params: { columns: ['wage', 'educ'], values: [99, '99', 'NA'] } }]);
+    });
+    expect(screen.getByRole('button', { name: 'Remove 99' }).parentElement?.textContent).toBe('99 or “99”');
+  });
+
   test('previews the draft in the block’s place before anything is applied or logged', async () => {
     const user = userEvent.setup();
     open([rename, filter], [thread('educ', 'lwage')], [look]);
