@@ -23,6 +23,7 @@ import {
   type Thread,
   type VariableRef,
 } from '@ceteris/contracts';
+import { appMade } from './history';
 import { columnName, refOf, sameRef, termNames, variableName } from './variables';
 
 export { builtFrom, columnName, columnRecipes, datasetColumns, hiddenFrom, refOf, sameRef, termNames, variableName, type BuiltColumn } from './variables';
@@ -710,7 +711,7 @@ function recipesRead(dataset: Dataset, names: string[]): Record<string, unknown>
 
 /**
  * What differs between the run on screen and the model as it now stands (5.5). equation: its outcome and terms, as a
- * set under today's names, or SE type; data: a name the run reads (its outcome, a term, its cluster column) called
+ * set under today's names, the rows it leaves out, or SE type; data: a name the run reads (its outcome, a term, its cluster column) called
  * otherwise now, the enabled Clean blocks that work on rows, in order, each column named as loaded, or what makes a
  * recipe the run's outcome or terms are built from, against the run's snapshots. A Rename of another column, a disabled
  * block, a block's id or a recipe's note changes nothing the run reads.
@@ -721,7 +722,8 @@ export function changedSince(project: Project, dataset: Dataset, run: Run, spec:
   const now = specNow(project, dataset, run);
   const then = { ...dataset, clean: clean ?? [], terms: recipes ?? [] };
   return {
-    equation: now.outcome !== spec.outcome || asSet(spec.regressors) !== asSet(now.regressors) || seLabel(spec) !== seLabel(now),
+    equation:
+      now.outcome !== spec.outcome || asSet(spec.regressors) !== asSet(now.regressors) || asSet(spec.excludeRows) !== asSet(now.excludeRows) || seLabel(spec) !== seLabel(now),
     data:
       !clean ||
       !recipes ||
@@ -763,7 +765,7 @@ export function specNow(project: Project, dataset: Dataset, run: Run): ModelSpec
  */
 export function findRunNow(project: Project, dataset: Dataset, threadId: string, spec: ModelSpec): Run | undefined {
   return project.runs.find((r) => {
-    if (r.threadId !== threadId || asSet(r.spec.excludeRows) !== asSet(spec.excludeRows)) return false;
+    if (r.threadId !== threadId) return false;
     const since = changedSince(project, dataset, r, spec);
     return !since.equation && !since.data;
   });
@@ -790,13 +792,22 @@ export function nests(smaller: ModelSpec, larger: ModelSpec): boolean {
   );
 }
 
-/** Lock and see result; it reaches Result and Robustness (4.2). */
+/** Lock refused: the app made the run for a robustness row, so it is never the main model (rule 3, 5.6, 5.8). */
+export class AppMadeRunError extends Error {
+  override readonly name = 'AppMadeRunError';
+  constructor(readonly runId: string) {
+    super('This run is a robustness row Ceteris made, so it can’t be the locked model. Estimate the model on Model to lock it.');
+  }
+}
+
+/** Lock and see result; it reaches Result and Robustness (4.2). log: the project's log, which says which runs the app made. */
 export function lock(
   project: Project,
-  { threadId, runId, openCards, reason, now }: { threadId: string; runId: string; openCards: string[]; reason?: string; now: string },
+  { threadId, runId, openCards, reason, now, log }: { threadId: string; runId: string; openCards: string[]; reason?: string; now: string; log: LogEntry[] },
 ): Change {
   const thread = threadOf(project, threadId);
   runOf(project, threadId, runId);
+  if (appMade(log, runId)) throw new AppMadeRunError(runId);
   if (thread.lockedRunId === runId) return unchanged(project);
   const why = reason?.trim() ? { reason: reason.trim() } : {};
   return {

@@ -146,11 +146,16 @@ export const useEngineStatus = () => useStore((s) => s.engine);
 export const useFailure = () => useStore((s) => s.failure);
 export const useLoadingDataset = () => useStore((s) => s.loading);
 
-/** The estimand's run on screen: the one last shown while it is still the estimand's, else the locked run, else the latest. */
+/**
+ * The estimand's run on screen: the one last shown while it is still the estimand's, else the locked run, else the
+ * latest that is no robustness row. Never a run the app made for a row, which is never the main model (5.6, 5.8).
+ */
 function shownOf({ session, shown }: State, threadId: string): Run | null {
-  const runs = session?.project.runs.filter((r) => r.threadId === threadId) ?? [];
-  const locked = session?.project.threads.find((t) => t.id === threadId)?.lockedRunId;
-  return runs.find((r) => r.id === shown[threadId]) ?? runs.find((r) => r.id === locked) ?? runs.at(-1) ?? null;
+  if (!session) return null;
+  const thread = session.project.threads.find((t) => t.id === threadId);
+  const runs = session.project.runs.filter((r) => r.threadId === threadId && !domain.appMade(session.log, r.id));
+  const rows = new Set(Object.values(thread?.robustness ?? {}).flatMap((row) => row.map((r) => r.runId)));
+  return runs.find((r) => r.id === shown[threadId]) ?? runs.find((r) => r.id === thread?.lockedRunId) ?? runs.findLast((r) => !rows.has(r.id)) ?? runs.at(-1) ?? null;
 }
 export const useShownRun = (threadId: string) => useStore((s) => shownOf(s, threadId));
 export const shownRun = (threadId: string): Run | null => shownOf(state, threadId);
@@ -884,7 +889,7 @@ export const actions = {
    */
   async lock(threadId: string, runId: string, openCards: string[], reason?: string): Promise<RunView> {
     await theBridge().estimate(current().project, runId);
-    await persist((project) => domain.lock(project, { threadId, runId, openCards, reason, now: now() }));
+    await persist((project) => domain.lock(project, { threadId, runId, openCards, reason, now: now(), log: current().log }));
     show(threadId, runId);
     return reveal(runId);
   },

@@ -24,10 +24,13 @@ function datasets(log: LogEntry[]): Map<string, string | null> {
   return uses;
 }
 
-/** The app made the run for a standard robustness row (5.8) and the user hasn't estimated it since. */
+/**
+ * The app made the run for a standard robustness row (5.8): it leaves rows out, which only the app does (rule 3), or
+ * the user hasn't estimated it since. Such a run is never the main model.
+ */
 export const appMade = (log: LogEntry[], runId: string): boolean => {
   const runs = log.filter((e) => e.type === 'run' && e.runId === runId);
-  return runs.length > 0 && runs.every((e) => e.type === 'run' && e.standard);
+  return runs.length > 0 && runs.every((e) => e.type === 'run' && (e.standard || (e.spec.excludeRows?.length ?? 0) > 0));
 };
 
 /** null until the estimand has a locked model. */
@@ -45,9 +48,9 @@ export function modelLabel(log: LogEntry[], threadId: string): ModelLabel | null
   // No look yet: the locked model is the one the first look will show.
   if (atFirstLook === undefined || atFirstLook === locked) return { kind: 'pre-specified' };
   const before = log.slice(0, lockedAt).filter((entry) => 'threadId' in entry && entry.threadId === threadId);
-  // A run the app made for a standard robustness row (5.8) counts in neither until the user estimated, promoted or locked it.
-  const chosen = (runId: string) =>
-    !appMade(before, runId) || before.some((e) => (e.type === 'lock' || (e.type === 'robustness' && !e.standard)) && e.runId === runId);
+  // A run the app made for a standard robustness row (5.8) counts in neither until the user estimated or promoted it;
+  // lock refuses one the user hasn't estimated, so the reported model always counts.
+  const chosen = (runId: string) => !appMade(before, runId) || before.some((e) => e.type === 'robustness' && !e.standard && e.runId === runId);
   const counted = (type: 'look' | 'run') => new Set(before.flatMap((e) => (e.type === type && chosen(e.runId) ? [e.runId] : []))).size;
   return { kind: 'chosen-after', looked: counted('look'), of: counted('run') };
 }

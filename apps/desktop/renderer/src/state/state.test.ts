@@ -680,6 +680,40 @@ describe('the run on screen, which Model and Check share', () => {
     expect(store.shownRun(other)).toBeNull();
   });
 
+  it('is never a run the app made for a robustness row, which can never be locked: reopened after an unlock, it is the model the user locked (5.6, rule 3)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const rows = [
+      { model: { ...spec(['educ', 'exper']), se: 'HC0' as const }, standard: true as const },
+      { model: { ...spec(['educ', 'exper']), excludeRows: [0] }, standard: true as const },
+      // A row without a control the user marked debatable: theirs, but no model they put on screen.
+      { model: spec(['educ']), standard: undefined },
+    ];
+    const made = [];
+    for (const { model, standard } of rows) {
+      const row = await store.actions.estimateAlternative(threadId, a, model, standard);
+      if (!row) throw new Error('no row');
+      await store.actions.promote(threadId, a, row.id, standard);
+      made.push(row.id);
+    }
+    await store.actions.unlock(threadId);
+    await store.actions.saveProject(false);
+    const { path } = session();
+    await store.actions.closeProject();
+    await store.actions.openProject(path);
+    expect(shown(threadId)).toBe(a);
+    // Put on screen by hand, a row the app made is passed over, and lock refuses it.
+    for (const row of made.slice(0, 2)) {
+      store.actions.showRun(threadId, row);
+      expect(shown(threadId)).toBe(a);
+      // The store is imported afresh for each test, so its error class is matched by name.
+      await expect(store.actions.lock(threadId, row, [])).rejects.toMatchObject({ name: 'AppMadeRunError', runId: row });
+    }
+    expect(session().project.threads[0]?.lockedRunId).toBeNull();
+    expect(session().log.filter((e) => e.type === 'lock').map((e) => e.runId)).toEqual([a]);
+  });
+
   it('is forgotten when the project closes: reopened, it starts from the locked run, else the latest', async () => {
     const threadId = await ready();
     const a = (await store.actions.estimate(threadId, spec(['educ']))).run;

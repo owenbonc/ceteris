@@ -7,6 +7,7 @@ import {
   addDataset,
   addRun,
   addTest,
+  AppMadeRunError,
   askOnAnotherDataset,
   changeClean,
   changedSince,
@@ -487,6 +488,8 @@ describe('runs', () => {
     expect(since(now({}))).toEqual({ equation: false, data: false });
     expect(since(now({}), spec(['educ']))).toEqual({ equation: true, data: false });
     expect(since(now({}), spec(['educ', 'expersq'], { se: 'HC3' }))).toEqual({ equation: true, data: false });
+    // Rows left out are part of the equation: a row without influential points is never the model on screen.
+    expect(since(now({}), spec(['expersq', 'educ'], { excludeRows: [3] }))).toEqual({ equation: true, data: false });
     expect(since(now({ clean: [block('b1', { enabled: false })] }))).toEqual({ equation: false, data: true });
     expect(since(now({ terms: [{ ...terms[0], params: { power: 3 } } as TermRecipe] }))).toEqual({ equation: false, data: true });
     expect(since(now({ terms: [...terms, unused] }))).toEqual({ equation: false, data: false });
@@ -665,9 +668,9 @@ describe('locking', () => {
 
   it('locks with the open cards and the reason for switching, and reaches Result and Robustness', () => {
     const story = locked();
-    story.apply(lock(story.project, { threadId: 't1', runId: 'A', openCards: ['mlr4'], now: at(5) }));
+    story.apply(lock(story.project, { threadId: 't1', runId: 'A', openCards: ['mlr4'], now: at(5), log: story.log }));
     story.unlock('t1', 6);
-    story.apply(lock(story.project, { threadId: 't1', runId: 'B', openCards: [], reason: ' tenure affects both ', now: at(7) }));
+    story.apply(lock(story.project, { threadId: 't1', runId: 'B', openCards: [], reason: ' tenure affects both ', now: at(7), log: story.log }));
     expect(story.log.slice(-3)).toEqual([
       { type: 'lock', at: at(5), threadId: 't1', runId: 'A', openCards: ['mlr4'] },
       { type: 'unlock', at: at(6), threadId: 't1', runId: 'A' },
@@ -686,10 +689,19 @@ describe('locking', () => {
 
   it('does nothing when the model is already locked, or already unlocked', () => {
     const story = locked().lock('t1', 'A', 5);
-    expect(lock(story.project, { threadId: 't1', runId: 'A', openCards: [], now: at(6) }).entries).toEqual([]);
+    expect(lock(story.project, { threadId: 't1', runId: 'A', openCards: [], now: at(6), log: story.log }).entries).toEqual([]);
     story.unlock('t1', 6);
     expect(story.unlock('t1', 7).log.filter((e) => e.type === 'unlock')).toHaveLength(1);
-    expect(() => lock(story.project, { threadId: 't1', runId: 'X', openCards: [], now: at(8) })).toThrow('no run');
+    expect(() => lock(story.project, { threadId: 't1', runId: 'X', openCards: [], now: at(8), log: story.log })).toThrow('no run');
+  });
+
+  it('refuses to lock a run the app made for a robustness row, with a typed error: one leaving rows out, ever, and a standard row until the user estimates it (rule 3, 5.6)', () => {
+    const story = locked().lock('t1', 'A', 5).standardRun('t1', 'S', ['educ'], 6, 'HC0').standardRun('t1', 'P', ['educ'], 6, 'HC1', [3, 9]).unlock('t1', 7);
+    const locking = (runId: string) => () => lock(story.project, { threadId: 't1', runId, openCards: [], now: at(8), log: story.log });
+    for (const runId of ['S', 'P']) expect(locking(runId)).toThrow(AppMadeRunError);
+    story.claim('S', 8).claim('P', 8);
+    expect(locking('P')).toThrow(AppMadeRunError);
+    expect(locking('S')().project.threads[0]?.lockedRunId).toBe('S');
   });
 
   it('promotes a run to a robustness row of the locked model, once, naming the locked run', () => {

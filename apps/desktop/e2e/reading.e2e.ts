@@ -85,7 +85,7 @@ async function seed(name: string, model: ModelSpec, terms: TermRecipe[], focus: 
   const { n } = await ask<{ n: number }>('estimate', { key, spec: model, smallSample: false, focus, recipes: { lwage } });
   const run = { id: 'run1', threadId: 't1', createdAt: at(4), spec: model, pipelineHash: built.pipelineHash, recipeHash: built.recipeHash, tests: [] };
   const recorded = recordRun(project, { run, clean: [], terms, n, now: at(4) });
-  const locked = lock(recorded.project, { threadId: 't1', runId: 'run1', openCards: [], now: at(8) });
+  const locked = lock(recorded.project, { threadId: 't1', runId: 'run1', openCards: [], now: at(8), log: recorded.entries });
   project = markLooked(locked.project, { runId: 'run1', at: at(8) });
   const entries: LogEntry[] = [...added.entries, ...asked.entries, ...recorded.entries, ...locked.entries, { type: 'look', at: at(8), runId: 'run1', threadId: 't1' }];
 

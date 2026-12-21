@@ -79,12 +79,18 @@ describe('the model label (5.10)', () => {
     }
   });
 
-  it('counts a standard row the user later locked', () => {
-    const story = standardRows();
-    story.unlock('t1', 7).lock('t1', 'S0', 8).unlock('t1', 9).run('t1', 'B', tenure, 10).lock('t1', 'B', 11);
-    story.unlock('t1', 12).run('t1', 'C', female, 13).lock('t1', 'C', 14);
-    // A, S0 and B looked at; A, S0, B and C created: S3 stays out.
-    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 3, of: 4 });
+  it('counts the reported model when it began as a standard row: estimated on Model, then locked, it is 2 of 2 (5.10)', () => {
+    const story = standardRows().unlock('t1', 7).claim('S0', 8).lock('t1', 'S0', 9);
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 2, of: 2 });
+  });
+
+  it('counts a row without influential points, which leaves rows out, only once the user promoted it themselves', () => {
+    const app = standardRows().standardRun('t1', 'P', educ, 7, 'HC1', [3]).promote('t1', 'P', 7, true);
+    const user = standardRows().standardRun('t1', 'P', educ, 7, 'HC1', [3]).promote('t1', 'P', 7, true).promote('t1', 'P', 8);
+    for (const story of [app, user]) story.claim('P', 8).unlock('t1', 9).run('t1', 'B', tenure, 10).lock('t1', 'B', 11);
+    // The user can't estimate a run that leaves rows out, so a claim never makes it theirs.
+    expect(modelLabel(app.log, 't1')).toEqual({ kind: 'chosen-after', looked: 1, of: 2 });
+    expect(modelLabel(user.log, 't1')).toEqual({ kind: 'chosen-after', looked: 2, of: 3 });
   });
 
   it('reads only its own estimand', () => {

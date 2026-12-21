@@ -960,6 +960,35 @@ describe('Model', () => {
     expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 1:/);
   });
 
+  test('History’s start from a row the app made brings back its equation beside the locked model, never the row itself (5.6, rule 3)', async () => {
+    const threadId = await ready();
+    const spec: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'HC1' };
+    const a = (await store.actions.estimate(threadId, spec)).run.id;
+    await store.actions.lock(threadId, a, []);
+    for (const row of [{ ...spec, excludeRows: [7, 9] }, { ...spec, se: 'HC0' as const }]) {
+      const run = await store.actions.estimateAlternative(threadId, a, row, true);
+      if (!run) throw new Error('no row');
+      await store.actions.promote(threadId, a, run.id, true);
+    }
+    show(threadId);
+    const user = userEvent.setup();
+    // Run 2 leaves out the influential rows: its equation is the locked model's, which stays on screen, ready for Check.
+    await user.click(await screen.findByRole('button', { name: 'Start the next change from Run 2' }));
+    expect(store.shownRun(threadId)?.id).toBe(a);
+    expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 1:/);
+    expect(line()).toEqual(['educ', 'exper']);
+    expect(screen.getByRole('button', { name: /Next: Check/ })).toBeTruthy();
+    // Run 3 is the locked model under HC0: its SE type comes into the draft, and estimating it makes it the user's own.
+    await user.click(screen.getByRole('button', { name: 'Start the next change from Run 3' }));
+    expect(store.shownRun(threadId)?.id).toBe(a);
+    expect(await screen.findByText(/Equation changed since Run 1\. Showing Run 1\./)).toBeTruthy();
+    await estimate();
+    await waitFor(() => {
+      expect(seChip().textContent).toMatch(/HC0/);
+    });
+    expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 3:/);
+  });
+
   test('switching back to a run reads its stored tests without writing the project', async () => {
     const threadId = await ready();
     const first = show(threadId);

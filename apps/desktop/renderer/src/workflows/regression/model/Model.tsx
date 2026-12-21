@@ -2,9 +2,9 @@
 // views (rule 5): before the look the variable of interest and its built terms show only their standard errors, and R² and
 // F are not in the page.
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
-import type { Dataset, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
+import type { Dataset, LogEntry, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
-import { builtFrom, changedSince, columnName, columnRecipes, datasetColumns, frameOf, refOf, runName, sameRef, sameValue, specNow, variableName } from '@ceteris/project';
+import { appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, frameOf, refOf, runName, sameRef, sameValue, specNow, variableName } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, useSession, useShownRun } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
@@ -53,11 +53,11 @@ export function Model({ threadId }: { threadId: string }) {
   const thread = project?.threads.find((t) => t.id === threadId);
   const dataset = project?.datasets.find((d) => d.meta.hash === thread?.dataset);
   // During a step transition the old route draws for a frame against the new state: draw nothing then.
-  if (!project || !thread || !dataset || !thread.estimand.outcome || !thread.estimand.focus) return null;
+  if (!session || !project || !thread || !dataset || !thread.estimand.outcome || !thread.estimand.focus) return null;
   const outcome = variableName(thread.estimand.outcome, dataset.clean, dataset.terms);
   const focus = variableName(thread.estimand.focus, dataset.clean, dataset.terms);
   if (!outcome || !focus) return null;
-  return <ModelStep key={thread.id} project={project} thread={thread} dataset={dataset} outcome={outcome} focus={focus} />;
+  return <ModelStep key={thread.id} project={project} log={session.log} thread={thread} dataset={dataset} outcome={outcome} focus={focus} />;
 }
 
 const choiceOf = (spec: ModelSpec): SeChoice => (spec.se === 'cluster' ? { se: 'cluster', clusterBy: spec.clusterBy } : { se: spec.se });
@@ -93,13 +93,14 @@ function trayItems(dataset: Dataset, outcome: string): TrayItem[] {
 
 type Props = {
   project: Project;
+  log: LogEntry[];
   thread: Thread;
   dataset: Dataset;
   outcome: string;
   focus: string;
 };
 
-function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
+function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const key = usePlaceKey();
   const runs = project.runs.filter((r) => r.threadId === thread.id);
   const locked = runs.find((r) => r.id === thread.lockedRunId) ?? null;
@@ -322,9 +323,14 @@ function ModelStep({ project, thread, dataset, outcome, focus }: Props) {
     }
   };
 
-  /** History's "start from this run": its model comes back into the equation, shown, and the next estimate grows from it. */
+  /**
+   * History's "start from this run": its model comes back into the equation, shown, and the next estimate grows from it.
+   * A row the app made comes back as its equation alone, beside the locked model it was made under, and never shows
+   * itself, so it never becomes the main model (5.6, 5.8).
+   */
   const startFrom = (from: Run) => {
-    actions.showRun(thread.id, from.id);
+    const shown = appMade(log, from.id) ? from.parentId : from.id;
+    if (shown !== undefined) actions.showRun(thread.id, shown);
     setReopened(null);
     const now = specNow(project, dataset, from);
     setTerms(now.regressors);

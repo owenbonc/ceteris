@@ -19,6 +19,7 @@ type PageGlobal = typeof globalThis & {
 };
 
 let dir: string;
+let file: string;
 let ceteris: ElectronApplication;
 let page: Page;
 
@@ -113,7 +114,7 @@ async function seed(): Promise<string> {
     entries.push(...recorded.entries);
   }
   // Lock and see result, as Check's button does: the lock, then its look logged before anything shows.
-  const locked = lock(project, { threadId: 't1', runId: 'run2', openCards: [], now: at(8) });
+  const locked = lock(project, { threadId: 't1', runId: 'run2', openCards: [], now: at(8), log: entries });
   const look: LogEntry = { type: 'look', at: at(8), runId: 'run2', threadId: 't1' };
   project = markLooked(locked.project, { runId: 'run2', at: at(8) });
   entries.push(...locked.entries, look);
@@ -160,7 +161,7 @@ test.beforeAll(async () => {
   await mkdir(shots, { recursive: true });
   ({ ceteris, page } = await support.launch(path.join(dir, 'user-data')));
   await startEngine();
-  const file = await seed();
+  file = await seed();
   await support.openFile(ceteris, file);
   await expect(step('Result')).toBeVisible({ timeout: 60_000 });
 });
@@ -252,4 +253,31 @@ test('Example 7.6 locked: read Result, test a hypothesis about educ, the standar
   await expect(page.getByText('No locked model')).toBeVisible();
   await expect(page.locator('main')).not.toContainText('0.079');
   await shoot('unlocked');
+});
+
+const fileMenu = (label: string) =>
+  ceteris.evaluate(({ Menu }, item) => {
+    const found = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu?.items.find((m) => m.label === item);
+    if (!found) throw new Error(`The File menu has no ${item}.`);
+    (found.click as () => void)();
+  }, label);
+
+test('reopened after the unlock, Model and Check show the model the user locked, never a robustness row the app made (5.6, rule 3)', async () => {
+  test.setTimeout(240_000);
+  await fileMenu('Save');
+  await fileMenu('Close Project');
+  await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible();
+  await support.openFile(ceteris, file);
+  await expect(step('Model')).toBeVisible({ timeout: 60_000 });
+  await step('Model').click();
+  // Run 2 is Example 7.6; the latest runs are the rows the app made for it, the last without the influential points.
+  await expect(page.locator('.res-run')).toHaveText(/^Run 2:/, { timeout: 60_000 });
+  await expect(page.locator('.res-run')).not.toContainText('influential');
+  await page.getByRole('button', { name: /Next: Check/ }).click();
+  await page.getByRole('button', { name: 'Lock and see result' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Lock anyway' }).click();
+  await expect(page.locator('.top-title')).toHaveText('Result', { timeout: 60_000 });
+  // Relocking the first model looked at: pre-specified, on all 526 rows (rule 3).
+  await expect(page.locator('.result-spec')).toContainText('Pre-specified');
+  await expect(page.locator('.result-row')).toContainText('educ0.079', { timeout: 60_000 });
 });
