@@ -20,6 +20,7 @@ const electron = vi.hoisted(() => {
     on() {}
     loadURL = () => Promise.resolve();
     show = () => this.calls.push('show');
+    showInactive = () => this.calls.push('showInactive');
     focus = () => this.calls.push('focus');
     restore = () => this.calls.push('restore');
     isMinimized = () => false;
@@ -63,6 +64,8 @@ const electron = vi.hoisted(() => {
 vi.mock('electron', () => ({ ...electron.module, default: electron.module }));
 
 const argv = process.argv;
+const platform = process.platform;
+const onPlatform = (value: NodeJS.Platform) => Object.defineProperty(process, 'platform', { value });
 
 beforeEach(() => {
   vi.resetModules();
@@ -74,6 +77,7 @@ beforeEach(() => {
 
 afterEach(() => {
   process.argv = argv;
+  onPlatform(platform);
   vi.unstubAllEnvs();
 });
 
@@ -101,11 +105,19 @@ test('under --test-hooks without CETERIS_INACTIVE the window still shows in fron
   expect(electron.state.dockHidden).toBe(false);
 });
 
-test('under --test-hooks with CETERIS_INACTIVE the window is never shown or focused, and the Dock is hidden before it exists', async () => {
+test('under --test-hooks with CETERIS_INACTIVE on macOS the window is never shown or focused, and the Dock is hidden before it exists', async () => {
+  onPlatform('darwin');
   electron.state.switches.add('test-hooks');
   vi.stubEnv('CETERIS_INACTIVE', '1');
   expect(await launch()).toEqual([]);
   expect(electron.state.dockHidden).toBe(true);
+});
+
+test('under --test-hooks with CETERIS_INACTIVE on Linux the window shows without taking the keyboard and is never focused', async () => {
+  onPlatform('linux');
+  electron.state.switches.add('test-hooks');
+  vi.stubEnv('CETERIS_INACTIVE', '1');
+  expect(await launch()).toEqual(['showInactive']);
 });
 
 test('CETERIS_INACTIVE without --test-hooks changes nothing', async () => {

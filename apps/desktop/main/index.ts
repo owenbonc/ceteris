@@ -97,7 +97,7 @@ function openWindow(hold: ReturnType<typeof holdFor>) {
   });
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.once('ready-to-show', () => {
-    if (window) showWindow(window, hooks.inactive);
+    if (window) showWindow(window, hooks.inactive, process.platform);
   });
   window.on('close', hold);
   window.on('closed', () => {
