@@ -145,7 +145,8 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     if infinite:
         # Collinear within rounding though sample's exact check passed; a lone one is named with its nearest partner.
         if len(infinite) == 1:
-            infinite = sorted([*infinite, max(set(terms) - set(infinite), key=vifs.__getitem__)], key=terms.index)
+            nearest = max((term for term in terms if term not in infinite), key=vifs.__getitem__)
+            infinite = sorted([*infinite, nearest], key=terms.index)
         raise collinear_error([infinite])
     return {
         "rows": rows,

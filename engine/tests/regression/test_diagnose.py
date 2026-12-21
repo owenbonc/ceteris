@@ -12,6 +12,7 @@ from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.stats.stattools import jarque_bera
 
 from ceteris_engine import EngineError
+from ceteris_engine.regression import diagnose as diagnose_module
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
 
 HPRICE = ["lotsize", "sqrft", "bdrms"]
@@ -284,3 +285,17 @@ def test_regressors_equal_to_a_relative_1e_9_have_an_infinite_vif_and_are_refuse
         diagnose(frame, model)
     assert (raised.value.kind, raised.value.fields["terms"]) == ("collinear", ["a", "b"])
     assert raised.value.message.startswith("Perfectly collinear: a and b.")
+
+
+@pytest.mark.parametrize("names", [["a", "b", "c", "d"], ["d", "c", "b", "a"], ["x1", "x9", "x5", "x3"]])
+def test_a_lone_infinite_vif_is_named_with_the_first_of_its_tied_nearest_partners_in_the_models_order(
+    monkeypatch, names
+):
+    """A VIF infinite for one term alone, beside two tied for the next largest, stands in for rounding's edge cases."""
+    rng = np.random.default_rng(9)
+    frame = pd.DataFrame({name: rng.normal(size=60) for name in [*names, "y"]})
+    vifs = {1: 5.0, 2: np.inf, 3: 1.0, 4: 5.0}
+    monkeypatch.setattr(diagnose_module, "variance_inflation_factor", lambda exog, i: vifs[i])
+    with pytest.raises(EngineError) as raised:
+        diagnose(frame, {"outcome": "y", "regressors": names, "se": "HC1"})
+    assert raised.value.fields["terms"] == names[:2]
