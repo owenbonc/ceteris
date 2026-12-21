@@ -182,7 +182,11 @@ function StatsTable({ columns, format }: { columns: ColumnSummary[]; format: For
       <tbody>
         {columns.map((c) => (
           <tr key={c.name}>
-            <Td className="nm">{c.name}</Td>
+            <Td>
+              <span className="nm su-name" title={c.name}>
+                {c.name}
+              </span>
+            </Td>
             <Td num>{formatCount(c.count)}</Td>
             <Td num>{formatCount(c.missing)}</Td>
             {c.kind === 'numeric'

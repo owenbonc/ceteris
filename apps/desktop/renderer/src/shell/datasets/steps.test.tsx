@@ -644,7 +644,7 @@ describe('Summary', () => {
     });
   });
 
-  test('long names are cut to a cap in the correlations and the distribution picker, each keeping its whole name in a tooltip', async () => {
+  test('long names are cut to a cap in the statistics, the correlations and the distribution picker, each keeping its whole name in a tooltip', async () => {
     const long = 'household_income_reported_by_the_main_respondent_in_euros';
     columns = [long, 'lwage', 'educ'];
     open([]);
@@ -656,6 +656,12 @@ describe('Summary', () => {
     });
     for (const name of [...table.querySelectorAll('.su-name')]) expect(name.getAttribute('title')).toBe(name.textContent);
     expect(table.querySelectorAll('.su-name')).toHaveLength(6);
+    const stats = await waitFor(() => {
+      const cells = [...document.querySelectorAll('.su-stats tbody td:first-child')];
+      expect(cells).toHaveLength(3);
+      return cells;
+    });
+    expect(stats.map((cell) => [cell.querySelector('.su-name')?.getAttribute('title'), cell.textContent])).toEqual(columns.map((c) => [c, c]));
     expect((await screen.findByRole('combobox', { name: 'Column to show' })).getAttribute('title')).toBe(long);
   });
 
