@@ -146,6 +146,10 @@ export const KIND_NAMES: Record<CleanBlock['kind'], string> = {
 
 const shown = (value: Cell) => (typeof value === 'string' ? `"${value}"` : String(value));
 
+type Op = Extract<CleanBlock, { kind: 'filter' }>['params']['op'];
+/** Each comparison as the editor and the block's line write it. */
+export const OP_SIGNS: Record<Op, string> = { '==': '=', '!=': '≠', '<': '<', '<=': '≤', '>': '>', '>=': '≥' };
+
 /** What the block's settings say, for its row: "wage < 20", "income = −99", "tenure → job_tenure". */
 export function blockWords(block: CleanBlock): Words {
   const names = (columns: string[]) => columns.flatMap((name, i) => (i === 0 ? [{ name }] : [', ', { name }]));
@@ -153,7 +157,7 @@ export function blockWords(block: CleanBlock): Words {
     case 'dropMissing':
       return names(block.params.columns);
     case 'filter':
-      return [{ name: block.params.column }, ` ${block.params.op === '==' ? '=' : block.params.op === '!=' ? '≠' : block.params.op} ${shown(block.params.value)}`];
+      return [{ name: block.params.column }, ` ${OP_SIGNS[block.params.op]} ${shown(block.params.value)}`];
     case 'markMissing':
       return [...names(block.params.columns), ` = ${block.params.values.map(shown).join(' or ')}`];
     case 'dropDuplicates':

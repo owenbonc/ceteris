@@ -1,7 +1,7 @@
 import type { CleanBlock, Dataset, LogEntry, Project, TermRecipe, Thread } from '@ceteris/contracts';
 import { createProject } from '@ceteris/project';
 import { describe, expect, it } from 'vitest';
-import { afterLook, filtersOutcome, findingKey, findings, frameKinds, leadingPair, move, overlapLines, parseCell, typeOptions } from './logic';
+import { afterLook, blockWords, filtersOutcome, findingKey, findings, frameKinds, leadingPair, move, overlapLines, parseCell, typeOptions } from './logic';
 
 const hash = (c: string) => c.repeat(64);
 const dataset = (h: string, name: string, columns: string[], overlap: Dataset['overlap'] = []): Dataset => ({
@@ -48,6 +48,17 @@ describe('Data', () => {
 });
 
 describe('Clean', () => {
+  it.each([
+    ['==', '='],
+    ['!=', '≠'],
+    ['<', '<'],
+    ['<=', '≤'],
+    ['>', '>'],
+    ['>=', '≥'],
+  ] as const)('a filter’s line writes %s as the editor does, %s', (op, sign) => {
+    expect(blockWords({ id: 'f', enabled: true, kind: 'filter', params: { column: 'educ', op, value: 12 } })).toEqual([{ name: 'educ' }, ` ${sign} 12`]);
+  });
+
   const rows = (count: number, handled = false) => ({ count, rows: [0, 1], handled });
   const report = {
     missing: [{ column: 'hours', ...rows(61) }],

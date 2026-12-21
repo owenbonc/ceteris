@@ -17,7 +17,7 @@ import { Menu, MenuItem } from '../../ui/menu';
 import { Name, Said, plain, type Words } from '../../ui/name';
 import { ConfirmDialog } from '../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../ui/place';
-import { KIND_NAMES, afterLook, blockWords, filtersOutcome, findingKey, findings, isNumberKind, move, parseCell, type BlockEffect, type Finding } from './logic';
+import { KIND_NAMES, OP_SIGNS, afterLook, blockWords, filtersOutcome, findingKey, findings, isNumberKind, move, parseCell, type BlockEffect, type Finding } from './logic';
 import { useAsLoaded, usePipeline, useRequest, type Answer } from './requests';
 import { RowsGrid } from './RowsGrid';
 import { datasetLabel } from '../tree';
@@ -574,14 +574,7 @@ function blockOf(draft: Draft, numbers: (column: string) => boolean): CleanBlock
   }
 }
 
-const OPS = [
-  { value: '==', label: '=' },
-  { value: '!=', label: '≠' },
-  { value: '<', label: '<' },
-  { value: '<=', label: '≤' },
-  { value: '>', label: '>' },
-  { value: '>=', label: '≥' },
-] as const;
+const OPS = (['==', '!=', '<', '<=', '>', '>='] as const).map((value) => ({ value, label: OP_SIGNS[value] }));
 
 /** The selected block's settings and the rows it leaves, or a new block's settings until it is added. */
 function Editor({
@@ -652,7 +645,7 @@ function Editor({
           <span className="cl-line">
             <span>Keep rows where</span>
             <Select label="Column" value={draft.column || null} placeholder="column" options={options} onChange={(column) => { set({ column }); }} />
-            <Select label="Comparison" value={draft.op} options={[...OPS]} onChange={(op) => { set({ op }); }} />
+            <Select label="Comparison" value={draft.op} options={OPS} onChange={(op) => { set({ op }); }} />
             <input className="field-input cl-value" aria-label="Value" placeholder="value" value={draft.value} onChange={(event) => { set({ value: event.target.value }); }} />
           </span>
         )}

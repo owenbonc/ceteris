@@ -294,7 +294,7 @@ describe('Clean', () => {
     expect(await expectIconButtonsTipped(pipeline)).toEqual(
       expect.arrayContaining([
         'Move Filter: hourly_wage < 20', 'Filter: hourly_wage < 20', 'Delete Filter: hourly_wage < 20',
-        'Move Filter: educ >= 12', 'Filter: educ >= 12', 'Delete Filter: educ >= 12',
+        'Move Filter: educ ≥ 12', 'Filter: educ ≥ 12', 'Delete Filter: educ ≥ 12',
       ]),
     );
   });
