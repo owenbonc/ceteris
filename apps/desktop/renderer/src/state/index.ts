@@ -902,8 +902,11 @@ export const actions = {
     } catch (error) {
       // A lock whose look never reached the log showed no result, so the estimand goes back to its earlier lock.
       if (!current().log.some((e) => e.type === 'look' && e.runId === runId)) {
-        // The caller needs the cause; a failed undo leaves the lock, and locking again reveals it.
         await persist((project) => domain.undoLock(project, { threadId, runId, before, now: now() })).catch(() => undefined);
+        // A failed undo leaves this run locked with its result masked; Check offers Unlock, and locking again shows it.
+        if (domain.threadOf(current().project, threadId).lockedRunId === runId) {
+          throw new Error(`${plainMessage(error)} This model is locked without its result: unlock it and lock it again to see it.`, { cause: error });
+        }
       }
       throw error;
     }

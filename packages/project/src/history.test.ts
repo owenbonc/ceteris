@@ -1,7 +1,7 @@
 import type { Dataset } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
 import { at, hash, Story, wage1 } from './fixtures.test-util';
-import { askOnAnotherDataset, chanceLines, changeClean, countLine, estimandMarking, modelLabel, pickDataset, sampleChanges } from './index';
+import { askOnAnotherDataset, chanceLines, changeClean, countLine, estimandMarking, lock, modelLabel, pickDataset, sampleChanges, threadLog } from './index';
 
 const educ = ['educ', 'exper'];
 const tenure = ['educ', 'exper', 'tenure'];
@@ -43,6 +43,22 @@ describe('the model label (5.10)', () => {
   it('switching straight from one locked model to another is the same as unlocking first', () => {
     const story = threeRuns().lock('t1', 'A', 6).lock('t1', 'B', 7);
     expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 1, of: 3 });
+  });
+
+  it('reads a lock that was undone as never made, whatever was locked before it (rule 2)', () => {
+    const undone = (story: Story, runId: string, minute: number) => {
+      story.apply(lock(story.project, { threadId: 't1', runId, openCards: [], now: at(minute), log: story.log }));
+      story.log.push({ type: 'lockUndone', at: at(minute), threadId: 't1', runId });
+      return story;
+    };
+    const chosen = () => threeRuns().lock('t1', 'A', 6).unlock('t1', 7).lock('t1', 'B', 8);
+    expect(modelLabel(undone(chosen(), 'C', 9).log, 't1')).toEqual(modelLabel(chosen().log, 't1'));
+    expect(modelLabel(undone(threeRuns().lock('t1', 'A', 6), 'B', 7).log, 't1')).toEqual({ kind: 'pre-specified' });
+    expect(modelLabel(undone(threeRuns().lock('t1', 'A', 6).unlock('t1', 7), 'B', 8).log, 't1')).toBeNull();
+    // An undo naming another run than the last lock's takes nothing back.
+    const story = chosen();
+    story.log.push({ type: 'lockUndone', at: at(9), threadId: 't1', runId: 'A' });
+    expect(threadLog(story.log, 't1').filter((e) => e.type === 'lock').map((e) => e.runId)).toEqual(['A', 'B']);
   });
 
   /** A locked, then the two standard rows the app makes for it. */

@@ -35,6 +35,7 @@ export {
   estimandMarking,
   modelLabel,
   sampleChanges,
+  threadLog,
   type EstimandMarking,
   type ModelLabel,
   type ReportedResult,
@@ -823,7 +824,7 @@ export function lock(
 
 /**
  * Undoes a lock of runId whose result was never shown (rule 2): the estimand's lock and lock log go back to before,
- * so nothing calls the run locked, and log.jsonl says what happened: its unlock, then the earlier model locked again.
+ * so nothing calls the run locked, and log.jsonl says the lock was undone, which its readers take as a reversal.
  */
 export function undoLock(
   project: Project,
@@ -831,13 +832,9 @@ export function undoLock(
 ): Change {
   const { lockedRunId } = threadOf(project, threadId);
   if (lockedRunId !== runId || before.lockedRunId === runId) return unchanged(project);
-  const earlier = lastLock(before, before.lockedRunId);
-  const relock: LogEntry[] = earlier?.runId
-    ? [{ type: 'lock', at: now, threadId, runId: earlier.runId, openCards: earlier.openCards, ...(earlier.reason !== undefined && { reason: earlier.reason }) }]
-    : [];
   return {
     project: updateThread(project, threadId, (t) => ({ ...t, lockedRunId: before.lockedRunId, lockLog: before.lockLog })),
-    entries: [{ type: 'unlock', at: now, threadId, runId }, ...relock],
+    entries: [{ type: 'lockUndone', at: now, threadId, runId }],
   };
 }
 

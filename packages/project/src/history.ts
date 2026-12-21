@@ -33,13 +33,27 @@ export const appMade = (log: LogEntry[], runId: string): boolean => {
   return runs.length > 0 && runs.every((e) => e.type === 'run' && (e.standard || (e.spec.excludeRows?.length ?? 0) > 0));
 };
 
+/** The estimand's entries, each lock that was undone left out with its undo, so every reader sees only decisions (rule 2). */
+export function threadLog(log: LogEntry[], threadId: string): LogEntry[] {
+  const kept: LogEntry[] = [];
+  for (const entry of log) {
+    if (!('threadId' in entry) || entry.threadId !== threadId) continue;
+    if (entry.type !== 'lockUndone') kept.push(entry);
+    else {
+      const undone = kept.findLastIndex((e) => e.type === 'lock');
+      if (kept[undone]?.type === 'lock' && kept[undone].runId === entry.runId) kept.splice(undone, 1);
+    }
+  }
+  return kept;
+}
+
 /** null until the estimand has a locked model. */
 export function modelLabel(log: LogEntry[], threadId: string): ModelLabel | null {
   let locked: string | null = null;
   let lockedAt = -1;
   let atFirstLook: string | null | undefined;
-  for (const [index, entry] of log.entries()) {
-    if (!('threadId' in entry) || entry.threadId !== threadId) continue;
+  const entries = threadLog(log, threadId);
+  for (const [index, entry] of entries.entries()) {
     if (entry.type === 'lock') [locked, lockedAt] = [entry.runId, index];
     if (entry.type === 'unlock') locked = null;
     if (entry.type === 'look' && atFirstLook === undefined) atFirstLook = locked;
@@ -47,7 +61,7 @@ export function modelLabel(log: LogEntry[], threadId: string): ModelLabel | null
   if (locked === null) return null;
   // No look yet: the locked model is the one the first look will show.
   if (atFirstLook === undefined || atFirstLook === locked) return { kind: 'pre-specified' };
-  const before = log.slice(0, lockedAt).filter((entry) => 'threadId' in entry && entry.threadId === threadId);
+  const before = entries.slice(0, lockedAt);
   // A run the app made for a standard robustness row (5.8) counts in neither until the user estimated or promoted it;
   // lock refuses one the user hasn't estimated, so the reported model always counts.
   const chosen = (runId: string) => !appMade(before, runId) || before.some((e) => e.type === 'robustness' && !e.standard && e.runId === runId);
