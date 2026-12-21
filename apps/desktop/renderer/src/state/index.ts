@@ -35,6 +35,7 @@ import {
   type TermRecipe,
   type TestRequest,
   type TestView,
+  type Thread,
 } from '@ceteris/contracts';
 import { createBridge, type Bridge } from '@ceteris/engine-bridge';
 import * as domain from '@ceteris/project';
@@ -435,20 +436,22 @@ const lostWarning = (lost: number) => {
   return `The last changes before Ceteris failed to save this project weren’t kept: ${models} in its log but not in the project. Estimate ${them} again on Model to have ${them} back.`;
 };
 
-function enter(saved: OpenedProject, route: Route = landing(saved.project, saved.place)): void {
+/** Opens saved at route, or where its place lands once the log has decided its locks. */
+function enter(saved: OpenedProject, route?: Route): void {
   sessions++;
   // A run's lookedAt and each estimand's lock are what the log says, so a project write that failed after its entries
   // reached the log reopens as the log has it (rule 2, rule 6).
   const looked = saved.log.reduce((p, e) => (e.type === 'look' ? domain.markLooked(p, e) : p), saved.project);
   const held = new Set(looked.runs.map((r) => r.id));
   // A lock on a run whose writes all failed is no lock: the project can't show that model, nor put an earlier one in its place.
-  const lockOn = ({ lockedRunId, lockLog }: ReturnType<typeof domain.locks>) => ({ lockLog, lockedRunId: lockedRunId !== null && held.has(lockedRunId) ? lockedRunId : null });
-  const project = { ...looked, threads: looked.threads.map((t) => ({ ...t, ...lockOn(domain.locks(saved.log, t.id)) })) };
+  const lockOn = (thread: Thread, { lockedRunId, lockLog }: ReturnType<typeof domain.locks>): Thread =>
+    lockedRunId !== null && held.has(lockedRunId) ? { ...thread, lockLog, lockedRunId, reached: domain.lockedSteps(thread.reached) } : { ...thread, lockLog, lockedRunId: null };
+  const project = { ...looked, threads: looked.threads.map((t) => lockOn(t, domain.locks(saved.log, t.id))) };
   const lost = new Set(saved.log.flatMap((e) => (e.type === 'run' && !held.has(e.runId) ? [e.runId] : []))).size;
   const warnings = lost === 0 ? saved.warnings : [...saved.warnings, lostWarning(lost)];
   const opened = { ...saved, project, warnings };
   theBridge().open(project, opened.log);
-  set({ session: opened, route, recoverable: state.recoverable.filter((r) => r.projectId !== opened.project.id) });
+  set({ session: opened, route: route ?? landing(project, saved.place), recoverable: state.recoverable.filter((r) => r.projectId !== opened.project.id) });
   void refreshLibrary();
 }
 
@@ -612,7 +615,7 @@ export const actions = {
     await queuedOpen(async () => {
       await close();
       const opened = await api().invoke('project:open', { path: file, groupId, versions: await versions() });
-      enter(opened, landing(opened.project, place ?? opened.place));
+      enter({ ...opened, place: place ?? opened.place });
     });
   },
 
@@ -628,7 +631,7 @@ export const actions = {
         throw error;
       }
       const opened = await api().invoke('app:openRequested', { request, versions: running });
-      enter(opened, landing(opened.project, opened.place));
+      enter(opened);
     });
   },
 
@@ -637,7 +640,7 @@ export const actions = {
     await queuedOpen(async () => {
       await close();
       const opened = await api().invoke('project:restore', { projectId });
-      enter(opened, landing(opened.project, place ?? opened.place));
+      enter({ ...opened, place: place ?? opened.place });
     });
   },
 

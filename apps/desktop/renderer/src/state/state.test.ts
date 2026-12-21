@@ -1077,6 +1077,29 @@ describe('log first', () => {
     expect(threadOf(session().project, threadId)).toMatchObject(locks(session().log, threadId));
   });
 
+  it('a lock restored from the log after a crash has its Result and Robustness steps, and the route reaches them (4.2)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const release = main.hold('project:write', (input) => threadOf(input.project as Project, threadId).lockedRunId === a);
+    const locked = store.actions.lock(threadId, a, []);
+    await vi.waitFor(() => {
+      expect(main.sent('project:write').some((input) => threadOf(input.project as Project, threadId).lockedRunId === a)).toBe(true);
+    });
+    release(new Error('disk full'));
+    await expect(locked).rejects.toThrow('disk full');
+    await crashAndRestore();
+    expect(threadOf(session().project, threadId).reached).toEqual(expect.arrayContaining(['result', 'robustness']));
+    expect(store.useRoute()).toEqual({ screen: 'estimand', threadId, step: 'robustness' });
+  });
+
+  it('an estimand not locked restores after a crash with the steps it reached and no more', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, spec(['educ']));
+    const { reached } = threadOf(session().project, threadId);
+    await crashAndRestore();
+    expect(threadOf(session().project, threadId).reached).toEqual(reached);
+  });
+
   it('an unlock whose write failed restores after a crash unlocked, as the log says (rule 2)', async () => {
     const threadId = await ready();
     const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;

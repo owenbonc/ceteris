@@ -802,7 +802,10 @@ export class AppMadeRunError extends Error {
   }
 }
 
-/** Lock and see result; it reaches Result and Robustness (4.2). log: the project's log, which says which runs the app made. */
+/** The steps a lock reaches: Result and Robustness (4.2). */
+export const lockedSteps = (reached: EstimandStep[]): EstimandStep[] => withStep(withStep(reached, 'result'), 'robustness');
+
+/** Lock and see result; it reaches lockedSteps. log: the project's log, which says which runs the app made. */
 export function lock(
   project: Project,
   { threadId, runId, openCards, reason, now, log }: { threadId: string; runId: string; openCards: string[]; reason?: string; now: string; log: LogEntry[] },
@@ -817,7 +820,7 @@ export function lock(
       ...t,
       lockedRunId: runId,
       lockLog: [...t.lockLog, { at: now, runId, openCards, ...why }],
-      reached: withStep(withStep(t.reached, 'result'), 'robustness'),
+      reached: lockedSteps(t.reached),
     })),
     entries: [{ type: 'lock', at: now, threadId, runId, openCards, ...why }],
   };
