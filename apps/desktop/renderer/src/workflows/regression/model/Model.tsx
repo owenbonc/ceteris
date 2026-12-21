@@ -34,11 +34,12 @@ import {
   listed,
   seName,
   termsOf,
+  useHidden,
+  useRunTests,
   type Ask,
   type ClusterColumns,
   type HelperItem,
   type SeChoice,
-  type TestItem,
 } from '../shared';
 import { arrange, move } from './line';
 import { Equation } from './Equation';
@@ -135,7 +136,6 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const [compared, setCompared] = useDraft<string[] | null>(key, 'compare', null);
   const [reopened, setReopened] = useState<string | null>(null);
   const [view, setView] = useState<RunView | null>(null);
-  const [tests, setTests] = useState<TestItem[]>([]);
   const [helpers, setHelpers] = useState<HelperItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<EngineFailure | null>(null);
@@ -163,7 +163,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const frame = run && frameOf(project, dataset, run);
   const runFocus = (run && focusIn(project, thread, dataset, run)) ?? focus;
   const levelName = (name: string) => (frame ? levelOf(name, frame.terms, columnRecipes(dataset.meta.columns, frame.clean)) : name);
-  const runFocusTerms = frame ? builtFrom(runFocus, frame.terms, datasetColumns(dataset, frame.clean)) : focusTerms;
+  const runFocusTerms = useHidden(run, frame ? builtFrom(runFocus, frame.terms, datasetColumns(dataset, frame.clean)) : focusTerms);
+  const [tests, setTests] = useRunTests(run);
   const logged = new Set([...Object.entries(columnRecipes(dataset.meta.columns, dataset.clean)).flatMap(([name, r]) => (r.kind === 'log' ? [name] : [])), ...dataset.terms.filter((r) => r.kind === 'log').map((r) => r.name)]);
   const items = trayItems(dataset, outcome).filter((item) => !item.terms.every((t) => terms.includes(t)));
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
@@ -186,26 +187,6 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     return () => {
       live = false;
     };
-  }, [run?.id]);
-
-  // The specification tests already run on the shown run: the bridge answers each from what it holds.
-  useEffect(() => {
-    setTests([]);
-    if (!run) return;
-    let live = true;
-    const asked = run.tests.filter(isRestrictionTest).filter((t) => !termsOf(t).some((term) => runFocusTerms.has(term)));
-    Promise.all(
-      asked.map(async (request) => ({
-        request,
-        view: await actions.runTest(run.id, request),
-      })),
-    ).then((done) => {
-      if (live) setTests(done);
-    }, actions.fail);
-    return () => {
-      live = false;
-    };
-    // The run's own tests are fixed when it is shown; a test added here joins the list as it runs.
   }, [run?.id]);
 
   // The run's interpretation helpers, read from its own recipe snapshot; again once its look reveals the withheld ones.
@@ -557,7 +538,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     </Card>
   );
 
-  const shownTests = tests.filter((t) => t.view.state === 'shown');
+  // Tests with the variable of interest or a term built from it are Result's (5.7).
+  const shownTests = tests.filter((t) => t.view.state === 'shown' && !(isRestrictionTest(t.request) && termsOf(t.request).some((term) => runFocusTerms.has(term))));
   const testsCard = run && (
     <Card
       className="spec-card"

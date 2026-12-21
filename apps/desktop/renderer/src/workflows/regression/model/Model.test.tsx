@@ -48,6 +48,8 @@ let held: Promise<void> | null = null;
 let focus = 'educ';
 // The regressors the engine finds are exactly 0 and 1.
 let zeroOne = ['female'];
+// The columns the engine finds are built from the variable of interest row by row, with no recipe recorded (5.1).
+let inferred: string[] = [];
 const FAILS = { kind: 'bad-request' as const, message: 'Cluster-robust SEs need more clusters than slopes.' };
 const REFUSED = { kind: 'bad-request' as const, message: 'female is the same for every row left.' };
 function engine(type: string, payload: Record<string, unknown>): unknown {
@@ -157,7 +159,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       };
     }
     case 'builtFromFocus':
-      return { built: [], releasable: [] };
+      return { built: inferred.filter((name) => !(payload.released as string[]).includes(name)), releasable: [] };
     case 'runTest': {
       const test = payload.test as TestRequest;
       return {
@@ -258,6 +260,7 @@ beforeEach(async () => {
   n = 526;
   focus = 'educ';
   zeroOne = ['female'];
+  inferred = [];
   explanations = 'concise';
   writes = 0;
   asked = [];
@@ -491,6 +494,20 @@ describe('Model', () => {
       .getAllByRole('button')
       .map((b) => b.textContent);
     expect(offered).toEqual(['exper', 'tenure']);
+  });
+
+  test('the specification test builder never offers a column the data show is built from the variable of interest, with no recipe recorded (rule 5, 5.1)', async () => {
+    inferred = ['tenure'];
+    show(await ready());
+    await add('exper');
+    await add('tenure');
+    await estimate();
+    await userEvent.setup().click(screen.getByRole('button', { name: /Do several terms matter together/ }));
+    const builder = screen.getByRole('dialog', { name: 'New test' });
+    const offered = within(within(builder).getByRole('group', { name: 'Terms' }))
+      .getAllByRole('button')
+      .map((b) => b.textContent);
+    expect(offered).toEqual(['exper']);
   });
 
   test('the HC3 column shows from the first model under 250 rows, never beside a clustered one', async () => {

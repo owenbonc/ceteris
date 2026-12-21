@@ -894,10 +894,11 @@ describe('log first', () => {
     release(new Error('disk full'));
     await expect(locked).rejects.toThrow('disk full');
     const saved = main.copies.get(session().project.id);
-    for (const { project, log } of [session(), saved]) {
-      expect(project?.threads[0]?.lockedRunId).toBeNull();
-      expect(log?.slice(-2).map((e) => e.type)).toEqual(['lock', 'unlock']);
+    for (const { project, log } of [session(), saved ?? session()]) {
+      expect(project.threads[0]?.lockedRunId).toBeNull();
+      expect(log.slice(-2).map((e) => e.type)).toEqual(['lock', 'unlock']);
     }
+    expect(saved?.log).toEqual(session().log);
     // Locking again shows the result, logged as the estimand's first look.
     await expect(store.actions.lock(threadId, run.id, [])).resolves.toMatchObject({ visibility: 'revealed' });
     expect(modelLabel(session().log, threadId)).toEqual({ kind: 'pre-specified' });

@@ -869,6 +869,10 @@ export const actions = {
 
   runView: (runId: string): Promise<RunView> => theBridge().estimate(current().project, runId),
 
+  /** Rule 5's hidden set for the run, as the bridge masks it, which no test or control list outside Result offers (5.1). */
+  hidden: (runId: string): Promise<Set<string>> =>
+    domain.hiddenOf(current().project, runId, async (query) => (await engine.request('builtFromFocus', query)).built),
+
   async runTest(runId: string, test: TestRequest): Promise<TestView> {
     const view = await theBridge().test(current().project, runId, test);
     // A test the run already holds is read, not written again.

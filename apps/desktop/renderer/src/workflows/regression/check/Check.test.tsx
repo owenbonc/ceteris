@@ -38,6 +38,8 @@ let pairs: { terms: [string, string]; correlation: number }[] = [];
 let focus = 'educ';
 // The regressors the engine finds are exactly 0 and 1.
 let zeroOne = ['female'];
+// The columns the engine finds are built from the variable of interest row by row, with no recipe recorded (5.1).
+let inferred: string[] = [];
 // Diagnostics held until the test lets them answer, to lock before they do.
 let checking: Promise<void> | null = null;
 // Writes of the working copy held, to see the step while a change is half made.
@@ -80,7 +82,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
       };
     }
     case 'builtFromFocus':
-      return { built: [], releasable: [] };
+      return { built: inferred, releasable: [] };
     case 'runTest': {
       const test = payload.test as TestRequest;
       if (checking) await checking;
@@ -156,6 +158,7 @@ let ui: { TipProvider: typeof import('../../../ui/buttons').TipProvider; PlaceCo
 
 beforeEach(async () => {
   p = {};
+  inferred = [];
   focus = 'educ';
   zeroOne = ['female'];
   n = 526;
@@ -1047,6 +1050,22 @@ describe('Check', () => {
     expect(await within(bad).findByText(/^No control is a channel of educ or caused by lwage, as you answered:/)).toBeTruthy();
     expect(bad.textContent).toContain('your reasoning, not evidence from the data');
     expect(bad.textContent).not.toContain('No bad controls');
+  });
+
+  test('5.6: Bad controls never lists a column the data show is built from the variable of interest, with no recipe recorded (rule 5, 5.1)', async () => {
+    inferred = ['tenure'];
+    const threadId = await ready();
+    await store.actions.estimate(threadId, model(['educ', 'exper', 'tenure']));
+    show(threadId);
+    await settled();
+    const user = userEvent.setup();
+    await user.click(row('MLR.4 Zero'));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('tab', { name: 'Bad controls' }));
+    const peek = screen.getByRole('dialog');
+    await waitFor(() => {
+      expect(within(peek).queryByRole('combobox', { name: 'Is tenure a channel of educ?' })).toBeNull();
+    });
+    expect(within(peek).getByRole('combobox', { name: 'Is exper a channel of educ?' })).toBeTruthy();
   });
 
   test('5.6: Bad controls asks once per variable, and a control answered Maybe or Unsure can be marked debatable', async () => {

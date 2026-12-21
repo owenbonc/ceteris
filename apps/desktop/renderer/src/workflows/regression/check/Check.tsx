@@ -15,7 +15,7 @@ import { Icon } from '../../../ui/icons';
 import { ExpandView, SidePeek } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { STATUS, StatusLegend, StatusSymbol, type Status } from '../../../ui/status';
-import { DataChanged, formats, mdeNames, mdeReading, pText, seName, type MdeNames, type Precision } from '../shared';
+import { DataChanged, formats, mdeNames, mdeReading, pText, seName, useHidden, type MdeNames, type Precision } from '../shared';
 import { asksWhySwitch, CARDS, cardStatus, DIAGNOSTICS, firstLook, GROUPS, labelIfLocked, openCards, ORDER, REASONING, reasonedLine, rejects, type CardId, type ReasoningId, type Verdicts } from './cards';
 import { controlRows, pairReason, type ControlRow } from './controls';
 import { LockDialog, type OpenCard } from './LockDialog';
@@ -179,7 +179,8 @@ function CheckStep({
   const loaded = columnRecipes(dataset.meta.columns, clean);
   const binary = view?.binary ?? [];
   const evidence: Evidence = { view, tests, diagnose, focus, outcome, related: (a, b) => pairReason(a, b, recipes, loaded) };
-  const built = builtFrom(focus, recipes, datasetColumns(dataset, clean));
+  // A column the data show is built from the variable of interest is no control either (5.1).
+  const built = useHidden(run, builtFrom(focus, recipes, datasetColumns(dataset, clean)));
   const controls = controlRows(
     run.spec.regressors.filter((r) => !built.has(r)),
     { columns: dataset.meta.columns, clean, recipes, loaded },
