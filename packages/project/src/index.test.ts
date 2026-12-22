@@ -403,12 +403,15 @@ describe('estimands', () => {
 
     const byName = askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('d'), rename: {}, now: at(4), newId: () => 'r2' });
     // With no variable of interest yet, the copy has still to be set (5.4).
-    expect(byName.entries).toEqual([{ type: 'estimandCreated', at: at(4), threadId: 't2', dataset: hash('d'), from: 't1' }]);
+    expect(byName.entries).toEqual([
+      { type: 'estimandCreated', at: at(4), threadId: 't2', dataset: hash('d'), from: 't1' },
+      { type: 'estimandDefined', at: at(4), threadId: 't2', question: true, outcome: page.outcome, focus: null },
+    ]);
     expect(byName.project.threads[1]).toMatchObject({ dataset: hash('d'), estimand: { ...page, focus: null }, reached: ['estimand'] });
 
     const renamed = askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('d'), rename: { educ: 'schooling' }, now: at(4), newId: () => 'r2' });
     expect(renamed.project.threads[1]?.estimand).toEqual({ ...page, focus: { term: 'r2' } });
-    expect(renamed.entries.at(-1)).toEqual({ type: 'estimandDefined', at: at(4), threadId: 't2', outcome: page.outcome, focus: { term: 'r2' } });
+    expect(renamed.entries.at(-1)).toEqual({ type: 'estimandDefined', at: at(4), threadId: 't2', question: true, outcome: page.outcome, focus: { term: 'r2' } });
     expect(renamed.project.datasets[1]?.terms).toEqual([{ ...interaction, id: 'r2', inputs: ['schooling', 'female'] }]);
     expect(() => askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('a'), rename: {}, now: at(4), newId: () => 'r2' })).toThrow('other');
   });
@@ -458,7 +461,7 @@ describe('runs', () => {
 
   it('turns the estimand small-sample once a run has under 250 observations, and never back (rule 10)', () => {
     const story = new Story().dataset().estimand('t1', 2);
-    story.apply(record(story, run('A', ['educ'])));
+    story.apply(record(story, run('A', ['educ']), 250));
     expect(story.project.threads[0]?.smallSample).toBe(false);
     story.apply(record(story, run('B', ['educ', 'exper']), 249));
     expect(story.project.threads[0]?.smallSample).toBe(true);

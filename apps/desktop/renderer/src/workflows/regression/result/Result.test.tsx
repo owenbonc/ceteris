@@ -126,6 +126,7 @@ describe('Result', () => {
     state.percentTooLarge = true;
     const { threadId } = await locked();
     showResult(threadId);
+    // The log-point reading alone also shows while the helpers load; the hint is theirs.
     await waitFor(() => {
       expect(page()).toContain('+0.432 lwage per one more educ · p = 0.032. Rescale educ (for example per 100) to read this as a percentage.');
     });

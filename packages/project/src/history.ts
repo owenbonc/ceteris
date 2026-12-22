@@ -87,33 +87,39 @@ export function modelLabel(log: LogEntry[], threadId: string): ModelLabel | null
 }
 
 /**
- * Where in the log the estimand's question, outcome and variable of interest were set as they stand, on the dataset it
- * stands on: the log's end while its page has yet to hold them all.
+ * The estimand whose look came before this one was set as it stood at its first estimate, on the dataset it stood on, or
+ * undefined. The question must be in place at the first look: writing it anew after that is only its wording. One still
+ * missing any of the three is set by its first estimate, which fixes it, or not yet.
  */
-function setAt(log: LogEntry[], threadId: string): number {
-  let at = 0;
-  let held: Extract<LogEntry, { type: 'estimandDefined' }> | undefined;
-  for (const [index, entry] of log.entries()) {
-    if (!('threadId' in entry) || entry.threadId !== threadId) continue;
-    if (entry.type === 'datasetPicked') at = index;
-    // The same two again is a question emptied and written anew, which is only its wording.
-    if (entry.type !== 'estimandDefined' || (held && sameRef(held.outcome, entry.outcome) && sameRef(held.focus, entry.focus))) continue;
-    held = entry;
-    at = index;
+function setAfter(log: LogEntry[], threadId: string, uses: Map<string, string | null>): string | undefined {
+  const dataset = uses.get(threadId) ?? null;
+  let page: Extract<LogEntry, { type: 'estimandDefined' }> | undefined;
+  let seen: string | undefined;
+  let after: string | undefined;
+  for (const entry of log) {
+    if (!('threadId' in entry)) continue;
+    if (entry.threadId !== threadId) {
+      if (entry.type !== 'look' || dataset === null || uses.get(entry.threadId) !== dataset) continue;
+      if (seen === undefined && !page?.question) after = entry.threadId;
+      seen = entry.threadId;
+    } else if (entry.type === 'run') break;
+    else if (entry.type === 'datasetPicked') after = seen;
+    else if (entry.type === 'estimandDefined') {
+      if (!page || !sameRef(page.outcome, entry.outcome) || !sameRef(page.focus, entry.focus)) after = seen;
+      page = entry;
+    }
   }
-  return held?.outcome && held.focus ? at : log.length;
+  return page?.question && page.outcome && page.focus ? after : seen;
 }
 
 export function estimandMarking(log: LogEntry[], threadId: string): EstimandMarking {
   const created = log.find((entry) => entry.type === 'estimandCreated' && entry.threadId === threadId);
   if (created?.type !== 'estimandCreated') return { kind: 'planned' };
   const uses = datasets(log);
-  const dataset = uses.get(threadId) ?? null;
-  const seen = log
-    .slice(0, setAt(log, threadId))
-    .findLast((entry) => entry.type === 'look' && entry.threadId !== threadId && dataset !== null && uses.get(entry.threadId) === dataset);
-  if (seen?.type === 'look') return { kind: 'exploratory', after: seen.threadId };
+  const after = setAfter(log, threadId, uses);
+  if (after !== undefined) return { kind: 'exploratory', after };
   const { from } = created;
+  const dataset = uses.get(threadId) ?? null;
   const source = from === undefined ? null : (uses.get(from) ?? null);
   if (from === undefined || dataset === null || source === null) return { kind: 'planned' };
   const share = overlap(log, dataset, source);

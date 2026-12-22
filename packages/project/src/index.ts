@@ -468,13 +468,11 @@ export function describeColumn(project: Project, { dataset, column, description 
   }));
 }
 
-const holdsAll = ({ text, outcome, focus }: Estimand) => text !== '' && outcome !== null && focus !== null;
-
-/** Logs when the page first holds the question, outcome and variable of interest, and each later change of the last two (5.4). */
-function defined(threadId: string, before: Estimand, after: Estimand, now: string): LogEntry[] {
-  const { outcome, focus } = after;
-  const changed = !sameRef(before.outcome, outcome) || !sameRef(before.focus, focus);
-  return (holdsAll(before) ? changed : holdsAll(after)) ? [{ type: 'estimandDefined', at: now, threadId, outcome, focus }] : [];
+/** Logs each change of the outcome or the variable of interest, and the question written or emptied, but not its wording (5.4). */
+function defined(threadId: string, before: Estimand, { text, outcome, focus }: Estimand, now: string): LogEntry[] {
+  const question = text !== '';
+  const same = question === (before.text !== '') && sameRef(before.outcome, outcome) && sameRef(before.focus, focus);
+  return same ? [] : [{ type: 'estimandDefined', at: now, threadId, question, outcome, focus }];
 }
 
 export function newEstimand(
