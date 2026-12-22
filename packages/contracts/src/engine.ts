@@ -237,7 +237,8 @@ export const estimateResult = z.strictObject({
   }),
 })
   .refine((r) => (r.estimator === 'ols') === (r.panel === undefined), 'panel comes with fixed and random effects, and only them')
-  .refine((r) => (r.estimator === 'ols') === (r.adjR2 !== undefined), 'adjR2 comes with OLS, and only it');
+  .refine((r) => (r.estimator === 'ols') === (r.adjR2 !== undefined), 'adjR2 comes with OLS, and only it')
+  .refine((r) => r.estimator !== 'ols' || r.r2 !== undefined, 'r2 comes with every OLS result');
 export type EstimateResult = z.infer<typeof estimateResult>;
 
 export const testResult = z.strictObject({

@@ -353,7 +353,7 @@ describe('engine messages', () => {
     expect(estimateResult.safeParse({ ...fe, panel: { ...counts, units: undefined } }).success).toBe(false);
   });
 
-  it('takes a panel’s counts on every fixed and random effects result and on no OLS one, and adjusted R² on OLS alone', () => {
+  it('takes a panel’s counts on every fixed and random effects result and on no OLS one, and R² on every OLS one with adjusted R² on OLS alone', () => {
     const panel = { units: 545, rowsPerUnit: [8, 8, 8], singletons: 0 };
     const parses = (changes: object) => estimateResult.safeParse({ ...result, ...changes }).success;
     for (const estimator of ['fe', 're']) {
@@ -363,6 +363,7 @@ describe('engine messages', () => {
     }
     expect(parses({ panel })).toBe(false);
     expect(parses({ adjR2: undefined })).toBe(false);
+    expect(parses({ r2: undefined })).toBe(false);
   });
 
   it('takes an overall F, or why the clusters give none, never both', () => {
