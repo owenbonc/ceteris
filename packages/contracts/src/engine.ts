@@ -337,8 +337,6 @@ export const engineError = z.discriminatedUnion('kind', [
   // MLR.3: estimation stops and names the collinear terms.
   z.strictObject({ kind: z.literal('collinear'), message: name, terms: z.array(name).min(2) }),
   z.strictObject({ kind: z.literal('log-nonpositive'), message: name, column: name, rows: z.int().positive() }),
-  // A statistic the engine doesn't compute.
-  z.strictObject({ kind: z.literal('notImplemented'), message: name }),
   z.strictObject({ kind: z.literal('internal'), message: name }),
 ]);
 export type EngineErrorBody = z.infer<typeof engineError>;
