@@ -272,7 +272,7 @@ describe('saving a project', () => {
     freeDisk();
     await invoke('project:write', { project });
     // The renderer holds no path for it, so it closes it as a project with no file.
-    await invoke('project:close', { projectId: 'p1', file: null, place: null });
+    await expect(invoke('project:close', { projectId: 'p1', file: null, place: null })).resolves.toBeUndefined();
     expect(await invoke('project:recent')).toMatchObject([{ id: 'p1', path: null }]);
     await invoke('project:restore', { projectId: 'p1' });
     saveTo(file);
