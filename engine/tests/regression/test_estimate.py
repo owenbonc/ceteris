@@ -626,3 +626,84 @@ def test_an_infinite_value_in_a_model_variable_is_refused_naming_the_column_and_
         estimate(frame, spec("HC1", ["educ", "exper"]), focus="educ", small_sample=False)
     assert isinstance(raised.value, EngineError) and raised.value.kind == "bad-request", raised.value
     assert raised.value.message.startswith("exper is infinite in rows 3 and 8")
+
+
+def grouped(outcome: str) -> tuple[pd.DataFrame, list[str]]:
+    """75 people in each of four regions beside the base one, and an outcome that never varies in two of them: a 0/1
+    union with no member there, or a pay that is one figure in each."""
+    rng = np.random.default_rng(3)
+    region = np.repeat(np.arange(5), 75)
+    frame = pd.DataFrame({name: (region == i) * 1.0 for i, name in enumerate(["", "south", "east", "west", "north"])})
+    varies = {"union": (rng.random(375) < 0.4) * 1.0, "pay": rng.normal(20, 4, 375)}[outcome]
+    fixed = {"union": (0, 0), "pay": (15.1, 18.3)}[outcome]
+    frame["y"] = np.select([region == 1, region == 2], fixed, varies)
+    return frame, ["south", "east", "west", "north"]
+
+
+NO_VARIATION = "the outcome or some regressors don't vary enough to test all the slopes together"
+
+
+@pytest.mark.parametrize("outcome", ["union", "pay"])
+@pytest.mark.parametrize("se", ["HC0", "HC1", "HC2", "HC3"])
+def test_an_overall_f_the_outcome_cant_give_is_left_out_and_the_model_still_estimates(outcome, se):
+    frame, regions = grouped(outcome)
+    model = {"outcome": "y", "regressors": regions, "se": se}
+    result = estimate(frame, model, focus="west", small_sample=False)
+    assert result["f"].keys() == {"kind", "unavailable"}
+    assert result["f"]["kind"] == "too-little-variation"
+    assert result["f"]["unavailable"].startswith(f"There is no overall F under {se} SEs: {NO_VARIATION}")
+    reference = native(frame, "y", regions, se)
+    for name, coef in coefs(result).items():
+        close([coef["estimate"], coef["se"]], [reference.params[term(name)], reference.bse[term(name)]])
+    close(result["r2"], reference.rsquared)
+    json.dumps(result, allow_nan=False)
+
+
+@pytest.mark.parametrize("outcome", ["union", "pay"])
+def test_a_small_classical_model_keeps_its_f_when_only_its_hc3_columns_cant_be_given(outcome):
+    frame, regions = grouped(outcome)
+    small = frame[frame.index % 75 < 40]
+    model = {"outcome": "y", "regressors": regions, "se": "classical"}
+    f = estimate(small, model, focus="west", small_sample=True)["f"]
+    reference = native(small, "y", regions, "classical")
+    close([f["stat"], f["p"], f["classical"]["statistic"]], [reference.fvalue, reference.f_pvalue, reference.fvalue])
+    assert f["hc3"].keys() == {"kind", "unavailable"} and f["hc3"]["kind"] == "too-little-variation"
+    assert f["hc3"]["unavailable"].startswith(f"There is no overall F under HC3 SEs: {NO_VARIATION}")
+    # Under HC1 the model's own F fails too, which says why once.
+    assert estimate(small, model | {"se": "HC1"}, focus="west", small_sample=True)["f"].keys() == {
+        "kind",
+        "unavailable",
+    }
+
+
+def test_an_overall_f_the_clusters_cant_give_is_left_out_and_the_model_still_estimates(wooldridge_data):
+    """Three dummies that are 1 for the same two workers have two workers' scores between them."""
+    panel = wooldridge_data("wagepan")
+    two = panel.nr.isin(panel.nr.unique()[:2])
+    events = {f"two{year}": (two & (panel.year == year)).astype(int) for year in (1985, 1986, 1987)}
+    model = spec("cluster", [*events], clusterBy="nr")
+    result = estimate(panel.assign(**events), model, focus="two1985", small_sample=False)
+    assert result["f"].keys() == {"kind", "unavailable"} and result["f"]["kind"] == "too-little-variation"
+    reference = native(panel.assign(**events), "lwage", [*events], "cluster", groups=panel.nr.to_numpy())
+    for name, coef in coefs(result).items():
+        close([coef["estimate"], coef["se"]], [reference.params[term(name)], reference.bse[term(name)]])
+
+
+@pytest.mark.parametrize("ratio", [1, 1e6, 1e7, 1e8])
+@pytest.mark.parametrize("spread", [0, 2], ids=["the base group", "a dummy's group"])
+@pytest.mark.parametrize("se", ["HC1", "HC3"])
+def test_the_f_is_exact_when_one_groups_outcome_varies_far_more_than_anothers(se, spread, ratio):
+    """With a dummy per group the Wald F has a closed form: the group means about their precision-weighted mean."""
+    rng = np.random.default_rng(4)
+    group = np.repeat(np.arange(4), 75)
+    frame = pd.DataFrame({f"g{i}": (group == i) * 1.0 for i in (1, 2, 3)})
+    frame["y"] = 0.5 * group + rng.normal(size=300) * np.where(group == spread, ratio, 1)
+    model = {"outcome": "y", "regressors": ["g1", "g2", "g3"], "se": se}
+    result = estimate(frame, model, focus="g1", small_sample=False)
+    means = frame.y.groupby(group).mean()
+    correction = 300 / 296 if se == "HC1" else (75 / 74) ** 2
+    precision = 1 / (frame.y.groupby(group).var(ddof=0) / 75 * correction)
+    f = (precision * (means - (precision * means).sum() / precision.sum()) ** 2).sum() / 3
+    # The means themselves are known to about the ratio times a double's precision.
+    assert result["f"]["stat"] == pytest.approx(f, rel=1e-6)
+    assert result["f"]["p"] == pytest.approx(stats.f.sf(f, 3, 296), rel=1e-6)

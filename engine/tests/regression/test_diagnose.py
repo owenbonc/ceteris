@@ -71,6 +71,17 @@ def test_a_small_sample_flag_gives_reset_its_hc3_column_on_a_large_model(wage):
     close(result["hc3"]["statistic"], float(np.squeeze(hc3.fvalue)))
 
 
+@pytest.mark.parametrize("scale", [1e-9, 1e-6, 1e6])
+@pytest.mark.parametrize("se", ["classical", "HC1"])
+def test_reset_never_moves_with_a_regressors_units(wage, se, scale):
+    raw, rescaled = (
+        diagnostic_test(frame, spec(se), "reset", small_sample=True)
+        for frame in (wage, wage.assign(educ=wage.educ * scale))
+    )
+    for one, other in ((raw, rescaled), (raw["hc3"], rescaled["hc3"]), (raw["classical"], rescaled["classical"])):
+        close([other["statistic"], other["p"]], [one["statistic"], one["p"]])
+
+
 def test_reset_under_cluster_ses_is_the_cluster_robust_f_on_the_powers_of_the_fitted_values(wooldridge_data):
     panel = wooldridge_data("wagepan")
     regressors = ["educ", "exper", "union"]

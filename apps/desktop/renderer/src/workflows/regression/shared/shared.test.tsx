@@ -105,6 +105,20 @@ const table = (...props: Parameters<typeof ResultsTable>) =>
   );
 
 describe('ResultsTable, one run', () => {
+  test('an overall F the data can’t give says why in its place, the HC3 one’s beside the F’s that are there', () => {
+    const why = 'There is no overall F: too little variation.';
+    const none = { kind: 'too-little-variation' as const, unavailable: why };
+    const run = revealed('r1', 'educ');
+    const { unmount } = table({ runs: [{ ...run, fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f: none } }], focus: ['educ'] });
+    expect(screen.getAllByText(why)).toHaveLength(1);
+    expect(Object.keys(fit())).toEqual(['Number of obs', 'Residual df', 'R-squared', 'Adj R-squared']);
+    unmount();
+    const f = { stat: 70.1, p: 0.00001, df: [2, 522] as [number, number], robust: true, classical: { statistic: 71.3, p: 0.00001 }, hc3: none };
+    table({ runs: [{ ...run, fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f } }], focus: ['educ'] });
+    expect(screen.getAllByText(why)).toHaveLength(1);
+    expect(screen.getAllByRole('columnheader').slice(-2).map((h) => h.textContent)).toEqual(['HC1', 'classical']);
+  });
+
   // The bridge's views have no field for a hidden number; these carry one anyway, so the table is shown to render by state.
   const smuggled = { estimate: 0.4321, t: 43.21, p: 0.03217, ci: [0.3123, 0.5123] };
   const builtHidden = (): RunView => {

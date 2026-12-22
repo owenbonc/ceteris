@@ -30,8 +30,8 @@ TOUCH = "__import__('pathlib').Path('pwned').touch()"
 PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
 # The numbers the generator writes itself, beyond the project's, the pinned versions and its counters: the small-sample
 # rule and its citation, the encodings, datetime64, the powers RESET adds, the MDE's factor, power, size and percent,
-# the conclusion's 5 percent level, and the 4 significant figures it prints.
-GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05"}
+# the conclusion's 5 percent level, the SE that is zero within rounding, and the 4 significant figures it prints.
+GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05", "5e-15"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 
@@ -127,6 +127,12 @@ class Fixture:
         assert not (self.folder / "pwned").exists(), "text from the project ran as code"
         assert done.returncode == 0, done.stderr.decode()
         return script, json.loads(out.read_text())
+
+
+def printed(fixture: Fixture) -> str:
+    """What the script check wrote last prints when it is run as a user runs it."""
+    run = subprocess.run([sys.executable, "-I", "analysis.py"], cwd=fixture.folder, capture_output=True, text=True)
+    return run.stdout
 
 
 def same(rerun, engine, where: str = "") -> None:
@@ -254,6 +260,32 @@ def test_the_script_gives_the_joint_f_of_regressors_of_very_different_scale(tmp_
     for se in ({"se": "classical"}, {"se": "HC1"}, {"se": "cluster", "clusterBy": "firm"}):
         f.run(thread, "manager", spec | se, tests=[joint, {"kind": "restrictions", "restrictions": restrictions}])
     check(f)
+
+
+@pytest.mark.parametrize("small_sample", [False, True])
+def test_the_script_says_why_an_overall_f_is_missing_and_refuses_a_joint_f_the_data_cant_give(tmp_path, small_sample):
+    """No one is a union member in two of four regions, so robust SEs can't test the regions together."""
+    f = Fixture(tmp_path)
+    rng = np.random.default_rng(3)
+    region = np.repeat(np.arange(4), 75)
+    frame = pd.DataFrame({name: (region == i) * 1 for i, name in enumerate(["base", "south", "east", "west"])})
+    frame["member"] = np.where(region % 2, rng.random(300) < 0.4, False) * 1
+    data = f.dataset("regions.csv", "csv", frame.to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "west"}, small_sample=small_sample)
+    regions = ["south", "east", "west"]
+    fine = {"kind": "joint", "terms": ["south", "west"]}
+    for se in ("classical", "HC1"):
+        run = f.run(thread, "west", {"outcome": "member", "regressors": regions, "se": se}, tests=[fine])
+    check(f)
+    lines = printed(f).splitlines()
+    assert sum(line.startswith("There is no overall F under HC1 SEs: ") for line in lines) == 1
+    assert sum(line.startswith("There is no overall F under HC3 SEs: ") for line in lines) == small_sample
+    assert sum(", F = " in line for line in lines) == 1
+    run["tests"] = [{"kind": "joint", "terms": regions}]
+    (tmp_path / "analysis.py").write_text(export_python(f.project))
+    done = subprocess.run([sys.executable, "-I", "analysis.py"], cwd=tmp_path, capture_output=True, text=True)
+    assert done.returncode != 0
+    assert "ValueError: The outcome or the tested terms vary too little for these SEs" in done.stderr
 
 
 def synthetic(rows: int = 230) -> pd.DataFrame:

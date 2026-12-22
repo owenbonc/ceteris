@@ -146,6 +146,11 @@ export const coef = z.strictObject({
 });
 export type Coef = z.infer<typeof coef>;
 
+// In place of an overall F the engine can't stand behind, why: the outcome or some regressors don't vary enough for the
+// SEs it is made with to test every slope together.
+const noF = z.strictObject({ kind: z.literal('too-little-variation'), unavailable: name });
+const besideF = z.union([statP, noF]).optional();
+
 export const estimateResult = z.strictObject({
   n: count,
   df: count,
@@ -156,7 +161,8 @@ export const estimateResult = z.strictObject({
   binary: z.array(name),
   r2: z.number(),
   adjR2: z.number(),
-  f: z.strictObject({ stat: z.number(), p: z.number(), df: z.tuple([count, count]), robust: z.boolean(), classical: statP.optional(), hc3: statP.optional() }),
+  // The overall Wald F of the slopes under the model's SE type, with the classical and HC3 ones beside it.
+  f: z.union([z.strictObject({ stat: z.number(), p: z.number(), df: z.tuple([count, count]), robust: z.boolean(), classical: besideF, hc3: besideF }), noF]),
   seType,
   clusterBy: name.optional(),
   // Minimum detectable effect (5.5): from 2.8 times the SE the conclusion follows, in the unit of the result's reading

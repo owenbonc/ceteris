@@ -139,7 +139,8 @@ const testResult = (test: TestResult['test'], terms?: string[]): TestResult => (
  * there. The fake answers one step from the focus it is sent, so depth comes from the bridge asking again; it calls
  * every one releasable and leaves out those released.
  */
-function fakeEngine(built: Record<string, string[]>) {
+type NoF = Extract<EstimateResult['f'], { unavailable: string }>;
+function fakeEngine(built: Record<string, string[]>, noF?: NoF) {
   const calls: RequestType[] = [];
   const focuses: string[] = [];
   const hiddenSets: string[][] = [];
@@ -165,7 +166,7 @@ function fakeEngine(built: Record<string, string[]>) {
         binary: [],
         r2: secret(),
         adjR2: secret(),
-        f: { stat: secret(), p: secret(), df: [2, 520], robust: true, classical: { statistic: secret(), p: secret() }, hc3: { statistic: secret(), p: secret() } },
+        f: noF ?? { stat: secret(), p: secret(), df: [2, 520], robust: true, classical: { statistic: secret(), p: secret() }, hc3: { statistic: secret(), p: secret() } },
         seType: spec.se,
         // Marks which small-sample setting the result was estimated under.
         mde: { value: smallSample ? 0.0123 : 0.0456, se: 0.0074, unit: 'percent', at: { educ: 12.56 } },
@@ -222,8 +223,9 @@ function setup({
   appendLook = () => Promise.resolve(),
   record = () => Promise.resolve(),
   built = {},
-}: { appendLook?: (entry: LookEntry) => Promise<void>; record?: () => Promise<void>; built?: Record<string, string[]> } = {}) {
-  const engine = fakeEngine(built);
+  noF,
+}: { appendLook?: (entry: LookEntry) => Promise<void>; record?: () => Promise<void>; built?: Record<string, string[]>; noF?: NoF } = {}) {
+  const engine = fakeEngine(built, noF);
   const looks: LookEntry[] = [];
   const records: [string, RunResults][] = [];
   const bridge = new Bridge({
@@ -872,6 +874,19 @@ describe('a model after a look', () => {
     expect(view.fit.state).toBe('estimate');
     expect(Object.keys(view.fit).sort()).toEqual(['adjR2', 'r2', 'state']);
     expect((await bridge.test(project, 'E', joint(['educ']))).state).toBe('withheld');
+  });
+
+  it('withholds an F the data can’t give as it does the F it replaces, its reason too, until the look (rule 5)', async () => {
+    const noF: NoF = { kind: 'too-little-variation', unavailable: 'There is no overall F.' };
+    const { bridge } = setup({ noF });
+    const project = makeProject([makeRun('A'), makeRun('E', { spec: { se: 'HC3' } })]);
+    const before = await bridge.estimate(project, 'A');
+    expect(before.fit).toEqual({ state: 'hidden' });
+    expect(await bridge.reveal('A')).toMatchObject({ fit: { state: 'shown', f: noF } });
+    const after = await bridge.estimate(project, 'E');
+    expect(after.visibility).toBe('estimate');
+    expect(after.fit).not.toHaveProperty('f');
+    for (const view of [before, after]) for (const words of [noF.kind, noF.unavailable]) expect(JSON.stringify(view)).not.toContain(words);
   });
 
   // The run's data as 5.5 compares it, not its snapshots' hashes, decides whether only the SE type differs (5.10).

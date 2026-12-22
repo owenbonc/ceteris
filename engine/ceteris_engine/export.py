@@ -25,7 +25,7 @@ import statsmodels
 from . import EngineError
 from .clean import _OPS
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
-from .regression.estimate import Held, mde_form
+from .regression.estimate import NO_OVERALL_F, Held, mde_form
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
@@ -149,11 +149,14 @@ def dummy(frame, columns, values):
 
 def ols(y, x, se, groups):
     """OLS under one SE type, with t and F reference distributions under every type, as Stata and Wooldridge use."""
-    return sm.OLS(y, x).fit(
+    results = sm.OLS(y, x).fit(
         cov_type="nonrobust" if se == "classical" else se,
         cov_kwds={"groups": groups} if se == "cluster" else None,
         use_t=True,
     )
+    # The same model on other columns that span x's space, for wald.
+    results.refit = lambda columns: ols(y, columns, se, groups)
+    return results
 
 
 def fit(frame, outcome, regressors, se, cluster=None, exclude=(), small_sample=False):
@@ -187,18 +190,62 @@ def df(results):
     return int(getattr(results, "df_resid_inference", results.df_resid))
 
 
-def wald(results, matrix, values=None):
-    """The Wald F that matrix @ coefficients equal values (zeros when None), under results' SEs. The model is fitted
-    again on an orthonormal basis of its regressors, because statsmodels' pseudo-inverse of the restrictions' covariance
-    drops a restriction where regressors differ widely in scale or are nearly collinear."""
-    model, kind = results.model, results.cov_type
-    sizes = np.linalg.norm(model.exog, axis=0)
-    regressors, r = np.linalg.qr(model.exog / sizes)
-    basis, mix = np.linalg.qr(solve_triangular(r, (matrix / sizes).T, trans="T"))
-    fitted = ols(model.endog, regressors, "classical" if kind == "nonrobust" else kind, results.cov_kwds.get("groups"))
-    target = np.zeros(len(mix)) if values is None else solve_triangular(mix, values, trans="T")
-    test = fitted.f_test((basis.T, target))
+def orthonormal(x):
+    """x as basis @ triangle, the basis orthonormal: a model fitted on it loses no precision to a regressor's scale or
+    its correlation with the others."""
+    sizes = np.linalg.norm(x, axis=0)
+    basis, triangle = np.linalg.qr(x / sizes)
+    return basis, triangle * sizes
+
+
+def wald_if_any(results, matrix, values=None):
+    """The Wald F that matrix @ coefficients equal values (zeros when None), under results' SEs, or None when the data
+    vary too little to test them together. The model is fitted again on an orthonormal basis of its regressors, then
+    with the basis turned until the tested coefficients are uncorrelated, because statsmodels' pseudo-inverse of their
+    covariance drops a restriction where regressors differ widely in scale or are nearly collinear, or the outcome
+    varies far more in some rows than in others."""
+    regressors, triangle = orthonormal(results.model.exog)
+    basis, mix = np.linalg.qr(solve_triangular(triangle, matrix.T, trans="T"))
+    _, axes = np.linalg.eigh(basis.T @ np.asarray(results.refit(regressors).cov_params()) @ basis)
+    turned, signs = np.linalg.qr(basis @ axes, mode="complete")
+    fitted = results.refit(regressors @ turned)
+    ses = np.asarray(fitted.bse)[: len(mix)]
+    condition = np.linalg.cond(triangle / np.linalg.norm(triangle, axis=0))
+    # An SE this small is zero within rounding.
+    if ses.min() <= 5e-15 * condition * np.linalg.norm(results.model.endog):
+        return None
+    target = np.zeros(len(mix))
+    if values is not None:
+        target = signs.diagonal() * (axes.T @ solve_triangular(mix, values, trans="T"))
+    test = fitted.f_test((np.eye(*signs.T.shape) / ses[:, None], target / ses))
     return {"statistic": float(np.squeeze(test.fvalue)), "p": float(test.pvalue)}
+
+
+def wald(results, matrix, values=None):
+    test = wald_if_any(results, matrix, values)
+    if test is None:
+        raise ValueError("The outcome or the tested terms vary too little for these SEs to test them together.")
+    return test
+
+
+def overall_f(run):
+    """The Wald F of every slope under the model's SEs, with the classical and HC3 ones beside it, or why there is
+    none."""
+    slopes = np.eye(run.x.shape[1])[1:]
+
+    def under(results, se):
+        reason = {"kind": "too-little-variation", "unavailable": $no_overall_f.format(se=se)}
+        return wald_if_any(results, slopes) or reason
+
+    overall = under(run.model, run.se)
+    if "unavailable" in overall:
+        return overall
+    f = {"stat": overall["statistic"], "p": overall["p"], "df": [len(slopes), df(run.model)]}
+    f["robust"] = run.se != "classical"
+    f["classical"] = under(run.classical, "classical")
+    if run.hc3 is not None:
+        f["hc3"] = under(run.hc3, "HC3")
+    return f
 
 
 def column(results, term):
@@ -239,7 +286,6 @@ def mde(run, focus, unit, held):
 
 def estimate(run, focus, unit, held):
     """The coefficient table, the 0/1 regressors, R-squared, the overall F and the minimum detectable effect."""
-    slopes = np.eye(run.x.shape[1])[1:]
     coefs = []
     for term in run.x.columns:
         coef = {"term": term, "estimate": float(run.model.params[term]), **column(run.model, term)}
@@ -248,12 +294,6 @@ def estimate(run, focus, unit, held):
             coef["hc3"] = column(run.hc3, term)
         coef["conclusion"] = conclusion(coef)
         coefs.append(coef)
-    overall = wald(run.model, slopes)
-    f = {"stat": overall["statistic"], "p": overall["p"], "df": [len(slopes), df(run.model)]}
-    f["robust"] = run.se != "classical"
-    f["classical"] = wald(run.classical, slopes)
-    if run.hc3 is not None:
-        f["hc3"] = wald(run.hc3, slopes)
     result = {
         "n": int(run.model.nobs),
         "df": df(run.model),
@@ -262,7 +302,7 @@ def estimate(run, focus, unit, held):
         "binary": [t for t in run.x.columns if set(run.x[t].unique()) == {0, 1}],
         "r2": float(run.model.rsquared),
         "adjR2": float(run.model.rsquared_adj),
-        "f": f,
+        "f": overall_f(run),
         "seType": run.se,
         "mde": mde(run, focus, unit, held),
     }
@@ -273,7 +313,8 @@ def estimate(run, focus, unit, held):
 
 def reset(run):
     """RESET: do the squares and cubes of the fitted values help predict the outcome?"""
-    fitted = run.classical.fittedvalues
+    basis, _ = orthonormal(run.x.to_numpy())
+    fitted = basis @ (basis.T @ run.y.to_numpy())
     # Standardized, the powers span the same columns with far less collinearity.
     z = (fitted - fitted.mean()) / fitted.std()
     x = np.column_stack([run.x, z**2, z**3])
@@ -358,8 +399,12 @@ def show(name, record):
     """Prints a run's results to 4 significant figures; results holds them in full."""
     result = record["result"]
     print(f"\\n{name}")
-    print(f"n = {result['n']}, R-squared = {result['r2']:.4g}, adjusted {result['adjR2']:.4g}, "
-          f"F = {result['f']['stat']:.4g} (p = {result['f']['p']:.4g})")
+    f = result["f"]
+    overall = f", F = {f['stat']:.4g} (p = {f['p']:.4g})" if "stat" in f else ""
+    print(f"n = {result['n']}, R-squared = {result['r2']:.4g}, adjusted {result['adjR2']:.4g}{overall}")
+    for test in (f, f.get("classical", {}), f.get("hc3", {})):
+        if "unavailable" in test:
+            print(test["unavailable"])
     table = pd.DataFrame(
         {
             "estimate": [c["estimate"] for c in result["coefs"]],
@@ -389,6 +434,7 @@ def export_python(project: Project) -> str:
             python=versions["python"],
             pins=pins,
             versions=json.dumps(versions, indent=4),
+            no_overall_f=_literal(NO_OVERALL_F),
         )
     ]
     loaded: dict[str, str] = {}

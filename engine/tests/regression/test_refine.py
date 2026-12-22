@@ -91,11 +91,22 @@ def test_a_joint_f_the_clusters_cannot_give_is_refused_rather_than_shortened(woo
     events = {f"two{year}": (two & (panel.year == year)).astype(int) for year in (1985, 1986, 1987)}
     model = spec("cluster", ["union", *events]) | {"clusterBy": "nr"}
     test = {"kind": "joint", "terms": list(events)}
-    with pytest.raises(EngineError, match="Too few clusters"):
+    with pytest.raises(EngineError, match="vary too little for cluster SEs to test them together"):
         restriction_test(panel.assign(**events), model, test, small_sample=False)
-    only = model | {"regressors": list(events)}
-    with pytest.raises(EngineError, match="Too few clusters"):
-        estimate(panel.assign(**events), only, focus="two1985", small_sample=False, recipes=[], columns={})
+
+
+@pytest.mark.parametrize(("se", "small_sample"), [("HC1", False), ("classical", True)])
+def test_a_joint_f_the_outcome_cannot_give_is_refused_by_its_cause(se, small_sample):
+    rng = np.random.default_rng(3)
+    region = np.repeat(np.arange(4), 50)
+    frame = pd.DataFrame({f"r{i}": (region == i) * 1.0 for i in (1, 2, 3)})
+    frame["union"] = np.where(region < 2, rng.random(200) < 0.4, 0) * 1.0
+    test = {"kind": "joint", "terms": ["r1", "r2", "r3"]}
+    with pytest.raises(EngineError, match=r"The outcome or these terms vary too little for HC[13] SEs") as raised:
+        restriction_test(frame, spec(se, test["terms"], "union"), test, small_sample=small_sample)
+    assert raised.value.kind == "bad-request"
+    two = {"kind": "joint", "terms": ["r1", "r2"]}
+    assert restriction_test(frame, spec(se, test["terms"], "union"), two, small_sample=small_sample)["statistic"] > 0
 
 
 def test_a_joint_test_of_one_term_reads_in_the_singular_and_a_pass_recalls_confounders(wage):
