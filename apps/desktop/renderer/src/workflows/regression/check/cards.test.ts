@@ -8,6 +8,7 @@ import {
   cardStatus,
   DIAGNOSTICS,
   firstLook,
+  hausmanVerdict,
   labelIfLocked,
   openCards,
   openPanelCards,
@@ -227,9 +228,16 @@ describe('the Hausman card follows the robust test (P2-7)', () => {
     }
   });
 
+  test('a refused test is told apart by the engine’s kind, never by its words', () => {
+    const words = 'There is nothing to compare: too few clusters.';
+    expect(hausmanVerdict({ kind: 'nothing-to-compare', message: words })).toBe('nothing-to-compare');
+    expect(hausmanVerdict({ kind: 'too-few-clusters', message: words })).toBeUndefined();
+    expect(hausmanVerdict({ kind: 'bad-request', message: words })).toBeUndefined();
+  });
+
   test('the verdict is the robust test’s, whatever the textbook statistic beside it says', () => {
     const view: TestView = { state: 'shown', test: 'hausman', statistic: 0.4, df: [3, 544], p: 0.75, reading: '', textbook: { statistic: 28.12, df: 3, p: 0.000003 }, conclusion: { significant: false, borderline: false } };
-    expect(panelCardStatus('hausman', panelContext({ estimator: 're', hausman: rejects(view) ?? undefined }))).toBe('looks-fine');
+    expect(panelCardStatus('hausman', panelContext({ estimator: 're', hausman: hausmanVerdict(view) }))).toBe('looks-fine');
   });
 });
 

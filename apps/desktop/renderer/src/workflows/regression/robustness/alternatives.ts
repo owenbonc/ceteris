@@ -2,8 +2,8 @@
 // rows: the other SE types, cluster-robust once the MLR.2 card names a grouping column, and without the influential
 // points the engine names; on a panel, the other estimators, and for a fixed or random effects model its other SEs and
 // those alone (P2.2). Then, the user's own choice, without each control marked debatable in the Bad controls card.
-import type { Estimator, ModelSpec } from '@ceteris/contracts';
-import { sameValue } from '@ceteris/project';
+import type { Estimator, FixedEffectsTerms, FrameKey, ModelSpec, Panel, PanelShape } from '@ceteris/contracts';
+import { panelOf, sameValue } from '@ceteris/project';
 
 export type Alternative = { spec: ModelSpec; standard: boolean };
 
@@ -22,18 +22,40 @@ type Inputs = {
   focusTerms: Set<string>;
   /** The terms built from a term, the term included. */
   builtFrom: (term: string) => Set<string>;
-  /**
-   * Absent on a dataset with no declared panel. unit: the declared unit in the model's frame. fixedCantEstimate: the
-   * regressors fixed effects can't estimate, which the engine flags as unitConstant. repeats: the rows that repeat a unit
-   * and period, while which neither panel estimator estimates.
-   */
-  panel?: { unit: string; fixedCantEstimate: ReadonlySet<string>; repeats: number };
+  /** askPanel's answer. */
+  panel?: PanelAnswer;
 };
 
-/** A standard row that can't exist, and why. */
+/**
+ * What the estimator rows need of the panel, in the model's frame. fixedTerms: what the equation's fixed effects model
+ * can't hold. repeats: the rows that repeat a unit and period, while which neither panel estimator estimates.
+ */
+export type PanelAnswer = { unit: string; fixedTerms: FixedEffectsTerms; repeats: number };
+
+type Engine = {
+  request(type: 'panelShape', payload: { key: FrameKey; panel: Panel }): Promise<PanelShape>;
+  request(type: 'fixedEffectsTerms', payload: { key: FrameKey; spec: ModelSpec; time: string | null }): Promise<FixedEffectsTerms>;
+};
+
+/** declared: the dataset's panel in the model's frame, which key names; undefined for an OLS model without one. */
+export async function askPanel(engine: Engine, key: FrameKey, main: ModelSpec, declared: Panel | null): Promise<PanelAnswer | undefined> {
+  const panel = panelOf({ panel: declared, clean: [] }, main);
+  if (!panel) return undefined;
+  const { unit, time } = panel;
+  const spec: ModelSpec = { outcome: main.outcome, regressors: main.regressors, estimator: { kind: 'fe', unit }, se: 'cluster', clusterBy: unit };
+  const [{ periods }, fixedTerms] = await Promise.all([engine.request('panelShape', { key, panel }), engine.request('fixedEffectsTerms', { key, spec, time })]);
+  return { unit, fixedTerms, repeats: periods?.repeats.count ?? 0 };
+}
+
+/**
+ * A standard row that can't exist, and why. For fixed effects, focus-never-changes and focus-held: the variable of
+ * interest, or a term built from it, never changes within a unit, or the period dummies already hold it. collinear: the
+ * sets the unit effects make collinear, where which term to leave out is the user's choice.
+ */
 export type LeftOutRow =
-  | { estimator: 'fe' | 're'; why: 'focus-never-changes'; terms: string[] }
-  | { estimator: 'fe' | 're'; why: 'repeated-periods'; rows: number };
+  | { estimator: 'fe' | 're'; why: 'repeated-periods'; rows: number }
+  | { estimator: 'fe'; why: 'focus-never-changes' | 'focus-held'; terms: string[] }
+  | { estimator: 'fe'; why: 'collinear'; sets: string[][] };
 
 /** The rows to fill in, those already rows (taken) left out. */
 export function automaticRows(inputs: Inputs, taken: ModelSpec[]): Alternative[] {
@@ -72,14 +94,29 @@ function estimatorRows({ main, panel, focusTerms }: Inputs): { rows: ModelSpec[]
   };
   for (const kind of ['fe', 're'] as const) {
     if (kind === main.estimator.kind) continue;
-    const gone = kind === 'fe' ? main.regressors.filter((term) => panel?.fixedCantEstimate.has(term)) : [];
-    const terms = gone.filter((term) => focusTerms.has(term));
     if (panel && panel.repeats > 0) leftOut.push({ estimator: kind, why: 'repeated-periods', rows: panel.repeats });
-    else if (terms.length > 0) leftOut.push({ estimator: kind, why: 'focus-never-changes', terms });
-    else under({ kind, unit }, main.regressors.filter((term) => !gone.includes(term)));
+    else if (kind === 're' || !panel) under({ kind, unit });
+    else {
+      const held = withoutUnheld(main.regressors, panel.fixedTerms, focusTerms);
+      if ('why' in held) leftOut.push(held);
+      else under({ kind, unit }, held.regressors);
+    }
   }
   if (main.estimator.kind !== 'ols') under({ kind: 'ols' });
   return { rows, leftOut };
+}
+
+/** The regressors a fixed effects row keeps, or why it can't exist. */
+function withoutUnheld(regressors: string[], { neverChange, collinear }: FixedEffectsTerms, focusTerms: Set<string>): { regressors: string[] } | LeftOutRow {
+  const never = neverChange.filter((term) => focusTerms.has(term));
+  if (never.length > 0) return { estimator: 'fe', why: 'focus-never-changes', terms: never };
+  const sets = collinear.filter((set) => set.leaveOut === null).map((set) => set.terms);
+  if (sets.length > 0) return { estimator: 'fe', why: 'collinear', sets };
+  const heldByPeriods = collinear.flatMap((set) => set.leaveOut ?? []);
+  const held = heldByPeriods.filter((term) => focusTerms.has(term));
+  if (held.length > 0) return { estimator: 'fe', why: 'focus-held', terms: held };
+  const gone = new Set([...neverChange, ...heldByPeriods]);
+  return { regressors: regressors.filter((term) => !gone.has(term)) };
 }
 
 /** The estimator rows P2.2 asks for that can't be filled in, each with its reason, for the table to say (P2-10). */

@@ -805,8 +805,8 @@ function describeChange(terms: string[], before: string[]): string {
 const dragLabel = (id: string, items: TrayItem[]) => (id.startsWith('tray:') ? (items.find((i) => `tray:${i.key}` === id)?.name ?? '') : id.slice(3));
 
 /**
- * Why estimation stopped, in the engine's plain words, with its fixes under them: collinear terms can each be left out
- * here (MLR.3); a term one row determines names its three fixes (5.5).
+ * Why estimation stopped, in the engine's plain words, with its fixes under them: collinear terms (MLR.3), and those that
+ * never change within a unit (P2.2), can each be left out here; a term one row determines names its three fixes (5.5).
  */
 function EngineFailureNotice({
   failure,
@@ -819,12 +819,13 @@ function EngineFailureNotice({
   focus: string;
   onRemove: (term: string) => void;
 }) {
-  const removable = failure.kind === 'collinear' ? failure.terms.filter((t) => t !== focus && terms.includes(t)) : [];
+  const named = failure.kind === 'collinear' || failure.kind === 'never-changes';
+  const removable = named ? failure.terms.filter((t) => t !== focus && terms.includes(t)) : [];
   return (
     <CardNote
       tone="warn"
       actions={
-        failure.kind === 'collinear' && (
+        named && (
           <>
             {removable.map((term) => (
               <Tip key={term} label={`Leave ${term} out`}>
@@ -838,7 +839,7 @@ function EngineFailureNotice({
                 </Button>
               </Tip>
             ))}
-            <InfoLink entry="collinear" />
+            {failure.kind === 'collinear' && <InfoLink entry="collinear" />}
           </>
         )
       }

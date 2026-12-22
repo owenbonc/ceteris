@@ -108,6 +108,18 @@ const table = (...props: Parameters<typeof ResultsTable>) =>
   );
 
 describe('ResultsTable, one run', () => {
+  test('an overall F the clusters can’t give says why in its place, and only once the look shows the fit (rule 5)', () => {
+    const why = 'There is no overall F: too few groups.';
+    const run = revealed('r1', 'educ');
+    const { unmount } = table({ runs: [{ ...run, fit: { state: 'shown', r2: 0.6543, f: { kind: 'too-few-clusters', unavailable: why } } }], focus: ['educ'] });
+    expect(document.querySelector('.res-fit')?.textContent).toContain(why);
+    expect(Object.keys(fit())).toEqual(['Number of obs', 'Residual df', 'R-squared']);
+    unmount();
+    table({ runs: [run], focus: ['educ'] });
+    expect(document.querySelector('.res-fit')?.textContent).not.toContain('no overall F');
+  });
+
+
   // The bridge's views have no field for a hidden number; these carry one anyway, so the table is shown to render by state.
   const smuggled = { estimate: 0.4321, t: 43.21, p: 0.03217, ci: [0.3123, 0.5123] };
   const builtHidden = (): RunView => {

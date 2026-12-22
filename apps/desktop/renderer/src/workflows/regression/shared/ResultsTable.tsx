@@ -113,6 +113,7 @@ function Fit({ run, precision }: { run: RunView; precision?: Precision }) {
   const fs = F
     ? [{ se: seName(run.seType), statistic: F.stat, p: F.p }, ...(F.hc3 ? [{ se: 'HC3', ...F.hc3 }] : []), ...(F.classical ? [{ se: 'classical', ...F.classical }] : [])]
     : [];
+  const noF = run.fit.state === 'shown' && 'unavailable' in run.fit.f ? run.fit.f.unavailable : null;
   const fHead = F && `F(${F.df.map(formatCount).join(', ')})`;
   if (fHead && fs.length === 1) pairs.push([fHead, f.stat(F.stat)], ['Prob > F', f.p(F.p)]);
   return (
@@ -125,6 +126,7 @@ function Fit({ run, precision }: { run: RunView; precision?: Precision }) {
           </div>
         ))}
       </dl>
+      {noF !== null && <p className="small muted">{noF}</p>}
       {fHead && fs.length > 1 && (
         <Table className="res-ftable">
           <thead>

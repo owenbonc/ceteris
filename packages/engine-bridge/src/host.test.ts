@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadPyodide, type PyodideAPI } from 'pyodide';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { askPanel, automaticRows, rowsLeftOut } from '../../../apps/desktop/renderer/src/workflows/regression/robustness/alternatives';
 import { Bridge } from './bridge';
 import { EngineClient, type Restore, type WorkerLike } from './client';
 import { bootEngine, type Engine } from './host';
@@ -654,6 +655,16 @@ describe('the engine in Pyodide', () => {
       neverChange: ['educ', 'black', 'hisp'],
       collinear: [{ terms: ['exper', ...years], leaveOut: ['exper'] }],
     });
+    // The standard row under pooled OLS on the same equation estimates, without what fixed effects can't hold (P2-10).
+    const main = { ...spec, estimator: { kind: 'ols' as const } };
+    const panel = await askPanel(engineClient, key, main, { unit: 'nr', time: 'year' });
+    const inputs = { main, panel, hc3Shown: false, grouping: null, influential: [], debatable: [], builtFrom: (term: string) => new Set([term]) };
+    const row = automaticRows({ ...inputs, focusTerms: new Set(['union']) }, []).find((r) => r.spec.estimator.kind === 'fe');
+    if (!row) throw new Error('No fixed effects row.');
+    expect(row.spec).toEqual(fixed(['expersq', 'married', 'union', ...years]));
+    const { coefs } = await engineClient.request('estimate', { key, spec: row.spec, smallSample: false, focus: 'union', recipes: {} });
+    expect(coefs.find((c) => c.term === 'union')?.estimate).toBeCloseTo(0.08000185534923385, 10);
+    expect(rowsLeftOut({ ...inputs, focusTerms: new Set(['exper']) })).toEqual([{ estimator: 'fe', why: 'focus-held', terms: ['exper'] }]);
     const model = { spec, smallSample: false };
     await expect(engineClient.request('estimate', { key, ...model, focus: 'union', recipes: {} })).rejects.toMatchObject({ failure: { kind: 'never-changes', terms: ['educ', 'black', 'hisp'] } });
     const nothing = { ...model, spec: fixed(years), test: { kind: 'hausman' as const, time: 'year' } };

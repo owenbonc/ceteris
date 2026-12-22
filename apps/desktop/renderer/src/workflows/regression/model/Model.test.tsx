@@ -49,9 +49,11 @@ let held: { type: string; until: Promise<unknown> } | null = null;
 let focus = 'educ';
 // The regressors the engine finds are exactly 0 and 1.
 let zeroOne = ['female'];
+let neverChanges = false;
 // The columns the engine finds are built from the variable of interest row by row, with no recipe recorded (5.1).
 let inferred: string[] = [];
 const FAILS = { kind: 'bad-request' as const, message: 'Cluster-robust SEs need more clusters than slopes.' };
+const NEVER = { kind: 'never-changes' as const, message: 'educ and female never change within a unit.', terms: ['educ', 'female'] };
 const REFUSED = { kind: 'bad-request' as const, message: 'female is the same for every row left.' };
 function engine(type: string, payload: Record<string, unknown>): unknown {
   asked.push({ type, payload });
@@ -96,6 +98,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       const spec = payload.spec as ModelSpec;
       if (spec.se === 'cluster' && spec.clusterBy === 'wage') return { failure: FAILS };
       if (refused.has((payload.key as FrameKey).pipeline)) return { failure: REFUSED };
+      if (neverChanges) return { failure: NEVER };
       const hc3 = (se: number) =>
         payload.smallSample && spec.se !== 'cluster'
           ? {
@@ -261,6 +264,7 @@ let ui: {
 beforeEach(async () => {
   n = 526;
   focus = 'educ';
+  neverChanges = false;
   zeroOne = ['female'];
   inferred = [];
   explanations = 'concise';
@@ -686,6 +690,21 @@ describe('Model', () => {
       expect(document.querySelector('.res-run')?.textContent).toMatch(/^Run 2:/);
     });
     for (const secret of secrets) expect(page()).not.toContain(secret);
+  });
+
+  test('regressors that never change within a unit can each be left out of the equation, except the variable of interest (P2.2)', async () => {
+    const threadId = await ready();
+    show(threadId);
+    await add('exper');
+    await add('female');
+    neverChanges = true;
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Estimate' }));
+    await screen.findByText(NEVER.message);
+    expect(screen.getAllByRole('button', { name: /^Leave .* out$/ }).map((b) => b.textContent)).toEqual(['Leave female out']);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Leave female out' }));
+    await waitFor(() => {
+      expect(line()).toEqual(['educ', 'exper']);
+    });
   });
 
   test('an estimate on changed data that fails leaves the lock as it was, from Estimate and from the SE chip (5.5)', async () => {

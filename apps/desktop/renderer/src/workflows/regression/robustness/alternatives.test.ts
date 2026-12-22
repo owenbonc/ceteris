@@ -1,6 +1,6 @@
-import type { ModelSpec } from '@ceteris/contracts';
+import type { FixedEffectsTerms, ModelSpec } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
-import { automaticRows, rowsLeftOut } from './alternatives';
+import { askPanel, automaticRows, rowsLeftOut } from './alternatives';
 
 const main: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'educsq', 'exper', 'tenure', 'tenursq'], estimator: { kind: 'ols' }, se: 'HC1' };
 const built = (term: string) => new Set(term === 'tenure' ? ['tenure', 'tenursq'] : term === 'exper' ? ['exper', 'educXexper'] : [term]);
@@ -51,7 +51,8 @@ describe('the standard rows on a declared panel (P2.2, P2-10)', () => {
   const pooled: ModelSpec = { ...equation, estimator: { kind: 'ols' }, ...byUnit };
   const fixed: ModelSpec = { ...equation, regressors: ['union', 'married'], estimator: { kind: 'fe', unit: 'nr' }, ...byUnit };
   const random: ModelSpec = { ...equation, estimator: { kind: 're', unit: 'nr' }, ...byUnit };
-  const panel = { unit: 'nr', fixedCantEstimate: new Set(['educ', 'black']), repeats: 0 };
+  const fixedTerms: FixedEffectsTerms = { neverChange: ['educ', 'black'], collinear: [] };
+  const panel = { unit: 'nr', fixedTerms, repeats: 0 };
   const on = (main: ModelSpec, change: Partial<Parameters<typeof automaticRows>[0]> = {}) => ({ ...inputs, main, focusTerms: new Set(['union']), panel, ...change });
   const specs = (...args: Parameters<typeof on>) => automaticRows(on(...args), [args[0]]).map((row) => row.spec);
 
@@ -101,6 +102,66 @@ describe('the standard rows on a declared panel (P2.2, P2-10)', () => {
     expect(rowsLeftOut(on(pooled))).toEqual([]);
     // On a fixed effects model there is no fixed effects row to leave out.
     expect(rowsLeftOut(on(fixed, { focusTerms: new Set(['educ']) }))).toEqual([]);
+  });
+
+  describe('regressors the unit effects make collinear', () => {
+    // Example 14.4's WAGEPAN equation, as the engine answers for it.
+    const years = ['d81', 'd82', 'd83', 'd84', 'd85', 'd86', 'd87'];
+    const wagepan: ModelSpec = { ...pooled, regressors: ['educ', 'black', 'hisp', 'exper', 'expersq', 'married', 'union', ...years] };
+    const answer = (leaveOut: string[] | null): FixedEffectsTerms => ({ neverChange: ['educ', 'black', 'hisp'], collinear: [{ terms: ['exper', ...years], leaveOut }] });
+    const locked = (leaveOut: string[] | null, focus = ['union']) => on(wagepan, { panel: { ...panel, fixedTerms: answer(leaveOut) }, focusTerms: new Set(focus) });
+    const fixedRows = (of: ReturnType<typeof on>) => automaticRows(of, [wagepan]).filter((row) => row.spec.estimator.kind === 'fe');
+
+    test('the terms the period dummies already hold are left out beside the ones that never change', () => {
+      expect(fixedRows(locked(['exper']))).toEqual([{ spec: { ...fixed, regressors: ['expersq', 'married', 'union', ...years] }, standard: true }]);
+      expect(rowsLeftOut(locked(['exper']))).toEqual([]);
+    });
+
+    test('no row when which to leave out is the user’s choice, and the reason names the set', () => {
+      expect(fixedRows(locked(null))).toEqual([]);
+      expect(rowsLeftOut(locked(null))).toEqual([{ estimator: 'fe', why: 'collinear', sets: [['exper', ...years]] }]);
+    });
+
+    test('no row when the variable of interest is among the terms left out, and the reason names it', () => {
+      expect(fixedRows(locked(['exper'], ['exper', 'expersq']))).toEqual([]);
+      expect(rowsLeftOut(locked(['exper'], ['exper', 'expersq']))).toEqual([{ estimator: 'fe', why: 'focus-held', terms: ['exper'] }]);
+    });
+  });
+
+  describe('what the engine is asked for them', () => {
+    const engine = () => {
+      const asked: unknown[] = [];
+      const none = { count: 0, rows: [] };
+      const request = (type: string, payload: { panel?: { time: string | null } }) => {
+        asked.push([type, payload]);
+        const periods = payload.panel?.time ? { count: 8, balanced: true, repeats: { count: 6, rows: [] }, noTime: none } : null;
+        return Promise.resolve(type === 'panelShape' ? { units: 545, rowsPerUnit: [8, 8, 8], noUnit: none, periods } : fixedTerms);
+      };
+      return { asked, engine: { request } as unknown as Parameters<typeof askPanel>[0] };
+    };
+    const key = { dataset: 'a', pipeline: 'b', recipes: 'c' };
+
+    test('the shape of the declared panel, and what the equation’s fixed effects model can’t hold', async () => {
+      const { asked, engine: fake } = engine();
+      expect(await askPanel(fake, key, pooled, { unit: 'nr', time: 'year' })).toEqual({ unit: 'nr', fixedTerms, repeats: 6 });
+      expect(asked).toEqual([
+        ['panelShape', { key, panel: { unit: 'nr', time: 'year' } }],
+        ['fixedEffectsTerms', { key, spec: { ...equation, estimator: { kind: 'fe', unit: 'nr' }, ...byUnit }, time: 'year' }],
+      ]);
+    });
+
+    test('a panel model is asked about under its own unit, with no time column once another is declared', async () => {
+      const { asked, engine: fake } = engine();
+      for (const now of [{ unit: 'id', time: 'year' }, null]) expect(await askPanel(fake, key, random, now)).toEqual({ unit: 'nr', fixedTerms, repeats: 0 });
+      expect(asked).toHaveLength(4);
+      expect(asked[1]).toMatchObject(['fixedEffectsTerms', { spec: { estimator: { unit: 'nr' } }, time: null }]);
+    });
+
+    test('nothing for an OLS model on a dataset with no declared panel', async () => {
+      const { asked, engine: fake } = engine();
+      expect(await askPanel(fake, key, main, null)).toBeUndefined();
+      expect(asked).toEqual([]);
+    });
   });
 
   test('neither panel estimator has a row while rows repeat a unit and period, and the reason counts them', () => {
