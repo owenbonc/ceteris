@@ -340,6 +340,34 @@ describe('planned or exploratory (5.4)', () => {
     expect(estimandMarking(story.log, 't2')).toEqual(planned);
   });
 
+  it('P2.1: planned at its first estimate, an estimand stays so when it is estimated again after another’s look', () => {
+    const story = new Story().dataset().estimand('t1', 2).blank('t2', 2).set('t2', 2, { outcome, focus }).run('t2', 'B', tenure, 3);
+    story.run('t1', 'A', educ, 4).lock('t1', 'A', 5).run('t2', 'C', female, 6);
+    expect(estimandMarking(story.log, 't2')).toEqual(planned);
+  });
+
+  it('P2.1: a look counts on the dataset picked before it, not the one its estimand was created on', () => {
+    const story = pick(new Story().dataset().dataset(fresh, 1).estimand('t1', 2, hash('e')).blank('t2', 2), 't1', hash('a'), 2).run('t1', 'A', educ, 3).lock('t1', 'A', 4);
+    expect(estimandMarking(story.set('t2', 5, all).log, 't2')).toEqual(afterT1);
+  });
+
+  it('P2.1: a question blank at a look on another dataset, and written before the first on its own, leaves an estimand planned', () => {
+    const story = new Story().dataset().dataset(fresh, 1).estimand('t1', 2, hash('e')).estimand('t3', 2).blank('t2', 2).set('t2', 2, { outcome, focus });
+    story.run('t1', 'A', educ, 3).lock('t1', 'A', 4).set('t2', 5, { text }).run('t3', 'C', female, 6).lock('t3', 'C', 7);
+    expect(estimandMarking(story.log, 't2')).toEqual(planned);
+  });
+
+  it('P2.1: names the first look on its own dataset, not an earlier one on another', () => {
+    const story = new Story().dataset().dataset(fresh, 1).estimand('t1', 2, hash('e')).estimand('t3', 2).run('t1', 'A', educ, 3).lock('t1', 'A', 4);
+    story.run('t3', 'C', female, 5).lock('t3', 'C', 6).estimand('t2', 7);
+    expect(estimandMarking(story.log, 't2')).toEqual({ kind: 'exploratory', after: 't3' });
+  });
+
+  it('P2.1: its own look, on a run the project then lost, never counts as another’s', () => {
+    const story = losing(new Story().dataset().estimand('t2', 2).run('t2', 'B', tenure, 3).lock('t2', 'B', 4), 'B').set('t2', 5, { focus });
+    expect(estimandMarking(story.log, 't2')).toEqual(planned);
+  });
+
   it('P2.1: names the first estimand looked at on its dataset, whatever is written, changed or looked at later', () => {
     const second = (story: Story) => story.estimand('t3', 5).run('t3', 'C', female, 6).lock('t3', 'C', 7);
     const unwritten = second(looked((s) => s.blank('t2', 2).set('t2', 2, { outcome, focus })));
@@ -391,6 +419,17 @@ describe('planned or exploratory (5.4)', () => {
     pick(story, 't1', hash('e'), 4);
     expect(copiedFrom(story.log, 't2')).toEqual({ from: 't1', dataset: hash('a') });
     expect(estimandMarking(story.log, 't2')).toEqual({ kind: 'exploratory', overlap: { from: 't1', share: 0.94 } });
+  });
+
+  it('compares a copy with the dataset its source had picked by then, not the one the source was created on', () => {
+    const story = pick(new Story().dataset().dataset(wage2, 1).dataset(fresh, 1).estimand('t1', 2, hash('e')), 't1', hash('a'), 3);
+    story.apply(askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('d'), rename: {}, now: at(4), newId: () => 'copied' }));
+    expect(estimandMarking(story.log, 't2')).toEqual({ kind: 'exploratory', overlap: { from: 't1', share: 0.94 } });
+  });
+
+  it('judges a copy on the dataset it picks before its first estimate, not the one it was copied onto', () => {
+    const story = pick(copied(wage2).dataset(fresh, 7), 't2', hash('e'), 8);
+    expect(estimandMarking(story.log, 't2')).toEqual(planned);
   });
 
   it('counts a copy onto really new data as planned, even after the look that prompted it', () => {
