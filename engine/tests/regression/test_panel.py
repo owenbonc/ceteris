@@ -215,3 +215,134 @@ def test_clustering_refuses_a_term_one_unit_alone_identifies(wagepan, kind):
     assert error.kind == "bad-request"
     assert "nr 45" in error.message and "treated" in error.message and "union" not in error.message
     assert estimated(frame, panel_spec(kind, ["treated", "union"], "classical"))["by"]["treated"]["se"] > 0
+
+
+# Random effects
+
+
+@pytest.fixture(params=["balanced", "unbalanced"])
+def few(request, wagepan) -> pd.DataFrame:
+    """120 workers, few enough for an error covariance matrix over all their rows."""
+    if request.param == "balanced":
+        return wagepan[wagepan.nr.isin(wagepan.nr.unique()[:120])]
+    return unbalanced(wagepan)
+
+
+def variances(frame, regressors=EXAMPLE_144) -> tuple[float, float]:
+    """The variance components of Stata's default, longhand: the row variance e from the within regression, SSR_w /
+    (n - units - slopes that change within units), and the unit variance max(0, SSR_b / (units - rank_b) - e / T),
+    with SSR_b from unweighted OLS on the unit averages and T = units / sum(1 / T_i), the harmonic mean of the rows
+    per unit. On a balanced panel these are Swamy and Arora's. The harmonic mean is recalled from Stata's manual."""
+    changing = [name for name in regressors if name not in FIXED]
+    e = dummies(frame, changing).fit().mse_resid
+    averages = frame.groupby("nr")[["lwage", *regressors]].mean()
+    x = sm.add_constant(averages[regressors], has_constant="add").to_numpy()
+    b, _, rank, _ = np.linalg.lstsq(x, averages.lwage, rcond=1e-10)
+    ssr = ((averages.lwage - x @ b) ** 2).sum()
+    harmonic = len(averages) / (1 / frame.groupby("nr").size()).sum()
+    return e, max(0, ssr / (len(averages) - rank) - e / harmonic)
+
+
+def gls(frame, exog: pd.DataFrame):
+    """Random effects by another route: native OLS, classical and clustered by unit, on data whitened by the errors'
+    whole covariance, e on the diagonal plus u between any two rows of a unit. Not sm.GLS, whose scipy Cholesky factor
+    (lower=True) is wrong from 64 rows on macOS's Accelerate."""
+    e, u = variances(frame)
+    units = frame.nr.to_numpy()
+    covariance = e * np.eye(len(frame)) + u * (units[:, None] == units[None, :])
+    root = np.linalg.cholesky(np.linalg.inv(covariance)).T
+    model = sm.OLS(root @ frame.lwage.to_numpy(), pd.DataFrame(root @ exog.to_numpy(), columns=exog.columns))
+    return model.fit(), model.fit(cov_type="cluster", cov_kwds={"groups": units}, use_t=True)
+
+
+def with_constant(frame, regressors=EXAMPLE_144) -> pd.DataFrame:
+    return sm.add_constant(frame[regressors].astype(float), has_constant="add")
+
+
+def test_pooled_ols_and_random_effects_print_table_14_2(wagepan):
+    """Wooldridge Table 14.2, columns 1 and 2, their values recalled from the book, not read from it."""
+    spec = panel_spec("re", EXAMPLE_144, "classical")
+    ols = pooled.estimate(
+        wagepan, spec | {"estimator": {"kind": "ols"}}, focus="educ", small_sample=False, recipes=[], columns={}
+    )
+    for result, rows in [
+        (ols, [("educ", ".091", ".005"), ("married", ".108", ".016"), ("union", ".182", ".017")]),
+        (
+            estimated(wagepan, spec),
+            [("educ", ".092", ".011"), ("married", ".064", ".017"), ("union", ".106", ".018")],
+        ),
+    ]:
+        by = {coef["term"]: coef for coef in result["coefs"]}
+        for name, estimate, se in rows:
+            printed(by[name]["estimate"], estimate)
+            printed(by[name]["se"], se)
+
+
+def test_random_effects_gives_what_stata_prints_for_example_14_4(wagepan):
+    """xtreg, re's coefficients, classical SEs and rho on this model, recalled from published output and not from a
+    run: they fix that Stata's classical SEs take the transformed regression's own error variance, SSR / (n - slopes
+    - 1), and not the within regression's."""
+    result = estimated(wagepan, panel_spec("re", EXAMPLE_144, "classical"))
+    for name, estimate, se in [
+        ("educ", ".0918763", ".0106597"),
+        ("married", ".063986", ".0167742"),
+        ("union", ".1061344", ".0178539"),
+    ]:
+        printed(result["by"][name]["estimate"], estimate)
+        printed(result["by"][name]["se"], se)
+    printed(result["panel"]["unitShare"], ".46100216")
+
+
+@pytest.mark.parametrize("se", ["classical", "cluster"])
+def test_random_effects_is_gls_with_statas_default_variance_components(few, se):
+    native, clustered = gls(few, with_constant(few))
+    result = estimated(few, panel_spec("re", EXAMPLE_144, se))
+    covariance = (native if se == "classical" else clustered).cov_params()
+    check_table(result, native.params, covariance, few.nr.nunique() - 1)
+    for name in EXAMPLE_144:
+        close(result["by"][name]["classicalSe"], native.bse[name])
+    e, u = variances(few)
+    close(result["panel"]["unitShare"], u / (e + u))
+    assert result["estimator"] == "re" and "adjR2" not in result and "absorbed" not in result["panel"]
+
+
+def test_random_effects_r_squareds_are_squared_correlations(few):
+    native, _ = gls(few, with_constant(few))
+    fitted = few[EXAMPLE_144] @ native.params[EXAMPLE_144]
+    both = pd.DataFrame({"y": few.lwage, "fitted": fitted})
+    averages = both.groupby(few.nr).mean()
+    expected = {
+        "within": (both - both.groupby(few.nr).transform("mean")).corr().iloc[0, 1] ** 2,
+        "between": averages.corr().iloc[0, 1] ** 2,
+        "overall": both.corr().iloc[0, 1] ** 2,
+    }
+    result = estimated(few, panel_spec("re", EXAMPLE_144))
+    assert result["panel"]["r2"] == pytest.approx(expected, rel=1e-8)
+    assert result["r2"] == result["panel"]["r2"]["overall"]
+
+
+def test_random_effects_without_a_unit_variance_is_pooled_ols(wagepan):
+    """Outcomes that alternate within a worker leave the unit averages less varied than the rows alone would, so the
+    unit variance is 0 rather than negative."""
+    frame = wagepan.assign(lwage=(wagepan.year % 2) * 1.0 + 0.1 * wagepan.union)
+    frame.loc[frame.index[:3], "lwage"] += 0.01
+    result = estimated(frame, panel_spec("re", ["union", "married"], "classical"))
+    native = smf.ols("lwage ~ union + married", frame).fit()
+    assert result["panel"]["unitShare"] == 0
+    close(result["by"]["union"]["estimate"], native.params["union"])
+    close(result["by"]["union"]["se"], native.bse["union"])
+
+
+def test_regressors_that_never_change_give_random_effects_no_within_r_squared(wagepan):
+    result = estimated(wagepan, panel_spec("re", ["educ", "black"]), "educ")
+    assert result["panel"]["r2"]["within"] == 0
+    assert result["panel"]["r2"]["between"] > 0
+
+
+def test_random_effects_names_collinear_terms_and_needs_more_units_than_coefficients(wagepan):
+    frame = wagepan.assign(white=1 - wagepan.black - wagepan.hisp)
+    error = refused(estimated, frame, panel_spec("re", ["black", "hisp", "white", "union"]))
+    assert (error.kind, error.fields["terms"]) == ("collinear", ["const", "black", "hisp", "white"])
+    small = wagepan[wagepan.nr.isin(wagepan.nr.unique()[:4])]
+    error = refused(estimated, small, panel_spec("re", ["union", "exper", "hours"], "classical"))
+    assert error.kind == "bad-request" and "more units than coefficients" in error.message
