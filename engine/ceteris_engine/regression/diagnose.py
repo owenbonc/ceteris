@@ -51,7 +51,7 @@ _SAYS = {
 }
 
 
-def _reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: str, hc3: bool) -> str:
+def diagnostic_reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: str, hc3: bool) -> str:
     """hc3: the conclusion follows HC3 (rule 10), so the SEs it rests on are robust whatever the model's type."""
     says, rejects = _SAYS[kind], verdict.rejects
     reading = f"{says.name} {'rejects' if rejects else "doesn't reject"} at the 5 percent level: "
@@ -118,9 +118,18 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
     return {
         "test": kind,
         **result,
-        "reading": _reading(kind, verdict, len(s.endog), spec["se"], hc3),
+        "reading": diagnostic_reading(kind, verdict, len(s.endog), spec["se"], hc3),
         "conclusion": verdict.verdict(),
     }
+
+
+def closest_pairs(correlation: pd.DataFrame) -> list[dict]:
+    """The most correlated pairs of regressors, largest first."""
+    terms = list(correlation.columns)
+    pairs = [(a, b, float(correlation.loc[a, b])) for i, a in enumerate(terms) for b in terms[i + 1 :]]
+    return [
+        {"terms": [a, b], "correlation": r} for a, b, r in sorted(pairs, key=lambda pair: -abs(pair[2]))[:CLOSEST_PAIRS]
+    ]
 
 
 def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
@@ -138,8 +147,6 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     cutoff = 4 / len(cooks)
     _, _, skewness, kurtosis = jarque_bera(fit.resid)
     terms = [term for term in s.exog.columns if term != "const"]
-    correlation = s.exog[terms].corr()
-    pairs = [(a, b, float(correlation.loc[a, b])) for i, a in enumerate(terms) for b in terms[i + 1 :]]
     vifs = {term: float(variance_inflation_factor(exog, i)) for i, term in enumerate(s.exog.columns) if term != "const"}
     infinite = [term for term, vif in vifs.items() if not np.isfinite(vif)]
     if infinite:
@@ -160,8 +167,5 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
         "skewness": float(skewness),
         "kurtosis": float(kurtosis),
         "vif": [{"term": term, "value": vif, "seFactor": vif**0.5} for term, vif in vifs.items()],
-        "pairs": [
-            {"terms": [a, b], "correlation": r}
-            for a, b, r in sorted(pairs, key=lambda pair: -abs(pair[2]))[:CLOSEST_PAIRS]
-        ],
+        "pairs": closest_pairs(s.exog[terms].corr()),
     }

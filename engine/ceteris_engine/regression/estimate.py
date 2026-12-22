@@ -46,12 +46,12 @@ def listed(names: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
-    """The rows OLS uses: spec's excludeRows left out, then every row missing a model variable. Refuses what OLS
-    can't estimate: absent or text variables, too few rows, a constant outcome, perfect collinearity (MLR.3), no more
-    clusters than slopes, a term that one row alone identifies (leverage 1), and a perfect fit."""
-    outcome, regressors, cluster = spec["outcome"], spec["regressors"], spec.get("clusterBy")
-    names = list(dict.fromkeys([outcome, *regressors, *([cluster] if cluster else [])]))
+def complete_rows(frame: pd.DataFrame, spec: ModelSpec, group: str | None) -> tuple[pd.DataFrame, dict[str, int]]:
+    """The rows a model uses, of its variables and group, the column that groups the rows: spec's excludeRows left out,
+    then every row missing any of them, with the rows each one's missing values cost. Refuses absent, text and infinite
+    variables."""
+    outcome, regressors = spec["outcome"], spec["regressors"]
+    names = list(dict.fromkeys([outcome, *regressors, *([group] if group else [])]))
     absent = [name for name in names if name not in frame.columns]
     if absent:
         raise EngineError("bad-request", f"The data has no variable called {listed(absent)}.")
@@ -70,9 +70,18 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             where = f"row {infinite[0]}" if len(infinite) == 1 else f"rows {listed(infinite)}"
             raise EngineError(
                 "bad-request",
-                f"{name} is infinite in {where}, which OLS can't use. Filter those rows out in Clean, or mark the "
-                "value as missing.",
+                f"{name} is infinite in {where}, which no estimator can use. Filter those rows out in Clean, or mark "
+                "the value as missing.",
             )
+    return rows, lost
+
+
+def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
+    """The rows OLS uses, as complete_rows gives them. Refuses what OLS can't estimate: too few rows, a constant
+    outcome, perfect collinearity (MLR.3), no more clusters than slopes, a term that one row alone identifies
+    (leverage 1), and a perfect fit."""
+    outcome, regressors, cluster = spec["outcome"], spec["regressors"], spec.get("clusterBy")
+    rows, lost = complete_rows(frame, spec, cluster)
     endog = rows[outcome].astype(float)
     exog = sm.add_constant(rows[regressors].astype(float), has_constant="add")
     if len(rows) <= exog.shape[1]:
@@ -86,7 +95,7 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             "bad-request",
             f"The outcome, {outcome}, takes one value in every row the model uses, so there is nothing to explain.",
         )
-    collinear = _collinear(exog)
+    collinear = collinear_sets(exog)
     if collinear:
         raise collinear_error(collinear)
     groups = pd.factorize(rows[cluster])[0] if cluster else None
@@ -101,7 +110,7 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     if exact.any():
         positions = exog.index[exact].astype(str).tolist()
         where = f"row {positions[0]}" if len(positions) == 1 else f"rows {listed(positions)}"
-        identified = {term for terms in _collinear(exog[~exact]) for term in terms}
+        identified = {term for terms in collinear_sets(exog[~exact]) for term in terms}
         # Without such a term the rows sit so far out on a regressor that they fix its slope alone, within rounding.
         terms = [term for term in exog.columns[1:] if term in identified] or [_farthest(exog, exact)]
         raise EngineError(
@@ -121,13 +130,14 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     return Sample(endog, exog, groups, lost)
 
 
-def collinear_error(sets: list[list[str]]) -> EngineError:
-    """The refusal of each independent set of terms in an exact linear relation (MLR.3)."""
+def collinear_error(sets: list[list[str]], *, where: str = "", assumption: str = "MLR.3") -> EngineError:
+    """The refusal of each independent set of terms in an exact linear relation, by the assumption it breaks. where:
+    said of the relation when it holds only there, such as within a panel's units."""
     return EngineError(
         "collinear",
         " ".join(
-            f"Perfectly collinear: {_named(terms)}. One is an exact combination of the others, so their separate "
-            "effects can't be estimated (MLR.3). Leave one of them out."
+            f"Perfectly collinear{where}: {_named(terms)}. One is an exact combination of the others, so their "
+            f"separate effects can't be estimated ({assumption}). Leave one of them out."
             for terms in sets
         ),
         terms=list(dict.fromkeys(term for terms in sets for term in terms)),
@@ -144,14 +154,15 @@ def _named(terms: list[str]) -> str:
     return listed(["the intercept" if term == "const" else term for term in terms])
 
 
-def _collinear(exog: pd.DataFrame) -> list[list[str]]:
+def collinear_sets(exog: pd.DataFrame, sizes: np.ndarray | None = None) -> list[list[str]]:
     """Each independent set of terms in an exact linear relation: a connected part of the null space of the
-    column-scaled design. A set of one is a column of zeros, a constant, so the intercept joins it."""
+    column-scaled design. A set of one is a column of zeros, a constant, so the intercept joins it. sizes: the columns'
+    norms before a transform, whose rounding is judged against them."""
     x = exog.to_numpy()
-    norms = np.linalg.norm(x, axis=0)
+    norms = np.linalg.norm(x, axis=0) if sizes is None else sizes
     # QR first, so the SVD gives every null vector even when x has fewer rows than columns.
     _, singular, vt = np.linalg.svd(np.linalg.qr(x / np.where(norms == 0, 1, norms), mode="r"))
-    rank = int((singular > singular[0] * max(x.shape) * np.finfo(float).eps).sum())
+    rank = int((singular > max(singular[0], 1) * max(x.shape) * np.finfo(float).eps).sum())
     linked = np.abs(vt[rank:].T @ vt[rank:]) > 1e-8
     _, labels = connected_components(linked, directed=False)
     involved = linked.diagonal()
@@ -278,12 +289,26 @@ def zero_one(exog: pd.DataFrame) -> list[str]:
 
 
 def extra_gap(
-    exog: pd.DataFrame, focus: str, *, recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]
+    f: Fit,
+    frame: pd.DataFrame,
+    spec: ModelSpec,
+    focus: str,
+    *,
+    recipes: list[TermRecipe],
+    columns: dict[str, ColumnRecipe],
 ) -> dict | None:
     """Where focus is the product of two 0/1 variables that are both in the model, its coefficient is how much the gap
-    between of's two groups differs between at's (5.7); without either of them it compares two groups like any dummy."""
+    between of's two groups differs between at's (5.7); without either of them it compares two groups like any dummy.
+    Fixed effects' unit effects hold a variable that never changes within a unit, so there it counts as in the model."""
     product = product_of(focus, recipes=recipes, columns=columns)
-    if product is None or not set(product) <= set(zero_one(exog)):
+    if product is None:
+        return None
+    exog = f.sample.exog
+    held = zero_one(exog)
+    if spec["estimator"]["kind"] == "fe":
+        absent = frame.loc[exog.index, [v for v in product if v not in exog and v in frame]]
+        held += [v for v in zero_one(absent) if absent[v].groupby(f.sample.groups).nunique().max() == 1]
+    if not set(product) <= set(held):
         return None
     return {"term": focus, "of": product[1], "at": product[0]}
 
@@ -341,11 +366,29 @@ def estimate(
     no one percentage, so its mde stays in the outcome's units.
     Raises EngineError("collinear", terms=[...]) on perfect collinearity (MLR.3).
     """
+    f = fit(frame, spec, small_sample=small_sample)
+    return {
+        "estimator": "ols",
+        **results_table(f, frame, spec, focus=focus, recipes=recipes, columns=columns),
+        "r2": float(f.model.rsquared),
+        "adjR2": float(f.model.rsquared_adj),
+    }
+
+
+def results_table(
+    f: Fit,
+    frame: pd.DataFrame,
+    spec: ModelSpec,
+    *,
+    focus: str,
+    recipes: list[TermRecipe],
+    columns: dict[str, ColumnRecipe],
+) -> EstimateResult:
+    """What every estimator's result holds, as estimate describes it: all but the estimator and its R-squared."""
     if focus not in spec["regressors"]:
         raise EngineError("bad-request", f"The variable of interest, {focus}, isn't in the model.")
-    f = fit(frame, spec, small_sample=small_sample)
     terms = list(f.sample.exog.columns)
-    slopes = np.eye(len(terms))[1:]
+    slopes = np.eye(len(terms))[[term != "const" for term in terms]]
     coefs = []
     for term in terms:
         coef = {"term": term, "estimate": float(f.model.params[term]), **_column(f.model, term)}
@@ -356,18 +399,15 @@ def estimate(
         coef["conclusion"]["ownSignificant"] = coef["p"] < 0.05
         coefs.append(coef)
     overall = wald(f.model, slopes)
-    gap = extra_gap(f.sample.exog, focus, recipes=recipes, columns=columns)
+    gap = extra_gap(f, frame, spec, focus, recipes=recipes, columns=columns)
     unit, held = mde_form(spec, focus, recipes=recipes, columns=columns)
     return {
-        "estimator": "ols",
         "n": int(f.model.nobs),
         "df": inference_df(f.model),
         "rowsLost": f.sample.lost,
         "coefs": coefs,
         "binary": zero_one(f.sample.exog),
         **({"gap": gap} if gap else {}),
-        "r2": float(f.model.rsquared),
-        "adjR2": float(f.model.rsquared_adj),
         "f": {
             "stat": overall["statistic"],
             "p": overall["p"],

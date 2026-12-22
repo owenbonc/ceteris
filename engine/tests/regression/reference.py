@@ -58,3 +58,28 @@ def close(value, expected):
 def printed(value: float, text: str):
     """value rounds to a number as the book prints it, at the book's precision."""
     assert round(value, len(text.split(".")[1])) == float(text), (value, text)
+
+
+# Wooldridge Example 14.4 on WAGEPAN (SPEC P2-4).
+YEARS = [f"d{year}" for year in range(81, 88)]
+FIXED = ["educ", "black", "hisp", "exper"]
+CHANGING = ["expersq", "married", "union"]
+EXAMPLE_144 = [*FIXED, *CHANGING, *YEARS]
+
+
+def unbalanced(wagepan: pd.DataFrame) -> pd.DataFrame:
+    """WAGEPAN's first 120 workers less every fifth row by worker and year, and all but one row of three of them."""
+    rows = wagepan[wagepan.nr.isin(wagepan.nr.unique()[:120])]
+    kept = rows[(rows.nr + rows.year) % 5 != 0]
+    single = kept.nr.isin(kept.nr.unique()[[10, 50, 90]])
+    return kept[~single | ~kept.nr.duplicated()]
+
+
+def panel_spec(kind: str, regressors: list[str], se: str = "cluster", outcome: str = "lwage") -> dict:
+    return {
+        "outcome": outcome,
+        "regressors": regressors,
+        "estimator": {"kind": kind, "unit": "nr"},
+        "se": se,
+        **({"clusterBy": "nr"} if se == "cluster" else {}),
+    }

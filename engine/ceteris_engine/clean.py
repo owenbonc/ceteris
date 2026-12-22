@@ -97,6 +97,14 @@ _BLOCKS: dict[str, Callable[[pd.DataFrame, dict[str, Any]], tuple[pd.DataFrame, 
 }
 
 
+def renamed(column: str, blocks: list[CleanBlock]) -> str:
+    """A loaded column's name after the pipeline's enabled Rename blocks, in order."""
+    for block in blocks:
+        if block["kind"] == "rename" and block["enabled"] and block["params"]["from"] == column:
+            column = block["params"]["to"]
+    return column
+
+
 def column(frame: pd.DataFrame, name: str) -> pd.Series:
     """A column a block, recipe or summary names, refused in plain English when the data doesn't have it."""
     if name not in frame.columns:
@@ -120,21 +128,22 @@ def health_check(frame: pd.DataFrame, blocks: list[CleanBlock]) -> HealthReport:
     codes = [code for name in frame.columns for code in _likely_codes(frame[name])]
     return {
         "missing": [
-            _rows(frame.index[frame[name].isna()]) | {"column": name, "handled": name in done.dropped}
+            some_rows(frame.index[frame[name].isna()]) | {"column": name, "handled": name in done.dropped}
             for name in frame.columns
             if frame[name].isna().any()
         ],
         "codes": [code | {"handled": (code["column"], code["value"]) in done.marked} for code in codes],
-        "duplicates": _rows(frame.index[frame.duplicated()]) | {"handled": done.deduplicated},
+        "duplicates": some_rows(frame.index[frame.duplicated()]) | {"handled": done.deduplicated},
         "constant": [name for name in frame.columns if frame[name].nunique() <= 1],
         "created": [
-            _rows(rows) | {"column": name, "handled": name in done.dropped_after_mark}
+            some_rows(rows) | {"column": name, "handled": name in done.dropped_after_mark}
             for name, rows in done.created.items()
         ],
     }
 
 
-def _rows(index: pd.Index) -> dict[str, Any]:
+def some_rows(index: pd.Index) -> dict[str, Any]:
+    """How many rows, and the first of them by position in the original file."""
     return {"count": len(index), "rows": [int(position) for position in index[:_ROWS_SHOWN]]}
 
 
@@ -185,7 +194,7 @@ def _likely_codes(values: pd.Series) -> list[dict[str, Any]]:
     else:
         found = [value for value in counts.index if isinstance(value, str) and value.strip().lower() in _MISSING_TEXT]
     return [
-        _rows(values.index[values == value])
+        some_rows(values.index[values == value])
         | {"column": values.name, "value": cell(value), "nearest": _nearest(values, value)}
         for value in found
     ]

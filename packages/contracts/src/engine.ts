@@ -172,8 +172,8 @@ export const coef = z.strictObject({
 });
 export type Coef = z.infer<typeof coef>;
 
-// The variable of interest is the product of two 0/1 variables that are both in the model: how much the gap between
-// of's two groups differs between at's (5.7).
+// The variable of interest is the product of two 0/1 variables that are both in the model, one perhaps held by fixed
+// effects' unit effects: how much the gap between of's two groups differs between at's (5.7).
 const extraGap = z.strictObject({ term: name, of: name, at: name });
 // The exact percentage change is beyond what a number holds, so the effect is in log points of the outcome (5.7).
 const percentTooLarge = z.literal(true).optional();
@@ -354,8 +354,6 @@ export const engineError = z.discriminatedUnion('kind', [
   // MLR.3: estimation stops and names the collinear terms.
   z.strictObject({ kind: z.literal('collinear'), message: name, terms: z.array(name).min(2) }),
   z.strictObject({ kind: z.literal('log-nonpositive'), message: name, column: name, rows: z.int().positive() }),
-  // A statistic the engine doesn't compute.
-  z.strictObject({ kind: z.literal('notImplemented'), message: name }),
   z.strictObject({ kind: z.literal('internal'), message: name }),
 ]);
 export type EngineErrorBody = z.infer<typeof engineError>;

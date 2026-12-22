@@ -177,8 +177,9 @@ export const testRequest = z.discriminatedUnion('kind', [
     kind: z.literal(nested),
     against: z.strictObject({ runId: name, spec: modelSpec, pipelineHash: sha256, recipeHash: sha256 }),
   }),
-  // Whether the fixed and random effects estimates differ, on either one's model (P2.2).
-  z.strictObject({ kind: z.literal(hausman) }),
+  // Whether the fixed and random effects estimates differ, on either one's model (P2.2). time: the frame's name of the
+  // panel's time column, whose period dummies the comparison leaves out; absent when none is declared.
+  z.strictObject({ kind: z.literal(hausman), time: name.optional() }),
 ]);
 export type TestRequest = z.infer<typeof testRequest>;
 

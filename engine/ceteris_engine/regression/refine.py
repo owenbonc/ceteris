@@ -10,7 +10,7 @@ from statsmodels.regression.linear_model import RegressionResultsWrapper
 
 from .. import EngineError
 from ..contracts import ColumnRecipe, HelperRequest, HelperResult, ModelSpec, TermRecipe, TestRequest, TestResult
-from .estimate import Conclusion, Fit, conclusion, extra_gap, fit, inference_df, listed, sample, wald
+from .estimate import Conclusion, Fit, conclusion, extra_gap, fit, inference_df, listed, wald
 
 
 class Weighted(TypedDict):
@@ -134,8 +134,11 @@ def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None) ->
 def restriction_test(frame: pd.DataFrame, spec: ModelSpec, test: TestRequest, *, small_sample: bool) -> TestResult:
     """A joint Wald F, a t test of a linear combination (with the one-sided p in test's direction) or several
     restrictions together, under spec's SE type with the classical version beside it and HC3 when follows_hc3."""
-    f = fit(frame, spec, small_sample=small_sample)
-    se = spec["se"]
+    return test_of(fit(frame, spec, small_sample=small_sample), spec["se"], test)
+
+
+def test_of(f: Fit, se: str, test: TestRequest) -> TestResult:
+    """restriction_test on a fitted model, whichever estimator fitted it."""
     if test["kind"] == "linear":
         return _t_test(f, se, test, test.get("direction"))
     if test["kind"] == "restrictions":
@@ -166,6 +169,23 @@ def nested_test(
 ) -> TestResult:
     """F test of spec's extra terms over smaller_spec, on spec's sample; the reading says when the smaller run used
     more rows. Raises EngineError("bad-request") when the runs don't nest, saying why."""
+
+    def fitted(frame: pd.DataFrame, spec: ModelSpec) -> Fit:
+        return fit(frame, spec, small_sample=small_sample)
+
+    return nested_test_of(fitted, frame, spec, smaller, smaller_spec, against=against)
+
+
+def nested_test_of(
+    fitted: Callable[[pd.DataFrame, ModelSpec], Fit],
+    frame: pd.DataFrame,
+    spec: ModelSpec,
+    smaller: pd.DataFrame,
+    smaller_spec: ModelSpec,
+    *,
+    against: str,
+) -> TestResult:
+    """nested_test on runs that fitted estimates."""
     if smaller_spec["outcome"] != spec["outcome"]:
         raise EngineError("bad-request", "The runs explain different outcomes, so an F test can't compare them.")
     lacking = [term for term in smaller_spec["regressors"] if term not in spec["regressors"]]
@@ -184,8 +204,8 @@ def nested_test(
         )
     if not extra:
         raise EngineError("bad-request", "The runs have the same terms, so there is no difference to test.")
-    small_n = len(sample(smaller, smaller_spec).endog)
-    f = fit(frame, spec, small_sample=small_sample)
+    small_n = len(fitted(smaller, smaller_spec).sample.endog)
+    f = fitted(frame, spec)
     rows = f.sample.exog.index.intersection(smaller.index)
     for name in [spec["outcome"], *smaller_spec["regressors"]]:
         here, there = frame.loc[rows, name], smaller.loc[rows, name]
@@ -290,6 +310,19 @@ def helper(
     in the outcome's own units, never a percentage, at a value of by too. A term reads by its recipe, built in Model
     (recipes) or a loaded column's (columns, by frame name, 5.1)."""
     f = fit(frame, spec, small_sample=small_sample)
+    return reading_of(f, frame, spec, request, recipes=recipes, columns=columns)
+
+
+def reading_of(
+    f: Fit,
+    frame: pd.DataFrame,
+    spec: ModelSpec,
+    request: HelperRequest,
+    *,
+    recipes: list[TermRecipe],
+    columns: dict[str, ColumnRecipe],
+) -> HelperResult:
+    """helper on a fitted model, whichever estimator fitted it."""
     exog = f.sample.exog
     absent = [request[key] for key in ("term", "square", "interaction") if key in request and request[key] not in exog]
     if absent:
@@ -303,7 +336,7 @@ def helper(
 
     logs = {name for name, recipe in built.items() if recipe["kind"] == "log"}
     form = _LOG_FORMS.get((spec["outcome"] in logs, term in logs))
-    gap = extra_gap(exog, term, recipes=recipes, columns=columns)
+    gap = extra_gap(f, frame, spec, term, recipes=recipes, columns=columns)
 
     def reading(weights: dict[str, float]) -> dict:
         """The combination; with a logged outcome and term in levels, also its exact percentage change; with only
