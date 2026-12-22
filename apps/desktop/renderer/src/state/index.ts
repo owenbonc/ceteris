@@ -202,7 +202,6 @@ function reader<T>(read: () => Promise<T>): () => Promise<T> {
       throw error;
     }));
 }
-// The settings main last read or saved, which a change it fails to save goes back to.
 let settingsSaved: Settings | null = null;
 const readSettings = reader(async () => {
   const settings = await api().invoke('settings:get');
