@@ -637,7 +637,6 @@ describe('a 100,000 by 50 file (criterion 2)', () => {
     const started = performance.now();
     const meta = await client(noRestore).request('loadDataset', { name: `large.${format}`, format, bytes });
     const seconds = (performance.now() - started) / 1000;
-    console.info(`100,000 by 50 as ${format}: ${seconds.toFixed(1)} s of ${String(limit)} s`);
     expect(meta).toMatchObject({ rows: 100_000, format });
     expect(meta.columns.map((c) => c.kind)).toEqual(expect.arrayContaining(['numeric', 'binary', 'categorical', 'text']));
     expect(meta.columns).toHaveLength(50);

@@ -235,6 +235,10 @@ describe('planned or exploratory (5.4)', () => {
     expect(estimandMarking(back.log, 't2')).toEqual(afterT1);
     const emptied = looked((s) => s.estimand('t2', 2)).set('t2', 5, { focus: null });
     expect(estimandMarking(emptied.log, 't2')).toEqual(afterT1);
+    // Still empty on the dataset it then picks, it isn't set there before the look.
+    const moved = new Story().dataset().dataset(fresh, 1).estimand('t1', 2).estimand('t2', 2, hash('e')).set('t2', 2, { focus: null });
+    moved.apply(pickDataset(moved.project, { threadId: 't2', dataset: hash('a'), now: at(2) })).run('t1', 'A', educ, 3).lock('t1', 'A', 4);
+    expect(estimandMarking(moved.log, 't2')).toEqual(afterT1);
   });
 
   it('P2.1: its own look, and another’s after it was set, leave an estimand planned', () => {

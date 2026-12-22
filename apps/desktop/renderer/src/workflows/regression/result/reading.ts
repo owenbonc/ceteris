@@ -72,9 +72,9 @@ export function percentTooLarge(helpers: Size['helpers'], focus: string): boolea
 
 /**
  * "+8.21% wage per one more educ", "+9.45% wage per one more educ at female = 0, +8.66% at female = 1", or "−0.297 lwage
- * for female = 1 against female = 0, other things equal", or for a product of two 0/1 variables "The gap between
- * married = 1 and married = 0 is 0.301 lwage lower at female = 1 than at female = 0, other things equal": the size of the effect in plain units, before its significance
- * (5.7, section 10).
+ * for female = 1 against female = 0, other things equal", or for an extra gap "The gap between married = 1 and
+ * married = 0 is 0.301 lwage lower at female = 1 than at female = 0, other things equal": the size of the effect in
+ * plain units, before its significance (5.7, section 10).
  */
 export function sizeOf({ coef, helpers, focus, outcome, level, focusLevel, binary, gap }: Size): string {
   const helper = leading(helpers, focus);

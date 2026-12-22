@@ -84,17 +84,17 @@ export function modelLabel(log: LogEntry[], threadId: string): ModelLabel | null
  * stands on: the log's end while its page has yet to hold them all.
  */
 function setAt(log: LogEntry[], threadId: string): number {
-  let at = log.length;
+  let at = 0;
   let held: Extract<LogEntry, { type: 'estimandDefined' }> | undefined;
   for (const [index, entry] of log.entries()) {
-    if (entry.type === 'datasetPicked' && entry.threadId === threadId && held) at = index;
-    if (entry.type !== 'estimandDefined' || entry.threadId !== threadId) continue;
+    if (!('threadId' in entry) || entry.threadId !== threadId) continue;
+    if (entry.type === 'datasetPicked') at = index;
     // The same two again is a question emptied and written anew, which is only its wording.
-    if (held && sameRef(held.outcome, entry.outcome) && sameRef(held.focus, entry.focus)) continue;
+    if (entry.type !== 'estimandDefined' || (held && sameRef(held.outcome, entry.outcome) && sameRef(held.focus, entry.focus))) continue;
     held = entry;
-    at = entry.outcome && entry.focus ? index : log.length;
+    at = index;
   }
-  return at;
+  return held?.outcome && held.focus ? at : log.length;
 }
 
 export function estimandMarking(log: LogEntry[], threadId: string): EstimandMarking {
