@@ -7,7 +7,7 @@ from reference import EXAMPLE_76, FEMALE_MARRIED, MODEL_714, PANEL, close, examp
 from scipy import stats
 
 from ceteris_engine import EngineError, protocol
-from ceteris_engine.regression.estimate import estimate
+from ceteris_engine.regression.estimate import estimate, fit, wald
 from ceteris_engine.regression.refine import helper, nested_test, restriction_test
 from ceteris_engine.terms import build_terms
 
@@ -83,6 +83,15 @@ def test_a_joint_f_of_the_year_and_its_square_is_the_one_of_the_centred_year(woo
     result = restriction_test(panel, model, test, small_sample=False)
     reference = native(middle, "lwage", test["terms"], se, groups=panel.nr.to_numpy()).f_test("year = 0, yearsq = 0")
     assert result["statistic"] == pytest.approx(float(np.squeeze(reference.fvalue)), rel=1e-6)
+
+
+def test_a_covariance_too_short_for_the_test_is_refused_whatever_the_caller_knows_of_its_clusters():
+    frame = pay(1).assign(two=lambda f: f.firm < 2)
+    events = {f"event{i}": (frame.two & (frame.index % 10 == i)).astype(int) for i in range(3)}
+    model = spec("cluster", [*events], "score") | {"clusterBy": "firm"}
+    fitted = fit(frame.assign(**events), model, small_sample=False).model
+    with pytest.raises(EngineError, match="Too few rows"):
+        wald(fitted, np.eye(4)[-3:])
 
 
 def test_a_joint_f_the_clusters_cannot_give_is_refused_rather_than_shortened(wooldridge_data):

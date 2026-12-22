@@ -227,28 +227,52 @@ def conclusion(p: float, hc3: dict | None, se: str) -> Conclusion:
     )
 
 
+class _Tested(NamedTuple):
+    """Restrictions on a model fitted on an orthonormal basis of its regressors, where neither a regressor's scale nor
+    its correlation with the others costs precision: basis' coefficients equal mix'^-1 values."""
+
+    regressors: np.ndarray
+    basis: np.ndarray
+    mix: np.ndarray
+
+
+def _tested(exog: np.ndarray, restrictions: np.ndarray) -> _Tested:
+    sizes = np.linalg.norm(exog, axis=0)
+    regressors, r = np.linalg.qr(exog / sizes)
+    return _Tested(regressors, *np.linalg.qr(solve_triangular(r, (restrictions / sizes).T, trans="T")))
+
+
 def too_few_clusters(
     results: RegressionResultsWrapper, restrictions: np.ndarray, groups: np.ndarray | None
 ) -> EngineError | None:
     """The refusal of restrictions the clusters can't test together, or None. groups: each row's cluster, None unless
-    the SEs are clustered. The tested terms' own scores, summed by cluster, must span as many directions as there are
-    restrictions: three dummies that are 1 for two units only span one, and their F is huge whatever the data. The full
-    covariance's rank can't tell, since the other coefficients' variance fills what is missing with next to nothing."""
+    the SEs are clustered.
+
+    Three effects that only two units' rows identify leave those two units' scores to measure them, which span one
+    direction, so their F is huge whatever the data. The full covariance's rank can't tell, since the other
+    coefficients' variance fills what is missing with next to nothing. So the clusters whose scores leave some direction
+    of the model unmeasured are found, and the restrictions only their rows identify are judged on the directions only
+    their rows identify. All of it is in the space the regressors span, so no choice of base group or units counts."""
     if groups is None or len(restrictions) < 2:
         return None
-    tested = np.flatnonzero(restrictions.any(axis=0))
-    q, r = np.linalg.qr(results.model.exog[:, tested])
-    # An orthonormal basis of the restrictions, so neither the terms' scales nor their correlation counts.
-    basis = q @ np.linalg.qr(np.linalg.solve(r.T, restrictions[:, tested].T))[0]
-    scores = basis * np.asarray(results.resid)[:, None]
-    summed = pd.DataFrame(scores).groupby(groups).sum().to_numpy()
-    if np.linalg.matrix_rank(summed, tol=_NO_SCORE * np.linalg.norm(scores, 2)) == len(restrictions):
+    q, basis, _ = _tested(results.model.exog, restrictions)
+    scores = q * np.asarray(results.resid)[:, None]
+    summed = pd.DataFrame(scores).groupby(groups).sum().to_numpy() / np.linalg.norm(scores, 2)
+    _, spread, directions = np.linalg.svd(np.linalg.qr(summed, mode="r"))
+    unmeasured = directions[(spread > _NO_SCORE).sum() :]
+    within = np.linalg.norm(q @ unmeasured.T, axis=1) > _NO_SCORE
+    own = q[np.isin(groups, groups[within])]
+    share, directions = np.linalg.eigh(own.T @ own)
+    alone = directions[:, share >= SELF_FIT]
+    tested = alone @ alone.T @ basis
+    if np.linalg.matrix_rank(summed @ tested, tol=_NO_SCORE) == np.linalg.matrix_rank(tested, tol=_NO_SCORE):
         return None
+    names = [results.model.exog_names[i] for i in np.flatnonzero(restrictions.any(axis=0))]
     return EngineError(
         "too-few-clusters",
-        f"{listed([results.model.exog_names[i] for i in tested])} vary in too few of the groups the SEs are clustered "
-        "by to be tested together, as when several dummies are 1 for the same two units only, so the F statistic would "
-        "mean nothing. Test fewer of them together, or use classical SEs.",
+        f"{listed(names)} vary in too few of the groups the SEs are clustered by to be tested together, as when "
+        "several dummies are 1 for the same two units only, so the F statistic would mean nothing. Test fewer of them "
+        "together, or use classical SEs.",
     )
 
 
@@ -264,13 +288,10 @@ def wald(
     low a rank for that many restrictions."""
     if refusal := too_few_clusters(results, restrictions, groups):
         raise refusal
-    # The same model fitted on an orthonormal basis of its regressors: statsmodels inverts the restrictions' covariance
-    # by a pseudo-inverse, which drops a restriction where regressors differ widely in scale or are nearly collinear.
-    model = results.model
-    sizes = np.linalg.norm(model.exog, axis=0)
-    regressors, r = np.linalg.qr(model.exog / sizes)
-    basis, mix = np.linalg.qr(solve_triangular(r, (restrictions / sizes).T, trans="T"))
-    fitted = results.refit(pd.DataFrame(regressors, results.resid.index, model.exog_names))
+    # statsmodels inverts the restrictions' covariance by a pseudo-inverse, which drops a restriction where regressors
+    # differ widely in scale or are nearly collinear, so the same model is fitted again where they don't.
+    regressors, basis, mix = _tested(results.model.exog, restrictions)
+    fitted = results.refit(pd.DataFrame(regressors, results.resid.index, results.model.exog_names))
     covariance = basis.T @ fitted.cov_params().to_numpy() @ basis
     if np.linalg.matrix_rank(covariance, rtol=_NO_VARIANCE, hermitian=True) < len(mix):
         raise EngineError(

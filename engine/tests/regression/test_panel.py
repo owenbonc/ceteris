@@ -620,6 +620,60 @@ def test_a_simulated_event_study_of_two_treated_units_never_reports_its_joint_f(
         assert refused(answered, kind, frame, spec, {"kind": "joint", "terms": EVENTS}).kind == "too-few-clusters"
 
 
+def two_groups(rng: np.random.Generator, few: int) -> pd.DataFrame:
+    """40 units of pure noise over 8 periods, the first few units a group of their own, with each period's effect on
+    either group (few_ and many_), the period dummies (all_) and two controls."""
+    frame = pd.DataFrame({"nr": np.repeat(np.arange(40), 8), "year": np.tile(np.arange(8), 40)})
+    small = frame.nr < few
+    periods = {
+        f"{group}_{t}": (rows & (frame.year == t)).astype(int)
+        for group, rows in {"few": small, "many": ~small, "all": small | ~small}.items()
+        for t in range(1, 8)
+    }
+    noise = {name: rng.normal(size=320) for name in ("lwage", "union", "married")}
+    return frame.assign(few=small.astype(int), many=(~small).astype(int), **periods, **noise)
+
+
+@pytest.mark.parametrize("kind", ["ols", "fe", "re"])
+@pytest.mark.parametrize(("few", "gives"), [(2, False), (3, False), (4, True), (20, True)])
+def test_a_clustered_joint_test_doesnt_depend_on_which_group_is_the_base(kind, few, gives):
+    """The few units' effects in the last three periods, as their own dummies or, with them as the base group, as the
+    period dummies beside the other units' dummies: one model and the same three coefficients. Rescaled regressors are
+    the same model too."""
+    rng = np.random.default_rng(5)
+    level = {"few": [] if kind == "fe" else ["few"], "all": [] if kind == "fe" else ["many"]}
+    for _ in range(5):
+        frame, answers = two_groups(rng, few), []
+        for base in ("few", "all"):
+            tested = [f"{base}_{t}" for t in (5, 6, 7)]
+            effects = [f"{group}_{t}" for group in (base, "many") for t in range(1, 8)]
+            spec = panel_spec(kind, ["union", "married", *level[base], *effects])
+            for scale in (1, 1e6, 1e-6):
+                scaled = frame.assign(union=frame.union * scale, **{tested[0]: frame[tested[0]] * scale})
+                test = {"kind": "joint", "terms": tested}
+                if gives:
+                    answers.append(answered(kind, scaled, spec, test)["statistic"])
+                else:
+                    assert refused(answered, kind, scaled, spec, test).kind == "too-few-clusters"
+        for answer in answers:
+            assert answer == pytest.approx(answers[0], rel=1e-6)
+
+
+@pytest.mark.parametrize("kind", ["ols", "fe", "re"])
+def test_a_joint_test_mixes_a_term_every_unit_has_with_ones_too_few_have(kind):
+    """What each group's units can give is judged apart: a term every unit varies in, or a group with units to spare,
+    never makes up for three effects of two units."""
+    frame = two_groups(np.random.default_rng(6), 2)
+    other = (frame.nr >= 20) & (frame.nr < 26)
+    frame = frame.assign(**{f"other_{t}": (other & (frame.year == t)).astype(int) for t in (6, 7)})
+    periods, few, others = [f"all_{t}" for t in range(1, 8)], ["few_5", "few_6", "few_7"], ["other_6", "other_7"]
+    spec = panel_spec(kind, ["union", "married", *periods, *few, *others])
+    for terms in (few, ["union", *few], [*few, *others], few[:2]):
+        assert refused(answered, kind, frame, spec, {"kind": "joint", "terms": terms}).kind == "too-few-clusters"
+    for terms in (["union", "married"], ["union", "few_5"], others, periods):
+        assert answered(kind, frame, spec, {"kind": "joint", "terms": terms})["statistic"] > 0
+
+
 @pytest.mark.parametrize("kind", ["ols", "fe", "re"])
 def test_a_clustered_test_the_units_can_make_is_the_wald_f(wagepan, kind):
     """Four treated workers are enough for three effects, and calendar years beside their squares, correlated all but

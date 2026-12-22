@@ -303,7 +303,9 @@ def test_a_clustered_f_the_units_cannot_give_is_left_out_or_refused_by_the_scrip
     frame = wooldridge_data("wagepan")
     treated = frame.nr.isin(frame.nr.unique()[:2])
     events = {f"event{y}": (treated & (frame[f"d{y}"] == 1)) * 1 for y in (83, 84, 85)}
-    data = f.dataset("events.csv", "csv", frame.assign(**events).to_csv(index=False).encode())
+    # The same three effects with the two workers as the base group: the year dummies beside everyone else's.
+    others = {f"other{y}": (~treated & (frame[f"d{y}"] == 1)) * 1 for y in (83, 84, 85)}
+    data = f.dataset("events.csv", "csv", frame.assign(**events, **others).to_csv(index=False).encode())
     thread = f.thread(data, {"column": "union"}, small_sample=False)
     for kind in ("ols", "fe", "re"):
         spec = panel_spec(kind, ["union", "expersq", *events])
@@ -312,11 +314,13 @@ def test_a_clustered_f_the_units_cannot_give_is_left_out_or_refused_by_the_scrip
         assert f.expected[run["id"]]["result"]["f"]["kind"] == "too-few-clusters"
     check(f)
     assert "no overall F" in printed(f)
-    run["tests"].append({"kind": "joint", "terms": [*events]})
-    (tmp_path / "analysis.py").write_text(export_python(f.project))
-    done = subprocess.run([sys.executable, "-I", "analysis.py"], cwd=tmp_path, capture_output=True, text=True)
-    assert done.returncode != 0
-    assert "ValueError: The tested terms vary in too few clusters" in done.stderr
+    for effects, terms in (([*events], [*events]), (["d83", "d84", "d85", *others], ["d83", "d84", "d85"])):
+        run["spec"] = spec | {"regressors": ["union", "expersq", *effects]}
+        run["tests"] = [{"kind": "joint", "terms": terms}]
+        (tmp_path / "analysis.py").write_text(export_python(f.project))
+        done = subprocess.run([sys.executable, "-I", "analysis.py"], cwd=tmp_path, capture_output=True, text=True)
+        assert done.returncode != 0
+        assert "ValueError: The tested terms vary in too few clusters" in done.stderr
 
 
 def test_the_script_gives_the_joint_f_of_regressors_of_very_different_scale(tmp_path):

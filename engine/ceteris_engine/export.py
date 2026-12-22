@@ -308,18 +308,32 @@ def df(results):
     return int(getattr(results, "df_resid_inference", results.df_resid))
 
 
+def tested(x, matrix):
+    """An orthonormal basis of the regressors x, that of the restrictions in its terms, and what turns the restrictions'
+    values into the basis's."""
+    sizes = np.linalg.norm(x, axis=0)
+    regressors, r = np.linalg.qr(x / sizes)
+    return regressors, *np.linalg.qr(solve_triangular(r, (matrix / sizes).T, trans="T"))
+
+
 def too_few_clusters(results, matrix, groups):
-    """Whether the tested terms vary in too few clusters for these restrictions to be tested together: their own
-    scores, summed by cluster, span fewer directions than there are restrictions, and the F would be huge whatever the
-    data. groups: each row's cluster, None unless the SEs are clustered."""
+    """Whether the terms vary in too few clusters for these restrictions to be tested together, as three dummies that
+    are 1 for the same two units do: the scores of the clusters whose rows alone identify some of the restrictions span
+    fewer directions than those restrictions, and the F would be huge whatever the data. groups: each row's cluster,
+    None unless the SEs are clustered."""
     if groups is None or len(matrix) < 2:
         return False
-    tested = np.flatnonzero(matrix.any(axis=0))
-    q, r = np.linalg.qr(results.model.exog[:, tested])
-    basis = q @ np.linalg.qr(np.linalg.solve(r.T, matrix[:, tested].T))[0]
-    scores = basis * np.asarray(results.resid)[:, None]
-    summed = pd.DataFrame(scores).groupby(groups).sum().to_numpy()
-    return bool(np.linalg.matrix_rank(summed, tol=1e-8 * np.linalg.norm(scores, 2)) < len(matrix))
+    q, basis, _ = tested(results.model.exog, matrix)
+    scores = q * np.asarray(results.resid)[:, None]
+    summed = pd.DataFrame(scores).groupby(groups).sum().to_numpy() / np.linalg.norm(scores, 2)
+    _, spread, directions = np.linalg.svd(np.linalg.qr(summed, mode="r"))
+    unmeasured = directions[(spread > 1e-8).sum() :]
+    within = np.linalg.norm(q @ unmeasured.T, axis=1) > 1e-8
+    own = q[np.isin(groups, groups[within])]
+    share, directions = np.linalg.eigh(own.T @ own)
+    alone = directions[:, share >= 1 - 1e-8]
+    theirs = alone @ alone.T @ basis
+    return bool(np.linalg.matrix_rank(summed @ theirs, tol=1e-8) < np.linalg.matrix_rank(theirs, tol=1e-8))
 
 
 def clusters(run):
@@ -332,11 +346,8 @@ def wald(results, matrix, values=None, groups=None):
     drops a restriction where regressors differ widely in scale or are nearly collinear."""
     if too_few_clusters(results, matrix, groups):
         raise ValueError("The tested terms vary in too few clusters to be tested together under clustered SEs.")
-    model = results.model
-    sizes = np.linalg.norm(model.exog, axis=0)
-    regressors, r = np.linalg.qr(model.exog / sizes)
-    basis, mix = np.linalg.qr(solve_triangular(r, (matrix / sizes).T, trans="T"))
-    fitted = results.refit(pd.DataFrame(regressors, results.resid.index, model.exog_names))
+    regressors, basis, mix = tested(results.model.exog, matrix)
+    fitted = results.refit(pd.DataFrame(regressors, results.resid.index, results.model.exog_names))
     target = np.zeros(len(mix)) if values is None else solve_triangular(mix, values, trans="T")
     test = fitted.f_test((basis.T, target))
     return {"statistic": float(np.squeeze(test.fvalue)), "p": float(test.pvalue)}
