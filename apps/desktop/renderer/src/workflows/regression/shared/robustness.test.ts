@@ -38,6 +38,12 @@ describe('the robustness summary (criterion 14)', () => {
     expect(robustnessSummary(main, [coef(0.03, 0.06, true)])).toEqual({ lead: 'Holds in 1 of 1 alternative:', rest: 'same sign, significant at 5%', holds: [true] });
   });
 
+  test('P2.2: a panel estimator’s row, clustered by unit, is judged by its own p beside a main model under another SE type', () => {
+    // The engine gives fixed and random effects no HC3, so their conclusion is their own p's verdict.
+    expect(robustnessSummary(coef(0.03, 0.01, true), [coef(0.03, 0.2, false, false, 'cluster'), coef(0.02, 0.01, true, true, 'cluster')])?.holds).toEqual([false, true]);
+    expect(robustnessSummary(coef(0.03, 0.01, true, true, 'cluster'), [coef(0.03, 0.2, false, false, 'cluster')])?.holds).toEqual([false]);
+  });
+
   test('no rows, no line', () => {
     expect(robustnessSummary(coef(1, 0.01, true), [])).toBeNull();
   });

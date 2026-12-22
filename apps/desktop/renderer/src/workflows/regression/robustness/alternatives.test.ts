@@ -1,6 +1,6 @@
 import type { ModelSpec } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
-import { automaticRows } from './alternatives';
+import { automaticRows, rowsLeftOut } from './alternatives';
 
 const main: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'educsq', 'exper', 'tenure', 'tenursq'], estimator: { kind: 'ols' }, se: 'HC1' };
 const built = (term: string) => new Set(term === 'tenure' ? ['tenure', 'tenursq'] : term === 'exper' ? ['exper', 'educXexper'] : [term]);
@@ -42,5 +42,90 @@ describe('the rows the app fills in (5.8)', () => {
   test('rows already in the table are not filled in again', () => {
     const all = automaticRows({ ...inputs, influential: [3], debatable: [['tenure']] }, [main]);
     expect(automaticRows({ ...inputs, influential: [3], debatable: [['tenure']] }, [main, ...all.map((r) => r.spec)])).toEqual([]);
+  });
+});
+
+describe('the standard rows on a declared panel (P2.2, P2-10)', () => {
+  const byUnit = { se: 'cluster', clusterBy: 'nr' } as const;
+  const equation = { outcome: 'lwage', regressors: ['union', 'educ', 'black', 'married'] };
+  const pooled: ModelSpec = { ...equation, estimator: { kind: 'ols' }, ...byUnit };
+  const fixed: ModelSpec = { ...equation, regressors: ['union', 'married'], estimator: { kind: 'fe', unit: 'nr' }, ...byUnit };
+  const random: ModelSpec = { ...equation, estimator: { kind: 're', unit: 'nr' }, ...byUnit };
+  const panel = { unit: 'nr', fixedCantEstimate: new Set(['educ', 'black']), repeats: 0 };
+  const on = (main: ModelSpec, change: Partial<Parameters<typeof automaticRows>[0]> = {}) => ({ ...inputs, main, focusTerms: new Set(['union']), panel, ...change });
+  const specs = (...args: Parameters<typeof on>) => automaticRows(on(...args), [args[0]]).map((row) => row.spec);
+
+  test('pooled OLS: its other SE types, without the influential points, then fixed and random effects clustered by unit', () => {
+    expect(specs(pooled, { influential: [4] })).toEqual([
+      ...(['classical', 'HC0', 'HC1', 'HC2', 'HC3'] as const).map((se) => ({ ...equation, estimator: { kind: 'ols' }, se })),
+      { ...pooled, excludeRows: [4] },
+      fixed,
+      random,
+    ]);
+    expect(automaticRows(on(pooled), [pooled]).every((row) => row.standard)).toBe(true);
+  });
+
+  test('pooled OLS under other SEs also has them clustered by the unit, which answers the grouping question', () => {
+    const rows = specs({ ...equation, estimator: { kind: 'ols' }, se: 'HC1' }, { grouping: 'industry' });
+    expect(rows).toContainEqual(pooled);
+    expect(rows.filter((spec) => spec.se === 'cluster' && spec.clusterBy === 'industry')).toEqual([]);
+  });
+
+  test('fixed effects: its classical SEs, random effects and pooled OLS clustered by unit, and no row without influential points', () => {
+    expect(specs(fixed, { influential: [4], grouping: 'industry' })).toEqual([
+      { ...equation, regressors: ['union', 'married'], estimator: { kind: 'fe', unit: 'nr' }, se: 'classical' },
+      { ...fixed, estimator: { kind: 're', unit: 'nr' } },
+      { ...fixed, estimator: { kind: 'ols' } },
+    ]);
+  });
+
+  test('random effects: its classical SEs, fixed effects without the controls it can’t estimate, and pooled OLS', () => {
+    expect(specs(random)).toEqual([{ ...equation, estimator: { kind: 're', unit: 'nr' }, se: 'classical' }, fixed, pooled]);
+  });
+
+  test('a panel model locked under classical SEs has the clustered ones as a row', () => {
+    const classical: ModelSpec = { outcome: 'lwage', regressors: ['union'], estimator: { kind: 're', unit: 'nr' }, se: 'classical' };
+    expect(specs(classical)[0]).toEqual({ ...classical, ...byUnit });
+  });
+
+  test('a panel model’s rows keep its own unit, whatever the dataset’s panel is now', () => {
+    expect(specs(fixed, { panel: { ...panel, unit: 'id' } })).toEqual(specs(fixed));
+    expect(specs(fixed, { panel: undefined })).toEqual(specs(fixed));
+  });
+
+  test('no fixed effects row when the variable of interest never changes within a unit, and the reason names it', () => {
+    const educ = on(pooled, { focusTerms: new Set(['educ', 'educsq']) });
+    expect(automaticRows(educ, [pooled]).map((row) => row.spec.estimator.kind)).not.toContain('fe');
+    expect(rowsLeftOut(educ)).toEqual([{ estimator: 'fe', why: 'focus-never-changes', terms: ['educ'] }]);
+    expect(automaticRows(educ, [pooled]).map((row) => row.spec.estimator.kind)).toContain('re');
+    expect(rowsLeftOut(on(pooled))).toEqual([]);
+    // On a fixed effects model there is no fixed effects row to leave out.
+    expect(rowsLeftOut(on(fixed, { focusTerms: new Set(['educ']) }))).toEqual([]);
+  });
+
+  test('neither panel estimator has a row while rows repeat a unit and period, and the reason counts them', () => {
+    const repeated = on(pooled, { panel: { ...panel, repeats: 6 } });
+    expect(new Set(automaticRows(repeated, [pooled]).map((row) => row.spec.estimator.kind))).toEqual(new Set(['ols']));
+    expect(rowsLeftOut(repeated)).toEqual([
+      { estimator: 'fe', why: 'repeated-periods', rows: 6 },
+      { estimator: 're', why: 'repeated-periods', rows: 6 },
+    ]);
+  });
+
+  test('the locked model is never one of its own rows, and is left as it was', () => {
+    for (const main of [pooled, fixed, random]) {
+      const before = structuredClone(main);
+      expect(automaticRows(on(main), [])).not.toContainEqual({ spec: main, standard: true });
+      expect(main).toEqual(before);
+    }
+  });
+
+  test('a debatable control’s row keeps a panel model’s estimator', () => {
+    const rows = automaticRows(on(random, { debatable: [['married']] }), [random]).filter((row) => !row.standard);
+    expect(rows.map((row) => row.spec)).toEqual([{ ...random, regressors: ['union', 'educ', 'black'] }]);
+  });
+
+  test('without a panel an OLS model has Phase 1’s rows alone', () => {
+    expect(new Set(automaticRows({ ...inputs, influential: [3] }, [main]).map((row) => row.spec.estimator.kind))).toEqual(new Set(['ols']));
   });
 });

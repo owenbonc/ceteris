@@ -1,7 +1,8 @@
 // The rows the app fills in under the locked model (5.8), each the locked model with one choice changed. The standard
 // rows: the other SE types, cluster-robust once the MLR.2 card names a grouping column, and without the influential
-// points the engine names. Then, the user's own choice, without each control marked debatable in the Bad controls card.
-import type { ModelSpec } from '@ceteris/contracts';
+// points the engine names; on a panel, the other estimators, and for a fixed or random effects model its other SEs and
+// those alone (P2.2). Then, the user's own choice, without each control marked debatable in the Bad controls card.
+import type { Estimator, ModelSpec } from '@ceteris/contracts';
 import { sameValue } from '@ceteris/project';
 
 export type Alternative = { spec: ModelSpec; standard: boolean };
@@ -21,22 +22,68 @@ type Inputs = {
   focusTerms: Set<string>;
   /** The terms built from a term, the term included. */
   builtFrom: (term: string) => Set<string>;
+  /**
+   * Absent on a dataset with no declared panel. unit: the declared unit in the model's frame. fixedCantEstimate: the
+   * regressors fixed effects can't estimate, which the engine flags as unitConstant. repeats: the rows that repeat a unit
+   * and period, while which neither panel estimator estimates.
+   */
+  panel?: { unit: string; fixedCantEstimate: ReadonlySet<string>; repeats: number };
 };
+
+/** A standard row that can't exist, and why. */
+export type LeftOutRow =
+  | { estimator: 'fe' | 're'; why: 'focus-never-changes'; terms: string[] }
+  | { estimator: 'fe' | 're'; why: 'repeated-periods'; rows: number };
 
 /** The rows to fill in, those already rows (taken) left out. */
 export function automaticRows(inputs: Inputs, taken: ModelSpec[]): Alternative[] {
   return [...standardRows(inputs), ...debatableRows(inputs)].filter((row) => !taken.some((spec) => sameValue(spec, row.spec)));
 }
 
-function standardRows({ main, hc3Shown, grouping, influential }: Inputs): Alternative[] {
+function standardRows(inputs: Inputs): Alternative[] {
+  const { main, hc3Shown, grouping, influential, panel } = inputs;
+  const estimators = estimatorRows(inputs).rows;
+  if (main.estimator.kind !== 'ols') return [otherSes(main, main.estimator.unit), ...estimators].map((spec) => ({ spec, standard: true }));
   const { outcome, regressors, estimator, excludeRows: excluded } = main;
   const base = { outcome, regressors, estimator, ...(excluded && { excludeRows: excluded }) };
   const types: ModelSpec[] = SE_TYPES.filter((se) => se !== main.se && !(se === 'HC3' && hc3Shown)).map((se) => ({ ...base, se }));
-  if (grouping !== null && !(main.se === 'cluster' && main.clusterBy === grouping)) types.push({ ...base, se: 'cluster', clusterBy: grouping });
+  // The declared unit answers the grouping question (P2.2).
+  const clusterBy = panel?.unit ?? grouping;
+  if (clusterBy !== null && !(main.se === 'cluster' && main.clusterBy === clusterBy)) types.push({ ...base, se: 'cluster', clusterBy });
   const excludeRows = [...new Set([...(main.excludeRows ?? []), ...influential])].sort((a, b) => a - b);
   const points = influential.length > 0 ? [{ ...main, excludeRows }] : [];
-  return [...types, ...points].map((spec) => ({ spec, standard: true }));
+  return [...types, ...points, ...estimators].map((spec) => ({ spec, standard: true }));
 }
+
+/** The other of a panel model's two SE types. */
+function otherSes({ outcome, regressors, estimator, se }: ModelSpec, unit: string): ModelSpec {
+  const base = { outcome, regressors, estimator };
+  return se === 'classical' ? { ...base, se: 'cluster', clusterBy: unit } : { ...base, se: 'classical' };
+}
+
+/** The locked equation under each other estimator, clustered by unit (P2.2), and those that can't be, with why. */
+function estimatorRows({ main, panel, focusTerms }: Inputs): { rows: ModelSpec[]; leftOut: LeftOutRow[] } {
+  const unit = main.estimator.kind === 'ols' ? panel?.unit : main.estimator.unit;
+  if (unit === undefined) return { rows: [], leftOut: [] };
+  const rows: ModelSpec[] = [];
+  const leftOut: LeftOutRow[] = [];
+  const under = (estimator: Estimator, regressors = main.regressors) => {
+    rows.push({ outcome: main.outcome, regressors, estimator, se: 'cluster', clusterBy: unit });
+  };
+  for (const kind of ['fe', 're'] as const) {
+    if (kind === main.estimator.kind) continue;
+    const gone = kind === 'fe' ? main.regressors.filter((term) => panel?.fixedCantEstimate.has(term)) : [];
+    const terms = gone.filter((term) => focusTerms.has(term));
+    if (panel && panel.repeats > 0) leftOut.push({ estimator: kind, why: 'repeated-periods', rows: panel.repeats });
+    else if (terms.length > 0) leftOut.push({ estimator: kind, why: 'focus-never-changes', terms });
+    else under({ kind, unit }, main.regressors.filter((term) => !gone.includes(term)));
+  }
+  if (main.estimator.kind !== 'ols') under({ kind: 'ols' });
+  return { rows, leftOut };
+}
+
+/** The estimator rows P2.2 asks for that can't be filled in, each with its reason, for the table to say (P2-10). */
+export const rowsLeftOut = (inputs: Inputs): LeftOutRow[] => estimatorRows(inputs).leftOut;
 
 /**
  * The terms a row without the control leaves out: the control and the terms built from it (tenure takes tenursq). null
