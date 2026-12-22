@@ -10,9 +10,12 @@ import { isMissing, parseJson, readText, safeName, sha256, writeAtomic } from '.
 
 const results = z.record(z.string(), runResults);
 const where = z.strictObject({ path: z.string().min(1).nullable() });
+const unchecked = (cause: unknown) => new Error('Ceteris couldn’t read its own copy of this project, so it changed nothing. Try again.', { cause });
 const isTemporary = (name: string) => name.startsWith('.') && name.endsWith('.tmp');
 
 export type DataFile = { hash: string; name: string; bytes: Uint8Array };
+
+type Contents = { project: Project; log: Uint8Array; results: Uint8Array; data: DataFile[] };
 
 export type WorkingCopy = { project: Project; path: string | null; log: LogEntry[] };
 
@@ -38,6 +41,17 @@ export function workingCopies(userData: string) {
     if (text === null) throw new Error('This project has no working copy.');
     return parseJson(projectSchema, text, 'The working copy’s recipe.json');
   };
+  /** The copy's recipe, null when it is there but won't parse. A failed read is thrown: it says nothing of the recipe. */
+  const readable = async (projectId: string): Promise<Project | null> => {
+    const text = await readFile(file(projectId, 'recipe.json'), 'utf8').catch((error: unknown) => {
+      throw unchecked(error);
+    });
+    try {
+      return parseJson(projectSchema, text, 'The working copy’s recipe.json');
+    } catch {
+      return null;
+    }
+  };
   // Only a missing file is empty: any other read error fails the save, which keeps the working copy.
   const raw = (projectId: string, name: 'recipe.json' | 'log.jsonl' | 'results.json') =>
     readFile(file(projectId, name)).catch((error: unknown) => {
@@ -45,6 +59,9 @@ export function workingCopies(userData: string) {
       throw error;
     });
   const linked = async (projectId: string) => parseJson(where, (await readText(file(projectId, 'where.json'))) ?? '{"path":null}', 'where.json').path;
+
+  /** A copy's content as bytes, its recipe with the id blanked. */
+  const contentOf = (recipe: Project, log: Uint8Array, kept: Uint8Array) => Buffer.concat([Buffer.from(JSON.stringify({ ...recipe, id: '' })), log, kept]);
 
   /** Everything the copy stores, each checked by its schema as a .ctrs file's is on open; changes nothing on disk. */
   const stored = async (projectId: string) => {
@@ -57,21 +74,32 @@ export function workingCopies(userData: string) {
   return {
     dir,
     project,
+    readable,
     /** The path of the copy's .ctrs file, null until its first save. */
     linked,
-    /** recipe.json goes last, so a working copy without it was never finished and is ignored. */
-    exists: (projectId: string) => stat(file(projectId, 'recipe.json')).then(() => true, () => false),
+    /**
+     * recipe.json goes after the data, log and results, so a working copy without it was never finished and is ignored.
+     * Only a missing file is no copy: any other error is thrown, so a copy is never written over unseen.
+     */
+    exists: (projectId: string) =>
+      stat(file(projectId, 'recipe.json')).then(
+        () => true,
+        (error: unknown) => {
+          if (isMissing(error)) return false;
+          throw unchecked(error);
+        },
+      ),
 
     async create(created: Project): Promise<void> {
       await mkdir(path.join(dir(created.id), 'data'), { recursive: true });
       await writeAtomic(file(created.id, 'recipe.json'), JSON.stringify(created));
     },
 
-    /** Unpacks a .ctrs file's contents, keeping the log's bytes as they were so it only ever grows; saved: its path. */
-    async unpack(
-      { project: opened, log, results: kept, data }: { project: Project; log: Uint8Array; results: Uint8Array; data: DataFile[] },
-      saved: string | null,
-    ) {
+    /**
+     * Unpacks a .ctrs file's contents, keeping the log's bytes as they were so it only ever grows; saved: its path. The
+     * link goes last, so an unpack stopped midway over an old copy never leaves that copy linked to the file.
+     */
+    async unpack({ project: opened, log, results: kept, data }: Contents, saved: string | null) {
       const id = opened.id;
       await mkdir(path.join(dir(id), 'data'), { recursive: true });
       for (const { hash, name, bytes } of data) {
@@ -81,8 +109,8 @@ export function workingCopies(userData: string) {
       const ends = log.length === 0 || log.at(-1) === 0x0a;
       await writeAtomic(file(id, 'log.jsonl'), ends ? log : Buffer.concat([log, Buffer.from('\n')]));
       await writeAtomic(file(id, 'results.json'), kept);
-      await writeAtomic(file(id, 'where.json'), JSON.stringify({ path: saved }));
       await writeAtomic(file(id, 'recipe.json'), JSON.stringify(opened));
+      await writeAtomic(file(id, 'where.json'), JSON.stringify({ path: saved }));
     },
 
     async read(projectId: string): Promise<WorkingCopy> {
@@ -103,9 +131,13 @@ export function workingCopies(userData: string) {
 
     /** What names a kept copy: its recipe with the id blanked (raw when it won't parse), log and results, so a redone keep names the same id. */
     async content(projectId: string): Promise<Buffer> {
-      const recipe = await project(projectId).catch(() => null);
-      const named = recipe === null ? await raw(projectId, 'recipe.json') : Buffer.from(JSON.stringify({ ...recipe, id: '' }));
-      return Buffer.concat([named, await raw(projectId, 'log.jsonl'), await raw(projectId, 'results.json')]);
+      const recipe = await readable(projectId);
+      const [log, kept] = [await raw(projectId, 'log.jsonl'), await raw(projectId, 'results.json')];
+      return recipe === null ? Buffer.concat([await raw(projectId, 'recipe.json'), log, kept]) : contentOf(recipe, log, kept);
+    },
+
+    async holds({ project: opened, log, results: kept }: Contents): Promise<boolean> {
+      return (await this.content(opened.id)).equals(contentOf(opened, log, kept));
     },
 
     /**
@@ -131,6 +163,9 @@ export function workingCopies(userData: string) {
     write: (changed: Project) => writeAtomic(file(changed.id, 'recipe.json'), JSON.stringify(changed)),
 
     setPath: (projectId: string, saved: string) => writeAtomic(file(projectId, 'where.json'), JSON.stringify({ path: saved })),
+
+    /** Back to a copy with no file, which never opens in place of one; a removal, so it works on a full disk. */
+    clearPath: (projectId: string) => rm(file(projectId, 'where.json'), { force: true }),
 
     /** Appends, then fsyncs before resolving: the bridge's reveal waits on it (rule 5). */
     async appendLog(projectId: string, entries: LogEntry[]): Promise<void> {

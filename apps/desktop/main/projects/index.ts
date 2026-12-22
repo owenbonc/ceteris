@@ -1,5 +1,5 @@
 // Project files (5.11) and the recent list with its groups, which live in the settings folder (§7).
-import type { ChannelInput } from '@ceteris/contracts';
+import type { ChannelInput, Project } from '@ceteris/contracts';
 import { renameProject } from '@ceteris/project';
 import { dialog, shell, type BrowserWindow, type MessageBoxOptions, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import { randomUUID } from 'node:crypto';
@@ -25,7 +25,20 @@ const WRITE_FAILURES: Record<string, string> = {
   EACCES: 'Ceteris isn’t allowed to write there',
   EPERM: 'Ceteris isn’t allowed to write there',
   EROFS: 'Ceteris isn’t allowed to write there',
+  EBUSY: 'another program has the file open',
 };
+const why = (error: unknown): string => {
+  const code = error instanceof Error && 'code' in error ? String(error.code) : '';
+  return WRITE_FAILURES[code] ?? (error instanceof Error ? error.message : String(error));
+};
+
+/** Ceteris's own records of a project couldn't be written; wrote: the project file already written, null when it has none. */
+const unrecorded = (wrote: string | null, error: unknown, next: string) =>
+  new Error(`Ceteris ${wrote === null ? '' : `wrote ${path.basename(wrote)}, but `}couldn’t update its own records: ${why(error)}. Your project is still open${next}`, { cause: error });
+
+/** Why an open failed, then what it kept apart first: opening the file again finds nothing left to say it of. */
+const alsoKept = (error: unknown, apart: string | null) =>
+  apart === null ? error : new Error(`${(error instanceof Error ? error.message : String(error)).replace(/\.?$/, '.')} ${apart}`, { cause: error });
 
 /** The project and group handlers, and whether a project is open, which quitting must close first (5.11). */
 export function projectFiles({ userData, window, version }: ProjectContext): { handlers: ProjectHandlers; isOpen: () => boolean } {
@@ -71,9 +84,22 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     try {
       await writeCtrs(projectId, target, analysis, versions);
     } catch (error) {
-      const code = error instanceof Error && 'code' in error ? String(error.code) : '';
-      const why = WRITE_FAILURES[code] ?? (error instanceof Error ? error.message : String(error));
-      throw new Error(`Ceteris couldn’t write ${path.basename(target)}: ${why}. Your work is safe in Ceteris: use File › Save As to save it somewhere else.`, { cause: error });
+      throw new Error(`Ceteris couldn’t write ${path.basename(target)}: ${why(error)}. Your work is safe in Ceteris: use File › Save As to save it somewhere else.`, { cause: error });
+    }
+  }
+
+  /** Links a project to the file just written, lists it, and after a Save As unlinks its original; a failure says the file is there. */
+  async function recordSaved(project: Project, target: string, original: { id: string; path: string | null }): Promise<void> {
+    try {
+      await working.setPath(project.id, target);
+      await library.opened(project, target, now(), original.id);
+      if (project.id !== original.id) await working.clearPath(original.id);
+    } catch (error) {
+      const next =
+        project.id === original.id || original.path === null
+          ? ', with all your work: save it again.'
+          : ` as ${path.basename(original.path)}, with all your work: use File › Save As again to work in the new file.`;
+      throw unrecorded(target, error, next);
     }
   }
 
@@ -128,17 +154,15 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
    * once; says what was kept and where. The list is written first, so a failed write leaves the disk as it was.
    */
   async function keptApart(id: string): Promise<string> {
-    const recipe = await working.project(id).catch(() => null);
+    const recipe = await working.readable(id);
     const keptId = sha256(await working.content(id));
     const kept = recipe === null ? null : { ...recipe, id: keptId };
     if (await working.keptAs(id, keptId)) {
-      // The same crash left again: the copy already kept is this one.
-      await working.remove(id);
+      // The same crash left again: the copy already kept is this one, and what a failed removal leaves is unpacked over.
+      await working.clearPath(id);
+      await working.remove(id).catch(() => undefined);
     } else {
-      if (kept !== null) {
-        await library.opened(kept, null, now());
-        await library.fileWith(keptId, id);
-      }
+      if (kept !== null) await library.opened(kept, null, now(), id);
       await working.setAside(id, keptId, kept);
     }
     return kept === null
@@ -146,25 +170,42 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
       : `“${kept.name}” had changes in Ceteris that this file doesn’t, so Ceteris kept them as a separate project with no file, in the sidebar under the same name.`;
   }
 
-  /** The working copy a .ctrs file opens as (5.11, §7); enter: marks it open, inside its job. */
-  function opening(unpacked: Unpacked, file: string, enter: (id: string) => void): Promise<{ copy: WorkingCopy; warnings: string[] }> {
+  /**
+   * The working copy a .ctrs file opens as (5.11, §7); enter: marks it open, inside its job. undo: for an open that fails
+   * later, takes back what this one unpacked, so the file opens next time; a copy that was already there stays. apart:
+   * what was said of a copy kept apart, which a failed open must still say.
+   */
+  function opening(unpacked: Unpacked, file: string, enter: (id: string) => void): Promise<{ copy: WorkingCopy; warnings: string[]; undo: () => Promise<void>; apart: string | null }> {
     const { id } = unpacked.project;
-    const open = (copy: WorkingCopy, warnings: string[]) => {
+    const open = (copy: WorkingCopy, warnings: string[], undo = () => Promise.resolve(), apart: string | null = null) => {
       enter(id);
-      return { copy, warnings };
+      return { copy, warnings, undo, apart };
     };
     return inCopy(id, async () => {
       if (current === id) return open(await working.read(id), []);
-      const warnings: string[] = [];
+      const contents = { project: unpacked.project, log: unpacked.raw.log, results: unpacked.raw.results, data: unpacked.data };
+      let apart: string | null = null;
+      let same = false;
       if (await working.exists(id)) {
         const linked = await working.linked(id);
         if (linked !== null && (await located(linked)) === (await located(file))) {
           return open(await working.read(id), ['Ceteris restored the changes made to this project before it last closed unexpectedly.']);
         }
-        warnings.push(await keptApart(id));
+        same = linked === null && (await working.holds(contents));
+        if (!same) apart = await keptApart(id);
       }
-      await working.unpack({ project: unpacked.project, log: unpacked.raw.log, results: unpacked.raw.results, data: unpacked.data }, file);
-      return open({ project: unpacked.project, path: file, log: unpacked.log }, warnings);
+      const undo = async () => {
+        await working.clearPath(id).catch(() => undefined);
+        // A copy with the same content was there before, perhaps a project with no file, so it stays as one.
+        if (!same) await working.remove(id).catch(() => undefined);
+      };
+      try {
+        await working.unpack(contents, file);
+      } catch (error) {
+        await undo();
+        throw alsoKept(error, apart);
+      }
+      return open({ project: unpacked.project, path: file, log: unpacked.log }, apart === null ? [] : [apart], undo, apart);
     });
   }
 
@@ -217,9 +258,14 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         if (await working.exists(project.id)) throw new Error('That project already has a working copy, so Ceteris won’t start it over.');
         if (groupId !== null) await library.move(project.id, groupId);
         await working.create(project);
+        try {
+          await library.opened(project, null, now());
+        } catch (error) {
+          await working.remove(project.id).catch(() => undefined);
+          throw error;
+        }
+        current = project.id;
       });
-      current = project.id;
-      await library.opened(project, null, now());
     },
 
     'project:pick': pickProject,
@@ -229,7 +275,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         if (groupId !== null) await library.group(groupId);
         const unpacked = await unpack(await readFile(file));
         let before: string | null = null;
-        const { copy, warnings } = await opening(unpacked, file, (id) => {
+        const { copy, warnings, undo, apart } = await opening(unpacked, file, (id) => {
           before = current;
           current = id;
         });
@@ -245,7 +291,11 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         } catch (error) {
           // The renderer holds no session for a failed open, so main must not either.
           current = before;
-          throw error;
+          // A restore that got in first has the copy open now.
+          await inCopy(id, async () => {
+            if (current !== id) await undo();
+          });
+          throw alsoKept(error, apart);
         }
       }),
 
@@ -257,15 +307,14 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         .map(({ projectId, name, savedAt, refused }) => ({ projectId, name, savedAt, ...(refused !== undefined && { refused }) }));
     },
 
-    async 'project:restore'({ projectId }) {
-      const copy = await inCopy(projectId, async () => {
-        const read = await working.read(projectId);
+    'project:restore': ({ projectId }) =>
+      inCopy(projectId, async () => {
+        const copy = await working.read(projectId);
+        await library.opened(copy.project, copy.path, now());
+        const place = await library.place(projectId);
         current = projectId;
-        return read;
-      });
-      await library.opened(copy.project, copy.path, now());
-      return { ...copy, warnings: [], place: await library.place(projectId) };
-    },
+        return { ...copy, warnings: [], place };
+      }),
 
     async 'project:write'({ project }) {
       await inCopy(opened(project.id), () => working.write(project));
@@ -285,8 +334,10 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
           }
           const changed = await renamed(await readFile(entry.path), name);
           if (changed.project.id !== projectId) throw new Error('That file holds another project now, so Ceteris won’t rename it.');
+          // Asked before the file is written, so a copy that can't be checked leaves both names as they were.
+          const copied = await working.exists(projectId);
           await writeAtomic(entry.path, changed.bytes);
-          if (await working.exists(projectId)) await working.write(renameProject(await working.project(projectId), name));
+          if (copied) await working.write(renameProject(await working.project(projectId), name));
           return changed.project;
         });
         await library.wrote(next);
@@ -298,33 +349,31 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     'project:recordResults': ({ projectId, runId, results }) =>
       inCopy(opened(projectId), () => working.recordResults(projectId, runId, results)),
 
-    async 'project:save'({ projectId, as, analysis, versions }) {
-      const saved = await inCopy(opened(projectId), async () => {
+    // Which project is open moves last, once nothing can fail, so a rejected save leaves open the one the renderer holds.
+    'project:save': ({ projectId, as, analysis, versions }) =>
+      inCopy(opened(projectId), async () => {
         const { project, path: before } = await working.read(projectId);
         const target = !as && before !== null ? before : await chooseTarget(project.name);
         if (target === null) return null;
         // Saved as another file, it becomes a new project, so two files never share a working copy or a recent entry.
         const id = before === null || target === before ? projectId : randomUUID();
-        if (id !== projectId) await working.copy(projectId, { ...project, id });
+        const saved = { ...project, id };
         try {
+          if (id !== projectId) await working.copy(projectId, saved);
           await writeLinked(id, target, analysis, versions);
+          await recordSaved(saved, target, { id: projectId, path: before });
         } catch (error) {
-          // The write's failure is what the user must read; a copy a failed removal leaves is only offered back.
+          // The save's failure is what the user must read. Unlinked first, a copy a failed removal leaves never opens in place of the file.
+          if (target !== before) await working.clearPath(id).catch(() => undefined);
           if (id !== projectId) await working.remove(id).catch(() => undefined);
           throw error;
         }
-        await working.setPath(id, target);
         if (id !== projectId) {
-          await working.remove(projectId);
           current = id;
+          await working.remove(projectId).catch(() => undefined);
         }
-        return { path: target, projectId: id, project: { ...project, id } };
-      });
-      if (saved === null) return null;
-      await library.opened(saved.project, saved.path, now());
-      if (saved.projectId !== projectId) await library.fileWith(saved.projectId, projectId);
-      return { path: saved.path, projectId: saved.projectId };
-    },
+        return { path: target, projectId: id };
+      }),
 
     'project:exportPackage': ({ projectId, report, analysis, versions }) =>
       inCopy(opened(projectId), async () => {
@@ -347,20 +396,25 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
       }),
 
     async 'project:close'({ projectId, file, place }) {
-      const closed = await inCopy(projectId, async () => {
-        if (current !== projectId) return null;
+      await inCopy(projectId, async () => {
+        if (current !== projectId) return;
         const { project, path: linked } = await working.read(projectId);
         if (linked !== null) {
           if (file === null) throw new Error(`Ceteris didn’t write ${path.basename(linked)}: the close came without its script. Use File › Save, then close it again.`);
           await writeLinked(projectId, linked, file.analysis, file.versions);
-          await working.remove(projectId);
         }
+        try {
+          await library.opened(project, linked, now());
+          await library.closedAt(projectId, place);
+          // Unlinked while still open, so a copy a failed removal leaves never opens in place of the file.
+          if (linked !== null) await working.clearPath(projectId);
+        } catch (error) {
+          throw unrecorded(linked, error, ', with all your work: close it again.');
+        }
+        // Closed before the copy goes: a removal stopped midway must not leave a project open on half its files.
         current = null;
-        return { project, linked };
+        if (linked !== null) await working.remove(projectId).catch(() => undefined);
       });
-      if (closed === null) return;
-      await library.opened(closed.project, closed.linked, now());
-      await library.closedAt(projectId, place);
     },
   };
   return { handlers, isOpen: () => current !== null };
