@@ -122,7 +122,7 @@ export function markingNote(project: Project, log: LogEntry[], thread: Thread): 
       exploratory: true,
       icon: 'compass',
       text: after(
-        `Copied from ${quoted(project, marking.overlap.from)}: ${here} shares ${formatPercent(marking.overlap.share)} of its rows with ${there}, more than 10 percent, so it is no fresh test. The report will say so, and nothing is blocked.`,
+        `Copied from ${quoted(project, marking.overlap.from)} and asked on data that shares ${formatPercent(marking.overlap.share)} of its rows with ${there}, more than 10 percent, so it is no fresh test. The report will say so, and nothing is blocked.`,
       ),
     };
   }
@@ -135,6 +135,10 @@ export function markingNote(project: Project, log: LogEntry[], thread: Thread): 
   }
   if (thread.dataset === null) return null;
   if (!from || from.dataset === null) {
+    // Estimated, the page shows this note only when the project lost the run, which settled it whatever was still missing.
+    if (log.some((e) => e.type === 'run' && e.threadId === thread.id)) {
+      return { exploratory: false, icon: 'check', text: 'This estimand counts as planned, going by the log: its first estimate and every change since.' };
+    }
     const set = thread.estimand.text && thread.estimand.outcome && thread.estimand.focus;
     return {
       exploratory: false,

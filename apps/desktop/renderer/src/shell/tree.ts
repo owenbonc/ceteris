@@ -160,7 +160,7 @@ export function projectTree(project: Project, log: LogEntry[], route: Route): Pr
             ? null
             : 'after' in marking
               ? `Exploratory: set after seeing the result of “${questionText(marking.after)}”`
-              : `Exploratory: its data shares ${String(Math.round(marking.overlap.share * 100))}% of its rows with the data of “${questionText(marking.overlap.from)}”`,
+              : `Exploratory: copied from “${questionText(marking.overlap.from)}” and asked on data that shares ${String(Math.round(marking.overlap.share * 100))}% of its rows with the data it came from`,
         writing: !movedOn,
         steps: estimandStep.options.filter((s) => openSteps(thread).includes(s)),
         here: route.screen === 'estimand' && route.threadId === thread.id,

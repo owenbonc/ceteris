@@ -25,8 +25,8 @@ export function markingLine(marking: EstimandMarking, question: (threadId: strin
   if (marking.kind === 'exploratory')
     return 'after' in marking
       ? `Exploratory: set after seeing the result of “${question(marking.after)}”`
-      : `Exploratory: its data shares ${formatPercent(marking.overlap.share)} of its rows with the data of “${question(marking.overlap.from)}”`;
-  return 'uncompared' in marking ? `Planned: its rows couldn’t be compared with the data of “${question(marking.uncompared.from)}”` : 'Planned';
+      : `Exploratory: copied from “${question(marking.overlap.from)}” and asked on data that shares ${formatPercent(marking.overlap.share)} of its rows with the data it came from`;
+  return 'uncompared' in marking ? `Planned: copied from “${question(marking.uncompared.from)}”, and its rows couldn’t be compared with the data it came from` : 'Planned';
 }
 
 export function blockLine(block: CleanBlock): string {
