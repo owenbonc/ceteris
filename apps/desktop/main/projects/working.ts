@@ -10,6 +10,7 @@ import { isMissing, parseJson, readText, safeName, sha256, writeAtomic } from '.
 
 const results = z.record(z.string(), runResults);
 const where = z.strictObject({ path: z.string().min(1).nullable() });
+const unchecked = (cause: unknown) => new Error('Ceteris couldn’t read its own copy of this project, so it changed nothing. Try again.', { cause });
 const isTemporary = (name: string) => name.startsWith('.') && name.endsWith('.tmp');
 
 export type DataFile = { hash: string; name: string; bytes: Uint8Array };
@@ -40,6 +41,17 @@ export function workingCopies(userData: string) {
     if (text === null) throw new Error('This project has no working copy.');
     return parseJson(projectSchema, text, 'The working copy’s recipe.json');
   };
+  /** The copy's recipe, null when it is there but won't parse. A failed read is thrown: it says nothing of the recipe. */
+  const readable = async (projectId: string): Promise<Project | null> => {
+    const text = await readFile(file(projectId, 'recipe.json'), 'utf8').catch((error: unknown) => {
+      throw unchecked(error);
+    });
+    try {
+      return parseJson(projectSchema, text, 'The working copy’s recipe.json');
+    } catch {
+      return null;
+    }
+  };
   // Only a missing file is empty: any other read error fails the save, which keeps the working copy.
   const raw = (projectId: string, name: 'recipe.json' | 'log.jsonl' | 'results.json') =>
     readFile(file(projectId, name)).catch((error: unknown) => {
@@ -62,6 +74,7 @@ export function workingCopies(userData: string) {
   return {
     dir,
     project,
+    readable,
     /** The path of the copy's .ctrs file, null until its first save. */
     linked,
     /**
@@ -73,7 +86,7 @@ export function workingCopies(userData: string) {
         () => true,
         (error: unknown) => {
           if (isMissing(error)) return false;
-          throw new Error('Ceteris couldn’t read its own copy of this project, so it changed nothing. Try again.', { cause: error });
+          throw unchecked(error);
         },
       ),
 
@@ -118,7 +131,7 @@ export function workingCopies(userData: string) {
 
     /** What names a kept copy: its recipe with the id blanked (raw when it won't parse), log and results, so a redone keep names the same id. */
     async content(projectId: string): Promise<Buffer> {
-      const recipe = await project(projectId).catch(() => null);
+      const recipe = await readable(projectId);
       const [log, kept] = [await raw(projectId, 'log.jsonl'), await raw(projectId, 'results.json')];
       return recipe === null ? Buffer.concat([await raw(projectId, 'recipe.json'), log, kept]) : contentOf(recipe, log, kept);
     },

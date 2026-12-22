@@ -138,6 +138,13 @@ function checkFails(id: string) {
     return Promise.reject(Object.assign(new Error('EIO: i/o error, stat'), { code: 'EIO' }));
   }) as typeof stat);
 }
+/** One read of a working copy's recipe.json fails as a failing disk does: the nth from now, once. */
+function recipeReadFails(id: string, nth: number) {
+  const recipe = path.join(userData, 'working', id, 'recipe.json');
+  let reads = 0;
+  vi.mocked(readFile).mockImplementation(((target: string, ...rest: []) =>
+    target === recipe && ++reads === nth ? Promise.reject(Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' })) : fs.readFile(target, ...rest)) as typeof readFile);
+}
 /** The project's file changed outside Ceteris's folder, as on another computer. */
 async function renamedElsewhere(file: string, name: string) {
   const files = await unzipped(file);
@@ -914,6 +921,24 @@ describe('the working copy', () => {
     expect(await readFile(path.join(userData, 'working', aside, 'recipe.json'), 'utf8')).toBe('{"id":');
   });
 
+  it.each([1, 2])('stays as it was when read %i of its recipe fails as another file opens, and is kept apart once it can be read', async (nth) => {
+    const other = await crashed();
+    const copy = () => Promise.all(['recipe.json', 'where.json', 'log.jsonl', 'results.json'].map((name) => readFile(path.join(userData, 'working', 'p1', name))));
+    const [before, listed] = [await copy(), await readFile(list())];
+    recipeReadFails('p1', nth);
+    await expect(invoke('project:open', { path: other, groupId: null, versions })).rejects.toThrow(UNCHECKED);
+    expect(projects.isOpen()).toBe(false);
+    expect(await copies()).toEqual(['p1']);
+    expect(await copy()).toEqual(before);
+    expect(await readFile(list())).toEqual(listed);
+
+    expect(await invoke('project:open', { path: other, groupId: null, versions })).toMatchObject({ path: other, warnings: [KEPT] });
+    const kept = (await invoke('project:recent')).find((r) => r.id !== 'p1')?.id ?? '';
+    expect((await copies()).sort()).toEqual(['p1', kept].sort());
+    expect(await readFile(path.join(userData, 'working', kept, 'log.jsonl'))).toEqual(before[2]);
+    expect((await invoke('project:restore', { projectId: kept })).project.id).toBe(kept);
+  });
+
   /** A crashed copy of returns.ctrs named Wages, already kept apart when a colleague's file was opened, left again. */
   async function leftAgain() {
     const { project } = await started();
@@ -942,6 +967,15 @@ describe('the working copy', () => {
       path: other,
       warnings: [KEPT.replace('Returns to education', 'Wages')],
     });
+  });
+
+  it('already kept apart is never said to hold something else when only its recipe couldn’t be read', async () => {
+    const { other } = await leftAgain();
+    const kept = (await copies()).find((id) => id !== 'p1') ?? '';
+    recipeReadFails(kept, 1);
+    await expect(invoke('project:open', { path: other, groupId: null, versions })).rejects.toThrow(UNCHECKED);
+    await expect(invoke('project:open', { path: other, groupId: null, versions })).resolves.toMatchObject({ path: other });
+    expect((await copies()).sort()).toEqual(['p1', kept].sort());
   });
 
   it.each([

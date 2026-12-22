@@ -154,7 +154,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
    * once; says what was kept and where. The list is written first, so a failed write leaves the disk as it was.
    */
   async function keptApart(id: string): Promise<string> {
-    const recipe = await working.project(id).catch(() => null);
+    const recipe = await working.readable(id);
     const keptId = sha256(await working.content(id));
     const kept = recipe === null ? null : { ...recipe, id: keptId };
     if (await working.keptAs(id, keptId)) {
