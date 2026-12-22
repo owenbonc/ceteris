@@ -18,7 +18,7 @@ Each estimand has its own page and steps:
 
 - **Question:** write the question, pick the dataset, the outcome, the variable of interest, the reading and the expected sign.
 - **Model:** build the equation by dragging variables in or with the keyboard, and build new terms (logs, powers, dummies, interactions) as recipes.
-- **Check:** one card per Wooldridge assumption, each with a status, its tests and a plain-English reading. Assumptions the data can't test get guided reasoning instead of a fake test.
+- **Check:** one card per assumption, each with a status, its tests and a plain-English reading. Assumptions the data can't test get guided reasoning instead of a fake test.
 - **Result:** the locked model's full result, with robust standard errors, confidence intervals and hypothesis tests about the estimand.
 - **Robustness:** other reasonable choices shown as rows under the main result, never replacing it, with a line saying how many keep its sign and significance.
 - **Report:** says whether the reported model was pre-specified or chosen after looking, lists every model tried, and exports as HTML, a Python script or a replication package.
