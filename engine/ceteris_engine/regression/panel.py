@@ -379,12 +379,14 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
     if time is not None:
         same = _same_each_period(s.exog[comparable], column(frame, time).loc[s.exog.index])
         comparable = [term for term in comparable if term not in same]
-    averages = _averages(s.exog[comparable], s.groups)
-    exog, compared = s.exog, []
-    for term in comparable:
-        added = exog.assign(**{f"{term} average": averages[term]})
-        if not collinear_sets(added):
-            exog, compared = added, [*compared, term]
+    averages = _averages(s.exog[comparable], s.groups).add_suffix(" average")
+    exog, compared = pd.concat([s.exog, averages], axis=1), comparable
+    if collinear_sets(exog):
+        exog, compared = s.exog, []
+        for term in comparable:
+            added = pd.concat([exog, averages[f"{term} average"]], axis=1)
+            if not collinear_sets(added):
+                exog, compared = added, [*compared, term]
     if not compared:
         raise EngineError(
             "bad-request",

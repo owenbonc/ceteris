@@ -16,7 +16,7 @@ import patsy
 import pytest
 import scipy
 import statsmodels
-from regression.reference import EXAMPLE_76
+from regression.reference import CHANGING, EXAMPLE_76, EXAMPLE_144, YEARS, panel_spec, unbalanced
 from test_io import XLS, dta, xlsx
 
 from ceteris_engine import EngineError, protocol
@@ -32,6 +32,7 @@ PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
 # rule and its citation, the encodings, datetime64, the powers RESET adds, the MDE's factor, power, size and percent,
 # the conclusion's 5 percent level, and the 4 significant figures it prints.
 GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05"}
+GENERATOR |= {"1e-10", "1e-12"}  # what counts as rounding in a panel model
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 
@@ -233,6 +234,50 @@ def test_wage1_example_76_reruns_under_every_se_type_with_every_test(tmp_path):
         )
     script = check(f)
     assert "statsmodels==" in script and "pandas==" in script
+
+
+@pytest.mark.parametrize("balanced", [True, False], ids=["balanced", "unbalanced"])
+def test_every_panel_run_and_both_hausman_tests_rerun(tmp_path, wooldridge_data, balanced):
+    """Wooldridge Example 14.4 (P2-12): pooled OLS, fixed and random effects under both SE types, with every test, on
+    the bundled WAGEPAN sample and on an unbalanced cut of it whose unit column is renamed and misses values."""
+    f = Fixture(tmp_path)
+    if balanced:
+        data, clean = f.sample("wagepan"), []
+    else:
+        frame = unbalanced(wooldridge_data("wagepan"))
+        csv = frame.assign(nr=frame.nr.where(frame.nr != frame.nr.iloc[0])).to_csv(index=False)
+        data = f.dataset("cut.csv", "csv", csv.encode())
+        clean = [{"id": "c", "enabled": True, "kind": "rename", "params": {"from": "nr", "to": "person"}}]
+    unit = "nr" if balanced else "person"
+    thread = f.thread(data, {"column": "union"}, small_sample=not balanced)
+    hausman = [{"kind": "hausman", "time": "year"}, {"kind": "hausman"}]
+    for kind, regressors in [("ols", EXAMPLE_144), ("fe", [*CHANGING, *YEARS]), ("re", EXAMPLE_144)]:
+        for se in ("cluster", "classical"):
+            spec = panel_spec(kind, regressors, se) | ({"clusterBy": unit} if se == "cluster" else {})
+            spec["estimator"] = {"kind": "ols"} if kind == "ols" else {"kind": kind, "unit": unit}
+            smaller = f.run(thread, "union", spec | {"regressors": regressors[:-7]}, clean=clean)
+            against = {key: smaller[key] for key in ("spec", "pipelineHash", "recipeHash")} | {"runId": smaller["id"]}
+            tests = [
+                {"kind": "joint", "terms": YEARS},
+                {"kind": "linear", "combination": [{"term": "union", "weight": 1}], "value": 0, "direction": "+"},
+                {"kind": "nested", "against": against},
+                *([] if kind == "ols" else hausman),
+                *([{"kind": "jarqueBera"}] if kind == "fe" else []),
+            ]
+            f.run(thread, "union", spec, clean=clean, tests=tests)
+    f.run(thread, "union", spec | {"excludeRows": [3, 10, 50]}, clean=clean, tests=hausman)
+    script = check(f)
+    assert "fixed effects by" in script and "linearmodels" not in script
+
+
+def test_a_textbook_hausman_statistic_that_cannot_be_computed_reruns_as_such(tmp_path, wooldridge_data):
+    f = Fixture(tmp_path)
+    frame = wooldridge_data("wagepan")
+    data = f.dataset("few.csv", "csv", frame[frame.nr.isin(frame.nr.unique()[280:300])].to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "union"}, small_sample=True)
+    run = f.run(thread, "union", panel_spec("re", CHANGING), tests=[{"kind": "hausman", "time": "year"}])
+    assert set(f.expected[run["id"]]["tests"][0]["textbook"]) == {"unavailable"}
+    check(f)
 
 
 def synthetic(rows: int = 230) -> pd.DataFrame:
