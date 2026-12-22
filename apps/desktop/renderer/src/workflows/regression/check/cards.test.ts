@@ -29,17 +29,15 @@ describe('criterion 12: an untestable card never shows looks fine', () => {
           const all = ids.map((card) => ({ card, status, answers: {} }));
           for (const cards of [all, ...all.map((c) => [c])])
             for (const card of UNTESTABLE) {
-              for (const robust of [true, false]) {
-                const got = cardStatus(card, { cards, verdicts, estimated, robust });
-                expect(got).not.toBe('looks-fine');
-                expect(['cant-test', 'reasoned']).toContain(got);
-              }
+              const got = cardStatus(card, { cards, verdicts, estimated });
+              expect(got).not.toBe('looks-fine');
+              expect(['cant-test', 'reasoned']).toContain(got);
             }
         }
   });
 
   test('its best is reasoned through, which needs the mark; MLR.4 needs all four reasoning cards', () => {
-    const context = (cards: CardState[]) => ({ cards, verdicts: {}, estimated: true, robust: true });
+    const context = (cards: CardState[]) => ({ cards, verdicts: {}, estimated: true });
     const reasoned = (card: string): CardState => ({ card, status: 'reasoned', answers: {} });
     expect(cardStatus('mlr2', context([]))).toBe('cant-test');
     expect(cardStatus('mlr2', context([{ card: 'mlr2', status: 'cant-test', answers: { cut: 'none' } }]))).toBe('cant-test');
@@ -60,45 +58,41 @@ describe("criterion 10: a testable card's status follows its tests at 5 percent"
 
   test('looks fine when none rejects, violated when one does, not checked until all answer or before an estimate', () => {
     for (const verdicts of allVerdicts())
-      for (const robust of [true, false])
-        for (const card of ['mlr1', 'mlr5', 'mlr6'] as const) {
-          const found = CARDS[card].tests.map((kind) => verdicts[kind]);
-          const want = found.includes(true) ? (card === 'mlr6' && robust ? 'looks-fine' : 'violated') : found.includes(undefined) ? 'not-checked' : 'looks-fine';
-          expect(cardStatus(card, { cards: [], verdicts, estimated: true, robust })).toBe(want);
-          expect(cardStatus(card, { cards: [], verdicts, estimated: false, robust })).toBe('not-checked');
-        }
-    expect(cardStatus('mlr3', { cards: [], verdicts: {}, estimated: true, robust: true })).toBe('looks-fine');
-    expect(cardStatus('influence', { cards: [], verdicts: {}, estimated: true, robust: true })).toBeNull();
+      for (const card of ['mlr1', 'mlr5'] as const) {
+        const found = CARDS[card].tests.map((kind) => verdicts[kind]);
+        const want = found.includes(true) ? 'violated' : found.includes(undefined) ? 'not-checked' : 'looks-fine';
+        expect(cardStatus(card, { cards: [], verdicts, estimated: true })).toBe(want);
+        expect(cardStatus(card, { cards: [], verdicts, estimated: false })).toBe('not-checked');
+      }
+    expect(cardStatus('mlr3', { cards: [], verdicts: {}, estimated: true })).toBe('looks-fine');
+    expect(cardStatus('influence', { cards: [], verdicts: {}, estimated: true })).toBeNull();
   });
 
-  test("5.6: MLR.6 looks fine on a Jarque-Bera rejection only when normality isn't needed, and is violated with classical SEs", () => {
-    const status = (jarqueBera: boolean | undefined, robust: boolean) =>
-      cardStatus('mlr6', { cards: [], verdicts: jarqueBera === undefined ? {} : { jarqueBera }, estimated: true, robust });
-    expect(status(true, true)).toBe('looks-fine');
-    expect(status(true, false)).toBe('violated');
-    expect(status(false, true)).toBe('looks-fine');
-    expect(status(false, false)).toBe('looks-fine');
-    // Still waiting for the test: not checked, so the lock lists it as open, robust or not.
-    expect(status(undefined, true)).toBe('not-checked');
-    expect(openCards({ cards: [], verdicts: { jarqueBera: true }, estimated: true, robust: true })).not.toContain('mlr6');
-    // MLR.1 and MLR.5 still follow their tests under robust SEs.
-    expect(cardStatus('mlr1', { cards: [], verdicts: { reset: true }, estimated: true, robust: true })).toBe('violated');
-    expect(cardStatus('mlr5', { cards: [], verdicts: { breuschPagan: true, white: false }, estimated: true, robust: true })).toBe('violated');
+  test("5.6: MLR.6 looks fine whatever Jarque-Bera finds, since no model's conclusion needs normality", () => {
+    const status = (jarqueBera?: boolean) => cardStatus('mlr6', { cards: [], verdicts: jarqueBera === undefined ? {} : { jarqueBera }, estimated: true });
+    expect(status(true)).toBe('looks-fine');
+    expect(status(false)).toBe('looks-fine');
+    // Still waiting for the test: not checked, so the lock lists it as open.
+    expect(status()).toBe('not-checked');
+    expect(openCards({ cards: [], verdicts: { jarqueBera: true }, estimated: true })).not.toContain('mlr6');
+    // MLR.1 and MLR.5 still follow their tests.
+    expect(cardStatus('mlr1', { cards: [], verdicts: { reset: true }, estimated: true })).toBe('violated');
+    expect(cardStatus('mlr5', { cards: [], verdicts: { breuschPagan: true, white: false }, estimated: true })).toBe('violated');
   });
 
   test('a stored status never decides a testable card', () => {
     const cards = STATES.map((status) => ({ card: 'mlr1', status, answers: {} }));
-    expect(cardStatus('mlr1', { cards, verdicts: { reset: true }, estimated: true, robust: true })).toBe('violated');
-    expect(cardStatus('mlr1', { cards, verdicts: { reset: false }, estimated: true, robust: true })).toBe('looks-fine');
+    expect(cardStatus('mlr1', { cards, verdicts: { reset: true }, estimated: true })).toBe('violated');
+    expect(cardStatus('mlr1', { cards, verdicts: { reset: false }, estimated: true })).toBe('looks-fine');
     expect(DIAGNOSTICS.toSorted()).toEqual(([...new Set(ORDER.flatMap((c) => CARDS[c].tests))] as TestKind[]).toSorted());
   });
 });
 
 describe('criterion 8: the cards a lock leaves open', () => {
   test('testable cards not checked and untestable ones not reasoned through, in reading order', () => {
-    expect(openCards({ cards: [], verdicts: { reset: false, breuschPagan: true, white: false }, estimated: true, robust: true })).toEqual(['mlr2', 'mlr4', 'mlr6']);
+    expect(openCards({ cards: [], verdicts: { reset: false, breuschPagan: true, white: false }, estimated: true })).toEqual(['mlr2', 'mlr4', 'mlr6']);
     const reasoned = ['mlr2', ...REASONING.map((r) => r.id)].map((card) => ({ card, status: 'reasoned' as const, answers: {} }));
-    expect(openCards({ cards: reasoned, verdicts: { reset: true, breuschPagan: false, white: false, jarqueBera: false }, estimated: true, robust: false })).toEqual([]);
+    expect(openCards({ cards: reasoned, verdicts: { reset: true, breuschPagan: false, white: false, jarqueBera: false }, estimated: true })).toEqual([]);
   });
 });
 

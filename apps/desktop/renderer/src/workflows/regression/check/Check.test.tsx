@@ -428,7 +428,7 @@ describe('Check', () => {
     expect(within(card).queryByRole('heading', { name: /^Tests?$/ })).toBeNull();
   });
 
-  test("5.6: MLR.6 looks fine on a Jarque-Bera rejection only when normality isn't needed; the card still leads with the rejection", async () => {
+  test('5.6: MLR.6 looks fine on a Jarque-Bera rejection; the card still leads with the rejection', async () => {
     p = { jarqueBera: { p: 0.0001, rejects: true } };
     const threadId = await ready();
     const lock = vi.spyOn(store.actions, 'lock');
@@ -456,13 +456,15 @@ describe('Check', () => {
     expect(lock.mock.calls[0]?.[2]).toEqual(['mlr2', 'mlr4']);
     robust.unmount();
 
-    // Classical SEs with no HC3 column: normality is needed, so the status follows the test.
+    // P2.1: classical SEs with no HC3 column mean 250 rows or more, so the tests rest on large-sample results.
     await store.actions.unlock(threadId);
     await store.actions.estimate(threadId, { ...model(['educ', 'exper']), se: 'classical' });
     show(threadId);
     await settled();
-    expect(statusOf('MLR.6 Normality')).toBe('Violated');
-    expect(row('MLR.6 Normality').textContent).toContain('Matters for classical SEs in small samples');
+    expect(statusOf('MLR.6 Normality')).toBe('Looks fine');
+    expect(row('MLR.6 Normality').textContent).toContain('Not needed: 526 rows');
+    await user.click(row('MLR.6 Normality'));
+    expect((await screen.findByRole('dialog')).querySelector('.read')?.textContent).toBe('Jarque-Bera rejects normal residuals. Not needed: with 526 rows the tests rest on large-sample results.');
   });
 
   test('5.6: classical SEs in a small-sample estimand: the conclusion follows HC3, so normality is not needed, and the row and card name HC3', async () => {

@@ -173,8 +173,7 @@ function CheckStep({
     if (verdict !== null) verdicts[kind] = verdict;
   }
   const ses = view && sesOf(view);
-  const robust = view !== null && ses !== 'classical';
-  const context = { cards: thread.cards, verdicts, estimated: view !== null, robust };
+  const context = { cards: thread.cards, verdicts, estimated: view !== null };
   const status = (card: CardId) => cardStatus(card, context);
   const locked = thread.lockedRunId === run.id;
   const columns = dataset.meta.columns.map((c) => columnName(c.name, clean));
@@ -210,11 +209,10 @@ function CheckStep({
       case 'mlr4':
         return reasoned;
       case 'mlr5':
-        if (status('mlr5') === 'violated') return robust ? `Handled by ${ses === 'hc3' ? 'HC3' : 'robust'} SEs` : 'Classical SEs assume equal spread';
+        if (status('mlr5') === 'violated') return ses === 'classical' ? 'Classical SEs assume equal spread' : `Handled by ${ses === 'hc3' ? 'HC3' : 'robust'} SEs`;
         return status('mlr5') === 'looks-fine' ? 'No evidence against equal spread' : '';
       case 'mlr6':
-        if (verdicts.jarqueBera && robust) return `Not needed: ${ses === 'hc3' ? 'HC3' : 'robust'} SEs, ${formatCount(view.n)} rows`;
-        if (status('mlr6') === 'violated') return 'Matters for classical SEs in small samples';
+        if (view && ses && verdicts.jarqueBera) return `Not needed: ${{ robust: 'robust SEs, ', hc3: 'HC3 SEs, ', classical: '' }[ses]}${formatCount(view.n)} rows`;
         return status('mlr6') === 'looks-fine' ? `Jarque-Bera ${p('jarqueBera')}` : '';
       case 'influence': {
         if (!diagnose) return '';
