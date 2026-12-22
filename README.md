@@ -2,7 +2,7 @@
 
 # Ceteris
 
-Ceteris is a free desktop app for applied econometrics. It takes you from a dataset or a research question to a checked, defensible regression estimate, in the order an applied econometrician works: prepare the data, specify a model that fits the question, check it, and only then look at the result. It is for economics students and for economists and analysts who need an estimate they can defend, including people who reason well about economics but don't code. It explains, tests and suggests, but it never picks the model for you. The name comes from *ceteris paribus* ("all else equal").
+Ceteris is a free desktop app for applied econometrics. It takes you from a dataset or a research question to a checked, defensible regression estimate, in the order an applied econometrician works: prepare the data, specify a model that fits the question, check it, and only then look at the result. It is for economics students and for economists and analysts who need an estimate they can defend, including people who reason well about economics but don't code. It explains, tests and suggests, but it never picks the model for you. 
 
 ## What it does
 
