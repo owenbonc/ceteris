@@ -43,8 +43,8 @@ export const panelNow = ({ panel, clean }: Pick<Dataset, 'panel' | 'clean'>): Pa
   panel && { unit: columnName(panel.unit, clean), time: panel.time === null ? null : columnName(panel.time, clean) };
 
 /**
- * The panel a model stands on, in the frame's names: the one declared, or a fixed or random effects model's own unit
- * alone once another is declared, or none: its periods were checked under its own declaration when it was estimated.
+ * The panel a model stands on, in the frame's names: the one declared, or, for a fixed or random effects model whose unit
+ * is no longer the declared one, that unit without a time column.
  */
 export function panelOf(frame: Pick<Dataset, 'panel' | 'clean'>, { estimator }: ModelSpec): Panel | null {
   const panel = panelNow(frame);
