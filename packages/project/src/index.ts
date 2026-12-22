@@ -31,6 +31,7 @@ export { datasetLabel, projectStage, projectSummary } from './summary';
 export {
   appMade,
   chanceLines,
+  copiedFrom,
   countLine,
   estimandMarking,
   locks,

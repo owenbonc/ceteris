@@ -16,13 +16,18 @@ export type EstimandMarking =
 
 type SampleChange = Extract<LogEntry, { type: 'sampleChange' }>;
 
-/** The dataset each estimand uses: the one it was created on, or the last it picked. */
-function datasets(log: LogEntry[]): Map<string, string | null> {
-  const uses = new Map<string, string | null>();
-  for (const entry of log) {
-    if (entry.type === 'estimandCreated' || entry.type === 'datasetPicked') uses.set(entry.threadId, entry.dataset);
-  }
-  return uses;
+/** The dataset the estimand uses: the one it was created on, or the last it picked. */
+function datasetUsed(log: LogEntry[], threadId: string): string | null {
+  const entry = log.findLast((e) => (e.type === 'estimandCreated' || e.type === 'datasetPicked') && e.threadId === threadId);
+  return entry?.type === 'estimandCreated' || entry?.type === 'datasetPicked' ? entry.dataset : null;
+}
+
+/** The estimand Ask on another dataset copied this one from, and the dataset it stood on then; null for one not copied. */
+export function copiedFrom(log: LogEntry[], threadId: string): { from: string; dataset: string | null } | null {
+  const index = log.findIndex((e) => e.type === 'estimandCreated' && e.threadId === threadId);
+  const created = log[index];
+  if (created?.type !== 'estimandCreated' || created.from === undefined) return null;
+  return { from: created.from, dataset: datasetUsed(log.slice(0, index), created.from) };
 }
 
 /**
@@ -80,46 +85,55 @@ export function modelLabel(log: LogEntry[], threadId: string): ModelLabel | null
 }
 
 /**
- * The estimand whose look came before this one was set as it stood at its first estimate, on the dataset it stood on, or
- * undefined. The question must be in place at the first look: writing it anew after that is only its wording. One still
- * missing any of the three is set by its first estimate, which fixes it, or not yet.
+ * Exploratory names the first other estimand looked at on this one's dataset: something was still to be set, or changed,
+ * after that look. A look counts on the dataset it was made on. The question must be in place at that look: writing it
+ * anew later is only its wording. The first estimate settles the marking, and sets whatever was missing. Its page changes
+ * after that only when the project lost the run, and then only a planned one is judged again.
  */
-function setAfter(log: LogEntry[], threadId: string, uses: Map<string, string | null>): string | undefined {
-  const dataset = uses.get(threadId) ?? null;
+export function estimandMarking(log: LogEntry[], threadId: string): EstimandMarking {
+  const copy = copiedFrom(log, threadId);
+  const uses = new Map<string, string | null>();
+  const firstLooks = new Map<string, string>();
   let page: Extract<LogEntry, { type: 'estimandDefined' }> | undefined;
-  let seen: string | undefined;
-  let after: string | undefined;
+  let late = false;
+  let settled: EstimandMarking | undefined;
+  const lookedAt = () => firstLooks.get(uses.get(threadId) ?? '');
+  const changed = () => {
+    late = lookedAt() !== undefined;
+    settled = undefined;
+  };
+  const judge = (): EstimandMarking => {
+    const after = lookedAt();
+    const set = page?.question && page.outcome && page.focus;
+    return after !== undefined && (late || !set) ? { kind: 'exploratory', after } : copyMarking(log, uses.get(threadId) ?? null, copy);
+  };
   for (const entry of log) {
-    if (!('threadId' in entry)) continue;
-    if (entry.threadId !== threadId) {
-      if (entry.type !== 'look' || dataset === null || uses.get(entry.threadId) !== dataset) continue;
-      if (seen === undefined && !page?.question) after = entry.threadId;
-      seen = entry.threadId;
-    } else if (entry.type === 'run') break;
-    else if (entry.type === 'datasetPicked') after = seen;
-    else if (entry.type === 'estimandDefined') {
-      if (!page || !sameRef(page.outcome, entry.outcome) || !sameRef(page.focus, entry.focus)) after = seen;
+    const own = 'threadId' in entry && entry.threadId === threadId;
+    if (entry.type === 'estimandCreated' || entry.type === 'datasetPicked') {
+      uses.set(entry.threadId, entry.dataset);
+      if (own) changed();
+    } else if (entry.type === 'look' && !own) {
+      const dataset = uses.get(entry.threadId) ?? null;
+      if (dataset === null || firstLooks.has(dataset)) continue;
+      firstLooks.set(dataset, entry.threadId);
+      if (dataset === uses.get(threadId) && !page?.question) late = true;
+    } else if (entry.type === 'estimandDefined' && own) {
+      if (!page || !sameRef(page.outcome, entry.outcome) || !sameRef(page.focus, entry.focus)) changed();
       page = entry;
+    } else if (entry.type === 'run' && own) {
+      settled ??= judge();
+      if (settled.kind === 'exploratory') return settled;
     }
   }
-  return page?.question && page.outcome && page.focus ? after : seen;
+  return settled ?? judge();
 }
 
-export function estimandMarking(log: LogEntry[], threadId: string): EstimandMarking {
-  const created = log.find((entry) => entry.type === 'estimandCreated' && entry.threadId === threadId);
-  if (created?.type !== 'estimandCreated') return { kind: 'planned' };
-  const uses = datasets(log);
-  const after = setAfter(log, threadId, uses);
-  if (after !== undefined) return { kind: 'exploratory', after };
-  const { from } = created;
-  const dataset = uses.get(threadId) ?? null;
-  const source = from === undefined ? null : (uses.get(from) ?? null);
-  if (from === undefined || dataset === null || source === null) return { kind: 'planned' };
-  const share = overlap(log, dataset, source);
-  if (share === null) return { kind: 'planned', uncompared: { from } };
-  // Over 10 percent of its rows shared: the copy is no fresh test of the lead.
-  if (share !== undefined && share > 0.1) return { kind: 'exploratory', overlap: { from, share } };
-  return { kind: 'planned' };
+/** What a copy's rows say of it, on dataset: over 10 percent of them shared with its source's make it no fresh test of the lead. */
+function copyMarking(log: LogEntry[], dataset: string | null, copy: ReturnType<typeof copiedFrom>): EstimandMarking {
+  if (copy === null || copy.dataset === null || dataset === null) return { kind: 'planned' };
+  const share = overlap(log, dataset, copy.dataset);
+  if (share === null) return { kind: 'planned', uncompared: { from: copy.from } };
+  return share !== undefined && share > 0.1 ? { kind: 'exploratory', overlap: { from: copy.from, share } } : { kind: 'planned' };
 }
 
 /** The share of target's rows found in source's, from the datasetAdded entry of whichever was added later. */
@@ -168,7 +182,7 @@ export function chanceLines(log: LogEntry[], results: ReportedResult[]): { outco
 
 /** The Clean changes on the estimand's dataset after its first look, which its report lists (rule 3). */
 export function sampleChanges(log: LogEntry[], threadId: string): SampleChange[] {
-  const dataset = datasets(log).get(threadId);
+  const dataset = datasetUsed(log, threadId);
   const firstLook = log.findIndex((entry) => entry.type === 'look' && entry.threadId === threadId);
   if (firstLook < 0) return [];
   return log.slice(firstLook).filter((entry): entry is SampleChange => entry.type === 'sampleChange' && entry.dataset === dataset);

@@ -184,7 +184,7 @@ describe('the Estimand page', () => {
     });
     store.seed(project, log);
     render(<EstimandPage threadId="t2" />);
-    expect(screen.getByRole('note').textContent).toContain(`Exploratory. This estimand’s question, outcome and variable of interest weren’t all set, as they stand now, before you saw the result of “${question}”.`);
+    expect(screen.getByRole('note').textContent).toContain(`Exploratory. This estimand’s question, outcome, variable of interest and dataset weren’t all set for good before you saw the result of “${question}”.`);
     cleanup();
     render(<EstimandPage threadId="t1" />);
     expect(screen.queryByRole('note')).toBeNull();

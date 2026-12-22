@@ -5,6 +5,7 @@ import {
   askOnAnotherDataset,
   chanceLines,
   changeClean,
+  copiedFrom,
   countLine,
   estimandMarking,
   lock,
@@ -301,6 +302,55 @@ describe('planned or exploratory (5.4)', () => {
     expect(countLine(story.log)).toBe('2 estimands: 1 planned, 1 exploratory');
   });
 
+  /** A project whose writes after the run reached the log all failed, so it reopens without the run (rule 6). */
+  const losing = (story: Story, runId: string): Story => {
+    const { runs, threads } = story.project;
+    story.project = { ...story.project, runs: runs.filter((r) => r.id !== runId), threads: threads.map((t) => (t.lockedRunId === runId ? { ...t, lockedRunId: null } : t)) };
+    return story;
+  };
+  const pick = (story: Story, threadId: string, dataset: string, minute: number) => story.apply(pickDataset(story.project, { threadId, dataset, now: at(minute) }));
+
+  it('P2.1: a look counts on the dataset it was made on, though the estimand looked at has moved since', () => {
+    const story = pick(losing(looked((s) => s.dataset(fresh, 1).blank('t2', 2)), 'A'), 't1', hash('e'), 5).set('t2', 6, all);
+    expect(estimandMarking(story.log, 't2')).toEqual(afterT1);
+    // Nothing has been looked at on the dataset it moved to.
+    expect(estimandMarking(story.estimand('t3', 7, hash('e')).log, 't3')).toEqual(planned);
+  });
+
+  it('P2.1: changed after a look, an estimand is exploratory though the log holds an earlier run the project lost', () => {
+    const lost = () => losing(looked((s) => s.dataset(fresh, 1).estimand('t2', 2).run('t2', 'B', tenure, 2)), 'B');
+    expect(estimandMarking(lost().log, 't2')).toEqual(planned);
+    expect(estimandMarking(lost().set('t2', 5, { text }).run('t2', 'C', tenure, 6).log, 't2')).toEqual(planned);
+    for (const change of [{ focus }, { outcome: { column: 'wage' } }]) {
+      expect(estimandMarking(lost().set('t2', 5, change).log, 't2')).toEqual(afterT1);
+      expect(estimandMarking(lost().set('t2', 5, change).run('t2', 'C', tenure, 6).log, 't2')).toEqual(afterT1);
+    }
+    const back = pick(pick(lost(), 't2', hash('e'), 5), 't2', hash('a'), 6);
+    expect(estimandMarking(back.log, 't2')).toEqual(afterT1);
+  });
+
+  it('P2.1: exploratory at its first estimate, an estimand stays so though the project lost that run and it moves', () => {
+    const story = losing(looked((s) => s.dataset(fresh, 1)).estimand('t2', 5).run('t2', 'B', tenure, 6), 'B');
+    expect(estimandMarking(pick(story, 't2', hash('e'), 7).run('t2', 'C', tenure, 8).log, 't2')).toEqual(afterT1);
+  });
+
+  it('P2.1: another’s look between its first estimate and its own look leaves an estimand planned', () => {
+    const story = new Story().dataset().estimand('t1', 2).blank('t2', 2).set('t2', 2, { outcome, focus }).run('t2', 'B', tenure, 3);
+    story.run('t1', 'A', educ, 4).lock('t1', 'A', 5).lock('t2', 'B', 6);
+    expect(estimandMarking(story.log, 't2')).toEqual(planned);
+  });
+
+  it('P2.1: names the first estimand looked at on its dataset, whatever is written, changed or looked at later', () => {
+    const second = (story: Story) => story.estimand('t3', 5).run('t3', 'C', female, 6).lock('t3', 'C', 7);
+    const unwritten = second(looked((s) => s.blank('t2', 2).set('t2', 2, { outcome, focus })));
+    expect(estimandMarking(unwritten.log, 't2')).toEqual(afterT1);
+    expect(estimandMarking(unwritten.set('t2', 8, { text }).log, 't2')).toEqual(afterT1);
+    const changed = second(looked((s) => s.estimand('t2', 2))).set('t2', 8, { focus });
+    expect(estimandMarking(changed.log, 't2')).toEqual(afterT1);
+    expect(estimandMarking(changed.set('t2', 9, { text: '' }).log, 't2')).toEqual(afterT1);
+    expect(estimandMarking(changed.set('t2', 10, { text }).log, 't2')).toEqual(afterT1);
+  });
+
   it('P2.1: its own look, and another’s after it was set, leave an estimand planned', () => {
     const story = looked((s) => s.estimand('t2', 2)).run('t2', 'B', tenure, 5).lock('t2', 'B', 6);
     for (const id of ['t1', 't2']) expect(estimandMarking(story.log, id)).toEqual(planned);
@@ -333,6 +383,14 @@ describe('planned or exploratory (5.4)', () => {
 
   it('marks a copy onto data sharing over 10 percent of its rows with the source’s exploratory, and says the share', () => {
     expect(estimandMarking(copied(wage2).log, 't2')).toEqual({ kind: 'exploratory', overlap: { from: 't1', share: 0.94 } });
+  });
+
+  it('compares a copy with the dataset its source stood on when it was copied, wherever the source has moved since', () => {
+    const story = new Story().dataset().dataset(wage2, 1).dataset(fresh, 1).estimand('t1', 2);
+    story.apply(askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('d'), rename: {}, now: at(3), newId: () => 'copied' }));
+    pick(story, 't1', hash('e'), 4);
+    expect(copiedFrom(story.log, 't2')).toEqual({ from: 't1', dataset: hash('a') });
+    expect(estimandMarking(story.log, 't2')).toEqual({ kind: 'exploratory', overlap: { from: 't1', share: 0.94 } });
   });
 
   it('counts a copy onto really new data as planned, even after the look that prompted it', () => {

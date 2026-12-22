@@ -1,5 +1,5 @@
 import type { Dataset, Estimand, LogEntry, Project } from '@ceteris/contracts';
-import { addDataset, askOnAnotherDataset, createProject, editEstimand, newEstimand, type Change } from '@ceteris/project';
+import { addDataset, askOnAnotherDataset, createProject, editEstimand, newEstimand, pickDataset, type Change } from '@ceteris/project';
 import { describe, expect, it } from 'vitest';
 import { markingNote, parents } from './estimand';
 
@@ -62,6 +62,13 @@ describe('the planned-or-exploratory note', () => {
 
   it('says a copy onto data sharing more than 10 percent of its rows is exploratory, and why', () => {
     expect(note(copied(0.94))).toMatchObject({ exploratory: true, text: expect.stringContaining('shares 94.00% of its rows with first.csv, more than 10 percent') as unknown });
+  });
+
+  it('names the dataset the copy came from, wherever its source has moved since', () => {
+    const { project, log } = copied(0.94);
+    const added = addDataset(project, { dataset: dataset('third.csv', 'c'), now: at(5) });
+    const moved = pickDataset(added.project, { threadId: 't1', dataset: 'c'.repeat(64), now: at(6) });
+    expect(note({ project: moved.project, log: [...log, ...added.entries, ...moved.entries] })?.text).toContain('of its rows with first.csv');
   });
 
   it('says rows that couldn’t be compared leave the copy planned', () => {

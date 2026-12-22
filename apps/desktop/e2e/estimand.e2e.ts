@@ -229,7 +229,7 @@ test('an estimand set after another’s look says it is exploratory while it is 
   await invoke(page, 'project:save', { projectId: 'later', as: false, analysis: '', versions });
   await invoke(page, 'project:close', { projectId: 'later', file: { analysis: '', versions }, place: null });
   await openFile(ceteris, file);
-  const exploratory = 'Exploratory. This estimand’s question, outcome and variable of interest weren’t all set, as they stand now, before you saw the result of “What is the effect of education on wages?”.';
+  const exploratory = 'Exploratory. This estimand’s question, outcome, variable of interest and dataset weren’t all set for good before you saw the result of “What is the effect of education on wages?”.';
   // It opens on its latest estimand, the one being written.
   await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue('Is the return to education higher for women?', { timeout: 60_000 });
   await expect(page.getByRole('note')).toContainText(exploratory);
