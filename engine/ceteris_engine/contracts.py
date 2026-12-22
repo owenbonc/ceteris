@@ -9,7 +9,7 @@ from typing import Any, Literal, NamedTuple
 import pandas as pd
 
 type FileFormat = Literal["csv", "xlsx", "xls", "dta"]
-type SampleName = Literal["wage1", "wage2", "gpa1", "hprice1", "ceosal1", "401ksubs"]
+type SampleName = Literal["wage1", "wage2", "gpa1", "hprice1", "ceosal1", "401ksubs", "wagepan", "crime4"]
 type ColumnKind = Literal["numeric", "log", "binary", "categorical", "text", "date"]
 type DiagnosticTest = Literal["reset", "breuschPagan", "white", "jarqueBera"]
 
@@ -29,6 +29,8 @@ type ColumnRecipe = dict[str, Any]
 type BuiltFromFocusResult = dict[str, Any]
 type BlockEffect = dict[str, Any]  # {block, dropped, changed, kept}
 type HealthReport = dict[str, Any]
+type Panel = dict[str, Any]  # {unit, time}, time None when no column names the period (P2.2)
+type PanelShape = dict[str, Any]
 type RowsResult = dict[str, Any]
 type SummaryResult = dict[str, Any]
 type EstimateResult = dict[str, Any]  # binary: [regressor]; mde: {value, unit, se, at?: {variable: mean}} (5.5)

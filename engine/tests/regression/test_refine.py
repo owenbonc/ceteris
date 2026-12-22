@@ -16,7 +16,7 @@ def wage(wage1):
 
 
 def spec(se: str = "HC1", regressors: list[str] = EXAMPLE_76, outcome: str = "lwage") -> dict:
-    return {"outcome": outcome, "regressors": regressors, "se": se}
+    return {"outcome": outcome, "regressors": regressors, "estimator": {"kind": "ols"}, "se": se}
 
 
 def combination(*parts: tuple[str, float]) -> list[dict]:
@@ -128,7 +128,13 @@ def test_several_restrictions_together_are_one_wald_f(wage):
 def test_under_cluster_ses_tests_use_the_number_of_clusters_less_one(wooldridge_data):
     panel = wooldridge_data("wagepan")
     regressors = ["educ", "exper", "expersq", "union", "married"]
-    model = {"outcome": "lwage", "regressors": regressors, "se": "cluster", "clusterBy": "nr"}
+    model = {
+        "outcome": "lwage",
+        "regressors": regressors,
+        "estimator": {"kind": "ols"},
+        "se": "cluster",
+        "clusterBy": "nr",
+    }
     fit = native(panel, "lwage", regressors, "cluster", groups=panel["nr"].to_numpy())
     joint = restriction_test(panel, model, {"kind": "joint", "terms": ["union", "married"]}, small_sample=False)
     linear = {"kind": "linear", "combination": combination(("union", 1)), "value": 0, "direction": "+"}
@@ -190,7 +196,7 @@ def test_when_hc1_and_hc3_disagree_at_5_percent_the_reading_is_borderline_and_fo
     assert "Borderline: HC1 and HC3 disagree at the 5 percent level" in result["reading"]
 
 
-CLUSTERED = {"outcome": "lwage", "regressors": PANEL, "se": "cluster", "clusterBy": "nr"}
+CLUSTERED = {"outcome": "lwage", "regressors": PANEL, "estimator": {"kind": "ols"}, "se": "cluster", "clusterBy": "nr"}
 CONFOUNDER = " For a causal question, a confounder belongs in the model whatever its significance."
 
 
@@ -562,7 +568,13 @@ def test_an_interaction_reads_at_the_sample_mean_by_default_and_carries_hc3_in_a
 def test_in_a_small_sample_estimand_a_clustered_helper_follows_its_cluster_se_with_no_hc3_column(wooldridge_data):
     panel = workers(wooldridge_data)
     regressors = ["educ", "exper", "expersq", "union", "married"]
-    model = {"outcome": "lwage", "regressors": regressors, "se": "cluster", "clusterBy": "nr"}
+    model = {
+        "outcome": "lwage",
+        "regressors": regressors,
+        "estimator": {"kind": "ols"},
+        "se": "cluster",
+        "clusterBy": "nr",
+    }
     request = {"kind": "quadratic", "term": "exper", "square": "expersq"}
     result = helper(panel, model, request, recipes=[], columns={}, small_sample=True)
     fit = native(panel, "lwage", regressors, "cluster", groups=panel["nr"].to_numpy())

@@ -59,7 +59,7 @@ def wage(wage1):
 
 
 def spec(se: str = "HC1", regressors: list[str] = EXAMPLE_76, **extra) -> dict:
-    return {"outcome": "lwage", "regressors": regressors, "se": se, **extra}
+    return {"outcome": "lwage", "regressors": regressors, "estimator": {"kind": "ols"}, "se": se, **extra}
 
 
 def coefs(result: dict) -> dict:
@@ -68,7 +68,7 @@ def coefs(result: dict) -> dict:
 
 def test_example_76_matches_the_books_coefficients_and_classical_ses(wage):
     result = estimate(wage, spec("classical"), focus="marrfem", small_sample=False)
-    assert result["n"] == 526
+    assert (result["estimator"], result["n"]) == ("ols", 526)
     printed(result["r2"], ".461")
     for name, (coefficient, se) in BOOK_76.items():
         printed(coefs(result)[name]["estimate"], coefficient)
@@ -120,7 +120,13 @@ def test_the_robust_f_matches_its_formula_worked_by_hand(wage):
 def test_cluster_robust_ses_match_native_statsmodels(wooldridge_data):
     panel = wooldridge_data("wagepan")
     regressors = ["educ", "exper", "expersq", "union", "married", "black", "hisp"]
-    model = {"outcome": "lwage", "regressors": regressors, "se": "cluster", "clusterBy": "nr"}
+    model = {
+        "outcome": "lwage",
+        "regressors": regressors,
+        "estimator": {"kind": "ols"},
+        "se": "cluster",
+        "clusterBy": "nr",
+    }
     result = estimate(panel, model, focus="union", small_sample=False)
     reference = native(panel, "lwage", regressors, "cluster", groups=panel["nr"].to_numpy())
     classical = native(panel, "lwage", regressors, "classical")
@@ -140,7 +146,12 @@ def test_cluster_robust_ses_match_native_statsmodels(wooldridge_data):
 def test_in_a_small_sample_estimand_every_number_carries_the_hc3_column_and_the_mde_follows_it(wooldridge_data):
     gpa = wooldridge_data("gpa1")
     regressors = ["hsGPA", "ACT", "skipped", "PC"]
-    result = estimate(gpa, {"outcome": "colGPA", "regressors": regressors, "se": "HC1"}, focus="PC", small_sample=True)
+    result = estimate(
+        gpa,
+        {"outcome": "colGPA", "regressors": regressors, "estimator": {"kind": "ols"}, "se": "HC1"},
+        focus="PC",
+        small_sample=True,
+    )
     hc3 = native(gpa, "colGPA", regressors, "HC3")
     assert result["n"] == 141
     for name, coef in coefs(result).items():
@@ -158,7 +169,10 @@ def test_a_model_under_250_rows_in_an_estimand_that_isnt_small_sample_reads_unde
     gpa = wooldridge_data("gpa1")
     regressors = ["ACT", "skipped", "PC"]
     result = estimate(
-        gpa, {"outcome": "colGPA", "regressors": regressors, "se": "classical"}, focus="PC", small_sample=False
+        gpa,
+        {"outcome": "colGPA", "regressors": regressors, "estimator": {"kind": "ols"}, "se": "classical"},
+        focus="PC",
+        small_sample=False,
     )
     classical = native(gpa, "colGPA", regressors, "classical")
     assert result["n"] == 141
@@ -180,7 +194,7 @@ def test_a_clustered_model_in_a_small_sample_estimand_has_no_hc3_column_and_its_
     wooldridge_data,
 ):
     panel = workers(wooldridge_data)
-    model = {"outcome": "lwage", "regressors": PANEL, "se": "cluster", "clusterBy": "nr"}
+    model = {"outcome": "lwage", "regressors": PANEL, "estimator": {"kind": "ols"}, "se": "cluster", "clusterBy": "nr"}
     result = estimate(panel, model, focus="educ", small_sample=True)
     reference = native(panel, "lwage", PANEL, "cluster", groups=panel["nr"].to_numpy())
     assert (result["n"], result["df"]) == (240, 29)
@@ -195,7 +209,12 @@ def test_a_clustered_model_in_a_small_sample_estimand_has_no_hc3_column_and_its_
 
 def test_an_unclustered_model_in_the_same_small_sample_estimand_keeps_the_hc3_column_and_its_mde(wooldridge_data):
     panel = workers(wooldridge_data)
-    result = estimate(panel, {"outcome": "lwage", "regressors": PANEL, "se": "HC1"}, focus="educ", small_sample=True)
+    result = estimate(
+        panel,
+        {"outcome": "lwage", "regressors": PANEL, "estimator": {"kind": "ols"}, "se": "HC1"},
+        focus="educ",
+        small_sample=True,
+    )
     hc3 = native(panel, "lwage", PANEL, "HC3")
     for name, coef in coefs(result).items():
         close(coef["hc3"]["se"], hc3.bse[term(name)])
@@ -215,7 +234,10 @@ def test_in_a_small_sample_estimand_each_conclusion_follows_hc3_and_is_borderlin
     gpa = wooldridge_data("gpa1")
     regressors = ["ACT", "skipped", "PC"]
     result = estimate(
-        gpa, {"outcome": "colGPA", "regressors": regressors, "se": "classical"}, focus="PC", small_sample=True
+        gpa,
+        {"outcome": "colGPA", "regressors": regressors, "estimator": {"kind": "ols"}, "se": "classical"},
+        focus="PC",
+        small_sample=True,
     )
     classical, hc3 = (native(gpa, "colGPA", regressors, se) for se in ("classical", "HC3"))
     # PC: p .046 under classical SEs and .059 under HC3, so it is borderline and not significant.
@@ -228,7 +250,7 @@ def test_in_a_small_sample_estimand_each_conclusion_follows_hc3_and_is_borderlin
 
 def test_a_clustered_conclusion_follows_its_cluster_p_even_in_a_small_sample_estimand(wooldridge_data):
     panel = workers(wooldridge_data)
-    model = {"outcome": "lwage", "regressors": PANEL, "se": "cluster", "clusterBy": "nr"}
+    model = {"outcome": "lwage", "regressors": PANEL, "estimator": {"kind": "ols"}, "se": "cluster", "clusterBy": "nr"}
     result = estimate(panel, model, focus="educ", small_sample=True)
     reference = native(panel, "lwage", PANEL, "cluster", groups=panel["nr"].to_numpy())
     # educ: HC3 would reject (p .009), the cluster-robust SE doesn't (p .183).
@@ -322,7 +344,7 @@ def test_a_regressor_that_restates_the_outcome_is_refused(wage, restated):
 
 
 def test_a_constant_outcome_is_refused(wage):
-    model = {"outcome": "one", "regressors": ["educ"], "se": "HC1"}
+    model = {"outcome": "one", "regressors": ["educ"], "estimator": {"kind": "ols"}, "se": "HC1"}
     with pytest.raises(EngineError, match="The outcome, one, takes one value in every row the model uses") as raised:
         estimate(wage.assign(one=1.0), model, focus="educ", small_sample=False)
     assert raised.value.kind == "bad-request"
@@ -392,7 +414,7 @@ def test_with_both_logged_the_mde_is_an_elasticity_and_with_only_x_logged_a_chan
     logs = {"lsalary": log_of("salary"), "lsales": log_of("sales")}
     both = estimate(
         ceo,
-        {"outcome": "lsalary", "regressors": ["lsales", "roe"], "se": "HC1"},
+        {"outcome": "lsalary", "regressors": ["lsales", "roe"], "estimator": {"kind": "ols"}, "se": "HC1"},
         focus="lsales",
         small_sample=False,
         columns=logs,
@@ -400,7 +422,7 @@ def test_with_both_logged_the_mde_is_an_elasticity_and_with_only_x_logged_a_chan
     detects(both, 2.8 * native(ceo, "lsalary", ["lsales", "roe"], "HC1").bse["lsales"], "elasticity")
     level = estimate(
         ceo,
-        {"outcome": "salary", "regressors": ["lsales", "roe"], "se": "HC1"},
+        {"outcome": "salary", "regressors": ["lsales", "roe"], "estimator": {"kind": "ols"}, "se": "HC1"},
         focus="lsales",
         small_sample=False,
         columns=logs,
@@ -413,7 +435,7 @@ def test_a_log_built_in_model_reads_like_a_loaded_one(wooldridge_data):
     built = [{"id": "r1", "name": "logsales", "kind": "log", "inputs": ["sales"], "params": {"dropNonPositive": False}}]
     result = estimate(
         ceo,
-        {"outcome": "lsalary", "regressors": ["logsales"], "se": "HC1"},
+        {"outcome": "lsalary", "regressors": ["logsales"], "estimator": {"kind": "ols"}, "se": "HC1"},
         focus="logsales",
         small_sample=False,
         recipes=built,
@@ -441,7 +463,7 @@ def test_with_a_cube_too_the_marginal_effect_takes_both_powers(wage1):
     regressors = ["educ", "exper", "expersq", "expercu"]
     result = estimate(
         frame,
-        {"outcome": "wage", "regressors": regressors, "se": "HC1"},
+        {"outcome": "wage", "regressors": regressors, "estimator": {"kind": "ols"}, "se": "HC1"},
         focus="exper",
         small_sample=False,
         recipes=built,
@@ -480,7 +502,11 @@ def test_in_a_small_sample_estimand_the_marginal_effects_mde_follows_hc3(wooldri
     built = [{"id": "r1", "name": "ACTsq", "kind": "power", "inputs": ["ACT"], "params": {"power": 2}}]
     regressors = ["hsGPA", "ACT", "ACTsq", "skipped"]
     result = estimate(
-        gpa, {"outcome": "colGPA", "regressors": regressors, "se": "HC1"}, focus="ACT", small_sample=True, recipes=built
+        gpa,
+        {"outcome": "colGPA", "regressors": regressors, "estimator": {"kind": "ols"}, "se": "HC1"},
+        focus="ACT",
+        small_sample=True,
+        recipes=built,
     )
     mean = gpa["ACT"].mean()
     hc3 = combined_se(native(gpa, "colGPA", regressors, "HC3"), {"ACT": 1, "ACTsq": 2 * mean})
@@ -493,7 +519,13 @@ def test_a_clustered_models_marginal_effect_mde_follows_the_cluster_se_in_a_smal
     panel = workers(wooldridge_data)
     columns = {"lwage": log_of("wage"), "expersq": {"kind": "power", "inputs": ["exper"], "params": {"power": 2}}}
     regressors = ["educ", "exper", "expersq", "union", "married"]
-    model = {"outcome": "lwage", "regressors": regressors, "se": "cluster", "clusterBy": "nr"}
+    model = {
+        "outcome": "lwage",
+        "regressors": regressors,
+        "estimator": {"kind": "ols"},
+        "se": "cluster",
+        "clusterBy": "nr",
+    }
     result = estimate(panel, model, focus="exper", small_sample=True, columns=columns)
     reference = native(panel, "lwage", regressors, "cluster", groups=panel["nr"].to_numpy())
     mean = panel["exper"].mean()
@@ -509,7 +541,7 @@ def test_a_clustered_models_marginal_effect_mde_follows_the_cluster_se_in_a_smal
 def test_the_mde_reads_no_estimate(wage1, shift):
     # y + c·x moves x's estimate by c and leaves the residuals, so every SE stays and the mde can't change (rule 5).
     columns = {"expersq": {"kind": "power", "inputs": ["exper"], "params": {"power": 2}}}
-    model = {"outcome": "wage", "regressors": ["educ", "exper", "expersq"], "se": "HC1"}
+    model = {"outcome": "wage", "regressors": ["educ", "exper", "expersq"], "estimator": {"kind": "ols"}, "se": "HC1"}
     before = estimate(wage1, model, focus="exper", small_sample=False, columns=columns)
     after = estimate(
         wage1.assign(wage=wage1.wage + shift * wage1.exper), model, focus="exper", small_sample=False, columns=columns
@@ -529,7 +561,7 @@ def test_with_a_square_and_an_interaction_the_effect_is_at_both_means_and_names_
     regressors = ["educ", "female", "educfem", "educsq"]
     result = estimate(
         frame,
-        {"outcome": "wage", "regressors": regressors, "se": "HC1"},
+        {"outcome": "wage", "regressors": regressors, "estimator": {"kind": "ols"}, "se": "HC1"},
         focus="educ",
         small_sample=False,
         recipes=built,
@@ -551,7 +583,7 @@ def test_an_interaction_with_a_term_built_from_x_enters_the_marginal_effect(wage
         {"id": "r2", "name": "sqfem", "kind": "interaction", "inputs": ["educsq", "female"], "params": {}},
     ]
     regressors = ["educ", "educsq", "female", "sqfem"]
-    model = {"outcome": "wage", "regressors": regressors, "se": "HC1"}
+    model = {"outcome": "wage", "regressors": regressors, "estimator": {"kind": "ols"}, "se": "HC1"}
     result = estimate(frame, model, focus="educ", small_sample=False, recipes=built)
     educ, female = frame["educ"].mean(), frame["female"].mean()
     weights = {"educ": 1, "educsq": 2 * educ, "sqfem": 2 * educ * female}
@@ -570,7 +602,7 @@ def test_a_rescale_inside_an_interaction_carries_its_factor(wage1):
         {"id": "r2", "name": "e10fem", "kind": "interaction", "inputs": ["educ10", "female"], "params": {}},
     ]
     regressors = ["educ", "female", "e10fem"]
-    model = {"outcome": "wage", "regressors": regressors, "se": "HC1"}
+    model = {"outcome": "wage", "regressors": regressors, "estimator": {"kind": "ols"}, "se": "HC1"}
     result = estimate(frame, model, focus="educ", small_sample=False, recipes=built)
     mean = frame["female"].mean()
     se = combined_se(native(frame, "wage", regressors, "HC1"), {"educ": 1, "e10fem": 10 * mean})
@@ -580,7 +612,7 @@ def test_a_rescale_inside_an_interaction_carries_its_factor(wage1):
 def test_a_recipe_built_from_itself_is_refused(wage1):
     frame = wage1.assign(educfem=wage1.educ * wage1.female)
     columns = {"educfem": {"kind": "interaction", "inputs": ["educfem", "educ"], "params": {}}}
-    model = {"outcome": "wage", "regressors": ["educ", "educfem"], "se": "HC1"}
+    model = {"outcome": "wage", "regressors": ["educ", "educfem"], "estimator": {"kind": "ols"}, "se": "HC1"}
     with pytest.raises(EngineError, match="built from educfem itself") as raised:
         estimate(frame, model, focus="educ", small_sample=False, columns=columns)
     assert raised.value.kind == "bad-request"
@@ -597,7 +629,7 @@ def small_scale(rows: int = 400) -> pd.DataFrame:
 
 def test_a_detectable_percentage_too_large_for_a_number_reads_in_log_points_of_the_outcome():
     frame = small_scale()
-    model = {"outcome": "lwage", "regressors": ["rate", "z"], "se": "HC1"}
+    model = {"outcome": "lwage", "regressors": ["rate", "z"], "estimator": {"kind": "ols"}, "se": "HC1"}
     result = estimate(frame, model, focus="rate", small_sample=False, columns={"lwage": log_of("wage")})
     reference = native(frame, "lwage", ["rate", "z"], "HC1")
     assert 2.8 * reference.bse["rate"] > np.log(np.finfo(float).max)
@@ -610,7 +642,12 @@ def test_a_row_far_out_on_a_regressor_that_alone_fixes_its_slope_is_refused_nami
     frame = pd.DataFrame({"income": rng.normal(60, 15, 40), "y": rng.normal(size=40)})
     frame.loc[7, "income"] = 9_999_999
     with pytest.raises(Exception) as raised:
-        estimate(frame, {"outcome": "y", "regressors": ["income"], "se": "HC1"}, focus="income", small_sample=False)
+        estimate(
+            frame,
+            {"outcome": "y", "regressors": ["income"], "estimator": {"kind": "ols"}, "se": "HC1"},
+            focus="income",
+            small_sample=False,
+        )
     assert isinstance(raised.value, EngineError) and raised.value.kind == "bad-request", raised.value
     assert raised.value.message.startswith(
         "The model fits row 7 exactly (leverage 1): income can't be estimated from the other rows"

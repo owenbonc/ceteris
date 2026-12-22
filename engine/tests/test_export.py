@@ -22,8 +22,8 @@ from test_io import XLS, dta, xlsx
 from ceteris_engine import EngineError, protocol
 from ceteris_engine.export import CALAMINE, export_python
 
-# Text that describes a result rather than measuring it.
-WORDS = {"reading", "hypothesis", "terms"}
+# Words that describe a result rather than measure it.
+WORDS = {"estimator", "reading", "hypothesis", "terms"}
 # Ends a comment (with a newline, or +AAo- if the file were read as UTF-7) or a string literal, and then, run as code,
 # creates the sentinel file.
 TOUCH = "__import__('pathlib').Path('pwned').touch()"
@@ -152,7 +152,7 @@ def test_a_dataset_name_that_is_a_path_never_reaches_the_script(tmp_path, name):
     f.run(
         f.thread(data, {"column": "age"}, small_sample=False),
         "age",
-        {"outcome": "wage", "regressors": ["age"], "se": "HC1"},
+        {"outcome": "wage", "regressors": ["age"], "estimator": {"kind": "ols"}, "se": "HC1"},
     )
     next(d for d in f.project["datasets"] if d["meta"]["hash"] == data)["meta"]["name"] = name
     with pytest.raises(EngineError, match="can't be a path"):
@@ -198,7 +198,10 @@ def test_wage1_example_76_reruns_under_every_se_type_with_every_test(tmp_path):
     wage1 = f.sample("wage1")
     thread = f.thread(wage1, {"term": "marriage", "dummy": "mf"}, small_sample=False)
     smaller = f.run(
-        thread, "marrfem", {"outcome": "lwage", "regressors": EXAMPLE_76[:6], "se": "HC1"}, terms=[MARRIAGE]
+        thread,
+        "marrfem",
+        {"outcome": "lwage", "regressors": EXAMPLE_76[:6], "estimator": {"kind": "ols"}, "se": "HC1"},
+        terms=[MARRIAGE],
     )
     against = {key: smaller[key] for key in ("spec", "pipelineHash", "recipeHash")} | {"runId": smaller["id"]}
     tests = [
@@ -222,7 +225,11 @@ def test_wage1_example_76_reruns_under_every_se_type_with_every_test(tmp_path):
     ]
     for se in ("classical", "HC0", "HC1", "HC2", "HC3"):
         f.run(
-            thread, "marrfem", {"outcome": "lwage", "regressors": EXAMPLE_76, "se": se}, terms=[MARRIAGE], tests=tests
+            thread,
+            "marrfem",
+            {"outcome": "lwage", "regressors": EXAMPLE_76, "estimator": {"kind": "ols"}, "se": se},
+            terms=[MARRIAGE],
+            tests=tests,
         )
     script = check(f)
     assert "statsmodels==" in script and "pandas==" in script
@@ -286,8 +293,14 @@ def test_every_clean_block_recipe_se_type_and_test_reruns_in_a_small_sample_esti
     csv = synthetic().to_csv(index=False).encode()
     data = f.dataset("synthetic.csv", "csv", csv)
     thread = f.thread(data, {"column": "tenure"}, small_sample=True)
-    model = {"outcome": "lwage", "regressors": MODEL}
-    smaller = f.run(thread, "years", model | {"regressors": MODEL[:6], "se": "HC1"}, clean=CLEAN, terms=TERMS)
+    model = {"outcome": "lwage", "regressors": MODEL, "estimator": {"kind": "ols"}}
+    smaller = f.run(
+        thread,
+        "years",
+        model | {"regressors": MODEL[:6], "estimator": {"kind": "ols"}, "se": "HC1"},
+        clean=CLEAN,
+        terms=TERMS,
+    )
     against = {key: smaller[key] for key in ("spec", "pipelineHash", "recipeHash")} | {"runId": smaller["id"]}
     tests = [
         *DIAGNOSTICS,
@@ -309,7 +322,7 @@ def test_every_clean_block_recipe_se_type_and_test_reruns_in_a_small_sample_esti
     f.run(
         thread,
         "tenure",
-        {"outcome": "lwage", "regressors": ["tenure", "age"], "se": "HC1"},
+        {"outcome": "lwage", "regressors": ["tenure", "age"], "estimator": {"kind": "ols"}, "se": "HC1"},
         clean=CLEAN[:4],
         terms=TERMS[:1],
     )
@@ -366,7 +379,7 @@ def test_text_from_the_project_reaches_the_script_only_as_a_literal_or_a_comment
     ]
     model = [evil(name) for name in ("years", "union", "uy", "age", "age2", "score", "sk", "south")]
     thread = f.thread(data, {"column": evil("tenure")}, small_sample=False)
-    spec = {"outcome": evil("lwage"), "regressors": model[:4], "se": "HC1"}
+    spec = {"outcome": evil("lwage"), "regressors": model[:4], "estimator": {"kind": "ols"}, "se": "HC1"}
     smaller = f.run(thread, evil("years"), spec, clean=clean, terms=terms)
     against = {key: smaller[key] for key in ("spec", "pipelineHash", "recipeHash")} | {"runId": smaller["id"]}
     tests = [
@@ -376,7 +389,7 @@ def test_text_from_the_project_reaches_the_script_only_as_a_literal_or_a_comment
     ]
     for se in ("classical", "cluster"):
         cluster = {"clusterBy": evil("firm")} if se == "cluster" else {}
-        spec = {"outcome": evil("lwage"), "regressors": model, "se": se, **cluster}
+        spec = {"outcome": evil("lwage"), "regressors": model, "estimator": {"kind": "ols"}, "se": se, **cluster}
         f.run(thread, evil("years"), spec, clean=clean, terms=terms, tests=tests, note=evil("note"))
     script = check(f)
     assert script.startswith("# -*- coding: utf-8 -*-\n")
@@ -391,7 +404,10 @@ def test_dta_and_xlsx_datasets_load_as_the_engine_reads_them(tmp_path):
     ]:
         thread = f.thread(f.dataset(name, fmt, data), {"term": "rg", "dummy": "s"}, small_sample=False)
         f.run(
-            thread, "south", {"outcome": "wage", "regressors": ["age", "union", "south"], "se": "HC1"}, terms=TERMS[-1:]
+            thread,
+            "south",
+            {"outcome": "wage", "regressors": ["age", "union", "south"], "estimator": {"kind": "ols"}, "se": "HC1"},
+            terms=TERMS[-1:],
         )
     assert re.search(r"^#     pip install .* python-calamine==\d", check(f), re.M)
 
@@ -399,7 +415,7 @@ def test_dta_and_xlsx_datasets_load_as_the_engine_reads_them(tmp_path):
 def test_an_xls_dataset_loads_as_the_engine_reads_it(tmp_path):
     f = Fixture(tmp_path)
     thread = f.thread(f.dataset("synthetic.xls", "xls", XLS.read_bytes()), {"column": "educ"}, small_sample=True)
-    f.run(thread, "educ", {"outcome": "wage", "regressors": ["educ"], "se": "HC1"})
+    f.run(thread, "educ", {"outcome": "wage", "regressors": ["educ"], "estimator": {"kind": "ols"}, "se": "HC1"})
     assert re.search(r"^#     pip install .* python-calamine==\d", check(f), re.M)
 
 
@@ -409,7 +425,7 @@ def test_only_a_project_with_an_excel_dataset_pins_python_calamine(tmp_path):
     f.run(
         f.thread(data, {"column": "age"}, small_sample=False),
         "age",
-        {"outcome": "wage", "regressors": ["age"], "se": "HC1"},
+        {"outcome": "wage", "regressors": ["age"], "estimator": {"kind": "ols"}, "se": "HC1"},
     )
     assert "python-calamine" not in export_python(f.project)
 
@@ -420,7 +436,7 @@ def test_an_estimand_without_runs_writes_nothing_for_it_and_a_lost_focus_is_refu
     f.thread(data, {"column": "age"}, small_sample=False)
     assert "Estimand 1" not in export_python(f.project)
     thread = f.thread(data, {"term": "gone"}, small_sample=False)
-    f.run(thread, "age", {"outcome": "wage", "regressors": ["age"], "se": "HC1"})
+    f.run(thread, "age", {"outcome": "wage", "regressors": ["age"], "estimator": {"kind": "ols"}, "se": "HC1"})
     with pytest.raises(EngineError, match="variable of interest"):
         export_python(f.project)
 
@@ -432,7 +448,7 @@ def test_a_filter_operator_that_isnt_a_comparison_never_reaches_the_script(tmp_p
     f.run(
         f.thread(data, {"column": "age"}, small_sample=False),
         "age",
-        {"outcome": "wage", "regressors": ["age"], "se": "HC1"},
+        {"outcome": "wage", "regressors": ["age"], "estimator": {"kind": "ols"}, "se": "HC1"},
         clean=clean,
     )
     clean[0]["params"]["op"] = "> 0) | __import__('os').system('x') | (1"
@@ -446,7 +462,7 @@ def test_a_version_mismatch_warns_and_still_runs(tmp_path):
     f.run(
         f.thread(data, {"column": "educ"}, small_sample=False),
         "educ",
-        {"outcome": "lwage", "regressors": ["educ"], "se": "HC1"},
+        {"outcome": "lwage", "regressors": ["educ"], "estimator": {"kind": "ols"}, "se": "HC1"},
     )
     script = export_python(f.project).replace(f'"pandas": "{pd.__version__}"', '"pandas": "0.0.0"')
     (tmp_path / "analysis.py").write_text(script)

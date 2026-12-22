@@ -24,7 +24,7 @@ def wage(wage1):
 
 
 def spec(se: str = "HC1", **extra) -> dict:
-    return {"outcome": "lwage", "regressors": EXAMPLE_76, "se": se, **extra}
+    return {"outcome": "lwage", "regressors": EXAMPLE_76, "estimator": {"kind": "ols"}, "se": se, **extra}
 
 
 @pytest.mark.parametrize("se", SE_TYPES)
@@ -48,7 +48,10 @@ def test_reset_matches_native_statsmodels_under_the_models_se_type_with_the_clas
 def test_a_small_sample_reset_carries_hc3_and_its_reading_follows_it(wooldridge_data):
     gpa = wooldridge_data("gpa1")
     result = diagnostic_test(
-        gpa, {"outcome": "colGPA", "regressors": ["ACT", "alcohol"], "se": "HC1"}, "reset", small_sample=True
+        gpa,
+        {"outcome": "colGPA", "regressors": ["ACT", "alcohol"], "estimator": {"kind": "ols"}, "se": "HC1"},
+        "reset",
+        small_sample=True,
     )
     yhat = native(gpa, "colGPA", ["ACT", "alcohol"], "classical").fittedvalues
     # Fitted values this alike make raw powers nearly collinear, which linear_reset can't resolve to 1e-8.
@@ -74,7 +77,13 @@ def test_a_small_sample_flag_gives_reset_its_hc3_column_on_a_large_model(wage):
 def test_reset_under_cluster_ses_is_the_cluster_robust_f_on_the_powers_of_the_fitted_values(wooldridge_data):
     panel = wooldridge_data("wagepan")
     regressors = ["educ", "exper", "union"]
-    model = {"outcome": "lwage", "regressors": regressors, "se": "cluster", "clusterBy": "nr"}
+    model = {
+        "outcome": "lwage",
+        "regressors": regressors,
+        "estimator": {"kind": "ols"},
+        "se": "cluster",
+        "clusterBy": "nr",
+    }
     result = diagnostic_test(panel, model, "reset", small_sample=False)
     augmented = panel.assign(yhat=native(panel, "lwage", regressors, "classical").fittedvalues)
     fit = native(
@@ -89,7 +98,13 @@ def test_reset_under_cluster_ses_is_the_cluster_robust_f_on_the_powers_of_the_fi
 def test_in_a_small_sample_estimand_a_clustered_reset_follows_its_cluster_f_with_no_hc3_column(wooldridge_data):
     panel = workers(wooldridge_data)
     regressors = ["educ", "exper", "union"]
-    model = {"outcome": "lwage", "regressors": regressors, "se": "cluster", "clusterBy": "nr"}
+    model = {
+        "outcome": "lwage",
+        "regressors": regressors,
+        "estimator": {"kind": "ols"},
+        "se": "cluster",
+        "clusterBy": "nr",
+    }
     result = diagnostic_test(panel, model, "reset", small_sample=True)
     yhat = native(panel, "lwage", regressors, "classical").fittedvalues
     augmented = panel.assign(z=(yhat - yhat.mean()) / yhat.std())
@@ -120,7 +135,13 @@ def test_in_a_small_sample_estimand_clustered_readings_speak_of_the_cluster_ses_
 ):
     house = wooldridge_data("hprice1")
     blocks = house.assign(block=np.arange(len(house)) // 4)
-    model = {"outcome": "price", "regressors": HPRICE, "se": "cluster", "clusterBy": "block"}
+    model = {
+        "outcome": "price",
+        "regressors": HPRICE,
+        "estimator": {"kind": "ols"},
+        "se": "cluster",
+        "clusterBy": "block",
+    }
     result = diagnostic_test(blocks, model, kind, small_sample=True)
     assert result["p"] < 0.05
     assert result["reading"].endswith(ending)
@@ -129,7 +150,10 @@ def test_in_a_small_sample_estimand_clustered_readings_speak_of_the_cluster_ses_
 def test_breusch_pagan_matches_native_statsmodels_and_wooldridge_example_84(wooldridge_data):
     house = wooldridge_data("hprice1")
     result = diagnostic_test(
-        house, {"outcome": "price", "regressors": HPRICE, "se": "HC1"}, "breuschPagan", small_sample=False
+        house,
+        {"outcome": "price", "regressors": HPRICE, "estimator": {"kind": "ols"}, "se": "HC1"},
+        "breuschPagan",
+        small_sample=False,
     )
     fit = native(house, "price", HPRICE, "classical")
     lm, p, _, _ = het_breuschpagan(fit.resid, fit.model.exog)
@@ -144,7 +168,12 @@ def test_breusch_pagan_matches_native_statsmodels_and_wooldridge_example_84(wool
 def test_whites_special_form_matches_its_auxiliary_regression_and_wooldridge_example_85(wooldridge_data):
     house = wooldridge_data("hprice1")
     logs = ["llotsize", "lsqrft", "bdrms"]
-    result = diagnostic_test(house, {"outcome": "lprice", "regressors": logs, "se": "HC1"}, "white", small_sample=False)
+    result = diagnostic_test(
+        house,
+        {"outcome": "lprice", "regressors": logs, "estimator": {"kind": "ols"}, "se": "HC1"},
+        "white",
+        small_sample=False,
+    )
     fit = native(house, "lprice", logs, "classical")
     auxiliary = smf.ols("u2 ~ yhat + I(yhat**2)", pd.DataFrame({"u2": fit.resid**2, "yhat": fit.fittedvalues})).fit()
     lm = len(house) * auxiliary.rsquared
@@ -167,7 +196,7 @@ def test_jarque_bera_matches_native_statsmodels(wage):
 
 @pytest.mark.parametrize("kind", ["breuschPagan", "white"])
 def test_a_heteroskedasticity_rejection_reads_handled_only_when_the_conclusion_rests_on_robust_ses(wage1, kind):
-    model = {"outcome": "wage", "regressors": ["educ", "exper", "tenure"]}
+    model = {"outcome": "wage", "regressors": ["educ", "exper", "tenure"], "estimator": {"kind": "ols"}}
     robust = diagnostic_test(wage1, model | {"se": "HC1"}, kind, small_sample=False)
     classical = diagnostic_test(wage1, model | {"se": "classical"}, kind, small_sample=False)
     small = diagnostic_test(wage1, model | {"se": "classical"}, kind, small_sample=True)
@@ -189,7 +218,10 @@ def test_a_pass_reads_no_evidence_never_confirmed_and_a_small_sample_pass_means_
     x = rng.normal(size=60)
     frame = pd.DataFrame({"y": 1 + 2 * x + rng.normal(size=60), "x": x})
     result = diagnostic_test(
-        frame, {"outcome": "y", "regressors": ["x"], "se": "HC1"}, "breuschPagan", small_sample=False
+        frame,
+        {"outcome": "y", "regressors": ["x"], "estimator": {"kind": "ols"}, "se": "HC1"},
+        "breuschPagan",
+        small_sample=False,
     )
     assert result["p"] >= 0.05
     assert "no evidence" in result["reading"]
@@ -202,7 +234,10 @@ def test_a_rejection_in_a_huge_sample_warns_that_the_departure_may_be_too_small_
     x = rng.normal(size=20_000)
     frame = pd.DataFrame({"y": 1 + x + rng.normal(size=20_000) * np.exp(0.05 * x), "x": x})
     result = diagnostic_test(
-        frame, {"outcome": "y", "regressors": ["x"], "se": "HC1"}, "breuschPagan", small_sample=False
+        frame,
+        {"outcome": "y", "regressors": ["x"], "estimator": {"kind": "ols"}, "se": "HC1"},
+        "breuschPagan",
+        small_sample=False,
     )
     assert result["p"] < 0.05
     assert "With 20,000 rows, tests reject departures too small to matter" in result["reading"]
@@ -218,7 +253,10 @@ def test_jarque_bera_says_inference_rests_on_large_sample_results_with_robust_se
 def test_in_a_small_sample_jarque_bera_speaks_of_the_hc3_ses_the_conclusion_follows(wooldridge_data):
     house = wooldridge_data("hprice1")
     result = diagnostic_test(
-        house, {"outcome": "price", "regressors": HPRICE, "se": "classical"}, "jarqueBera", small_sample=True
+        house,
+        {"outcome": "price", "regressors": HPRICE, "estimator": {"kind": "ols"}, "se": "classical"},
+        "jarqueBera",
+        small_sample=True,
     )
     assert result["p"] < 0.05
     assert result["reading"].endswith(
@@ -267,7 +305,7 @@ def test_diagnose_gives_check_the_plots_and_vifs_of_native_statsmodels(wage):
 def test_check_refuses_a_term_one_row_alone_identifies_as_estimate_does(wage, check):
     frame = wage.assign(only=0.0)
     frame.loc[5, "only"] = 1.0
-    model = {"outcome": "lwage", "regressors": ["educ", "only"], "se": "HC1"}
+    model = {"outcome": "lwage", "regressors": ["educ", "only"], "estimator": {"kind": "ols"}, "se": "HC1"}
     with pytest.raises(EngineError, match=r"The model fits row 5 exactly \(leverage 1\): only can't be estimated"):
         diagnose(frame, model) if check == "diagnose" else diagnostic_test(frame, model, check, small_sample=False)
 
@@ -278,7 +316,7 @@ def test_regressors_equal_to_a_relative_1e_9_have_an_infinite_vif_and_are_refuse
     frame = pd.DataFrame(
         {"a": a, "b": a + 1e-9 * rng.normal(size=100), "c": rng.normal(size=100), "y": rng.normal(size=100)}
     )
-    model = {"outcome": "y", "regressors": ["c", "a", "b"], "se": "HC1"}
+    model = {"outcome": "y", "regressors": ["c", "a", "b"], "estimator": {"kind": "ols"}, "se": "HC1"}
     exog = np.column_stack([np.ones(100), frame.c, frame.a, frame.b])
     assert np.isinf([variance_inflation_factor(exog, i) for i in (2, 3)]).all()
     with pytest.raises(EngineError) as raised:
@@ -297,5 +335,5 @@ def test_a_lone_infinite_vif_is_named_with_the_first_of_its_tied_nearest_partner
     vifs = {1: 5.0, 2: np.inf, 3: 1.0, 4: 5.0}
     monkeypatch.setattr(diagnose_module, "variance_inflation_factor", lambda exog, i: vifs[i])
     with pytest.raises(EngineError) as raised:
-        diagnose(frame, {"outcome": "y", "regressors": names, "se": "HC1"})
+        diagnose(frame, {"outcome": "y", "regressors": names, "estimator": {"kind": "ols"}, "se": "HC1"})
     assert raised.value.fields["terms"] == names[:2]

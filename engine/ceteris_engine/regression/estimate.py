@@ -323,6 +323,7 @@ def estimate(
         coefs.append(coef)
     overall = wald(f.model, slopes)
     return {
+        "estimator": "ols",
         "n": int(f.model.nobs),
         "df": inference_df(f.model),
         "rowsLost": f.sample.lost,

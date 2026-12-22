@@ -250,6 +250,10 @@ def logs(frame: pd.DataFrame) -> dict[str, str]:
     return {c["name"]: c["recipe"]["inputs"][0] for c in io.column_meta(Table(frame, {})) if c["kind"] == "log"}
 
 
+CRIME_LOGGED = (
+    "crmrte prbarr prbconv prbpris avgsen polpc density taxpc wcon wtuc wtrd wfir wser wmfg wfed wsta wloc mix pctymle"
+)
+CRIME_LOGS = {f"l{name}": name for name in CRIME_LOGGED.split()} | {"lpctmin": "pctmin80"}
 SAMPLE_LOGS = {
     "wage1": {"lwage": "wage"},
     "wage2": {"lwage": "wage"},
@@ -257,6 +261,8 @@ SAMPLE_LOGS = {
     "hprice1": {"lprice": "price", "lassess": "assess", "llotsize": "lotsize", "lsqrft": "sqrft"},
     "ceosal1": {"lsalary": "salary", "lsales": "sales"},
     "401ksubs": {},
+    "wagepan": {},
+    "crime4": CRIME_LOGS,
 }
 
 
@@ -505,12 +511,13 @@ def test_each_sample_is_the_wooldridge_dataset_as_bundled_bytes(name):
     expected = pd.read_csv(package, float_precision="round_trip")
     pd.testing.assert_frame_equal(table.frame, expected, check_dtype=False, check_exact=True)
     described = [column for column in io.column_meta(table) if "description" in column]
-    assert len(described) >= len(table.frame.columns) - 2
+    # The package labels only 19 of WAGEPAN's 44 columns.
+    assert len(described) >= (19 if name == "wagepan" else len(table.frame.columns) - 2)
     assert data == (io.SAMPLES / f"{name}.csv").read_bytes()
 
 
-def test_the_samples_stay_under_a_megabyte_and_carry_the_package_licence_and_citation():
-    assert sum(path.stat().st_size for path in io.SAMPLES.glob("*.csv")) < 1_000_000
+def test_the_samples_stay_under_two_megabytes_and_carry_the_package_licence_and_citation():
+    assert sum(path.stat().st_size for path in io.SAMPLES.glob("*.csv")) < 2_000_000
     licence = (io.SAMPLES / "LICENSE.md").read_text()
     assert "MIT License" in licence
     assert "Introductory Econometrics: A Modern Approach" in licence

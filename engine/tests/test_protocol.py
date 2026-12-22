@@ -7,12 +7,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ceteris_engine import built_from, clean, io, protocol, terms
+from ceteris_engine import built_from, clean, io, protocol, summary, terms
 from ceteris_engine.contracts import Table
-from ceteris_engine.regression import estimate, refine
+from ceteris_engine.regression import diagnose, estimate, panel, refine
 
 CSV = b"wage,educ\n3.10,11\n3.24,12\n3.00,11\n"
-SPEC = {"outcome": "wage", "regressors": ["educ"], "se": "HC1"}
+SPEC = {"outcome": "wage", "regressors": ["educ"], "estimator": {"kind": "ols"}, "se": "HC1"}
 
 
 def ask(type_: str, payload: dict, id_: str = "r1", data: bytes | None = None) -> dict:
@@ -96,12 +96,12 @@ def test_a_request_for_data_the_engine_lost_names_what_to_resend(data_modules):
     held = pipeline(dataset)
     key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
 
-    missing_pipeline = ask("healthCheck", {"key": key | {"pipeline": "f" * 64}})
+    missing_pipeline = ask("healthCheck", {"panel": None, "key": key | {"pipeline": "f" * 64}})
     assert missing_pipeline["error"]["kind"] == "missing-pipeline"
 
     protocol._datasets.clear()
     protocol._frames.clear()
-    assert ask("healthCheck", {"key": key})["error"]["kind"] == "missing-dataset"
+    assert ask("healthCheck", {"panel": None, "key": key})["error"]["kind"] == "missing-dataset"
     assert ask("applyPipeline", {"dataset": dataset, "clean": [], "terms": []})["error"]["kind"] == "missing-dataset"
 
 
@@ -110,9 +110,9 @@ def test_the_oldest_built_frame_goes_first_and_comes_back_when_resent(data_modul
     blocks = [[{"id": f"b{i}", "enabled": True, "kind": "dropDuplicates", "params": {}}] for i in range(9)]
     keys = [pipeline(dataset, b) for b in blocks]
     first = {"dataset": dataset, "pipeline": keys[0]["pipelineHash"], "recipes": keys[0]["recipeHash"]}
-    assert ask("healthCheck", {"key": first})["error"]["kind"] == "missing-pipeline"
+    assert ask("healthCheck", {"panel": None, "key": first})["error"]["kind"] == "missing-pipeline"
     pipeline(dataset, blocks[0])
-    assert ask("healthCheck", {"key": first})["ok"] is True
+    assert ask("healthCheck", {"panel": None, "key": first})["ok"] is True
 
 
 def test_a_malformed_model_spec_is_refused_in_plain_english(data_modules):
@@ -152,6 +152,7 @@ NO_DUMMY_ID = {
     "params": {"dummies": [{"name": "marrfem", "values": [1, 1]}], "base": [0, 0]},
 }
 ASKED = {"spec": SPEC, "smallSample": False}
+FE = SPEC | {"estimator": {"kind": "fe", "unit": "nr"}, "se": "cluster", "clusterBy": "nr"}
 
 
 @pytest.mark.parametrize(
@@ -184,6 +185,18 @@ ASKED = {"spec": SPEC, "smallSample": False}
             },
             "recipes.expersq.params.power",
         ),
+        ("diagnose", {"spec": {"outcome": "wage", "regressors": ["educ"], "se": "HC1"}}, "estimator"),
+        ("diagnose", {"spec": SPEC | {"estimator": {"kind": "2sls"}}}, "estimator.kind"),
+        ("diagnose", {"spec": FE | {"estimator": {"kind": "fe"}}}, "estimator.unit"),
+        ("diagnose", {"spec": FE | {"clusterBy": "year"}}, "se"),
+        ("diagnose", {"spec": SPEC | {"estimator": {"kind": "re", "unit": "nr"}}}, "se"),
+        ("healthCheck", {}, "panel"),
+        ("healthCheck", {"panel": {"unit": "nr", "time": 1980}}, "panel.time"),
+        ("panelShape", {"panel": None}, "panel"),
+        ("panelShape", {"panel": {"unit": "", "time": None}}, "panel.unit"),
+        ("panelShape", {"panel": {"unit": "nr", "time": "nr"}}, "panel.time"),
+        ("panelShape", {"panel": {"unit": "nr"}}, "panel.time"),
+        ("summarize", {"columns": [], "correlate": [], "scatter": [], "unit": ""}, "unit"),
     ],
 )
 def test_a_malformed_block_recipe_test_or_helper_is_refused_before_any_module_sees_it(
@@ -197,7 +210,8 @@ def test_a_malformed_block_recipe_test_or_helper_is_refused_before_any_module_se
         raise AssertionError("a module got a malformed request")
 
     targets = [(clean, "apply_pipeline"), (terms, "build_terms"), (refine, "restriction_test"), (refine, "helper")]
-    targets += [(built_from, "built_from")]
+    targets += [(built_from, "built_from"), (diagnose, "diagnose"), (clean, "health_check"), (summary, "summarize")]
+    targets += [(panel, "diagnose"), (panel, "panel_shape")]
     for module, name in targets:
         monkeypatch.setattr(module, name, unreachable)
     response = ask(type_, payload | ({"dataset": dataset} if type_ == "applyPipeline" else {"key": key}))
@@ -265,10 +279,88 @@ def test_check_follows_the_small_sample_flag_and_an_interaction_may_leave_its_va
     dataset = ask("loadDataset", {"name": "wage1.csv", "format": "csv"}, data=data)["result"]["hash"]
     held = pipeline(dataset)
     key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
-    asked = {"key": key, "spec": {"outcome": "lwage", "regressors": ["educ", "female", "femeduc"], "se": "HC1"}}
+    asked = {
+        "key": key,
+        "spec": {
+            "outcome": "lwage",
+            "regressors": ["educ", "female", "femeduc"],
+            "estimator": {"kind": "ols"},
+            "se": "HC1",
+        },
+    }
     for small in (False, True):
         reset = ask("runTest", asked | {"smallSample": small, "test": {"kind": "reset"}})["result"]
         assert ("hc3" in reset) is small
     interaction = {"kind": "interaction", "term": "educ", "by": "female", "interaction": "femeduc"}
     response = ask("helper", asked | {"smallSample": False, "helper": interaction, "recipes": {}})
     assert [effect["at"] for effect in response["result"]["effects"]] == [pytest.approx(wage1.female.mean())]
+
+
+def held_key() -> dict:
+    dataset = load()
+    held = pipeline(dataset)
+    return {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
+
+
+JOINT = {"kind": "joint", "terms": ["educ"]}
+LOGS = {"kind": "logs", "term": "educ"}
+
+
+@pytest.mark.parametrize("estimator", ["fe", "re"])
+@pytest.mark.parametrize(
+    ("type_", "payload", "answers"),
+    [
+        ("estimate", {"smallSample": True, "focus": "educ", "recipes": {}}, "estimate"),
+        ("runTest", {"smallSample": True, "test": JOINT}, "run_test"),
+        ("runTest", {"smallSample": True, "test": {"kind": "jarqueBera"}}, "run_test"),
+        ("runTest", {"smallSample": True, "test": {"kind": "hausman"}}, "hausman"),
+        ("helper", {"smallSample": True, "helper": LOGS, "recipes": {}}, "helper"),
+        ("diagnose", {}, "diagnose"),
+    ],
+)
+def test_a_fixed_or_random_effects_model_is_never_answered_with_ols_numbers(
+    data_modules, monkeypatch, estimator, type_, payload, answers
+):
+    monkeypatch.setattr(panel, answers, lambda *_, **__: {"from": answers})
+    spec = FE | {"estimator": {"kind": estimator, "unit": "nr"}}
+    assert ask(type_, payload | {"key": held_key(), "spec": spec})["result"] == {"from": answers}
+
+
+def nested_on(key: dict, spec: dict, against: dict) -> dict:
+    run = {"runId": "A", "spec": against, "pipelineHash": key["pipeline"], "recipeHash": key["recipes"]}
+    return ask("runTest", {"key": key, "smallSample": False, "spec": spec, "test": {"kind": "nested", "against": run}})
+
+
+def test_a_nested_test_needs_one_estimator_in_both_runs(data_modules, monkeypatch):
+    key = held_key()
+    monkeypatch.setattr(panel, "run_test", lambda *_, smaller, **__: {"rows": len(smaller)})
+    assert nested_on(key, FE, FE)["result"] == {"rows": 3}
+    for spec, against in [(FE, SPEC), (SPEC, FE), (FE, FE | {"estimator": {"kind": "re", "unit": "nr"}})]:
+        assert nested_on(key, spec, against)["error"] == {
+            "kind": "bad-request",
+            "message": "The runs use different estimators, so an F test can't compare them.",
+        }
+
+
+def test_the_hausman_test_is_refused_on_an_ols_model(data_modules):
+    response = ask("runTest", ASKED | {"key": held_key(), "test": {"kind": "hausman"}})
+    assert response["error"]["kind"] == "bad-request"
+
+
+def test_repeated_rows_are_looked_for_only_with_a_declared_time_column(data_modules, monkeypatch):
+    key = held_key()
+    found = {"count": 2, "rows": [0, 1], "handled": False}
+    monkeypatch.setattr(panel, "repeated_rows", lambda *_: found)
+    for declared in (None, {"unit": "educ", "time": None}):
+        repeats = ask("healthCheck", {"key": key, "panel": declared})["result"]["repeats"]
+        assert repeats == {"count": 0, "rows": [], "handled": False}
+    assert ask("healthCheck", {"key": key, "panel": {"unit": "educ", "time": "wage"}})["result"]["repeats"] == found
+
+
+def test_summarize_says_whether_each_column_changes_within_a_unit_only_when_asked_about_one(data_modules, monkeypatch):
+    monkeypatch.setattr(panel, "constant_within", lambda _, names, unit: {name: name == unit for name in names})
+    columns = [{"name": "wage", "kind": "numeric"}, {"name": "educ", "kind": "categorical"}]
+    payload = {"key": held_key(), "columns": columns, "correlate": [], "scatter": []}
+    asked = ask("summarize", payload | {"unit": "educ"})["result"]["columns"]
+    assert [column["unitConstant"] for column in asked] == [False, True]
+    assert all("unitConstant" not in column for column in ask("summarize", payload)["result"]["columns"])
