@@ -217,7 +217,7 @@ function CheckStep({
         if (status('mlr6') === 'violated') return 'Matters for classical SEs in small samples';
         return status('mlr6') === 'looks-fine' ? `Jarque-Bera ${p('jarqueBera')}` : '';
       case 'influence': {
-        if (!diagnose) return '';
+        if (!diagnose?.influential) return '';
         const n = diagnose.influential.rows.length;
         return n === 0 ? 'None above the cut-off' : `${String(n)} above the cut-off`;
       }

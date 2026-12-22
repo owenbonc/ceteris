@@ -54,7 +54,7 @@ function fakeEngine() {
         const spec = payload.spec as ModelSpec;
         const hc3 = payload.smallSample ? { hc3: { se: 0.03, t: 1000, p: 1000, ci: [1000, 1001] } } : {};
         const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001], conclusion: { significant: true, borderline: payload.smallSample === true }, ...hc3 }));
-        return { n, df: n - coefs.length, rowsLost: {}, coefs, binary: [], r2: 1000, adjR2: 1000, f: { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length], robust: true }, seType: spec.se, mde: { value: payload.smallSample ? 0.03 : 0.02, se: 0.0074, unit: 'level' } };
+        return { estimator: 'ols', n, df: n - coefs.length, rowsLost: {}, coefs, binary: [], r2: 1000, adjR2: 1000, f: { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length], robust: true }, seType: spec.se, mde: { value: payload.smallSample ? 0.03 : 0.02, se: 0.0074, unit: 'level' } };
       }
       case 'builtFromFocus':
         return { built: [], releasable: [] };
@@ -365,7 +365,7 @@ async function ready() {
 }
 /** No others on the estimand's page (5.4). */
 const confirm = (threadId: string) => store.actions.setCard(threadId, confirmCard(threadOf(session().project, threadId)));
-const spec = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, se: 'HC1' });
+const spec = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1' });
 const types = (log: LogEntry[]) => log.map((e) => e.type);
 
 describe('starting a project', () => {

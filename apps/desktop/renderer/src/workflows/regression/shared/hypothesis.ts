@@ -65,7 +65,7 @@ function pair({ combination: [a, b, ...rest], value }: Restriction): [string, st
   return [a.term, b.term];
 }
 
-type Diagnostic = Extract<TestRequest['kind'], 'reset' | 'breuschPagan' | 'white' | 'jarqueBera'>;
+type Diagnostic = Extract<TestRequest['kind'], 'reset' | 'breuschPagan' | 'white' | 'jarqueBera' | 'hausman'>;
 
 /** Check's diagnostics (5.6): the question, the statistic, the null with its components (5.12) and that null in words. */
 const DIAGNOSTICS: Record<Diagnostic, { question: string; stat: string; null: Line; words: string }> = {
@@ -92,6 +92,12 @@ const DIAGNOSTICS: Record<Diagnostic, { question: string; stat: string; null: Li
     stat: 'JB',
     null: { kind: 'text', text: 'skewness of u = 0, kurtosis of u = 3' },
     words: 'The errors are as symmetric and as heavy-tailed as a normal distribution.',
+  },
+  hausman: {
+    question: 'Do the fixed and random effects estimates differ? (Hausman)',
+    stat: 'F',
+    null: { kind: 'text', text: 'fixed effects β = random effects β' },
+    words: 'Fixed and random effects estimate the same slopes.',
   },
 };
 

@@ -170,7 +170,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
 
   const estimated = runs.length > 0 && run !== null;
-  const specOf = (regressors: string[], choice: SeChoice): ModelSpec => ({ outcome, regressors, ...choice });
+  const specOf = (regressors: string[], choice: SeChoice): ModelSpec => ({ outcome, regressors, estimator: { kind: 'ols' }, ...choice });
   const since = run && changedSince(project, dataset, run, specOf(terms, se));
   const stale = !since || since.equation || since.data;
   const shown = view?.runId === run?.id ? view : null;

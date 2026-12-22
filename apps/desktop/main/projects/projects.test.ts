@@ -33,9 +33,9 @@ const recipeHash = 'c'.repeat(64);
 function story(id = 'p1'): { project: Project; entries: LogEntry[] } {
   let project = createProject({ id, name: 'Returns to education', track: 'data-first', now: at(0) });
   const meta = { name: 'wage1.csv', format: 'csv' as const, rows: 3, hash, columns: [] };
-  const added = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
+  const added = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) });
   const created = newEstimand(added.project, { threadId: 't1', text: 'What is the effect of education on wages?', dataset: hash, now: at(2) });
-  const run = { id: 'A', threadId: 't1', createdAt: at(3), spec: { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
+  const run = { id: 'A', threadId: 't1', createdAt: at(3), spec: { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
   const recorded = recordRun(created.project, { run, clean: [], terms: [], n: 3, now: at(3) });
   project = recorded.project;
   return { project, entries: [...added.entries, ...created.entries, ...recorded.entries] };
@@ -43,6 +43,7 @@ function story(id = 'p1'): { project: Project; entries: LogEntry[] } {
 
 const results: RunResults = {
   result: {
+    estimator: 'ols',
     n: 3,
     df: 0,
     rowsLost: {},
@@ -441,11 +442,11 @@ describe('the replication package', () => {
     const data = sha(wage1);
     const meta = { name: 'WAGE1', format: 'sample' as const, rows: 526, hash: data, columns: [] };
     const created = createProject({ id: 'p1', name: 'Returns to education', track: 'data-first', now: at(0) });
-    const added = addDataset(created, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
+    const added = addDataset(created, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) });
     const asked = newEstimand(added.project, { threadId: 't1', text: 'What is the effect of education on wages?', dataset: data, now: at(2) });
     const thread = asked.project.threads[0];
     if (!thread) throw new Error('No estimand.');
-    const spec = { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], se: 'HC1' as const };
+    const spec = { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], estimator: { kind: 'ols' as const }, se: 'HC1' as const };
     const run = { id: 'A', threadId: 't1', createdAt: at(3), spec, pipelineHash, recipeHash, tests: [] };
     const withFocus = { ...asked.project, threads: [{ ...thread, estimand: { ...thread.estimand, focus: { column: 'educ' } } }] };
     const { project } = recordRun(withFocus, { run, clean: [], terms: [], n: 526, now: at(3) });
@@ -559,6 +560,29 @@ describe('opening a project', () => {
     expect(JSON.stringify(log.mock.calls)).not.toContain('wage1.csv');
     expect(projects.isOpen()).toBe(false);
     expect(await readdir(path.join(userData, 'working')).catch(() => [])).toEqual([]);
+  });
+
+  it.each<[string, (saved: Project) => object]>([
+    [
+      'as Phase 1 wrote it, with no panel or estimator',
+      (saved) => ({
+        ...saved,
+        workflow: 'regression-cross-section',
+        datasets: saved.datasets.map((d) => ({ ...d, panel: undefined })),
+        runs: saved.runs.map((run) => ({ ...run, spec: { ...run.spec, estimator: undefined } })),
+      }),
+    ],
+    ['whose only difference is Phase 1’s workflow', (saved) => ({ ...saved, workflow: 'regression-cross-section' })],
+  ])('refuses a Phase 1 project %s, as one an earlier build saved', async (_, phase1) => {
+    const file = await saved((files) => {
+      const recipe = JSON.parse(text(files['recipe.json'])) as Project;
+      return { ...files, 'recipe.json': new TextEncoder().encode(JSON.stringify(phase1(recipe))) };
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // Caught, so a file that opens fails the assertion with what it opened.
+    const refused = await invoke('project:open', { path: file, groupId: null, versions }).catch((error: unknown) => error);
+    expect(refused).toEqual(new Error(EARLIER));
+    expect(projects.isOpen()).toBe(false);
   });
 
   it('refuses a file missing a dataset, and one that isn’t a project', async () => {

@@ -211,7 +211,7 @@ describe("the open project's tree", () => {
   const page = { text: 'Does schooling raise wages?', outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: null, reading: 'causal' as const, expected: { sign: '+' as const, at } };
   /** WAGE1 at Clean, and an estimand on it at Check. */
   const seeded = (): Project => {
-    const loaded = addDataset(createProject({ id: 'w', name: 'Returns to education', track: 'data-first', now: at }), { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns: [] }, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at });
+    const loaded = addDataset(createProject({ id: 'w', name: 'Returns to education', track: 'data-first', now: at }), { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns: [] }, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at });
     const asked = newEstimand(reach(loaded.project, { dataset: hash, step: 'clean' }), { threadId: 't', text: page.text, dataset: hash, now: at });
     const filled = editEstimand(asked.project, { threadId: 't', estimand: page, now: at }).project;
     const confirmed = filled.threads.reduce((p, t) => setCard(p, { threadId: t.id, card: confirmCard(t) }), filled);
@@ -352,7 +352,7 @@ describe("the open project's tree", () => {
   test('an estimand names its dataset under its question only when the project has two or more datasets', () => {
     mount(seeded());
     expect(rowText(/^Does schooling/)).toBe(page.text);
-    const wage2 = { meta: { name: 'WAGE2', format: 'sample' as const, rows: 935, hash: 'b'.repeat(64), columns: [] }, clean: [], terms: [], overlap: [], recipeHistory: [] };
+    const wage2 = { meta: { name: 'WAGE2', format: 'sample' as const, rows: 935, hash: 'b'.repeat(64), columns: [] }, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null };
     mount(addDataset(seeded(), { dataset: wage2, now: at }).project);
     expect(rowText(/^Does schooling/)).toBe(`${page.text}WAGE1`);
   });

@@ -33,6 +33,7 @@ const wage1: Dataset = {
   terms: [],
   overlap: [],
   recipeHistory: [],
+  panel: null,
 };
 
 const terms = () => store.project().datasets[0]?.terms ?? [];

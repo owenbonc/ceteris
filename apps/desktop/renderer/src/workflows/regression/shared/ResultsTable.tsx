@@ -105,7 +105,10 @@ function Fit({ run, precision }: { run: RunView; precision?: Precision }) {
     ['Number of obs', formatCount(run.n)],
     ['Residual df', formatCount(run.df)],
   ];
-  if (run.fit.state !== 'hidden') pairs.push(['R-squared', f.r2(run.fit.r2)], ['Adj R-squared', f.r2(run.fit.adjR2)]);
+  if (run.fit.state !== 'hidden') {
+    if (run.fit.r2 !== undefined) pairs.push(['R-squared', f.r2(run.fit.r2)]);
+    if (run.fit.adjR2 !== undefined) pairs.push(['Adj R-squared', f.r2(run.fit.adjR2)]);
+  }
   const F = run.fit.state === 'shown' ? run.fit.f : null;
   const fs = F
     ? [{ se: seName(run.seType), statistic: F.stat, p: F.p }, ...(F.hc3 ? [{ se: 'HC3', ...F.hc3 }] : []), ...(F.classical ? [{ se: 'classical', ...F.classical }] : [])]
@@ -331,7 +334,7 @@ function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
           </tbody>
           <tfoot>
             {summaryRow('Observations', (run) => formatCount(run.n))}
-            {summaryRow('R-squared', (run) => run.fit.state !== 'hidden' && <Num x={run.fit.r2} format={f.r2} />)}
+            {summaryRow('R-squared', (run) => run.fit.state !== 'hidden' && run.fit.r2 !== undefined && <Num x={run.fit.r2} format={f.r2} />)}
             {summaryRow('SE type', (run) => (run.seType === 'cluster' ? `clustered by ${run.clusterBy ?? ''}` : run.seType))}
           </tfoot>
         </Table>

@@ -30,7 +30,7 @@ const { PlaceContext } = await import('../../../ui/place');
 const { Check } = await import('./Check');
 
 const hash = 'a'.repeat(64);
-const run: Run = { id: 'r1', threadId: 't1', createdAt: '2026-12-13T09:00:00.000Z', spec: { outcome: 'lwage', regressors: ['exper', 'educ'], se: 'HC1' }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+const run: Run = { id: 'r1', threadId: 't1', createdAt: '2026-12-13T09:00:00.000Z', spec: { outcome: 'lwage', regressors: ['exper', 'educ'], estimator: { kind: 'ols' }, se: 'HC1' }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
 
 /** clean: the dataset's current pipeline; snapshots: false when the run's own pipeline and recipe snapshots are missing. */
 function show(focus: VariableRef | null, { clean = [] as CleanBlock[], snapshots = true } = {}) {
@@ -49,7 +49,7 @@ function show(focus: VariableRef | null, { clean = [] as CleanBlock[], snapshots
   store.session = {
     project: {
       ...createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-12-13T09:00:00.000Z' }),
-      datasets: [{ meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns: ['lwage', 'exper', 'educ'].map((name) => ({ name, kind: 'numeric' as const })) }, clean, terms: [], overlap: [], recipeHistory: [] }],
+      datasets: [{ meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns: ['lwage', 'exper', 'educ'].map((name) => ({ name, kind: 'numeric' as const })) }, clean, terms: [], overlap: [], recipeHistory: [], panel: null }],
       threads: [thread],
       runs: [run],
       pipelines: snapshots ? { [run.pipelineHash]: [] } : {},

@@ -133,6 +133,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
       const coefs = [...spec.regressors, 'const'].map(coef);
       const n = state.n - (spec.excludeRows?.length ?? 0);
       return {
+        estimator: 'ols',
         n,
         df: n - coefs.length,
         rowsLost: {},
@@ -296,6 +297,7 @@ export async function setUp(): Promise<Kit> {
 export const MAIN: ModelSpec = {
   outcome: 'lwage',
   regressors: ['educ', 'exper', 'tenure'],
+  estimator: { kind: 'ols' },
   se: 'HC1',
 };
 

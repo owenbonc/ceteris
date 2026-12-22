@@ -76,6 +76,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
         ...(payload.smallSample === true && { hc3: HC3 }),
       }));
       return {
+        estimator: 'ols',
         n: small ? 200 : 526 - k,
         df: 520,
         rowsLost: {},
@@ -201,7 +202,7 @@ async function ready(): Promise<string> {
 }
 
 const run = async (threadId: string, regressors: string[], parentId?: string, se: 'classical' | 'HC0' | 'HC1' | 'HC2' = 'HC1') =>
-  (await store.actions.estimate(threadId, { outcome: 'lwage', regressors, se }, parentId)).run.id;
+  (await store.actions.estimate(threadId, { outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se }, parentId)).run.id;
 
 const wrap = (threadId: string, node: React.ReactNode) => (
   <ui.TipProvider>
@@ -266,12 +267,12 @@ describe('History', () => {
     const r1 = await run(threadId, ['educ']);
     const r2 = await run(threadId, ['educ', 'exper'], r1);
     const view = render(<History threadId={threadId} current={r2} />);
-    const again = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ'], se: 'HC1' }, r2);
+    const again = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' }, se: 'HC1' }, r2);
     expect(again.run.id).toBe(r1);
     view.rerender(<History threadId={threadId} current={again.run.id} reopened={again.reopened} />);
     expect(screen.getByText(/Run 1 · current · reopened/)).toBeTruthy();
     expect(screen.getByText('Reopened Run 1: the same model, so nothing was run again.')).toBeTruthy();
-    const r3 = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'tenure'], se: 'HC1' }, r1);
+    const r3 = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: 'ols' }, se: 'HC1' }, r1);
     view.rerender(<History threadId={threadId} current={r3.run.id} reopened={r3.reopened} />);
     expect(screen.getByText(/Run 3 · current/).textContent).not.toContain('reopened');
     expect(screen.queryByText(/reopened/)).toBeNull();

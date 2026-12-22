@@ -43,7 +43,7 @@ async function seed(id: string, name: string, groupId: string | null, checked: b
     entries.push(...change.entries);
     return change.project;
   };
-  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) }));
+  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) }));
   project = reach(reach(project, { dataset: hash, step: 'clean' }), { dataset: hash, step: 'summary' });
   if (checked) {
     project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
@@ -52,7 +52,7 @@ async function seed(id: string, name: string, groupId: string | null, checked: b
       estimand: { text: question, outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(3) } },
       now: at(0),
     }).project;
-    const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], se: 'HC1' as const }, pipelineHash: empty, recipeHash: empty, tests: [] };
+    const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: empty, recipeHash: empty, tests: [] };
     project = step(recordRun(project, { run, clean: [], terms: [], n: 526, now: at(4) }));
     project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
   }

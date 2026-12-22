@@ -29,7 +29,7 @@ async function seed(file: string): Promise<void> {
   const numeric = new Set(['wage', 'educ', 'exper', 'tenure', 'numdep', 'expersq', 'tenursq']);
   const columns = names.map((name): ColumnMeta => (name === 'lwage' ? { name, kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } } : { name, kind: numeric.has(name) ? 'numeric' : 'binary' }));
   const created = createProject({ id: 'report-e2e', name: 'Returns to education', track: 'data-first', now: at(0) });
-  const added = addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [{ id: 'long', enabled: true, kind: 'rename', params: { from: 'tenursq', to: LONG } }], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
+  const added = addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [{ id: 'long', enabled: true, kind: 'rename', params: { from: 'tenursq', to: LONG } }], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) });
   const asked = newEstimand(added.project, { threadId: 't1', text: question, dataset: hash, now: at(2) });
   const estimand = { text: question, outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal' as const, expected: { sign: '+' as const, at: at(3) } };
   /** No others on the estimand's page (5.4), as the user presses it before Model. */

@@ -28,7 +28,7 @@ const run = (id: string, regressors: string[], minute: number): Run => ({
   id,
   threadId: 't1',
   createdAt: at(minute),
-  spec: { outcome: 'lwage', regressors, se: 'HC1' },
+  spec: { outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1' },
   pipelineHash: empty,
   recipeHash: empty,
   tests: [],
@@ -70,7 +70,7 @@ async function seed(name: string, switched: boolean): Promise<string> {
     entries.push(...change.entries);
     return change.project;
   };
-  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [marital], overlap: [], recipeHistory: [] }, now: at(1) }));
+  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [marital], overlap: [], recipeHistory: [], panel: null }, now: at(1) }));
   project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
   if (switched) {
     project = editEstimand(project, {

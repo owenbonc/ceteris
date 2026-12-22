@@ -39,6 +39,7 @@ const wage1: Dataset = {
   terms: [],
   overlap: [],
   recipeHistory: [],
+  panel: null,
 };
 const question = 'What is the effect of education on wages?';
 const filled: Estimand = { text: question, outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: null, expected: null };
@@ -139,7 +140,7 @@ describe('the Estimand page', () => {
     const { project, log } = story((apply, current) => {
       apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
       apply(editEstimand(current(), { threadId: 't1', estimand: filled, now: at(3) }));
-      const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+      const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
       apply(recordRun(current(), { run, clean: [], terms: [], n: 526, now: at(4) }));
     });
     store.seed(project, log);
@@ -151,7 +152,7 @@ describe('the Estimand page', () => {
     const { project, log } = story((apply, current) => {
       apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
       apply(editEstimand(current(), { threadId: 't1', estimand: { ...filled, reading: 'causal', expected: { sign: '+', at: at(3) } }, now: at(0) }));
-      const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+      const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
       apply(recordRun(current(), { run, clean: [], terms: [], n: 526, now: at(4) }));
     });
     store.seed(project, log);
@@ -172,7 +173,7 @@ describe('the Estimand page', () => {
   test('an estimand started after another’s look says it is exploratory while it is written', () => {
     const { project, log } = story((apply, current) => {
       apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
-      const run = { id: 'A', threadId: 't1', createdAt: at(3), spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+      const run = { id: 'A', threadId: 't1', createdAt: at(3), spec: { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
       apply(recordRun(current(), { run, clean: [], terms: [], n: 526, now: at(3) }));
       apply(lock(current(), { threadId: 't1', runId: 'A', openCards: [], now: at(4), log: [] }));
       apply({ project: current(), entries: [{ type: 'look', at: at(4), runId: 'A', threadId: 't1' }] });
@@ -386,7 +387,7 @@ describe('other terms built from the variable of interest', () => {
     engine({ female: ['marrfem'] });
     page(ready({ column: 'female' }), (apply, current) => {
       apply(unchanged(setCard(current(), { threadId: 't1', card: confirmCard(threadOf(current(), 't1')) })));
-      const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['female'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+      const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['female'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
       apply(recordRun(current(), { run, clean: [], terms: [], n: 526, now: at(4) }));
       apply(lock(current(), { threadId: 't1', runId: 'A', openCards: [], now: at(5), log: [] }));
       apply(unlock(current(), { threadId: 't1', now: at(6) }));

@@ -29,8 +29,8 @@ export function automaticRows(inputs: Inputs, taken: ModelSpec[]): Alternative[]
 }
 
 function standardRows({ main, hc3Shown, grouping, influential }: Inputs): Alternative[] {
-  const { outcome, regressors, excludeRows: excluded } = main;
-  const base = { outcome, regressors, ...(excluded && { excludeRows: excluded }) };
+  const { outcome, regressors, estimator, excludeRows: excluded } = main;
+  const base = { outcome, regressors, estimator, ...(excluded && { excludeRows: excluded }) };
   const types: ModelSpec[] = SE_TYPES.filter((se) => se !== main.se && !(se === 'HC3' && hc3Shown)).map((se) => ({ ...base, se }));
   if (grouping !== null && !(main.se === 'cluster' && main.clusterBy === grouping)) types.push({ ...base, se: 'cluster', clusterBy: grouping });
   const excludeRows = [...new Set([...(main.excludeRows ?? []), ...influential])].sort((a, b) => a - b);

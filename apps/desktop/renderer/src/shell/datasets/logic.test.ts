@@ -10,6 +10,7 @@ const dataset = (h: string, name: string, columns: string[], overlap: Dataset['o
   terms: [],
   overlap,
   recipeHistory: [],
+  panel: null,
 });
 const thread = (id: string, data: string, outcome: string | null, focus: string | null): Thread => ({
   id,
@@ -66,6 +67,7 @@ describe('Clean', () => {
     duplicates: rows(14),
     constant: ['country'],
     created: [{ column: 'income', ...rows(6) }],
+    repeats: rows(0),
   };
 
   it('gives each finding its one-click block under the column’s name at the end of the pipeline, and the constant column a note', () => {

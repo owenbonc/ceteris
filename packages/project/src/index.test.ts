@@ -43,7 +43,7 @@ import {
   type ColumnType,
 } from './index';
 
-const spec = (regressors: string[], change: Partial<ModelSpec> = {}): ModelSpec => ({ outcome: 'lwage', regressors, se: 'HC1', ...change }) as ModelSpec;
+const spec = (regressors: string[], change: Partial<ModelSpec> = {}): ModelSpec => ({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1', ...change }) as ModelSpec;
 const run = (id: string, regressors: string[], change: Partial<Run> = {}): Run => ({
   id,
   threadId: 't1',

@@ -32,7 +32,7 @@ const Y = 'log_real_hourly_earnings_in_1976_dollars_from_the_march_supplement';
 const X = 'years_of_completed_schooling_including_vocational_and_apprenticeship';
 const controls = Array.from({ length: 13 }, (_, i) => `control_variable_number_${String(i + 1).padStart(2, '0')}_with_a_long_descriptive_suffix`);
 const question = 'How much does one more year of schooling raise hourly earnings, other things equal?';
-const full: ModelSpec = { outcome: Y, regressors: [X, ...controls], se: 'HC1' };
+const full: ModelSpec = { outcome: Y, regressors: [X, ...controls], estimator: { kind: 'ols' }, se: 'HC1' };
 const earlier: ModelSpec = {
   ...full,
   regressors: full.regressors.slice(0, -1),
@@ -114,7 +114,7 @@ async function seed(): Promise<string> {
     now: at(0),
   });
   const added = addDataset(created, {
-    dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] },
+    dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null },
     now: at(1),
   });
   const asked = newEstimand(added.project, {

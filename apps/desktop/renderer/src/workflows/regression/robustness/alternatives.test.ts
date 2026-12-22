@@ -2,7 +2,7 @@ import type { ModelSpec } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
 import { automaticRows } from './alternatives';
 
-const main: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'educsq', 'exper', 'tenure', 'tenursq'], se: 'HC1' };
+const main: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'educsq', 'exper', 'tenure', 'tenursq'], estimator: { kind: 'ols' }, se: 'HC1' };
 const built = (term: string) => new Set(term === 'tenure' ? ['tenure', 'tenursq'] : term === 'exper' ? ['exper', 'educXexper'] : [term]);
 const inputs = { main, hc3Shown: false, grouping: null, influential: [], debatable: [], focusTerms: new Set(['educ', 'educsq']), builtFrom: built };
 const labelOf = ({ spec }: { spec: ModelSpec }) =>

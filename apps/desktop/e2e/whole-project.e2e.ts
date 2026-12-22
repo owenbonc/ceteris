@@ -263,7 +263,7 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
       ...coefs.flatMap((c) => [c.estimate, ...c.ci, ...(c.hc3 ? c.hc3.ci : [])].flatMap(value)),
       ...coefs.flatMap((c) => [c.t, ...(c.hc3 ? [c.hc3.t] : [])].flatMap(stat)),
       ...coefs.flatMap((c) => [c.p, ...(c.hc3 ? [c.hc3.p] : [])].flatMap(p)),
-      ...[result.r2, result.adjR2].flatMap(shownAs(formatR2)),
+      ...[result.r2, result.adjR2].filter((x) => x !== undefined).flatMap(shownAs(formatR2)),
       ...[f.stat, ...[f.classical, f.hc3].flatMap((t) => (t ? [t.statistic] : []))].flatMap(stat),
       ...[f.p, ...[f.classical, f.hc3].flatMap((t) => (t ? [t.p] : []))].flatMap(p),
     ];

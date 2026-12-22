@@ -109,7 +109,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     let live = true;
     engine.request('diagnose', { key: { dataset: dataset.meta.hash, pipeline: locked.pipelineHash, recipes: locked.recipeHash }, spec: locked.spec }).then(
       (diagnosed) => {
-        if (live) setInfluence({ state: 'found', rows: diagnosed.influential.rows });
+        if (live) setInfluence({ state: 'found', rows: diagnosed.influential?.rows ?? [] });
       },
       (error: unknown) => {
         if (live) setInfluence({ state: 'failed', message: plainMessage(error) });

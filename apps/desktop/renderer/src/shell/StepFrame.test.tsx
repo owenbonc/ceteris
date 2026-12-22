@@ -23,7 +23,7 @@ const { TipProvider } = await import('../ui/buttons');
 const { StepFrame } = await import('./StepFrame');
 
 const hash = 'a'.repeat(64);
-const dataset: Dataset = { meta: { name: 'wage1.csv', format: 'sample', rows: 526, hash, columns: [] }, clean: [], terms: [], overlap: [], recipeHistory: [] };
+const dataset: Dataset = { meta: { name: 'wage1.csv', format: 'sample', rows: 526, hash, columns: [] }, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null };
 const LONG = 'Among full-time workers in the 1976 Current Population Survey, how much does one more year of schooling raise hourly wages once experience, tenure and region are held fixed?';
 const thread = (text: string): Thread => ({
   id: 't1',

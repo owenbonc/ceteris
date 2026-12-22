@@ -68,7 +68,7 @@ async function seed(): Promise<string> {
     now: at(0),
   });
   const added = addDataset(created, {
-    dataset: { meta, clean: [], terms: [marital, educFemale], overlap: [], recipeHistory: [] },
+    dataset: { meta, clean: [], terms: [marital, educFemale], overlap: [], recipeHistory: [], panel: null },
     now: at(1),
   });
   const asked = newEstimand(added.project, {
@@ -93,7 +93,7 @@ async function seed(): Promise<string> {
     dataset: hash,
     now: at(4),
   });
-  const run = { id: 'w1', threadId: 't2', createdAt: at(5), spec: { outcome: 'lwage', regressors: ['educ_female', 'educ', 'female'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+  const run = { id: 'w1', threadId: 't2', createdAt: at(5), spec: { outcome: 'lwage', regressors: ['educ_female', 'educ', 'female'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
   const ran = recordRun(editEstimand(women.project, { threadId: 't2', estimand: { ...estimand, text: 'Is the return to education higher for women?', focus: { term: 'ef' } }, now: at(0) }).project, {
     run,
     clean: [],

@@ -105,7 +105,7 @@ export function createProject({ id, name, track, now }: { id: string; name: stri
     name,
     createdAt: now,
     track,
-    workflow: 'regression-cross-section',
+    workflow: 'regression',
     datasets: [],
     pipelines: {},
     recipes: {},

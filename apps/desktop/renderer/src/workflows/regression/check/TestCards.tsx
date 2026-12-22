@@ -352,9 +352,9 @@ export function Mlr6({ evidence: { view, tests, diagnose }, precision }: { evide
 const MOST_FLAGGED = 10;
 
 /** The rows the engine names above its cut-off, as positions in its arrays, largest Cook's distance first. */
-function flagged(diagnose: DiagnoseResult): number[] {
-  const at = new Map(diagnose.rows.map((row, i) => [row, i]));
-  return diagnose.influential.rows.flatMap((row) => at.get(row) ?? []).sort((a, b) => (diagnose.cooks[b] ?? 0) - (diagnose.cooks[a] ?? 0));
+function flagged(rows: number[], influential: number[], cooks: number[]): number[] {
+  const at = new Map(rows.map((row, i) => [row, i]));
+  return influential.flatMap((row) => at.get(row) ?? []).sort((a, b) => (cooks[b] ?? 0) - (cooks[a] ?? 0));
 }
 
 /** A row's place in the original file, counted from 1 as a spreadsheet does. */
@@ -362,9 +362,11 @@ const rowLabel = (diagnose: DiagnoseResult, i: number) => `row ${formatCount((di
 
 export function Influence({ evidence: { diagnose }, precision }: { evidence: Evidence; precision: Precision }) {
   if (!diagnose) return <Waiting />;
+  const { leverage, cooks, studentized, influential } = diagnose;
+  if (!leverage || !cooks || !studentized || !influential) return null;
   const f = formats(precision);
-  const rows = flagged(diagnose);
-  const { cutoff } = diagnose.influential;
+  const rows = flagged(diagnose.rows, influential.rows, cooks);
+  const { cutoff } = influential;
   return (
     <>
       <p className="read">
@@ -378,8 +380,8 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
           <h3 className="check-lab">Cook's distance against leverage</h3>
           <Scatter
             label={`Scatter of each row's Cook's distance against its leverage, with a dashed cut-off at 4 divided by the number of rows. ${String(rows.length)} rows lie above it.`}
-            x={diagnose.leverage}
-            y={diagnose.cooks}
+            x={leverage}
+            y={cooks}
             xLabel="leverage"
             yLabel="Cook's distance"
             lines={[{ kind: 'level', at: cutoff, label: `4 / n = ${formatValue(cutoff)}` }]}
@@ -405,9 +407,9 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
                 {rows.slice(0, MOST_FLAGGED).map((i) => (
                   <tr key={i}>
                     <Td>{rowLabel(diagnose, i)}</Td>
-                    <Td num>{f.value(diagnose.leverage[i] ?? NaN)}</Td>
-                    <Td num>{f.value(diagnose.cooks[i] ?? NaN)}</Td>
-                    <Td num>{f.value(diagnose.studentized[i] ?? NaN)}</Td>
+                    <Td num>{f.value(leverage[i] ?? NaN)}</Td>
+                    <Td num>{f.value(cooks[i] ?? NaN)}</Td>
+                    <Td num>{f.value(studentized[i] ?? NaN)}</Td>
                   </tr>
                 ))}
               </tbody>

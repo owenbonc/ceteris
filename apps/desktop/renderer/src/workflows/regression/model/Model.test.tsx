@@ -145,6 +145,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       const coefs = [...spec.regressors, 'const'].map(coef);
       const rows = filtered.has((payload.key as FrameKey).pipeline) ? n - 100 : n;
       return {
+        estimator: 'ols',
         n: rows,
         df: rows - coefs.length,
         rowsLost: {},
@@ -833,7 +834,7 @@ describe('Model', () => {
     await user.keyboard('{Escape}');
     await pickSe('HC0');
     await waitFor(() => {
-      expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ regressors: ['educ', 'experience'], se: 'HC0' });
+      expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ regressors: ['educ', 'experience'], estimator: { kind: 'ols' }, se: 'HC0' });
     });
   });
 
@@ -1057,7 +1058,7 @@ describe('Model', () => {
     await waitFor(() => {
       expect(seChip().getAttribute('aria-label')).toMatch(/^Standard error type: HC0/);
     });
-    expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ regressors: ['educ', 'exper'], se: 'HC0' });
+    expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'HC0' });
     expect(screen.getByText(/Equation changed since Run 2 \(\+ tenure\)/)).toBeTruthy();
   });
 
@@ -1076,7 +1077,7 @@ describe('Model', () => {
 
   test('Model shows the run on screen the store holds: after relocking an earlier run and unlocking, that run', async () => {
     const threadId = await ready();
-    const spec = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, se: 'HC1' });
+    const spec = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1' });
     const a = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
     await store.actions.estimate(threadId, spec(['educ', 'exper', 'tenure']));
     await store.actions.lock(threadId, a, []);
@@ -1087,7 +1088,7 @@ describe('Model', () => {
 
   test('History’s start from a row the app made brings back its equation beside the locked model, never the row itself (5.6, rule 3)', async () => {
     const threadId = await ready();
-    const spec: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'HC1' };
+    const spec: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'HC1' };
     const a = (await store.actions.estimate(threadId, spec)).run.id;
     await store.actions.lock(threadId, a, []);
     for (const row of [{ ...spec, excludeRows: [7, 9] }, { ...spec, se: 'HC0' as const }]) {

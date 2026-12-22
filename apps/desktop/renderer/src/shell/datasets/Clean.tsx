@@ -52,7 +52,7 @@ export function Clean({ dataset: hash }: { dataset: string }) {
   const [moved, setMoved] = useState<string | null>(null);
   const loaded = useAsLoaded(hash);
   const current = usePipeline(hash, dataset?.clean ?? NO_TERMS, NO_TERMS);
-  const health = useLatest(hash, useRequest('healthCheck', current.data && { key: current.data.key }));
+  const health = useLatest(hash, useRequest('healthCheck', current.data && dataset ? { key: current.data.key, panel: dataset.panel } : null));
   if (!session || !dataset) return null;
   const { clean } = dataset;
   const looked = afterLook(session.project, session.log, hash);

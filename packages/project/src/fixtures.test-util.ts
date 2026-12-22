@@ -17,6 +17,7 @@ export const wage1: Dataset = {
   terms: [],
   overlap: [],
   recipeHistory: [],
+  panel: null,
 };
 
 /** Replays operations, collecting the log as the store appends it. */
@@ -38,14 +39,14 @@ export class Story {
     return this.apply(newEstimand(this.project, { threadId, text: 'What is the effect of education on wages?', dataset, now: at(minute) }));
   }
   run(threadId: string, runId: string, regressors: string[], minute: number, n = 526, se: Exclude<ModelSpec['se'], 'cluster'> = 'HC1'): this {
-    const spec: ModelSpec = { outcome: 'lwage', regressors, se };
+    const spec: ModelSpec = { outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se };
     const run: Run = { id: runId, threadId, createdAt: at(minute), spec, pipelineHash: hash('b'), recipeHash: hash('c'), tests: [] };
     return this.apply(recordRun(this.project, { run, clean: [], terms: [], n, now: at(minute) }));
   }
   /** A run the app makes for a standard robustness row of the locked model, as the store's estimateAlternative does. */
   standardRun(threadId: string, runId: string, regressors: string[], minute: number, se: Exclude<ModelSpec['se'], 'cluster'>, excludeRows?: number[]): this {
     const parentId = this.project.threads.find((t) => t.id === threadId)?.lockedRunId ?? undefined;
-    const spec: ModelSpec = { outcome: 'lwage', regressors, se, ...(excludeRows && { excludeRows }) };
+    const spec: ModelSpec = { outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se, ...(excludeRows && { excludeRows }) };
     const run: Run = { id: runId, threadId, createdAt: at(minute), spec, pipelineHash: hash('b'), recipeHash: hash('c'), tests: [], ...(parentId && { parentId }) };
     return this.apply(addRun(this.project, { run, clean: [], terms: [], now: at(minute), standard: true }));
   }

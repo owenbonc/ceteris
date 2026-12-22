@@ -31,17 +31,18 @@ const at = (minute: number) => `2026-12-12T14:${String(minute).padStart(2, '0')}
 function story() {
   const meta = { name: 'synthetic.csv', format: 'csv' as const, rows: 4, hash, columns: [] };
   const added = addDataset(createProject({ id: 'e2e', name: 'Synthetic wages', track: 'data-first', now: at(0) }), {
-    dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] },
+    dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null },
     now: at(1),
   });
   const created = newEstimand(added.project, { threadId: 't1', text: 'Does schooling raise wages?', dataset: hash, now: at(2) });
-  const run = { id: 'A', threadId: 't1', createdAt: at(3), spec: { outcome: 'wage', regressors: ['educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+  const run = { id: 'A', threadId: 't1', createdAt: at(3), spec: { outcome: 'wage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
   const recorded = recordRun(created.project, { run, clean: [], terms: [], n: 4, now: at(3) });
   return { project: recorded.project, entries: [...added.entries, ...created.entries, ...recorded.entries] };
 }
 
 const results: RunResults = {
   result: {
+    estimator: 'ols',
     n: 4,
     df: 2,
     rowsLost: {},
@@ -169,7 +170,7 @@ test('files asked to open back to back open one at a time: the last is open and 
   for (const [id, name] of [['a', 'Alpha'], ['b', 'Beta']] as const) {
     const meta = { name: 'synthetic.csv', format: 'csv' as const, rows: 4, hash, columns: [] };
     const project = createProject({ id, name, track: 'data-first', now: at(0) });
-    const added = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
+    const added = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) });
     await invoke('project:create', { project, groupId: null });
     await invoke('project:addData', { projectId: id, hash, name: 'synthetic.csv', bytes: csv });
     await invoke('project:appendLog', { projectId: id, entries: added.entries });

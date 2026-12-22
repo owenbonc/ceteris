@@ -594,7 +594,7 @@ async function started({ question, dataset, groupId }: StartInput): Promise<void
       await api().invoke('project:create', { project, groupId });
       if (loaded) await api().invoke('project:addData', { projectId: project.id, hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes });
       enter({ project, path: null, log: [], warnings: [], place: null }, state.route);
-      const added = loaded ? domain.addDataset(project, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }) : { project, entries: [] };
+      const added = loaded ? domain.addDataset(project, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at }) : { project, entries: [] };
       if (!text) return save(added);
       const asked = domain.newEstimand(added.project, { threadId, text, dataset: loaded ? loaded.meta.hash : null, now: at });
       return save({ project: asked.project, entries: [...added.entries, ...asked.entries] });
@@ -837,7 +837,7 @@ export const actions = {
         );
         if (session !== sessions) return null;
         await api().invoke('project:addData', { projectId: project.id, hash: meta.hash, name, bytes });
-        await persist((latest) => domain.addDataset(latest, { dataset: { meta, clean: [], terms: [], overlap, recipeHistory: [] }, now: now() }));
+        await persist((latest) => domain.addDataset(latest, { dataset: { meta, clean: [], terms: [], overlap, recipeHistory: [], panel: null }, now: now() }));
       }
       actions.navigate({ screen: 'dataset', dataset: meta.hash, step: 'data' });
       return meta.hash;

@@ -72,6 +72,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
           : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037], ...hc3(0.0052), conclusion: { significant: true, borderline: false } },
       );
       return {
+        estimator: 'ols',
         n,
         df: n - coefs.length,
         rowsLost: {},
@@ -196,7 +197,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const model = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, se: 'HC1' });
+const model = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1' });
 
 async function ready(): Promise<string> {
   await store.actions.start({ question: 'Does schooling raise wages?', dataset: { file: { name: 'wage1.csv', format: 'csv', bytes: new Uint8Array([1]) } }, groupId: null });

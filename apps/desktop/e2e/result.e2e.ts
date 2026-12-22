@@ -40,7 +40,7 @@ const marital: TermRecipe = {
     base: [0, 0],
   },
 };
-const earlier: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'exper', 'expersq', 'tenure', 'tenursq'], se: 'HC1' };
+const earlier: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'exper', 'expersq', 'tenure', 'tenursq'], estimator: { kind: 'ols' }, se: 'HC1' };
 const example76: ModelSpec = { ...earlier, regressors: [...earlier.regressors, 'marrmale', 'marrfem', 'singfem'] };
 
 /** One request to a second copy of the app's engine worker, for the hashes and row counts the seed needs. */
@@ -78,7 +78,7 @@ async function seed(): Promise<string> {
   const key = { dataset: meta.hash, pipeline: built.pipelineHash, recipes: built.recipeHash };
   const created = createProject({ id: 'result-e2e', name: question, track: 'data-first', now: at(0) });
   const added = addDataset(created, {
-    dataset: { meta: { ...meta, format: 'sample', columns }, clean: [], terms: [marital], overlap: [], recipeHistory: [] },
+    dataset: { meta: { ...meta, format: 'sample', columns }, clean: [], terms: [marital], overlap: [], recipeHistory: [], panel: null },
     now: at(1),
   });
   const asked = newEstimand(added.project, { threadId: 't1', text: question, dataset: meta.hash, now: at(2) });

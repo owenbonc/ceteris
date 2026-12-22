@@ -110,6 +110,10 @@ describe('the project model', () => {
     expect(project.safeParse({ ...wage1Project, threads: saved }).success).toBe(false);
   });
 
+  it('refuses the workflow name Phase 1 saved', () => {
+    expect(project.safeParse({ ...wage1Project, workflow: 'regression-cross-section' }).success).toBe(false);
+  });
+
   it('rejects unknown fields, so a misspelt key fails at the boundary', () => {
     expect(project.safeParse({ ...wage1Project, colour: 'blue' }).success).toBe(false);
   });
@@ -176,7 +180,7 @@ describe('the project model', () => {
   });
 
   it('gives fixed and random effects classical SEs or SEs clustered by their own unit, and nothing else (rule 10)', () => {
-    const { clusterBy: _, ...unclustered } = example144;
+    const unclustered = { outcome: example144.outcome, regressors: example144.regressors };
     for (const kind of ['fe', 're']) {
       const estimator = { kind, unit: 'nr' };
       expect(modelSpec.safeParse({ ...unclustered, estimator, se: 'classical' }).success).toBe(true);
@@ -339,7 +343,7 @@ describe('engine messages', () => {
   });
 
   it('takes a panel model’s counts and fit, with no adjusted R², and only a named estimator', () => {
-    const { adjR2: _, ...unadjusted } = result;
+    const unadjusted = { ...result, adjR2: undefined };
     const counts = { units: 545, rowsPerUnit: [8, 8, 8], singletons: 0 };
     const fe = { ...unadjusted, estimator: 'fe', panel: { ...counts, absorbed: 545, unitShare: 0.46 } };
     const re = { ...unadjusted, estimator: 're', panel: { ...counts, r2: { within: 0.18, between: 0.18, overall: 0.18 }, unitShare: 0.46 } };

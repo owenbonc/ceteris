@@ -52,7 +52,7 @@ const hash = 'a'.repeat(64);
 const WAGE = ['wage', 'lwage', 'educ'];
 let columns = WAGE;
 // What the stand-in engine answers beside its defaults: a health report, and how many categories each column has.
-const healthy = { missing: [], codes: [], duplicates: { count: 0, rows: [], handled: false }, constant: [], created: [] };
+const healthy = { missing: [], codes: [], duplicates: { count: 0, rows: [], handled: false }, constant: [], created: [], repeats: { count: 0, rows: [], handled: false } };
 const said = { health: null as unknown, categories: 0, text: [] as string[] };
 
 function answer(type: string, payload: Record<string, unknown>): unknown {
@@ -106,6 +106,7 @@ function open(clean: CleanBlock[], threads: Thread[] = [], log: LogEntry[] = [])
     terms: [],
     overlap: [],
     recipeHistory: [],
+    panel: null,
   };
   store.session = { project: { ...createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-12-13T00:00:00.000Z' }), datasets: [dataset], threads }, log, path: null, warnings: [] };
 }
@@ -179,7 +180,7 @@ describe('Data', () => {
     open([]);
     const datasets = store.session?.project.datasets ?? [];
     const other = { name: 'other.csv', format: 'csv' as const, rows: 3, hash: 'd'.repeat(64), columns: [{ name: 'wage', kind: 'numeric' as const }] };
-    datasets.push({ meta: other, clean: [], terms: [], overlap: [{ with: hash, share: null, reverse: null }], recipeHistory: [] });
+    datasets.push({ meta: other, clean: [], terms: [], overlap: [{ with: hash, share: null, reverse: null }], recipeHistory: [], panel: null });
     show(<Data dataset={hash} />);
     expect((await screen.findByText('wage1.csv')).getAttribute('title')).toBe('wage1.csv');
     expect(screen.getByRole('status').textContent).toContain('the 1 column they share can’t tell rows apart');

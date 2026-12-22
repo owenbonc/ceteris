@@ -10,6 +10,7 @@ const dataset = (name: string, c: string, overlap: Dataset['overlap'] = [], colu
   terms: [],
   overlap,
   recipeHistory: [],
+  panel: null,
 });
 const estimand: Estimand = { text: 'What is the effect of education on wages?', outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(0) } };
 

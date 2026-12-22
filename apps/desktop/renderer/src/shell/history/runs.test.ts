@@ -6,7 +6,7 @@ const run = (id: string, regressors: string[], extra: Partial<ModelSpec> = {}): 
   id,
   threadId: 't',
   createdAt: '2026-12-13T09:00:00.000Z',
-  spec: { outcome: 'lwage', regressors, se: 'HC1', ...extra } as ModelSpec,
+  spec: { outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1', ...extra } as ModelSpec,
   pipelineHash: 'b'.repeat(64),
   recipeHash: 'c'.repeat(64),
   tests: [],

@@ -37,6 +37,7 @@ const shownCoef = (term: string, estimate: number): Extract<CoefView, { state: '
 const revealed = (runId: string, focus: string): RunView => ({
   runId,
   visibility: 'revealed',
+  estimator: 'ols',
   n: 526,
   df: 522,
   rowsLost: {},
@@ -54,6 +55,7 @@ const revealed = (runId: string, focus: string): RunView => ({
 const hidden = (runId: string): RunView => ({
   runId,
   visibility: 'hidden',
+  estimator: 'ols',
   n: 526,
   df: 521,
   rowsLost: { tenure: 3 },
@@ -68,6 +70,7 @@ const hidden = (runId: string): RunView => ({
 const seOnly = (runId: string): RunView => ({
   runId,
   visibility: 'estimate',
+  estimator: 'ols',
   n: 526,
   df: 522,
   rowsLost: {},
@@ -255,7 +258,7 @@ describe('TestList', () => {
   });
   const nestedRequest: TestRequest = {
     kind: 'nested',
-    against: { runId: 'r1', spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC1' }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64) },
+    against: { runId: 'r1', spec: { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' }, se: 'HC1' }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64) },
   };
   const all: { request: TestRequest; view: TestView }[] = [
     { request: { kind: 'reset' }, view: result('reset', { classical: { statistic: 4.1, p: 0.02 } }) },
