@@ -1,5 +1,5 @@
 import type { LogEntry, Project, RecentProject } from '@ceteris/contracts';
-import { addDataset, confirmCard, createProject, editEstimand, newEstimand, pickDataset, reach, setCard } from '@ceteris/project';
+import { addDataset, askOnAnotherDataset, confirmCard, createProject, editEstimand, newEstimand, pickDataset, reach, setCard } from '@ceteris/project';
 import { describe, expect, test } from 'vitest';
 import { FRESH_VIEW, blockPassed, foldedTo, keptOrder, library, projectTree, rowStep, searchResults, sidebarWidth, slideBy, toggled, visited } from './tree';
 
@@ -174,6 +174,17 @@ describe("the open project's tree", () => {
     const tree = projectTree(second.project, [...added.entries, ...first.entries, look, ...second.entries], { screen: 'start', groupId: null });
     expect(tree.estimands[1]?.exploratory).toBe('Exploratory: set after seeing the result of “Does schooling raise wages?”');
   });
+});
+
+test('a copy onto data sharing its source’s rows says the share of the data it was asked on', () => {
+  const project = createProject({ id: 'c', name: 'C', track: 'data-first', now: at });
+  const wage1 = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at });
+  const second = { meta: { ...meta, name: 'wage2', hash: 'b'.repeat(64) }, clean: [], terms: [], overlap: [{ with: hash, share: 0.94, reverse: 0.9 }], recipeHistory: [], panel: null };
+  const wage2 = addDataset(wage1.project, { dataset: second, now: at });
+  const first = newEstimand(wage2.project, { threadId: 't1', text: 'Does schooling raise wages?', dataset: hash, now: at });
+  const copy = askOnAnotherDataset(first.project, { from: 't1', threadId: 't2', dataset: second.meta.hash, rename: {}, now: at, newId: () => 'copied' });
+  const tree = projectTree(copy.project, [wage1, wage2, first, copy].flatMap((c) => c.entries), { screen: 'start', groupId: null });
+  expect(tree.estimands[1]?.exploratory).toBe('Exploratory: copied from “Does schooling raise wages?” and asked on data that shares 94% of its rows with the data it came from');
 });
 
 describe("the open project's folds and each entry's last step", () => {

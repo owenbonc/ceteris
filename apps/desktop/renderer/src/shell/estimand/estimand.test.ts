@@ -1,5 +1,5 @@
 import type { Dataset, Estimand, LogEntry, Project } from '@ceteris/contracts';
-import { addDataset, askOnAnotherDataset, createProject, editEstimand, newEstimand, type Change } from '@ceteris/project';
+import { addDataset, askOnAnotherDataset, createProject, editEstimand, newEstimand, pickDataset, recordRun, type Change } from '@ceteris/project';
 import { describe, expect, it } from 'vitest';
 import { markingNote, parents } from './estimand';
 
@@ -35,6 +35,12 @@ const note = ({ project, log }: { project: Project; log: LogEntry[] }, threadId 
   return markingNote(project, log, thread);
 };
 
+/** The log's entry for an estimate whose project write failed: the project never holds the run. */
+const lostRun = (project: Project, threadId: string): LogEntry[] => {
+  const run = { id: 'lost', threadId, createdAt: at(5), spec: { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'd'.repeat(64), recipeHash: 'e'.repeat(64), tests: [] };
+  return recordRun(project, { run, clean: [], terms: [], n: 100, now: at(5) }).entries;
+};
+
 describe('the planned-or-exploratory note', () => {
   it('P2.1: says an estimand set before any look on its dataset counts as planned, and what a blank one needs to', () => {
     const { project, log } = copied(0);
@@ -63,6 +69,35 @@ describe('the planned-or-exploratory note', () => {
 
   it('says a copy onto data sharing more than 10 percent of its rows is exploratory, and why', () => {
     expect(note(copied(0.94))).toMatchObject({ exploratory: true, text: expect.stringContaining('shares 94.00% of its rows with first.csv, more than 10 percent') as unknown });
+  });
+
+  it('names the dataset the copy came from, wherever its source has moved since', () => {
+    const { project, log } = copied(0.94);
+    const added = addDataset(project, { dataset: dataset('third.csv', 'c'), now: at(5) });
+    const moved = pickDataset(added.project, { threadId: 't1', dataset: 'c'.repeat(64), now: at(6) });
+    expect(note({ project: moved.project, log: [...log, ...added.entries, ...moved.entries] })?.text).toContain('of its rows with first.csv');
+  });
+
+  it('P2.1: gives a moved copy the share its lost estimate had, never as its new dataset’s', () => {
+    const { project, log } = copied(0.94);
+    const added = addDataset(project, { dataset: dataset('third.csv', 'c', [{ with: 'a'.repeat(64), share: 0.02, reverse: 0.02 }]), now: at(6) });
+    const moved = pickDataset(added.project, { threadId: 't2', dataset: 'c'.repeat(64), now: at(7) });
+    expect(note({ project: moved.project, log: [...log, ...lostRun(project, 't2'), ...added.entries, ...moved.entries] })).toMatchObject({
+      exploratory: true,
+      text: 'Copied from “What is the effect of education on wages?” and asked on data that shares 94.00% of its rows with first.csv, more than 10 percent, so it is no fresh test. The report will say so, and nothing is blocked. lwage and educ matched by name.',
+    });
+  });
+
+  it('P2.1: doesn’t say a question written after a look came before it, when a lost estimate made the estimand planned', () => {
+    const { project, log } = copied(0);
+    const blank = newEstimand(project, { threadId: 't3', text: '', dataset: 'a'.repeat(64), now: at(4) });
+    const filled = editEstimand(blank.project, { threadId: 't3', estimand: { ...estimand, text: '' }, now: at(4) });
+    const look: LogEntry = { type: 'look', at: at(6), runId: 'A', threadId: 't1' };
+    const written = editEstimand(filled.project, { threadId: 't3', estimand, now: at(7) });
+    const before = [...log, ...blank.entries, ...filled.entries, ...lostRun(filled.project, 't3'), look];
+    const text = 'This estimand counts as planned, going by the log: its first estimate and every change since.';
+    expect(note({ project: filled.project, log: before }, 't3')).toEqual({ exploratory: false, icon: 'check', text });
+    expect(note({ project: written.project, log: [...before, ...written.entries] }, 't3')).toEqual({ exploratory: false, icon: 'check', text });
   });
 
   it('says rows that couldn’t be compared leave the copy planned', () => {

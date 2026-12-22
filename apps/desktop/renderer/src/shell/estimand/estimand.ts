@@ -1,7 +1,7 @@
 // The Estimand page's domain (5.4): the terms built from the variable of interest it asks about, and how it says
 // whether the estimand is planned or exploratory, worked out from log.jsonl alone, as the report's marking is.
 import type { Dataset, LogEntry, Project, Thread, VariableRef } from '@ceteris/contracts';
-import { columnName, estimandMarking, variableName } from '@ceteris/project';
+import { columnName, copiedFrom, estimandMarking, variableName } from '@ceteris/project';
 import { formatPercent } from '../../ui/format';
 import { groupText, recipeText, variablesOf, type Variable } from '../../workflows/regression/model/terms/recipes';
 import type { Words } from '../../ui/name';
@@ -107,21 +107,22 @@ function copied(project: Project, thread: Thread, from: Thread): string {
  */
 export function markingNote(project: Project, log: LogEntry[], thread: Thread): MarkingNote | null {
   const marking = estimandMarking(log, thread.id);
-  const created = log.find((e) => e.type === 'estimandCreated' && e.threadId === thread.id);
-  const from = created?.type === 'estimandCreated' && created.from !== undefined ? project.threads.find((t) => t.id === created.from) : undefined;
+  const copy = copiedFrom(log, thread.id);
+  const source = project.threads.find((t) => t.id === copy?.from);
+  const from = copy && source && { ...source, dataset: copy.dataset };
   const carried = from ? copied(project, thread, from) : '';
   const here = datasetName(project, thread.dataset);
   const there = datasetName(project, from?.dataset ?? null);
   const after = (text: string) => [text, carried].filter(Boolean).join(' ');
   if (marking.kind === 'exploratory') {
     if ('after' in marking) {
-      return { exploratory: true, icon: 'compass', text: after(`This estimand’s question, outcome and variable of interest weren’t all set, as they stand now, before you saw the result of ${quoted(project, marking.after)}. The report will say so, and nothing is blocked.`) };
+      return { exploratory: true, icon: 'compass', text: after(`This estimand’s question, outcome, variable of interest and dataset weren’t all set for good before you saw the result of ${quoted(project, marking.after)}. The report will say so, and nothing is blocked.`) };
     }
     return {
       exploratory: true,
       icon: 'compass',
       text: after(
-        `Copied from ${quoted(project, marking.overlap.from)}: ${here} shares ${formatPercent(marking.overlap.share)} of its rows with ${there}, more than 10 percent, so it is no fresh test. The report will say so, and nothing is blocked.`,
+        `Copied from ${quoted(project, marking.overlap.from)} and asked on data that shares ${formatPercent(marking.overlap.share)} of its rows with ${there}, more than 10 percent, so it is no fresh test. The report will say so, and nothing is blocked.`,
       ),
     };
   }
@@ -134,6 +135,10 @@ export function markingNote(project: Project, log: LogEntry[], thread: Thread): 
   }
   if (thread.dataset === null) return null;
   if (!from || from.dataset === null) {
+    // Estimated, the page shows this note only when the project lost the run, which settled it whatever was still missing.
+    if (log.some((e) => e.type === 'run' && e.threadId === thread.id)) {
+      return { exploratory: false, icon: 'check', text: 'This estimand counts as planned, going by the log: its first estimate and every change since.' };
+    }
     const set = thread.estimand.text && thread.estimand.outcome && thread.estimand.focus;
     return {
       exploratory: false,
