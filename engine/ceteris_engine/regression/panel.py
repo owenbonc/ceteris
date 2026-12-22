@@ -159,23 +159,52 @@ def _period_dummies(exog: pd.DataFrame, periods: pd.Series) -> set[str]:
 
 
 def fixed_effects_terms(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> FixedEffectsTerms:
-    """What the fixed effects model spec can't hold on the rows it uses. neverChange: the regressors that never change
-    within a unit. collinear: each set the unit effects make collinear, with leaveOut, the terms to leave out of it:
-    its period dummies stay (by time, the panel's time column) when they alone already hold every other term, as they
-    hold experience; otherwise which to leave out is a choice, and leaveOut is None. Raises
+    """What the fixed effects model spec can't hold, judged on the rows the terms that stay have. neverChange: the
+    regressors that never change within a unit. collinear: each set the unit effects make collinear, with leaveOut, the
+    terms to leave out of it: its period dummies stay (by time, the panel's time column) when they alone already hold
+    every other term, as they hold experience; otherwise which to leave out is a choice, and leaveOut is None. Raises
     EngineError("bad-request") where fixed effects can't use the units or the outcome."""
-    s = _rows(frame, spec)
+    regressors = spec["regressors"]
+
+    def ask(terms: list[str]) -> tuple[FixedEffectsTerms, list[str], int]:
+        """The answer on the rows terms have together, the terms it leaves out, and how many rows those are."""
+        s = _rows(frame, spec | {"regressors": terms})
+        answer = _unheld_terms(s, column(frame, time).loc[s.exog.index] if time is not None else None)
+        left_out = [term for held in answer["collinear"] for term in held["leaveOut"] or []]
+        return answer, [*answer["neverChange"], *left_out], len(s.endog)
+
+    if not regressors:
+        return {"neverChange": [], "collinear": []}
+    answer, named, rows = ask(regressors)
+    stay = [term for term in regressors if term not in named]
+    if not named or len(_rows(frame, spec | {"regressors": stay}).endog) == rows:
+        return answer
+    # A term left out no longer costs the model the rows it misses, on which another may be held after all. Where each
+    # could stay without the others, one goes and the rest are asked about again.
+    gone = [term for term in named if term in ask([*stay, term])[1]] or named[-1:]
+    kept = [term for term in regressors if term not in gone]
+    rest = fixed_effects_terms(frame, spec | {"regressors": kept}, time=time)
+    never = {term for term in answer["neverChange"] if term in gone} | set(rest["neverChange"])
+    without = [{**held, "leaveOut": [t for t in held["leaveOut"] or [] if t in gone]} for held in answer["collinear"]]
+    return {
+        "neverChange": [term for term in regressors if term in never],
+        "collinear": [held for held in without if held["leaveOut"]] + rest["collinear"],
+    }
+
+
+def _unheld_terms(s: Sample, periods: pd.Series | None) -> FixedEffectsTerms:
+    """fixed_effects_terms' answer on s's rows, periods being each one's."""
     still, collinear = _unheld(s)
-    periods = _period_dummies(s.exog, column(frame, time).loc[s.exog.index]) if time is not None else set()
+    dummies = _period_dummies(s.exog, periods) if periods is not None else set()
 
     def rank(terms: list[str]) -> int:
         columns = s.exog[terms]
         return _project(s.endog, columns - _averages(columns, s.groups), _sizes(columns)).rank
 
     def leave_out(terms: list[str]) -> list[str] | None:
-        dummies = [term for term in terms if term in periods]
-        others = [term for term in terms if term not in periods]
-        held = dummies and others and rank(dummies) == rank(terms) == len(dummies)
+        staying = [term for term in terms if term in dummies]
+        others = [term for term in terms if term not in dummies]
+        held = staying and others and rank(staying) == rank(terms) == len(staying)
         return others if held else None
 
     return {

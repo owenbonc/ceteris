@@ -174,7 +174,8 @@ def collinear_sets(exog: pd.DataFrame, sizes: np.ndarray | None = None) -> list[
     rank = int((singular > max(singular[0], 1) * max(x.shape) * np.finfo(float).eps).sum())
     linked = np.abs(vt[rank:].T @ vt[rank:]) > 1e-8
     _, labels = connected_components(linked, directed=False)
-    involved = linked.diagonal()
+    # By any link, since a term's own is its share squared: a period dummy's beside a calendar year is next to nothing.
+    involved = linked.any(axis=1)
     sets = [list(exog.columns[involved & (labels == label)]) for label in dict.fromkeys(labels[involved])]
     return [["const", *terms] if len(terms) == 1 else terms for terms in sets]
 

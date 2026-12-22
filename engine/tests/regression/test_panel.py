@@ -229,6 +229,45 @@ def test_what_fixed_effects_cannot_hold_is_judged_on_the_rows_the_model_uses(wag
     assert "one row" in refused(unheld, wagepan[~wagepan.nr.duplicated()], CHANGING).message
 
 
+def test_a_term_only_a_dropped_controls_missing_values_kept_still_stays(wagepan):
+    """score never changes and is known only for workers whose married never does, so on the rows with a score married
+    never changes either; the model without score has every row, where it does. late is known only in 1986 and 1987,
+    where d87 holds it, and there spell, which changes in other years, is a copy of late."""
+    changes = wagepan.groupby("nr").married.transform("nunique") > 1
+    frame = wagepan.assign(score=wagepan.educ.mask(changes))
+    assert unheld(frame, ["score", *CHANGING]) == {"neverChange": ["score"], "collinear": []}
+    assert unheld(frame, ["educ", *CHANGING, "score"])["neverChange"] == ["educ", "score"]
+    assert unheld(frame, ["score"]) == {"neverChange": ["score"], "collinear": []}
+    # With the control that changes instead, the rows stay as few, and so does what married can't show.
+    kept = wagepan.assign(score=wagepan.hours.mask(changes))
+    assert unheld(kept, ["score", *CHANGING]) == {"neverChange": ["married"], "collinear": []}
+
+    late = wagepan.exper.where(wagepan.year >= 1986)
+    frame = wagepan.assign(late=late, spell=late.fillna(wagepan.hours))
+    assert unheld(frame, ["late", "spell", "union", "d87"]) == {
+        "neverChange": [],
+        "collinear": [{"terms": ["late", "spell", "d87"], "leaveOut": ["late"]}],
+    }
+
+    # Known together only for the third of the workers whose values of both are fixed, each changes without the other.
+    third = wagepan.nr % 3
+    first, second = (wagepan.hours.where(third == i).mask(third == 2, 1) for i in (0, 1))
+    frame = wagepan.assign(first=first, second=second)
+    assert unheld(frame, ["first", "second", "union"]) == {"neverChange": ["second"], "collinear": []}
+
+
+def test_a_calendar_year_trend_over_many_periods_is_held_by_every_period_dummy():
+    """Over 45 years the first dummy's share of the relation is within 1e-8 of nothing beside the calendar year's."""
+    years = range(1960, 2005)
+    rng = np.random.default_rng(4)
+    frame = pd.DataFrame({"nr": np.repeat(np.arange(20), 45), "year": np.tile(years, 20)})
+    dummies = {f"y{year}": (frame.year == year).astype(int) for year in years[1:]}
+    frame = frame.assign(**dummies, trend=frame.year, lwage=rng.normal(size=900), union=rng.normal(size=900))
+    assert unheld(frame, ["trend", "union", *dummies])["collinear"] == [
+        {"terms": ["trend", *dummies], "leaveOut": ["trend"]}
+    ]
+
+
 def test_rows_with_no_unit_are_left_out_and_counted_by_every_estimator(wagepan):
     frame = wagepan.assign(nr=wagepan.nr.where(wagepan.index % 10 != 0))
     missing = int(frame.nr.isna().sum())

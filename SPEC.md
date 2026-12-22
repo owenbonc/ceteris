@@ -686,7 +686,7 @@ The changes to section 8:
 | --- | --- | --- |
 | `suggestPanel` | dataset hash; no outcome and no model (rule 4) | the first pair of columns that together identify every row as P2.2 describes, or null |
 | `panelShape` | dataset, pipeline and recipe hashes, unit, time | units, periods, whether balanced, rows per unit, the rows that repeat a unit and period, and the rows with no unit; a time column of anything but whole numbers or dates is refused |
-| `fixedEffectsTerms` | dataset, pipeline and recipe hashes, a fixed effects `ModelSpec`, the panel's time column | the regressors that never change within a unit on the rows the model uses, and each set the unit effects make collinear, with the terms to leave out of it or null when that is a choice |
+| `fixedEffectsTerms` | dataset, pipeline and recipe hashes, a fixed effects `ModelSpec`, the panel's time column | judged on the rows of the terms that stay: the regressors that never change within a unit, and each set the unit effects make collinear, with the terms to leave out of it or null when that is a choice |
 | `healthCheck` | as before, and the panel declaration | as before, and the rows that repeat a unit and period |
 | `summarize` | as before, and the unit column | as before, and for each column whether it never changes within a unit |
 | `estimate`, `runTest`, `helper`, `diagnose` | as before; the `ModelSpec` carries the estimator | as before. `diagnose` gives fixed effects, random effects and 2SLS their residuals, fitted values, Q-Q points and VIFs on the transformed model, with no leverage or Cook's distance |
