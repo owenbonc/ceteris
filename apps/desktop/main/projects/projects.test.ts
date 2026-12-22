@@ -110,6 +110,30 @@ function writesFail(file: string) {
   vi.mocked(rename).mockImplementation((from, to) => (to === file ? Promise.reject(Object.assign(new Error('no space left'), { code: 'ENOSPC' })) : fs.rename(from, to)));
   return () => vi.mocked(rename).mockImplementation(fs.rename);
 }
+/** The list takes one more write, then its disk is full, until the function it returns is called. */
+function secondListWriteFails() {
+  let written = false;
+  vi.mocked(rename).mockImplementation((from, to) => {
+    if (to !== list()) return fs.rename(from, to);
+    if (written) return Promise.reject(new Error('no space left'));
+    written = true;
+    return fs.rename(from, to);
+  });
+  return () => vi.mocked(rename).mockImplementation(fs.rename);
+}
+/** Every removal of one file of a project's working copy fails, as when another program holds it, until the function it returns is called. */
+function removalsFail(id: string, name: 'recipe.json' | 'where.json') {
+  const held = path.join(userData, 'working', id, name);
+  vi.mocked(rm).mockImplementation((target, options) => (target === held ? Promise.reject(new Error('busy')) : fs.rm(target, options)));
+  return () => vi.mocked(rm).mockImplementation(fs.rm);
+}
+/** The project's file changed outside Ceteris's folder, as on another computer. */
+async function renamedElsewhere(file: string, name: string) {
+  const files = await unzipped(file);
+  const recipe = JSON.parse(text(files['recipe.json'])) as Project;
+  await writeFile(file, zipSync({ ...files, 'recipe.json': new TextEncoder().encode(JSON.stringify({ ...recipe, name })) }));
+}
+const nameIn = async (file: string) => (JSON.parse(text((await unzipped(file))['recipe.json'])) as Project).name;
 const list = () => path.join(userData, 'projects.json');
 const copies = () => readdir(path.join(userData, 'working'));
 
@@ -248,7 +272,7 @@ describe('saving a project', () => {
     const freeDisk = writesFail(list());
     saveTo(second);
     await expect(invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions })).rejects.toThrow(
-      'Ceteris wrote returns-hc3.ctrs, but couldn’t add it to its list of projects: the disk is full. The project you had open is still open, with all your work: save it again.',
+      'Ceteris wrote returns-hc3.ctrs, but couldn’t update its own records: the disk is full. Your project is still open as returns.ctrs, with all your work: use File › Save As again to work in the new file.',
     );
     freeDisk();
     expect(await copies()).toEqual(['p1']);
@@ -256,7 +280,7 @@ describe('saving a project', () => {
     expect(await invoke('project:recent')).toMatchObject([{ id: 'p1', path: first }]);
     expect(await invoke('groups:list')).toEqual([{ ...group, projects: ['p1'] }]);
 
-    await invoke('project:write', { project: { ...project, name: 'Wages' } });
+    await expect(invoke('project:write', { project: { ...project, name: 'Wages' } })).resolves.toBeUndefined();
     expect(await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions })).toEqual({ path: first, projectId: 'p1' });
     await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
     expect(JSON.parse(text((await unzipped(first))['recipe.json']))).toMatchObject({ id: 'p1', name: 'Wages' });
@@ -268,7 +292,9 @@ describe('saving a project', () => {
     const file = path.join(dir, 'returns.ctrs');
     const freeDisk = writesFail(list());
     saveTo(file);
-    await expect(invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions })).rejects.toThrow('Ceteris wrote returns.ctrs, but');
+    await expect(invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions })).rejects.toThrow(
+      'Ceteris wrote returns.ctrs, but couldn’t update its own records: the disk is full. Your project is still open, with all your work: save it again.',
+    );
     freeDisk();
     await invoke('project:write', { project });
     // The renderer holds no path for it, so it closes it as a project with no file.
@@ -279,16 +305,93 @@ describe('saving a project', () => {
     expect(await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions })).toEqual({ path: file, projectId: 'p1' });
   });
 
-  it('carries on under the new id when the first project’s copy can’t be removed after Save As, offering that copy back', async () => {
+  it('says a re-save wrote the file when only the list couldn’t be updated, and saves again to the same file', async () => {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    const save = () => invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await save();
+    const freeDisk = writesFail(list());
+    await expect(save()).rejects.toThrow(
+      'Ceteris wrote returns.ctrs, but couldn’t update its own records: the disk is full. Your project is still open, with all your work: save it again.',
+    );
+    freeDisk();
+    expect(await save()).toEqual({ path: file, projectId: 'p1' });
+  });
+
+  it('leaves no copy behind when Save As can’t finish copying the project, and the first project open', async () => {
     const { project } = await started();
     saveTo(path.join(dir, 'returns.ctrs'));
     await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
-    const recipe = path.join(userData, 'working', 'p1', 'recipe.json');
-    vi.mocked(rm).mockImplementation((target, options) => (target === recipe ? Promise.reject(new Error('busy')) : fs.rm(target, options)));
+    vi.mocked(rename).mockImplementation((from, to) => (path.basename(String(to)) === 'results.json' ? Promise.reject(new Error('no space left')) : fs.rename(from, to)));
     saveTo(path.join(dir, 'returns-hc3.ctrs'));
-    const saved = await invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions });
-    await invoke('project:write', { project: { ...project, id: saved?.projectId ?? '' } });
-    expect(await invoke('project:recoverable')).toMatchObject([{ projectId: 'p1' }]);
+    await expect(invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions })).rejects.toThrow('no space left');
+    vi.mocked(rename).mockImplementation(fs.rename);
+    expect(await copies()).toEqual(['p1']);
+    await expect(invoke('project:write', { project })).resolves.toBeUndefined();
+  });
+
+  it('opens the first file as it was after Save As, and as it is when changed elsewhere, though the first project’s copy couldn’t be removed', async () => {
+    const { project } = await started();
+    const first = path.join(dir, 'returns.ctrs');
+    saveTo(first);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:write', { project: { ...project, name: 'Wages, HC3' } });
+    const release = removalsFail('p1', 'recipe.json');
+    const second = path.join(dir, 'returns-hc3.ctrs');
+    saveTo(second);
+    const copy = (await invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions }))?.projectId ?? '';
+    await expect(invoke('project:write', { project: { ...project, id: copy, name: 'Wages, HC3' } })).resolves.toBeUndefined();
+    await invoke('project:close', { projectId: copy, file: { analysis: '', versions }, place: null });
+    release();
+    expect((await copies()).sort()).toEqual(['p1']);
+
+    main = handlers();
+    expect(await invoke('project:recoverable')).toEqual([]);
+    expect(await invoke('project:open', { path: first, groupId: null, versions })).toMatchObject({ project: { id: 'p1', name: 'Returns to education' }, path: first });
+    const releaseAgain = removalsFail('p1', 'recipe.json');
+    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    releaseAgain();
+    expect(await nameIn(first)).toBe('Returns to education');
+    expect(await nameIn(second)).toBe('Wages, HC3');
+
+    await renamedElsewhere(first, 'Newer');
+    expect((await invoke('project:open', { path: first, groupId: null, versions })).project.name).toBe('Newer');
+    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    expect(await nameIn(first)).toBe('Newer');
+  });
+
+  it('keeps the first project open and linked when Save As can’t unlink its copy, and leaves no other copy', async () => {
+    const { project } = await started();
+    const first = path.join(dir, 'returns.ctrs');
+    saveTo(first);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    const release = removalsFail('p1', 'where.json');
+    const second = path.join(dir, 'returns-hc3.ctrs');
+    saveTo(second);
+    await expect(invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions })).rejects.toThrow('Ceteris wrote returns-hc3.ctrs, but couldn’t update its own records: busy. Your project is still open as returns.ctrs');
+    release();
+    expect(await copies()).toEqual(['p1']);
+    await expect(invoke('project:write', { project: { ...project, name: 'Wages' } })).resolves.toBeUndefined();
+    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    expect(await nameIn(first)).toBe('Wages');
+    expect((await invoke('project:open', { path: second, groupId: null, versions })).project.name).toBe('Returns to education');
+  });
+
+  it('never opens the copy of a failed Save As in place of its file when that copy can’t be removed either', async () => {
+    await started();
+    saveTo(path.join(dir, 'returns.ctrs'));
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    const freeDisk = writesFail(list());
+    vi.mocked(rm).mockImplementation((target, options) => (path.basename(String(target)) === 'recipe.json' ? Promise.reject(new Error('busy')) : fs.rm(target, options)));
+    const second = path.join(dir, 'returns-hc3.ctrs');
+    saveTo(second);
+    await expect(invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions })).rejects.toThrow('Ceteris wrote returns-hc3.ctrs');
+    freeDisk();
+    vi.mocked(rm).mockImplementation(fs.rm);
+    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await renamedElsewhere(second, 'Newer');
+    expect((await invoke('project:open', { path: second, groupId: null, versions })).project.name).toBe('Newer');
   });
 });
 
@@ -921,6 +1024,77 @@ describe('closing and quitting', () => {
     expect(projects.isOpen()).toBe(false);
     const reopened = linked ? await invoke('project:open', { path: file, groupId: null, versions }) : await invoke('project:restore', { projectId: 'p1' });
     expect(reopened).toMatchObject({ project: { name: 'Wages' }, log: entries });
+  });
+
+  it('keeps a project open when the list takes its entry but not the step it closed at', async () => {
+    const { project } = await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    const close = () => invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: { screen: 'estimand', threadId: 't1', step: 'model' } });
+    const freeDisk = secondListWriteFails();
+    await expect(close()).rejects.toThrow('no space left');
+    freeDisk();
+    expect(projects.isOpen()).toBe(true);
+    await invoke('project:write', { project });
+    await close();
+    expect(await copies()).toEqual([]);
+  });
+
+  it('opens the file, changed elsewhere or not, after a close whose working copy couldn’t be removed', async () => {
+    const { project, entries } = await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    const close = async () => {
+      const release = removalsFail('p1', 'recipe.json');
+      await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+      release();
+      expect(projects.isOpen()).toBe(false);
+      expect(await copies()).toContain('p1');
+      main = handlers();
+      expect(await invoke('project:recoverable')).toEqual([]);
+    };
+    await close();
+    expect(await invoke('project:open', { path: file, groupId: null, versions })).toMatchObject({ project, path: file, log: entries, warnings: [KEPT] });
+
+    await close();
+    await renamedElsewhere(file, 'Newer');
+    expect((await invoke('project:open', { path: file, groupId: null, versions })).project.name).toBe('Newer');
+    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    expect(await nameIn(file)).toBe('Newer');
+  });
+
+  it('keeps a project open and linked when its copy can’t be unlinked, and closes it when asked again', async () => {
+    const { project } = await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    const close = () => invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    const release = removalsFail('p1', 'where.json');
+    await expect(close()).rejects.toThrow('busy');
+    release();
+    expect(projects.isOpen()).toBe(true);
+    await invoke('project:write', { project: { ...project, name: 'Wages' } });
+    await close();
+    expect(await nameIn(file)).toBe('Wages');
+    expect(await copies()).toEqual([]);
+  });
+
+  it('opens nothing when a restored project’s last step can’t be read, so it can be tried again', async () => {
+    const { project } = await started();
+    await invoke('project:close', { projectId: 'p1', file: null, place: null });
+    let listed = false;
+    vi.mocked(rename).mockImplementation(async (from, to) => {
+      await fs.rename(from, to);
+      listed ||= to === list();
+    });
+    vi.mocked(readFile).mockImplementation(((target: string, ...rest: []) => (listed && target === list() ? Promise.reject(new Error('i/o error')) : fs.readFile(target, ...rest))) as typeof readFile);
+    await expect(invoke('project:restore', { projectId: 'p1' })).rejects.toThrow('i/o error');
+    expect(projects.isOpen()).toBe(false);
+    vi.mocked(rename).mockImplementation(fs.rename);
+    vi.mocked(readFile).mockImplementation(fs.readFile);
+    expect((await invoke('project:restore', { projectId: 'p1' })).project).toEqual(project);
   });
 
   it('opens nothing when a new project or a restored one can’t be listed, so either can be tried again', async () => {

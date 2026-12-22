@@ -132,7 +132,7 @@ export function workingCopies(userData: string) {
 
     setPath: (projectId: string, saved: string) => writeAtomic(file(projectId, 'where.json'), JSON.stringify({ path: saved })),
 
-    /** Back to a project with no file; a removal, so it works on a full disk. */
+    /** Back to a copy with no file, which never opens in place of one; a removal, so it works on a full disk. */
     clearPath: (projectId: string) => rm(file(projectId, 'where.json'), { force: true }),
 
     /** Appends, then fsyncs before resolving: the bridge's reveal waits on it (rule 5). */

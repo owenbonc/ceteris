@@ -2335,11 +2335,11 @@ describe('on main’s own project handlers', () => {
     const blocked = path.join(userData, '.projects.json.tmp');
     await mkdir(blocked);
     dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: path.join(userData, 'again.ctrs') });
-    await expect(store.actions.saveProject(true)).rejects.toThrow('Ceteris wrote again.ctrs, but couldn’t add it to its list of projects');
+    await expect(store.actions.saveProject(true)).rejects.toThrow('Ceteris wrote again.ctrs, but couldn’t update its own records');
     await rmdir(blocked);
     expect(session()).toMatchObject({ project, path: first });
 
-    await store.actions.renameProject('Wages');
+    await expect(store.actions.renameProject('Wages')).resolves.toBeUndefined();
     await store.actions.saveProject(false);
     await store.actions.closeProject();
     expect(store.useSession()).toBeNull();

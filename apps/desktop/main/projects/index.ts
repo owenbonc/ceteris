@@ -79,13 +79,18 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     }
   }
 
-  /** Links a project to the file just written and lists it, beside its original; a failure says the file is there. */
-  async function listSaved(project: Project, target: string, original: string): Promise<void> {
+  /** Links a project to the file just written, lists it, and after a Save As unlinks its original; a failure says the file is there. */
+  async function recordSaved(project: Project, target: string, original: { id: string; path: string | null }): Promise<void> {
     try {
       await working.setPath(project.id, target);
-      await library.opened(project, target, now(), original);
+      await library.opened(project, target, now(), original.id);
+      if (project.id !== original.id) await working.clearPath(original.id);
     } catch (error) {
-      throw new Error(`Ceteris wrote ${path.basename(target)}, but couldn’t add it to its list of projects: ${why(error)}. The project you had open is still open, with all your work: save it again.`, { cause: error });
+      const next =
+        project.id === original.id || original.path === null
+          ? 'Your project is still open, with all your work: save it again.'
+          : `Your project is still open as ${path.basename(original.path)}, with all your work: use File › Save As again to work in the new file.`;
+      throw new Error(`Ceteris wrote ${path.basename(target)}, but couldn’t update its own records: ${why(error)}. ${next}`, { cause: error });
     }
   }
 
@@ -323,11 +328,11 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         try {
           if (id !== projectId) await working.copy(projectId, saved);
           await writeLinked(id, target, analysis, versions);
-          await listSaved(saved, target, projectId);
+          await recordSaved(saved, target, { id: projectId, path: before });
         } catch (error) {
-          // The save's failure is what the user must read; a copy a failed removal leaves is only offered back.
+          // The save's failure is what the user must read. Unlinked first, a copy a failed removal leaves never opens in place of the file.
+          if (target !== before) await working.clearPath(id).catch(() => undefined);
           if (id !== projectId) await working.remove(id).catch(() => undefined);
-          else if (before === null) await working.clearPath(id).catch(() => undefined);
           throw error;
         }
         if (id !== projectId) {
@@ -367,6 +372,8 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         }
         await library.opened(project, linked, now());
         await library.closedAt(projectId, place);
+        // Unlinked while still open, so a copy a failed removal leaves never opens in place of the file.
+        if (linked !== null) await working.clearPath(projectId);
         // Closed before the copy goes: a removal stopped midway must not leave a project open on half its files.
         current = null;
         if (linked !== null) await working.remove(projectId).catch(() => undefined);
