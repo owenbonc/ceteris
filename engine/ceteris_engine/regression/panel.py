@@ -1,6 +1,7 @@
 """Panel data (P2.2): fixed and random effects, the tests and plots on their models, the Hausman test, and what a
 dataset's panel is. A spec's estimator names the unit column; its SEs are classical or clustered by that column."""
 
+from collections.abc import Iterator
 from itertools import combinations
 from typing import NamedTuple
 
@@ -29,7 +30,7 @@ from ..contracts import (
     TestRequest,
     TestResult,
 )
-from ..io import inferred_kind
+from ..io import cell, inferred_kind
 from .diagnose import closest_pairs, diagnostic_reading
 from .estimate import (
     EXACT_FIT,
@@ -215,23 +216,28 @@ def _results(
     return RegressionResultsWrapper(OLSResults(ols.model, ols.params.to_numpy(), bread, use_t=True, **inference))
 
 
-def _refuse_lone_units(s: Sample, exog: pd.DataFrame, labels: pd.Series) -> None:
-    """Refuses a term that one unit's rows alone identify: that unit's scores sum to zero, so a clustered SE of the
-    term comes out near zero whatever the data, as leverage 1 does to the robust SEs of OLS."""
+def _lone_units(units: np.ndarray, exog: pd.DataFrame, sizes: np.ndarray) -> Iterator[tuple[int, list[str]]]:
+    """Each unit whose rows alone identify some terms of the transformed exog, with the terms: the unit's scores sum
+    to zero, so a clustered SE of such a term comes out near zero whatever the data, as leverage 1 does to OLS's
+    robust SEs. sizes: as collinear_sets takes them."""
     q = np.linalg.qr(exog.to_numpy())[0]
     # A unit's share of the fit bounds its largest eigenvalue, so few units need the full check.
-    for unit in np.flatnonzero(np.bincount(s.groups, weights=(q**2).sum(axis=1)) >= SELF_FIT):
-        here = s.groups == unit
-        if np.linalg.norm(q[here], 2) ** 2 < SELF_FIT:
-            continue
-        alone = [term for terms in collinear_sets(exog[~here], _sizes(s.exog)) for term in terms if term != "const"]
-        value = labels.iloc[np.flatnonzero(here)[0]]
-        raise EngineError(
-            "bad-request",
-            f"Only the rows of {labels.name} {int(value) if value == value // 1 else value} tell apart "
-            f"{listed(alone)}, so SEs clustered by {labels.name} mean nothing there, as when a dummy is 1 for one unit "
-            "only. Leave the term out, or use classical SEs.",
-        )
+    for unit in np.flatnonzero(np.bincount(units, weights=(q**2).sum(axis=1)) >= SELF_FIT):
+        here = units == unit
+        if np.linalg.norm(q[here], 2) ** 2 >= SELF_FIT:
+            alone = {term for terms in collinear_sets(exog[~here], sizes) for term in terms} - {"const"}
+            yield int(unit), [term for term in exog.columns if term in alone] or list(_slopes(exog).columns)
+
+
+def _alone(frame: pd.DataFrame, s: Sample, code: int, terms: list[str], unit: str) -> EngineError:
+    value = cell(frame.loc[s.exog.index[np.argmax(s.groups == code)], unit])
+    # Missing values elsewhere in the column make its whole numbers floats.
+    value = int(value) if isinstance(value, float) and value.is_integer() else value
+    return EngineError(
+        "bad-request",
+        f"Only the rows of {unit} {value} identify {listed(terms)}, so SEs clustered by {unit} mean nothing there, as "
+        "when a dummy is 1 for one unit only. Leave the term out, or use classical SEs.",
+    )
 
 
 def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
@@ -247,7 +253,8 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
         endog, exog = _partly_demeaned(s, s.exog, row_variance, unit_variance)
         left, classical_df = n - slopes - 1, units - 1
     if spec["se"] == "cluster":
-        _refuse_lone_units(s, exog, frame.loc[s.exog.index, unit])
+        for code, terms in _lone_units(s.groups, exog, _sizes(s.exog)):
+            raise _alone(frame, s, code, terms, unit)
     classical = _results(endog, exog, s.groups, "classical", left=left, df=classical_df)
     if spec["estimator"]["kind"] == "fe":
         effects = (s.endog - s.exog @ classical.params).groupby(s.groups).mean()
@@ -365,8 +372,8 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
     every unit in a period of time, the panel's time column, and any whose unit averages the model already holds.
     Raises EngineError("bad-request") when there is no coefficient to compare."""
     unit = spec["estimator"]["unit"]
-    random = {**spec, "estimator": {"kind": "re", "unit": unit}, "se": "cluster", "clusterBy": unit}
-    model = _model(frame, random)
+    classical = {key: value for key, value in spec.items() if key != "clusterBy"} | {"se": "classical"}
+    model = _model(frame, classical | {"estimator": {"kind": "re", "unit": unit}})
     s = model.fit.sample
     fixed, comparable = _fixed_effects_terms(s)
     if time is not None:
@@ -391,12 +398,16 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
             f"The Hausman test adds {q} unit averages to the model, which makes {slopes} slopes, and SEs clustered by "
             f"{unit} need more units than that: {unit} has {units} here.",
         )
+    sizes = _sizes(exog)
     endog, exog = _partly_demeaned(s, exog, model.row_variance, model.unit_variance)
+    for code, terms in _lone_units(s.groups, exog, sizes):
+        lone = [term for term in compared if f"{term} average" in terms]
+        if lone:
+            raise _alone(frame, s, code, lone, unit)
     robust = _results(endog, exog, s.groups, "cluster", left=len(endog) - slopes - 1, df=units - 1)
     test = wald(robust, np.eye(slopes + 1)[-q:])
     verdict = conclusion(test["p"], None, "cluster")
-    within = {key: value for key, value in spec.items() if key != "clusterBy"}
-    within |= {"regressors": fixed, "estimator": {"kind": "fe", "unit": unit}, "se": "classical"}
+    within = classical | {"regressors": fixed, "estimator": {"kind": "fe", "unit": unit}}
     return {
         "test": "hausman",
         **test,

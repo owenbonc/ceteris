@@ -210,9 +210,10 @@ def test_clustering_refuses_a_term_one_unit_alone_identifies(wagepan, kind):
     """The unit's own scores sum to zero, so a clustered SE of the term would be near zero and mean nothing."""
     treated = ((wagepan.nr == 45) & (wagepan.year >= 1984)).astype(int)
     frame = wagepan.assign(treated=treated)
-    error = refused(estimated, frame, panel_spec(kind, ["treated", "union"]))
-    assert error.kind == "bad-request"
-    assert "nr 45" in error.message and "treated" in error.message and "union" not in error.message
+    for units in (wagepan.nr, wagepan.nr.astype(float), "nr" + wagepan.nr.astype(str)):
+        error = refused(estimated, frame.assign(nr=units), panel_spec(kind, ["treated", "union"]))
+        assert error.kind == "bad-request"
+        assert "45 identify treated, so" in error.message
     assert estimated(frame, panel_spec(kind, ["treated", "union"], "classical"))["by"]["treated"]["se"] > 0
 
 
@@ -394,6 +395,20 @@ def test_a_regressor_is_a_period_dummy_only_where_a_period_has_more_than_one_uni
     """Every row at its own time says nothing about units sharing a period."""
     frame = wagepan.assign(moment=np.arange(len(wagepan)))
     assert panel.hausman(frame, panel_spec("re", CHANGING), time="moment")["terms"] == CHANGING
+
+
+def test_the_time_column_itself_is_left_out_of_the_comparison(wagepan):
+    spec = panel_spec("re", ["year", *CHANGING[1:]])
+    assert panel.hausman(wagepan, spec, time="year")["terms"] == CHANGING[1:]
+
+
+def test_the_hausman_test_is_refused_only_where_one_unit_alone_identifies_a_compared_term(wagepan):
+    frame = wagepan.assign(
+        treated=((wagepan.nr == 45) & (wagepan.year >= 1984)).astype(int), one=(wagepan.nr == 45).astype(int)
+    )
+    error = refused(panel.hausman, frame, panel_spec("re", ["treated", "union"], "classical"), time="year")
+    assert "45 identify treated, so" in error.message
+    assert panel.hausman(frame, panel_spec("re", ["one", "union"], "classical"), time="year")["terms"] == ["union"]
 
 
 def test_a_regressor_whose_unit_averages_the_model_already_holds_is_not_compared(wagepan):
