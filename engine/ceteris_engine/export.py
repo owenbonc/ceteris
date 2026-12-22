@@ -23,7 +23,7 @@ import scipy
 import statsmodels
 
 from . import EngineError
-from .clean import _OPS
+from .clean import _OPS, renamed
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
 from .regression.estimate import Held, mde_form
 
@@ -521,19 +521,11 @@ def _rescale(frame: str, recipe: TermRecipe) -> list[str]:
 _TERMS = {"log": _log, "power": _power, "interaction": _interaction, "dummies": _dummies, "rescale": _rescale}
 
 
-def _renamed(column: str, clean: list[CleanBlock]) -> str:
-    """A loaded column's name after the pipeline's enabled Rename blocks, in order."""
-    for block in clean:
-        if block["kind"] == "rename" and block["enabled"] and block["params"]["from"] == column:
-            column = block["params"]["to"]
-    return column
-
-
 def _column_recipes(meta: dict[str, Any], clean: list[CleanBlock]) -> dict[str, ColumnRecipe]:
     """The loaded columns' recipes by their names after the Rename blocks, inputs renamed too, as the app sends them."""
     return {
-        _renamed(column["name"], clean): column["recipe"]
-        | {"inputs": [_renamed(name, clean) for name in column["recipe"]["inputs"]]}
+        renamed(column["name"], clean): column["recipe"]
+        | {"inputs": [renamed(name, clean) for name in column["recipe"]["inputs"]]}
         for column in meta["columns"]
         if "recipe" in column
     }
@@ -544,7 +536,7 @@ def _focus(thread: dict[str, Any], clean: list[CleanBlock], recipes: list[TermRe
     @ceteris/project's variableName, a dummy set on a term that isn't dummies is ignored rather than refused."""
     ref = thread["estimand"]["focus"] or {}
     if "column" in ref:
-        return _renamed(ref["column"], clean)
+        return renamed(ref["column"], clean)
     recipe = next((r for r in recipes if r["id"] == ref.get("term")), None)
     if recipe is not None and recipe["kind"] != "dummies":
         return recipe["name"]
