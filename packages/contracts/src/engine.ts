@@ -142,7 +142,8 @@ export const coef = z.strictObject({
   p: z.number(),
   ci: interval,
   hc3: z.strictObject({ se: z.number(), t: z.number(), p: z.number(), ci: interval }).optional(),
-  conclusion,
+  // ownSignificant: its own p's verdict under the model's SE type, which judges a robustness row under another SE type (5.8).
+  conclusion: conclusion.extend({ ownSignificant: z.boolean() }),
 });
 export type Coef = z.infer<typeof coef>;
 

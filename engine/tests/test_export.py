@@ -403,6 +403,19 @@ def test_an_xls_dataset_loads_as_the_engine_reads_it(tmp_path):
     assert re.search(r"^#     pip install .* python-calamine==\d", check(f), re.M)
 
 
+def test_a_small_sample_robustness_row_carries_its_own_ps_verdict(tmp_path, wooldridge_data):
+    f = Fixture(tmp_path)
+    data = f.dataset("ceosal1.csv", "csv", wooldridge_data("ceosal1").to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "roe"}, small_sample=True)
+    model = {"outcome": "salary", "regressors": ["sales", "roe"]}
+    main, row = (f.run(thread, "roe", model | {"se": se})["id"] for se in ("HC1", "classical"))
+    _, rerun = f.rerun()
+    for run_id, own in ((main, True), (row, False)):
+        same(rerun[run_id], f.expected[run_id])
+        roe = next(c for c in rerun[run_id]["result"]["coefs"] if c["term"] == "roe")
+        assert roe["conclusion"]["significant"] is True and roe["conclusion"]["ownSignificant"] is own
+
+
 def test_only_a_project_with_an_excel_dataset_pins_python_calamine(tmp_path):
     f = Fixture(tmp_path)
     data = f.dataset("synthetic.csv", "csv", synthetic().to_csv(index=False).encode())

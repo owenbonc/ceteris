@@ -119,7 +119,7 @@ const coef = (term: string, i: number): Coef => {
     p: n(),
     ci: [n(), n()],
     hc3: { se: 0.03 * (i + 1), t: n(), p: n(), ci: [n(), n()] },
-    conclusion: { significant: true, borderline: false },
+    conclusion: { significant: true, borderline: false, ownSignificant: true },
   };
 };
 const testResult = (test: TestResult['test'], terms?: string[]): TestResult => ({

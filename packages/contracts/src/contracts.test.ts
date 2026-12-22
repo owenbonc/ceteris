@@ -245,7 +245,7 @@ describe('engine messages', () => {
   });
 
   // Example 8.1's educ row under HC1, from the Phase 0 spike (P0.4).
-  const educ = { term: 'educ', estimate: 0.07891, se: 0.00741, classicalSe: 0.00669, t: 10.65, p: 1e-24, ci: [0.0643, 0.0935], conclusion: { significant: true, borderline: false } };
+  const educ = { term: 'educ', estimate: 0.07891, se: 0.00741, classicalSe: 0.00669, t: 10.65, p: 1e-24, ci: [0.0643, 0.0935], conclusion: { significant: true, borderline: false, ownSignificant: true } };
   const result = {
     n: 526,
     df: 517,

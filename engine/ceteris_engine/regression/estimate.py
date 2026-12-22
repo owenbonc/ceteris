@@ -303,9 +303,11 @@ def estimate(
     excludeRows (original row positions, the frame's index).
 
     Every number under spec's SE type, classical SEs beside it, and the hc3 column when follows_hc3. Each coefficient's
-    conclusion: significant at 5 percent and borderline under rule 10. binary: the regressors whose values in the
-    estimation sample are exactly 0 and 1, read as two groups compared (5.7). mde: under the SE the conclusion follows,
-    in the unit and at the means mde_form reads from recipes (Model's) and columns (the loaded columns', by frame name).
+    conclusion: significant at 5 percent and borderline under rule 10, and ownSignificant, the verdict of its own p
+    under spec's SE type, which judges a robustness row under another SE type (5.8). binary: the regressors whose
+    values in the estimation sample are exactly 0 and 1, read as two groups compared (5.7). mde: under the SE the
+    conclusion follows, in the unit and at the means mde_form reads from recipes (Model's) and columns (the loaded
+    columns', by frame name).
     Raises EngineError("collinear", terms=[...]) on perfect collinearity (MLR.3).
     """
     if focus not in spec["regressors"]:
@@ -320,6 +322,7 @@ def estimate(
         if f.hc3 is not None:
             coef["hc3"] = _column(f.hc3, term)
         coef["conclusion"] = conclusion(coef["p"], coef.get("hc3"), spec["se"]).verdict()
+        coef["conclusion"]["ownSignificant"] = coef["p"] < 0.05
         coefs.append(coef)
     overall = wald(f.model, slopes)
     return {

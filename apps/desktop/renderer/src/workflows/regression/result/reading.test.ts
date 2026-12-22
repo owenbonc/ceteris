@@ -18,7 +18,7 @@ const coef = (estimate: number, p: number, conclusion: ShownCoef['conclusion'], 
     hc3: { se: 0.0081, t: 1.9, p: hc3p, ci: [-0.001, 0.06] },
   }),
 });
-const significant = { significant: true, borderline: false };
+const significant = { significant: true, borderline: false, ownSignificant: true };
 const ci = { se: 0.8, ci: [6.6, 9.8] as [number, number] };
 const size = (helpers: { request: HelperRequest; view: HelperView }[], estimate = 0.07891) =>
   sizeOf({
@@ -37,16 +37,18 @@ describe('the reading on Result (5.7, rule 10)', () => {
       sign: 1,
       significant: true,
       borderline: false,
+      ownSignificant: true,
       p: 0.04,
       followsHc3: false,
     });
   });
 
   test('under the small-sample rule it shows HC3’s p, and borderline is the engine’s', () => {
-    expect(conclusionOf(coef(0.031, 0.04243, { significant: false, borderline: true }, 0.0585))).toEqual({
+    expect(conclusionOf(coef(0.031, 0.04243, { significant: false, borderline: true, ownSignificant: true }, 0.0585))).toEqual({
       sign: 1,
       significant: false,
       borderline: true,
+      ownSignificant: true,
       p: 0.0585,
       followsHc3: true,
     });
@@ -157,7 +159,7 @@ describe('the reading on Result (5.7, rule 10)', () => {
   test('with a logged outcome and no exact percentage from the engine, the reading is in log points of the outcome, as the detectable effect is (5.7)', () => {
     // The engine's answers for rate in [1e-6, 5e-6] under lwage (seed 7, 400 rows, HC1): e^b is beyond a float, so it leaves exact out.
     const rate = (estimate: number, helpers: { request: HelperRequest; view: HelperView }[]) =>
-      sizeOf({ coef: { ...coef(estimate, 0.59, { significant: false, borderline: false }), term: 'rate' }, helpers, focus: 'rate', outcome: 'lwage', level: 'wage', focusLevel: 'rate', binary: false });
+      sizeOf({ coef: { ...coef(estimate, 0.59, { significant: false, borderline: false, ownSignificant: false }), term: 'rate' }, helpers, focus: 'rate', outcome: 'lwage', level: 'wage', focusLevel: 'rate', binary: false });
     const logs: HelperView = { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: -2236179.613842418, se: 4137269.8639277923, ci: [-10369876.034334552, 5897516.806649717] } };
     expect(rate(-22361.79613842418, [{ request: { kind: 'logs', term: 'rate' }, view: logs }])).toBe('−22,361.796 lwage per one more rate');
     const atZero = { at: 0, estimate: -24653.629847523604, se: 41456.79499867591, ci: [-106156.55324985788, 56849.29355481068] as [number, number] };

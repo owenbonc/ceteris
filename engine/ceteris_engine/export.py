@@ -236,7 +236,8 @@ def estimate(run, focus, unit, held):
         coef["classicalSe"] = float(run.classical.bse[term])
         if run.hc3 is not None:
             coef["hc3"] = column(run.hc3, term)
-        coef["conclusion"] = conclusion(coef)
+        # A robustness row under another SE type is judged by its own p, not by the HC3 the conclusion follows.
+        coef["conclusion"] = {**conclusion(coef), "ownSignificant": coef["p"] < 0.05}
         coefs.append(coef)
     overall = wald(run.model, slopes)
     f = {"stat": overall["statistic"], "p": overall["p"], "df": [len(slopes), df(run.model)]}

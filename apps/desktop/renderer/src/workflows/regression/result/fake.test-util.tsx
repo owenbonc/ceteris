@@ -25,7 +25,7 @@ export function educOf(spec: ModelSpec): { estimate: number; p: number; hc3p: nu
   if (spec.se === 'HC0') return { estimate: 0.4321, p: 0.01717, hc3p: 0.01818, rejects: [true, true] };
   if (spec.se === 'classical') return { estimate: 0.4321, p: 0.02929, hc3p: state.mainHc3P, rejects: [true, state.mainRejects[1]] };
   if (spec.se === 'HC3') return { estimate: 0.4321, p: state.mainHc3P, hc3p: state.mainHc3P, rejects: [state.mainRejects[1], state.mainRejects[1]] };
-  if (spec.se === 'HC2') return { estimate: 0.4321, p: 0.03131, hc3p: state.mainHc3P, rejects: [true, state.mainRejects[1]] };
+  if (spec.se === 'HC2') return { estimate: 0.4321, p: state.hc2P, hc3p: state.mainHc3P, rejects: [state.hc2Rejects, state.mainRejects[1]] };
   return { estimate: 0.4321, p: state.mainP, hc3p: state.mainHc3P, rejects: state.mainRejects };
 }
 
@@ -41,7 +41,7 @@ const ERRORS: Record<ModelSpec['se'], { se: number; ci: [number, number] }> = {
 };
 
 const concluded = (small: boolean, [model, hc3]: [boolean, boolean]) =>
-  small ? { significant: hc3, borderline: model !== hc3 } : { significant: model, borderline: false };
+  small ? { significant: hc3, borderline: model !== hc3, ownSignificant: model } : { significant: model, borderline: false, ownSignificant: model };
 
 // The hidden numbers as they show (section 10): estimate, p, interval, R², adjusted R², F and the exact percent change.
 export const secrets = ['0.432', '0.032', '0.312', '0.512', '0.6543', '0.6432', '65.43', '54.05'];
@@ -55,6 +55,8 @@ export const state = {
   mainP: 0.03217,
   mainHc3P: 0.03321,
   mainRejects: [true, true] as [boolean, boolean],
+  hc2P: 0.03131,
+  hc2Rejects: true,
   explanations: 'concise' as 'concise' | 'detailed',
   written: undefined as Project | undefined,
   /** Every entry appended to log.jsonl. */
@@ -262,6 +264,8 @@ export async function setUp(): Promise<Kit> {
     mainP: 0.03217,
     mainHc3P: 0.03321,
     mainRejects: [true, true],
+    hc2P: 0.03131,
+    hc2Rejects: true,
     explanations: 'concise',
     written: undefined,
     log: [],

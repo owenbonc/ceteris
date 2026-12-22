@@ -68,8 +68,8 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
       const hc3 = (se: number) => (payload.smallSample ? { hc3: { se: se * 1.5, t: 1.5, p: 0.2, ci: [0.01, 0.02] } } : {});
       const coefs = [...spec.regressors, 'const'].map((term) =>
         term === focus
-          ? { term, estimate: SECRET.educ, se: 0.0074, classicalSe: 0.0072, t: SECRET.educT, p: SECRET.educP, ci: SECRET.ci, ...hc3(0.0074), conclusion: { significant: true, borderline: false } }
-          : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037], ...hc3(0.0052), conclusion: { significant: true, borderline: false } },
+          ? { term, estimate: SECRET.educ, se: 0.0074, classicalSe: 0.0072, t: SECRET.educT, p: SECRET.educP, ci: SECRET.ci, ...hc3(0.0074), conclusion: { significant: true, borderline: false, ownSignificant: true } }
+          : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037], ...hc3(0.0052), conclusion: { significant: true, borderline: false, ownSignificant: true } },
       );
       return {
         n,
