@@ -14,7 +14,6 @@ const isTemporary = (name: string) => name.startsWith('.') && name.endsWith('.tm
 
 export type DataFile = { hash: string; name: string; bytes: Uint8Array };
 
-/** What a .ctrs file and a working copy both hold. */
 type Contents = { project: Project; log: Uint8Array; results: Uint8Array; data: DataFile[] };
 
 export type WorkingCopy = { project: Project; path: string | null; log: LogEntry[] };
@@ -124,7 +123,6 @@ export function workingCopies(userData: string) {
       return recipe === null ? Buffer.concat([await raw(projectId, 'recipe.json'), log, kept]) : contentOf(recipe, log, kept);
     },
 
-    /** Whether the project's copy has the same content as a .ctrs file. */
     async holds({ project: opened, log, results: kept }: Contents): Promise<boolean> {
       return (await this.content(opened.id)).equals(contentOf(opened, log, kept));
     },
