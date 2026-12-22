@@ -49,7 +49,7 @@ Projects hold datasets (Data, Clean, Summary) and estimands (the Estimand page, 
 
 ## Evidence on Hand
 
-- Sample datasets from the `wooldridge` package: WAGE1, WAGE2, GPA1, HPRICE1, CEOSAL1 and 401KSUBS.
+- Sample datasets from the `wooldridge` package: WAGE1, WAGE2, GPA1, HPRICE1, CEOSAL1, 401KSUBS, WAGEPAN and CRIME4.
 - The approved wireframes and the Aurora Blend reference in `docs/design/`.
 - No testimonials, users or metrics exist yet. Never invent any.
 
