@@ -29,6 +29,8 @@ const library = z.strictObject({
 type Library = z.infer<typeof library>;
 
 const ungroup = (groups: ProjectGroup[], projectId: string) => groups.map((g) => ({ ...g, projects: g.projects.filter((p) => p !== projectId) }));
+const fileWith = (groups: ProjectGroup[], projectId: string, original: string) =>
+  groups.map((g) => (g.projects.includes(original) && !g.projects.includes(projectId) ? { ...g, projects: [...g.projects, projectId] } : g));
 /** A project back in the sidebar brings its group's row back with it (4.1). */
 const unhideGroupOf = (groups: ProjectGroup[], projectId: string) => groups.map((g) => (g.archived && g.projects.includes(projectId) ? { ...g, archived: false } : g));
 
@@ -74,11 +76,14 @@ export function libraryFile(userData: string) {
     groups: async (): Promise<ProjectGroup[]> => (await serial(file, read)).groups,
     group: async (groupId: string): Promise<ProjectGroup> => groupOf((await serial(file, read)).groups, groupId),
     entry: async (projectId: string): Promise<RecentProject | undefined> => (await serial(file, read)).recent.find((r) => r.id === projectId),
-    /** Opening an archived project brings it back (4.1); file: null for a project with no file. */
-    opened: (project: Project, file: string | null, openedAt: string) =>
+    /**
+     * Opening an archived project brings it back (4.1). file: null for a project with no file; original: the project it is
+     * a copy of, whose group it joins, in the same write so a failed one changes nothing.
+     */
+    opened: (project: Project, file: string | null, openedAt: string, original?: string) =>
       update((l) => {
         const recent = [entryOf(project, file, openedAt), ...l.recent.filter((r) => r.id !== project.id && (file === null || r.path !== file))];
-        return { ...l, recent, archived: l.archived.filter((id) => id !== project.id && recent.some((r) => r.id === id)), groups: unhideGroupOf(l.groups, project.id) };
+        return { ...l, recent, archived: l.archived.filter((id) => id !== project.id && recent.some((r) => r.id === id)), groups: unhideGroupOf(original === undefined ? l.groups : fileWith(l.groups, project.id, original), project.id) };
       }),
     wrote: (project: Project) =>
       update((l) => {
@@ -125,12 +130,6 @@ export function libraryFile(userData: string) {
       }),
     sidebar: async (): Promise<SidebarLayout> => (await serial(file, read)).sidebar,
     setSidebar: (sidebar: SidebarLayout) => update((l) => (sameValue(l.sidebar, sidebar) ? l : { ...l, sidebar })),
-    /** Files a project in the group its original is in: Save As keeps the copy beside it. */
-    fileWith: (projectId: string, original: string) =>
-      update((l) => ({
-        ...l,
-        groups: l.groups.map((g) => (g.projects.includes(original) && !g.projects.includes(projectId) ? { ...g, projects: [...g.projects, projectId] } : g)),
-      })),
     async createGroup(name: string): Promise<ProjectGroup> {
       const group = { id: randomUUID(), name, projects: [], archived: false };
       await update((l) => ({ ...l, groups: [...l.groups, group] }));

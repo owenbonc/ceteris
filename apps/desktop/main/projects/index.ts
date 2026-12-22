@@ -1,5 +1,5 @@
 // Project files (5.11) and the recent list with its groups, which live in the settings folder (§7).
-import type { ChannelInput } from '@ceteris/contracts';
+import type { ChannelInput, Project } from '@ceteris/contracts';
 import { renameProject } from '@ceteris/project';
 import { dialog, shell, type BrowserWindow, type MessageBoxOptions, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import { randomUUID } from 'node:crypto';
@@ -25,6 +25,10 @@ const WRITE_FAILURES: Record<string, string> = {
   EACCES: 'Ceteris isn’t allowed to write there',
   EPERM: 'Ceteris isn’t allowed to write there',
   EROFS: 'Ceteris isn’t allowed to write there',
+};
+const why = (error: unknown): string => {
+  const code = error instanceof Error && 'code' in error ? String(error.code) : '';
+  return WRITE_FAILURES[code] ?? (error instanceof Error ? error.message : String(error));
 };
 
 /** The project and group handlers, and whether a project is open, which quitting must close first (5.11). */
@@ -71,9 +75,17 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     try {
       await writeCtrs(projectId, target, analysis, versions);
     } catch (error) {
-      const code = error instanceof Error && 'code' in error ? String(error.code) : '';
-      const why = WRITE_FAILURES[code] ?? (error instanceof Error ? error.message : String(error));
-      throw new Error(`Ceteris couldn’t write ${path.basename(target)}: ${why}. Your work is safe in Ceteris: use File › Save As to save it somewhere else.`, { cause: error });
+      throw new Error(`Ceteris couldn’t write ${path.basename(target)}: ${why(error)}. Your work is safe in Ceteris: use File › Save As to save it somewhere else.`, { cause: error });
+    }
+  }
+
+  /** Links a project to the file just written and lists it, beside its original; a failure says the file is there. */
+  async function listSaved(project: Project, target: string, original: string): Promise<void> {
+    try {
+      await working.setPath(project.id, target);
+      await library.opened(project, target, now(), original);
+    } catch (error) {
+      throw new Error(`Ceteris wrote ${path.basename(target)}, but couldn’t add it to its list of projects: ${why(error)}. The project you had open is still open, with all your work: save it again.`, { cause: error });
     }
   }
 
@@ -136,8 +148,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
       await working.remove(id);
     } else {
       if (kept !== null) {
-        await library.opened(kept, null, now());
-        await library.fileWith(keptId, id);
+        await library.opened(kept, null, now(), id);
       }
       await working.setAside(id, keptId, kept);
     }
@@ -217,9 +228,14 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         if (await working.exists(project.id)) throw new Error('That project already has a working copy, so Ceteris won’t start it over.');
         if (groupId !== null) await library.move(project.id, groupId);
         await working.create(project);
+        try {
+          await library.opened(project, null, now());
+        } catch (error) {
+          await working.remove(project.id).catch(() => undefined);
+          throw error;
+        }
+        current = project.id;
       });
-      current = project.id;
-      await library.opened(project, null, now());
     },
 
     'project:pick': pickProject,
@@ -257,15 +273,14 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         .map(({ projectId, name, savedAt, refused }) => ({ projectId, name, savedAt, ...(refused !== undefined && { refused }) }));
     },
 
-    async 'project:restore'({ projectId }) {
-      const copy = await inCopy(projectId, async () => {
-        const read = await working.read(projectId);
+    'project:restore': ({ projectId }) =>
+      inCopy(projectId, async () => {
+        const copy = await working.read(projectId);
+        await library.opened(copy.project, copy.path, now());
+        const place = await library.place(projectId);
         current = projectId;
-        return read;
-      });
-      await library.opened(copy.project, copy.path, now());
-      return { ...copy, warnings: [], place: await library.place(projectId) };
-    },
+        return { ...copy, warnings: [], place };
+      }),
 
     async 'project:write'({ project }) {
       await inCopy(opened(project.id), () => working.write(project));
@@ -298,33 +313,31 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     'project:recordResults': ({ projectId, runId, results }) =>
       inCopy(opened(projectId), () => working.recordResults(projectId, runId, results)),
 
-    async 'project:save'({ projectId, as, analysis, versions }) {
-      const saved = await inCopy(opened(projectId), async () => {
+    // Which project is open moves last, once nothing can fail, so a rejected save leaves open the one the renderer holds.
+    'project:save': async ({ projectId, as, analysis, versions }) =>
+      inCopy(opened(projectId), async () => {
         const { project, path: before } = await working.read(projectId);
         const target = !as && before !== null ? before : await chooseTarget(project.name);
         if (target === null) return null;
         // Saved as another file, it becomes a new project, so two files never share a working copy or a recent entry.
         const id = before === null || target === before ? projectId : randomUUID();
-        if (id !== projectId) await working.copy(projectId, { ...project, id });
+        const saved = { ...project, id };
         try {
+          if (id !== projectId) await working.copy(projectId, saved);
           await writeLinked(id, target, analysis, versions);
+          await listSaved(saved, target, projectId);
         } catch (error) {
-          // The write's failure is what the user must read; a copy a failed removal leaves is only offered back.
+          // The save's failure is what the user must read; a copy a failed removal leaves is only offered back.
           if (id !== projectId) await working.remove(id).catch(() => undefined);
+          else if (before === null) await working.clearPath(id).catch(() => undefined);
           throw error;
         }
-        await working.setPath(id, target);
         if (id !== projectId) {
-          await working.remove(projectId);
           current = id;
+          await working.remove(projectId).catch(() => undefined);
         }
-        return { path: target, projectId: id, project: { ...project, id } };
-      });
-      if (saved === null) return null;
-      await library.opened(saved.project, saved.path, now());
-      if (saved.projectId !== projectId) await library.fileWith(saved.projectId, projectId);
-      return { path: saved.path, projectId: saved.projectId };
-    },
+        return { path: target, projectId: id };
+      }),
 
     'project:exportPackage': ({ projectId, report, analysis, versions }) =>
       inCopy(opened(projectId), async () => {
@@ -347,20 +360,19 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
       }),
 
     async 'project:close'({ projectId, file, place }) {
-      const closed = await inCopy(projectId, async () => {
-        if (current !== projectId) return null;
+      await inCopy(projectId, async () => {
+        if (current !== projectId) return;
         const { project, path: linked } = await working.read(projectId);
         if (linked !== null) {
           if (file === null) throw new Error(`Ceteris didn’t write ${path.basename(linked)}: the close came without its script. Use File › Save, then close it again.`);
           await writeLinked(projectId, linked, file.analysis, file.versions);
-          await working.remove(projectId);
         }
+        await library.opened(project, linked, now());
+        await library.closedAt(projectId, place);
+        // Closed before the copy goes: a removal stopped midway must not leave a project open on half its files.
         current = null;
-        return { project, linked };
+        if (linked !== null) await working.remove(projectId).catch(() => undefined);
       });
-      if (closed === null) return;
-      await library.opened(closed.project, closed.linked, now());
-      await library.closedAt(projectId, place);
     },
   };
   return { handlers, isOpen: () => current !== null };
