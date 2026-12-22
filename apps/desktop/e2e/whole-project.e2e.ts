@@ -88,8 +88,8 @@ const look = async (where: string) => {
   beforeLock.push({ where, seen: `${await page.content()}\n${await page.locator('body').ariaSnapshot()}` });
 };
 
-// Text that describes a result rather than measuring it.
-const words = new Set(['reading', 'hypothesis', 'terms']);
+// Words that describe a result rather than measure it.
+const words = new Set(['estimator', 'reading', 'hypothesis', 'terms']);
 
 /** Every value results.json holds, the script gives: numbers to a relative 1e-8, everything else exactly. */
 function same(rerun: unknown, saved: unknown, where: string): void {
