@@ -704,6 +704,7 @@ def test_the_f_is_exact_when_one_groups_outcome_varies_far_more_than_anothers(se
     correction = 300 / 296 if se == "HC1" else (75 / 74) ** 2
     precision = 1 / (frame.y.groupby(group).var(ddof=0) / 75 * correction)
     f = (precision * (means - (precision * means).sum() / precision.sum()) ** 2).sum() / 3
+    assert "stat" in result["f"], result["f"]
     # The means themselves are known to about the ratio times a double's precision.
     assert result["f"]["stat"] == pytest.approx(f, rel=1e-6)
     assert result["f"]["p"] == pytest.approx(stats.f.sf(f, 3, 296), rel=1e-6)
