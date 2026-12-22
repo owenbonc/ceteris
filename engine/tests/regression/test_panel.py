@@ -144,7 +144,7 @@ def test_units_with_one_row_count_as_units_and_add_nothing(wagepan):
 
 def test_fixed_effects_names_each_regressor_that_never_changes_within_a_unit(wagepan):
     error = refused(estimated, wagepan, panel_spec("fe", ["educ", "black", "hisp", *WITHIN]))
-    assert error.kind == "bad-request"
+    assert (error.kind, error.fields) == ("never-changes", {"terms": ["educ", "black", "hisp"]})
     assert error.message.startswith(
         "educ, black and hisp never change within nr, so fixed effects can't estimate them."
     )
@@ -169,6 +169,64 @@ def test_fixed_effects_names_experience_beside_the_period_dummies_as_collinear(w
     # The calendar year is large beside its changes within a worker, so rounding must not hide the relation.
     error = refused(estimated, frame, panel_spec("fe", ["exper", "hours", "year"], "classical"), "hours")
     assert (error.kind, error.fields["terms"]) == ("collinear", ["exper", "year"])
+
+
+def unheld(frame: pd.DataFrame, regressors: list[str], time: str | None = "year") -> dict:
+    return panel.fixed_effects_terms(frame, panel_spec("fe", regressors), time=time)
+
+
+def test_what_fixed_effects_cannot_hold_in_example_14_4_is_named_and_the_rest_estimates(wagepan):
+    answer = unheld(wagepan, EXAMPLE_144)
+    assert answer == {
+        "neverChange": ["educ", "black", "hisp"],
+        "collinear": [{"terms": ["exper", *YEARS], "leaveOut": ["exper"]}],
+    }
+    gone = {*answer["neverChange"], "exper"}
+    kept = [term for term in EXAMPLE_144 if term not in gone]
+    assert unheld(wagepan, kept) == {"neverChange": [], "collinear": []}
+    assert estimated(wagepan, panel_spec("fe", kept))["n"] == len(wagepan)
+
+
+def test_every_term_the_period_dummies_already_hold_is_left_out(wagepan):
+    """Dummies built from the time column are period dummies as the file's own are; so is one year's alone."""
+    built = {f"year_{y}": (wagepan.year == y).astype(float) for y in range(1981, 1988)}
+    frame = wagepan.assign(**built, age=wagepan.exper + wagepan.educ + 6)
+    assert unheld(frame, ["age", *built, "exper", "union"])["collinear"] == [
+        {"terms": ["age", *built, "exper"], "leaveOut": ["age", "exper"]}
+    ]
+    copy = wagepan.assign(late=2 * wagepan.d87)
+    assert unheld(copy, ["late", "d87", "union"])["collinear"] == [{"terms": ["late", "d87"], "leaveOut": ["late"]}]
+
+
+@pytest.mark.parametrize(
+    ("regressors", "terms", "time"),
+    [
+        (["exper", "year", "union"], ["exper", "year"], "year"),
+        (["exper", *YEARS, "union"], ["exper", *YEARS], None),
+        (["union", "d80", *YEARS], ["d80", *YEARS], "year"),
+        (["exper", "d80", *YEARS], ["exper", "d80", *YEARS], "year"),
+        (["part", "rest", *YEARS], ["part", "rest", *YEARS], "year"),
+        (["event87", "twice", "union"], ["event87", "twice"], "year"),
+    ],
+    ids=["no dummies", "no time column", "every period's dummy", "those and experience", "either of two", "an event"],
+)
+def test_a_collinear_set_with_no_one_choice_is_named_whole_and_nothing_chosen(wagepan, regressors, terms, time):
+    """part and rest add to experience, so leaving out either is enough; event87 is 1 in one year for some workers only,
+    so it is no period dummy."""
+    event = ((wagepan.year == 1987) & (wagepan.nr % 2 == 0)).astype(int)
+    d80 = (wagepan.year == 1980).astype(int)
+    frame = wagepan.assign(
+        part=wagepan.hours, rest=wagepan.exper - wagepan.hours, event87=event, twice=2 * event, d80=d80
+    )
+    assert unheld(frame, regressors, time)["collinear"] == [{"terms": terms, "leaveOut": None}]
+
+
+def test_what_fixed_effects_cannot_hold_is_judged_on_the_rows_the_model_uses(wagepan):
+    changes = wagepan.groupby("nr").married.transform("nunique") > 1
+    frame = wagepan.assign(lwage=wagepan.lwage.mask(changes))
+    assert unheld(frame, CHANGING)["neverChange"] == ["married"]
+    assert unheld(wagepan, CHANGING)["neverChange"] == []
+    assert "one row" in refused(unheld, wagepan[~wagepan.nr.duplicated()], CHANGING).message
 
 
 def test_rows_with_no_unit_are_left_out_and_counted_by_every_estimator(wagepan):
@@ -420,7 +478,7 @@ def test_a_regressor_whose_unit_averages_the_model_already_holds_is_not_compared
 
 def test_a_hausman_test_with_nothing_to_compare_says_so(wagepan):
     error = refused(panel.hausman, wagepan, panel_spec("re", ["educ", "black", *YEARS]), time="year")
-    assert error.kind == "bad-request"
+    assert error.kind == "nothing-to-compare"
     assert "nothing to compare" in error.message
 
 

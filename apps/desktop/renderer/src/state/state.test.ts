@@ -54,7 +54,8 @@ function fakeEngine() {
         const spec = payload.spec as ModelSpec;
         const hc3 = payload.smallSample ? { hc3: { se: 0.03, t: 1000, p: 1000, ci: [1000, 1001] } } : {};
         const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001], conclusion: { significant: true, borderline: payload.smallSample === true, ownSignificant: true }, ...hc3 }));
-        return { estimator: spec.estimator.kind, n, df: n - coefs.length, rowsLost: {}, coefs, binary: [], r2: 1000, adjR2: 1000, f: { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length], robust: true }, seType: spec.se, mde: { value: payload.smallSample ? 0.03 : 0.02, se: 0.0074, unit: 'level' } };
+        const own = spec.estimator.kind === 'ols' ? { adjR2: 1000 } : { panel: { units: 25, rowsPerUnit: [7, 8, 9] as [number, number, number], singletons: 1 } };
+        return { estimator: spec.estimator.kind, n, df: n - coefs.length, rowsLost: {}, coefs, binary: [], r2: 1000, ...own, f: { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length], robust: true }, seType: spec.se, mde: { value: payload.smallSample ? 0.03 : 0.02, se: 0.0074, unit: 'level' } };
       }
       case 'builtFromFocus':
         return { built: [], releasable: [] };

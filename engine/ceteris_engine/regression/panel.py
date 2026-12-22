@@ -1,8 +1,7 @@
-"""Panel data (P2.2): fixed and random effects, the tests and plots on their models, the Hausman test, and what a
-dataset's panel is. A spec's estimator names the unit column; its SEs are classical or clustered by that column."""
+"""Fixed and random effects (P2.2), the tests and plots on their models and the Hausman test. A spec's estimator names
+the unit column; its SEs are classical or clustered by that column."""
 
 from collections.abc import Iterator
-from itertools import combinations
 from typing import NamedTuple
 
 import numpy as np
@@ -14,23 +13,21 @@ from statsmodels.regression.linear_model import OLSResults, RegressionResultsWra
 from statsmodels.stats.stattools import jarque_bera
 
 from .. import EngineError
-from ..clean import apply_pipeline, column, renamed, some_rows
+from ..clean import column
 from ..contracts import (
-    CleanBlock,
     ColumnRecipe,
     DiagnoseResult,
     EstimateResult,
+    FixedEffectsTerms,
     HelperRequest,
     HelperResult,
     ModelSpec,
-    Panel,
-    PanelShape,
-    Table,
     TermRecipe,
     TestRequest,
     TestResult,
 )
-from ..io import cell, inferred_kind
+from ..io import cell
+from ..panel_data import changes_within
 from .diagnose import closest_pairs, diagnostic_reading
 from .estimate import (
     EXACT_FIT,
@@ -44,15 +41,12 @@ from .estimate import (
     listed,
     results_table,
     wald,
+    zero_one,
 )
 from .refine import nested_test_of, reading_of, test_of
 
 # The textbook Hausman variance difference, in units of fixed effects' variances, is rounding below this.
 POSITIVE = 1e-10
-# shortcut: the suggestion looks at the first 60 columns that could be a unit or a time, and rules pairs out on the
-# first 2,000 rows, so a 100,000 by 50 file stays inside P0.3's load times; raise them if real panels are missed.
-_PAIR_COLUMNS = 60
-_PAIR_ROWS = 2_000
 
 
 class _Projection(NamedTuple):
@@ -77,11 +71,6 @@ def _sizes(columns: pd.DataFrame) -> np.ndarray:
     return np.linalg.norm(columns.to_numpy(), axis=0)
 
 
-def _changes_within(columns: pd.DataFrame, units: np.ndarray) -> pd.Series:
-    """For each column, whether it changes within any unit."""
-    return columns.groupby(units).nunique().gt(1).any()
-
-
 def _slopes(exog: pd.DataFrame) -> pd.DataFrame:
     return exog.drop(columns="const", errors="ignore")
 
@@ -89,22 +78,21 @@ def _slopes(exog: pd.DataFrame) -> pd.DataFrame:
 def _never_changes(names: list[str], unit: str) -> EngineError:
     one = len(names) == 1
     return EngineError(
-        "bad-request",
+        "never-changes",
         f"{listed(names)} never {'changes' if one else 'change'} within {unit}, so fixed effects can't estimate "
         f"{'it' if one else 'them'}. Leave {'it' if one else 'them'} out, or use random effects.",
+        terms=names,
     )
 
 
-def _sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
-    """The rows a panel model uses, with const first among a random effects model's regressors, and each row's unit as
-    a code. Refuses units and regressors the estimator can't use."""
-    outcome, regressors = spec["outcome"], spec["regressors"]
-    fixed, unit = spec["estimator"]["kind"] == "fe", spec["estimator"]["unit"]
+def _rows(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
+    """The rows a panel model uses, with its regressors alone and each row's unit as a code. Refuses units and an
+    outcome neither estimator can use."""
+    outcome, unit = spec["outcome"], spec["estimator"]["unit"]
     rows, lost = complete_rows(frame, spec, unit)
     if rows.empty:
         raise EngineError("bad-request", "The data has no row where every variable of the model has a value.")
     units, names = pd.factorize(rows[unit])
-    endog, exog = rows[outcome].astype(float), rows[regressors].astype(float)
     if len(names) < 2:
         raise EngineError("bad-request", f"The model needs at least two units, and {unit} has one value here.")
     if len(names) == len(rows):
@@ -112,30 +100,46 @@ def _sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             "bad-request",
             f"Every {unit} has one row here, and fixed and random effects need units with more than one.",
         )
-    if not _changes_within(rows[[outcome]], units)[outcome]:
+    if not changes_within(rows[[outcome]], units)[outcome]:
         raise EngineError(
             "bad-request", f"{outcome} never changes within {unit}, so fixed and random effects can't explain it."
         )
-    if fixed:
-        collinear = collinear_sets(exog - _averages(exog, units), _sizes(exog))
-        # A set of one is a regressor that changes by no more than rounding.
-        still = [term for terms in collinear if "const" in terms for term in terms if term != "const"]
+    return Sample(rows[outcome].astype(float), rows[spec["regressors"]].astype(float), units, lost)
+
+
+def _unheld(s: Sample) -> tuple[list[str], list[list[str]]]:
+    """What fixed effects can't hold of s's regressors: those that never change within a unit, and each other set the
+    unit effects make collinear."""
+    sets = collinear_sets(s.exog - _averages(s.exog, s.groups), _sizes(s.exog))
+    # A set of one, which const joins, is a regressor that changes by no more than rounding.
+    still = [term for terms in sets if "const" in terms for term in terms if term != "const"]
+    return still, [terms for terms in sets if "const" not in terms]
+
+
+def _sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
+    """_rows' sample, with const first among a random effects model's regressors. Refuses regressors the estimator
+    can't use."""
+    regressors, unit = spec["regressors"], spec["estimator"]["unit"]
+    s = _rows(frame, spec)
+    if spec["estimator"]["kind"] == "fe":
+        still, collinear = _unheld(s)
         if still:
             raise _never_changes(still, unit)
         if collinear:
             raise collinear_error(collinear, where=f" within {unit}", assumption="FE.3")
     else:
-        exog = sm.add_constant(exog, has_constant="add")
-        collinear = collinear_sets(exog)
+        s = s._replace(exog=sm.add_constant(s.exog, has_constant="add"))
+        collinear = collinear_sets(s.exog)
         if collinear:
             raise collinear_error(collinear, assumption="RE.3")
-    if spec["se"] == "cluster" and len(names) <= len(regressors):
+    units = s.groups.max() + 1
+    if spec["se"] == "cluster" and units <= len(regressors):
         raise EngineError(
             "bad-request",
-            f"SEs clustered by {unit} need more units than slopes: {unit} has {len(names)} here and the model has "
+            f"SEs clustered by {unit} need more units than slopes: {unit} has {units} here and the model has "
             f"{len(regressors)}. Leave some regressors out, or use classical SEs.",
         )
-    return Sample(endog, exog, units, lost)
+    return s
 
 
 def _project(endog: pd.Series, columns: pd.DataFrame, sizes: np.ndarray) -> _Projection:
@@ -146,6 +150,38 @@ def _project(endog: pd.Series, columns: pd.DataFrame, sizes: np.ndarray) -> _Pro
     u = u[:, singular > max(singular[0], 1) * max(x.shape) * np.finfo(float).eps]
     residuals = y - u @ (u.T @ y)
     return _Projection(float(residuals @ residuals), u.shape[1])
+
+
+def _period_dummies(exog: pd.DataFrame, periods: pd.Series) -> set[str]:
+    """The 0/1 columns that are 1 on every row of one period and on no other row."""
+    ones = {name: periods[exog[name] == 1] for name in zero_one(exog)}
+    return {name for name, own in ones.items() if ((periods == own.iloc[0]) == (exog[name] == 1)).all()}
+
+
+def fixed_effects_terms(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> FixedEffectsTerms:
+    """What the fixed effects model spec can't hold on the rows it uses. neverChange: the regressors that never change
+    within a unit. collinear: each set the unit effects make collinear, with leaveOut, the terms to leave out of it:
+    its period dummies stay (by time, the panel's time column) when they alone already hold every other term, as they
+    hold experience; otherwise which to leave out is a choice, and leaveOut is None. Raises
+    EngineError("bad-request") where fixed effects can't use the units or the outcome."""
+    s = _rows(frame, spec)
+    still, collinear = _unheld(s)
+    periods = _period_dummies(s.exog, column(frame, time).loc[s.exog.index]) if time is not None else set()
+
+    def rank(terms: list[str]) -> int:
+        columns = s.exog[terms]
+        return _project(s.endog, columns - _averages(columns, s.groups), _sizes(columns)).rank
+
+    def leave_out(terms: list[str]) -> list[str] | None:
+        dummies = [term for term in terms if term in periods]
+        others = [term for term in terms if term not in periods]
+        held = dummies and others and rank(dummies) == rank(terms) == len(dummies)
+        return others if held else None
+
+    return {
+        "neverChange": still,
+        "collinear": [{"terms": terms, "leaveOut": leave_out(terms)} for terms in collinear],
+    }
 
 
 def _row_variance(s: Sample, spec: ModelSpec) -> float:
@@ -276,7 +312,7 @@ def _r_squareds(s: Sample, params: pd.Series) -> dict[str, float]:
     """Random effects' three as Stata reports them: the squared correlation of the outcome and its prediction from the
     slopes, of their changes within a unit, of their unit averages (one a unit) and of their values."""
     slopes = _slopes(s.exog)
-    changes = _changes_within(slopes, s.groups)
+    changes = changes_within(slopes, s.groups)
     moving = slopes.loc[:, changes]
     # A regressor that never changes adds only rounding to the changes within a unit.
     within = moving @ params[moving.columns]
@@ -304,8 +340,8 @@ def estimate(
     coefs. No hc3 column: rule 10 gives it to OLS alone, so a conclusion follows spec's SE type and is never
     borderline. focus, recipes and columns: as estimate.estimate reads them. t and F tests have units - 1 degrees of
     freedom, or n - units - slopes under fe's classical SEs.
-    Raises EngineError("bad-request") naming each regressor that never changes within a unit (fe), and
-    EngineError("collinear", terms=[...]) for one the unit effects make collinear.
+    Raises EngineError("never-changes", terms=[...]) for regressors that never change within a unit (fe), and
+    EngineError("collinear", terms=[...]) for those the unit effects make collinear.
     """
     model = _model(frame, spec)
     f, kind = model.fit, spec["estimator"]["kind"]
@@ -366,7 +402,7 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
     model; textbook: {statistic, df, p} of the chi-squared on the classical estimates, or {unavailable: why}. terms:
     the regressors whose coefficients both compare, those fixed effects can estimate less any that is the same for
     every unit in a period of time, the panel's time column, and any whose unit averages the model already holds.
-    Raises EngineError("bad-request") when there is no coefficient to compare."""
+    Raises EngineError("nothing-to-compare") when there is no coefficient to compare."""
     unit = spec["estimator"]["unit"]
     classical = {key: value for key, value in spec.items() if key != "clusterBy"} | {"se": "classical"}
     model = _model(frame, classical | {"estimator": {"kind": "re", "unit": unit}})
@@ -385,7 +421,7 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
                 exog, compared = added, [*compared, term]
     if not compared:
         raise EngineError(
-            "bad-request",
+            "nothing-to-compare",
             "The fixed and random effects estimates have nothing to compare: the model has no regressor that changes "
             f"within {unit}, beyond any that is the same for every {unit} in a period.",
         )
@@ -421,7 +457,7 @@ def _fixed_effects_terms(s: Sample) -> tuple[list[str], list[str]]:
     """The regressors a fixed effects model can hold, one left out of each collinear relation the unit effects make as
     Stata leaves it out, and those whose coefficients don't depend on which was left out."""
     slopes = _slopes(s.exog)
-    changing = slopes.loc[:, _changes_within(slopes, s.groups)]
+    changing = slopes.loc[:, changes_within(slopes, s.groups)]
     within, sizes = changing - _averages(changing, s.groups), pd.Series(_sizes(changing), changing.columns)
     held, involved = list(changing.columns), set()
     while held and (sets := collinear_sets(within[held], sizes[held].to_numpy())):
@@ -435,7 +471,7 @@ def _same_each_period(columns: pd.DataFrame, periods: pd.Series) -> set[str]:
     shared = periods.notna() & periods.duplicated(keep=False)
     if columns.empty or not shared.any():
         return set()
-    changes = _changes_within(columns[shared], periods[shared].to_numpy())
+    changes = changes_within(columns[shared], periods[shared].to_numpy())
     return {name for name in columns.columns if not changes[name]}
 
 
@@ -514,94 +550,3 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
         ],
         "pairs": closest_pairs(scaled.T @ scaled),
     }
-
-
-class _Column(NamedTuple):
-    name: str
-    codes: np.ndarray
-    distinct: int
-    dated: bool  # whole numbers or dates, as a time column must be
-    returns: bool  # every value on more than one row
-
-
-def _panel_column(values: pd.Series) -> _Column | None:
-    """values as a unit or a time: text, dates or whole numbers, none missing, with two rows a value on average."""
-    if values.hasnans:
-        return None
-    whole = pd.api.types.is_numeric_dtype(values)
-    if whole and not (values % 1 == 0).all():
-        return None
-    codes, distinct = pd.factorize(values)
-    if 2 * len(distinct) > len(codes):
-        return None
-    dated = whole or inferred_kind(values) == "date"
-    return _Column(str(values.name), codes, len(distinct), dated, bool(np.bincount(codes).min() > 1))
-
-
-def suggest_panel(table: Table) -> Panel | None:
-    """The first pair of table's columns, in column order, that together identify every row as P2.2 describes: a unit
-    column of text, dates or whole numbers with two or more rows a value on average, and a time column of whole
-    numbers or dates, every value of which appears in more than one row and which has fewer distinct values. None
-    when no pair does. Compares columns only (rule 4)."""
-    frame = table.frame
-    found = [c for c in (_panel_column(frame[name]) for name in frame.columns) if c is not None][:_PAIR_COLUMNS]
-    for pair in combinations(found, 2):
-        # Of two with as many values, the one that can't be a time is the unit.
-        unit, time = sorted(pair, key=lambda c: (-c.distinct, c.dated and c.returns))
-        if not (time.dated and time.returns) or unit.distinct * time.distinct < len(frame):
-            continue
-        cells = unit.codes * time.distinct + time.codes
-        if not (pd.Series(cells[:_PAIR_ROWS]).duplicated().any() or pd.Series(cells).duplicated().any()):
-            return {"unit": unit.name, "time": time.name}
-    return None
-
-
-def _repeats(units: pd.Series, periods: pd.Series) -> pd.Index:
-    """The rows that share a unit and period with another; a row missing either can't."""
-    known = units.notna() & periods.notna()
-    pairs = pd.DataFrame({"unit": units[known], "period": periods[known]})
-    return pairs.index[pairs.duplicated(keep=False)]
-
-
-def panel_shape(frame: pd.DataFrame, declared: Panel) -> PanelShape:
-    """What the cleaned frame's panel is, declared in the frame's names: {units, rowsPerUnit: [fewest, average, most],
-    noUnit, periods}, rowsPerUnit [0, 0, 0] when no row has a unit; periods is None without a time column, otherwise
-    {count, balanced, repeats, noTime}. noUnit, repeats and noTime are {count, rows}, rows the first 100 positions."""
-    units = column(frame, declared["unit"])
-    counts = units.value_counts()
-    shape = {
-        "units": len(counts),
-        "rowsPerUnit": [int(counts.min()), float(counts.mean()), int(counts.max())] if len(counts) else [0, 0, 0],
-        "noUnit": some_rows(frame.index[units.isna()]),
-        "periods": None,
-    }
-    if declared["time"] is None:
-        return shape
-    periods = column(frame, declared["time"])
-    seen = periods[units.notna()].nunique()
-    held = periods.groupby(units).nunique()
-    return shape | {
-        "periods": {
-            "count": seen,
-            "balanced": bool(len(counts)) and bool((held == seen).all()),
-            "repeats": some_rows(_repeats(units, periods)),
-            "noTime": some_rows(frame.index[periods.isna()]),
-        }
-    }
-
-
-def repeated_rows(frame: pd.DataFrame, blocks: list[CleanBlock], declared: Panel) -> dict:
-    """The health check's repeats: {count, rows, handled}, the rows of the data as loaded that share a unit and period
-    with another, declared in loaded names with a time column. handled: after blocks no row does."""
-    unit, time = declared["unit"], declared["time"]
-    repeats = _repeats(column(frame, unit), column(frame, time))
-    cleaned, _ = apply_pipeline(frame, blocks)
-    left = _repeats(cleaned[renamed(unit, blocks)], cleaned[renamed(time, blocks)])
-    return some_rows(repeats) | {"handled": bool(len(repeats)) and left.empty}
-
-
-def constant_within(frame: pd.DataFrame, names: list[str], unit: str) -> dict[str, bool]:
-    """For each named column, whether it never changes within a unit."""
-    units = column(frame, unit).dropna()
-    changes = _changes_within(frame.loc[units.index, names], units.to_numpy())
-    return {name: not changes[name] for name in names}

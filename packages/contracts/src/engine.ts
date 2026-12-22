@@ -90,6 +90,17 @@ export const panelShape = z.strictObject({
 });
 export type PanelShape = z.infer<typeof panelShape>;
 
+/**
+ * What a fixed effects model can't hold on the rows it uses (P2.2). neverChange: the regressors that never change within
+ * a unit. collinear: each set the unit effects make collinear. leaveOut: the terms the set's period dummies already hold,
+ * such as experience; null when which to leave out is the user's choice.
+ */
+export const fixedEffectsTerms = z.strictObject({
+  neverChange: z.array(name),
+  collinear: z.array(z.strictObject({ terms: z.array(name).min(2), leaveOut: z.array(name).min(1).nullable() })),
+});
+export type FixedEffectsTerms = z.infer<typeof fixedEffectsTerms>;
+
 /** A page of the data grid; positions are the rows' places in the original file. */
 export const rowsResult = z.strictObject({ total: count, positions: z.array(count), values: z.array(z.array(cell.nullable())) });
 export type RowsResult = z.infer<typeof rowsResult>;
@@ -178,6 +189,9 @@ const extraGap = z.strictObject({ term: name, of: name, at: name });
 // The exact percentage change is beyond what a number holds, so the effect is in log points of the outcome (5.7).
 const percentTooLarge = z.literal(true).optional();
 
+// A clustered F of terms that vary in too few clusters to be tested together: no number the engine can stand behind.
+const tooFewClusters = z.literal('too-few-clusters');
+
 export const estimateResult = z.strictObject({
   estimator: estimatorKind,
   n: count,
@@ -191,8 +205,11 @@ export const estimateResult = z.strictObject({
   // OLS's R-squared, the within one for fixed effects, the overall one for random effects; adjR2: OLS only.
   r2: z.number().optional(),
   adjR2: z.number().optional(),
-  // The overall Wald F of the slopes under the model's SE type.
-  f: z.strictObject({ stat: z.number(), p: z.number(), df: z.tuple([count, count]), robust: z.boolean(), classical: statP.optional(), hc3: statP.optional() }),
+  // The overall Wald F of the slopes under the model's SE type, or why the clusters give none.
+  f: z.union([
+    z.strictObject({ stat: z.number(), p: z.number(), df: z.tuple([count, count]), robust: z.boolean(), classical: statP.optional(), hc3: statP.optional() }),
+    z.strictObject({ kind: tooFewClusters, unavailable: name }),
+  ]),
   seType,
   clusterBy: name.optional(),
   // Fixed and random effects only (P2.2). singletons: the units with one row; absorbed: the unit effects fixed effects
@@ -218,7 +235,9 @@ export const estimateResult = z.strictObject({
     at: z.record(name, z.number()).optional(),
     percentTooLarge,
   }),
-});
+})
+  .refine((r) => (r.estimator === 'ols') === (r.panel === undefined), 'panel comes with fixed and random effects, and only them')
+  .refine((r) => (r.estimator === 'ols') === (r.adjR2 !== undefined), 'adjR2 comes with OLS, and only it');
 export type EstimateResult = z.infer<typeof estimateResult>;
 
 export const testResult = z.strictObject({
@@ -241,7 +260,7 @@ export const testResult = z.strictObject({
   textbook: z.union([z.strictObject({ ...statP.shape, df: z.number() }), z.strictObject({ unavailable: name })]).optional(),
   // significant: the test rejects its null at 5 percent.
   conclusion,
-});
+}).refine((t) => (t.test === 'hausman') === (t.textbook !== undefined), 'textbook comes with the hausman test, and only it');
 export type TestResult = z.infer<typeof testResult>;
 
 const withCi = z.strictObject({
@@ -305,6 +324,15 @@ export const requests = {
   suggestPanel: { payload: z.strictObject({ dataset: sha256 }), result: z.strictObject({ unit: name, time: name }).nullable() },
   // panel: in the frame's names.
   panelShape: { payload: z.strictObject({ key: frameKey, panel }), result: panelShape },
+  // spec: the fixed effects model; time: the panel's time column in the frame, whose period dummies stay.
+  fixedEffectsTerms: {
+    payload: z.strictObject({
+      key: frameKey,
+      spec: modelSpec.refine((s) => s.estimator.kind === 'fe', 'a fixed effects model'),
+      time: name.nullable(),
+    }),
+    result: fixedEffectsTerms,
+  },
   // panel: the dataset's declaration, in loaded-file names.
   healthCheck: { payload: z.strictObject({ key: frameKey, panel: panel.nullable() }), result: healthReport },
   // positions: only these rows of the frame, in this order, such as a health finding's.
@@ -353,6 +381,13 @@ export const engineError = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('unreadable-file'), message: name }),
   // MLR.3: estimation stops and names the collinear terms.
   z.strictObject({ kind: z.literal('collinear'), message: name, terms: z.array(name).min(2) }),
+  // Fixed effects can't estimate regressors that never change within a unit (P2.2).
+  z.strictObject({ kind: z.literal('never-changes'), message: name, terms: z.array(name).min(1) }),
+  // The Hausman test has no coefficient that both estimators estimate.
+  z.strictObject({ kind: z.literal('nothing-to-compare'), message: name }),
+  z.strictObject({ kind: tooFewClusters, message: name }),
+  // A panel's time column holds something other than whole numbers or dates.
+  z.strictObject({ kind: z.literal('not-a-time'), message: name, column: name }),
   z.strictObject({ kind: z.literal('log-nonpositive'), message: name, column: name, rows: z.int().positive() }),
   z.strictObject({ kind: z.literal('internal'), message: name }),
 ]);

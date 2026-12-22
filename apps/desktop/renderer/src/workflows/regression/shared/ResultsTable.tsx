@@ -109,7 +109,7 @@ function Fit({ run, precision }: { run: RunView; precision?: Precision }) {
     if (run.fit.r2 !== undefined) pairs.push(['R-squared', f.r2(run.fit.r2)]);
     if (run.fit.adjR2 !== undefined) pairs.push(['Adj R-squared', f.r2(run.fit.adjR2)]);
   }
-  const F = run.fit.state === 'shown' ? run.fit.f : null;
+  const F = run.fit.state === 'shown' && 'stat' in run.fit.f ? run.fit.f : null;
   const fs = F
     ? [{ se: seName(run.seType), statistic: F.stat, p: F.p }, ...(F.hc3 ? [{ se: 'HC3', ...F.hc3 }] : []), ...(F.classical ? [{ se: 'classical', ...F.classical }] : [])]
     : [];

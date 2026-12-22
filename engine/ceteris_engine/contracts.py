@@ -31,11 +31,15 @@ type BlockEffect = dict[str, Any]  # {block, dropped, changed, kept}
 type HealthReport = dict[str, Any]
 type Panel = dict[str, Any]  # {unit, time}, time None when no column names the period (P2.2)
 type PanelShape = dict[str, Any]
+type FixedEffectsTerms = dict[str, Any]  # {neverChange, collinear: [{terms, leaveOut}]}, leaveOut None: no one choice
 type RowsResult = dict[str, Any]
 type SummaryResult = dict[str, Any]
 # binary: [regressor]; gap?: {term, of, at} (5.7); mde: {value, unit, se, at?: {variable: mean}, percentTooLarge?} (5.5)
+# f: {stat, p, df, robust, classical?, hc3?} or {kind, unavailable}; panel: on every fe and re result and no other
 type EstimateResult = dict[str, Any]
-type TestResult = dict[str, Any]  # conclusion: {significant, borderline}, the verdict at 5 percent (rule 10)
+# conclusion: {significant, borderline}, the verdict at 5 percent (rule 10); textbook: on every hausman result and no
+# other, {statistic, df, p} or {unavailable}
+type TestResult = dict[str, Any]
 type HelperResult = dict[str, Any]
 type DiagnoseResult = dict[str, Any]
 

@@ -257,6 +257,7 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
     const result = results[run.id]?.result;
     if (!result) throw new Error(`results.json has no result for ${run.id}.`);
     const { f } = result;
+    if (!('stat' in f)) throw new Error(`${run.id} has no overall F.`);
     const coefs = result.coefs.filter((c) => hiddenTerms.has(c.term));
     expect(coefs.map((c) => c.term)).toContain('educ');
     const numbers = [

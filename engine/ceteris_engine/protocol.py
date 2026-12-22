@@ -26,7 +26,7 @@ import statsmodels.api  # noqa: E402  loaded here so init reports what the libra
 
 _LOAD_MS = (time.perf_counter() - _started) * 1000
 
-from . import EngineError, built_from, clean, export, io, summary, terms  # noqa: E402
+from . import EngineError, built_from, clean, export, io, panel_data, summary, terms  # noqa: E402
 from .contracts import BuiltFromFocusResult, CleanBlock, ColumnRecipe, Panel, Table, TermRecipe  # noqa: E402
 from .regression import diagnose, estimate, panel, refine  # noqa: E402
 
@@ -211,17 +211,17 @@ def _health_check(p: dict[str, Any]) -> Any:
     loaded = _dataset(_hash(_object(p, "key"), "dataset")).table.frame
     repeats = {"count": 0, "rows": [], "handled": False}
     if declared and declared["time"] is not None:
-        repeats = panel.repeated_rows(loaded, held.blocks, declared)
+        repeats = panel_data.repeated_rows(loaded, held.blocks, declared)
     return clean.health_check(loaded, held.blocks) | {"repeats": repeats}
 
 
 def _suggest_panel(p: dict[str, Any]) -> Any:
-    return panel.suggest_panel(_dataset(_hash(p, "dataset")).table)
+    return panel_data.suggest_panel(_dataset(_hash(p, "dataset")).table)
 
 
 def _panel_shape(p: dict[str, Any]) -> Any:
     declared = _panel(p)
-    return panel.panel_shape(_frame(p).frame, declared)
+    return panel_data.panel_shape(_frame(p).frame, declared)
 
 
 def _rows(p: dict[str, Any]) -> Any:
@@ -250,7 +250,7 @@ def _summarize(p: dict[str, Any]) -> Any:
     frame = _frame(p).frame
     result = summary.summarize(frame, columns, correlate, [(x, y) for x, y in pairs])
     if unit is not None:
-        constant = panel.constant_within(frame, [column["name"] for column in columns], unit)
+        constant = panel_data.constant_within(frame, [column["name"] for column in columns], unit)
         for column in result["columns"]:
             column["unitConstant"] = constant[column["name"]]
     return result
@@ -267,6 +267,16 @@ def _estimate(p: dict[str, Any]) -> Any:
     if _is_panel(spec):
         return panel.estimate(held.frame, spec, **read)
     return estimate.estimate(held.frame, spec, small_sample=small_sample, **read)
+
+
+def _fixed_effects_terms(p: dict[str, Any]) -> Any:
+    spec = _spec(p, "spec")
+    if spec["estimator"]["kind"] != "fe":
+        raise _bad("estimator", "fixed effects")
+    if "time" not in p:
+        raise _bad("time", _TIME.what)
+    _check(p["time"], _TIME, "time")
+    return panel.fixed_effects_terms(_frame(p).frame, spec, time=p["time"])
 
 
 def _run_test(p: dict[str, Any]) -> Any:
@@ -333,6 +343,7 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "rows": _rows,
     "summarize": _summarize,
     "builtFromFocus": _built_from_focus,
+    "fixedEffectsTerms": _fixed_effects_terms,
     "estimate": _estimate,
     "runTest": _run_test,
     "helper": _helper,
@@ -504,7 +515,8 @@ _TESTS: dict[str, dict[str, _Shape]] = {kind: {} for kind in DIAGNOSTICS} | {
     "hausman": {"time?": _NAME},
 }
 _ESTIMATORS: dict[str, dict[str, _Shape]] = {"ols": {}, "fe": {"unit": _NAME}, "re": {"unit": _NAME}}
-_PANEL: _Shape = {"unit": _NAME, "time": _Is(lambda value: value is None or _NAME.ok(value), "a column's name or null")}
+_TIME = _Is(lambda value: value is None or _NAME.ok(value), "a column's name or null")
+_PANEL: _Shape = {"unit": _NAME, "time": _TIME}
 _HELPERS: dict[str, dict[str, _Shape]] = {
     "logs": {"term": _NAME},
     "gap": {"term": _NAME},

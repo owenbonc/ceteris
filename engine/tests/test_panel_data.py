@@ -7,9 +7,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ceteris_engine import EngineError, io
+from ceteris_engine import EngineError, io, panel_data
 from ceteris_engine.contracts import Table
-from ceteris_engine.regression import panel
 from ceteris_engine.terms import build_terms
 
 PANEL = {"unit": "firm", "time": "year"}
@@ -20,17 +19,17 @@ def firms(rows: list[tuple]) -> pd.DataFrame:
 
 
 def suggested(frame: pd.DataFrame):
-    return panel.suggest_panel(Table(frame, {}))
+    return panel_data.suggest_panel(Table(frame, {}))
 
 
 @pytest.mark.parametrize(("sample", "unit"), [("wagepan", "nr"), ("crime4", "county")])
 def test_the_panel_samples_are_suggested_as_panels(sample, unit):
-    assert panel.suggest_panel(io.read_sample(sample)[1]) == {"unit": unit, "time": "year"}
+    assert panel_data.suggest_panel(io.read_sample(sample)[1]) == {"unit": unit, "time": "year"}
 
 
 @pytest.mark.parametrize("sample", ["wage1", "wage2", "gpa1", "hprice1", "ceosal1", "401ksubs"])
 def test_no_cross_section_sample_is_suggested_as_a_panel(sample):
-    assert panel.suggest_panel(io.read_sample(sample)[1]) is None
+    assert panel_data.suggest_panel(io.read_sample(sample)[1]) is None
 
 
 GRID = [(firm, year) for firm in ("a", "b", "c", "d") for year in (2001, 2002, 2003)]
@@ -47,6 +46,22 @@ def test_text_units_over_whole_numbers_or_dates_are_a_panel_whichever_column_com
     assert suggested(frame[["year", "firm"]]) == PANEL
 
 
+@pytest.mark.parametrize("years", [list(range(1960, 2020)), list(pd.date_range("1960", periods=60, freq="YS"))])
+def test_a_category_is_the_unit_however_few_values_it_has(years):
+    """5 countries over 60 years."""
+    rows = [(country, year) for country in ("Chile", "France", "Ghana", "Japan", "Peru") for year in years]
+    frame = pd.DataFrame(rows, columns=["country", "year"])
+    assert suggested(frame) == suggested(frame[["year", "country"]]) == {"unit": "country", "time": "year"}
+
+
+def test_an_id_is_the_unit_beside_dates_and_the_one_of_two_whole_numbers_with_more_values_is():
+    dates = list(pd.date_range("2001", periods=6, freq="YS"))
+    frame = pd.DataFrame([(i, d) for i in (1, 2, 3) for d in dates], columns=["year", "firm"])
+    assert suggested(frame) == {"unit": "year", "time": "firm"}
+    frame = pd.DataFrame([(y, i) for i in range(1, 6) for y in (2001, 2002, 2003)], columns=["year", "firm"])
+    assert suggested(frame) == PANEL
+
+
 def test_an_unbalanced_panel_is_suggested():
     assert suggested(firms(GRID[1:])) == PANEL
 
@@ -61,7 +76,7 @@ def test_an_unbalanced_panel_is_suggested():
         (firms(GRID).assign(year=["x", "y", "z"] * 4), "neither column is a time"),
         (firms(GRID).assign(year=[1.5, 2.5, 3.5] * 4), "the time isn't whole"),
         (firms(GRID).assign(firm=[None, *"aabbbcccddd"]), "a row has no unit"),
-        (firms([(f, y) for f in ("a", "b") for y in (1, 2, 3)]), "the column with fewer values isn't a time"),
+        (firms([(f"{a}-01-01", f"{b}-06-30") for a in (2001, 2002) for b in (2003, 2004)]), "neither column is a unit"),
     ],
 )
 def test_no_other_pair_is_suggested(frame, why):
@@ -83,7 +98,7 @@ def test_a_wide_file_is_searched_in_bounded_time():
 
 
 def test_a_balanced_panels_shape():
-    assert panel.panel_shape(firms(GRID), PANEL) == {
+    assert panel_data.panel_shape(firms(GRID), PANEL) == {
         "units": 4,
         "rowsPerUnit": [3, 3.0, 3],
         "noUnit": {"count": 0, "rows": []},
@@ -99,7 +114,7 @@ def test_a_balanced_panels_shape():
 def test_an_unbalanced_panels_shape_counts_repeats_and_rows_without_a_unit_or_time():
     frame = firms([("a", 1), ("a", 1), ("a", 2), ("b", 1), ("b", None), (None, 1), (None, 1), ("b", None)])
     frame.index += 10
-    assert panel.panel_shape(frame, PANEL) == {
+    assert panel_data.panel_shape(frame, PANEL) == {
         "units": 2,
         "rowsPerUnit": [3, 3.0, 3],
         "noUnit": {"count": 2, "rows": [15, 16]},
@@ -113,16 +128,29 @@ def test_an_unbalanced_panels_shape_counts_repeats_and_rows_without_a_unit_or_ti
 
 
 def test_a_panel_without_a_time_column_or_a_unit_has_a_shape_too():
-    assert panel.panel_shape(firms(GRID), PANEL | {"time": None})["periods"] is None
-    empty = panel.panel_shape(firms([(None, 1), (None, 2)]), PANEL)
+    assert panel_data.panel_shape(firms(GRID), PANEL | {"time": None})["periods"] is None
+    empty = panel_data.panel_shape(firms([(None, 1), (None, 2)]), PANEL)
     assert (empty["units"], empty["rowsPerUnit"], empty["periods"]["balanced"]) == (0, [0, 0, 0], False)
 
 
 def test_a_shape_lists_the_first_hundred_rows_and_refuses_a_column_the_data_lacks():
-    shape = panel.panel_shape(firms([("a", 1)] * 150), PANEL)
+    shape = panel_data.panel_shape(firms([("a", 1)] * 150), PANEL)
     assert shape["periods"]["repeats"] == {"count": 150, "rows": list(range(100))}
     with pytest.raises(EngineError, match="no column called firm"):
-        panel.panel_shape(pd.DataFrame({"year": [1]}), PANEL)
+        panel_data.panel_shape(pd.DataFrame({"year": [1]}), PANEL)
+
+
+@pytest.mark.parametrize("times", [[1.5, 2, 3], ["x", "y", "z"], [1, 2, np.inf]])
+def test_a_time_column_of_anything_but_whole_numbers_or_dates_is_refused(times):
+    with pytest.raises(EngineError, match="year can't be the time column") as raised:
+        panel_data.panel_shape(firms(GRID).assign(year=times * 4), PANEL)
+    assert (raised.value.kind, raised.value.fields) == ("not-a-time", {"column": "year"})
+
+
+@pytest.mark.parametrize("times", [[1.0, 2.0, None], ["2001-01-01", None, "2002-01-01"], [0, 1, 0]])
+def test_a_time_column_may_miss_values(times):
+    shape = panel_data.panel_shape(firms(GRID).assign(year=times * 4), PANEL)
+    assert shape["periods"]["count"] == 2
 
 
 def block(kind: str, **params) -> dict:
@@ -140,8 +168,8 @@ def test_repeated_rows_are_found_as_loaded_and_handled_once_the_pipeline_leaves_
         ([rename, keep], True),
         ([keep | {"enabled": False}], False),
     ]:
-        assert panel.repeated_rows(frame, blocks, PANEL) == found | {"handled": handled}
-    assert panel.repeated_rows(frame.iloc[2:], [], PANEL) == {"count": 0, "rows": [], "handled": False}
+        assert panel_data.repeated_rows(frame, blocks, PANEL) == found | {"handled": handled}
+    assert panel_data.repeated_rows(frame.iloc[2:], [], PANEL) == {"count": 0, "rows": [], "handled": False}
 
 
 def test_whether_each_column_never_changes_within_a_unit():
@@ -149,7 +177,7 @@ def test_whether_each_column_never_changes_within_a_unit():
         region=["n", "n", "s", None, "x", "y"], size=[5, 5, 7, 7.5, 1, 2]
     )
     expected = {"firm": True, "year": False, "region": True, "size": False}
-    assert panel.constant_within(frame, list(expected), "firm") == expected
+    assert panel_data.constant_within(frame, list(expected), "firm") == expected
 
 
 def test_period_dummies_are_a_dummies_recipe_on_a_whole_number_time_column():

@@ -624,6 +624,7 @@ describe('the engine in Pyodide', () => {
     for (const kind of ['fe', 're'] as const) {
       const result = await engineClient.request('estimate', { ...model(kind), focus: 'union', recipes: {} });
       const union = result.coefs.find((c) => c.term === 'union');
+      if (!('stat' in result.f)) throw new Error('expected an overall F');
       same([union?.estimate, union?.se, union?.classicalSe, union?.p, result.f.stat, result.r2, result.panel?.unitShare], native[kind]);
       expect(result.panel).toMatchObject({ units: 545, rowsPerUnit: [8, 8, 8], singletons: 0 });
       const diagnosed = await engineClient.request('diagnose', { key, spec: model(kind).spec });
@@ -633,6 +634,33 @@ describe('the engine in Pyodide', () => {
     if (!hausman.textbook || 'unavailable' in hausman.textbook) throw new Error('expected the textbook statistic');
     same([hausman.statistic, hausman.textbook.statistic], [9.955297795134998, 28.11890393241346]);
     expect(hausman).toMatchObject({ df: [3, 544], terms: ['expersq', 'married', 'union'], textbook: { df: 3 } });
+  });
+
+  it('names what fixed effects can’t hold in Example 14.4, and refuses a clustered F two workers can’t give, by kind (P2.2)', async () => {
+    const engineClient = client(noRestore);
+    const { meta } = await engineClient.request('loadSample', { name: 'wagepan' });
+    const years = ['d81', 'd82', 'd83', 'd84', 'd85', 'd86', 'd87'];
+    const byUnit = { se: 'cluster' as const, clusterBy: 'nr' };
+    const fixed = (regressors: string[]) => ({ outcome: 'lwage', regressors, estimator: { kind: 'fe' as const, unit: 'nr' }, ...byUnit });
+    // The first two workers alone, too few to test RESET's two powers together.
+    const two = { id: 'b1', enabled: true, kind: 'filter' as const, params: { column: 'nr', op: '<=' as const, value: 17 } };
+    const keyOf = async (clean: CleanBlock[]) => {
+      const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean, terms: [] });
+      return { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash };
+    };
+    const key = await keyOf([]);
+    const spec = fixed(['educ', 'black', 'hisp', 'exper', 'expersq', 'married', 'union', ...years]);
+    expect(await engineClient.request('fixedEffectsTerms', { key, spec, time: 'year' })).toEqual({
+      neverChange: ['educ', 'black', 'hisp'],
+      collinear: [{ terms: ['exper', ...years], leaveOut: ['exper'] }],
+    });
+    const model = { spec, smallSample: false };
+    await expect(engineClient.request('estimate', { key, ...model, focus: 'union', recipes: {} })).rejects.toMatchObject({ failure: { kind: 'never-changes', terms: ['educ', 'black', 'hisp'] } });
+    const nothing = { ...model, spec: fixed(years), test: { kind: 'hausman' as const, time: 'year' } };
+    await expect(engineClient.request('runTest', { key, ...nothing })).rejects.toMatchObject({ failure: { kind: 'nothing-to-compare' } });
+    await expect(engineClient.request('panelShape', { key, panel: { unit: 'nr', time: 'lwage' } })).rejects.toMatchObject({ failure: { kind: 'not-a-time', column: 'lwage' } });
+    const reset = { spec: { outcome: 'lwage', regressors: ['exper'], estimator: { kind: 'ols' as const }, ...byUnit }, smallSample: false, test: { kind: 'reset' as const } };
+    await expect(engineClient.request('runTest', { key: await keyOf([two]), ...reset })).rejects.toMatchObject({ failure: { kind: 'too-few-clusters' } });
   });
 
   it('starts WAGEPAN’s fixed effects run hidden after a look at pooled OLS on the same equation, until its own reveal (rule 5, P2-3)', async () => {

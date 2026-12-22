@@ -6,6 +6,7 @@ export type * from './views';
 export {
   diagnoseResult,
   engineError,
+  fixedEffectsTerms,
   healthReport,
   initResult,
   panelShape,
@@ -15,6 +16,7 @@ export {
   type ColumnSummary,
   type DiagnoseResult,
   type EngineErrorBody,
+  type FixedEffectsTerms,
   type HealthReport,
   type InitResult,
   type PanelShape,

@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ceteris_engine import built_from, clean, io, protocol, summary, terms
+from ceteris_engine import built_from, clean, io, panel_data, protocol, summary, terms
 from ceteris_engine.contracts import Table
 from ceteris_engine.regression import diagnose, estimate, panel, refine
 
@@ -193,6 +193,9 @@ FE = SPEC | {"estimator": {"kind": "fe", "unit": "nr"}, "se": "cluster", "cluste
         ("diagnose", {"spec": SPEC | {"estimator": {"kind": "re", "unit": "nr"}}}, "se"),
         ("healthCheck", {}, "panel"),
         ("healthCheck", {"panel": {"unit": "nr", "time": 1980}}, "panel.time"),
+        ("fixedEffectsTerms", {"spec": FE}, "time"),
+        ("fixedEffectsTerms", {"spec": FE, "time": 1980}, "time"),
+        ("fixedEffectsTerms", {"spec": SPEC, "time": None}, "estimator"),
         ("panelShape", {"panel": None}, "panel"),
         ("panelShape", {"panel": {"unit": "", "time": None}}, "panel.unit"),
         ("panelShape", {"panel": {"unit": "nr", "time": "nr"}}, "panel.time"),
@@ -212,7 +215,7 @@ def test_a_malformed_block_recipe_test_or_helper_is_refused_before_any_module_se
 
     targets = [(clean, "apply_pipeline"), (terms, "build_terms"), (refine, "restriction_test"), (refine, "helper")]
     targets += [(built_from, "built_from"), (diagnose, "diagnose"), (clean, "health_check"), (summary, "summarize")]
-    targets += [(panel, "diagnose"), (panel, "panel_shape")]
+    targets += [(panel, "diagnose"), (panel_data, "panel_shape"), (panel, "fixed_effects_terms")]
     for module, name in targets:
         monkeypatch.setattr(module, name, unreachable)
     response = ask(type_, payload | ({"dataset": dataset} if type_ == "applyPipeline" else {"key": key}))
@@ -327,6 +330,13 @@ def test_a_fixed_or_random_effects_model_is_never_answered_with_ols_numbers(
     assert ask(type_, payload | {"key": held_key(), "spec": spec})["result"] == {"from": answers}
 
 
+def test_fixed_effects_terms_are_asked_of_the_models_frame_with_the_panels_time(data_modules, monkeypatch):
+    monkeypatch.setattr(panel, "fixed_effects_terms", lambda frame, spec, time: {"asked": [len(frame), spec, time]})
+    for time in ("year", None):
+        asked = ask("fixedEffectsTerms", {"key": held_key(), "spec": FE, "time": time})
+        assert asked["result"] == {"asked": [3, FE, time]}
+
+
 def nested_on(key: dict, spec: dict, against: dict) -> dict:
     run = {"runId": "A", "spec": against, "pipelineHash": key["pipeline"], "recipeHash": key["recipes"]}
     return ask("runTest", {"key": key, "smallSample": False, "spec": spec, "test": {"kind": "nested", "against": run}})
@@ -351,7 +361,7 @@ def test_the_hausman_test_is_refused_on_an_ols_model(data_modules):
 def test_repeated_rows_are_looked_for_only_with_a_declared_time_column(data_modules, monkeypatch):
     key = held_key()
     found = {"count": 2, "rows": [0, 1], "handled": False}
-    monkeypatch.setattr(panel, "repeated_rows", lambda *_: found)
+    monkeypatch.setattr(panel_data, "repeated_rows", lambda *_: found)
     for declared in (None, {"unit": "educ", "time": None}):
         repeats = ask("healthCheck", {"key": key, "panel": declared})["result"]["repeats"]
         assert repeats == {"count": 0, "rows": [], "handled": False}
@@ -359,7 +369,7 @@ def test_repeated_rows_are_looked_for_only_with_a_declared_time_column(data_modu
 
 
 def test_summarize_says_whether_each_column_changes_within_a_unit_only_when_asked_about_one(data_modules, monkeypatch):
-    monkeypatch.setattr(panel, "constant_within", lambda _, names, unit: {name: name == unit for name in names})
+    monkeypatch.setattr(panel_data, "constant_within", lambda _, names, unit: {name: name == unit for name in names})
     columns = [{"name": "wage", "kind": "numeric"}, {"name": "educ", "kind": "categorical"}]
     payload = {"key": held_key(), "columns": columns, "correlate": [], "scatter": []}
     asked = ask("summarize", payload | {"unit": "educ"})["result"]["columns"]

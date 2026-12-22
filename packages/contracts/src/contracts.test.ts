@@ -353,6 +353,39 @@ describe('engine messages', () => {
     expect(estimateResult.safeParse({ ...fe, panel: { ...counts, units: undefined } }).success).toBe(false);
   });
 
+  it('takes a panel’s counts on every fixed and random effects result and on no OLS one, and adjusted R² on OLS alone', () => {
+    const panel = { units: 545, rowsPerUnit: [8, 8, 8], singletons: 0 };
+    const parses = (changes: object) => estimateResult.safeParse({ ...result, ...changes }).success;
+    for (const estimator of ['fe', 're']) {
+      expect(parses({ estimator, adjR2: undefined, panel })).toBe(true);
+      expect(parses({ estimator, adjR2: undefined })).toBe(false);
+      expect(parses({ estimator, panel })).toBe(false);
+    }
+    expect(parses({ panel })).toBe(false);
+    expect(parses({ adjR2: undefined })).toBe(false);
+  });
+
+  it('takes an overall F, or why the clusters give none, never both', () => {
+    const none = { kind: 'too-few-clusters', unavailable: 'Some regressors vary in too few groups.' };
+    const parses = (f: unknown) => estimateResult.safeParse({ ...result, f }).success;
+    expect(parses(none)).toBe(true);
+    expect(parses({ ...none, kind: 'other' })).toBe(false);
+    expect(parses({ ...none, ...result.f })).toBe(false);
+    expect(parses(undefined)).toBe(false);
+  });
+
+  it('asks which terms fixed effects can’t hold of a model and the panel’s time, and names them by why', () => {
+    const { payload, result: answer } = requests.fixedEffectsTerms;
+    expect(payload.safeParse({ key, spec: example144, time: 'year' }).success).toBe(true);
+    expect(payload.safeParse({ key, spec: example144, time: null }).success).toBe(true);
+    expect(payload.safeParse({ key, spec: example144 }).success).toBe(false);
+    expect(payload.safeParse({ key, spec: example86, time: null }).success).toBe(false);
+    const example = { neverChange: ['educ', 'black', 'hisp'], collinear: [{ terms: ['exper', 'd81', 'd82'], leaveOut: ['exper'] }] };
+    expect(answer.parse(example)).toEqual(example);
+    expect(answer.safeParse({ neverChange: [], collinear: [{ terms: ['exper', 'year'], leaveOut: null }] }).success).toBe(true);
+    expect(answer.safeParse({ neverChange: [], collinear: [{ terms: ['exper', 'year'], leaveOut: [] }] }).success).toBe(false);
+  });
+
   it('takes the textbook Hausman test beside the robust one, or why it can’t be computed', () => {
     // WAGEPAN's Example 14.4 (P2-7).
     const hausman = { test: 'hausman', statistic: 9.96, df: [3, 544], p: 2.2e-6, reading: 'The estimates differ.', conclusion: { significant: true, borderline: false } };
@@ -361,6 +394,8 @@ describe('engine messages', () => {
     expect(beside({ unavailable: 'The variance difference isn’t positive definite.' })).toBe(true);
     expect(beside({ statistic: 28.12 })).toBe(false);
     expect(beside({ statistic: 28.12, df: 3, p: 3.4e-6, unavailable: 'x' })).toBe(false);
+    expect(beside(undefined)).toBe(false);
+    expect(testResult.safeParse({ ...hausman, test: 'joint', textbook: { unavailable: 'x' } }).success).toBe(false);
   });
 
   it('takes a panel model’s diagnostics without leverage or Cook’s distance', () => {
@@ -383,6 +418,33 @@ describe('engine messages', () => {
     expect(responseEnvelope.parse(collinear)).toEqual(collinear);
     expect(responseEnvelope.safeParse({ id: '7', ok: false, error: { kind: 'collinear', message: 'x' } }).success).toBe(false);
     expect(responseEnvelope.safeParse({ id: '7', ok: false, error: { kind: 'oops', message: 'x' } }).success).toBe(false);
+  });
+});
+
+describe('the refusals the app branches on', () => {
+  const parses = (error: object) => responseEnvelope.safeParse({ id: '7', ok: false, error: { message: 'Why, in plain words.', ...error } }).success;
+
+  it('names the regressors that never change within a unit', () => {
+    expect(parses({ kind: 'never-changes', terms: ['educ'] })).toBe(true);
+    expect(parses({ kind: 'never-changes', terms: [] })).toBe(false);
+    expect(parses({ kind: 'never-changes' })).toBe(false);
+  });
+
+  it('names the whole set the unit effects make collinear', () => {
+    expect(parses({ kind: 'collinear', terms: ['exper', 'd81', 'd82'] })).toBe(true);
+    expect(parses({ kind: 'collinear', terms: ['exper'] })).toBe(false);
+  });
+
+  it('tells a Hausman test with nothing to compare, and a test the clusters can’t give, from any other refusal', () => {
+    for (const kind of ['nothing-to-compare', 'too-few-clusters']) {
+      expect(parses({ kind })).toBe(true);
+      expect(parses({ kind, terms: ['educ'] })).toBe(false);
+    }
+  });
+
+  it('names the column that can’t be a panel’s time', () => {
+    expect(parses({ kind: 'not-a-time', column: 'lwage' })).toBe(true);
+    expect(parses({ kind: 'not-a-time' })).toBe(false);
   });
 });
 
