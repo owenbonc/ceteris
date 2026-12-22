@@ -95,6 +95,13 @@ def test_reset_under_cluster_ses_is_the_cluster_robust_f_on_the_powers_of_the_fi
     close(result["p"], float(reference.pvalue))
 
 
+def test_a_reset_two_clusters_cannot_give_is_refused(wage):
+    model = {"outcome": "lwage", "regressors": ["educ"], "estimator": {"kind": "ols"}, "se": "cluster"}
+    with pytest.raises(EngineError, match="the fitted values' square and their cube vary in too few") as raised:
+        diagnostic_test(wage, model | {"clusterBy": "female"}, "reset", small_sample=False)
+    assert raised.value.kind == "too-few-clusters"
+
+
 def test_in_a_small_sample_estimand_a_clustered_reset_follows_its_cluster_f_with_no_hc3_column(wooldridge_data):
     panel = workers(wooldridge_data)
     regressors = ["educ", "exper", "union"]

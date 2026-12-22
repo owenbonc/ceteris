@@ -15,6 +15,12 @@ from ..contracts import ColumnRecipe, EstimateResult, ModelSpec, TermRecipe
 SELF_FIT = 1 - 1e-8
 # A residual sum of squares this small a share of the total is a perfect fit, within rounding.
 EXACT_FIT = 1e-12
+# Scores that sum to this small a share of themselves over every cluster are zero, within rounding.
+_NO_SCORE = 1e-8
+NO_OVERALL_F = (
+    "There is no overall F: some regressors vary in too few of the groups the SEs are clustered by for all the slopes "
+    "to be tested together."
+)
 
 
 class Sample(NamedTuple):
@@ -215,7 +221,41 @@ def conclusion(p: float, hc3: dict | None, se: str) -> Conclusion:
     )
 
 
-def wald(results: RegressionResultsWrapper, restrictions: np.ndarray, values: np.ndarray | None = None) -> dict:
+def too_few_clusters(
+    results: RegressionResultsWrapper, restrictions: np.ndarray, groups: np.ndarray | None
+) -> EngineError | None:
+    """The refusal of restrictions the clusters can't test together, or None. groups: each row's cluster, None unless
+    the SEs are clustered. The tested terms' own scores, summed by cluster, must span as many directions as there are
+    restrictions: three dummies that are 1 for two units only span one, and their F is huge whatever the data. The full
+    covariance's rank can't tell, since the other coefficients' variance fills what is missing with next to nothing."""
+    if groups is None or len(restrictions) < 2:
+        return None
+    tested = np.flatnonzero(restrictions.any(axis=0))
+    q, r = np.linalg.qr(results.model.exog[:, tested])
+    # An orthonormal basis of the restrictions, so neither the terms' scales nor their correlation counts.
+    basis = q @ np.linalg.qr(np.linalg.solve(r.T, restrictions[:, tested].T))[0]
+    scores = basis * np.asarray(results.resid)[:, None]
+    summed = pd.DataFrame(scores).groupby(groups).sum().to_numpy()
+    if np.linalg.matrix_rank(summed, tol=_NO_SCORE * np.linalg.norm(scores, 2)) == len(restrictions):
+        return None
+    return EngineError(
+        "too-few-clusters",
+        f"{listed([results.model.exog_names[i] for i in tested])} vary in too few of the groups the SEs are clustered "
+        "by to be tested together, as when several dummies are 1 for the same two units only, so the F statistic would "
+        "mean nothing. Test fewer of them together, or use classical SEs.",
+    )
+
+
+def wald(
+    results: RegressionResultsWrapper,
+    restrictions: np.ndarray,
+    values: np.ndarray | None = None,
+    *,
+    groups: np.ndarray | None = None,
+) -> dict:
+    """The Wald F of restrictions. groups and what it refuses: as too_few_clusters says."""
+    if refusal := too_few_clusters(results, restrictions, groups):
+        raise refusal
     test = results.f_test(restrictions if values is None else (restrictions, values))
     return {"statistic": float(np.squeeze(test.fvalue)), "p": float(test.pvalue)}
 
@@ -375,6 +415,24 @@ def estimate(
     }
 
 
+def _overall_f(f: Fit, se: str, slopes: np.ndarray) -> dict:
+    """The Wald F of every slope under the model's SEs, or why the clusters give none."""
+    if refusal := too_few_clusters(f.model, slopes, f.sample.groups if se == "cluster" else None):
+        return {
+            "kind": refusal.kind,
+            "unavailable": NO_OVERALL_F,
+        }
+    overall = wald(f.model, slopes)
+    return {
+        "stat": overall["statistic"],
+        "p": overall["p"],
+        "df": [len(slopes), inference_df(f.model)],
+        "robust": se != "classical",
+        "classical": wald(f.classical, slopes),
+        **({"hc3": wald(f.hc3, slopes)} if f.hc3 is not None else {}),
+    }
+
+
 def results_table(
     f: Fit,
     frame: pd.DataFrame,
@@ -398,7 +456,6 @@ def results_table(
         coef["conclusion"] = conclusion(coef["p"], coef.get("hc3"), spec["se"]).verdict()
         coef["conclusion"]["ownSignificant"] = coef["p"] < 0.05
         coefs.append(coef)
-    overall = wald(f.model, slopes)
     gap = extra_gap(f, frame, spec, focus, recipes=recipes, columns=columns)
     unit, held = mde_form(spec, focus, recipes=recipes, columns=columns)
     return {
@@ -408,14 +465,7 @@ def results_table(
         "coefs": coefs,
         "binary": zero_one(f.sample.exog),
         **({"gap": gap} if gap else {}),
-        "f": {
-            "stat": overall["statistic"],
-            "p": overall["p"],
-            "df": [len(slopes), inference_df(f.model)],
-            "robust": spec["se"] != "classical",
-            "classical": wald(f.classical, slopes),
-            **({"hc3": wald(f.hc3, slopes)} if f.hc3 is not None else {}),
-        },
+        "f": _overall_f(f, spec["se"], slopes),
         "seType": spec["se"],
         **({"clusterBy": spec["clusterBy"]} if "clusterBy" in spec else {}),
         "mde": mde(

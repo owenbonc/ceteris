@@ -25,7 +25,7 @@ import statsmodels
 from . import EngineError
 from .clean import _OPS, renamed
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
-from .regression.estimate import mde_form, product_of
+from .regression.estimate import NO_OVERALL_F, mde_form, product_of
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
@@ -302,7 +302,27 @@ def df(results):
     return int(getattr(results, "df_resid_inference", results.df_resid))
 
 
-def wald(results, matrix, values=None):
+def too_few_clusters(results, matrix, groups):
+    """Whether the tested terms vary in too few clusters for these restrictions to be tested together: their own
+    scores, summed by cluster, span fewer directions than there are restrictions, and the F would be huge whatever the
+    data. groups: each row's cluster, None unless the SEs are clustered."""
+    if groups is None or len(matrix) < 2:
+        return False
+    tested = np.flatnonzero(matrix.any(axis=0))
+    q, r = np.linalg.qr(results.model.exog[:, tested])
+    basis = q @ np.linalg.qr(np.linalg.solve(r.T, matrix[:, tested].T))[0]
+    scores = basis * np.asarray(results.resid)[:, None]
+    summed = pd.DataFrame(scores).groupby(groups).sum().to_numpy()
+    return bool(np.linalg.matrix_rank(summed, tol=1e-8 * np.linalg.norm(scores, 2)) < len(matrix))
+
+
+def clusters(run):
+    return run.groups if run.se == "cluster" else None
+
+
+def wald(results, matrix, values=None, groups=None):
+    if too_few_clusters(results, matrix, groups):
+        raise ValueError("The tested terms vary in too few clusters to be tested together under clustered SEs.")
     test = results.f_test(matrix if values is None else (matrix, values))
     return {"statistic": float(np.squeeze(test.fvalue)), "p": float(test.pvalue)}
 
@@ -375,12 +395,15 @@ def estimate(run, focus, unit, held, product=()):
         # A robustness row under another SE type is judged by its own p, not by the HC3 the conclusion follows.
         coef["conclusion"] = {**conclusion(coef), "ownSignificant": coef["p"] < 0.05}
         coefs.append(coef)
-    overall = wald(run.model, slopes)
-    f = {"stat": overall["statistic"], "p": overall["p"], "df": [len(slopes), df(run.model)]}
-    f["robust"] = run.se != "classical"
-    f["classical"] = wald(run.classical, slopes)
-    if run.hc3 is not None:
-        f["hc3"] = wald(run.hc3, slopes)
+    if too_few_clusters(run.model, slopes, clusters(run)):
+        f = {"kind": "too-few-clusters", "unavailable": $no_overall_f}
+    else:
+        overall = wald(run.model, slopes)
+        f = {"stat": overall["statistic"], "p": overall["p"], "df": [len(slopes), df(run.model)]}
+        f["robust"] = run.se != "classical"
+        f["classical"] = wald(run.classical, slopes)
+        if run.hc3 is not None:
+            f["hc3"] = wald(run.hc3, slopes)
     binary = zero_one(run.x)
     held_groups = binary
     if run.estimator == "fe":
@@ -417,7 +440,7 @@ def reset(run):
     x = np.column_stack([run.x, z**2, z**3])
     powers = np.eye(2, x.shape[1], k=x.shape[1] - 2)
     model = ols(run.y, x, run.se, run.groups)
-    result = {"test": "reset", **wald(model, powers), "df": [2, df(model)]}
+    result = {"test": "reset", **wald(model, powers, groups=run.groups), "df": [2, df(model)]}
     result["classical"] = wald(ols(run.y, x, "classical", None), powers)
     if run.hc3 is not None:
         result["hc3"] = wald(ols(run.y, x, "HC3", None), powers)
@@ -457,7 +480,7 @@ def matrix(run, restrictions):
 def f_test(run, test, restrictions):
     """A Wald F test of the restrictions together, under the model's SEs, with the classical and HC3 versions."""
     rows, values = matrix(run, restrictions)
-    result = {"test": test, **wald(run.model, rows, values), "df": [len(restrictions), df(run.model)]}
+    result = {"test": test, **wald(run.model, rows, values, clusters(run)), "df": [len(restrictions), df(run.model)]}
     result["classical"] = wald(run.classical, rows, values)
     if run.hc3 is not None:
         result["hc3"] = wald(run.hc3, rows, values)
@@ -559,7 +582,9 @@ def show(name, record):
         fitted = f"{result['panel']['units']} units, {kind} R-squared = {result['r2']:.4g}"
     else:
         fitted = f"R-squared = {result['r2']:.4g}, adjusted {result['adjR2']:.4g}"
-    print(f"n = {result['n']}, {fitted}, F = {result['f']['stat']:.4g} (p = {result['f']['p']:.4g})")
+    f = result["f"]
+    overall = "no overall F" if "unavailable" in f else f"F = {f['stat']:.4g} (p = {f['p']:.4g})"
+    print(f"n = {result['n']}, {fitted}, {overall}")
     table = pd.DataFrame(
         {
             "estimate": [c["estimate"] for c in result["coefs"]],
@@ -577,6 +602,10 @@ def show(name, record):
         print(f"{term} is the extra gap: {gap}, in the outcome's units")
     for test in record["tests"]:
         print(f"{test['test']}: statistic {test['statistic']:.4g}, p = {test['p']:.4g}")
+        if "textbook" in test:
+            book = test["textbook"]
+            said = book.get("unavailable") or f"chi-squared {book['statistic']:.4g}, p = {book['p']:.4g}"
+            print(f"hausman, textbook: {said}")
 ''')
 
 
@@ -593,6 +622,7 @@ def export_python(project: Project) -> str:
             python=versions["python"],
             pins=pins,
             versions=json.dumps(versions, indent=4),
+            no_overall_f=_literal(NO_OVERALL_F),
         )
     ]
     loaded: dict[str, str] = {}

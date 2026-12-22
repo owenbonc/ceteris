@@ -32,7 +32,7 @@ PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
 # rule and its citation, the encodings, datetime64, the powers RESET adds, the MDE's factor, power, size and percent,
 # the conclusion's 5 percent level, and the 4 significant figures it prints.
 GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05"}
-GENERATOR |= {"1e-10", "1e-12"}  # what counts as rounding in a panel model
+GENERATOR |= {"1e-8", "1e-10", "1e-12"}  # what counts as rounding in a panel model and in clustered scores
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 
@@ -128,6 +128,12 @@ class Fixture:
         assert not (self.folder / "pwned").exists(), "text from the project ran as code"
         assert done.returncode == 0, done.stderr.decode()
         return script, json.loads(out.read_text())
+
+
+def printed(fixture: Fixture) -> str:
+    """What the script check wrote last prints when it is run as a user runs it."""
+    run = subprocess.run([sys.executable, "-I", "analysis.py"], cwd=fixture.folder, capture_output=True, text=True)
+    return run.stdout
 
 
 def same(rerun, engine, where: str = "") -> None:
@@ -278,6 +284,39 @@ def test_a_textbook_hausman_statistic_that_cannot_be_computed_reruns_as_such(tmp
     run = f.run(thread, "union", panel_spec("re", CHANGING), tests=[{"kind": "hausman", "time": "year"}])
     assert set(f.expected[run["id"]]["tests"][0]["textbook"]) == {"unavailable"}
     check(f)
+    assert "hausman, textbook: The textbook statistic can't be computed here" in printed(f)
+
+
+def test_the_script_prints_the_textbook_hausman_test_beside_the_robust_one(tmp_path):
+    f = Fixture(tmp_path)
+    thread = f.thread(f.sample("wagepan"), {"column": "union"}, small_sample=False)
+    f.run(thread, "union", panel_spec("re", EXAMPLE_144), tests=[{"kind": "hausman", "time": "year"}])
+    check(f)
+    out = printed(f)
+    assert "hausman: statistic 9.955, p = " in out and "hausman, textbook: chi-squared 28.12, p = " in out
+
+
+def test_a_clustered_f_the_units_cannot_give_is_left_out_or_refused_by_the_script_too(tmp_path, wooldridge_data):
+    """Three dummies that are 1 for two workers only: every model runs without its overall F, and their joint test,
+    which the engine refuses, stops the script in words rather than with a number."""
+    f = Fixture(tmp_path)
+    frame = wooldridge_data("wagepan")
+    treated = frame.nr.isin(frame.nr.unique()[:2])
+    events = {f"event{y}": (treated & (frame[f"d{y}"] == 1)) * 1 for y in (83, 84, 85)}
+    data = f.dataset("events.csv", "csv", frame.assign(**events).to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "union"}, small_sample=False)
+    for kind in ("ols", "fe", "re"):
+        spec = panel_spec(kind, ["union", "expersq", *events])
+        spec["estimator"] = {"kind": "ols"} if kind == "ols" else spec["estimator"]
+        run = f.run(thread, "union", spec, tests=[{"kind": "joint", "terms": ["union", "event83"]}])
+        assert f.expected[run["id"]]["result"]["f"]["kind"] == "too-few-clusters"
+    check(f)
+    assert "no overall F" in printed(f)
+    run["tests"].append({"kind": "joint", "terms": [*events]})
+    (tmp_path / "analysis.py").write_text(export_python(f.project))
+    done = subprocess.run([sys.executable, "-I", "analysis.py"], cwd=tmp_path, capture_output=True, text=True)
+    assert done.returncode != 0
+    assert "ValueError: The tested terms vary in too few clusters" in done.stderr
 
 
 def synthetic(rows: int = 230) -> pd.DataFrame:
@@ -478,12 +517,11 @@ def test_an_extra_gap_and_a_percentage_too_large_for_a_number_rerun_as_the_engin
     rate = f.run(f.thread(data, {"column": "rate"}, small_sample=False), "rate", model, terms=[log, both])["id"]
     check(f)
     _, rerun = f.rerun()
-    assert rerun[gap]["result"]["gap"] == {"term": "both", "of": "married", "at": "female"}
+    assert rerun[gap]["result"].get("gap") == {"term": "both", "of": "married", "at": "female"}
     assert (rerun[gap]["result"]["mde"]["unit"], rerun[rate]["result"]["mde"]["unit"]) == ("level", "level")
     assert rerun[rate]["result"]["mde"]["percentTooLarge"] is True
     assert "gap" not in rerun[rate]["result"] and "percentTooLarge" not in rerun[gap]["result"]["mde"]
-    done = subprocess.run([sys.executable, "-I", "analysis.py"], cwd=tmp_path, capture_output=True, text=True)
-    assert "both is the extra gap: married = 1 against married = 0, at female = 1 against female = 0" in done.stdout
+    assert "both is the extra gap: married = 1 against married = 0, at female = 1 against female = 0" in printed(f)
 
 
 def test_a_panel_runs_extra_gap_and_a_percentage_too_large_for_a_number_rerun(tmp_path, wooldridge_data):
@@ -498,7 +536,7 @@ def test_a_panel_runs_extra_gap_and_a_percentage_too_large_for_a_number_rerun(tm
     for kind, regressors in [("fe", ["both", "union"]), ("re", ["both", "union", "black"])]:
         gap = f.run(gaps, "both", panel_spec(kind, regressors), terms=[log, both])["id"]
         rate = f.run(rates, "tiny", panel_spec(kind, ["tiny", "union"]), terms=[log, both])["id"]
-        assert f.expected[gap]["result"]["gap"] == {"term": "both", "of": "union", "at": "black"}
+        assert f.expected[gap]["result"].get("gap") == {"term": "both", "of": "union", "at": "black"}
         assert f.expected[rate]["result"]["mde"]["percentTooLarge"] is True
     f.run(gaps, "both", panel_spec("fe", ["both", "married"]), terms=[log, both])
     check(f)

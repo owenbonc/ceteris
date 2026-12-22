@@ -423,7 +423,7 @@ def test_a_product_of_two_0_1_variables_of_interest_is_the_extra_gap_in_the_outc
     logged = {"recipes": [FEMALE_MARRIED], "columns": {"lwage": log_of("wage")}}
     result = estimate(frame, spec("HC1", MODEL_714), **of_interest, **logged)
     printed(coefs(result)["female_married"]["estimate"], "-.301")
-    assert result["gap"] == {"term": "female_married", "of": "married", "at": "female"}
+    assert result.get("gap") == {"term": "female_married", "of": "married", "at": "female"}
     detects(result, 2.8 * native(frame, "lwage", MODEL_714, "HC1").bse["female_married"], "level")
     # A loaded column with the same recipe reads the same.
     loaded = {"lwage": log_of("wage"), "female_married": {k: FEMALE_MARRIED[k] for k in ("kind", "inputs", "params")}}

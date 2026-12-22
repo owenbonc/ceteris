@@ -11,7 +11,7 @@ from scipy import stats
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression import estimate as pooled
-from ceteris_engine.regression import panel
+from ceteris_engine.regression import panel, refine
 
 WITHIN = [*CHANGING, *YEARS]
 
@@ -509,6 +509,79 @@ def test_every_hypothesis_test_is_a_wald_test_under_the_models_ses(few, kind, se
     assert (nested["against"], nested["df"], nested["terms"]) == ("A", [7, df], YEARS)
 
 
+EVENTS = ["event83", "event84", "event85"]
+
+
+def with_events(frame: pd.DataFrame, units: int) -> pd.DataFrame:
+    """Three year dummies that are 1 for the first units only, as an event study of a few treated units has."""
+    treated = frame.nr.isin(frame.nr.unique()[:units])
+    return frame.assign(**{f"event{y}": (treated & (frame.year == 1900 + y)).astype(int) for y in (83, 84, 85)})
+
+
+def pooled_estimate(frame: pd.DataFrame, spec: dict) -> dict:
+    spec = spec | {"estimator": {"kind": "ols"}}
+    return pooled.estimate(frame, spec, focus="union", small_sample=False, recipes=[], columns={})
+
+
+def answered(kind: str, frame: pd.DataFrame, spec: dict, test: dict) -> dict:
+    if kind == "ols":
+        return refine.restriction_test(frame, spec | {"estimator": {"kind": "ols"}}, test, small_sample=False)
+    return panel.run_test(frame, spec, test, smaller=None)
+
+
+@pytest.mark.parametrize("kind", ["ols", "fe", "re"])
+@pytest.mark.parametrize("controls", [["union"], ["union", "married", "expersq"], CHANGING + YEARS])
+@pytest.mark.parametrize("units", [2, 3])
+def test_a_clustered_joint_test_of_terms_only_a_few_units_have_is_refused(wagepan, kind, controls, units):
+    """WAGEPAN with three dummies that are 1 for two or three workers only: their scores sum to zero over those
+    workers, so they can't tell three effects apart, and the joint F is in the hundreds whatever the data. Beside more
+    controls the full covariance has full rank, filled by the controls' variance, and the F is as meaningless."""
+    frame, joint = with_events(wagepan, units), {"kind": "joint", "terms": EVENTS}
+    spec = panel_spec(kind, [*controls, *EVENTS])
+    error = refused(answered, kind, frame, spec, joint)
+    assert error.kind == "too-few-clusters"
+    assert "event83, event84 and event85 vary in too few of the groups" in error.message
+    classical = panel_spec(kind, spec["regressors"], "classical")
+    assert answered(kind, frame, classical, joint)["statistic"] > 0
+    assert answered(kind, frame, spec, {"kind": "joint", "terms": ["union", "event83"]})["statistic"] > 0
+
+    result = pooled_estimate(frame, spec) if kind == "ols" else estimated(frame, spec)
+    assert result["f"].keys() == {"kind", "unavailable"} and result["f"]["kind"] == "too-few-clusters"
+    assert [coef["term"] for coef in result["coefs"] if coef["term"] != "const"] == spec["regressors"]
+
+
+@pytest.mark.parametrize("kind", ["ols", "fe", "re"])
+def test_a_simulated_event_study_of_two_treated_units_never_reports_its_joint_f(kind):
+    """40 units over 10 periods of pure noise, 2 of them treated: the clustered joint F of three event dummies rejected
+    at 5 percent in most draws."""
+    rng = np.random.default_rng(11)
+    for _ in range(20):
+        frame = pd.DataFrame({"nr": np.repeat(np.arange(40), 10), "year": np.tile(np.arange(1980, 1990), 40)})
+        frame = with_events(frame, 2).assign(union=rng.normal(size=400), lwage=rng.normal(size=400))
+        spec = panel_spec(kind, ["union", *EVENTS])
+        assert refused(answered, kind, frame, spec, {"kind": "joint", "terms": EVENTS}).kind == "too-few-clusters"
+
+
+@pytest.mark.parametrize("kind", ["ols", "fe", "re"])
+def test_a_clustered_test_the_units_can_make_is_the_wald_f(wagepan, kind):
+    """Four treated workers are enough for three effects, and calendar years beside their squares, correlated all but
+    perfectly, vary in every worker: neither is refused, and each F is the textbook Wald F of the full covariance."""
+    frame = with_events(wagepan, 4).assign(yearsq=(wagepan.year - 1980) ** 2)
+    spec = panel_spec(kind, ["union", "year", "yearsq", *EVENTS])
+    ols = spec | {"estimator": {"kind": "ols"}}
+    f = pooled.fit(frame, ols, small_sample=False) if kind == "ols" else panel._fitted(frame, spec)
+    for terms in (EVENTS, ["year", "yearsq"], spec["regressors"]):
+        b, v = f.model.params[terms].to_numpy(), f.model.cov_params().loc[terms, terms].to_numpy()
+        expected = b @ np.linalg.solve(v, b) / len(terms)
+        close(answered(kind, frame, spec, {"kind": "joint", "terms": terms})["statistic"], expected)
+    result = pooled_estimate(frame, spec) if kind == "ols" else estimated(frame, spec)
+    close(result["f"]["stat"], expected)
+    # The calendar year uncentred, whose square is within rounding of collinear with it.
+    raw = panel_spec(kind, ["union", "year", "yearsq"])
+    raw_frame = wagepan.assign(yearsq=wagepan.year**2)
+    assert answered(kind, raw_frame, raw, {"kind": "joint", "terms": ["year", "yearsq"]})["statistic"] > 0
+
+
 def test_a_fixed_effects_model_has_no_constant_to_test(wagepan):
     test = {"kind": "joint", "terms": ["const"]}
     assert refused(panel.run_test, wagepan, panel_spec("fe", CHANGING), test, smaller=None).kind == "bad-request"
@@ -560,7 +633,7 @@ def test_a_product_of_two_0_1_variables_is_the_extra_gap_though_fixed_effects_le
     gap = {"term": "both", "of": "union", "at": "black"}
     for spec in (panel_spec("fe", ["both", "union"]), panel_spec("re", ["both", "union", "black"])):
         result = estimated(frame, spec, **of_both)
-        assert (result["gap"], result["mde"]["unit"]) == (gap, "level")
+        assert (result.get("gap"), result["mde"]["unit"]) == (gap, "level")
         close(result["mde"]["value"], 2.8 * result["by"]["both"]["se"])
         read = panel.helper(frame, spec, {"kind": "gap", "term": "both"}, **known)
         close(read["effect"]["estimate"], result["by"]["both"]["estimate"])

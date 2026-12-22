@@ -85,11 +85,11 @@ def diagnostic_reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: st
 def _reset(s: Sample, se: str, fitted: pd.Series, hc3: bool) -> dict:
     # Standardized, the powers span the same columns with far less collinearity, so every platform gets the same F.
     z = (fitted - fitted.mean()) / fitted.std()
-    exog = np.column_stack([s.exog, z**2, z**3])
+    exog = s.exog.assign(**{"the fitted values' square": z**2, "their cube": z**3})
     powers = np.eye(2, exog.shape[1], k=exog.shape[1] - 2)
     model = ols(s.endog, exog, se, s.groups)
     return {
-        **wald(model, powers),
+        **wald(model, powers, groups=s.groups),
         "df": [2, inference_df(model)],
         "classical": wald(ols(s.endog, exog, "classical", None), powers),
         **({"hc3": wald(ols(s.endog, exog, "HC3", None), powers)} if hc3 else {}),
