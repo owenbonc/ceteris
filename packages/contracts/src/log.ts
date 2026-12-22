@@ -1,6 +1,6 @@
 // log.jsonl (5.11): one entry per line, appended and never edited. The 5.10 label and 5.4 marking are worked out from it alone.
 import { z } from 'zod';
-import { cleanBlock, isoTime, modelSpec, overlap, sha256 } from './model';
+import { cleanBlock, isoTime, modelSpec, overlap, panel, sha256 } from './model';
 
 const id = z.string().min(1);
 const at = { at: isoTime };
@@ -44,6 +44,8 @@ export const logEntry = z.discriminatedUnion('type', [
     change: z.enum(['added', 'removed', 'edited', 'enabled', 'disabled', 'moved']),
     block: cleanBlock,
   }),
+  // A dataset's panel declared or changed, in loaded-file names, or removed (null) (P2.2).
+  z.strictObject({ ...at, type: z.literal('panelChange'), dataset: sha256, panel: panel.nullable() }),
 ]);
 export type LogEntry = z.infer<typeof logEntry>;
 export type LookEntry = Extract<LogEntry, { type: 'look' }>;

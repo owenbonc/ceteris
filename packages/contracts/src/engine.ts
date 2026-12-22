@@ -6,10 +6,12 @@ import {
   columnKind,
   columnRecipe,
   datasetMeta,
+  estimatorKind,
   fileFormat,
   frameKey,
   helperRequest,
   modelSpec,
+  panel,
   project,
   sampleName,
   seType,
@@ -50,12 +52,15 @@ export const pipelineResult = z.strictObject({
 });
 export type PipelineResult = z.infer<typeof pipelineResult>;
 
-// A finding's rows: how many, the first of them by position in the original file, and whether an enabled block handles it.
-const findingRows = { count, rows: z.array(count).max(100), handled: z.boolean() };
+// How many rows, and the first of them by position in the original file.
+const someRows = { count, rows: z.array(count).max(100) };
+// handled: whether an enabled block handles them.
+const findingRows = { ...someRows, handled: z.boolean() };
 
 /**
  * Clean's data health check (5.2) on the data as loaded, columns by their loaded names; created: the missing values the
- * pipeline's blocks make. Validity only, never relationships with the outcome (rule 4).
+ * pipeline's blocks make; repeats: the rows that share a unit and period with another, none without a declared time
+ * column (P2.2). Validity only, never relationships with the outcome (rule 4).
  */
 export const healthReport = z.strictObject({
   missing: z.array(z.strictObject({ column: name, ...findingRows })),
@@ -64,19 +69,38 @@ export const healthReport = z.strictObject({
   duplicates: z.strictObject(findingRows),
   constant: z.array(name),
   created: z.array(z.strictObject({ column: name, ...findingRows })),
+  repeats: z.strictObject(findingRows),
 });
 export type HealthReport = z.infer<typeof healthReport>;
+
+// Rows per unit: the fewest, the average and the most.
+const rowsPerUnit = z.tuple([count, z.number().nonnegative(), count]);
+
+/** What the cleaned data's panel is (P2.2), from its columns alone (rule 4). */
+export const panelShape = z.strictObject({
+  units: count,
+  rowsPerUnit,
+  // Rows with no unit, which count in neither of the above.
+  noUnit: z.strictObject(someRows),
+  // null without a time column. balanced: every unit has every period; repeats: the rows that share a unit and period
+  // with another; noTime: the rows with no time value, which can't be checked for that.
+  periods: z
+    .strictObject({ count, balanced: z.boolean(), repeats: z.strictObject(someRows), noTime: z.strictObject(someRows) })
+    .nullable(),
+});
+export type PanelShape = z.infer<typeof panelShape>;
 
 /** A page of the data grid; positions are the rows' places in the original file. */
 export const rowsResult = z.strictObject({ total: count, positions: z.array(count), values: z.array(z.array(cell.nullable())) });
 export type RowsResult = z.infer<typeof rowsResult>;
 
+// unitConstant: whether the column never changes within a unit of the panel (P2.2); absent when no unit is asked about.
+const summarized = { name, count, missing: count, unitConstant: z.boolean().optional() };
+
 export const columnSummary = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('numeric'),
-    name,
-    count,
-    missing: count,
+    ...summarized,
     mean: stat,
     sd: stat,
     min: stat,
@@ -89,13 +113,11 @@ export const columnSummary = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('categorical'),
-    name,
-    count,
-    missing: count,
+    ...summarized,
     // share: of the column's values that aren't missing.
     frequencies: z.array(z.strictObject({ value: cell, count, share: z.number() })),
   }),
-  z.strictObject({ kind: z.literal('other'), name, count, missing: count }),
+  z.strictObject({ kind: z.literal('other'), ...summarized }),
 ]);
 export type ColumnSummary = z.infer<typeof columnSummary>;
 
@@ -106,17 +128,20 @@ export const summaryResult = z.strictObject({
 });
 export type SummaryResult = z.infer<typeof summaryResult>;
 
-/** Check's plots and tables (5.6); rows are positions in the original file. */
+/**
+ * Check's plots and tables (5.6), a panel model's on its transformed data; rows are positions in the original file.
+ * leverage, cooks, studentized and influential: OLS only.
+ */
 export const diagnoseResult = z.strictObject({
   rows: z.array(count),
   fitted: z.array(z.number()),
   residuals: z.array(z.number()),
-  leverage: z.array(z.number()),
-  cooks: z.array(z.number()),
+  leverage: z.array(z.number()).optional(),
+  cooks: z.array(z.number()).optional(),
   // Each row's residual in standard deviations, estimated without that row.
-  studentized: z.array(z.number()),
+  studentized: z.array(z.number()).optional(),
   // The rows whose Cook's distance is above the cut-off, 4/n (5.6).
-  influential: z.strictObject({ cutoff: z.number(), rows: z.array(count) }),
+  influential: z.strictObject({ cutoff: z.number(), rows: z.array(count) }).optional(),
   qq: z.strictObject({ theoretical: z.array(z.number()), sample: z.array(z.number()) }),
   skewness: z.number(),
   kurtosis: z.number(),
@@ -147,6 +172,7 @@ export const coef = z.strictObject({
 export type Coef = z.infer<typeof coef>;
 
 export const estimateResult = z.strictObject({
+  estimator: estimatorKind,
   n: count,
   df: count,
   // Rows each variable's missing values cost.
@@ -154,11 +180,26 @@ export const estimateResult = z.strictObject({
   coefs: z.array(coef),
   // The regressors whose values in the estimation sample are exactly 0 and 1: each reads as its two groups (5.7).
   binary: z.array(name),
-  r2: z.number(),
-  adjR2: z.number(),
+  // OLS's R-squared, the within one for fixed effects, the overall one for random effects; adjR2: OLS only.
+  r2: z.number().optional(),
+  adjR2: z.number().optional(),
+  // The overall Wald F of the slopes under the model's SE type.
   f: z.strictObject({ stat: z.number(), p: z.number(), df: z.tuple([count, count]), robust: z.boolean(), classical: statP.optional(), hc3: statP.optional() }),
   seType,
   clusterBy: name.optional(),
+  // Fixed and random effects only (P2.2). singletons: the units with one row; absorbed: the unit effects fixed effects
+  // absorbed; r2: random effects' three; unitShare: the share of the error variance that belongs to the units. Rule 5
+  // hides r2 and unitShare with the result's r2.
+  panel: z
+    .strictObject({
+      units: count,
+      rowsPerUnit,
+      singletons: count,
+      absorbed: count.optional(),
+      r2: z.strictObject({ within: z.number(), between: z.number(), overall: z.number() }).optional(),
+      unitShare: z.number().optional(),
+    })
+    .optional(),
   // Minimum detectable effect (5.5): from 2.8 times the SE the conclusion follows, in the unit of the result's reading
   // (level: of y per unit of x; percent: of y; elasticity; perPercent: of y per 1 percent of x); se: that SE; at: each
   // variable's sample mean the focus's marginal effect is read at, when the model holds terms built from the focus.
@@ -181,6 +222,9 @@ export const testResult = z.strictObject({
   against: name.optional(),
   classical: statP.optional(),
   hc3: statP.extend({ oneSidedP: z.number().optional() }).optional(),
+  // The hausman test only, whose own statistic is the robust F with its two degrees of freedom: the textbook
+  // chi-squared beside it, or why it can't be computed (P2.2).
+  textbook: z.union([z.strictObject({ ...statP.shape, df: z.number() }), z.strictObject({ unavailable: name })]).optional(),
   // significant: the test rejects its null at 5 percent.
   conclusion,
 });
@@ -239,18 +283,26 @@ export const requests = {
     payload: z.strictObject({ dataset: sha256, clean: z.array(cleanBlock), terms: z.array(termRecipe) }),
     result: pipelineResult,
   },
-  healthCheck: { payload: z.strictObject({ key: frameKey }), result: healthReport },
+  // The first pair of columns that together identify every row as P2.2 describes, in loaded-file names. No outcome and
+  // no model (rule 4).
+  suggestPanel: { payload: z.strictObject({ dataset: sha256 }), result: z.strictObject({ unit: name, time: name }).nullable() },
+  // panel: in the frame's names.
+  panelShape: { payload: z.strictObject({ key: frameKey, panel }), result: panelShape },
+  // panel: the dataset's declaration, in loaded-file names.
+  healthCheck: { payload: z.strictObject({ key: frameKey, panel: panel.nullable() }), result: healthReport },
   // positions: only these rows of the frame, in this order, such as a health finding's.
   rows: {
     payload: z.strictObject({ key: frameKey, offset: count, limit: z.int().min(1).max(1000), positions: z.array(count).max(1000).optional() }),
     result: rowsResult,
   },
+  // unit: the panel's unit column in the frame, which asks for each column's unitConstant.
   summarize: {
     payload: z.strictObject({
       key: frameKey,
       columns: z.array(z.strictObject({ name, kind: columnKind })),
       correlate: z.array(name),
       scatter: z.array(z.tuple([name, name])),
+      unit: name.optional(),
     }),
     result: summaryResult,
   },
@@ -285,6 +337,8 @@ export const engineError = z.discriminatedUnion('kind', [
   // MLR.3: estimation stops and names the collinear terms.
   z.strictObject({ kind: z.literal('collinear'), message: name, terms: z.array(name).min(2) }),
   z.strictObject({ kind: z.literal('log-nonpositive'), message: name, column: name, rows: z.int().positive() }),
+  // A statistic the engine doesn't compute.
+  z.strictObject({ kind: z.literal('notImplemented'), message: name }),
   z.strictObject({ kind: z.literal('internal'), message: name }),
 ]);
 export type EngineErrorBody = z.infer<typeof engineError>;

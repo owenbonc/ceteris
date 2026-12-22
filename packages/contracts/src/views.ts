@@ -15,16 +15,19 @@ export type CoefView =
   | ({ state: 'estimate' } & StandardErrors & Pick<Coef, 'estimate'>)
   | ({ state: 'hidden' } & StandardErrors);
 
-export type FitView =
-  | ({ state: 'shown' } & Pick<EstimateResult, 'r2' | 'adjR2' | 'f'>)
-  | ({ state: 'estimate' } & Pick<EstimateResult, 'r2' | 'adjR2'>)
-  | { state: 'hidden' };
+type PanelResult = NonNullable<EstimateResult['panel']>;
+/** The fit numbers rule 5 hides that no SE type changes; panel: a fixed or random effects model's own. */
+type Fit = Pick<EstimateResult, 'r2' | 'adjR2'> & { panel?: Pick<PanelResult, 'r2' | 'unitShare'> };
 
-export type RunView = Pick<EstimateResult, 'n' | 'df' | 'rowsLost' | 'binary' | 'seType' | 'clusterBy' | 'mde'> & {
+export type FitView = ({ state: 'shown' } & Fit & Pick<EstimateResult, 'f'>) | ({ state: 'estimate' } & Fit) | { state: 'hidden' };
+
+export type RunView = Pick<EstimateResult, 'estimator' | 'n' | 'df' | 'rowsLost' | 'binary' | 'seType' | 'clusterBy' | 'mde'> & {
   runId: string;
   visibility: Visibility;
   coefs: CoefView[];
   fit: FitView;
+  /** A fixed or random effects model's counts, which show before the look. */
+  panel?: Pick<PanelResult, 'units' | 'rowsPerUnit' | 'singletons' | 'absorbed'>;
 };
 
 export type TestView = ({ state: 'shown' } & TestResult) | { state: 'withheld'; test: TestResult['test']; terms: string[] };

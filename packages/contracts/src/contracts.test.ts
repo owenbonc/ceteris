@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { estimateResult, requests, responseEnvelope, testResult } from './engine';
-import { channels, columnMeta, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
+import { diagnoseResult, estimateResult, requests, responseEnvelope, testResult } from './engine';
+import { channels, columnMeta, dataset, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
 
 const hash = (c: string) => c.repeat(64);
 const at = '2026-12-12T14:31:00.000Z';
@@ -28,15 +28,18 @@ const wage1Terms = [
 const example86 = {
   outcome: 'lwage',
   regressors: ['marrmale', 'marrfem', 'singfem', 'educ', 'exper', 'expersq', 'tenure', 'tenursq'],
+  estimator: { kind: 'ols' },
   se: 'HC1',
 };
+// Wooldridge Example 14.4's fixed effects model on WAGEPAN.
+const example144 = { outcome: 'lwage', regressors: ['expersq', 'married', 'union'], estimator: { kind: 'fe', unit: 'nr' }, se: 'cluster', clusterBy: 'nr' };
 
 const wage1Project = {
   id: 'p1',
   name: 'Returns to education',
   createdAt: at,
   track: 'data-first',
-  workflow: 'regression-cross-section',
+  workflow: 'regression',
   datasets: [
     {
       meta: {
@@ -56,6 +59,7 @@ const wage1Project = {
       terms: wage1Terms,
       overlap: [],
       recipeHistory: [{ column: 'lwage', recipe: { kind: 'other', inputs: ['wage'], params: {} } }],
+      panel: null,
     },
   ],
   pipelines: { [hash('b')]: [] },
@@ -160,6 +164,38 @@ describe('the project model', () => {
     expect(modelSpec.safeParse({ ...example86, clusterBy: 'numdep' }).success).toBe(false);
   });
 
+  it('takes a model only with its estimator, and a panel estimator only with the unit it is estimated with', () => {
+    const estimated = (estimator: unknown) => modelSpec.safeParse({ ...example144, estimator }).success;
+    expect(modelSpec.parse(example144)).toEqual(example144);
+    expect(estimated({ kind: 're', unit: 'nr' })).toBe(true);
+    expect(estimated({ kind: 'ols' })).toBe(true);
+    expect(estimated(undefined)).toBe(false);
+    expect(estimated({ kind: 'fe' })).toBe(false);
+    expect(estimated({ kind: 'ols', unit: 'nr' })).toBe(false);
+    expect(estimated({ kind: 'be', unit: 'nr' })).toBe(false);
+  });
+
+  it('gives fixed and random effects classical SEs or SEs clustered by their own unit, and nothing else (rule 10)', () => {
+    const { clusterBy: _, ...unclustered } = example144;
+    for (const kind of ['fe', 're']) {
+      const estimator = { kind, unit: 'nr' };
+      expect(modelSpec.safeParse({ ...unclustered, estimator, se: 'classical' }).success).toBe(true);
+      expect(modelSpec.safeParse({ ...example144, estimator }).success).toBe(true);
+      expect(modelSpec.safeParse({ ...example144, estimator, clusterBy: 'year' }).success).toBe(false);
+      for (const se of ['HC0', 'HC1', 'HC2', 'HC3']) expect(modelSpec.safeParse({ ...unclustered, estimator, se }).success).toBe(false);
+    }
+  });
+
+  it('declares a dataset one row per unit, or a panel by its unit and, when there is one, its time', () => {
+    const declared = (panel: unknown) => dataset.safeParse({ ...wage1Project.datasets[0], panel }).success;
+    expect(declared(null)).toBe(true);
+    expect(declared({ unit: 'nr', time: 'year' })).toBe(true);
+    expect(declared({ unit: 'nr', time: null })).toBe(true);
+    expect(declared(undefined)).toBe(false);
+    expect(declared({ unit: 'nr' })).toBe(false);
+    expect(declared({ unit: 'nr', time: 'nr' })).toBe(false);
+  });
+
   it('rejects a model with no regressor and row positions that are not counts', () => {
     expect(modelSpec.safeParse({ ...example86, regressors: [] }).success).toBe(false);
     expect(modelSpec.safeParse({ ...example86, excludeRows: [-1] }).success).toBe(false);
@@ -191,6 +227,7 @@ describe('the project model', () => {
         ],
       },
       { kind: 'nested', against: { runId: 'run0', spec: example86, pipelineHash: hash('b'), recipeHash: hash('c') } },
+      { kind: 'hausman' },
     ];
     for (const test of tests) expect(testRequest.parse(test)).toEqual(test);
     expect(testRequest.safeParse({ kind: 'joint', terms: [] }).success).toBe(false);
@@ -237,6 +274,30 @@ describe('engine messages', () => {
     expect(requests.builtFromFocus.payload.safeParse({ key, focus: [''], released: [] }).success).toBe(false);
   });
 
+  it('takes a panel by its columns, and suggests one from the dataset alone, never an outcome or a model (rule 4)', () => {
+    const { suggestPanel, panelShape, healthCheck, summarize } = requests;
+    expect(suggestPanel.payload.safeParse({ dataset: hash('a') }).success).toBe(true);
+    expect(suggestPanel.payload.safeParse({ dataset: hash('a'), outcome: 'lwage' }).success).toBe(false);
+    expect(suggestPanel.result.parse(null)).toBeNull();
+    expect(suggestPanel.result.safeParse({ unit: 'nr', time: 'year' }).success).toBe(true);
+    expect(suggestPanel.result.safeParse({ unit: 'nr', time: null }).success).toBe(false);
+    expect(panelShape.payload.safeParse({ key, panel: { unit: 'nr', time: 'year' } }).success).toBe(true);
+    expect(panelShape.payload.safeParse({ key, panel: null }).success).toBe(false);
+    expect(healthCheck.payload.safeParse({ key, panel: null }).success).toBe(true);
+    expect(healthCheck.payload.safeParse({ key }).success).toBe(false);
+    const summary = { key, columns: [{ name: 'educ', kind: 'numeric' }], correlate: [], scatter: [] };
+    expect(summarize.payload.safeParse(summary).success).toBe(true);
+    expect(summarize.payload.safeParse({ ...summary, unit: 'nr' }).success).toBe(true);
+  });
+
+  it('describes a panel by its units, and its periods only with a time column', () => {
+    const none = { count: 0, rows: [] };
+    const wagepan = { units: 545, rowsPerUnit: [8, 8, 8], noUnit: none, periods: { count: 8, balanced: true, repeats: none, noTime: none } };
+    expect(requests.panelShape.result.parse(wagepan)).toEqual(wagepan);
+    expect(requests.panelShape.result.safeParse({ ...wagepan, periods: null }).success).toBe(true);
+    expect(requests.panelShape.result.safeParse({ ...wagepan, periods: undefined }).success).toBe(false);
+  });
+
   it('hands back a sample file’s bytes exactly, from the base64 JSON carries', () => {
     const bytes = new Uint8Array([0, 255, 128, 10, 44]);
     const meta = { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('a'), columns: [] };
@@ -247,6 +308,7 @@ describe('engine messages', () => {
   // Example 8.1's educ row under HC1, from the Phase 0 spike (P0.4).
   const educ = { term: 'educ', estimate: 0.07891, se: 0.00741, classicalSe: 0.00669, t: 10.65, p: 1e-24, ci: [0.0643, 0.0935], conclusion: { significant: true, borderline: false } };
   const result = {
+    estimator: 'ols',
     n: 526,
     df: 517,
     rowsLost: {},
@@ -274,6 +336,31 @@ describe('engine messages', () => {
     expect(estimateResult.safeParse({ ...result, mde: { value: 0.02, unit: 'level' } }).success).toBe(false);
     expect(estimateResult.safeParse({ ...result, mde: { value: 0.02, unit: 'log' } }).success).toBe(false);
     expect(estimateResult.safeParse({ ...result, mde: { value: 2.1, se: 0.0074, unit: 'percent', at: 17.02 } }).success).toBe(false);
+  });
+
+  it('takes a panel model’s counts and fit, with no adjusted R², and only a named estimator', () => {
+    const { adjR2: _, ...unadjusted } = result;
+    const counts = { units: 545, rowsPerUnit: [8, 8, 8], singletons: 0 };
+    const fe = { ...unadjusted, estimator: 'fe', panel: { ...counts, absorbed: 545, unitShare: 0.46 } };
+    const re = { ...unadjusted, estimator: 're', panel: { ...counts, r2: { within: 0.18, between: 0.18, overall: 0.18 }, unitShare: 0.46 } };
+    for (const panel of [fe, re]) expect(estimateResult.parse(panel)).toEqual(panel);
+    expect(estimateResult.safeParse({ ...result, estimator: undefined }).success).toBe(false);
+    expect(estimateResult.safeParse({ ...fe, panel: { ...counts, units: undefined } }).success).toBe(false);
+  });
+
+  it('takes the textbook Hausman test beside the robust one, or why it can’t be computed', () => {
+    // WAGEPAN's Example 14.4 (P2-7).
+    const hausman = { test: 'hausman', statistic: 9.96, df: [3, 544], p: 2.2e-6, reading: 'The estimates differ.', conclusion: { significant: true, borderline: false } };
+    const beside = (textbook: unknown) => testResult.safeParse({ ...hausman, textbook }).success;
+    expect(beside({ statistic: 28.12, df: 3, p: 3.4e-6 })).toBe(true);
+    expect(beside({ unavailable: 'The variance difference isn’t positive definite.' })).toBe(true);
+    expect(beside({ statistic: 28.12 })).toBe(false);
+    expect(beside({ statistic: 28.12, df: 3, p: 3.4e-6, unavailable: 'x' })).toBe(false);
+  });
+
+  it('takes a panel model’s diagnostics without leverage or Cook’s distance', () => {
+    const diagnostics = { rows: [0], fitted: [1], residuals: [0.1], qq: { theoretical: [0], sample: [0.1] }, skewness: 0, kurtosis: 3, vif: [], pairs: [] };
+    expect(diagnoseResult.parse(diagnostics)).toEqual(diagnostics);
   });
 
   it('rejects a coefficient without the conclusion the engine decides (rule 10)', () => {
@@ -313,6 +400,8 @@ describe('log.jsonl entries', () => {
       },
       { at, type: 'release', threadId: 't1', dataset: hash('a'), column: 'size', released: true },
       { at, type: 'release', threadId: 't1', dataset: hash('a'), column: 'size', released: false },
+      { at, type: 'panelChange', dataset: hash('a'), panel: { unit: 'nr', time: 'year' } },
+      { at, type: 'panelChange', dataset: hash('a'), panel: null },
     ];
     for (const entry of entries) expect(logEntry.parse(entry)).toEqual(entry);
   });

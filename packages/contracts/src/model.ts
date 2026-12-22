@@ -12,7 +12,7 @@ export type Cell = z.infer<typeof cell>;
 export const fileFormat = z.enum(['csv', 'xlsx', 'xls', 'dta']);
 export type FileFormat = z.infer<typeof fileFormat>;
 
-export const sampleName = z.enum(['wage1', 'wage2', 'gpa1', 'hprice1', 'ceosal1', '401ksubs']);
+export const sampleName = z.enum(['wage1', 'wage2', 'gpa1', 'hprice1', 'ceosal1', '401ksubs', 'wagepan', 'crime4']);
 export type SampleName = z.infer<typeof sampleName>;
 
 /** Each bundled sample's label and the line saying what it holds, shared by the File menu and the start screen (5.1). */
@@ -23,6 +23,8 @@ export const SAMPLES: Record<SampleName, { label: string; holds: string }> = {
   hprice1: { label: 'HPRICE1', holds: '88 houses, 1990: price, lot size, floor area, bedrooms' },
   ceosal1: { label: 'CEOSAL1', holds: '209 CEOs, 1990: salary, firm sales, return on equity' },
   '401ksubs': { label: '401KSUBS', holds: '9,275 households, 1991: 401(k) eligibility, participation, income' },
+  wagepan: { label: 'WAGEPAN', holds: '545 men, 1980 to 1987: wages, education, experience, union membership' },
+  crime4: { label: 'CRIME4', holds: '90 North Carolina counties, 1981 to 1987: crime rate, arrests, convictions, police' },
 };
 
 export const columnKind = z.enum(['numeric', 'log', 'binary', 'categorical', 'text', 'date']);
@@ -119,16 +121,30 @@ export type TermRecipe = z.infer<typeof termRecipe>;
 export const seType = z.enum(['classical', 'HC0', 'HC1', 'HC2', 'HC3', 'cluster']);
 export type SeType = z.infer<typeof seType>;
 
+export const estimatorKind = z.enum(['ols', 'fe', 're']);
+/** A model's estimator (P2.2): OLS, fixed or random effects; unit: the frame's name of the unit column the run is estimated with. */
+export const estimator = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: estimatorKind.extract(['ols']) }),
+  z.strictObject({ kind: estimatorKind.exclude(['ols']), unit: name }),
+]);
+export type Estimator = z.infer<typeof estimator>;
+
 const spec = {
   outcome: name,
   regressors: columns,
+  estimator,
   // Row positions in the original file, so Clean changes can't shift them.
   excludeRows: z.array(z.int().nonnegative()).optional(),
 };
-export const modelSpec = z.discriminatedUnion('se', [
-  z.strictObject({ ...spec, se: seType.exclude(['cluster']) }),
-  z.strictObject({ ...spec, se: z.literal('cluster'), clusterBy: name }),
-]);
+export const modelSpec = z
+  .discriminatedUnion('se', [
+    z.strictObject({ ...spec, se: seType.exclude(['cluster']) }),
+    z.strictObject({ ...spec, se: z.literal('cluster'), clusterBy: name }),
+  ])
+  .refine(
+    (s) => s.estimator.kind === 'ols' || s.se === 'classical' || (s.se === 'cluster' && s.clusterBy === s.estimator.unit),
+    'fixed and random effects take classical SEs or SEs clustered by their unit',
+  );
 export type ModelSpec = z.infer<typeof modelSpec>;
 
 /** Which slice of a dataset a request works on: the dataset as loaded, with a Clean pipeline and term recipes applied. */
@@ -139,11 +155,11 @@ const combination = z.array(z.strictObject({ term: name, weight: z.number() })).
 const restriction = z.strictObject({ combination, value: z.number() });
 const direction = z.enum(['+', '-']);
 
-export const testKind = z.enum(['reset', 'breuschPagan', 'white', 'jarqueBera', 'joint', 'linear', 'restrictions', 'nested']);
+export const testKind = z.enum(['reset', 'breuschPagan', 'white', 'jarqueBera', 'joint', 'linear', 'restrictions', 'nested', 'hausman']);
 export type TestKind = z.infer<typeof testKind>;
-const { reset, breuschPagan, white, jarqueBera, joint, linear, restrictions, nested } = testKind.enum;
+const { reset, breuschPagan, white, jarqueBera, joint, linear, restrictions, nested, hausman } = testKind.enum;
 
-/** The tests 5.5 to 5.8 run: Check's diagnostics, joint and linear restrictions, and the nested comparison of two runs. */
+/** The tests 5.5 to 5.8 run: Check's diagnostics, joint and linear restrictions, the nested comparison of two runs, and the Hausman test. */
 export const testRequest = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal(reset) }),
   z.strictObject({ kind: z.literal(breuschPagan) }),
@@ -161,6 +177,8 @@ export const testRequest = z.discriminatedUnion('kind', [
     kind: z.literal(nested),
     against: z.strictObject({ runId: name, spec: modelSpec, pipelineHash: sha256, recipeHash: sha256 }),
   }),
+  // Whether the fixed and random effects estimates differ, on either one's model (P2.2).
+  z.strictObject({ kind: z.literal(hausman) }),
 ]);
 export type TestRequest = z.infer<typeof testRequest>;
 
@@ -222,9 +240,14 @@ const share = z.number().min(0).max(1).nullable();
 export const overlap = z.strictObject({ with: sha256, share, reverse: share });
 export type Overlap = z.infer<typeof overlap>;
 
+/** The same units over time (P2.2): the unit column and, when one is named, the time column. */
+export const panel = z.strictObject({ unit: name, time: name.nullable() }).refine((p) => p.time !== p.unit, 'the unit and the time are two columns');
+export type Panel = z.infer<typeof panel>;
+
 /**
  * clean and terms: the dataset's current pipeline and recipes, shared by every estimand on it. recipeHistory: the
- * recipes each column had before its current one, in loaded-file names, kept for good (rule 5, 5.1).
+ * recipes each column had before its current one, in loaded-file names, kept for good (rule 5, 5.1). panel: in
+ * loaded-file names; null: one row per unit.
  */
 export const dataset = z.strictObject({
   meta: datasetMeta,
@@ -232,6 +255,7 @@ export const dataset = z.strictObject({
   terms: z.array(termRecipe),
   overlap: z.array(overlap),
   recipeHistory: z.array(z.strictObject({ column: name, recipe: columnRecipe })),
+  panel: panel.nullable(),
 });
 export type Dataset = z.infer<typeof dataset>;
 
@@ -281,7 +305,7 @@ export const project = z.strictObject({
   name,
   createdAt: isoTime,
   track: z.enum(['data-first', 'question-first']),
-  workflow: z.literal('regression-cross-section'),
+  workflow: z.literal('regression'),
   datasets: z.array(dataset),
   pipelines: z.record(sha256, z.array(cleanBlock)),
   recipes: z.record(sha256, z.array(termRecipe)),
