@@ -14,8 +14,10 @@ import {
   type DatasetStep,
   type Estimand,
   type EstimandStep,
+  type Estimator,
   type LogEntry,
   type ModelSpec,
+  type Panel,
   type Project,
   type Run,
   type TermRecipe,
@@ -23,10 +25,12 @@ import {
   type Thread,
   type VariableRef,
 } from '@ceteris/contracts';
-import { appMade } from './history';
+import { appMade, panelAt } from './history';
+import { seStart, type ModelDraft, type SeChoice } from './panel';
 import { columnName, refOf, sameRef, termNames, variableName } from './variables';
 
 export { builtFrom, columnName, columnRecipes, datasetColumns, hiddenFrom, refOf, sameRef, termNames, variableName, type BuiltColumn } from './variables';
+export { panelNow, seStart, specToEstimate, type DraftSpec, type ModelDraft, type SeChoice } from './panel';
 export { datasetLabel, projectStage, projectSummary } from './summary';
 export {
   appMade,
@@ -433,6 +437,22 @@ export function setSource(project: Project, { dataset, source }: { dataset: stri
   });
 }
 
+/**
+ * Declares the dataset's panel, changes it, or with null removes it (P2.2), in loaded-file names, so a Rename leaves it
+ * as it is. Every estimand on the dataset shares it, and a run keeps the unit it was estimated with.
+ */
+export function setPanel(project: Project, { dataset, panel, now }: { dataset: string; panel: Panel | null; now: string }): Change {
+  const own = datasetOf(project, dataset);
+  if (sameValue(own.panel, panel)) return unchanged(project);
+  if (panel) {
+    if (panel.unit === panel.time) throw new Error('The unit and the time are two different columns.');
+    for (const name of [panel.unit, panel.time]) {
+      if (name !== null && !own.meta.columns.some((c) => c.name === name)) throw new Error(`The dataset has no column ${name}.`);
+    }
+  }
+  return { project: updateDataset(project, dataset, (d) => ({ ...d, panel })), entries: [{ type: 'panelChange', at: now, dataset, panel }] };
+}
+
 const withoutDescription = ({ description: _description, ...column }: ColumnMeta): ColumnMeta => column;
 
 /** A column's plain-English description (5.1); an empty one removes it. Changes no data and no run. */
@@ -568,6 +588,9 @@ export function editEstimand(project: Project, { threadId, estimand, now }: { th
 
 const sortedRows = (spec: ModelSpec) => [...(spec.excludeRows ?? [])].sort((a, b) => a - b);
 const asSet = (values: readonly (string | number)[] = []) => JSON.stringify([...values].sort());
+const ESTIMATORS: Record<Estimator['kind'], string> = { ols: 'pooled OLS', fe: 'fixed effects', re: 'random effects' };
+const unitOf = ({ estimator }: ModelSpec) => (estimator.kind === 'ols' ? null : estimator.unit);
+const seChoice = (spec: ModelSpec): SeChoice => (spec.se === 'cluster' ? { se: spec.se, clusterBy: spec.clusterBy } : { se: spec.se });
 const seLabel = (spec: ModelSpec) => (spec.se === 'cluster' ? `clustered by ${spec.clusterBy}` : spec.se);
 
 type ModelKey = Pick<Run, 'threadId' | 'spec' | 'pipelineHash' | 'recipeHash'>;
@@ -674,12 +697,13 @@ export function runName(project: Project, run: Run): string {
   const removed = then.regressors.filter((r) => !now.regressors.includes(r));
   const dropped = sortedRows(now).filter((row) => !sortedRows(then).includes(row));
   const restored = sortedRows(then).filter((row) => !sortedRows(now).includes(row));
-  const read = (spec: ModelSpec) => [spec.outcome, ...spec.regressors, ...(spec.se === 'cluster' ? [spec.clusterBy] : [])];
+  const read = (spec: ModelSpec) => [spec.outcome, ...spec.regressors, ...(spec.se === 'cluster' ? [spec.clusterBy] : []), ...(spec.estimator.kind === 'ols' ? [] : [spec.estimator.unit])];
   const readNow = read(then);
   const renames = read(parent.spec).flatMap((from, i) => {
     const to = readNow[i] ?? from;
     return from === to ? [] : [`${from} → ${to}`];
   });
+  const sameKind = now.estimator.kind === then.estimator.kind;
   const recipes = now.regressors.filter((r) => {
     const j = then.regressors.indexOf(r);
     return j >= 0 && !sameValue(recipesRead(frame, [r]), recipesRead(parentFrame, [parent.spec.regressors[j] ?? r]));
@@ -689,9 +713,11 @@ export function runName(project: Project, run: Run): string {
     removed.length > 0 && `Without ${removed.join(', ')}`,
     dropped.length > 0 && `Without ${plural(dropped.length, 'influential point')}`,
     restored.length > 0 && `With ${plural(restored.length, 'point')} back`,
+    !sameKind && `Estimator: ${ESTIMATORS[now.estimator.kind]}`,
+    sameKind && unitOf(now) !== unitOf(then) && `Unit: ${unitOf(now) ?? ''}`,
     seLabel(now) !== seLabel(then) && `SE: ${seLabel(now)}`,
     !sameValue(rowsWork(frame), rowsWork(parentFrame)) && 'Clean changed',
-    renames.length > 0 && `Renamed: ${renames.join(', ')}`,
+    renames.length > 0 && `Renamed: ${[...new Set(renames)].join(', ')}`,
     recipes.length > 0 && `Recipe changed: ${recipes.join(', ')}`,
   ].filter((change) => change !== false);
   return changes.join('; ') || terms;
@@ -725,11 +751,23 @@ function recipesRead(dataset: Dataset, names: string[]): Record<string, unknown>
 /**
  * What differs between the run on screen and the model as it now stands (5.5). equation: its outcome and terms, as a
  * set under today's names, its estimator, the rows it leaves out, or SE type; data: a name the run reads (its outcome, a
- * term, its cluster or unit column) called otherwise now, the enabled Clean blocks that work on rows, in order, each column named as loaded, or what makes a
- * recipe the run's outcome or terms are built from, against the run's snapshots. A Rename of another column, a disabled
- * block, a block's id or a recipe's note changes nothing the run reads.
+ * term, its cluster or unit column) called otherwise now, the enabled Clean blocks that work on rows, in order, each
+ * column named as loaded, or what makes a recipe the run's outcome or terms are built from, against the run's snapshots;
+ * or a unit column other than the one declared now (P2.2). A Rename of another column, a disabled block, a block's id or
+ * a recipe's note changes nothing the run reads.
  */
 export function changedSince(project: Project, dataset: Dataset, run: Run, spec: ModelSpec): { equation: boolean; data: boolean } {
+  const since = snapshotsSince(project, dataset, run, spec);
+  const unit = unitOf(run.spec);
+  return { ...since, data: since.data || (unit !== null && loadedColumn(project, dataset, run, unit) !== dataset.panel?.unit) };
+}
+
+/** The loaded column a run calls name, or undefined when no loaded column has it. */
+const loadedColumn = (project: Project, dataset: Dataset, run: Run, name: string) =>
+  dataset.meta.columns.find((c) => columnName(c.name, frameOf(project, dataset, run).clean) === name)?.name;
+
+/** changedSince whatever panel is declared now, since a declaration never changes which model a run is (P2.2). */
+function snapshotsSince(project: Project, dataset: Dataset, run: Run, spec: ModelSpec): { equation: boolean; data: boolean } {
   const clean = project.pipelines[run.pipelineHash];
   const recipes = project.recipes[run.recipeHash];
   const now = specNow(project, dataset, run);
@@ -765,7 +803,7 @@ export function sameModel(project: Project, seen: Run, run: Run): boolean {
   const seenNow = specNow(project, frame, seen);
   const cluster = (spec: ModelSpec) => (spec.se === 'cluster' ? spec.clusterBy : null);
   if (!sameValue(seenNow.estimator, run.spec.estimator) || cluster(seenNow) !== cluster(run.spec)) return false;
-  const since = changedSince(project, frame, seen, { ...seenNow, outcome: run.spec.outcome, regressors: run.spec.regressors });
+  const since = snapshotsSince(project, frame, seen, { ...seenNow, outcome: run.spec.outcome, regressors: run.spec.regressors });
   return !since.equation && !since.data;
 }
 
@@ -783,13 +821,29 @@ export function specNow(project: Project, dataset: Dataset, run: Run): ModelSpec
 }
 
 /**
+ * What the estimand's next model starts from beside its equation, run being the one on screen, which it grows from
+ * (P2.2). estimator: null on a panel until the user has chosen one there, which an OLS run made before the panel was
+ * declared doesn't say. Another estimator chosen later starts from seStart again.
+ */
+export function startingModel(project: Project, log: LogEntry[], dataset: Dataset, run: Run | null): Pick<ModelDraft, 'estimator' | 'se'> {
+  const start = seStart(dataset);
+  const kind = run?.spec.estimator.kind;
+  if (!dataset.panel) return { estimator: 'ols', se: run && kind === 'ols' ? seChoice(specNow(project, dataset, run)) : start };
+  const declared = run && panelAt(log, dataset.meta.hash, run.id);
+  if (!run || kind === undefined || (kind === 'ols' && !declared)) return { estimator: null, se: start };
+  // SEs clustered by the unit follow the declaration; a pooled OLS model clustered by another column keeps the user's.
+  const byUnit = run.spec.se === 'cluster' && (kind !== 'ols' || loadedColumn(project, dataset, run, run.spec.clusterBy) === declared?.unit);
+  return { estimator: kind, se: byUnit ? start : seChoice(specNow(project, dataset, run)) };
+}
+
+/**
  * Run identity on the data as it stands (5.10): the estimand's run whose data hasn't changed since (5.5), with the
  * same terms, estimator, SE type and rows left out, so estimating after a Rename of a column it doesn't read reopens it.
  */
 export function findRunNow(project: Project, dataset: Dataset, threadId: string, spec: ModelSpec): Run | undefined {
   return project.runs.find((r) => {
     if (r.threadId !== threadId) return false;
-    const since = changedSince(project, dataset, r, spec);
+    const since = snapshotsSince(project, dataset, r, spec);
     return !since.equation && !since.data;
   });
 }

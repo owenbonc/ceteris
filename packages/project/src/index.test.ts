@@ -25,6 +25,7 @@ import {
   noteRun,
   openSteps,
   pageComplete,
+  panelNow,
   pickDataset,
   promote,
   reach,
@@ -34,12 +35,16 @@ import {
   renameTerm,
   runName,
   sameModel,
+  seStart,
   setCard,
   setColumnRecipe,
   setColumnType,
+  setPanel,
   setReleased,
   setSource,
   specNow,
+  specToEstimate,
+  startingModel,
   threadOf,
   type ColumnType,
 } from './index';
@@ -764,12 +769,12 @@ describe('locking', () => {
 describe('a model’s estimator is part of the model (P2.2, P2.5)', () => {
   const kinds = ['ols', 'fe', 're'] as const;
   const under = (kind: (typeof kinds)[number], unit = 'married'): ModelSpec =>
-    ({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: kind === 'ols' ? { kind } : { kind, unit }, se: 'cluster', clusterBy: unit }) as ModelSpec;
+    ({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: kind === 'ols' ? { kind } : { kind, unit }, se: 'cluster', clusterBy: unit });
   const classical = (kind: 'fe' | 're'): ModelSpec => ({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind, unit: 'married' }, se: 'classical' });
   const key = { threadId: 't1', pipelineHash: hash('b'), recipeHash: hash('c') };
   /** A, B, C: pooled OLS, fixed and random effects on one equation, all clustered by the same unit. */
   const three = () => {
-    const story = new Story().dataset().estimand('t1', 2);
+    const story = new Story().dataset({ ...wage1, panel: { unit: 'married', time: null } }).estimand('t1', 2);
     for (const [i, kind] of kinds.entries()) story.apply(record(story, run('ABC'.charAt(i), [], { spec: under(kind) })));
     return story;
   };
@@ -821,6 +826,200 @@ describe('a model’s estimator is part of the model (P2.2, P2.5)', () => {
     // Classical SEs read the unit too.
     const plain = run('F', [], { spec: classical('fe') });
     expect(changedSince(project, data, plain, specNow(project, data, plain))).toEqual({ equation: false, data: true });
+  });
+});
+
+describe('a dataset’s panel (P2.2)', () => {
+  const nr = { unit: 'married', time: 'exper' };
+  const declare = (story: Story, panel: Dataset['panel'], minute = 3) => story.apply(setPanel(story.project, { dataset: hash('a'), panel, now: at(minute) }));
+
+  it('is declared, changed and removed, each logged once', () => {
+    const story = new Story().dataset();
+    declare(story, nr, 3);
+    declare(story, { ...nr, time: null }, 4);
+    // The same declaration again changes nothing.
+    declare(story, { ...nr, time: null }, 5);
+    declare(story, null, 6);
+    declare(story, null, 7);
+    expect(story.log.slice(1)).toEqual([
+      { type: 'panelChange', at: at(3), dataset: hash('a'), panel: nr },
+      { type: 'panelChange', at: at(4), dataset: hash('a'), panel: { ...nr, time: null } },
+      { type: 'panelChange', at: at(6), dataset: hash('a'), panel: null },
+    ]);
+    expect(story.project.datasets[0]?.panel).toBeNull();
+  });
+
+  it('needs two different columns the dataset has', () => {
+    const { project } = new Story().dataset();
+    const set = (panel: Dataset['panel']) => () => setPanel(project, { dataset: hash('a'), panel, now: at(3) });
+    expect(set({ unit: 'exper', time: 'exper' })).toThrow('two different columns');
+    expect(set({ unit: 'nr', time: null })).toThrow('no column nr');
+    expect(set({ unit: 'married', time: 'year' })).toThrow('no column year');
+  });
+
+  it('keeps the loaded file’s names through a Rename, and reads under today’s', () => {
+    const story = new Story().dataset();
+    declare(story, nr);
+    story.apply(changeClean(story.project, { dataset: hash('a'), clean: [rename('r1', 'married', 'person')], pipelineHash: hash('b'), now: at(4) }));
+    const [data] = story.project.datasets as [Dataset];
+    expect(data.panel).toEqual(nr);
+    expect(dataset.parse(data)).toEqual(data);
+    expect(panelNow(data)).toEqual({ unit: 'person', time: 'exper' });
+    expect(panelNow({ ...data, panel: null })).toBeNull();
+  });
+
+  it('never changes a run already made, its lock or what it is the same model as', () => {
+    const story = new Story().dataset();
+    declare(story, nr);
+    story.estimand('t1', 4);
+    const fe = (se: 'classical' | 'cluster') => ({ outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'fe', unit: 'married' }, se, ...(se === 'cluster' && { clusterBy: 'married' }) }) as ModelSpec;
+    story.apply(record(story, run('A', [], { spec: fe('cluster') })));
+    story.lock('t1', 'A', 5);
+    const { runs, threads } = story.project;
+    for (const panel of [{ unit: 'female', time: null }, null]) {
+      declare(story, panel, 6);
+      expect(story.project.runs).toBe(runs);
+      expect(story.project.threads).toBe(threads);
+      expect(sameModel(story.project, runs[0] as Run, { ...(runs[0] as Run), id: 'B' })).toBe(true);
+    }
+  });
+
+  it('says the data changed since a run whose unit column isn’t the one declared now (5.5)', () => {
+    const story = new Story().dataset();
+    declare(story, nr);
+    story.estimand('t1', 4);
+    const model = (kind: 'fe' | 're'): ModelSpec => ({ outcome: 'lwage', regressors: ['educ'], estimator: { kind, unit: 'married' }, se: 'classical' });
+    for (const kind of ['fe', 're'] as const) story.apply(record(story, run(kind, [], { spec: model(kind) })));
+    story.apply(record(story, run('ols', ['educ'])));
+    const data = (id: string) => changedSince(story.project, story.project.datasets[0] as Dataset, story.project.runs.find((r) => r.id === id) as Run, spec(['educ'])).data;
+    const all = () => ['fe', 're', 'ols'].map(data);
+    expect(all()).toEqual([false, false, false]);
+    // The time column is no part of a run.
+    declare(story, { ...nr, time: 'tenure' }, 5);
+    expect(all()).toEqual([false, false, false]);
+    declare(story, { unit: 'female', time: 'exper' }, 6);
+    expect(all()).toEqual([true, true, false]);
+    declare(story, null, 7);
+    expect(all()).toEqual([true, true, false]);
+    declare(story, nr, 8);
+    expect(all()).toEqual([false, false, false]);
+  });
+
+  describe('the next model’s estimator and SE type', () => {
+    const byUnit = { se: 'cluster', clusterBy: 'married' } as const;
+    const draft = { outcome: 'lwage', regressors: ['educ', 'exper'], se: byUnit };
+    const data = (story: Story) => story.project.datasets[0] as Dataset;
+    const start = (story: Story, id?: string) => startingModel(story.project, story.log, data(story), story.project.runs.find((r) => r.id === id) ?? null);
+    const made = (kind: 'ols' | 'fe' | 're', change: Partial<ModelSpec> = byUnit) => ({ outcome: 'lwage', regressors: ['educ'], estimator: kind === 'ols' ? { kind } : { kind, unit: 'married' }, ...change }) as ModelSpec;
+
+    it('is OLS with HC1 on a cross-section, then the SE type of the run it grows from', () => {
+      const story = new Story().dataset().estimand('t1', 2);
+      expect(start(story)).toEqual({ estimator: 'ols', se: { se: 'HC1' } });
+      story.apply(record(story, run('A', ['educ'], { spec: spec(['educ'], { se: 'cluster', clusterBy: 'female' }) })));
+      expect(start(story, 'A')).toEqual({ estimator: 'ols', se: { se: 'cluster', clusterBy: 'female' } });
+      expect(specToEstimate(data(story), { ...draft, estimator: 'ols', se: { se: 'HC1' } }, 0)).toEqual({ spec: spec(['educ', 'exper']) });
+    });
+
+    it('waits for the user’s choice on a declared panel: no estimator, so no model to estimate, and why', () => {
+      const story = new Story().dataset();
+      declare(story, nr);
+      story.estimand('t1', 4);
+      expect(start(story)).toEqual({ estimator: null, se: byUnit });
+      expect(specToEstimate(data(story), { ...draft, estimator: null }, 0)).toEqual({ refused: 'no-estimator' });
+      expect(specToEstimate(data(story), { ...draft, estimator: 'ols' }, 0)).toEqual({ spec: { ...draft, se: 'cluster', clusterBy: 'married', estimator: { kind: 'ols' } } });
+      expect(specToEstimate(data(story), { ...draft, estimator: 'fe' }, 0)).toEqual({ spec: { ...draft, se: 'cluster', clusterBy: 'married', estimator: { kind: 'fe', unit: 'married' } } });
+    });
+
+    it('starts from the estimator last chosen, by the unit declared now', () => {
+      const story = new Story().dataset();
+      declare(story, nr);
+      story.estimand('t1', 4);
+      for (const kind of ['ols', 'fe', 're'] as const) {
+        story.apply(record(story, run(kind, [], { spec: made(kind) })));
+        expect(start(story, kind)).toEqual({ estimator: kind, se: byUnit });
+      }
+      story.apply(record(story, run('plain', [], { spec: made('fe', { se: 'classical' }) })));
+      expect(start(story, 'plain')).toEqual({ estimator: 'fe', se: { se: 'classical' } });
+      story.apply(record(story, run('own', [], { spec: made('ols', { se: 'cluster', clusterBy: 'tenure' }) })));
+      declare(story, { unit: 'female', time: null }, 6);
+      // SEs by the unit follow the new declaration; those the user clustered by another column stay theirs.
+      expect(start(story, 'ols')).toEqual({ estimator: 'ols', se: { se: 'cluster', clusterBy: 'female' } });
+      expect(start(story, 'own')).toEqual({ estimator: 'ols', se: { se: 'cluster', clusterBy: 'tenure' } });
+      expect(start(story, 'fe')).toEqual({ estimator: 'fe', se: { se: 'cluster', clusterBy: 'female' } });
+      // With the panel removed every model is OLS again, and a panel model's SEs don't carry over.
+      declare(story, null, 7);
+      expect(start(story, 'fe')).toEqual({ estimator: 'ols', se: { se: 'HC1' } });
+    });
+
+    it('takes no choice from an OLS run made before the panel was declared, until the user estimates one on it', () => {
+      const story = new Story().dataset().estimand('t1', 2);
+      story.apply(record(story, run('A', ['educ'])));
+      declare(story, nr, 4);
+      expect(start(story, 'A')).toEqual({ estimator: null, se: byUnit });
+      story.apply(record(story, run('B', [], { spec: made('ols') })));
+      expect(start(story, 'B')).toEqual({ estimator: 'ols', se: byUnit });
+      // Another dataset's panel says nothing about this one's runs.
+      const other = new Story().dataset().dataset({ ...wage1, meta: { ...wage1.meta, hash: hash('f') } }).estimand('t1', 2);
+      other.apply(setPanel(other.project, { dataset: hash('f'), panel: nr, now: at(3) }));
+      other.apply(record(other, run('A', ['educ'])));
+      declare(other, nr, 4);
+      expect(start(other, 'A').estimator).toBeNull();
+    });
+
+    it('names the unit as the cleaned data does', () => {
+      const story = new Story().dataset();
+      declare(story, nr);
+      const renamed = { ...data(story), clean: [rename('r1', 'married', 'person')] };
+      expect(seStart(renamed)).toEqual({ se: 'cluster', clusterBy: 'person' });
+      expect(specToEstimate(renamed, { ...draft, se: seStart(renamed), estimator: 're' }, 0)).toMatchObject({ spec: { estimator: { kind: 're', unit: 'person' }, clusterBy: 'person' } });
+    });
+
+    it('gives fixed and random effects classical SEs or SEs clustered by the unit alone, and pooled OLS every type', () => {
+      const story = new Story().dataset();
+      declare(story, nr);
+      for (const estimator of ['fe', 're'] as const) {
+        for (const se of ['HC0', 'HC1', 'HC2', 'HC3'] as const) expect(specToEstimate(data(story), { ...draft, estimator, se: { se } }, 0)).toEqual({ refused: 'se-type' });
+        expect(specToEstimate(data(story), { ...draft, estimator, se: { se: 'cluster', clusterBy: 'female' } }, 0)).toEqual({ refused: 'se-type' });
+        expect(specToEstimate(data(story), { ...draft, estimator, se: { se: 'classical' } }, 0)).toHaveProperty('spec');
+      }
+      expect(specToEstimate(data(story), { ...draft, estimator: 'ols', se: { se: 'HC3' } }, 0)).toHaveProperty('spec');
+    });
+
+    it('refuses fixed and random effects while rows repeat a unit and period, with their count; pooled OLS doesn’t mind', () => {
+      const story = new Story().dataset();
+      declare(story, nr);
+      for (const estimator of ['fe', 're'] as const) expect(specToEstimate(data(story), { ...draft, estimator }, 6)).toEqual({ refused: 'repeated-periods', rows: 6 });
+      expect(specToEstimate(data(story), { ...draft, estimator: 'ols' }, 6)).toHaveProperty('spec');
+    });
+  });
+
+  it('names a run by its new estimator or unit beside Phase 1’s labels (5.10)', () => {
+    const story = new Story().dataset();
+    declare(story, nr);
+    story.estimand('t1', 4);
+    const model = (regressors: string[], estimator: ModelSpec['estimator'], se: Partial<ModelSpec> = { se: 'classical' }) => ({ outcome: 'lwage', regressors, estimator, ...se }) as ModelSpec;
+    const fe = { kind: 'fe', unit: 'married' } as const;
+    const re = { kind: 're', unit: 'married' } as const;
+    const byUnit = { se: 'cluster', clusterBy: 'married' } as const;
+    const runs = [
+      run('A', [], { spec: model(['educ', 'exper'], { kind: 'ols' }, byUnit) }),
+      run('B', [], { parentId: 'A', spec: model(['educ', 'exper'], fe, byUnit) }),
+      run('C', [], { parentId: 'B', spec: model(['educ', 'exper', 'tenure'], re) }),
+      run('D', [], { parentId: 'B', spec: model(['exper'], { kind: 'ols' }, byUnit) }),
+      run('E', [], { parentId: 'B', spec: model(['educ', 'exper'], { kind: 'fe', unit: 'female' }, { se: 'cluster', clusterBy: 'female' }) }),
+    ];
+    for (const r of runs) story.apply(record(story, r));
+    // The unit is read twice, by the estimator and the SEs, and its Rename is named once.
+    const renamed = run('F', [], { parentId: 'B', pipelineHash: hash('d'), spec: model(['educ', 'exper'], { kind: 'fe', unit: 'person' }, { se: 'cluster', clusterBy: 'person' }) });
+    story.apply(record(story, renamed, 526, [rename('r1', 'married', 'person')]));
+    expect(story.project.runs.map((r) => runName(story.project, r))).toEqual([
+      'educ, exper',
+      'Estimator: fixed effects',
+      '+ tenure; Estimator: random effects; SE: classical',
+      'Without educ; Estimator: pooled OLS',
+      'Unit: female; SE: clustered by female',
+      'Renamed: married → person',
+    ]);
   });
 });
 

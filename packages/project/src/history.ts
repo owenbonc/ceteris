@@ -1,6 +1,6 @@
 // What log.jsonl alone says about an estimand (5.4, 5.10): its model's label, whether it was planned, and the report's
 // count, chance and sample-change lines.
-import type { LogEntry, Thread } from '@ceteris/contracts';
+import type { LogEntry, Panel, Thread } from '@ceteris/contracts';
 import { sameRef } from './variables';
 
 /** The reported model's label (5.10). */
@@ -33,6 +33,13 @@ export const appMade = (log: LogEntry[], runId: string): boolean => {
   const runs = log.filter((e) => e.type === 'run' && e.runId === runId);
   return runs.length > 0 && runs.every((e) => e.type === 'run' && (e.standard || (e.spec.excludeRows?.length ?? 0) > 0));
 };
+
+/** The panel its dataset was declared as when the run was last estimated, or null: one row per unit, so the user chose no estimator (P2.2). */
+export function panelAt(log: LogEntry[], dataset: string, runId: string): Panel | null {
+  const run = log.findLastIndex((e) => e.type === 'run' && e.runId === runId);
+  const declared = log.slice(0, run + 1).findLast((e) => e.type === 'panelChange' && e.dataset === dataset);
+  return declared?.type === 'panelChange' ? declared.panel : null;
+}
 
 /** The estimand's entries with each undone lock left out along with its undo, so the label reads no lock whose result was never shown (rule 2). */
 export function threadLog(log: LogEntry[], threadId: string): LogEntry[] {
