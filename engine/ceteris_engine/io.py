@@ -111,7 +111,7 @@ def read_sample(name: SampleName) -> tuple[bytes, Table]:
 def column_meta(table: Table) -> list[ColumnMeta]:
     """Each column's inferred kind, the recipe it equals row by row (5.1) and its description, in the frame's column
     order. A column whose recipe is a log has the kind log."""
-    kinds = {name: _kind(table.frame[name]) for name in table.frame.columns}
+    kinds = {name: inferred_kind(table.frame[name]) for name in table.frame.columns}
     recipes = _recipes(table.frame, kinds)
     meta = []
     for name in table.frame.columns:
@@ -391,7 +391,7 @@ def _half_unit(places: np.ndarray, *, whole: float) -> np.ndarray:
     return np.where(places > 0, 0.5 * 10.0**-places, whole)
 
 
-def _kind(column: pd.Series) -> ColumnKind:
+def inferred_kind(column: pd.Series) -> ColumnKind:
     if pd.api.types.is_datetime64_any_dtype(column):
         return "date"
     values = column.dropna()

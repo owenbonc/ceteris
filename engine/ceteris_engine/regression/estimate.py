@@ -130,13 +130,14 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     return Sample(endog, exog, groups, lost)
 
 
-def collinear_error(sets: list[list[str]]) -> EngineError:
-    """The refusal of each independent set of terms in an exact linear relation (MLR.3)."""
+def collinear_error(sets: list[list[str]], *, where: str = "", assumption: str = "MLR.3") -> EngineError:
+    """The refusal of each independent set of terms in an exact linear relation, by the assumption it breaks. where:
+    said of the relation when it holds only there, such as within a panel's units."""
     return EngineError(
         "collinear",
         " ".join(
-            f"Perfectly collinear: {_named(terms)}. One is an exact combination of the others, so their separate "
-            "effects can't be estimated (MLR.3). Leave one of them out."
+            f"Perfectly collinear{where}: {_named(terms)}. One is an exact combination of the others, so their "
+            f"separate effects can't be estimated ({assumption}). Leave one of them out."
             for terms in sets
         ),
         terms=list(dict.fromkeys(term for terms in sets for term in terms)),
