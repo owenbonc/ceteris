@@ -150,7 +150,7 @@ test('Next to Model appears once the reading and the expected sign are set and N
 });
 
 // A later story, seeded through the project's own operations as projects.e2e.ts does, because the Model and Check steps
-// that estimate and lock are built in other worktrees: an estimand estimated and looked at, with one created blank before that look and one started after it.
+// that estimate and lock are built in other worktrees: an estimand estimated and looked at, with one created blank and one set before that look, and one started after it.
 const at = (minute: number) => `2026-12-13T14:${String(minute).padStart(2, '0')}:00.000Z`;
 const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
 const synthetic = (rows: string[]) => new TextEncoder().encode(`wage,educ,female\n${rows.join('\n')}\n`);
@@ -186,6 +186,8 @@ function story(): { project: Project; entries: LogEntry[] } {
   apply(addDataset(project, { dataset: dataset('second.csv', second, [{ with: sha(first), share: 0, reverse: 0 }]), now: at(2) }));
   apply(newEstimand(project, { threadId: 't1', text: 'What is the effect of education on wages?', dataset: sha(first), now: at(3) }));
   apply(newEstimand(project, { threadId: 't3', text: '', dataset: sha(first), now: at(3) }));
+  apply(newEstimand(project, { threadId: 't4', text: '', dataset: sha(first), now: at(3) }));
+  apply(editEstimand(project, { threadId: 't4', estimand: { ...threadOf(project, 't4').estimand, text: 'Do schooling’s returns fade?', outcome: { column: 'wage' }, focus: { column: 'educ' } }, now: at(3) }));
   apply(editEstimand(project, {
     threadId: 't1',
     estimand: {
@@ -239,6 +241,17 @@ test('an estimand set after another’s look says it is exploratory while it is 
   const writing = sidebar().getByRole('button', { name: /^New estimand, being written/ });
   await writing.first().click();
   await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue('');
+  await expect(page.getByRole('note')).toContainText(exploratory);
+  // Set before the look, then re-aimed after it while its question is empty.
+  await writing.nth(1).click();
+  const question = page.getByRole('textbox', { name: 'Question' });
+  await expect(page.getByRole('note')).toContainText('This estimand counts as planned');
+  await question.fill('');
+  await page.getByRole('button', { name: 'Variable of interest: educ' }).click();
+  await pickVariable(page, 'female');
+  await question.fill('Do women earn less?');
+  await question.blur();
+  await expect(page.getByRole('button', { name: 'Variable of interest: female' })).toBeVisible();
   await expect(page.getByRole('note')).toContainText(exploratory);
   // The rest of the story is about the estimand asked after the look.
   await writing.last().click();
