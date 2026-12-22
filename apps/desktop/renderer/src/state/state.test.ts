@@ -1,6 +1,6 @@
 import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectGroup, type ProjectPlace, type RecentProject, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import { EngineError, type Bridge, type Restore } from '@ceteris/engine-bridge';
-import { confirmCard, estimandMarking, lastLock, locks, modelLabel, threadLog, threadOf } from '@ceteris/project';
+import { confirmCard, datasetOf, estimandMarking, lastLock, locks, modelLabel, specToEstimate, startingModel, threadLog, threadOf } from '@ceteris/project';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -54,7 +54,7 @@ function fakeEngine() {
         const spec = payload.spec as ModelSpec;
         const hc3 = payload.smallSample ? { hc3: { se: 0.03, t: 1000, p: 1000, ci: [1000, 1001] } } : {};
         const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001], conclusion: { significant: true, borderline: payload.smallSample === true, ownSignificant: true }, ...hc3 }));
-        return { estimator: 'ols', n, df: n - coefs.length, rowsLost: {}, coefs, binary: [], r2: 1000, adjR2: 1000, f: { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length], robust: true }, seType: spec.se, mde: { value: payload.smallSample ? 0.03 : 0.02, se: 0.0074, unit: 'level' } };
+        return { estimator: spec.estimator.kind, n, df: n - coefs.length, rowsLost: {}, coefs, binary: [], r2: 1000, adjR2: 1000, f: { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length], robust: true }, seType: spec.se, mde: { value: payload.smallSample ? 0.03 : 0.02, se: 0.0074, unit: 'level' } };
       }
       case 'builtFromFocus':
         return { built: [], releasable: [] };
@@ -528,6 +528,50 @@ describe('a column’s type', () => {
   });
 });
 
+describe('a dataset’s panel (P2.2)', () => {
+  const panel = { unit: 'exper', time: 'educ' };
+
+  it('is declared, changed and removed from the store, logged each time, and survives a Rename and a reopen (P2-2)', async () => {
+    await ready();
+    const dataset = session().project.datasets[0]?.meta.hash ?? '';
+    const declared = () => session().project.datasets[0]?.panel;
+    await store.actions.setPanel(dataset, panel);
+    await store.actions.renameColumn(dataset, 'exper', 'years');
+    await store.actions.saveProject(false);
+    const { path } = session();
+    await store.actions.closeProject();
+    await store.actions.openProject(path);
+    expect(declared()).toEqual(panel);
+    await store.actions.setPanel(dataset, { ...panel, time: null });
+    await store.actions.setPanel(dataset, null);
+    expect(declared()).toBeNull();
+    expect(session().log.flatMap((e) => (e.type === 'panelChange' ? [e.panel] : []))).toEqual([panel, { ...panel, time: null }, null]);
+  });
+
+  it('estimates nothing until an estimator is chosen, and each estimator’s run starts hidden after another’s look (P2-3)', async () => {
+    const threadId = await ready();
+    const dataset = session().project.datasets[0]?.meta.hash ?? '';
+    await store.actions.setPanel(dataset, { unit: 'exper', time: null });
+    const own = () => datasetOf(session().project, dataset);
+    const start = () => startingModel(session().project, session().log, own(), store.shownRun(threadId));
+    const equation = { outcome: 'lwage', regressors: ['educ'] };
+    expect(specToEstimate(own(), { ...equation, ...start() }, 0)).toEqual({ refused: 'no-estimator' });
+    const estimate = async (estimator: 'ols' | 'fe') => {
+      const draft = specToEstimate(own(), { ...equation, ...start(), estimator }, 0);
+      if (!('spec' in draft)) throw new Error(draft.refused);
+      return store.actions.estimate(threadId, draft.spec);
+    };
+    const pooled = await estimate('ols');
+    expect(pooled.run.spec).toMatchObject({ se: 'cluster', clusterBy: 'exper' });
+    expect((await store.actions.lock(threadId, pooled.run.id, [])).visibility).toBe('revealed');
+    const fixed = await estimate('fe');
+    expect(fixed.run.id).not.toBe(pooled.run.id);
+    expect(fixed.view).toMatchObject({ visibility: 'hidden', estimator: 'fe', fit: { state: 'hidden' } });
+    expect(fixed.view.coefs.find((c) => c.term === 'educ')?.state).toBe('hidden');
+    expect(start().estimator).toBe('fe');
+  });
+});
+
 describe('the Estimand page’s release', () => {
   it('writes the release and its log entry in one action, and the tick back the same way (5.4)', async () => {
     const threadId = await ready();
@@ -842,6 +886,29 @@ describe('robustness rows', () => {
       [ofA.id, a],
       [ofB.id, b],
     ]);
+  });
+
+  it('leaves the locked result as it was when a panel’s estimator rows join it, small ones too (rule 2, P2-10)', async () => {
+    const threadId = await ready();
+    await store.actions.setPanel(session().project.datasets[0]?.meta.hash ?? '', { unit: 'exper', time: null });
+    const byUnit = { se: 'cluster', clusterBy: 'exper' } as const;
+    const model = { outcome: 'lwage', regressors: ['educ'], ...byUnit };
+    const locked = (await store.actions.estimate(threadId, { ...model, estimator: { kind: 'ols' } })).run.id;
+    const main = await store.actions.lock(threadId, locked, []);
+    const before = { run: session().project.runs[0], label: modelLabel(session().log, threadId) };
+    engine.observations(200);
+    for (const kind of ['fe', 're'] as const) {
+      const row = await alternative(threadId, locked, { ...model, estimator: { kind, unit: 'exper' } });
+      expect(row.id).not.toBe(locked);
+      await store.actions.promote(threadId, locked, row.id, true);
+    }
+    const [thread] = session().project.threads;
+    expect(thread).toMatchObject({ lockedRunId: locked, smallSample: false });
+    expect(thread?.robustness[locked]).toHaveLength(2);
+    expect(await store.actions.runView(locked)).toEqual(main);
+    expect(session().project.runs[0]).toEqual(before.run);
+    expect(modelLabel(session().log, threadId)).toEqual(before.label);
+    expect(store.shownRun(threadId)?.id).toBe(locked);
   });
 
   it('refuses an alternative when the locked run’s snapshots are missing, rather than estimating on an empty pipeline', async () => {

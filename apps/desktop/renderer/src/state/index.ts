@@ -21,6 +21,7 @@ import {
   type LookEntry,
   type ModelSpec,
   type OpenedProject,
+  type Panel,
   type PickedFile,
   type PipelineResult,
   type Project,
@@ -885,6 +886,11 @@ export const actions = {
 
   /** The Estimand page's Add a term (5.4): column is built from input too, keeping its type and form. */
   addBuiltFrom: (dataset: string, column: string, input: string): Promise<void> => edit((project) => domain.addBuiltFrom(project, { dataset, column, input })),
+
+  /** The dataset's panel in loaded-file names (P2.2); null removes it. It changes no data and no run. */
+  setPanel: async (dataset: string, panel: Panel | null): Promise<void> => {
+    await persist((project) => domain.setPanel(project, { dataset, panel, now: now() }));
+  },
 
   /** Where the dataset came from (5.1); blank removes it. */
   setSource: (dataset: string, source: string): Promise<void> => edit((project) => domain.setSource(project, { dataset, source })),
