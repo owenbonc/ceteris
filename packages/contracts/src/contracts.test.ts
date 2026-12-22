@@ -232,6 +232,7 @@ describe('the project model', () => {
       },
       { kind: 'nested', against: { runId: 'run0', spec: example86, pipelineHash: hash('b'), recipeHash: hash('c') } },
       { kind: 'hausman' },
+      { kind: 'hausman', time: 'year' },
     ];
     for (const test of tests) expect(testRequest.parse(test)).toEqual(test);
     expect(testRequest.safeParse({ kind: 'joint', terms: [] }).success).toBe(false);

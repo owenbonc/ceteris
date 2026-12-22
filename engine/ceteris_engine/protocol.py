@@ -279,7 +279,7 @@ def _run_test(p: dict[str, Any]) -> Any:
                 "bad-request",
                 "The Hausman test compares fixed and random effects, so it needs a model with one of them.",
             )
-        return panel.hausman(held.frame, spec)
+        return panel.hausman(held.frame, spec, time=test.get("time"))
     if kind != "nested" and _is_panel(spec):
         return panel.run_test(held.frame, spec, test, smaller=None)
     if kind in DIAGNOSTICS:
@@ -501,7 +501,7 @@ _TESTS: dict[str, dict[str, _Shape]] = {kind: {} for kind in DIAGNOSTICS} | {
     "restrictions": {"restrictions": _Each({"combination": _COMBINATION, "value": _NUMBER})},
     # The nested run's spec gets _spec's own checks where it is used.
     "nested": {"against": {"runId": _NAME, "spec": {}, "pipelineHash": _HASH, "recipeHash": _HASH}},
-    "hausman": {},
+    "hausman": {"time?": _NAME},
 }
 _ESTIMATORS: dict[str, dict[str, _Shape]] = {"ols": {}, "fe": {"unit": _NAME}, "re": {"unit": _NAME}}
 _PANEL: _Shape = {"unit": _NAME, "time": _Is(lambda value: value is None or _NAME.ok(value), "a column's name or null")}

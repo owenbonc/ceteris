@@ -189,6 +189,7 @@ FE = SPEC | {"estimator": {"kind": "fe", "unit": "nr"}, "se": "cluster", "cluste
         ("diagnose", {"spec": SPEC | {"estimator": {"kind": "2sls"}}}, "estimator.kind"),
         ("diagnose", {"spec": FE | {"estimator": {"kind": "fe"}}}, "estimator.unit"),
         ("diagnose", {"spec": FE | {"clusterBy": "year"}}, "se"),
+        ("runTest", ASKED | {"spec": FE, "test": {"kind": "hausman", "time": 1980}}, "test.time"),
         ("diagnose", {"spec": SPEC | {"estimator": {"kind": "re", "unit": "nr"}}}, "se"),
         ("healthCheck", {}, "panel"),
         ("healthCheck", {"panel": {"unit": "nr", "time": 1980}}, "panel.time"),

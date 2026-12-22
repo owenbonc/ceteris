@@ -54,7 +54,7 @@ def run_test(frame: pd.DataFrame, spec: ModelSpec, test: TestRequest, *, smaller
     raise _not_implemented("tests on a fixed or random effects model")
 
 
-def hausman(frame: pd.DataFrame, spec: ModelSpec) -> TestResult:
+def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestResult:
     """Whether the fixed and random effects estimates differ, on either one's spec. statistic, df (two numbers) and p:
     the robust test, a Wald F under SEs clustered by unit of the regressors' unit averages added to the random effects
     model; textbook: {statistic, df, p} of the chi-squared on the classical estimates, or {unavailable: why}.
