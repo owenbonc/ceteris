@@ -3,6 +3,7 @@
 // following the current run's tests (criterion 10), the lock and Why switch (criterion 8, 4.3), the reasoning cards'
 // content (criterion 13) and MLR.2's cluster suggestion (criterion 24).
 import { channels, type Channel, type LogEntry, type ModelSpec, type Project, type RunView, type TestRequest } from '@ceteris/contracts';
+import { draftOf } from '@ceteris/project';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -210,7 +211,7 @@ async function ready(): Promise<string> {
     reading: 'causal',
     expected: { sign: '+', at: '2026-12-13T09:00:00.000Z' },
   });
-  await store.actions.estimate(threadId, model([focus, 'exper', 'tenure']));
+  await store.actions.estimate(threadId, draftOf(model([focus, 'exper', 'tenure'])));
   return threadId;
 }
 
@@ -339,7 +340,7 @@ describe('Check', () => {
     expect(sentRecipes[0]).toEqual({ lwage: { kind: 'log', inputs: ['wage'], params: {} }, leduc: { kind: 'log', inputs: ['educ'], params: {} } });
     for (const [answer, words] of readings) {
       mde = answer;
-      await store.actions.estimate(threadId, { ...model(['educ', 'exper', 'tenure']), se: answer.unit === 'level' ? 'HC1' : answer.unit === 'percent' ? 'HC0' : answer.unit === 'elasticity' ? 'HC2' : 'HC3' });
+      await store.actions.estimate(threadId, draftOf({ ...model(['educ', 'exper', 'tenure']), se: answer.unit === 'level' ? 'HC1' : answer.unit === 'percent' ? 'HC0' : answer.unit === 'elasticity' ? 'HC2' : 'HC3' }));
       const { unmount } = show(threadId);
       await settled();
       expect(mdeRows()[0]).toEqual(['Smallest detectable effect', words]);
@@ -350,13 +351,13 @@ describe('Check', () => {
     await store.actions.changeTerms(hash, () => [{ id: 'sq', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } }]);
     // A binary column held is read at its share.
     mde = { value: 2.0723456, se: 0.0131, unit: 'percent', at: { educ: 12.5634, female: 0.4791 } };
-    await store.actions.estimate(threadId, model(['educ', 'educsq', 'female']));
+    await store.actions.estimate(threadId, draftOf(model(['educ', 'educsq', 'female'])));
     const both = show(threadId);
     await settled();
     expect(bar()).toContain('about 2.07% of wage per one more educ, at the average educ (12.563) and the share of female (0.479)');
     both.unmount();
     mde = { value: 2.0723456, se: 0.0131, unit: 'percent', at: { educ: 12.5634 } };
-    await store.actions.estimate(threadId, model(['educ', 'educsq', 'exper']));
+    await store.actions.estimate(threadId, draftOf(model(['educ', 'educsq', 'exper'])));
     show(threadId);
     await settled();
     expect(bar()).toContain('about 2.07% of wage per one more educ, at the average educ (12.563)');
@@ -416,7 +417,7 @@ describe('Check', () => {
     first.unmount();
 
     p = { reset: { p: 0.003, rejects: true }, breuschPagan: { p: 0.3, rejects: false }, white: { p: 0.4, rejects: false }, jarqueBera: { p: 0.6, rejects: false } };
-    await store.actions.estimate(threadId, model(['educ', 'exper']));
+    await store.actions.estimate(threadId, draftOf(model(['educ', 'exper'])));
     show(threadId);
     await settled();
     expect(statusOf('MLR.1 Linear')).toBe('Violated');
@@ -459,7 +460,7 @@ describe('Check', () => {
 
     // P2.1: classical SEs with no HC3 column mean 250 rows or more, so the tests rest on large-sample results.
     await store.actions.unlock(threadId);
-    await store.actions.estimate(threadId, { ...model(['educ', 'exper']), se: 'classical' });
+    await store.actions.estimate(threadId, draftOf({ ...model(['educ', 'exper']), se: 'classical' }));
     show(threadId);
     await settled();
     expect(statusOf('MLR.6 Normality')).toBe('Looks fine');
@@ -472,7 +473,7 @@ describe('Check', () => {
     n = 120;
     p = { jarqueBera: { p: 0.0001, rejects: true } };
     const threadId = await ready();
-    await store.actions.estimate(threadId, { ...model(['educ', 'exper']), se: 'classical' });
+    await store.actions.estimate(threadId, draftOf({ ...model(['educ', 'exper']), se: 'classical' }));
     show(threadId);
     await settled();
     expect(statusOf('MLR.6 Normality')).toBe('Looks fine');
@@ -509,7 +510,7 @@ describe('Check', () => {
     n = 120;
     p = { breuschPagan: { p: 0.01, rejects: true } };
     const threadId = await ready();
-    await store.actions.estimate(threadId, { ...model(['educ', 'exper']), se: 'classical' });
+    await store.actions.estimate(threadId, draftOf({ ...model(['educ', 'exper']), se: 'classical' }));
     show(threadId);
     await settled();
     expect(statusOf('MLR.5 Homo')).toBe('Violated');
@@ -631,7 +632,7 @@ describe('Check', () => {
 
     // Changing the model unlocks it; locking the new one, after the first look, asks why and names the label it would get.
     await store.actions.unlock(threadId);
-    await store.actions.estimate(threadId, model(['educ', 'exper']));
+    await store.actions.estimate(threadId, draftOf(model(['educ', 'exper'])));
     show(threadId);
     await settled();
     await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
@@ -657,7 +658,7 @@ describe('Check', () => {
     const threadId = await ready();
     await store.actions.lock(threadId, store.shownRun(threadId)?.id ?? '', []);
     await store.actions.unlock(threadId);
-    await store.actions.estimate(threadId, model(['educ', 'exper']));
+    await store.actions.estimate(threadId, draftOf(model(['educ', 'exper'])));
     const now = new Date(Date.parse(lookedAt) + daysLater * 86_400_000);
     vi.setSystemTime(now);
     show(threadId);
@@ -673,7 +674,7 @@ describe('Check', () => {
     const a = store.shownRun(threadId)?.id ?? '';
     await store.actions.lock(threadId, a, []);
     await store.actions.unlock(threadId);
-    const b = (await store.actions.estimate(threadId, model(['educ', 'exper']))).run.id;
+    const b = (await store.actions.estimate(threadId, draftOf(model(['educ', 'exper'])))).run.id;
     await store.actions.lock(threadId, b, []);
     await store.actions.unlock(threadId);
     store.actions.showRun(threadId, a);
@@ -733,7 +734,7 @@ describe('Check', () => {
     const a = store.shownRun(threadId)?.id ?? '';
     await store.actions.lock(threadId, a, []);
     await store.actions.unlock(threadId);
-    await store.actions.estimate(threadId, model(['educ', 'exper']));
+    await store.actions.estimate(threadId, draftOf(model(['educ', 'exper'])));
     show(threadId);
     await settled();
     vi.spyOn(store.actions, 'lock').mockRejectedValueOnce(new Error('The disk is full.'));
@@ -913,7 +914,7 @@ describe('Check', () => {
   test('Check shows and locks the run on screen: after relocking an earlier run and unlocking, it stays on that run', async () => {
     const threadId = await ready();
     const a = store.shownRun(threadId)?.id ?? '';
-    await store.actions.estimate(threadId, model(['educ', 'exper']));
+    await store.actions.estimate(threadId, draftOf(model(['educ', 'exper'])));
     await store.actions.lock(threadId, a, []);
     await store.actions.unlock(threadId);
     const lock = vi.spyOn(store.actions, 'lock');
@@ -933,10 +934,10 @@ describe('Check', () => {
   test('when Model reopens an earlier run, Check follows it', async () => {
     const threadId = await ready();
     const a = store.shownRun(threadId)?.id ?? '';
-    await store.actions.estimate(threadId, model(['educ', 'exper']));
+    await store.actions.estimate(threadId, draftOf(model(['educ', 'exper'])));
     show(threadId);
     await settled();
-    await act(() => store.actions.estimate(threadId, model(['educ', 'exper', 'tenure'])));
+    await act(() => store.actions.estimate(threadId, draftOf(model(['educ', 'exper', 'tenure']))));
     await settled();
     const lock = vi.spyOn(store.actions, 'lock');
     const user = userEvent.setup();
@@ -972,7 +973,7 @@ describe('Check', () => {
     const { promise, resolve: release } = Promise.withResolvers<undefined>();
     writing = promise;
     n = 200;
-    const estimated = store.actions.estimate(threadId, model(['educ']));
+    const estimated = store.actions.estimate(threadId, draftOf(model(['educ'])));
     await waitFor(() => {
       expect(bar()).toContain('(HC3)');
     });
@@ -1131,7 +1132,7 @@ describe('Check', () => {
 
   test('rule 7: an untestable card’s verdict says what the user answered, never that the data found nothing wrong', async () => {
     const threadId = await ready();
-    await store.actions.estimate(threadId, model(['educ', 'exper']));
+    await store.actions.estimate(threadId, draftOf(model(['educ', 'exper'])));
     show(threadId);
     await settled();
     const user = userEvent.setup();
@@ -1154,7 +1155,7 @@ describe('Check', () => {
 
   test('rule 7: the Selection verdict never says there is no selection to worry about while rows may be missing for a reason', async () => {
     const threadId = await ready();
-    await store.actions.estimate(threadId, model(['educ', 'exper']));
+    await store.actions.estimate(threadId, draftOf(model(['educ', 'exper'])));
     show(threadId);
     await settled();
     const user = userEvent.setup();
@@ -1191,7 +1192,7 @@ describe('Check', () => {
   test('5.6: Bad controls never lists a column the data show is built from the variable of interest, with no recipe recorded (rule 5, 5.1)', async () => {
     inferred = ['tenure'];
     const threadId = await ready();
-    await store.actions.estimate(threadId, model(['educ', 'exper', 'tenure']));
+    await store.actions.estimate(threadId, draftOf(model(['educ', 'exper', 'tenure'])));
     show(threadId);
     await settled();
     const user = userEvent.setup();
@@ -1207,7 +1208,7 @@ describe('Check', () => {
   test('5.6: Bad controls asks once per variable, and a control answered Maybe or Unsure can be marked debatable', async () => {
     const threadId = await ready();
     await store.actions.changeTerms(hash, () => [{ id: 'sq', name: 'expersq', kind: 'power', inputs: ['exper'], params: { power: 2 } }]);
-    await store.actions.estimate(threadId, model(['educ', 'exper', 'expersq', 'tenure', 'leduc']));
+    await store.actions.estimate(threadId, draftOf(model(['educ', 'exper', 'expersq', 'tenure', 'leduc'])));
     show(threadId);
     await settled();
     const user = userEvent.setup();

@@ -4,7 +4,7 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, LogEntry, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
-import { appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, frameOf, lastLock, refOf, runName, sameRef, sameValue, specNow, variableName } from '@ceteris/project';
+import { appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, frameOf, lastLock, refOf, runName, sameRef, sameValue, specNow, specToEstimate, startingModel, variableName, type ModelDraft } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, useSession, useShownRun } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
@@ -123,14 +123,15 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   // The draft names its cluster column as loaded, so a Rename since leaves it on the same column.
   const loaded = (choice: SeChoice): SeChoice =>
     choice.se === 'cluster' ? { se: 'cluster', clusterBy: dataset.meta.columns.find((c) => columnName(c.name, dataset.clean) === choice.clusterBy)?.name ?? choice.clusterBy } : choice;
-  const [draftSe, setDraftSe] = useDraft<SeChoice>(key, 'se', loaded(runNow ? choiceOf(runNow) : { se: 'HC1' }));
+  const start = startingModel(project, log, dataset, run);
+  const [draftSe, setDraftSe] = useDraft<SeChoice>(key, 'se', loaded(start.se));
   const se: SeChoice = draftSe.se === 'cluster' ? { se: 'cluster', clusterBy: columnName(draftSe.clusterBy, dataset.clean) } : draftSe;
   const setSe = (choice: SeChoice) => {
     setDraftSe(loaded(choice));
   };
   if (!current(line) && !sameValue(line, fresh)) {
     setLine(fresh);
-    setSe(runNow ? choiceOf(runNow) : { se: 'HC1' });
+    setSe(start.se);
   }
   const [classical, setClassical] = useDraft(key, 'classical', false);
   const [compared, setCompared] = useDraft<string[] | null>(key, 'compare', null);
@@ -170,8 +171,14 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
 
   const estimated = runs.length > 0 && run !== null;
-  const specOf = (regressors: string[], choice: SeChoice): ModelSpec => ({ outcome, regressors, estimator: { kind: 'ols' }, ...choice });
-  const since = run && changedSince(project, dataset, run, specOf(terms, se));
+  const draftWith = (regressors: string[], choice: SeChoice): ModelDraft => ({ outcome, regressors, estimator: start.estimator, se: choice });
+  /** A draft that makes no model yet is another equation than any run's. */
+  const changedFrom = (r: Run, regressors: string[], choice: SeChoice) => {
+    const made = specToEstimate(dataset, draftWith(regressors, choice), 0);
+    if ('spec' in made) return changedSince(project, dataset, r, made.spec);
+    return { equation: true, data: changedSince(project, dataset, r, specNow(project, dataset, r)).data };
+  };
+  const since = run && changedFrom(run, terms, se);
   const stale = !since || since.equation || since.data;
   const shown = view?.runId === run?.id ? view : null;
   const chip = useRef<HTMLButtonElement>(null);
@@ -241,7 +248,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
 
   /** Changing a locked model unlocks it (4.3); reordering keeps the same model. */
   const changed = (nextTerms: string[], nextSe: SeChoice) => {
-    if (locked && changedSince(project, dataset, locked, specOf(nextTerms, nextSe)).equation) attempt(actions.unlock(thread.id));
+    if (locked && changedFrom(locked, nextTerms, nextSe).equation) attempt(actions.unlock(thread.id));
   };
   const setModel = (next: string[]) => {
     latestTerms.current = next;
@@ -284,9 +291,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     if (first && card.current) top.current = card.current.getBoundingClientRect().top;
     setBusy(true);
     try {
-      const spec = specOf(regressors, choice);
-      const result = await actions.estimate(thread.id, spec, run?.id);
-      const moved = locked && changedSince(project, dataset, locked, spec);
+      const result = await actions.estimate(thread.id, draftWith(regressors, choice), run?.id);
+      const moved = locked && changedFrom(locked, regressors, choice);
       if (moved && (moved.data || (changes && moved.equation))) {
         await actions.unlock(thread.id);
         actions.showRun(thread.id, result.run.id);

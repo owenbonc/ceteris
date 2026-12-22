@@ -34,6 +34,18 @@ describe('Test the difference (5.5)', () => {
       why: 'The runs have the same terms: only the SE type differs, so there is no difference to test.',
     });
   });
+
+  test('runs under different estimators or units say so, never that only the SE type differs (P2.2)', () => {
+    const terms = ['educ', 'exper'];
+    const under = (kind: 'fe' | 're', unit = 'nr') => run(kind, terms, { estimator: { kind, unit }, se: 'cluster', clusterBy: unit });
+    expect(difference(run('a', terms), under('fe'))).toEqual({
+      why: 'The runs use different estimators (pooled OLS and fixed effects), so no F test compares them.',
+    });
+    expect(difference(under('re'), under('fe'))).toEqual({
+      why: 'The runs use different estimators (random effects and fixed effects), so no F test compares them.',
+    });
+    expect(difference(under('fe'), under('fe', 'firm'))).toEqual({ why: 'The runs have different units (nr and firm), so no F test compares them.' });
+  });
 });
 
 describe('the variable of interest in a run', () => {

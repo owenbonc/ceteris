@@ -10,10 +10,12 @@ import {
   type ChannelOutput,
   type CleanBlock,
   type ColumnRecipe,
+  type Dataset,
   type DatasetMeta,
   type DatasetStep,
   type Estimand,
   type EstimandStep,
+  type FrameKey,
   type HelperRequest,
   type HelperView,
   type InitResult,
@@ -604,6 +606,15 @@ async function started({ question, dataset, groupId }: StartInput): Promise<void
   });
 }
 
+/** The one way a draft becomes a model to estimate (P2.2): fixed and random effects only once the engine finds no repeated unit and period. */
+async function specOn(dataset: Pick<Dataset, 'panel' | 'clean'>, key: FrameKey, draft: domain.ModelDraft): Promise<ModelSpec> {
+  const panel = domain.panelNow(dataset);
+  const periods = panel?.time && draft.estimator !== 'ols' ? (await engine.request('panelShape', { key, panel })).periods : null;
+  const made = domain.specToEstimate(dataset, draft, periods?.repeats.count ?? 0);
+  if ('refused' in made) throw new domain.DraftRefusedError(made);
+  return made.spec;
+}
+
 export const actions = {
   navigate(route: Route): void {
     set({ route });
@@ -887,10 +898,21 @@ export const actions = {
   /** The Estimand page's Add a term (5.4): column is built from input too, keeping its type and form. */
   addBuiltFrom: (dataset: string, column: string, input: string): Promise<void> => edit((project) => domain.addBuiltFrom(project, { dataset, column, input })),
 
-  /** The dataset's panel in loaded-file names (P2.2); null removes it. It changes no data and no run. */
-  setPanel: async (dataset: string, panel: Panel | null): Promise<void> => {
-    await persist((project) => domain.setPanel(project, { dataset, panel, now: now() }));
-  },
+  /**
+   * The dataset's panel in loaded-file names (P2.2); null removes it. It changes no data and no run. Fails with nothing
+   * stored when the engine can't read the time column as a time.
+   */
+  setPanel: (dataset: string, panel: Panel | null): Promise<void> =>
+    queued(async () => {
+      const change = domain.setPanel(current().project, { dataset, panel, now: now() });
+      const { clean, terms } = domain.datasetOf(change.project, dataset);
+      const declared = domain.panelNow({ clean, panel });
+      if (declared?.time) {
+        const { pipelineHash, recipeHash } = await engine.request('applyPipeline', { dataset, clean, terms });
+        await engine.request('panelShape', { key: { dataset, pipeline: pipelineHash, recipes: recipeHash }, panel: declared });
+      }
+      await save(change);
+    }),
 
   /** Where the dataset came from (5.1); blank removes it. */
   setSource: (dataset: string, source: string): Promise<void> => edit((project) => domain.setSource(project, { dataset, source })),
@@ -949,17 +971,21 @@ export const actions = {
    * new run and no new look (5.10), except that one the app made for a standard robustness row becomes the user's, as a new
    * run would (5.10). Estimating never unlocks: Model unlocks a locked estimand when its equation or data changes. warnings:
    * the engine's notes on the built terms, such as rows a log left out (5.5); reopened: an existing run came back.
+   * Fails with DraftRefusedError when the draft makes no model.
    */
-  async estimate(threadId: string, spec: ModelSpec, parentId?: string): Promise<{ run: Run; view: RunView; warnings: string[]; reopened: boolean }> {
+  async estimate(threadId: string, draft: domain.ModelDraft, parentId?: string): Promise<{ run: Run; view: RunView; warnings: string[]; reopened: boolean }> {
     const { dataset } = domain.threadOf(current().project, threadId);
     if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
     const own = domain.datasetOf(current().project, dataset);
     const { clean, terms } = own;
     const { pipelineHash, recipeHash, warnings } = await engine.request('applyPipeline', { dataset, clean, terms });
+    const spec = await specOn(own, { dataset, pipeline: pipelineHash, recipes: recipeHash }, draft);
     const key = { threadId, spec, pipelineHash, recipeHash };
     const existing = domain.findRunNow(current().project, own, threadId, spec);
     if (existing && !domain.appMade(current().log, existing.id)) {
       const view = await theBridge().estimate(current().project, existing.id);
+      // Logged again after the declaration, so the choice of pooled OLS on the panel is on record (P2.2).
+      if (own.panel && !domain.panelAt(current().log, dataset, existing.id)) await persist((latest) => domain.claimRun(latest, { runId: existing.id, n: view.n, now: now() }));
       show(threadId, existing.id);
       return { run: existing, view, warnings, reopened: true };
     }
@@ -991,7 +1017,7 @@ export const actions = {
    * run with the same spec and snapshots reopens. standard: the app makes it for a standard row, which the log records.
    * null, with nothing kept, once lockedId is no longer the locked model.
    */
-  async estimateAlternative(threadId: string, lockedId: string, spec: ModelSpec, standard?: true): Promise<Run | null> {
+  async estimateAlternative(threadId: string, lockedId: string, alternative: ModelSpec, standard?: true): Promise<Run | null> {
     const stale = (project: Project) => domain.threadOf(project, threadId).lockedRunId !== lockedId;
     if (stale(current().project)) return null;
     const locked = current().project.runs.find((r) => r.id === lockedId);
@@ -1000,6 +1026,11 @@ export const actions = {
     const clean = current().project.pipelines[pipelineHash];
     const terms = current().project.recipes[recipeHash];
     if (!clean || !terms) throw new Error('The project has lost the snapshots of the locked model’s Clean pipeline or term recipes, so no row can be estimated on its data.');
+    const { dataset } = domain.threadOf(current().project, threadId);
+    if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
+    const panel = domain.panelOf({ clean, panel: domain.datasetOf(current().project, dataset).panel }, alternative);
+    // panelOf's names are the snapshots' own, so no Rename is left to apply.
+    const spec = await specOn({ panel, clean: [] }, { dataset, pipeline: pipelineHash, recipes: recipeHash }, domain.draftOf(alternative));
     const key = { threadId, spec, pipelineHash, recipeHash };
     const existing = domain.findRun(current().project, key);
     if (existing) return existing;

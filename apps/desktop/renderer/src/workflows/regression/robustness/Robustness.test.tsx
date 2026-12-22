@@ -2,6 +2,7 @@
 // Robustness over the real store and bridge, the engine faked: rows appear only through actions.promote (criterion 7),
 // the standard rows are filled in when it first opens and only once, no row changes the locked result or its rule
 // (rule 2, rule 10), and the summary counts (criterion 14).
+import { draftOf } from '@ceteris/project';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -48,8 +49,8 @@ const promotions = () => state.log.filter((e) => e.type === 'robustness');
 /** An earlier run without tenure (never looked at), then the main model, locked. */
 async function locked(): Promise<{ threadId: string; earlier: string; main: string }> {
   const threadId = await ready(kit);
-  const earlier = (await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'exper'] })).run.id;
-  const main = (await kit.store.actions.estimate(threadId, MAIN)).run.id;
+  const earlier = (await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'] }))).run.id;
+  const main = (await kit.store.actions.estimate(threadId, draftOf(MAIN))).run.id;
   await kit.store.actions.lock(threadId, main, []);
   return { threadId, earlier, main };
 }
@@ -76,7 +77,7 @@ async function filled(threadId: string, rows: number) {
 describe('Robustness', () => {
   test('criterion 7: with no locked run there is no table; a run from History becomes a row only through actions.promote, which logs its look once', async () => {
     const threadId = await ready(kit);
-    await kit.store.actions.estimate(threadId, MAIN);
+    await kit.store.actions.estimate(threadId, draftOf(MAIN));
     const none = showRobustness(threadId);
     await settle();
     expect(screen.getByText('No locked model')).toBeTruthy();
@@ -235,7 +236,7 @@ describe('Robustness', () => {
     const rowsOfA = state.written?.threads[0]?.robustness[main]?.map((row) => row.runId) ?? [];
     first.unmount();
 
-    const b = (await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'exper', 'tenure', 'female'] })).run.id;
+    const b = (await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper', 'tenure', 'female'] }))).run.id;
     await kit.store.actions.lock(threadId, b, []);
     const second = await filled(threadId, 5);
     expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3', 'Without 2 influential points']);

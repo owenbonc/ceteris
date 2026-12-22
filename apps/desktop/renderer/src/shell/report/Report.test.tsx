@@ -3,6 +3,7 @@
 // them and in the exported file (criterion 7), the label story of criterion 9, sample changes (criterion 3), and
 // comparing, promoting and naming runs (criterion 15).
 import { channels, type Channel, type ModelSpec, type Project } from '@ceteris/contracts';
+import { draftOf } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -207,7 +208,7 @@ async function ready(): Promise<string> {
 }
 
 const run = async (threadId: string, regressors: string[], parentId?: string, se: 'classical' | 'HC0' | 'HC1' | 'HC2' = 'HC1') =>
-  (await store.actions.estimate(threadId, { outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se }, parentId)).run.id;
+  (await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se }), parentId)).run.id;
 
 const wrap = (threadId: string, node: React.ReactNode) => (
   <ui.TipProvider>
@@ -272,12 +273,12 @@ describe('History', () => {
     const r1 = await run(threadId, ['educ']);
     const r2 = await run(threadId, ['educ', 'exper'], r1);
     const view = render(<History threadId={threadId} current={r2} />);
-    const again = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' }, se: 'HC1' }, r2);
+    const again = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' }, se: 'HC1' }), r2);
     expect(again.run.id).toBe(r1);
     view.rerender(<History threadId={threadId} current={again.run.id} reopened={again.reopened} />);
     expect(screen.getByText(/Run 1 · current · reopened/)).toBeTruthy();
     expect(screen.getByText('Reopened Run 1: the same model, so nothing was run again.')).toBeTruthy();
-    const r3 = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: 'ols' }, se: 'HC1' }, r1);
+    const r3 = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: 'ols' }, se: 'HC1' }), r1);
     view.rerender(<History threadId={threadId} current={r3.run.id} reopened={r3.reopened} />);
     expect(screen.getByText(/Run 3 · current/).textContent).not.toContain('reopened');
     expect(screen.queryByText(/reopened/)).toBeNull();

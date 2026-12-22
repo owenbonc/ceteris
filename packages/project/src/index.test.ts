@@ -47,6 +47,7 @@ import {
   startingModel,
   threadOf,
   type ColumnType,
+  type ModelDraft,
 } from './index';
 
 const spec = (regressors: string[], change: Partial<ModelSpec> = {}): ModelSpec => ({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1', ...change }) as ModelSpec;
@@ -908,6 +909,33 @@ describe('a dataset’s panel (P2.2)', () => {
     expect(all()).toEqual([false, false, false]);
   });
 
+  it('says only the data changed when the next model just follows the new declaration, under either SE type (P2.2)', () => {
+    const story = new Story().dataset();
+    declare(story, nr);
+    story.estimand('t1', 4);
+    const model = (kind: 'fe' | 're', se: Partial<ModelSpec>) => ({ outcome: 'lwage', regressors: ['educ'], estimator: { kind, unit: 'married' }, ...se }) as ModelSpec;
+    const byUnit = { se: 'cluster', clusterBy: 'married' } as const;
+    for (const kind of ['fe', 're'] as const) {
+      story.apply(record(story, run(kind, [], { spec: model(kind, byUnit) })));
+      story.apply(record(story, run(`${kind}-classical`, [], { spec: model(kind, { se: 'classical' }) })));
+    }
+    declare(story, { unit: 'female', time: 'exper' }, 6);
+    const [data] = story.project.datasets as [Dataset];
+    for (const made of story.project.runs) {
+      const since = (change: Partial<ModelDraft> = {}) => {
+        const draft = specToEstimate(data, { outcome: 'lwage', regressors: ['educ'], ...startingModel(story.project, story.log, data, made), ...change }, 0);
+        if (!('spec' in draft)) throw new Error(draft.refused);
+        expect(findRunNow(story.project, data, 't1', draft.spec)).toBeUndefined();
+        return changedSince(story.project, data, made, draft.spec);
+      };
+      expect(since()).toEqual({ equation: false, data: true });
+      // What the user changes beside it still counts: a term, the estimator, the SE type.
+      expect(since({ regressors: ['educ', 'tenure'] })).toEqual({ equation: true, data: true });
+      expect(since({ estimator: made.spec.estimator.kind === 'fe' ? 're' : 'fe' })).toEqual({ equation: true, data: true });
+      expect(since({ se: made.spec.se === 'cluster' ? { se: 'classical' } : seStart(data) })).toEqual({ equation: true, data: true });
+    }
+  });
+
   describe('the next model’s estimator and SE type', () => {
     const byUnit = { se: 'cluster', clusterBy: 'married' } as const;
     const draft = { outcome: 'lwage', regressors: ['educ', 'exper'], se: byUnit };
@@ -986,6 +1014,12 @@ describe('a dataset’s panel (P2.2)', () => {
         expect(specToEstimate(data(story), { ...draft, estimator, se: { se: 'classical' } }, 0)).toHaveProperty('spec');
       }
       expect(specToEstimate(data(story), { ...draft, estimator: 'ols', se: { se: 'HC3' } }, 0)).toHaveProperty('spec');
+    });
+
+    it('refuses fixed and random effects with no declared panel, never making them OLS', () => {
+      const story = new Story().dataset();
+      for (const estimator of ['fe', 're'] as const) expect(specToEstimate(data(story), { ...draft, estimator }, 0)).toEqual({ refused: 'no-panel' });
+      expect(specToEstimate(data(story), { ...draft, estimator: 'ols' }, 0)).toHaveProperty('spec');
     });
 
     it('refuses fixed and random effects while rows repeat a unit and period, with their count; pooled OLS doesn’t mind', () => {

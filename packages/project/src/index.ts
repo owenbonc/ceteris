@@ -24,13 +24,28 @@ import {
   type VariableRef,
 } from '@ceteris/contracts';
 import { appMade } from './history';
-import { ESTIMATORS, unitChanged, unitOf } from './panel';
+import { ESTIMATORS, underUnit, unitChanged, unitOf } from './panel';
 import { datasetOf, sameValue, unchanged, updateDataset, type Change } from './project';
 import { columnName, frameOf, refOf, sameRef, specNow, termNames } from './variables';
 
 export { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, hiddenFrom, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
 export { datasetOf, sameValue, type Change } from './project';
-export { panelNow, seStart, setPanel, specToEstimate, startingModel, type DraftSpec, type ModelDraft, type SeChoice } from './panel';
+export {
+  DraftRefusedError,
+  ESTIMATORS,
+  draftOf,
+  panelNow,
+  panelOf,
+  seStart,
+  setPanel,
+  specToEstimate,
+  startingModel,
+  unitOf,
+  type DraftRefusal,
+  type DraftSpec,
+  type ModelDraft,
+  type SeChoice,
+} from './panel';
 export { datasetLabel, projectStage, projectSummary } from './summary';
 export {
   appMade,
@@ -40,6 +55,7 @@ export {
   estimandMarking,
   locks,
   modelLabel,
+  panelAt,
   sampleChanges,
   threadLog,
   type EstimandMarking,
@@ -616,8 +632,9 @@ export function recordRun(
 }
 
 /**
- * The user estimates a run the app made for a standard row: it becomes theirs, logged again without the standard flag,
- * and its observation count n applies rule 10 as for a new run (5.10).
+ * The user estimates a run again and it is logged again. One the app made for a standard row becomes theirs, without the
+ * standard flag, and its observation count n applies rule 10 as for a new run (5.10); one made before the dataset was
+ * declared a panel now records the choice of pooled OLS on it (P2.2).
  */
 export function claimRun(project: Project, { runId, n, now }: { runId: string; n: number; now: string }): Change {
   const run = project.runs.find((r) => r.id === runId);
@@ -697,8 +714,10 @@ function recipesRead(dataset: Dataset, names: string[]): Record<string, unknown>
  * a recipe's note changes nothing the run reads.
  */
 export function changedSince(project: Project, dataset: Dataset, run: Run, spec: ModelSpec): { equation: boolean; data: boolean } {
-  const since = snapshotsSince(project, dataset, run, spec);
-  return { ...since, data: since.data || unitChanged(project, dataset, run) };
+  const { estimator } = specNow(project, dataset, run);
+  if (estimator.kind === 'ols' || !unitChanged(project, dataset, run)) return snapshotsSince(project, dataset, run, spec);
+  // The unit is the dataset's, so a model that only follows its new declaration has the same equation.
+  return { equation: snapshotsSince(project, dataset, run, underUnit(spec, estimator.unit)).equation, data: true };
 }
 
 /** changedSince whatever panel is declared now, since a declaration never changes which model a run is (P2.2). */

@@ -2,6 +2,7 @@
 // Model over the real store and bridge, with the engine's far side faked: rule 5 in the page (criterion 7), building by
 // keyboard (criterion 4), the HC3 column (criterion 6) and the specification test builder's terms.
 import { channels, type Channel, type CleanBlock, type FrameKey, type ModelSpec, type Project, type TestRequest } from '@ceteris/contracts';
+import { draftOf } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createHash } from 'node:crypto';
@@ -1078,8 +1079,8 @@ describe('Model', () => {
   test('Model shows the run on screen the store holds: after relocking an earlier run and unlocking, that run', async () => {
     const threadId = await ready();
     const spec = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1' });
-    const a = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
-    await store.actions.estimate(threadId, spec(['educ', 'exper', 'tenure']));
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run.id;
+    await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper', 'tenure'])));
     await store.actions.lock(threadId, a, []);
     await store.actions.unlock(threadId);
     show(threadId);
@@ -1089,7 +1090,7 @@ describe('Model', () => {
   test('History’s start from a row the app made brings back its equation beside the locked model, never the row itself (5.6, rule 3)', async () => {
     const threadId = await ready();
     const spec: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'HC1' };
-    const a = (await store.actions.estimate(threadId, spec)).run.id;
+    const a = (await store.actions.estimate(threadId, draftOf(spec))).run.id;
     await store.actions.lock(threadId, a, []);
     for (const row of [{ ...spec, excludeRows: [7, 9] }, { ...spec, se: 'HC0' as const }]) {
       const run = await store.actions.estimateAlternative(threadId, a, row, true);
@@ -1117,7 +1118,7 @@ describe('Model', () => {
     expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 3:/);
     // With nothing locked and a later model on screen, the row still comes back beside the model it was made under.
     await act(() => store.actions.unlock(threadId));
-    await act(() => store.actions.estimate(threadId, { ...spec, regressors: ['educ', 'exper', 'tenure'] }));
+    await act(() => store.actions.estimate(threadId, draftOf({ ...spec, regressors: ['educ', 'exper', 'tenure'] })));
     await user.click(screen.getByRole('button', { name: 'Start the next change from Run 2' }));
     expect(store.shownRun(threadId)?.id).toBe(a);
     expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 1:/);

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // A project saved between a run's look and its lookedAt reopens with the run looked at on Model (rule 6, 5.11).
+import { draftOf } from '@ceteris/project';
 import { cleanup, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { MAIN, fakeBridge, ready, setUp, show, state } from '../workflows/regression/result/fake.test-util';
@@ -14,7 +15,7 @@ test('Model marks the locked run looked at once the reopened log says so, though
   const kit = await setUp();
   const { Model } = await import('../workflows/regression/model/Model');
   const threadId = await ready(kit);
-  const { run } = await kit.store.actions.estimate(threadId, MAIN);
+  const { run } = await kit.store.actions.estimate(threadId, draftOf(MAIN));
   await kit.store.actions.lock(threadId, run.id, []);
   const saved = state.written;
   if (!saved) throw new Error('not written');

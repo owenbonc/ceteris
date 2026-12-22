@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Result over the real store and bridge, the engine faked: rule 5 on the page (criterion 7), the expected sign beside
 // the result (criterion 5), the reading under rule 10, and hypothesis tests limited to the estimand.
+import { draftOf } from '@ceteris/project';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -25,7 +26,7 @@ const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)))
 
 async function locked(): Promise<{ threadId: string; runId: string }> {
   const threadId = await ready(kit);
-  const { run } = await kit.store.actions.estimate(threadId, MAIN);
+  const { run } = await kit.store.actions.estimate(threadId, draftOf(MAIN));
   await kit.store.actions.lock(threadId, run.id, []);
   return { threadId, runId: run.id };
 }
@@ -33,7 +34,7 @@ async function locked(): Promise<{ threadId: string; runId: string }> {
 describe('Result', () => {
   test('criterion 7: with no locked run the page holds no hidden number; after the lock they show', async () => {
     const threadId = await ready(kit);
-    const { run } = await kit.store.actions.estimate(threadId, MAIN);
+    const { run } = await kit.store.actions.estimate(threadId, draftOf(MAIN));
     const before = showResult(threadId);
     await settle();
     expect(screen.getByText('No locked model')).toBeTruthy();
@@ -51,7 +52,7 @@ describe('Result', () => {
 
   test('mounted while a lock is in flight, it shows the result once the lock resolves, without reopening', async () => {
     const threadId = await ready(kit);
-    const { run } = await kit.store.actions.estimate(threadId, MAIN);
+    const { run } = await kit.store.actions.estimate(threadId, draftOf(MAIN));
     const { promise, resolve: logged } = Promise.withResolvers();
     state.looking = promise;
     showResult(threadId);
@@ -78,10 +79,10 @@ describe('Result', () => {
     });
     // A new model estimated while the first stays locked: Result keeps the locked run, and the new one's numbers never show.
     const { run } = await act(() =>
-      kit.store.actions.estimate(threadId, {
+      kit.store.actions.estimate(threadId, draftOf({
         ...MAIN,
         regressors: ['educ', 'exper'],
-      }),
+      })),
     );
     await settle();
     expect(page()).toContain('0.432');
@@ -135,7 +136,7 @@ describe('Result', () => {
   test('5.7: a 0/1 variable of interest reads as its two groups compared, other things equal; before the lock none of it shows', async () => {
     state.focus = 'female';
     const threadId = await ready(kit);
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['female', 'educ', 'exper', 'tenure'] });
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['female', 'educ', 'exper', 'tenure'] }));
     const before = showResult(threadId);
     await settle();
     for (const secret of secrets) expect(page()).not.toContain(secret);
@@ -153,7 +154,7 @@ describe('Result', () => {
     state.focus = 'female';
     state.explanations = 'detailed';
     const threadId = await ready(kit);
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['female', 'educ', 'exper', 'tenure'] });
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['female', 'educ', 'exper', 'tenure'] }));
     await act(() => kit.store.actions.lock(threadId, run.id, []));
     await kit.store.actions.runTest(run.id, { kind: 'linear', combination: [{ term: 'female', weight: 1 }], value: 0 });
     showResult(threadId);
@@ -165,7 +166,7 @@ describe('Result', () => {
     state.focus = 'female';
     state.zeroOne = [];
     const threadId = await ready(kit);
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['female', 'educ', 'exper', 'tenure'] });
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['female', 'educ', 'exper', 'tenure'] }));
     await act(() => kit.store.actions.lock(threadId, run.id, []));
     showResult(threadId);
     await waitFor(() => {
