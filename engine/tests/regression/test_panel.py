@@ -6,13 +6,12 @@ import pandas as pd
 import pytest
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
+from reference import CHANGING, EXAMPLE_144, FIXED, YEARS, close, panel_spec, printed, unbalanced
 from scipy import stats
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression import estimate as pooled
 from ceteris_engine.regression import panel
-
-from reference import CHANGING, EXAMPLE_144, FIXED, YEARS, close, panel_spec, printed, unbalanced
 
 WITHIN = [*CHANGING, *YEARS]
 
@@ -346,3 +345,229 @@ def test_random_effects_names_collinear_terms_and_needs_more_units_than_coeffici
     small = wagepan[wagepan.nr.isin(wagepan.nr.unique()[:4])]
     error = refused(estimated, small, panel_spec("re", ["union", "exper", "hours"], "classical"))
     assert error.kind == "bad-request" and "more units than coefficients" in error.message
+
+
+# The Hausman tests
+
+
+def test_the_hausman_tests_on_example_14_4(wagepan):
+    """The values of an independent recomputation on December 22, 2026: chi-squared(3) 28.12 and F(3, 544) 9.96."""
+    result = panel.hausman(wagepan, panel_spec("re", EXAMPLE_144), time="year")
+    assert result["terms"] == CHANGING
+    printed(result["textbook"]["statistic"], "28.12")
+    assert result["textbook"]["df"] == 3
+    printed(result["statistic"], "9.96")
+    assert result["df"] == [3, 544]
+    assert result["conclusion"] == {"significant": True, "borderline": False}
+
+
+@pytest.mark.parametrize("se", ["classical", "cluster"])
+def test_both_hausman_tests_match_their_formulas_on_native_estimates(few, se):
+    """Robust: the Wald F, clustered by unit, of the unit averages added to random effects. Textbook: d'(V_fe -
+    V_re)^-1 d of the classical estimates, chi-squared."""
+    result = panel.hausman(few, panel_spec("re", EXAMPLE_144, se), time="year")
+    averages = few.groupby("nr")[CHANGING].transform("mean").add_suffix("_average")
+    _, robust = gls(few, pd.concat([with_constant(few), averages], axis=1))
+    added = robust.f_test(np.eye(robust.params.size)[-3:])
+    close(result["statistic"], float(added.fvalue))
+    close(result["p"], float(added.pvalue))
+    assert result["df"] == [3, few.nr.nunique() - 1]
+    fixed, (random, _) = dummies(few).fit(), gls(few, with_constant(few))
+    d = fixed.params[CHANGING] - random.params[CHANGING]
+    v = fixed.cov_params().loc[CHANGING, CHANGING] - random.cov_params().loc[CHANGING, CHANGING]
+    statistic = d @ np.linalg.solve(v, d)
+    assert result["textbook"] == pytest.approx(
+        {"statistic": statistic, "df": 3, "p": stats.chi2.sf(statistic, 3)}, rel=1e-8
+    )
+
+
+def test_the_hausman_comparison_leaves_out_what_is_the_same_for_every_unit_in_a_period(wagepan):
+    spec, frame = panel_spec("fe", WITHIN), unbalanced(wagepan)
+    assert panel.hausman(frame, spec, time="year")["terms"] == CHANGING
+    # A panel with no declared time column has no periods to know them by.
+    assert panel.hausman(frame, spec, time=None)["terms"][:4] == [*CHANGING, "d81"]
+    # On a balanced panel every worker's average of a period dummy is the same, so there is nothing to add.
+    assert panel.hausman(wagepan, spec, time=None)["terms"] == CHANGING
+
+
+def test_a_regressor_is_a_period_dummy_only_where_a_period_has_more_than_one_unit(wagepan):
+    """Every row at its own time says nothing about units sharing a period."""
+    frame = wagepan.assign(moment=np.arange(len(wagepan)))
+    assert panel.hausman(frame, panel_spec("re", CHANGING), time="moment")["terms"] == CHANGING
+
+
+def test_a_regressor_whose_unit_averages_the_model_already_holds_is_not_compared(wagepan):
+    frame = wagepan.assign(union_average=wagepan.groupby("nr").union.transform("mean"))
+    spec = panel_spec("re", [*CHANGING, "union_average"])
+    assert panel.hausman(frame, spec, time="year")["terms"] == ["expersq", "married"]
+
+
+def test_a_hausman_test_with_nothing_to_compare_says_so(wagepan):
+    error = refused(panel.hausman, wagepan, panel_spec("re", ["educ", "black", *YEARS]), time="year")
+    assert error.kind == "bad-request"
+    assert "nothing to compare" in error.message
+
+
+def some(wagepan: pd.DataFrame, start: int, count: int) -> pd.DataFrame:
+    return wagepan[wagepan.nr.isin(wagepan.nr.unique()[start : start + count])]
+
+
+def test_the_textbook_hausman_statistic_says_when_it_cannot_be_computed(wagepan):
+    """Among these 20 workers random effects' estimated variance of expersq is above fixed effects', so the variance
+    difference the statistic divides by isn't positive definite; the robust test still answers."""
+    frame = some(wagepan, 280, 20)
+    fixed, random = (estimated(frame, panel_spec(kind, CHANGING, "classical"))["by"] for kind in ("fe", "re"))
+    assert random["expersq"]["se"] > fixed["expersq"]["se"]
+    result = panel.hausman(frame, panel_spec("re", CHANGING), time="year")
+    assert set(result["textbook"]) == {"unavailable"}
+    assert np.isfinite(result["statistic"]) and result["df"] == [3, 19]
+
+
+@pytest.mark.parametrize(
+    ("kind", "start", "count", "says"),
+    [
+        ("re", 0, 545, "differ at the 5 percent level, which random effects assumes they don't"),
+        ("fe", 0, 545, "consistent with choosing fixed effects"),
+        ("re", 120, 20, "No evidence at the 5 percent level against random effects"),
+        ("fe", 120, 20, "random effects would be more precise"),
+    ],
+)
+def test_the_hausman_reading_follows_the_robust_test_and_the_estimator_chosen(wagepan, kind, start, count, says):
+    result = panel.hausman(some(wagepan, start, count), panel_spec(kind, CHANGING), time="year")
+    assert says in result["reading"]
+    assert result["conclusion"]["significant"] == (result["p"] < 0.05) == (count == 545)
+
+
+# Tests, readings and plots
+
+
+def restricted(params: pd.Series, covariance: pd.DataFrame, rows: list[dict], values: list[float]) -> float:
+    r = pd.DataFrame(rows, columns=params.index).fillna(0).to_numpy()
+    gap = r @ params.to_numpy() - values
+    return gap @ np.linalg.solve(r @ covariance.to_numpy() @ r.T, gap) / len(rows)
+
+
+@pytest.mark.parametrize("kind", ["fe", "re"])
+@pytest.mark.parametrize("se", ["classical", "cluster"])
+def test_every_hypothesis_test_is_a_wald_test_under_the_models_ses(few, kind, se):
+    if kind == "fe":
+        regressors, native = WITHIN, dummies(few).fit()
+        params, v = native.params[WITHIN], native.cov_params().loc[WITHIN, WITHIN]
+        classical, df = v, len(few) - few.nr.nunique() - len(WITHIN)
+        if se == "cluster":
+            params, v = dummies_covariance(few)
+            df = few.nr.nunique() - 1
+    else:
+        regressors, (native, clustered) = EXAMPLE_144, gls(few, with_constant(few))
+        params, classical, df = native.params, native.cov_params(), few.nr.nunique() - 1
+        v = classical if se == "classical" else clustered.cov_params()
+    spec = panel_spec(kind, regressors, se)
+
+    joint = panel.run_test(few, spec, {"kind": "joint", "terms": YEARS}, smaller=None)
+    f = restricted(params, v, [{year: 1} for year in YEARS], [0] * 7)
+    close(joint["statistic"], f)
+    close(joint["p"], stats.f.sf(f, 7, df))
+    close(joint["classical"]["statistic"], restricted(params, classical, [{year: 1} for year in YEARS], [0] * 7))
+    assert joint["df"] == [7, df] and "hc3" not in joint
+
+    equal = [{"term": "union", "weight": 1}, {"term": "married", "weight": -1}]
+    linear = panel.run_test(
+        few, spec, {"kind": "linear", "combination": equal, "value": 0.05, "direction": "+"}, smaller=None
+    )
+    t = (params["union"] - params["married"] - 0.05) / np.sqrt(
+        v.loc["union", "union"] + v.loc["married", "married"] - 2 * v.loc["union", "married"]
+    )
+    close(linear["statistic"], t)
+    close(linear["oneSidedP"], stats.t.sf(t, df))
+
+    both = [{"combination": equal, "value": 0}, {"combination": [{"term": "union", "weight": 2}], "value": 0.1}]
+    restrictions = panel.run_test(few, spec, {"kind": "restrictions", "restrictions": both}, smaller=None)
+    close(
+        restrictions["statistic"],
+        restricted(params, v, [{"union": 1, "married": -1}, {"union": 2}], [0, 0.1]),
+    )
+
+    against = {"runId": "A", "spec": spec | {"regressors": [r for r in regressors if r not in YEARS]}}
+    nested = panel.run_test(few, spec, {"kind": "nested", "against": against}, smaller=few)
+    close(nested["statistic"], f)
+    assert (nested["against"], nested["df"], nested["terms"]) == ("A", [7, df], YEARS)
+
+
+def test_a_fixed_effects_model_has_no_constant_to_test(wagepan):
+    test = {"kind": "joint", "terms": ["const"]}
+    assert refused(panel.run_test, wagepan, panel_spec("fe", CHANGING), test, smaller=None).kind == "bad-request"
+
+
+def test_normality_is_tested_on_fixed_effects_residuals_alone(few):
+    result = panel.run_test(few, panel_spec("fe", WITHIN), {"kind": "jarqueBera"}, smaller=None)
+    residuals = dummies(few).fit().resid
+    z = residuals / residuals.std(ddof=0)
+    statistic = len(z) / 6 * ((z**3).mean() ** 2 + ((z**4).mean() - 3) ** 2 / 4)
+    close(result["statistic"], statistic)
+    assert result["df"] == [2] and "With robust SEs" in result["reading"]
+    for kind, test in [("re", "jarqueBera"), ("fe", "reset"), ("re", "breuschPagan"), ("fe", "white")]:
+        assert (
+            refused(panel.run_test, few, panel_spec(kind, WITHIN), {"kind": test}, smaller=None).kind == "bad-request"
+        )
+
+
+def test_the_helpers_read_the_models_coefficients_at_the_datas_own_values(few):
+    """The quadratic's turning point and marginal effect at the workers' mean experience, not at its transform's."""
+    exper = few.exper.astype(float)
+    spec = panel_spec("fe", ["exper", "expersq", "union"])
+    native = dummies(few, ["exper", "expersq", "union"]).fit()
+    _, v = dummies_covariance(few, ["exper", "expersq", "union"])
+    request = {"kind": "quadratic", "term": "exper", "square": "expersq"}
+    result = panel.helper(few, spec, request, recipes=[], columns={})
+    b1, b2 = native.params["exper"], native.params["expersq"]
+    close(result["at"], exper.mean())
+    close(result["marginal"]["estimate"], b1 + 2 * b2 * exper.mean())
+    weights = np.array([1, 2 * exper.mean(), 0])
+    close(result["marginal"]["se"], np.sqrt(weights @ v.to_numpy() @ weights))
+    close(result["turningPoint"]["estimate"], -b1 / (2 * b2))
+    close(result["sharePast"], (exper > -b1 / (2 * b2)).mean())
+
+    logged = {"lwage": {"kind": "log", "inputs": ["wage"], "params": {}}}
+    logs = panel.helper(few, spec, {"kind": "logs", "term": "union"}, recipes=[], columns=logged)
+    close(logs["exact"]["estimate"], 100 * np.expm1(native.params["union"]))
+
+
+@pytest.mark.parametrize("kind", ["fe", "re"])
+def test_diagnose_describes_the_transformed_model(few, kind):
+    if kind == "fe":
+        regressors, native = WITHIN, dummies(few).fit()
+        x = few[WITHIN] - few.groupby("nr")[WITHIN].transform("mean")
+        base, scale = x, native.mse_resid
+        residuals = native.resid
+        # The fitted changes within a worker.
+        fitted = few.lwage - few.groupby("nr").lwage.transform("mean") - residuals
+    else:
+        regressors = EXAMPLE_144
+        e, u = variances(few)
+        theta = 1 - np.sqrt(e / (e + few.groupby("nr").nr.transform("size") * u))
+
+        def partly(data):
+            return data - data.groupby(few.nr).transform("mean").mul(theta, axis=0)
+
+        y, x = few.lwage - theta * few.groupby("nr").lwage.transform("mean"), partly(with_constant(few))
+        native = sm.OLS(y, x).fit()
+        residuals, fitted, scale = native.resid, native.fittedvalues, native.scale
+        # The regressors net of the transformed constant, against which random effects judges their variation.
+        base = x[regressors].apply(lambda column: sm.OLS(column, x["const"]).fit().resid)
+    result = panel.diagnose(few, panel_spec(kind, regressors))
+    assert result["rows"] == few.index.tolist()
+    assert result["residuals"] == pytest.approx(residuals.tolist(), rel=1e-8, abs=1e-10)
+    assert result["fitted"] == pytest.approx(fitted.tolist(), rel=1e-8, abs=1e-10)
+    assert result["qq"]["sample"] == pytest.approx(np.sort(residuals / np.sqrt(scale)).tolist(), rel=1e-8, abs=1e-9)
+    assert len(result["qq"]["theoretical"]) == len(few)
+    for item in result["vif"]:
+        others = base.drop(columns=item["term"])
+        auxiliary = sm.OLS(base[item["term"]], others).fit()
+        close(item["value"], (base[item["term"]] ** 2).sum() / auxiliary.ssr)
+        close(item["seFactor"], item["value"] ** 0.5)
+    assert [item["term"] for item in result["vif"]] == regressors
+    assert not {"leverage", "cooks", "studentized", "influential"} & set(result)
+    assert len(result["pairs"]) == 3
+    z = (residuals - residuals.mean()) / residuals.std(ddof=0)
+    close(result["skewness"], (z**3).mean())
+    close(result["kurtosis"], (z**4).mean())
