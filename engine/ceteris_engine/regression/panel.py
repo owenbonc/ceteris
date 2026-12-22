@@ -184,6 +184,14 @@ def fixed_effects_terms(frame: pd.DataFrame, spec: ModelSpec, *, time: str | Non
     gone = [term for term in named if term in ask([*stay, term])[1]] or named[-1:]
     kept = [term for term in regressors if term not in gone]
     rest = fixed_effects_terms(frame, spec | {"regressors": kept}, time=time)
+    # What a term was held by, or the rows that held it, may have gone since: one that adds no relation comes back.
+    dropped = {*rest["neverChange"], *(term for held in rest["collinear"] for term in held["leaveOut"] or [])}
+    settled = [term for term in kept if term not in dropped]
+    choices = {"neverChange": [], "collinear": [held for held in rest["collinear"] if held["leaveOut"] is None]}
+    for term in [*gone]:
+        if ask([*settled, term])[0] == choices:
+            settled.append(term)
+            gone.remove(term)
     never = {term for term in answer["neverChange"] if term in gone} | set(rest["neverChange"])
     without = [{**held, "leaveOut": [t for t in held["leaveOut"] or [] if t in gone]} for held in answer["collinear"]]
     return {

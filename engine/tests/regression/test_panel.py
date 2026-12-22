@@ -187,6 +187,38 @@ def test_what_fixed_effects_cannot_hold_in_example_14_4_is_named_and_the_rest_es
     assert estimated(wagepan, panel_spec("fe", kept))["n"] == len(wagepan)
 
 
+def gappy(seed: int) -> tuple[pd.DataFrame, list[str]]:
+    """A small random panel whose regressors miss many values, unevenly, and its regressors: schooling that never
+    changes, experience the period dummies hold, two more and the period dummies."""
+    rng = np.random.default_rng(seed)
+    units, periods = int(rng.integers(6, 14)), int(rng.integers(4, 7))
+    frame = pd.DataFrame({"nr": np.repeat(np.arange(units), periods), "year": np.tile(np.arange(periods), units)})
+    dummies = {f"d{t}": (frame.year == t) * 1.0 for t in range(1, periods)}
+    rows = len(frame)
+    frame = frame.assign(**dummies, exper=np.repeat(rng.integers(0, 9, units), periods) + frame.year)
+    frame = frame.assign(x=rng.normal(size=rows), w=rng.normal(size=rows))
+    frame = frame.assign(educ=np.repeat(rng.integers(8, 17, units), periods) * 1.0, lwage=rng.normal(size=rows))
+    for name in ("exper", "x", "w", "educ"):
+        if rng.random() < 0.8:
+            missing = rng.random(rows) < rng.uniform(0.1, 0.6)
+            if rng.random() < 0.5:
+                missing &= frame.year.isin(rng.integers(0, periods, 2))
+            frame[name] = frame[name].mask(missing)
+    return frame, ["educ", "exper", "x", "w", *dummies]
+
+
+@pytest.mark.parametrize("seed", [7, 22, 186, 201, 270, 368, 395])
+def test_no_term_is_left_out_that_could_stay_once_the_others_are(seed):
+    """Each of these had one: it was judged beside a term that was itself left out later."""
+    frame, regressors = gappy(seed)
+    answer = unheld(frame, regressors)
+    left_out = {*answer["neverChange"], *(term for held in answer["collinear"] for term in held["leaveOut"])}
+    stay = [term for term in regressors if term not in left_out]
+    assert unheld(frame, stay) == {"neverChange": [], "collinear": []}
+    for term in left_out:
+        assert unheld(frame, [*stay, term]) != {"neverChange": [], "collinear": []}, term
+
+
 def test_every_term_the_period_dummies_already_hold_is_left_out(wagepan):
     """Dummies built from the time column are period dummies as the file's own are; so is one year's alone."""
     built = {f"year_{y}": (wagepan.year == y).astype(float) for y in range(1981, 1988)}
