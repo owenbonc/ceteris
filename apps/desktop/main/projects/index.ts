@@ -147,9 +147,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
       // The same crash left again: the copy already kept is this one.
       await working.remove(id);
     } else {
-      if (kept !== null) {
-        await library.opened(kept, null, now(), id);
-      }
+      if (kept !== null) await library.opened(kept, null, now(), id);
       await working.setAside(id, keptId, kept);
     }
     return kept === null
@@ -314,7 +312,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
       inCopy(opened(projectId), () => working.recordResults(projectId, runId, results)),
 
     // Which project is open moves last, once nothing can fail, so a rejected save leaves open the one the renderer holds.
-    'project:save': async ({ projectId, as, analysis, versions }) =>
+    'project:save': ({ projectId, as, analysis, versions }) =>
       inCopy(opened(projectId), async () => {
         const { project, path: before } = await working.read(projectId);
         const target = !as && before !== null ? before : await chooseTarget(project.name);
