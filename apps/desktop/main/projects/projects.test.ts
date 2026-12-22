@@ -839,7 +839,7 @@ describe('the working copy', () => {
 
     main = handlers();
     const freeDisk = writesFail(list());
-    await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toThrow('no space left');
+    await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toMatchObject({ message: 'no space left' });
     freeDisk();
     expect(await invoke('project:recoverable')).toMatchObject([{ projectId: 'p1' }]);
     expect(await invoke('project:restore', { projectId: 'p1' })).toMatchObject({ path: file, log: [...entries, look] });
@@ -880,6 +880,38 @@ describe('the working copy', () => {
     expect(await invoke('project:recent')).toMatchObject([{ id: 'p1', path: null }]);
     expect(await copies()).toEqual(['p1']);
     expect(await invoke('project:restore', { projectId: 'p1' })).toMatchObject({ project, path: null, log: entries });
+  });
+
+  /** A copy with unsaved work left by a crash, and a colleague's file of the same project. */
+  async function crashed() {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    const other = path.join(dir, 'returns from a colleague.ctrs');
+    await writeFile(other, await readFile(file));
+    await invoke('project:appendLog', { projectId: 'p1', entries: [{ type: 'look', at: at(9), runId: 'A', threadId: 't1' }] });
+    main = handlers();
+    return other;
+  }
+
+  it('is said to be kept apart when the open that kept it can’t be listed, after why the open failed', async () => {
+    const other = await crashed();
+    secondListWriteFails();
+    await expect(invoke('project:open', { path: other, groupId: null, versions })).rejects.toMatchObject({ message: `no space left. ${KEPT}` });
+    expect((await invoke('project:recent')).find((r) => r.id !== 'p1')).toMatchObject({ path: null, name: 'Returns to education' });
+  });
+
+  it('is said where it was moved when it can’t be read and the open that moved it can’t unpack its file', async () => {
+    const other = await crashed();
+    await writeFile(path.join(userData, 'working', 'p1', 'recipe.json'), '{"id":');
+    writesFail(path.join(userData, 'working', 'p1', 'results.json'));
+    const failure: unknown = await invoke('project:open', { path: other, groupId: null, versions }).catch((error: unknown) => error);
+    const [aside = ''] = await copies();
+    expect(failure).toMatchObject({
+      message: `no space left. An unsaved copy of this project in Ceteris couldn’t be read, so Ceteris moved it aside as it was, to ${path.join(userData, 'working', aside)}.`,
+    });
+    expect(await readFile(path.join(userData, 'working', aside, 'recipe.json'), 'utf8')).toBe('{"id":');
   });
 
   /** A crashed copy of returns.ctrs named Wages, already kept apart when a colleague's file was opened, left again. */

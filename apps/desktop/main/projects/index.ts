@@ -36,6 +36,10 @@ const why = (error: unknown): string => {
 const unrecorded = (wrote: string | null, error: unknown, next: string) =>
   new Error(`Ceteris ${wrote === null ? '' : `wrote ${path.basename(wrote)}, but `}couldn’t update its own records: ${why(error)}. Your project is still open${next}`, { cause: error });
 
+/** Why an open failed, then what it kept apart first: opening the file again finds nothing left to say it of. */
+const alsoKept = (error: unknown, apart: string | null) =>
+  apart === null ? error : new Error(`${(error instanceof Error ? error.message : String(error)).replace(/\.?$/, '.')} ${apart}`, { cause: error });
+
 /** The project and group handlers, and whether a project is open, which quitting must close first (5.11). */
 export function projectFiles({ userData, window, version }: ProjectContext): { handlers: ProjectHandlers; isOpen: () => boolean } {
   const library = libraryFile(userData);
@@ -168,18 +172,19 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
 
   /**
    * The working copy a .ctrs file opens as (5.11, §7); enter: marks it open, inside its job. undo: for an open that fails
-   * later, takes back what this one unpacked, so the file opens next time; a copy that was already there stays.
+   * later, takes back what this one unpacked, so the file opens next time; a copy that was already there stays. apart:
+   * what was said of a copy kept apart, which a failed open must still say.
    */
-  function opening(unpacked: Unpacked, file: string, enter: (id: string) => void): Promise<{ copy: WorkingCopy; warnings: string[]; undo: () => Promise<void> }> {
+  function opening(unpacked: Unpacked, file: string, enter: (id: string) => void): Promise<{ copy: WorkingCopy; warnings: string[]; undo: () => Promise<void>; apart: string | null }> {
     const { id } = unpacked.project;
-    const open = (copy: WorkingCopy, warnings: string[], undo = () => Promise.resolve()) => {
+    const open = (copy: WorkingCopy, warnings: string[], undo = () => Promise.resolve(), apart: string | null = null) => {
       enter(id);
-      return { copy, warnings, undo };
+      return { copy, warnings, undo, apart };
     };
     return inCopy(id, async () => {
       if (current === id) return open(await working.read(id), []);
       const contents = { project: unpacked.project, log: unpacked.raw.log, results: unpacked.raw.results, data: unpacked.data };
-      const warnings: string[] = [];
+      let apart: string | null = null;
       let same = false;
       if (await working.exists(id)) {
         const linked = await working.linked(id);
@@ -187,7 +192,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
           return open(await working.read(id), ['Ceteris restored the changes made to this project before it last closed unexpectedly.']);
         }
         same = linked === null && (await working.holds(contents));
-        if (!same) warnings.push(await keptApart(id));
+        if (!same) apart = await keptApart(id);
       }
       const undo = async () => {
         await working.clearPath(id).catch(() => undefined);
@@ -198,9 +203,9 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         await working.unpack(contents, file);
       } catch (error) {
         await undo();
-        throw error;
+        throw alsoKept(error, apart);
       }
-      return open({ project: unpacked.project, path: file, log: unpacked.log }, warnings, undo);
+      return open({ project: unpacked.project, path: file, log: unpacked.log }, apart === null ? [] : [apart], undo, apart);
     });
   }
 
@@ -270,7 +275,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         if (groupId !== null) await library.group(groupId);
         const unpacked = await unpack(await readFile(file));
         let before: string | null = null;
-        const { copy, warnings, undo } = await opening(unpacked, file, (id) => {
+        const { copy, warnings, undo, apart } = await opening(unpacked, file, (id) => {
           before = current;
           current = id;
         });
@@ -290,7 +295,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
           await inCopy(id, async () => {
             if (current !== id) await undo();
           });
-          throw error;
+          throw alsoKept(error, apart);
         }
       }),
 
