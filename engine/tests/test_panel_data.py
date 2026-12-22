@@ -56,6 +56,7 @@ def test_an_unbalanced_panel_is_suggested():
     [
         (firms([*GRID, GRID[0]]), "a unit and period repeat"),
         (firms(GRID).assign(year=[*range(1, 12), 1]), "most periods hold one row"),
+        (firms([*GRID[:-1], ("d", 2004)]), "one period holds one row"),
         (firms([(f"firm {i}", 2001 + i % 2) for i in range(12)]), "no unit has a second row"),
         (firms(GRID).assign(year=["x", "y", "z"] * 4), "neither column is a time"),
         (firms(GRID).assign(year=[1.5, 2.5, 3.5] * 4), "the time isn't whole"),

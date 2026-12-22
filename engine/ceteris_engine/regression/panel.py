@@ -112,17 +112,13 @@ def _sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             "bad-request",
             f"Every {unit} has one row here, and fixed and random effects need units with more than one.",
         )
-    changes = _changes_within(rows[list(dict.fromkeys([outcome, *regressors]))], units)
-    still = [name for name in regressors if not changes[name]]
-    if fixed and still:
-        raise _never_changes(still, unit)
-    if not changes[outcome]:
+    if not _changes_within(rows[[outcome]], units)[outcome]:
         raise EngineError(
             "bad-request", f"{outcome} never changes within {unit}, so fixed and random effects can't explain it."
         )
     if fixed:
         collinear = collinear_sets(exog - _averages(exog, units), _sizes(exog))
-        # A set of one changes by no more than rounding.
+        # A set of one is a regressor that changes by no more than rounding.
         still = [term for terms in collinear if "const" in terms for term in terms if term != "const"]
         if still:
             raise _never_changes(still, unit)
