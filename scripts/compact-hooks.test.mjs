@@ -9,6 +9,7 @@ import { CAP, run } from './compact-hooks.mjs';
 
 const script = fileURLToPath(new URL('./compact-hooks.mjs', import.meta.url));
 
+/** @param {string} [noteText] */
 function project(noteText) {
   const dir = mkdtempSync(path.join(tmpdir(), 'compact-hooks-'));
   const note = path.join(dir, 'notes', 'RESUME.md');
@@ -41,6 +42,7 @@ const NOTE = `# App phase 2: resume point
 1. Merge auth.
 `;
 
+/** @param {string} session */
 const compact = (session, extra = {}) => ({ hook_event_name: 'SessionStart', source: 'compact', session_id: session, ...extra });
 
 test('does nothing without a resume-note pointer', () => {
@@ -116,6 +118,7 @@ test('stays under the cap with a long note, dropping the least urgent sections f
 test('as a hook process it exits 0 and prints only on its events, even on bad input', () => {
   const { dir } = project(NOTE);
   const env = { ...process.env, CLAUDE_PROJECT_DIR: dir };
+  /** @param {string} stdin */
   const call = (stdin) => execFileSync('node', [script], { input: stdin, env, encoding: 'utf8' });
   assert.match(call(JSON.stringify({ hook_event_name: 'PreCompact' })), /resume note/);
   assert.equal(call('not json'), '');
