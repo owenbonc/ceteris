@@ -101,8 +101,8 @@ async function seed(name: string, model: ModelSpec, terms: TermRecipe[], focus: 
   return file;
 }
 
-/** Opens the seeded file on Result; the one-line reading and the readings table's rows, behind their fold when folded. */
-async function readResult(file: string, folded = true): Promise<{ headline: string; rows: string[] }> {
+/** Opens the seeded file on Result; the one-line reading and the readings table's rows, behind their fold when folded; null when the model has none. */
+async function readResult(file: string, folded: boolean | null = true): Promise<{ headline: string; rows: string[] }> {
   await support.openFile(ceteris, file);
   const result = page.locator('.steps').getByRole('button', { name: 'Result', exact: true });
   await expect(result).toBeVisible({ timeout: 60_000 });
@@ -111,8 +111,13 @@ async function readResult(file: string, folded = true): Promise<{ headline: stri
   await expect(headline).toContainText(' · ', { timeout: 60_000 });
   // More than two readings wait behind their fold until it is opened; the level-log cases have two.
   if (folded) await page.getByRole('button', { name: /^Readings · / }).click();
-  await expect(page.locator('.readings').first()).toBeVisible();
+  if (folded !== null) await expect(page.locator('.readings').first()).toBeVisible();
   return { headline: await headline.innerText(), rows: await page.locator('.readings tbody th').allInnerTexts() };
+}
+
+async function onCheck() {
+  await page.locator('.steps').getByRole('button', { name: 'Check', exact: true }).click();
+  await expect(page.locator('.top-title')).toHaveText('Check');
 }
 
 /** The page at 1512 × 945 and 1280 × 800, back at 1512 after. */
@@ -169,12 +174,38 @@ test('with lwage, a square reads the exact percentage change at the mean of educ
   await close();
 });
 
-test('with lwage, a product of two 0/1 variables of interest compares its two groups in percent', async () => {
+test('with lwage, a product of two 0/1 variables of interest reads as the extra gap in log points, never a percentage (P2.1)', async () => {
   test.setTimeout(180_000);
   const terms = [recipe('fm', 'female_married', 'interaction', ['female', 'married'])];
-  const { headline } = await readResult(await seed('product', spec(['female_married', 'female', 'married', 'educ', 'exper', 'tenure']), terms, 'female_married'));
-  // 100(e^b − 1) of its coefficient, −0.3156, as native statsmodels gives it.
-  expect(headline).toMatch(/^−27\.06% wage for female_married = 1 against female_married = 0, other things equal · /);
+  const { headline, rows } = await readResult(await seed('product', spec(['female_married', 'female', 'married', 'educ', 'exper', 'tenure']), terms, 'female_married'));
+  await shoot('product');
+  // Its coefficient, −0.3156, as native statsmodels gives it.
+  expect(headline).toMatch(/^The gap between married = 1 and married = 0 is 0\.316 lwage lower at female = 1 than at female = 0, other things equal · /);
+  expect(rows).toContain('Gap between married = 1 and married = 0, at female = 1 against female = 0');
+  expect(rows.filter((row) => row.includes('female_married'))).toEqual([]);
+  // The gap in each group is a comparison of two groups like any other, so it keeps its percentage.
+  expect(rows).toEqual(expect.arrayContaining(['married = 1 against married = 0 at female = 0: exact % change', 'married = 1 against married = 0 at female = 1: exact % change']));
+  // The bar gives the detectable effect until the lock, so the locked model is unlocked first.
+  await onCheck();
+  await page.locator('.decision-bar').getByRole('button', { name: 'Unlock' }).click();
+  await expect(page.locator('.check-mde-row').first()).toHaveText(
+    /^Smallest detectable effect0\.\d{3} of lwage in the gap between married = 1 and married = 0, at female = 1 against female = 0$/,
+  );
+  await close();
+});
+
+test('with classical SEs and 526 rows, normality reads Not needed though Jarque-Bera rejects (P2.1)', async () => {
+  test.setTimeout(180_000);
+  await readResult(await seed('classical', { outcome: 'wage', regressors: ['educ', 'exper', 'tenure'], estimator: { kind: 'ols' }, se: 'classical' }, [], 'educ'), null);
+  await onCheck();
+  const normality = page.getByRole('button', { name: /MLR\.6 Normality/ });
+  await expect(normality).toContainText('Not needed: 526 rows', { timeout: 60_000 });
+  await expect(normality.getByRole('img').first()).toHaveAccessibleName('Looks fine');
+  await normality.click();
+  const card = page.getByRole('dialog');
+  await expect(card).toContainText('Not needed: with 526 rows the tests rest on large-sample results.');
+  await shoot('classical-normality');
+  await page.keyboard.press('Escape');
   await close();
 });
 

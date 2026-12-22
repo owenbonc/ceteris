@@ -507,6 +507,7 @@ _ESTIMATORS: dict[str, dict[str, _Shape]] = {"ols": {}, "fe": {"unit": _NAME}, "
 _PANEL: _Shape = {"unit": _NAME, "time": _Is(lambda value: value is None or _NAME.ok(value), "a column's name or null")}
 _HELPERS: dict[str, dict[str, _Shape]] = {
     "logs": {"term": _NAME},
+    "gap": {"term": _NAME},
     "quadratic": {"term": _NAME, "square": _NAME, "at?": _NUMBER},
     "interaction": {"term": _NAME, "by": _NAME, "interaction": _NAME, "at?": _Each(_NUMBER)},
 }

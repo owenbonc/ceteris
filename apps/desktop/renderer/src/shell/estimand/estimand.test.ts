@@ -25,7 +25,7 @@ function copied(share: number | null, columns?: string[]): { project: Project; l
   apply(addDataset(project, { dataset: dataset('first.csv', 'a'), now: at(1) }));
   apply(addDataset(project, { dataset: dataset('second.csv', 'b', [{ with: 'a'.repeat(64), share, reverse: share }], columns), now: at(2) }));
   apply(newEstimand(project, { threadId: 't1', text: estimand.text, dataset: 'a'.repeat(64), now: at(3) }));
-  project = editEstimand(project, { threadId: 't1', estimand, now: at(0) }).project;
+  apply(editEstimand(project, { threadId: 't1', estimand, now: at(3) }));
   apply(askOnAnotherDataset(project, { from: 't1', threadId: 't2', dataset: 'b'.repeat(64), rename: {}, now: at(4), newId: () => 'copied' }));
   return { project, log };
 }
@@ -36,13 +36,27 @@ const note = ({ project, log }: { project: Project; log: LogEntry[] }, threadId 
 };
 
 describe('the planned-or-exploratory note', () => {
-  it('needs no note for an estimand written before any look on its dataset', () => {
-    expect(note(copied(0), 't1')).toBeNull();
+  it('P2.1: says an estimand set before any look on its dataset counts as planned, and what a blank one needs to', () => {
+    const { project, log } = copied(0);
+    expect(note({ project, log }, 't1')).toEqual({
+      exploratory: false,
+      icon: 'check',
+      text: 'This estimand counts as planned: its question, outcome and variable of interest were set before the result of any other estimand on first.csv was seen.',
+    });
+    const blank = newEstimand(project, { threadId: 't3', text: estimand.text, dataset: 'a'.repeat(64), now: at(5) });
+    expect(note({ project: blank.project, log: [...log, ...blank.entries] }, 't3')).toEqual({
+      exploratory: false,
+      icon: 'check',
+      text: 'This estimand counts as planned if you set its question, outcome and variable of interest before you see the result of another estimand on first.csv.',
+    });
+    const waiting = newEstimand(project, { threadId: 't4', text: estimand.text, dataset: null, now: at(5) });
+    expect(note({ project: waiting.project, log: [...log, ...waiting.entries] }, 't4')).toBeNull();
   });
 
   it('says a copy onto new data counts as planned, and what matched by name', () => {
     expect(note(copied(0))).toEqual({
       exploratory: false,
+      icon: 'copy',
       text: 'Copied from “What is the effect of education on wages?” on first.csv. second.csv shares 0.00% of its rows with first.csv, so this estimand counts as planned. lwage and educ matched by name.',
     });
   });

@@ -45,8 +45,11 @@ export const atText = (x: number, format = formatValue) => (Number.isInteger(x) 
 /** One step of x in a reading: one more of it, or for a 0/1 variable its two groups compared (5.7). */
 export const stepOf = (x: string, binary: boolean) => (binary ? `${x} = 1 against ${x} = 0` : `one more ${x}`);
 
+/** "between married = 1 and married = 0": the two groups a 0/1 variable's gap is between. */
+export const gapBetween = (x: string) => `between ${x} = 1 and ${x} = 0`;
+
 /** Whether a reading's effect is per 1% of the term's level: the term is logged, with or without the outcome (5.5). */
-export const perPercent = (form: Extract<HelperView, { state: 'shown' }>['form']) => form === 'log-log' || form === 'level-log';
+export const perPercent = (form: Extract<HelperView, { state: 'shown'; form: unknown }>['form']) => form === 'log-log' || form === 'level-log';
 
 /** "per one more educ", or "for female = 1 against female = 0": what an effect in a reading is per (5.7). */
 export const perStep = (x: string, binary: boolean) => `${binary ? 'for' : 'per'} ${stepOf(x, binary)}`;
@@ -71,7 +74,7 @@ export function Helpers({ helpers, binary, level, precision = 'display', onAt }:
     // A sentence may start with "One more", never with a capitalised variable name.
     const lead = step.replace(/^one more/, 'One more');
     // With the term logged, the engine reads a square's or an interaction's effect per 1% of it (5.5).
-    const effectOf = view.kind !== 'logs' && perPercent(view.form) ? `1% more ${level(request.term)}` : step;
+    const effectOf = view.kind !== 'gap' && view.kind !== 'logs' && perPercent(view.form) ? `1% more ${level(request.term)}` : step;
     if (view.kind === 'quadratic' && request.kind === 'quadratic') {
       readings.push(
         {
@@ -105,6 +108,13 @@ export function Helpers({ helpers, binary, level, precision = 'display', onAt }:
             {request.term}. Past the turning point the effect changes sign.
           </>
         ),
+      });
+    }
+    if (view.kind === 'gap') {
+      readings.push({ key, name: `Gap ${gapBetween(view.of)}, at ${stepOf(view.at, true)}`, x: view.effect });
+      teach.push({
+        key,
+        text: `The coefficient of ${request.term} is how much the gap ${gapBetween(view.of)} differs between ${view.at}’s two groups, in the outcome’s own units: the difference between two percentage gaps is not one percentage.`,
       });
     }
     if (view.kind === 'logs' && request.kind === 'logs') {

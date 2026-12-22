@@ -29,6 +29,7 @@ export function runView(run: Run, state: Visibility, result: EstimateResult, hid
     df: result.df,
     rowsLost: result.rowsLost,
     binary: result.binary,
+    ...(result.gap && { gap: result.gap }),
     seType: result.seType,
     ...(result.clusterBy !== undefined && { clusterBy: result.clusterBy }),
     mde: result.mde,
@@ -70,6 +71,7 @@ export function testTerms(run: Run, test: TestRequest): string[] {
 export function helperTerms(helper: HelperRequest): string[] {
   switch (helper.kind) {
     case 'logs':
+    case 'gap':
       return [helper.term];
     case 'quadratic':
       return [helper.term, helper.square];

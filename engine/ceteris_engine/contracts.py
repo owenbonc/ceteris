@@ -33,7 +33,8 @@ type Panel = dict[str, Any]  # {unit, time}, time None when no column names the 
 type PanelShape = dict[str, Any]
 type RowsResult = dict[str, Any]
 type SummaryResult = dict[str, Any]
-type EstimateResult = dict[str, Any]  # binary: [regressor]; mde: {value, unit, se, at?: {variable: mean}} (5.5)
+# binary: [regressor]; gap?: {term, of, at} (5.7); mde: {value, unit, se, at?: {variable: mean}, percentTooLarge?} (5.5)
+type EstimateResult = dict[str, Any]
 type TestResult = dict[str, Any]  # conclusion: {significant, borderline}, the verdict at 5 percent (rule 10)
 type HelperResult = dict[str, Any]
 type DiagnoseResult = dict[str, Any]

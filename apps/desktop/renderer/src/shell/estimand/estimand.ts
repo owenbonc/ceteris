@@ -62,7 +62,7 @@ function reasonOf(dataset: Dataset, v: Variable, hidden: ReadonlySet<string>): W
   return recorded ? builtWords(recorded) : ['found in the data'];
 }
 
-export type MarkingNote = { exploratory: boolean; text: string };
+export type MarkingNote = { exploratory: boolean; icon: 'compass' | 'copy' | 'check'; text: string };
 
 const quoted = (project: Project, threadId: string) => {
   const text = project.threads.find((t) => t.id === threadId)?.estimand.text.trim();
@@ -102,8 +102,8 @@ function copied(project: Project, thread: Thread, from: Thread): string {
 }
 
 /**
- * The calm note while the page is written: exploratory and why, or how a copy counts. null for an estimand written
- * before any look on its dataset, which needs no note.
+ * The calm note until the first estimate fixes the estimand: planned or exploratory, and why. null while it has no
+ * dataset, which the marking depends on.
  */
 export function markingNote(project: Project, log: LogEntry[], thread: Thread): MarkingNote | null {
   const marking = estimandMarking(log, thread.id);
@@ -115,10 +115,11 @@ export function markingNote(project: Project, log: LogEntry[], thread: Thread): 
   const after = (text: string) => [text, carried].filter(Boolean).join(' ');
   if (marking.kind === 'exploratory') {
     if ('after' in marking) {
-      return { exploratory: true, text: after(`This estimand was started after seeing the result of ${quoted(project, marking.after)}. The report will say so, and nothing is blocked.`) };
+      return { exploratory: true, icon: 'compass', text: after(`This estimand’s question, outcome and variable of interest weren’t all set, as they stand now, before you saw the result of ${quoted(project, marking.after)}. The report will say so, and nothing is blocked.`) };
     }
     return {
       exploratory: true,
+      icon: 'compass',
       text: after(
         `Copied from ${quoted(project, marking.overlap.from)}: ${here} shares ${formatPercent(marking.overlap.share)} of its rows with ${there}, more than 10 percent, so it is no fresh test. The report will say so, and nothing is blocked.`,
       ),
@@ -127,11 +128,22 @@ export function markingNote(project: Project, log: LogEntry[], thread: Thread): 
   if ('uncompared' in marking) {
     return {
       exploratory: false,
+      icon: 'copy',
       text: after(`Copied from ${quoted(project, marking.uncompared.from)} on ${there}. Their rows couldn't be compared, so this estimand counts as planned, and the report says so.`),
     };
   }
-  if (!from || thread.dataset === null || from.dataset === null) return null;
+  if (thread.dataset === null) return null;
+  if (!from || from.dataset === null) {
+    const set = thread.estimand.text && thread.estimand.outcome && thread.estimand.focus;
+    return {
+      exploratory: false,
+      icon: 'check',
+      text: set
+        ? `This estimand counts as planned: its question, outcome and variable of interest were set before the result of any other estimand on ${here} was seen.`
+        : `This estimand counts as planned if you set its question, outcome and variable of interest before you see the result of another estimand on ${here}.`,
+    };
+  }
   const share = sharedRows(project, thread.dataset, from.dataset);
   const shares = typeof share === 'number' ? ` ${here} shares ${formatPercent(share)} of its rows with ${there}, so` : ' So';
-  return { exploratory: false, text: after(`Copied from ${quoted(project, from.id)} on ${there}.${shares} this estimand counts as planned.`) };
+  return { exploratory: false, icon: 'copy', text: after(`Copied from ${quoted(project, from.id)} on ${there}.${shares} this estimand counts as planned.`) };
 }

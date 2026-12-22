@@ -124,7 +124,7 @@ export type EstimandEntry = {
   id: string;
   question: string;
   dataset: string | null;
-  /** The compass and its words, for an estimand started after another's look or on overlapping data (5.4). */
+  /** The compass and its words, for an estimand set after another's look or on overlapping data (5.4). */
   exploratory: string | null;
   /** While its page is being written: a skeleton row (4.1). */
   writing: boolean;
@@ -159,7 +159,7 @@ export function projectTree(project: Project, log: LogEntry[], route: Route): Pr
           marking.kind !== 'exploratory'
             ? null
             : 'after' in marking
-              ? `Exploratory: started after seeing the result of “${questionText(marking.after)}”`
+              ? `Exploratory: set after seeing the result of “${questionText(marking.after)}”`
               : `Exploratory: its data shares ${String(Math.round(marking.overlap.share * 100))}% of its rows with the data of “${questionText(marking.overlap.from)}”`,
         writing: !movedOn,
         steps: estimandStep.options.filter((s) => openSteps(thread).includes(s)),

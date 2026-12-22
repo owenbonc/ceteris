@@ -70,7 +70,7 @@ describe('datasets', () => {
   });
 
   it('gives an estimand waiting for data the project’s first dataset', () => {
-    const story = new Story().estimand('t1', 1, null).dataset(wage1, 2);
+    const story = new Story().blank('t1', 1, null).dataset(wage1, 2);
     expect(story.project.threads[0]?.dataset).toBe(hash('a'));
     expect(story.log.at(-1)).toEqual({ type: 'datasetPicked', at: at(2), threadId: 't1', dataset: hash('a') });
   });
@@ -370,11 +370,11 @@ describe('estimands', () => {
     expect(released(editEstimand(withRelease, { threadId: 't1', estimand: { ...page, unit: 'worker' }, now: at(4) }).project)).toEqual(['nonwhite']);
     const refocused = editEstimand(withRelease, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } }, now: at(4) });
     expect(released(refocused.project)).toEqual([]);
-    expect(refocused.entries).toEqual([{ type: 'release', at: at(4), threadId: 't1', dataset: hash('a'), column: 'nonwhite', released: false, cleared: 'focus' }]);
+    expect(refocused.entries).toContainEqual({ type: 'release', at: at(4), threadId: 't1', dataset: hash('a'), column: 'nonwhite', released: false, cleared: 'focus' });
     const moved = pickDataset(withRelease, { threadId: 't1', dataset: hash('d'), now: at(4) });
     expect(released(moved.project)).toEqual([]);
     expect(moved.entries).toContainEqual({ type: 'release', at: at(4), threadId: 't1', dataset: hash('a'), column: 'nonwhite', released: false, cleared: 'dataset' });
-    expect(editEstimand(refocused.project, { threadId: 't1', estimand: page, now: at(5) }).entries).toEqual([]);
+    expect(editEstimand(refocused.project, { threadId: 't1', estimand: page, now: at(5) }).entries.filter((e) => e.type === 'release')).toEqual([]);
   });
 
   it('keeps its dataset once estimated', () => {
@@ -396,11 +396,13 @@ describe('estimands', () => {
     story.project = { ...story.project, datasets: story.project.datasets.map((d) => (d.meta.hash === hash('a') ? { ...d, terms: [interaction] } : d)) };
 
     const byName = askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('d'), rename: {}, now: at(4), newId: () => 'r2' });
+    // With no variable of interest yet, the copy has still to be set (5.4).
     expect(byName.entries).toEqual([{ type: 'estimandCreated', at: at(4), threadId: 't2', dataset: hash('d'), from: 't1' }]);
     expect(byName.project.threads[1]).toMatchObject({ dataset: hash('d'), estimand: { ...page, focus: null }, reached: ['estimand'] });
 
     const renamed = askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('d'), rename: { educ: 'schooling' }, now: at(4), newId: () => 'r2' });
     expect(renamed.project.threads[1]?.estimand).toEqual({ ...page, focus: { term: 'r2' } });
+    expect(renamed.entries.at(-1)).toEqual({ type: 'estimandDefined', at: at(4), threadId: 't2', outcome: page.outcome, focus: { term: 'r2' } });
     expect(renamed.project.datasets[1]?.terms).toEqual([{ ...interaction, id: 'r2', inputs: ['schooling', 'female'] }]);
     expect(() => askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('a'), rename: {}, now: at(4), newId: () => 'r2' })).toThrow('other');
   });

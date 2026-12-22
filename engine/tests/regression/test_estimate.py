@@ -3,7 +3,19 @@ import json
 import numpy as np
 import pandas as pd
 import pytest
-from reference import EXAMPLE_76, PANEL, SE_TYPES, close, example76, native, printed, term, workers
+from reference import (
+    EXAMPLE_76,
+    FEMALE_MARRIED,
+    MODEL_714,
+    PANEL,
+    SE_TYPES,
+    close,
+    example76,
+    native,
+    printed,
+    term,
+    workers,
+)
 from scipy import stats
 
 from ceteris_engine import EngineError
@@ -179,7 +191,8 @@ def test_a_model_under_250_rows_in_an_estimand_that_isnt_small_sample_reads_unde
     assert "hc3" not in result["f"]
     for name, coef in coefs(result).items():
         assert "hc3" not in coef
-        assert coef["conclusion"] == {"significant": bool(classical.pvalues[term(name)] < 0.05), "borderline": False}
+        rejects = bool(classical.pvalues[term(name)] < 0.05)
+        assert coef["conclusion"] == {"significant": rejects, "borderline": False, "ownSignificant": rejects}
     detects(result, 2.8 * classical.bse["PC"], "level")
 
 
@@ -227,7 +240,8 @@ def test_each_coefficient_carries_its_conclusion_from_its_own_p_in_a_large_estim
     result = estimate(wage, spec("HC1"), focus="marrfem", small_sample=False)
     reference = native(wage, "lwage", EXAMPLE_76, "HC1")
     for name, coef in coefs(result).items():
-        assert coef["conclusion"] == {"significant": bool(reference.pvalues[term(name)] < 0.05), "borderline": False}
+        rejects = bool(reference.pvalues[term(name)] < 0.05)
+        assert coef["conclusion"] == {"significant": rejects, "borderline": False, "ownSignificant": rejects}
 
 
 def test_in_a_small_sample_estimand_each_conclusion_follows_hc3_and_is_borderline_where_ses_disagree(wooldridge_data):
@@ -241,11 +255,29 @@ def test_in_a_small_sample_estimand_each_conclusion_follows_hc3_and_is_borderlin
     )
     classical, hc3 = (native(gpa, "colGPA", regressors, se) for se in ("classical", "HC3"))
     # PC: p .046 under classical SEs and .059 under HC3, so it is borderline and not significant.
-    assert coefs(result)["PC"]["conclusion"] == {"significant": False, "borderline": True}
+    assert coefs(result)["PC"]["conclusion"] == {"significant": False, "borderline": True, "ownSignificant": True}
     for name, coef in coefs(result).items():
         significant = bool(hc3.pvalues[term(name)] < 0.05)
         borderline = bool(classical.pvalues[term(name)] < 0.05) != significant
-        assert coef["conclusion"] == {"significant": significant, "borderline": borderline}
+        assert coef["conclusion"] == {
+            "significant": significant,
+            "borderline": borderline,
+            "ownSignificant": bool(classical.pvalues[term(name)] < 0.05),
+        }
+
+
+def test_in_a_small_sample_estimand_each_se_type_also_carries_the_verdict_of_its_own_p(wooldridge_data):
+    """roe on CEO salaries (209 rows): p .078 under classical SEs, .004 under HC1 and HC3, so a robustness row under
+    classical SEs fails by its own p while the conclusion, HC3's, is the same for every type (5.8)."""
+    ceos = wooldridge_data("ceosal1")
+    found = {}
+    for se in ("classical", "HC0", "HC1", "HC2", "HC3"):
+        model = {"outcome": "salary", "regressors": ["sales", "roe"], "se": se}
+        roe = coefs(estimate(ceos, model, focus="roe", small_sample=True))["roe"]
+        close(roe["p"], native(ceos, "salary", ["sales", "roe"], se).pvalues[term("roe")])
+        assert roe["conclusion"]["significant"] is True
+        found[se] = roe["conclusion"]["ownSignificant"]
+    assert found == {"classical": False, "HC0": True, "HC1": True, "HC2": True, "HC3": True}
 
 
 def test_a_clustered_conclusion_follows_its_cluster_p_even_in_a_small_sample_estimand(wooldridge_data):
@@ -254,9 +286,14 @@ def test_a_clustered_conclusion_follows_its_cluster_p_even_in_a_small_sample_est
     result = estimate(panel, model, focus="educ", small_sample=True)
     reference = native(panel, "lwage", PANEL, "cluster", groups=panel["nr"].to_numpy())
     # educ: HC3 would reject (p .009), the cluster-robust SE doesn't (p .183).
-    assert coefs(result)["educ"]["conclusion"] == {"significant": False, "borderline": False}
+    assert coefs(result)["educ"]["conclusion"] == {
+        "significant": False,
+        "borderline": False,
+        "ownSignificant": False,
+    }
     for name, coef in coefs(result).items():
-        assert coef["conclusion"] == {"significant": bool(reference.pvalues[term(name)] < 0.05), "borderline": False}
+        rejects = bool(reference.pvalues[term(name)] < 0.05)
+        assert coef["conclusion"] == {"significant": rejects, "borderline": False, "ownSignificant": rejects}
 
 
 def test_rows_missing_a_variable_are_counted_and_left_out_and_excluded_rows_are_not_counted(wage):
@@ -372,17 +409,38 @@ def test_binary_names_the_regressors_whose_values_in_the_sample_are_exactly_0_an
 
 
 def test_a_product_of_two_0_1_variables_built_as_an_interaction_is_named_0_1_too(wage1):
-    recipe = {
-        "id": "r-fm",
-        "name": "female_married",
-        "kind": "interaction",
-        "inputs": ["female", "married"],
-        "params": {},
-    }
-    frame, _ = build_terms(wage1, [recipe])
+    frame, _ = build_terms(wage1, [FEMALE_MARRIED])
     model = spec("HC1", ["female_married", "female", "married", "educ"])
-    result = estimate(frame, model, recipes=[recipe], focus="female_married", small_sample=False)
+    result = estimate(frame, model, recipes=[FEMALE_MARRIED], focus="female_married", small_sample=False)
     assert result["binary"] == ["female_married", "female", "married"]
+
+
+def test_a_product_of_two_0_1_variables_of_interest_is_the_extra_gap_in_the_outcomes_own_units(wage1):
+    """Wooldridge (7.14) prints -.301 on female·married: log points, since two percentage gaps differ by no one
+    percentage, so the detectable effect is in them too."""
+    frame, _ = build_terms(wage1, [FEMALE_MARRIED])
+    of_interest = {"focus": "female_married", "small_sample": False}
+    logged = {"recipes": [FEMALE_MARRIED], "columns": {"lwage": log_of("wage")}}
+    result = estimate(frame, spec("HC1", MODEL_714), **of_interest, **logged)
+    printed(coefs(result)["female_married"]["estimate"], "-.301")
+    assert result["gap"] == {"term": "female_married", "of": "married", "at": "female"}
+    detects(result, 2.8 * native(frame, "lwage", MODEL_714, "HC1").bse["female_married"], "level")
+    # A loaded column with the same recipe reads the same.
+    loaded = {"lwage": log_of("wage"), "female_married": {k: FEMALE_MARRIED[k] for k in ("kind", "inputs", "params")}}
+    same = estimate(frame, spec("HC1", MODEL_714), **of_interest, columns=loaded)
+    assert (same["gap"], same["mde"]) == (result["gap"], result["mde"])
+
+
+def test_a_product_is_an_extra_gap_only_of_two_0_1_variables_both_in_the_model(wage1):
+    product = FEMALE_MARRIED | {"name": "female_educ", "inputs": ["female", "educ"]}
+    frame, _ = build_terms(wage1, [FEMALE_MARRIED, product])
+    known = {"recipes": [FEMALE_MARRIED, product], "columns": {"lwage": log_of("wage")}, "small_sample": False}
+    # Without married, the coefficient compares married women with every man and single women alike: two groups.
+    alone = estimate(frame, spec("HC1", ["female_married", "female", "educ"]), focus="female_married", **known)
+    by_educ = estimate(frame, spec("HC1", ["female_educ", "female", "educ"]), focus="female_educ", **known)
+    other = estimate(frame, spec("HC1", MODEL_714), focus="educ", **known)
+    for result in (alone, by_educ, other):
+        assert "gap" not in result and result["mde"]["unit"] == "percent"
 
 
 def test_a_column_of_only_zeros_never_reads_as_0_and_1_because_it_never_estimates(wage1):
@@ -634,6 +692,10 @@ def test_a_detectable_percentage_too_large_for_a_number_reads_in_log_points_of_t
     reference = native(frame, "lwage", ["rate", "z"], "HC1")
     assert 2.8 * reference.bse["rate"] > np.log(np.finfo(float).max)
     detects(result, 2.8 * reference.bse["rate"], "level")
+    # Told apart from an outcome in levels, whose unit is the same.
+    assert result["mde"].get("percentTooLarge") is True
+    assert "percentTooLarge" not in estimate(frame, model, focus="rate", small_sample=False)["mde"]
+    assert "percentTooLarge" not in estimate(frame, model, focus="z", small_sample=False)["mde"]
     json.dumps(result, allow_nan=False)
 
 

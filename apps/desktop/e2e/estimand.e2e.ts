@@ -65,6 +65,7 @@ test('a question with WAGE1 opens its Estimand page, picked to WAGE1, with Next 
   await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue('Is the return to education higher for women?');
   await expect(page.getByText('the only dataset in this project')).toBeVisible();
   await expect(next()).toHaveCount(0);
+  await expect(page.getByRole('note')).toContainText('This estimand counts as planned if you set its question, outcome and variable of interest before you see the result of another estimand on WAGE1.');
   await shot('empty');
 });
 
@@ -111,6 +112,7 @@ test('Build a term makes educ × female, which becomes the variable of interest'
   await builder().getByRole('button', { name: 'Use as variable of interest' }).click();
   await expect(builder()).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Variable of interest: educ_female' })).toBeVisible();
+  await expect(page.getByRole('note').first()).toContainText('This estimand counts as planned: its question, outcome and variable of interest were set before');
   await expect(next()).toHaveCount(0);
 });
 
@@ -148,7 +150,7 @@ test('Next to Model appears once the reading and the expected sign are set and N
 });
 
 // A later story, seeded through the project's own operations as projects.e2e.ts does, because the Model and Check steps
-// that estimate and lock are built in other worktrees: an estimand estimated and looked at, then one started after it.
+// that estimate and lock are built in other worktrees: an estimand estimated and looked at, with one created blank before that look and one started after it.
 const at = (minute: number) => `2026-12-13T14:${String(minute).padStart(2, '0')}:00.000Z`;
 const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
 const synthetic = (rows: string[]) => new TextEncoder().encode(`wage,educ,female\n${rows.join('\n')}\n`);
@@ -184,7 +186,8 @@ function story(): { project: Project; entries: LogEntry[] } {
   apply(addDataset(project, { dataset: dataset('first.csv', first, []), now: at(1) }));
   apply(addDataset(project, { dataset: dataset('second.csv', second, [{ with: sha(first), share: 0, reverse: 0 }]), now: at(2) }));
   apply(newEstimand(project, { threadId: 't1', text: 'What is the effect of education on wages?', dataset: sha(first), now: at(3) }));
-  project = editEstimand(project, {
+  apply(newEstimand(project, { threadId: 't3', text: '', dataset: sha(first), now: at(3) }));
+  apply(editEstimand(project, {
     threadId: 't1',
     estimand: {
       text: 'What is the effect of education on wages?',
@@ -194,8 +197,8 @@ function story(): { project: Project; entries: LogEntry[] } {
       reading: 'causal',
       expected: { sign: '+', why: 'Schooling raises productivity.', at: at(4) },
     },
-    now: at(0),
-  }).project;
+    now: at(4),
+  }));
   project = setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) });
   project = reach(project, { threadId: 't1', step: 'model' });
   const run = { id: 'A', threadId: 't1', createdAt: at(5), spec: { outcome: 'wage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
@@ -206,7 +209,7 @@ function story(): { project: Project; entries: LogEntry[] } {
   return { project, entries };
 }
 
-test('an estimand started after another’s look says it is exploratory while it is written', async () => {
+test('an estimand set after another’s look says it is exploratory while it is written, one created blank before that look included (P2.1)', async () => {
   // Main holds one open project: the first one closes through File › Close project before this one is made.
   await ceteris.evaluate(({ Menu }) => {
     const close = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu?.items.find((m) => m.label === 'Close Project');
@@ -225,14 +228,21 @@ test('an estimand started after another’s look says it is exploratory while it
   await invoke(page, 'project:save', { projectId: 'later', as: false, analysis: '', versions });
   await invoke(page, 'project:close', { projectId: 'later', file: { analysis: '', versions }, place: null });
   await openFile(ceteris, file);
+  const exploratory = 'Exploratory. This estimand’s question, outcome and variable of interest weren’t all set, as they stand now, before you saw the result of “What is the effect of education on wages?”.';
   // It opens on its latest estimand, the one being written.
   await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue('Is the return to education higher for women?', { timeout: 60_000 });
-  await expect(page.getByRole('note')).toContainText('Exploratory. This estimand was started after seeing the result of “What is the effect of education on wages?”.');
+  await expect(page.getByRole('note')).toContainText(exploratory);
   await shot('exploratory');
   await page.getByRole('button', { name: 'Detailed explanations' }).click();
   await expect(page.getByRole('complementary', { name: 'Notes' })).toContainText('Planned or exploratory');
   await shot('exploratory-detailed');
   await page.getByRole('button', { name: 'Detailed explanations' }).click();
+  const writing = sidebar().getByRole('button', { name: /^New estimand, being written/ });
+  await writing.first().click();
+  await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue('');
+  await expect(page.getByRole('note')).toContainText(exploratory);
+  // The rest of the story is about the estimand asked after the look.
+  await writing.last().click();
 });
 
 test('after the first estimate the outcome, the variable of interest, the reading and the sign are fixed, and Ask on another dataset copies them', async () => {

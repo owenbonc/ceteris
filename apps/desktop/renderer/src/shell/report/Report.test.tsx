@@ -27,12 +27,12 @@ const shown = (k: number) => {
 };
 
 // Each SE type's own numbers for the variable of interest, and HC3's beside them in a small-sample estimand (rule 10).
-// significant: the engine's conclusion, which for HC2 disagrees with its own p below 0.05, as when HC3 decides
-// (rule 10), so a report that counted significance from p would show it.
+// significant: the engine's verdict on the row's own p. HC2's p is above 0.05 while HC3 concludes significant for every
+// row (rule 10), so a report that borrowed HC3's conclusion would show it.
 const SE_ROWS: Partial<Record<string, { se: number; p: number; ci: [number, number]; significant: boolean }>> = {
   classical: { se: 0.0071, p: 0.0211, ci: [0.0311, 0.0411], significant: true },
   HC0: { se: 0.0072, p: 0.0222, ci: [0.0322, 0.0422], significant: true },
-  HC2: { se: 0.0073, p: 0.0233, ci: [0.0333, 0.0433], significant: false },
+  HC2: { se: 0.0073, p: 0.0633, ci: [0.0333, 0.0433], significant: false },
 };
 const HC3 = { se: 0.0099, t: 3.3, p: 0.0444, ci: [0.0511, 0.0611] as [number, number] };
 
@@ -68,13 +68,18 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       const k = spec.regressors.length;
       const s = secretsOf(k);
       const own = SE_ROWS[spec.se];
-      const coefs = [...spec.regressors, 'const'].map((term) => ({
-        ...(term === 'educ'
-          ? { term, estimate: s.estimate, se: own?.se ?? 0.0074, classicalSe: 0.0072, t: s.t, p: own?.p ?? s.p, ci: own?.ci ?? s.ci }
-          : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037] }),
-        conclusion: { significant: term !== 'educ' || (own?.significant ?? true), borderline: false },
-        ...(payload.smallSample === true && { hc3: HC3 }),
-      }));
+      const coefs = [...spec.regressors, 'const'].map((term) => {
+        const ownSignificant = term !== 'educ' || (own?.significant ?? true);
+        // HC3 leads the conclusion only in a small-sample estimand (rule 10).
+        const significant = payload.smallSample === true || ownSignificant;
+        return {
+          ...(term === 'educ'
+            ? { term, estimate: s.estimate, se: own?.se ?? 0.0074, classicalSe: 0.0072, t: s.t, p: own?.p ?? s.p, ci: own?.ci ?? s.ci }
+            : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037] }),
+          conclusion: { significant, borderline: significant !== ownSignificant, ownSignificant },
+          ...(payload.smallSample === true && { hc3: HC3 }),
+        };
+      });
       return {
         estimator: 'ols',
         n: small ? 200 : 526 - k,
@@ -585,7 +590,8 @@ describe('Report', () => {
     }
   });
 
-  test('the robustness summary and each row’s mark follow the engine’s conclusion, not p below 0.05', async () => {
+  test('P2.1: the robustness summary and each row’s mark follow the row’s own verdict in a small-sample estimand, not HC3’s', async () => {
+    small = true;
     const threadId = await ready();
     const main = await run(threadId, ['educ', 'exper']);
     await store.actions.lock(threadId, main, []);
@@ -689,7 +695,7 @@ describe('Report', () => {
     await store.actions.newEstimand('Does experience raise wages?', hash);
     const second = project().threads[1]?.id ?? '';
     await report(second);
-    expect(page()).toContain('Exploratory: started after seeing the result of “Does schooling raise wages?”');
+    expect(page()).toContain('Exploratory: set after seeing the result of “Does schooling raise wages?”');
     expect(screen.getByText('2 estimands: 1 planned, 1 exploratory')).toBeTruthy();
   });
 

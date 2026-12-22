@@ -47,7 +47,7 @@ const results: RunResults = {
     n: 3,
     df: 0,
     rowsLost: {},
-    coefs: [{ term: 'educ', estimate: 0.0827, se: 0.0076, classicalSe: 0.0076, t: 10.9, p: 0.0001, ci: [0.0678, 0.0976], conclusion: { significant: true, borderline: false } }],
+    coefs: [{ term: 'educ', estimate: 0.0827, se: 0.0076, classicalSe: 0.0076, t: 10.9, p: 0.0001, ci: [0.0678, 0.0976], conclusion: { significant: true, borderline: false, ownSignificant: true } }],
     binary: [],
     r2: 0.316,
     adjR2: 0.312,

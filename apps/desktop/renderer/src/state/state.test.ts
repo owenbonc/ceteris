@@ -53,7 +53,7 @@ function fakeEngine() {
       case 'estimate': {
         const spec = payload.spec as ModelSpec;
         const hc3 = payload.smallSample ? { hc3: { se: 0.03, t: 1000, p: 1000, ci: [1000, 1001] } } : {};
-        const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001], conclusion: { significant: true, borderline: payload.smallSample === true }, ...hc3 }));
+        const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001], conclusion: { significant: true, borderline: payload.smallSample === true, ownSignificant: true }, ...hc3 }));
         return { estimator: 'ols', n, df: n - coefs.length, rowsLost: {}, coefs, binary: [], r2: 1000, adjR2: 1000, f: { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length], robust: true }, seType: spec.se, mde: { value: payload.smallSample ? 0.03 : 0.02, se: 0.0074, unit: 'level' } };
       }
       case 'builtFromFocus':
@@ -605,6 +605,11 @@ describe('runs', () => {
     const [first, second] = session().project.threads;
     expect(first?.estimand.focus).toEqual({ column: 'educ' });
     expect(second?.estimand).toMatchObject({ focus: { column: 'exper' }, expected: null });
+    // The log holds when each was set, which its marking reads (5.4).
+    expect(session().log.filter((e) => e.type === 'estimandDefined')).toEqual([
+      expect.objectContaining({ threadId, focus: { column: 'educ' } }),
+      expect.objectContaining({ threadId: second?.id, outcome: estimand.outcome, focus: { column: 'exper' } }),
+    ]);
     expect(store.useRoute()).toEqual({ screen: 'estimand', threadId: second?.id, step: 'estimand' });
     await expect(store.actions.editEstimand(threadId, { ...estimand, expected: { sign: '-', at: estimand.expected?.at ?? '' } })).rejects.toThrow('fixed');
   });

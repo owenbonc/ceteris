@@ -1,5 +1,6 @@
 // Check's teaching text (section 10, Detailed only): the notes beside the list and beside each open card. Written for a
 // student meeting each assumption for the first time.
+import { formatCount } from '../../../ui/format';
 import type { CardId, ReasoningId, Verdicts } from './cards';
 
 type Note = [title: string, text: string];
@@ -8,7 +9,7 @@ type Names = { focus: string; outcome: string };
 export const LIST_NOTES: Note[] = [
   [
     'Reading the list',
-    "Each row is one assumption behind your estimate. A ticked circle means the test found no evidence against it, never that it is confirmed; for normality it can also mean your SEs don't need it, and the card shows what the test found. Some can't be tested with data; for those you reason it through, and their best status is reasoned through.",
+    "Each row is one assumption behind your estimate. A ticked circle means the test found no evidence against it, never that it is confirmed; for normality it can also mean your tests don't rest on it, and the card shows what the test found. Some can't be tested with data; for those you reason it through, and their best status is reasoned through.",
   ],
   [
     'Minimum detectable effect',
@@ -93,15 +94,15 @@ export function cardNotes(card: CardId, tab: ReasoningId, { focus, outcome }: Na
   }
 }
 
-/** What inference rests on: robust SEs, classical SEs whose conclusion follows HC3 (rule 10), or classical SEs alone. */
+/** What inference rests on: robust SEs, classical SEs whose conclusion follows HC3 (rule 10), or classical SEs alone, which means 250 rows or more. */
 export type Ses = 'robust' | 'hc3' | 'classical';
 
 /**
  * A testable card's lead in Concise: its tests' verdicts at 5 percent in words, then what the model's SEs make of a
  * rejection. null until every test the card follows has answered. The engine's full sentences show in Detailed.
- * strength: RESET's p and the rows it was read on ("p < 0.001, n = 517"), so MLR.1 says how strong the evidence is.
+ * n: the rows the model used; strength: RESET's p and the rows it was read on ("p < 0.001, n = 517"), so MLR.1 says how strong the evidence is.
  */
-export function testLead(card: 'mlr1' | 'mlr5' | 'mlr6', verdicts: Verdicts, ses: Ses, strength = ''): { verdict: string; then: string } | null {
+export function testLead(card: 'mlr1' | 'mlr5' | 'mlr6', verdicts: Verdicts, ses: Ses, n: number, strength = ''): { verdict: string; then: string } | null {
   switch (card) {
     case 'mlr1': {
       const reset = verdicts.reset;
@@ -123,7 +124,7 @@ export function testLead(card: 'mlr1' | 'mlr5' | 'mlr6', verdicts: Verdicts, ses
       const jb = verdicts.jarqueBera;
       if (jb === undefined) return null;
       if (!jb) return { verdict: 'No evidence against normal residuals.', then: '' };
-      const then = { robust: 'Not needed: robust SEs.', hc3: 'Not needed: the conclusion follows the HC3 SEs.', classical: 'Matters for classical SEs in small samples.' }[ses];
+      const then = { robust: 'Not needed: robust SEs.', hc3: 'Not needed: the conclusion follows the HC3 SEs.', classical: `Not needed: with ${formatCount(n)} rows the tests rest on large-sample results.` }[ses];
       return { verdict: 'Jarque-Bera rejects normal residuals.', then };
     }
   }
