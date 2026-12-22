@@ -699,6 +699,47 @@ def test_a_clustered_joint_test_doesnt_depend_on_which_group_is_the_base(kind, f
 
 
 @pytest.mark.parametrize("kind", ["ols", "fe", "re"])
+def test_a_clustered_f_an_outcome_that_never_varies_cant_give_says_so_however_many_units_there_are(kind):
+    """A 0/1 outcome no one has in two of four groups of ten units: the units are many, and their residuals zero."""
+    rng = np.random.default_rng(10)
+    frame = pd.DataFrame({"nr": np.repeat(np.arange(40), 8), "year": np.tile(np.arange(8), 40)})
+    group = frame.nr % 4
+    late = frame.year >= 4 if kind == "fe" else True
+    terms = ["g1", "g2", "union"]
+    frame = frame.assign(**{name: ((group == i) & late).astype(int) for i, name in enumerate(terms, 1)})
+    frame["lwage"] = np.where((group == 1) | (group == 2), 0, rng.random(320) < 0.4).astype(int)
+    spec = panel_spec(kind, terms)
+    f = (pooled_estimate(frame, spec) if kind == "ols" else estimated(frame, spec))["f"]
+    assert f.keys() == {"kind", "unavailable"} and f["kind"] == "too-little-variation"
+    assert f["unavailable"].startswith("There is no overall F under cluster SEs: the outcome or some regressors")
+    error = refused(answered, kind, frame, spec, {"kind": "joint", "terms": terms})
+    assert error.kind == "bad-request" and "vary too little for cluster SEs" in error.message
+    classical = panel_spec(kind, terms, "classical")
+    assert answered(kind, frame, classical, {"kind": "joint", "terms": terms})["statistic"] > 0
+    # Beside a group whose outcome varies, one where it doesn't is no obstacle, unless each has only itself to compare.
+    if kind != "fe":
+        assert answered(kind, frame, spec, {"kind": "joint", "terms": ["g1", "union"]})["statistic"] > 0
+
+
+@pytest.mark.parametrize("kind", ["ols", "fe", "re"])
+@pytest.mark.parametrize("se", ["classical", "cluster"])
+def test_a_joint_f_is_exact_when_one_groups_outcome_varies_far_more_than_anothers(kind, se):
+    """The groups' effects late in the panel, each from its own units' rows alone, under an outcome whose spread in one
+    group is 1e7 times the others': with no term in common the F is the average of the squared t's."""
+    rng = np.random.default_rng(9)
+    frame = pd.DataFrame({"nr": np.repeat(np.arange(60), 8), "year": np.tile(np.arange(8), 60)})
+    terms = ["g0", "g1", "g2"]
+    # +1 and -1 in halves, so the effects are orthogonal to the constant, each other and every unit's average.
+    side = np.where(frame.year >= 4, 1.0, -1.0)
+    frame = frame.assign(**{f"g{i}": (frame.nr % 3 == i) * side for i in (0, 1, 2)})
+    frame["lwage"] = rng.normal(size=480) * np.where(frame.nr % 3 == 0, 1e7, 1)
+    spec = panel_spec(kind, terms, se)
+    f = answered(kind, frame, spec, {"kind": "joint", "terms": terms})
+    ts = [answered(kind, frame, spec, {"kind": "joint", "terms": [term]})["statistic"] for term in terms]
+    assert f["statistic"] == pytest.approx(np.mean(ts), rel=1e-6)
+
+
+@pytest.mark.parametrize("kind", ["ols", "fe", "re"])
 def test_a_joint_test_mixes_a_term_every_unit_has_with_ones_too_few_have(kind):
     """What each group's units can give is judged apart: a term every unit varies in, or a group with units to spare,
     never makes up for three effects of two units."""

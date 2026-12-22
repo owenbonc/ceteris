@@ -191,6 +191,10 @@ const percentTooLarge = z.literal(true).optional();
 
 // A clustered F of terms that vary in too few clusters to be tested together: no number the engine can stand behind.
 const tooFewClusters = z.literal('too-few-clusters');
+// In place of an overall F the engine can't stand behind, why: too few clusters, or an outcome or regressors that don't
+// vary enough for the SEs it is made with to test every slope together.
+const noF = z.strictObject({ kind: z.union([tooFewClusters, z.literal('too-little-variation')]), unavailable: name });
+const besideF = z.union([statP, noF]).optional();
 
 export const estimateResult = z.strictObject({
   estimator: estimatorKind,
@@ -205,11 +209,8 @@ export const estimateResult = z.strictObject({
   // OLS's R-squared, the within one for fixed effects, the overall one for random effects; adjR2: OLS only.
   r2: z.number().optional(),
   adjR2: z.number().optional(),
-  // The overall Wald F of the slopes under the model's SE type, or why the clusters give none.
-  f: z.union([
-    z.strictObject({ stat: z.number(), p: z.number(), df: z.tuple([count, count]), robust: z.boolean(), classical: statP.optional(), hc3: statP.optional() }),
-    z.strictObject({ kind: tooFewClusters, unavailable: name }),
-  ]),
+  // The overall Wald F of the slopes under the model's SE type, with the classical and HC3 ones beside it.
+  f: z.union([z.strictObject({ stat: z.number(), p: z.number(), df: z.tuple([count, count]), robust: z.boolean(), classical: besideF, hc3: besideF }), noF]),
   seType,
   clusterBy: name.optional(),
   // Fixed and random effects only (P2.2). singletons: the units with one row; absorbed: the unit effects fixed effects

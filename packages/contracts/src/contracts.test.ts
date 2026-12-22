@@ -332,6 +332,17 @@ describe('engine messages', () => {
     expect(estimateResult.safeParse({ ...result, coefs: [{ ...educ, se: null }] }).success).toBe(false);
   });
 
+  it('takes an overall F, or why the data give none, never both, and the same for the classical and HC3 ones beside it', () => {
+    const none = { kind: 'too-little-variation', unavailable: 'The outcome doesn’t vary enough.' };
+    const takes = (f: unknown) => estimateResult.safeParse({ ...result, f }).success;
+    expect(takes(none)).toBe(true);
+    expect(takes({ ...result.f, classical: { statistic: 61.2, p: 1e-60 }, hc3: none })).toBe(true);
+    expect(takes({ ...result.f, ...none })).toBe(false);
+    expect(takes({ ...none, unavailable: '' })).toBe(false);
+    expect(takes({ ...none, kind: 'other' })).toBe(false);
+    expect(takes({ ...result.f, hc3: { statistic: 61.2, p: 1e-60, ...none } })).toBe(false);
+  });
+
   it('takes the minimum detectable effect in one of its four units, with the means it is read at by variable', () => {
     const at = { ...result, mde: { value: 2.1, se: 0.0074, unit: 'percent', at: { exper: 17.02, female: 0.4791 } } };
     expect(estimateResult.parse(at)).toEqual(at);

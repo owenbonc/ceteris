@@ -35,7 +35,8 @@ type FixedEffectsTerms = dict[str, Any]  # {neverChange, collinear: [{terms, lea
 type RowsResult = dict[str, Any]
 type SummaryResult = dict[str, Any]
 # binary: [regressor]; gap?: {term, of, at} (5.7); mde: {value, unit, se, at?: {variable: mean}, percentTooLarge?} (5.5)
-# f: {stat, p, df, robust, classical?, hc3?} or {kind, unavailable}; panel: on every fe and re result and no other
+# f: {stat, p, df, robust, classical?, hc3?} or {kind, unavailable}, as may be its classical and hc3; panel:
+# on every fe and re result and no other
 type EstimateResult = dict[str, Any]
 # conclusion: {significant, borderline}, the verdict at 5 percent (rule 10); textbook: on every hausman result and no
 # other, {statistic, df, p} or {unavailable}

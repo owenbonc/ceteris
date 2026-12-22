@@ -308,23 +308,32 @@ def df(results):
     return int(getattr(results, "df_resid_inference", results.df_resid))
 
 
-def tested(x, matrix):
-    """An orthonormal basis of the regressors x, that of the restrictions in its terms, and what turns the restrictions'
-    values into the basis's."""
+def orthonormal(x):
+    """x as basis @ triangle, the basis orthonormal: a model fitted on it loses no precision to a regressor's scale or
+    its correlation with the others."""
     sizes = np.linalg.norm(x, axis=0)
-    regressors, r = np.linalg.qr(x / sizes)
-    return regressors, *np.linalg.qr(solve_triangular(r, (matrix / sizes).T, trans="T"))
+    basis, triangle = np.linalg.qr(x / sizes)
+    return basis, triangle * sizes
 
 
-def too_few_clusters(results, matrix, groups):
+def tested(x, matrix):
+    """orthonormal's basis and triangle of the regressors x, an orthonormal basis of the restrictions in its terms, and
+    what turns the restrictions' values into that basis's."""
+    regressors, triangle = orthonormal(x)
+    return regressors, triangle, *np.linalg.qr(solve_triangular(triangle, matrix.T, trans="T"))
+
+
+def too_few_clusters(x, matrix, groups):
     """Whether the terms vary in too few clusters for these restrictions to be tested together, as three dummies that
     are 1 for the same two units do: the scores of the clusters whose rows alone identify some of the restrictions span
     fewer directions than those restrictions, and the F would be huge whatever the data. groups: each row's cluster,
     None unless the SEs are clustered."""
     if groups is None or len(matrix) < 2:
         return False
-    q, basis, _ = tested(results.model.exog, matrix)
-    scores = q * np.asarray(results.resid)[:, None]
+    q, _, basis, _ = tested(x, matrix)
+    # The scores of a drawn outcome: the actual one may never vary in some clusters, however many they are.
+    drawn = np.random.default_rng(0).normal(size=len(q))
+    scores = q * (drawn - q @ (q.T @ drawn))[:, None]
     summed = pd.DataFrame(scores).groupby(groups).sum().to_numpy() / np.linalg.norm(scores, 2)
     _, spread, directions = np.linalg.svd(np.linalg.qr(summed, mode="r"))
     unmeasured = directions[(spread > 1e-8).sum() :]
@@ -340,17 +349,66 @@ def clusters(run):
     return run.groups if run.se == "cluster" else None
 
 
-def wald(results, matrix, values=None, groups=None):
-    """The Wald F that matrix @ coefficients equal values (zeros when None), under results' SEs. The model is fitted
-    again on an orthonormal basis of its regressors, because statsmodels' pseudo-inverse of the restrictions' covariance
-    drops a restriction where regressors differ widely in scale or are nearly collinear."""
-    if too_few_clusters(results, matrix, groups):
-        raise ValueError("The tested terms vary in too few clusters to be tested together under clustered SEs.")
-    regressors, basis, mix = tested(results.model.exog, matrix)
-    fitted = results.refit(pd.DataFrame(regressors, results.resid.index, results.model.exog_names))
-    target = np.zeros(len(mix)) if values is None else solve_triangular(mix, values, trans="T")
-    test = fitted.f_test((basis.T, target))
+def wald_if_any(results, matrix, values=None):
+    """The Wald F that matrix @ coefficients equal values (zeros when None), under results' SEs, or None when the data
+    vary too little to test them together. The model is fitted again on an orthonormal basis of its regressors, then
+    with the basis turned until the tested coefficients are uncorrelated, because statsmodels' pseudo-inverse of their
+    covariance drops a restriction where regressors differ widely in scale or are nearly collinear, or the outcome
+    varies far more in some rows than in others."""
+    regressors, triangle, basis, mix = tested(results.model.exog, matrix)
+
+    def refit(columns):
+        return results.refit(pd.DataFrame(columns, results.resid.index, results.model.exog_names))
+
+    _, axes = np.linalg.eigh(basis.T @ refit(regressors).cov_params().to_numpy() @ basis)
+    turned, signs = np.linalg.qr(basis @ axes, mode="complete")
+    fitted = refit(regressors @ turned)
+    ses = fitted.bse.to_numpy()[: len(mix)]
+    condition = np.linalg.cond(triangle / np.linalg.norm(triangle, axis=0))
+    # An SE this small is zero within rounding.
+    if ses.min() <= 5e-15 * condition * np.linalg.norm(results.model.endog):
+        return None
+    target = np.zeros(len(mix))
+    if values is not None:
+        target = signs.diagonal() * (axes.T @ solve_triangular(mix, values, trans="T"))
+    test = fitted.f_test((np.eye(*signs.T.shape) / ses[:, None], target / ses))
     return {"statistic": float(np.squeeze(test.fvalue)), "p": float(test.pvalue)}
+
+
+def wald(results, matrix, values=None, groups=None):
+    if too_few_clusters(results.model.exog, matrix, groups):
+        raise ValueError("The tested terms vary in too few clusters to be tested together under clustered SEs.")
+    test = wald_if_any(results, matrix, values)
+    if test is None:
+        raise ValueError("The outcome or the tested terms vary too little for these SEs to test them together.")
+    return test
+
+
+NO_OVERALL_F = $no_overall_f
+
+
+def overall_f(run):
+    """The Wald F of every slope under the model's SEs, with the classical and HC3 ones beside it, or why there is
+    none."""
+    slopes = np.eye(run.x.shape[1])[run.x.columns != "const"]
+
+    def none(kind, se):
+        return {"kind": kind, "unavailable": NO_OVERALL_F[kind].format(se=se)}
+
+    def under(results, se):
+        return wald_if_any(results, slopes) or none("too-little-variation", se)
+
+    if too_few_clusters(run.model.model.exog, slopes, clusters(run)):
+        return none("too-few-clusters", run.se)
+    overall = under(run.model, run.se)
+    if "unavailable" in overall:
+        return overall
+    f = {"stat": overall["statistic"], "p": overall["p"], "df": [len(slopes), df(run.model)]}
+    f["robust"] = run.se != "classical"
+    f["classical"] = under(run.classical, "classical")
+    if run.hc3 is not None:
+        f["hc3"] = under(run.hc3, "HC3")
+    return f
 
 
 def column(results, term):
@@ -411,7 +469,6 @@ def estimate(run, focus, unit, held, product=()):
     what a panel model says of its units. product: the two variables the variable of interest is the product of. When
     both are 0/1 and in the model, its coefficient is the extra gap: how much one's gap differs between the other's
     groups, in the outcome's units. Fixed effects' unit effects hold a variable that never changes within a unit."""
-    slopes = np.eye(run.x.shape[1])[run.x.columns != "const"]
     coefs = []
     for term in run.x.columns:
         coef = {"term": term, "estimate": float(run.model.params[term]), **column(run.model, term)}
@@ -421,15 +478,6 @@ def estimate(run, focus, unit, held, product=()):
         # A robustness row under another SE type is judged by its own p, not by the HC3 the conclusion follows.
         coef["conclusion"] = {**conclusion(coef), "ownSignificant": coef["p"] < 0.05}
         coefs.append(coef)
-    if too_few_clusters(run.model, slopes, clusters(run)):
-        f = {"kind": "too-few-clusters", "unavailable": $no_overall_f}
-    else:
-        overall = wald(run.model, slopes)
-        f = {"stat": overall["statistic"], "p": overall["p"], "df": [len(slopes), df(run.model)]}
-        f["robust"] = run.se != "classical"
-        f["classical"] = wald(run.classical, slopes)
-        if run.hc3 is not None:
-            f["hc3"] = wald(run.hc3, slopes)
     binary = zero_one(run.x)
     held_groups = binary
     if run.estimator == "fe":
@@ -444,7 +492,7 @@ def estimate(run, focus, unit, held, product=()):
         "rowsLost": run.lost,
         "coefs": coefs,
         "binary": binary,
-        "f": f,
+        "f": overall_f(run),
         "seType": run.se,
         # The difference between two percentage gaps is no one percentage.
         "mde": mde(run, focus, "level" if gap and unit == "percent" else unit, held),
@@ -460,7 +508,8 @@ def estimate(run, focus, unit, held, product=()):
 
 def reset(run):
     """RESET: do the squares and cubes of the fitted values help predict the outcome?"""
-    fitted = run.classical.fittedvalues
+    basis, _ = orthonormal(run.x.to_numpy())
+    fitted = basis @ (basis.T @ run.y.to_numpy())
     # Standardized, the powers span the same columns with far less collinearity.
     z = (fitted - fitted.mean()) / fitted.std()
     x = np.column_stack([run.x, z**2, z**3])
@@ -609,8 +658,11 @@ def show(name, record):
     else:
         fitted = f"R-squared = {result['r2']:.4g}, adjusted {result['adjR2']:.4g}"
     f = result["f"]
-    overall = "no overall F" if "unavailable" in f else f"F = {f['stat']:.4g} (p = {f['p']:.4g})"
-    print(f"n = {result['n']}, {fitted}, {overall}")
+    overall = f", F = {f['stat']:.4g} (p = {f['p']:.4g})" if "stat" in f else ""
+    print(f"n = {result['n']}, {fitted}{overall}")
+    for test in (f, f.get("classical", {}), f.get("hc3", {})):
+        if "unavailable" in test:
+            print(test["unavailable"])
     table = pd.DataFrame(
         {
             "estimate": [c["estimate"] for c in result["coefs"]],
@@ -648,7 +700,7 @@ def export_python(project: Project) -> str:
             python=versions["python"],
             pins=pins,
             versions=json.dumps(versions, indent=4),
-            no_overall_f=_literal(NO_OVERALL_F),
+            no_overall_f=json.dumps(NO_OVERALL_F, indent=4),
         )
     ]
     loaded: dict[str, str] = {}

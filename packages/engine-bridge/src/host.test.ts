@@ -739,6 +739,26 @@ describe('the engine in Pyodide', () => {
     expect(summary.columns.map((c) => c.unitConstant)).toEqual([true, false]);
   });
 
+  it('estimates a 0/1 outcome that never varies in two of four regions, its overall F left out with the reason, and refuses their joint test', async () => {
+    const engineClient = client(noRestore);
+    const lines = Array.from({ length: 200 }, (_, i) => `${String(i % 4 < 2 && i % 3 === 0 ? 1 : 0)},${[1, 2, 3].map((r) => String(i % 4 === r ? 1 : 0)).join(',')}`);
+    const bytes = new TextEncoder().encode(['member,south,east,west', ...lines].join('\n'));
+    const meta = await engineClient.request('loadDataset', { name: 'regions.csv', format: 'csv', bytes });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    const regions = ['south', 'east', 'west'];
+    const asked = (se: 'classical' | 'HC1') => ({
+      key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash },
+      spec: { outcome: 'member', regressors: regions, estimator: { kind: 'ols' as const }, se },
+      smallSample: true,
+    });
+    const robust = await engineClient.request('estimate', { ...asked('HC1'), focus: 'west', recipes: {} });
+    expect(robust.f).toMatchObject({ kind: 'too-little-variation', unavailable: expect.stringContaining('no overall F under HC1 SEs') as unknown });
+    expect(robust.coefs.map((c) => c.term)).toEqual(['const', ...regions]);
+    const classical = await engineClient.request('estimate', { ...asked('classical'), focus: 'west', recipes: {} });
+    expect(classical.f).toMatchObject({ df: [3, 196], hc3: { kind: 'too-little-variation', unavailable: expect.stringContaining('no overall F under HC3 SEs') as unknown } });
+    await expect(engineClient.request('runTest', { ...asked('HC1'), test: { kind: 'joint', terms: regions } })).rejects.toThrow('vary too little for HC1 SEs');
+  });
+
   it('answers a request the engine can’t take with a typed error', async () => {
     const response: unknown = JSON.parse(await engine.handle({ id: '9', type: 'rows', payload: { key: {}, offset: 0, limit: 5 } }));
     expect(response).toMatchObject({ id: '9', ok: false, error: { kind: 'bad-request' } });

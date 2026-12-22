@@ -258,6 +258,7 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
     if (!result) throw new Error(`results.json has no result for ${run.id}.`);
     const { f } = result;
     if (!('stat' in f)) throw new Error(`${run.id} has no overall F.`);
+    const beside = [f.classical, f.hc3].flatMap((t) => (t && 'statistic' in t ? [t] : []));
     const coefs = result.coefs.filter((c) => hiddenTerms.has(c.term));
     expect(coefs.map((c) => c.term)).toContain('educ');
     const numbers = [
@@ -265,8 +266,8 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
       ...coefs.flatMap((c) => [c.t, ...(c.hc3 ? [c.hc3.t] : [])].flatMap(stat)),
       ...coefs.flatMap((c) => [c.p, ...(c.hc3 ? [c.hc3.p] : [])].flatMap(p)),
       ...[result.r2, result.adjR2].filter((x) => x !== undefined).flatMap(shownAs(formatR2)),
-      ...[f.stat, ...[f.classical, f.hc3].flatMap((t) => (t ? [t.statistic] : []))].flatMap(stat),
-      ...[f.p, ...[f.classical, f.hc3].flatMap((t) => (t ? [t.p] : []))].flatMap(p),
+      ...[f.stat, ...beside.map((t) => t.statistic)].flatMap(stat),
+      ...[f.p, ...beside.map((t) => t.p)].flatMap(p),
     ];
     return numbers.map((shown) => ({ shown, run: run.id }));
   });

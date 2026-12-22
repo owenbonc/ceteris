@@ -263,7 +263,8 @@ def _results(
 ) -> RegressionResultsWrapper:
     """OLS on transformed data. Classical SEs take the error variance over left degrees of freedom. Clustered SEs take
     Stata's small-sample factor, units / (units - 1) * (n - 1) / (n - slopes - 1), which doesn't count the unit
-    effects fixed effects absorbs. t and F tests have df degrees of freedom. refit: as estimate.ols gives it."""
+    effects fixed effects absorbs. t and F tests have df degrees of freedom. refit and se: as estimate.ols gives
+    them."""
     ols = sm.OLS(endog, exog).fit()
     bread = np.asarray(ols.normalized_cov_params)
     if se == "classical":
@@ -276,6 +277,7 @@ def _results(
     inference = {"cov_params_default": covariance, "df_resid": left, "df_resid_inference": df}
     results = RegressionResultsWrapper(OLSResults(ols.model, ols.params.to_numpy(), bread, use_t=True, **inference))
     results.refit = lambda columns: _results(endog, columns, units, se, left=left, df=df)
+    results.se = se
     return results
 
 

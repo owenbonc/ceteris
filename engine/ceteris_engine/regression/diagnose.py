@@ -10,7 +10,18 @@ from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.stats.stattools import jarque_bera
 
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
-from .estimate import Conclusion, Sample, collinear_error, conclusion, follows_hc3, inference_df, ols, sample, wald
+from .estimate import (
+    Conclusion,
+    Sample,
+    collinear_error,
+    conclusion,
+    follows_hc3,
+    inference_df,
+    ols,
+    orthonormal,
+    sample,
+    wald,
+)
 
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
 LARGE = 10_000
@@ -82,7 +93,9 @@ def diagnostic_reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: st
     return reading
 
 
-def _reset(s: Sample, se: str, fitted: pd.Series, hc3: bool) -> dict:
+def _reset(s: Sample, se: str, hc3: bool) -> dict:
+    basis, _ = orthonormal(s.exog.to_numpy())
+    fitted = basis @ (basis.T @ s.endog.to_numpy())
     # Standardized, the powers span the same columns with far less collinearity, so every platform gets the same F.
     z = (fitted - fitted.mean()) / fitted.std()
     exog = s.exog.assign(**{"the fitted values' square": z**2, "their cube": z**3})
@@ -105,7 +118,7 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
     fit = ols(s.endog, s.exog, "classical", None)
     fitted, resid = fit.fittedvalues, fit.resid
     if kind == "reset":
-        result = _reset(s, spec["se"], fitted, hc3)
+        result = _reset(s, spec["se"], hc3)
     elif kind == "jarqueBera":
         statistic, p, _, _ = jarque_bera(resid)
         result = {"statistic": float(statistic), "df": [2], "p": float(p)}

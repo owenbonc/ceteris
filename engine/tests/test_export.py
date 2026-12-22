@@ -32,7 +32,7 @@ PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
 # rule and its citation, the encodings, datetime64, the powers RESET adds, the MDE's factor, power, size and percent,
 # the conclusion's 5 percent level, and the 4 significant figures it prints.
 GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05"}
-GENERATOR |= {"1e-8", "1e-10", "1e-12"}  # what counts as rounding in a panel model and in clustered scores
+GENERATOR |= {"1e-8", "1e-10", "1e-12", "5e-15"}  # what counts as rounding in a panel model, scores and SEs
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 
@@ -349,6 +349,39 @@ def test_the_script_gives_the_joint_f_of_regressors_of_very_different_scale(tmp_
     for se in ({"se": "classical"}, {"se": "HC1"}, {"se": "cluster", "clusterBy": "firm"}):
         f.run(thread, "manager", spec | se, tests=[joint, {"kind": "restrictions", "restrictions": restrictions}])
     check(f)
+
+
+@pytest.mark.parametrize("small_sample", [False, True])
+def test_the_script_says_why_an_overall_f_is_missing_and_refuses_a_joint_f_the_data_cant_give(tmp_path, small_sample):
+    """No one is a union member in south or east, so robust SEs can't test the regions together."""
+    f = Fixture(tmp_path)
+    rng = np.random.default_rng(3)
+    region = np.repeat(np.arange(4), 75)
+    frame = pd.DataFrame({name: (region == i) * 1 for i, name in enumerate(["base", "south", "east", "west"])})
+    frame["member"] = np.where(region % 3 == 0, rng.random(300) < 0.4, False) * 1
+    frame["firm"] = np.arange(300) // 5
+    data = f.dataset("regions.csv", "csv", frame.to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "west"}, small_sample=small_sample)
+    regions = ["south", "east", "west"]
+    fine = {"kind": "joint", "terms": ["south", "west"]}
+    for se in ({"se": "classical"}, {"se": "cluster", "clusterBy": "firm"}, {"se": "HC1"}):
+        run = f.run(
+            thread,
+            "west",
+            {"outcome": "member", "regressors": regions, "estimator": {"kind": "ols"}, **se},
+            tests=[fine],
+        )
+    check(f)
+    lines = printed(f).splitlines()
+    for se in ("cluster", "HC1"):
+        assert sum(line.startswith(f"There is no overall F under {se} SEs: ") for line in lines) == 1
+    assert sum(line.startswith("There is no overall F under HC3 SEs: ") for line in lines) == small_sample
+    assert sum(", F = " in line for line in lines) == 1
+    run["tests"] = [{"kind": "joint", "terms": regions}]
+    (tmp_path / "analysis.py").write_text(export_python(f.project))
+    done = subprocess.run([sys.executable, "-I", "analysis.py"], cwd=tmp_path, capture_output=True, text=True)
+    assert done.returncode != 0
+    assert "ValueError: The outcome or the tested terms vary too little for these SEs" in done.stderr
 
 
 def synthetic(rows: int = 230) -> pd.DataFrame:

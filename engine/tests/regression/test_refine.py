@@ -90,7 +90,7 @@ def test_a_covariance_too_short_for_the_test_is_refused_whatever_the_caller_know
     events = {f"event{i}": (frame.two & (frame.index % 10 == i)).astype(int) for i in range(3)}
     model = spec("cluster", [*events], "score") | {"clusterBy": "firm"}
     fitted = fit(frame.assign(**events), model, small_sample=False).model
-    with pytest.raises(EngineError, match="Too few rows"):
+    with pytest.raises(EngineError, match="vary too little for cluster SEs"):
         wald(fitted, np.eye(4)[-3:])
 
 
@@ -103,6 +103,20 @@ def test_a_joint_f_the_clusters_cannot_give_is_refused_rather_than_shortened(woo
     test = {"kind": "joint", "terms": list(events)}
     with pytest.raises(EngineError, match="too few of the groups"):
         restriction_test(panel.assign(**events), model, test, small_sample=False)
+
+
+@pytest.mark.parametrize(("se", "small_sample"), [("HC1", False), ("classical", True)])
+def test_a_joint_f_the_outcome_cannot_give_is_refused_by_its_cause(se, small_sample):
+    rng = np.random.default_rng(3)
+    region = np.repeat(np.arange(4), 50)
+    frame = pd.DataFrame({f"r{i}": (region == i) * 1.0 for i in (1, 2, 3)})
+    frame["union"] = np.where(region < 2, rng.random(200) < 0.4, 0) * 1.0
+    test = {"kind": "joint", "terms": ["r1", "r2", "r3"]}
+    with pytest.raises(EngineError, match=r"The outcome or these terms vary too little for HC[13] SEs") as raised:
+        restriction_test(frame, spec(se, test["terms"], "union"), test, small_sample=small_sample)
+    assert raised.value.kind == "bad-request"
+    two = {"kind": "joint", "terms": ["r1", "r2"]}
+    assert restriction_test(frame, spec(se, test["terms"], "union"), two, small_sample=small_sample)["statistic"] > 0
 
 
 def test_a_joint_test_of_one_term_reads_in_the_singular_and_a_pass_recalls_confounders(wage):

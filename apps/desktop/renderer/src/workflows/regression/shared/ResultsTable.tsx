@@ -110,10 +110,12 @@ function Fit({ run, precision }: { run: RunView; precision?: Precision }) {
     if (run.fit.adjR2 !== undefined) pairs.push(['Adj R-squared', f.r2(run.fit.adjR2)]);
   }
   const F = run.fit.state === 'shown' && 'stat' in run.fit.f ? run.fit.f : null;
-  const fs = F
-    ? [{ se: seName(run.seType), statistic: F.stat, p: F.p }, ...(F.hc3 ? [{ se: 'HC3', ...F.hc3 }] : []), ...(F.classical ? [{ se: 'classical', ...F.classical }] : [])]
-    : [];
-  const noF = run.fit.state === 'shown' && 'unavailable' in run.fit.f ? run.fit.f.unavailable : null;
+  const beside = [
+    { se: 'HC3', f: F?.hc3 },
+    { se: 'classical', f: F?.classical },
+  ].flatMap(({ se, f }) => (f && 'statistic' in f ? [{ se, ...f }] : []));
+  const fs = F ? [{ se: seName(run.seType), statistic: F.stat, p: F.p }, ...beside] : [];
+  const noF = run.fit.state === 'shown' ? [run.fit.f, F?.hc3, F?.classical].flatMap((f) => (f && 'unavailable' in f ? [f.unavailable] : [])) : [];
   const fHead = F && `F(${F.df.map(formatCount).join(', ')})`;
   if (fHead && fs.length === 1) pairs.push([fHead, f.stat(F.stat)], ['Prob > F', f.p(F.p)]);
   return (
@@ -126,7 +128,11 @@ function Fit({ run, precision }: { run: RunView; precision?: Precision }) {
           </div>
         ))}
       </dl>
-      {noF !== null && <p className="small muted">{noF}</p>}
+      {noF.map((why) => (
+        <p key={why} className="small muted">
+          {why}
+        </p>
+      ))}
       {fHead && fs.length > 1 && (
         <Table className="res-ftable">
           <thead>
