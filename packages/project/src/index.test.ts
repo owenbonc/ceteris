@@ -33,6 +33,7 @@ import {
   renameProject,
   renameTerm,
   runName,
+  sameModel,
   setCard,
   setColumnRecipe,
   setColumnType,
@@ -757,6 +758,69 @@ describe('locking', () => {
   it('records the first look only', () => {
     const project = markLooked(markLooked(locked().project, { runId: 'A', at: at(5) }), { runId: 'A', at: at(9) });
     expect(project.runs.map((r) => r.lookedAt)).toEqual([at(5), undefined]);
+  });
+});
+
+describe('a model’s estimator is part of the model (P2.2, P2.5)', () => {
+  const kinds = ['ols', 'fe', 're'] as const;
+  const under = (kind: (typeof kinds)[number], unit = 'married'): ModelSpec =>
+    ({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: kind === 'ols' ? { kind } : { kind, unit }, se: 'cluster', clusterBy: unit }) as ModelSpec;
+  const classical = (kind: 'fe' | 're'): ModelSpec => ({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind, unit: 'married' }, se: 'classical' });
+  const key = { threadId: 't1', pipelineHash: hash('b'), recipeHash: hash('c') };
+  /** A, B, C: pooled OLS, fixed and random effects on one equation, all clustered by the same unit. */
+  const three = () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    for (const [i, kind] of kinds.entries()) story.apply(record(story, run('ABC'.charAt(i), [], { spec: under(kind) })));
+    return story;
+  };
+
+  it('makes a run of its own for each estimator, and reopens the one with the same estimator and unit', () => {
+    const { project } = three();
+    const data = project.datasets[0] as Dataset;
+    expect(project.runs.map((r) => r.id)).toEqual(['A', 'B', 'C']);
+    for (const [i, kind] of kinds.entries()) {
+      expect(findRun(project, { ...key, spec: under(kind) })).toBe(project.runs[i]);
+      expect(findRunNow(project, data, 't1', under(kind))).toBe(project.runs[i]);
+    }
+    expect(findRun(project, { ...key, spec: under('fe', 'female') })).toBeUndefined();
+    expect(findRunNow(project, data, 't1', under('fe', 'female'))).toBeUndefined();
+  });
+
+  it('never takes two estimators for the same model, whichever was looked at', () => {
+    const { project } = three();
+    for (const seen of project.runs) for (const other of project.runs) expect(sameModel(project, seen, other)).toBe(seen === other);
+    // One unit's fixed effects aren't another's, even under classical SEs, which name no column.
+    const byFemale = run('D', [], { spec: { ...classical('fe'), estimator: { kind: 'fe', unit: 'female' } } });
+    expect(sameModel(project, run('E', [], { spec: classical('fe') }), byFemale)).toBe(false);
+  });
+
+  it('is the same model after a change among SE types that keep the sample, and after a Rename nothing reads', () => {
+    const { project } = three();
+    const ols = (se: 'HC1' | 'classical') => run(se, [], { spec: spec(['educ', 'exper'], { se }) });
+    expect(sameModel(project, ols('HC1'), ols('classical'))).toBe(true);
+    // Into a cluster column is another model for every estimator, as it is for OLS (rule 10).
+    expect(sameModel(project, run('F', [], { spec: classical('fe') }), run('B', [], { spec: under('fe') }))).toBe(false);
+  });
+
+  it('says the equation changed when only the estimator did, and nests no model in another estimator’s', () => {
+    const { project } = three();
+    const data = project.datasets[0] as Dataset;
+    const [, fe] = project.runs as [Run, Run, Run];
+    expect(changedSince(project, data, fe, under('re'))).toEqual({ equation: true, data: false });
+    expect(changedSince(project, data, fe, under('fe'))).toEqual({ equation: false, data: false });
+    expect(nests({ ...under('fe'), regressors: ['educ'] }, under('fe'))).toBe(true);
+    expect(nests({ ...under('fe'), regressors: ['educ'] }, under('re'))).toBe(false);
+  });
+
+  it('reads the unit under today’s name, and counts a Rename of it as a data change (5.5)', () => {
+    const { project } = three();
+    const data = { ...project.datasets[0], clean: [rename('r1', 'married', 'wed')] } as Dataset;
+    const fe = project.runs[1] as Run;
+    expect(specNow(project, data, fe)).toEqual(under('fe', 'wed'));
+    expect(changedSince(project, data, fe, under('fe', 'wed'))).toEqual({ equation: false, data: true });
+    // Classical SEs read the unit too.
+    const plain = run('F', [], { spec: classical('fe') });
+    expect(changedSince(project, data, plain, specNow(project, data, plain))).toEqual({ equation: false, data: true });
   });
 });
 

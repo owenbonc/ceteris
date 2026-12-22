@@ -572,19 +572,20 @@ const seLabel = (spec: ModelSpec) => (spec.se === 'cluster' ? `clustered by ${sp
 
 type ModelKey = Pick<Run, 'threadId' | 'spec' | 'pipelineHash' | 'recipeHash'>;
 
-/** Same estimand, snapshots, terms and sample, the terms as a set: only the SE type can differ. */
+/** Same estimand, snapshots, estimator, terms and sample, the terms as a set: only the SE type can differ. */
 function sameSnapshots(a: ModelKey, b: ModelKey): boolean {
   return (
     a.threadId === b.threadId &&
     a.pipelineHash === b.pipelineHash &&
     a.recipeHash === b.recipeHash &&
+    sameValue(a.spec.estimator, b.spec.estimator) &&
     a.spec.outcome === b.spec.outcome &&
     asSet(a.spec.regressors) === asSet(b.spec.regressors) &&
     asSet(a.spec.excludeRows) === asSet(b.spec.excludeRows)
   );
 }
 
-/** Run identity (5.10): an existing run of the same model under the same SE type. */
+/** Run identity (5.10, P2.5): an existing run of the same model under the same SE type. */
 export function findRun(project: Project, key: ModelKey): Run | undefined {
   return project.runs.find((r) => sameSnapshots(r, key) && seLabel(r.spec) === seLabel(key.spec));
 }
@@ -723,8 +724,8 @@ function recipesRead(dataset: Dataset, names: string[]): Record<string, unknown>
 
 /**
  * What differs between the run on screen and the model as it now stands (5.5). equation: its outcome and terms, as a
- * set under today's names, the rows it leaves out, or SE type; data: a name the run reads (its outcome, a term, its cluster column) called
- * otherwise now, the enabled Clean blocks that work on rows, in order, each column named as loaded, or what makes a
+ * set under today's names, its estimator, the rows it leaves out, or SE type; data: a name the run reads (its outcome, a
+ * term, its cluster or unit column) called otherwise now, the enabled Clean blocks that work on rows, in order, each column named as loaded, or what makes a
  * recipe the run's outcome or terms are built from, against the run's snapshots. A Rename of another column, a disabled
  * block, a block's id or a recipe's note changes nothing the run reads.
  */
@@ -735,7 +736,11 @@ export function changedSince(project: Project, dataset: Dataset, run: Run, spec:
   const then = { ...dataset, clean: clean ?? [], terms: recipes ?? [] };
   return {
     equation:
-      now.outcome !== spec.outcome || asSet(spec.regressors) !== asSet(now.regressors) || asSet(spec.excludeRows) !== asSet(now.excludeRows) || seLabel(spec) !== seLabel(now),
+      now.outcome !== spec.outcome ||
+      asSet(spec.regressors) !== asSet(now.regressors) ||
+      !sameValue(spec.estimator, now.estimator) ||
+      asSet(spec.excludeRows) !== asSet(now.excludeRows) ||
+      seLabel(spec) !== seLabel(now),
     data:
       !clean ||
       !recipes ||
@@ -746,8 +751,8 @@ export function changedSince(project: Project, dataset: Dataset, run: Run, spec:
 }
 
 /**
- * Whether run is seen's model, the SE type aside, by 5.10's identity: the same estimand, outcome, terms as a set,
- * rows left out and cluster column (clustering drops the rows missing it, rule 10), on data that hasn't changed from
+ * Whether run is seen's model, the SE type aside, by 5.10's identity: the same estimand, estimator, outcome, terms as a
+ * set, rows left out and cluster column (clustering drops the rows missing it, rule 10), on data that hasn't changed from
  * seen's to run's as 5.5 compares it. false when a snapshot is missing.
  */
 export function sameModel(project: Project, seen: Run, run: Run): boolean {
@@ -759,21 +764,27 @@ export function sameModel(project: Project, seen: Run, run: Run): boolean {
   const frame = { ...datasetOf(project, hash), clean, terms };
   const seenNow = specNow(project, frame, seen);
   const cluster = (spec: ModelSpec) => (spec.se === 'cluster' ? spec.clusterBy : null);
-  if (cluster(seenNow) !== cluster(run.spec)) return false;
+  if (!sameValue(seenNow.estimator, run.spec.estimator) || cluster(seenNow) !== cluster(run.spec)) return false;
   const since = changedSince(project, frame, seen, { ...seenNow, outcome: run.spec.outcome, regressors: run.spec.regressors });
   return !since.equation && !since.data;
 }
 
-/** The run's spec under the dataset's names as they stand: its outcome, terms and cluster column renamed since by their new names. */
+/** The run's spec under the dataset's names as they stand: its outcome, terms, cluster and unit columns renamed since by their new names. */
 export function specNow(project: Project, dataset: Dataset, run: Run): ModelSpec {
   const now = nameNow(project, dataset, run);
-  const spec = { ...run.spec, outcome: now(run.spec.outcome), regressors: run.spec.regressors.map(now) };
+  const { estimator } = run.spec;
+  const spec = {
+    ...run.spec,
+    outcome: now(run.spec.outcome),
+    regressors: run.spec.regressors.map(now),
+    estimator: estimator.kind === 'ols' ? estimator : { ...estimator, unit: now(estimator.unit) },
+  };
   return spec.se === 'cluster' ? { ...spec, clusterBy: now(spec.clusterBy) } : spec;
 }
 
 /**
  * Run identity on the data as it stands (5.10): the estimand's run whose data hasn't changed since (5.5), with the
- * same terms, SE type and rows left out, so estimating after a Rename of a column it doesn't read reopens it.
+ * same terms, estimator, SE type and rows left out, so estimating after a Rename of a column it doesn't read reopens it.
  */
 export function findRunNow(project: Project, dataset: Dataset, threadId: string, spec: ModelSpec): Run | undefined {
   return project.runs.find((r) => {
@@ -793,11 +804,12 @@ export function addTest(project: Project, { runId, test }: { runId: string; test
   return updateRun(project, runId, (run) => (run.tests.some((t) => sameValue(t, test)) ? run : { ...run, tests: [...run.tests, test] }));
 }
 
-/** Whether smaller's regressors are a subset of larger's, on the same outcome and sample, for the nested F test. */
+/** Whether smaller's regressors are a subset of larger's, on the same outcome, estimator and sample, for the nested F test. */
 export function nests(smaller: ModelSpec, larger: ModelSpec): boolean {
   const extra = new Set(larger.regressors);
   return (
     smaller.outcome === larger.outcome &&
+    sameValue(smaller.estimator, larger.estimator) &&
     JSON.stringify(sortedRows(smaller)) === JSON.stringify(sortedRows(larger)) &&
     smaller.regressors.every((r) => extra.delete(r)) &&
     extra.size > 0

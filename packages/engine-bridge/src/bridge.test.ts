@@ -372,6 +372,36 @@ describe('a fixed or random effects model (P2.2)', () => {
     expect(engine.calls).not.toContain('runTest');
   });
 
+  it('starts every estimator’s run hidden, after a look at another’s on the same equation (rule 5, P2-3)', async () => {
+    const ols = (id: string) => makeRun(id, { spec: byUnit });
+    for (const [seen, next] of [
+      [ols('A'), fe('B')],
+      [fe('A'), re('B')],
+      [re('A'), fe('B')],
+      [fe('A'), ols('B')],
+    ] as const) {
+      const { bridge, looks } = setup();
+      const project = makeProject([seen, next]);
+      await bridge.estimate(project, 'A');
+      await bridge.reveal('A');
+      const view = await bridge.estimate(project, 'B');
+      expect(view.visibility).toBe('hidden');
+      expect(leaks(view)).toEqual([]);
+      expect(leaks(await bridge.test(project, 'B', joint(['educ'])))).toEqual([]);
+      expect(looks.map((look) => look.runId)).toEqual(['A']);
+      expect((await bridge.reveal('B')).visibility).toBe('revealed');
+      expect(looks.map((look) => look.runId)).toEqual(['A', 'B']);
+    }
+  });
+
+  it('hides a fixed effects run beside every other estimator’s looked-at run, reopened from the log', async () => {
+    const runs = [makeRun('A', { spec: byUnit }), re('B'), fe('C')];
+    const { bridge } = setup();
+    const project = makeProject(runs);
+    bridge.open(project, ['A', 'B'].map((runId) => ({ type: 'look', at, runId, threadId: 't1' })));
+    expect(leaks(await bridge.estimate(project, 'C'))).toEqual([]);
+  });
+
   it('hands over every fit number a panel model reports through reveal, beside its counts', async () => {
     const { bridge, records } = setup();
     const project = makeProject([fe('A'), re('B')]);
