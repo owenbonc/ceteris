@@ -600,6 +600,60 @@ describe('the engine in Pyodide', () => {
     expect(result.mde.value).toBeCloseTo(2.8 * result.mde.se, 6);
   });
 
+  it('gives WAGEPAN’s fixed and random effects and Hausman test the native numbers, to a relative 1e-8 (P2.2)', async () => {
+    const engineClient = client(noRestore);
+    const { meta } = await engineClient.request('loadSample', { name: 'wagepan' });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    const key = { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash };
+    const changing = ['expersq', 'married', 'union', 'd81', 'd82', 'd83', 'd84', 'd85', 'd86', 'd87'];
+    const model = (kind: 'fe' | 're') => ({
+      key,
+      spec: { outcome: 'lwage', regressors: kind === 'fe' ? changing : ['educ', 'black', 'hisp', 'exper', ...changing], estimator: { kind, unit: 'nr' }, se: 'cluster' as const, clusterBy: 'nr' },
+      smallSample: false,
+    });
+    const same = (numbers: (number | undefined)[], native: number[]) => {
+      expect(numbers).toHaveLength(native.length);
+      numbers.forEach((number, i) => { expect(Math.abs((number ?? NaN) / (native[i] ?? NaN) - 1)).toBeLessThan(1e-8); });
+    };
+    // What the engine gives natively, where pytest checks it: union's estimate, SE, classical SE and p, the overall F, R-squared and the units' share.
+    const native = {
+      fe: [0.08000185534923385, 0.022743100000618365, 0.01931030683420419, 0.00047181504753820183, 46.58656206998197, 0.18057756890773158, 0.5547281687248348],
+      re: [0.10613442851091438, 0.020843974440570564, 0.01785385542453044, 4.894653743955244e-7, 43.64066036021443, 0.18298401492306743, 0.4610021620399626],
+    };
+    for (const kind of ['fe', 're'] as const) {
+      const result = await engineClient.request('estimate', { ...model(kind), focus: 'union', recipes: {} });
+      const union = result.coefs.find((c) => c.term === 'union');
+      same([union?.estimate, union?.se, union?.classicalSe, union?.p, result.f.stat, result.r2, result.panel?.unitShare], native[kind]);
+      expect(result.panel).toMatchObject({ units: 545, rowsPerUnit: [8, 8, 8], singletons: 0 });
+      const diagnosed = await engineClient.request('diagnose', { key, spec: model(kind).spec });
+      expect(diagnosed.residuals).toHaveLength(4360);
+    }
+    const hausman = await engineClient.request('runTest', { ...model('re'), test: { kind: 'hausman', time: 'year' } });
+    if (!hausman.textbook || 'unavailable' in hausman.textbook) throw new Error('expected the textbook statistic');
+    same([hausman.statistic, hausman.textbook.statistic], [9.955297795134998, 28.11890393241346]);
+    expect(hausman).toMatchObject({ df: [3, 544], terms: ['expersq', 'married', 'union'], textbook: { df: 3 } });
+  });
+
+  it('suggests WAGEPAN’s panel and describes it (P2.2)', async () => {
+    const engineClient = client(noRestore);
+    const { meta } = await engineClient.request('loadSample', { name: 'wagepan' });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    const key = { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash };
+    const panel = await engineClient.request('suggestPanel', { dataset: meta.hash });
+    expect(panel).toEqual({ unit: 'nr', time: 'year' });
+    const none = { count: 0, rows: [] };
+    expect(await engineClient.request('panelShape', { key, panel: panel ?? { unit: '', time: null } })).toEqual({
+      units: 545,
+      rowsPerUnit: [8, 8, 8],
+      noUnit: none,
+      periods: { count: 8, balanced: true, repeats: none, noTime: none },
+    });
+    expect((await engineClient.request('healthCheck', { key, panel })).repeats).toEqual({ ...none, handled: false });
+    const columns = ['educ', 'union'].map((name) => ({ name, kind: 'numeric' as const }));
+    const summary = await engineClient.request('summarize', { key, columns, correlate: [], scatter: [], unit: 'nr' });
+    expect(summary.columns.map((c) => c.unitConstant)).toEqual([true, false]);
+  });
+
   it('answers a request the engine can’t take with a typed error', async () => {
     const response: unknown = JSON.parse(await engine.handle({ id: '9', type: 'rows', payload: { key: {}, offset: 0, limit: 5 } }));
     expect(response).toMatchObject({ id: '9', ok: false, error: { kind: 'bad-request' } });
