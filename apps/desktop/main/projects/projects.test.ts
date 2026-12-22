@@ -344,7 +344,7 @@ describe('saving a project', () => {
     await expect(invoke('project:write', { project: { ...project, id: copy, name: 'Wages, HC3' } })).resolves.toBeUndefined();
     await invoke('project:close', { projectId: copy, file: { analysis: '', versions }, place: null });
     release();
-    expect((await copies()).sort()).toEqual(['p1']);
+    expect(await copies()).toEqual(['p1']);
 
     main = handlers();
     expect(await invoke('project:recoverable')).toEqual([]);
