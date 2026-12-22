@@ -694,7 +694,7 @@ describe('Report', () => {
     await store.actions.newEstimand('Does experience raise wages?', hash);
     const second = project().threads[1]?.id ?? '';
     await report(second);
-    expect(page()).toContain('Exploratory: started after seeing the result of “Does schooling raise wages?”');
+    expect(page()).toContain('Exploratory: set after seeing the result of “Does schooling raise wages?”');
     expect(screen.getByText('2 estimands: 1 planned, 1 exploratory')).toBeTruthy();
   });
 

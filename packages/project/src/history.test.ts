@@ -182,18 +182,75 @@ const fresh: Dataset = { ...wage1, meta: { ...wage1.meta, name: 'cps.csv', hash:
 const uncomparable: Dataset = { ...wage1, meta: { ...wage1.meta, name: 'nls.csv', hash: hash('f') }, overlap: [{ with: hash('a'), share: null, reverse: null }] };
 
 describe('planned or exploratory (5.4)', () => {
-  it('counts every estimand created before the first look as planned, however many there are', () => {
+  it('counts every estimand set before the first look as planned, however many there are', () => {
     const story = new Story().dataset().estimand('t1', 2).estimand('t2', 3).estimand('t3', 4).run('t1', 'A', educ, 5).lock('t1', 'A', 6);
     for (const id of ['t1', 't2', 't3']) expect(estimandMarking(story.log, id)).toEqual({ kind: 'planned' });
   });
 
-  it('marks an estimand started after another estimand’s first look exploratory, after that estimand', () => {
+  it('marks an estimand set after another estimand’s first look exploratory, after that estimand', () => {
     const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', educ, 3).lock('t1', 'A', 4).estimand('t2', 5);
     expect(estimandMarking(story.log, 't2')).toEqual({ kind: 'exploratory', after: 't1' });
   });
 
+  /** t1 looked at in minute 4, with t2 already on the page by then. */
+  const looked = (before: (story: Story) => Story) => before(new Story().dataset().estimand('t1', 2)).run('t1', 'A', educ, 3).lock('t1', 'A', 4);
+  const planned = { kind: 'planned' };
+  const afterT1 = { kind: 'exploratory', after: 't1' };
+  const text = 'Is the return higher for women?';
+  const outcome = { column: 'lwage' };
+  const focus = { column: 'female' };
+
+  it('P2.1: an estimand created blank before a look and filled in after it is exploratory, from the look on', () => {
+    const blank = new Story().dataset().estimand('t1', 2).blank('t2', 2);
+    expect(estimandMarking(blank.log, 't2')).toEqual(planned);
+    const story = looked((s) => s.blank('t2', 2));
+    expect(estimandMarking(story.log, 't2')).toEqual(afterT1);
+    expect(estimandMarking(story.set('t2', 5, { text, outcome, focus }).log, 't2')).toEqual(afterT1);
+  });
+
+  it('P2.1: all three must be set before the look, whichever comes last', () => {
+    const all = { text, outcome, focus };
+    for (const last of ['text', 'outcome', 'focus'] as const) {
+      const story = looked((s) => s.blank('t2', 2).set('t2', 2, { ...all, [last]: last === 'text' ? '' : null }));
+      expect(estimandMarking(story.set('t2', 5, all).log, 't2'), last).toEqual(afterT1);
+    }
+  });
+
+  it('P2.1: an outcome or variable of interest changed after a look is exploratory; the question’s wording, unit or sign changes nothing', () => {
+    const written = () => looked((s) => s.estimand('t2', 2));
+    expect(estimandMarking(written().set('t2', 5, { focus }).log, 't2')).toEqual(afterT1);
+    expect(estimandMarking(written().set('t2', 5, { outcome: { column: 'wage' } }).log, 't2')).toEqual(afterT1);
+    const reworded = written();
+    const before = reworded.log.length;
+    reworded.set('t2', 5, { text, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(5) } });
+    expect(reworded.log).toHaveLength(before);
+    expect(estimandMarking(reworded.log, 't2')).toEqual(planned);
+    // The question emptied on the way to its new wording is still only its wording.
+    expect(estimandMarking(written().set('t2', 5, { text: '' }).set('t2', 6, { text }).log, 't2')).toEqual(planned);
+  });
+
+  it('P2.1: a change before the look keeps it planned, and one taken back after the look doesn’t', () => {
+    expect(estimandMarking(looked((s) => s.estimand('t2', 2).set('t2', 3, { focus })).log, 't2')).toEqual(planned);
+    const back = looked((s) => s.estimand('t2', 2)).set('t2', 5, { focus }).set('t2', 6, { focus: { column: 'educ' } });
+    expect(estimandMarking(back.log, 't2')).toEqual(afterT1);
+    const emptied = looked((s) => s.estimand('t2', 2)).set('t2', 5, { focus: null });
+    expect(estimandMarking(emptied.log, 't2')).toEqual(afterT1);
+  });
+
+  it('P2.1: its own look, and another’s after it was set, leave an estimand planned', () => {
+    const story = looked((s) => s.estimand('t2', 2)).run('t2', 'B', tenure, 5).lock('t2', 'B', 6);
+    for (const id of ['t1', 't2']) expect(estimandMarking(story.log, id)).toEqual(planned);
+  });
+
+  it('P2.1: moved after a look onto the dataset it was on, an estimand is exploratory though its variables carry over', () => {
+    const story = new Story().dataset().dataset(fresh, 1).estimand('t1', 2).estimand('t2', 2, hash('e')).run('t1', 'A', educ, 3).lock('t1', 'A', 4);
+    expect(estimandMarking(story.log, 't2')).toEqual(planned);
+    story.apply(pickDataset(story.project, { threadId: 't2', dataset: hash('a'), now: at(5) }));
+    expect(estimandMarking(story.log, 't2')).toEqual(afterT1);
+  });
+
   it('marks a question-first estimand exploratory once it picks the dataset another was looked at on', () => {
-    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', educ, 3).lock('t1', 'A', 4).estimand('t2', 5, null);
+    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', educ, 3).lock('t1', 'A', 4).blank('t2', 5, null);
     expect(estimandMarking(story.log, 't2')).toEqual({ kind: 'planned' });
     story.apply(pickDataset(story.project, { threadId: 't2', dataset: hash('a'), now: at(6) }));
     expect(estimandMarking(story.log, 't2')).toEqual({ kind: 'exploratory', after: 't1' });

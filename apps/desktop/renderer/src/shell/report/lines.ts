@@ -24,7 +24,7 @@ export function labelLine(label: ModelLabel): string {
 export function markingLine(marking: EstimandMarking, question: (threadId: string) => string): string {
   if (marking.kind === 'exploratory')
     return 'after' in marking
-      ? `Exploratory: started after seeing the result of “${question(marking.after)}”`
+      ? `Exploratory: set after seeing the result of “${question(marking.after)}”`
       : `Exploratory: its data shares ${formatPercent(marking.overlap.share)} of its rows with the data of “${question(marking.overlap.from)}”`;
   return 'uncompared' in marking ? `Planned: its rows couldn’t be compared with the data of “${question(marking.uncompared.from)}”` : 'Planned';
 }

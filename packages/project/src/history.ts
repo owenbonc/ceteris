@@ -1,11 +1,12 @@
 // What log.jsonl alone says about an estimand (5.4, 5.10): its model's label, whether it was planned, and the report's
 // count, chance and sample-change lines.
 import type { LogEntry, Thread } from '@ceteris/contracts';
+import { sameRef } from './variables';
 
 /** The reported model's label (5.10). */
 export type ModelLabel = { kind: 'pre-specified' } | { kind: 'chosen-after'; looked: number; of: number };
 
-/** 5.4: planned, or exploratory because it started after another's look, or was copied onto data sharing rows with its source's. */
+/** 5.4: planned, or exploratory because it was set after another's look, or was copied onto data sharing rows with its source's. */
 export type EstimandMarking =
   | { kind: 'planned' }
   // A copy whose rows couldn't be compared with its source's: counted planned, and the report says it couldn't compare.
@@ -78,14 +79,31 @@ export function modelLabel(log: LogEntry[], threadId: string): ModelLabel | null
   return { kind: 'chosen-after', looked: counted('look'), of: counted('run') };
 }
 
+/**
+ * Where in the log the estimand's question, outcome and variable of interest were set as they stand, on the dataset it
+ * stands on: the log's end while its page has yet to hold them all.
+ */
+function setAt(log: LogEntry[], threadId: string): number {
+  let at = log.length;
+  let held: Extract<LogEntry, { type: 'estimandDefined' }> | undefined;
+  for (const [index, entry] of log.entries()) {
+    if (entry.type === 'datasetPicked' && entry.threadId === threadId && held) at = index;
+    if (entry.type !== 'estimandDefined' || entry.threadId !== threadId) continue;
+    // The same two again is a question emptied and written anew, which is only its wording.
+    if (held && sameRef(held.outcome, entry.outcome) && sameRef(held.focus, entry.focus)) continue;
+    held = entry;
+    at = entry.outcome && entry.focus ? index : log.length;
+  }
+  return at;
+}
+
 export function estimandMarking(log: LogEntry[], threadId: string): EstimandMarking {
-  const createdAt = log.findIndex((entry) => entry.type === 'estimandCreated' && entry.threadId === threadId);
-  const created = log[createdAt];
+  const created = log.find((entry) => entry.type === 'estimandCreated' && entry.threadId === threadId);
   if (created?.type !== 'estimandCreated') return { kind: 'planned' };
   const uses = datasets(log);
   const dataset = uses.get(threadId) ?? null;
   const seen = log
-    .slice(0, createdAt)
+    .slice(0, setAt(log, threadId))
     .findLast((entry) => entry.type === 'look' && entry.threadId !== threadId && dataset !== null && uses.get(entry.threadId) === dataset);
   if (seen?.type === 'look') return { kind: 'exploratory', after: seen.threadId };
   const { from } = created;

@@ -172,7 +172,7 @@ describe("the open project's tree", () => {
     const look: LogEntry = { type: 'look', at, runId: 'r', threadId: 't1' };
     const second = newEstimand(first.project, { threadId: 't2', text: 'Is it higher for women?', dataset: hash, now: at });
     const tree = projectTree(second.project, [...added.entries, ...first.entries, look, ...second.entries], { screen: 'start', groupId: null });
-    expect(tree.estimands[1]?.exploratory).toBe('Exploratory: started after seeing the result of “Does schooling raise wages?”');
+    expect(tree.estimands[1]?.exploratory).toBe('Exploratory: set after seeing the result of “Does schooling raise wages?”');
   });
 });
 

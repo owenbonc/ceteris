@@ -298,6 +298,8 @@ describe('log.jsonl entries', () => {
   it('accepts the entries the 5.10 label is worked out from', () => {
     const entries = [
       { at, type: 'estimandCreated', threadId: 't1', dataset: hash('a') },
+      { at, type: 'estimandDefined', threadId: 't1', outcome: { column: 'lwage' }, focus: { term: 'r1' } },
+      { at, type: 'estimandDefined', threadId: 't1', outcome: null, focus: { term: 'r1' } },
       { at, type: 'run', runId: 'A', threadId: 't1', spec: example86, pipelineHash: hash('b'), recipeHash: hash('c') },
       { at, type: 'lock', threadId: 't1', runId: 'A', openCards: [] },
       { at, type: 'look', threadId: 't1', runId: 'A' },

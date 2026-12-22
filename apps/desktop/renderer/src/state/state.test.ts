@@ -605,6 +605,11 @@ describe('runs', () => {
     const [first, second] = session().project.threads;
     expect(first?.estimand.focus).toEqual({ column: 'educ' });
     expect(second?.estimand).toMatchObject({ focus: { column: 'exper' }, expected: null });
+    // The log holds when each was set, which its marking reads (5.4).
+    expect(session().log.filter((e) => e.type === 'estimandDefined')).toEqual([
+      expect.objectContaining({ threadId, focus: { column: 'educ' } }),
+      expect.objectContaining({ threadId: second?.id, outcome: estimand.outcome, focus: { column: 'exper' } }),
+    ]);
     expect(store.useRoute()).toEqual({ screen: 'estimand', threadId: second?.id, step: 'estimand' });
     await expect(store.actions.editEstimand(threadId, { ...estimand, expected: { sign: '-', at: estimand.expected?.at ?? '' } })).rejects.toThrow('fixed');
   });

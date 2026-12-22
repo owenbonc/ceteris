@@ -27,7 +27,7 @@ export function Context({ data }: { data: ReportData }) {
       <p>
         <b>{countLine(log)}</b> <InfoLink entry="lockrule" />
       </p>
-      <Teach>An estimand started after another estimand&rsquo;s result was seen is exploratory: the result may have prompted it.</Teach>
+      <Teach>An estimand whose question, outcome or variable of interest was set after another estimand&rsquo;s result was seen is exploratory: the result may have prompted it.</Teach>
       <ul className="rep-list small">
         {project.datasets.map((d) => (
           <li key={d.meta.hash}>
