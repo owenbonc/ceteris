@@ -795,6 +795,28 @@ describe('the working copy', () => {
     expect(await copies()).toEqual([]);
   });
 
+  it('a failed open unpacked stays when a restore of the project gets there first, open and linked to its file', async () => {
+    const { project } = await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    const restoring = Promise.withResolvers<ChannelOutput<'project:restore'>>();
+    let failed = false;
+    vi.mocked(rename).mockImplementation((from, to) => {
+      if (to !== list() || failed) return fs.rename(from, to);
+      failed = true;
+      restoring.resolve(invoke('project:restore', { projectId: 'p1' }));
+      return Promise.reject(new Error('no space left'));
+    });
+    await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toThrow('no space left');
+    expect(await restoring.promise).toMatchObject({ project, path: file });
+    expect(await copies()).toEqual(['p1']);
+    await invoke('project:write', { project: { ...project, name: 'Wages' } });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    expect(await nameIn(file)).toBe('Wages');
+  });
+
   it('is removed when an open can’t finish unpacking it', async () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
