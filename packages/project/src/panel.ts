@@ -14,15 +14,16 @@ export type ModelDraft = { outcome: string; regressors: string[]; excludeRows?: 
 
 /**
  * The model to estimate, or why the draft makes none. no-estimator: the user has yet to choose one. no-panel: fixed and
- * random effects need a declared panel. se-type: they take classical SEs or SEs clustered by the unit. repeated-periods:
+ * random effects need a declared panel. other-unit: a robustness row by a unit that isn't the locked model's. se-type: they take classical SEs or SEs clustered by the unit. repeated-periods:
  * this many rows repeat a unit and period, which neither can estimate with.
  */
-export type DraftRefusal = { refused: 'no-estimator' | 'no-panel' | 'se-type' } | { refused: 'repeated-periods'; rows: number };
+export type DraftRefusal = { refused: 'no-estimator' | 'no-panel' | 'other-unit' | 'se-type' } | { refused: 'repeated-periods'; rows: number };
 export type DraftSpec = { spec: ModelSpec } | DraftRefusal;
 
 const REFUSED: Record<Exclude<DraftRefusal['refused'], 'repeated-periods'>, string> = {
   'no-estimator': 'Choose an estimator for this model first.',
   'no-panel': 'Fixed and random effects need a dataset declared as a panel, and this one isn’t.',
+  'other-unit': 'A robustness row’s fixed or random effects are by the unit of the locked model’s own panel.',
   'se-type': 'Fixed and random effects take classical SEs or SEs clustered by the unit.',
 };
 

@@ -172,9 +172,14 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
 
   const estimated = runs.length > 0 && run !== null;
   const draftWith = (regressors: string[], choice: SeChoice): ModelDraft => ({ outcome, regressors, estimator: start.estimator, se: choice });
-  /** A draft that makes no model yet is another equation than any run's. */
+  /**
+   * A draft that makes no model is another equation than any run's. Until an estimator is chosen on a panel declared since
+   * the run on screen, the draft is still that run's pooled OLS, with its SEs while the panel's start is all that differs (P2.2).
+   */
   const changedFrom = (r: Run, regressors: string[], choice: SeChoice) => {
-    const made = specToEstimate(dataset, draftWith(regressors, choice), 0);
+    const earlier = start.estimator === null ? runNow : null;
+    const draft = draftWith(regressors, earlier && sameValue(choice, start.se) ? choiceOf(earlier) : choice);
+    const made = specToEstimate(dataset, earlier ? { ...draft, estimator: 'ols' } : draft, 0);
     if ('spec' in made) return changedSince(project, dataset, r, made.spec);
     return { equation: true, data: changedSince(project, dataset, r, specNow(project, dataset, r)).data };
   };

@@ -1015,7 +1015,8 @@ export const actions = {
    * A robustness alternative to lockedId, the locked model (5.8): estimated on its own snapshots under the estimand's
    * small-sample rule as it stands. It never switches the rule on nor refits another run (rule 2, rule 10); an existing
    * run with the same spec and snapshots reopens. standard: the app makes it for a standard row, which the log records.
-   * null, with nothing kept, once lockedId is no longer the locked model.
+   * null, with nothing kept, once lockedId is no longer the locked model. Fails with DraftRefusedError for fixed or random
+   * effects by a unit other than the one the locked model stands on.
    */
   async estimateAlternative(threadId: string, lockedId: string, alternative: ModelSpec, standard?: true): Promise<Run | null> {
     const stale = (project: Project) => domain.threadOf(project, threadId).lockedRunId !== lockedId;
@@ -1028,7 +1029,9 @@ export const actions = {
     if (!clean || !terms) throw new Error('The project has lost the snapshots of the locked model’s Clean pipeline or term recipes, so no row can be estimated on its data.');
     const { dataset } = domain.threadOf(current().project, threadId);
     if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
-    const panel = domain.panelOf({ clean, panel: domain.datasetOf(current().project, dataset).panel }, alternative);
+    const panel = domain.panelOf({ clean, panel: domain.datasetOf(current().project, dataset).panel }, locked.spec);
+    const unit = domain.unitOf(alternative);
+    if (panel && unit !== null && unit !== panel.unit) throw new domain.DraftRefusedError({ refused: 'other-unit' });
     // panelOf's names are the snapshots' own, so no Rename is left to apply.
     const spec = await specOn({ panel, clean: [] }, { dataset, pipeline: pipelineHash, recipes: recipeHash }, domain.draftOf(alternative));
     const key = { threadId, spec, pipelineHash, recipeHash };

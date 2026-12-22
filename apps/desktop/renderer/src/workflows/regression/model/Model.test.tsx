@@ -1095,6 +1095,22 @@ describe('Model', () => {
     expect(new Set(heads).size).toBe(heads.length);
   });
 
+  test('declaring a panel leaves an earlier OLS run’s equation unchanged and its lock on; another term still changes it (P2.2)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'HC1' }));
+    await store.actions.lock(threadId, run.id, []);
+    await store.actions.setPanel(hash, { unit: 'tenure', time: null });
+    show(threadId);
+    expect(await screen.findByRole('button', { name: 'Next: Check' })).toBeTruthy();
+    expect(screen.queryByText(/changed since/)).toBeNull();
+    expect(written?.threads[0]?.lockedRunId).toBe(run.id);
+    await add('educsq');
+    expect(await screen.findByText(/Equation changed since Run 1/)).toBeTruthy();
+    await waitFor(() => {
+      expect(written?.threads[0]?.lockedRunId ?? null).toBeNull();
+    });
+  });
+
   test('Model shows the run on screen the store holds: after relocking an earlier run and unlocking, that run', async () => {
     const threadId = await ready();
     const spec = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1' });

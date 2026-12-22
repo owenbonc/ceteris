@@ -3,6 +3,7 @@
 // points the engine names; on a panel, the other estimators, and for a fixed or random effects model its other SEs and
 // those alone (P2.2). Then, the user's own choice, without each control marked debatable in the Bad controls card.
 import type { Estimator, FixedEffectsTerms, FrameKey, ModelSpec, Panel, PanelShape } from '@ceteris/contracts';
+import { EngineError } from '@ceteris/engine-bridge';
 import { panelOf, sameValue } from '@ceteris/project';
 
 export type Alternative = { spec: ModelSpec; standard: boolean };
@@ -28,9 +29,10 @@ type Inputs = {
 
 /**
  * What the estimator rows need of the panel, in the model's frame. fixedTerms: what the equation's fixed effects model
- * can't hold. repeats: the rows that repeat a unit and period, while which neither panel estimator estimates.
+ * can't hold, or the engine's reason when neither panel estimator can use these units or this outcome. repeats: the rows
+ * that repeat a unit and period, while which neither estimates.
  */
-export type PanelAnswer = { unit: string; fixedTerms: FixedEffectsTerms; repeats: number };
+export type PanelAnswer = { unit: string; fixedTerms: FixedEffectsTerms | { refused: string }; repeats: number };
 
 type Engine = {
   request(type: 'panelShape', payload: { key: FrameKey; panel: Panel }): Promise<PanelShape>;
@@ -43,17 +45,23 @@ export async function askPanel(engine: Engine, key: FrameKey, main: ModelSpec, d
   if (!panel) return undefined;
   const { unit, time } = panel;
   const spec: ModelSpec = { outcome: main.outcome, regressors: main.regressors, estimator: { kind: 'fe', unit }, se: 'cluster', clusterBy: unit };
-  const [{ periods }, fixedTerms] = await Promise.all([engine.request('panelShape', { key, panel }), engine.request('fixedEffectsTerms', { key, spec, time })]);
+  const refused = (error: unknown) => {
+    if (error instanceof EngineError && error.failure.kind === 'bad-request') return { refused: error.message };
+    throw error;
+  };
+  const [{ periods }, fixedTerms] = await Promise.all([engine.request('panelShape', { key, panel }), engine.request('fixedEffectsTerms', { key, spec, time }).catch(refused)]);
   return { unit, fixedTerms, repeats: periods?.repeats.count ?? 0 };
 }
 
 /**
- * A standard row that can't exist, and why. For fixed effects, focus-never-changes and focus-held: the variable of
- * interest, or a term built from it, never changes within a unit, or the period dummies already hold it. collinear: the
- * sets the unit effects make collinear, where which term to leave out is the user's choice.
+ * A standard row that can't exist, and why. refused: the engine's reason, as when every unit has one row. For fixed
+ * effects, focus-never-changes and focus-held: the variable of interest, or a term built from it, never changes within a
+ * unit, or the period dummies already hold it. collinear: the sets the unit effects make collinear, where which term to
+ * leave out is the user's choice.
  */
 export type LeftOutRow =
   | { estimator: 'fe' | 're'; why: 'repeated-periods'; rows: number }
+  | { estimator: 'fe' | 're'; why: 'refused'; reason: string }
   | { estimator: 'fe'; why: 'focus-never-changes' | 'focus-held'; terms: string[] }
   | { estimator: 'fe'; why: 'collinear'; sets: string[][] };
 
@@ -89,15 +97,17 @@ function estimatorRows({ main, panel, focusTerms }: Inputs): { rows: ModelSpec[]
   if (unit === undefined) return { rows: [], leftOut: [] };
   const rows: ModelSpec[] = [];
   const leftOut: LeftOutRow[] = [];
+  const fixedTerms = panel?.fixedTerms;
   const under = (estimator: Estimator, regressors = main.regressors) => {
     rows.push({ outcome: main.outcome, regressors, estimator, se: 'cluster', clusterBy: unit });
   };
   for (const kind of ['fe', 're'] as const) {
     if (kind === main.estimator.kind) continue;
     if (panel && panel.repeats > 0) leftOut.push({ estimator: kind, why: 'repeated-periods', rows: panel.repeats });
-    else if (kind === 're' || !panel) under({ kind, unit });
+    else if (fixedTerms && 'refused' in fixedTerms) leftOut.push({ estimator: kind, why: 'refused', reason: fixedTerms.refused });
+    else if (kind === 're' || !fixedTerms) under({ kind, unit });
     else {
-      const held = withoutUnheld(main.regressors, panel.fixedTerms, focusTerms);
+      const held = withoutUnheld(main.regressors, fixedTerms, focusTerms);
       if ('why' in held) leftOut.push(held);
       else under({ kind, unit }, held.regressors);
     }

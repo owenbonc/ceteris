@@ -639,6 +639,41 @@ describe('a dataset’s panel (P2.2)', () => {
   });
 });
 
+describe('a robustness row’s panel', () => {
+  const panel = { unit: 'exper', time: 'educ' };
+  const under = (kind: 'fe' | 're', unit: string): ModelSpec => ({ outcome: 'lwage', regressors: ['educ'], estimator: { kind, unit }, se: 'cluster', clusterBy: unit });
+
+  it('is the locked model’s own: fixed or random effects by any other unit are refused, and nothing is kept (P2.2)', async () => {
+    const threadId = await ready();
+    const locked = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
+    await store.actions.lock(threadId, locked, []);
+    const refusedBy = async (unit: string, refused: string) => {
+      const { project, log } = session();
+      const asked = engine.of('estimate').length;
+      for (const kind of ['fe', 're'] as const) await expect(store.actions.estimateAlternative(threadId, locked, under(kind, unit), true)).rejects.toMatchObject({ refusal: { refused } });
+      expect(engine.of('estimate')).toHaveLength(asked);
+      expect(session()).toMatchObject({ project, log });
+    };
+    await refusedBy('exper', 'no-panel');
+    await store.actions.setPanel(file, panel);
+    await refusedBy('educ', 'other-unit');
+    // By the declared unit it is estimated, its repeats checked first.
+    const checked = engine.of('panelShape').length;
+    expect((await store.actions.estimateAlternative(threadId, locked, under('fe', 'exper'), true))?.spec).toEqual(under('fe', 'exper'));
+    expect(engine.of('panelShape')).toHaveLength(checked + 1);
+  });
+
+  it('stays the locked fixed effects model’s unit once another is declared (P2.2)', async () => {
+    const threadId = await ready();
+    await store.actions.setPanel(file, panel);
+    const locked = (await store.actions.estimate(threadId, draftOf(under('fe', 'exper')))).run.id;
+    await store.actions.lock(threadId, locked, []);
+    await store.actions.setPanel(file, { unit: 'educ', time: null });
+    await expect(store.actions.estimateAlternative(threadId, locked, under('re', 'educ'), true)).rejects.toMatchObject({ refusal: { refused: 'other-unit' } });
+    expect((await store.actions.estimateAlternative(threadId, locked, under('re', 'exper'), true))?.spec).toEqual(under('re', 'exper'));
+  });
+});
+
 describe('the Estimand page’s release', () => {
   it('writes the release and its log entry in one action, and the tick back the same way (5.4)', async () => {
     const threadId = await ready();

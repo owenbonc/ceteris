@@ -1,5 +1,6 @@
 import type { FixedEffectsTerms, ModelSpec } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
+import { EngineError } from '@ceteris/engine-bridge';
 import { askPanel, automaticRows, rowsLeftOut } from './alternatives';
 
 const main: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'educsq', 'exper', 'tenure', 'tenursq'], estimator: { kind: 'ols' }, se: 'HC1' };
@@ -155,6 +156,21 @@ describe('the standard rows on a declared panel (P2.2, P2-10)', () => {
       for (const now of [{ unit: 'id', time: 'year' }, null]) expect(await askPanel(fake, key, random, now)).toEqual({ unit: 'nr', fixedTerms, repeats: 0 });
       expect(asked).toHaveLength(4);
       expect(asked[1]).toMatchObject(['fixedEffectsTerms', { spec: { estimator: { unit: 'nr' } }, time: null }]);
+    });
+
+    test('a refusal of the units or the outcome leaves both panel estimators out with its reason, and any other failure is one', async () => {
+      const { engine: fake } = engine();
+      const failing = (error: Error) => ({ request: (type: string, payload: never) => (type === 'fixedEffectsTerms' ? Promise.reject(error) : fake.request(type as 'panelShape', payload)) }) as typeof fake;
+      const reason = 'Every nr has one row here, and fixed and random effects need units with more than one.';
+      const answer = await askPanel(failing(new EngineError({ kind: 'bad-request', message: reason })), key, pooled, { unit: 'nr', time: null });
+      const single = on(pooled, { panel: answer });
+      expect(automaticRows(single, [pooled]).map((row) => row.spec.estimator.kind)).toEqual(['ols', 'ols', 'ols', 'ols', 'ols']);
+      expect(rowsLeftOut(single)).toEqual([
+        { estimator: 'fe', why: 'refused', reason },
+        { estimator: 're', why: 'refused', reason },
+      ]);
+      for (const error of [new EngineError({ kind: 'cancelled', message: 'Stopped.' }), new Error('The engine stopped.')])
+        await expect(askPanel(failing(error), key, pooled, { unit: 'nr', time: null })).rejects.toBe(error);
     });
 
     test('nothing for an OLS model on a dataset with no declared panel', async () => {

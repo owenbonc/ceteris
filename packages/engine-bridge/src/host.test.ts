@@ -665,6 +665,13 @@ describe('the engine in Pyodide', () => {
     const { coefs } = await engineClient.request('estimate', { key, spec: row.spec, smallSample: false, focus: 'union', recipes: {} });
     expect(coefs.find((c) => c.term === 'union')?.estimate).toBeCloseTo(0.08000185534923385, 10);
     expect(rowsLeftOut({ ...inputs, focusTerms: new Set(['exper']) })).toEqual([{ estimator: 'fe', why: 'focus-held', terms: ['exper'] }]);
+    // In one year alone every worker has one row, so neither panel estimator has a row, with the engine's reason.
+    const year = await keyOf([{ id: 'b2', enabled: true, kind: 'filter', params: { column: 'year', op: '==', value: 1980 } }]);
+    const single = await askPanel(engineClient, year, main, { unit: 'nr', time: 'year' });
+    expect(rowsLeftOut({ ...inputs, panel: single, focusTerms: new Set(['union']) })).toMatchObject([
+      { estimator: 'fe', why: 'refused', reason: expect.stringContaining('Every nr has one row') as string },
+      { estimator: 're', why: 'refused' },
+    ]);
     const model = { spec, smallSample: false };
     await expect(engineClient.request('estimate', { key, ...model, focus: 'union', recipes: {} })).rejects.toMatchObject({ failure: { kind: 'never-changes', terms: ['educ', 'black', 'hisp'] } });
     const nothing = { ...model, spec: fixed(years), test: { kind: 'hausman' as const, time: 'year' } };
