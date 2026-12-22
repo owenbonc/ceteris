@@ -403,6 +403,27 @@ def test_an_xls_dataset_loads_as_the_engine_reads_it(tmp_path):
     assert re.search(r"^#     pip install .* python-calamine==\d", check(f), re.M)
 
 
+def test_an_extra_gap_and_a_percentage_too_large_for_a_number_rerun_as_the_engine_reads_them(tmp_path):
+    f = Fixture(tmp_path)
+    rng = np.random.default_rng(7)
+    zero_one = {name: rng.integers(0, 2, 400) for name in ("female", "married")}
+    frame = pd.DataFrame({"wage": np.exp(rng.normal(size=400)), "rate": rng.uniform(1e-6, 5e-6, 400), **zero_one})
+    data = f.dataset("gaps.csv", "csv", frame.to_csv(index=False).encode())
+    log = {"id": "lw", "name": "lwage", "kind": "log", "inputs": ["wage"], "params": {"dropNonPositive": False}}
+    both = {"id": "fm", "name": "both", "kind": "interaction", "inputs": ["female", "married"], "params": {}}
+    model = {"outcome": "lwage", "regressors": ["both", "female", "married", "rate"], "se": "HC1"}
+    gap = f.run(f.thread(data, {"term": "fm"}, small_sample=False), "both", model, terms=[log, both])["id"]
+    rate = f.run(f.thread(data, {"column": "rate"}, small_sample=False), "rate", model, terms=[log, both])["id"]
+    check(f)
+    _, rerun = f.rerun()
+    assert rerun[gap]["result"]["gap"] == {"term": "both", "of": "married", "at": "female"}
+    assert (rerun[gap]["result"]["mde"]["unit"], rerun[rate]["result"]["mde"]["unit"]) == ("level", "level")
+    assert rerun[rate]["result"]["mde"]["percentTooLarge"] is True
+    assert "gap" not in rerun[rate]["result"] and "percentTooLarge" not in rerun[gap]["result"]["mde"]
+    done = subprocess.run([sys.executable, "-I", "analysis.py"], cwd=tmp_path, capture_output=True, text=True)
+    assert "both is the extra gap: married = 1 against married = 0, at female = 1 against female = 0" in done.stdout
+
+
 def test_a_small_sample_robustness_row_carries_its_own_ps_verdict(tmp_path, wooldridge_data):
     f = Fixture(tmp_path)
     data = f.dataset("ceosal1.csv", "csv", wooldridge_data("ceosal1").to_csv(index=False).encode())

@@ -266,10 +266,33 @@ def mde_form(
     return _UNITS[(spec["outcome"] in logged, focus in logged)], held
 
 
+def product_of(focus: str, *, recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]) -> tuple[str, str] | None:
+    """The two variables focus is the product of, by its recipe built in Model or a loaded column's; else None."""
+    recipe = (columns | {recipe["name"]: recipe for recipe in recipes if recipe["kind"] != "dummies"}).get(focus)
+    return tuple(recipe["inputs"]) if recipe is not None and recipe["kind"] == "interaction" else None
+
+
+def zero_one(exog: pd.DataFrame) -> list[str]:
+    """The terms whose values in the estimation sample are exactly 0 and 1."""
+    return [name for name in exog.columns if set(exog[name].unique()) == {0, 1}]
+
+
+def extra_gap(
+    exog: pd.DataFrame, focus: str, *, recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]
+) -> dict | None:
+    """Where focus is the product of two 0/1 variables that are both in the model, its coefficient is how much the gap
+    between of's two groups differs between at's (5.7); without either of them it compares two groups like any dummy."""
+    product = product_of(focus, recipes=recipes, columns=columns)
+    if product is None or not set(product) <= set(zero_one(exog)):
+        return None
+    return {"term": focus, "of": product[1], "at": product[0]}
+
+
 def mde(results: RegressionResultsWrapper, rows: pd.DataFrame, focus: str, unit: str, held: list[Held]) -> dict:
     """2.8 times the SE of focus's marginal effect at the means over the estimation sample's rows of the held
     variables (the coefficient itself when nothing is held), in unit (5.5): it reads results' covariance alone, never
-    a coefficient. se: that SE; at: each held variable's mean, when any is held."""
+    a coefficient. se: that SE; at: each held variable's mean, when any is held; percentTooLarge: the percentage is
+    beyond what a float holds, so the effect is in log points of the outcome."""
     for h in held:
         absent = [v for v in h.powers if v not in rows.columns]
         if absent:
@@ -282,12 +305,19 @@ def mde(results: RegressionResultsWrapper, rows: pd.DataFrame, focus: str, unit:
         weights[h.term] += h.factor * np.prod([means[v] ** k for v, k in h.powers.items()])
     se = float(np.squeeze(results.t_test(np.array([list(weights.values())])).sd))
     detectable = 2.8 * se
-    if unit == "percent" and detectable > _LARGEST_EXPONENT:
+    too_large = unit == "percent" and detectable > _LARGEST_EXPONENT
+    if too_large:
         unit = "level"
     value = (
         100 * np.expm1(detectable) if unit == "percent" else detectable / 100 if unit == "perPercent" else detectable
     )
-    return {"value": float(value), "unit": unit, "se": se, **({"at": means} if means else {})}
+    return {
+        "value": float(value),
+        "unit": unit,
+        "se": se,
+        **({"at": means} if means else {}),
+        **({"percentTooLarge": True} if too_large else {}),
+    }
 
 
 def estimate(
@@ -307,7 +337,8 @@ def estimate(
     under spec's SE type, which judges a robustness row under another SE type (5.8). binary: the regressors whose
     values in the estimation sample are exactly 0 and 1, read as two groups compared (5.7). mde: under the SE the
     conclusion follows, in the unit and at the means mde_form reads from recipes (Model's) and columns (the loaded
-    columns', by frame name).
+    columns', by frame name). gap: the focus's extra_gap, when it is one; the difference between two percentage gaps is
+    no one percentage, so its mde stays in the outcome's units.
     Raises EngineError("collinear", terms=[...]) on perfect collinearity (MLR.3).
     """
     if focus not in spec["regressors"]:
@@ -325,12 +356,15 @@ def estimate(
         coef["conclusion"]["ownSignificant"] = coef["p"] < 0.05
         coefs.append(coef)
     overall = wald(f.model, slopes)
+    gap = extra_gap(f.sample.exog, focus, recipes=recipes, columns=columns)
+    unit, held = mde_form(spec, focus, recipes=recipes, columns=columns)
     return {
         "n": int(f.model.nobs),
         "df": inference_df(f.model),
         "rowsLost": f.sample.lost,
         "coefs": coefs,
-        "binary": [t for t in terms if set(f.sample.exog[t].unique()) == {0, 1}],
+        "binary": zero_one(f.sample.exog),
+        **({"gap": gap} if gap else {}),
         "r2": float(f.model.rsquared),
         "adjR2": float(f.model.rsquared_adj),
         "f": {
@@ -347,6 +381,7 @@ def estimate(
             f.hc3 if f.hc3 is not None else f.model,
             frame.loc[f.sample.exog.index],
             focus,
-            *mde_form(spec, focus, recipes=recipes, columns=columns),
+            "level" if gap and unit == "percent" else unit,
+            held,
         ),
     }

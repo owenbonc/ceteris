@@ -1,7 +1,7 @@
 import type { HelperRequest, HelperView } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
 import type { ShownCoef } from '../shared';
-import { conclusionOf, sizeOf } from './reading';
+import { conclusionOf, percentTooLarge, sizeOf } from './reading';
 
 // p and the conclusion as the engine gives them together.
 const coef = (estimate: number, p: number, conclusion: ShownCoef['conclusion'], hc3p?: number): ShownCoef => ({
@@ -139,6 +139,26 @@ describe('the reading on Result (5.7, rule 10)', () => {
     expect(female([{ request: interaction, view: atMean }])).toBe('−0.310 lwage for female = 1 against female = 0 at educ = 12.560 (its mean)');
   });
 
+  test('P2.1: a product of two 0/1 variables of interest reads as the extra gap in the outcome’s own units, never a percentage', () => {
+    const fm = (estimate: number, helpers: { request: HelperRequest; view: HelperView }[] = []) =>
+      sizeOf({
+        coef: { ...coef(estimate, 0.0001, significant), term: 'female_married' },
+        helpers,
+        focus: 'female_married',
+        outcome: 'lwage',
+        level: 'wage',
+        focusLevel: 'female_married',
+        binary: true,
+        gap: { term: 'female_married', of: 'married', at: 'female' },
+      });
+    expect(fm(-0.3006)).toBe('The gap between married = 1 and married = 0 is 0.301 lwage lower at female = 1 than at female = 0, other things equal');
+    expect(fm(0.1234)).toBe('The gap between married = 1 and married = 0 is 0.123 lwage higher at female = 1 than at female = 0, other things equal');
+    // In a further interaction the extra gap changes with the third variable, so it reads at its value.
+    const request: HelperRequest = { kind: 'interaction', term: 'female_married', by: 'educ', interaction: 'fm_educ' };
+    const view: HelperView = { state: 'shown', kind: 'interaction', form: 'log-level', effects: [{ at: 12.5627, estimate: -0.2512, ...ci }] };
+    expect(fm(-0.9, [{ request, view }])).toBe('The gap between married = 1 and married = 0 is 0.251 lwage lower at female = 1 than at female = 0 at educ = 12.563 (its mean)');
+  });
+
   test('with a logged outcome a square or an interaction reads the engine’s exact percentage change, never log points (C12)', () => {
     const interaction: HelperRequest = { kind: 'interaction', term: 'educ', by: 'female', interaction: 'educ_female', at: [0, 1] };
     const effects = [
@@ -182,6 +202,22 @@ describe('the reading on Result (5.7, rule 10)', () => {
       sharePast: 0.6125,
     };
     expect(rate(-1, [{ request: { kind: 'quadratic', term: 'rate', square: 'ratesq' }, view: square }])).toMatch(/^−23,447\.399 lwage per one more rate at rate = /);
+  });
+
+  test('P2.1: the engine’s flag, not a missing percentage, says it was too large for a number', () => {
+    const one = { estimate: 5, ...ci };
+    const tooLarge = (request: HelperRequest, view: HelperView) => percentTooLarge([{ request, view }], 'rate');
+    const logs: HelperRequest = { kind: 'logs', term: 'rate' };
+    expect(tooLarge(logs, { state: 'shown', kind: 'logs', form: 'log-level', effect: one, percentTooLarge: true })).toBe(true);
+    expect(tooLarge(logs, { state: 'shown', kind: 'logs', form: 'log-log', effect: one })).toBe(false);
+    const byZ: HelperRequest = { kind: 'interaction', term: 'rate', by: 'z', interaction: 'rate_z', at: [0, 1] };
+    const effects = [{ at: 0, ...one, exact: one }, { at: 1, ...one, percentTooLarge: true as const }];
+    expect(tooLarge(byZ, { state: 'shown', kind: 'interaction', form: 'log-level', effects })).toBe(true);
+    const squared: HelperRequest = { kind: 'quadratic', term: 'rate', square: 'ratesq' };
+    const square = { state: 'shown', kind: 'quadratic', at: 1, turningPoint: one, sharePast: 0.5 } as const;
+    expect(tooLarge(squared, { ...square, form: 'log-level', marginal: { ...one, percentTooLarge: true } })).toBe(true);
+    expect(tooLarge(squared, { ...square, form: 'level', marginal: one })).toBe(false);
+    expect(tooLarge({ kind: 'logs', term: 'z' }, { state: 'shown', kind: 'logs', form: 'log-level', effect: one, percentTooLarge: true })).toBe(false);
   });
 
   test('with only the variable of interest logged a square or an interaction reads per 1% more of its level, as Check does (5.5)', () => {

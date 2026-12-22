@@ -147,6 +147,12 @@ export const coef = z.strictObject({
 });
 export type Coef = z.infer<typeof coef>;
 
+// The variable of interest is the product of two 0/1 variables that are both in the model: how much the gap between
+// of's two groups differs between at's (5.7).
+const extraGap = z.strictObject({ term: name, of: name, at: name });
+// The exact percentage change is beyond what a number holds, so the effect is in log points of the outcome (5.7).
+const percentTooLarge = z.literal(true).optional();
+
 export const estimateResult = z.strictObject({
   n: count,
   df: count,
@@ -155,6 +161,7 @@ export const estimateResult = z.strictObject({
   coefs: z.array(coef),
   // The regressors whose values in the estimation sample are exactly 0 and 1: each reads as its two groups (5.7).
   binary: z.array(name),
+  gap: extraGap.optional(),
   r2: z.number(),
   adjR2: z.number(),
   f: z.strictObject({ stat: z.number(), p: z.number(), df: z.tuple([count, count]), robust: z.boolean(), classical: statP.optional(), hc3: statP.optional() }),
@@ -163,7 +170,13 @@ export const estimateResult = z.strictObject({
   // Minimum detectable effect (5.5): from 2.8 times the SE the conclusion follows, in the unit of the result's reading
   // (level: of y per unit of x; percent: of y; elasticity; perPercent: of y per 1 percent of x); se: that SE; at: each
   // variable's sample mean the focus's marginal effect is read at, when the model holds terms built from the focus.
-  mde: z.strictObject({ value: z.number(), se: z.number(), unit: z.enum(['level', 'percent', 'elasticity', 'perPercent']), at: z.record(name, z.number()).optional() }),
+  mde: z.strictObject({
+    value: z.number(),
+    se: z.number(),
+    unit: z.enum(['level', 'percent', 'elasticity', 'perPercent']),
+    at: z.record(name, z.number()).optional(),
+    percentTooLarge,
+  }),
 });
 export type EstimateResult = z.infer<typeof estimateResult>;
 
@@ -196,7 +209,7 @@ const withCi = z.strictObject({
 
 const logForm = z.enum(['log-level', 'log-log', 'level-log']);
 // exact: 100(e^c - 1) of the combination c, the outcome's change in percent; log-level only (5.5).
-const combination = withCi.extend({ exact: withCi.optional() });
+const combination = withCi.extend({ exact: withCi.optional(), percentTooLarge });
 
 export const helperResult = z.discriminatedUnion('kind', [
   // effect: 100b percent (log-level), an elasticity (log-log) or b/100 per 1 percent (level-log); exact: 100(e^b - 1), log-level only.
@@ -205,7 +218,10 @@ export const helperResult = z.discriminatedUnion('kind', [
     form: logForm,
     effect: withCi,
     exact: withCi.optional(),
+    percentTooLarge,
   }),
+  // effect: the product's coefficient, in the outcome's own units.
+  z.strictObject({ kind: z.literal('gap'), of: name, at: name, effect: withCi }),
   // form: which of the outcome and the term are logged, so the combination reads in percent, as an elasticity, per 1 percent of the term (level-log, its weights scaled by 1/100) or in levels.
   z.strictObject({
     kind: z.literal('quadratic'),

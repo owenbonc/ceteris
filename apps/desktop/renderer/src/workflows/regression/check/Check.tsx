@@ -393,7 +393,7 @@ function CheckStep({
           note={
             precision ? (
               <span className="check-mde">
-                <MdeRows precision={precision} names={mdeNames(run.spec, focus, recipes, loaded, binary)} digits="display" />
+                <MdeRows precision={precision} names={mdeNames(run.spec, focus, recipes, loaded, binary, view.gap)} digits="display" />
                 <InfoLink entry="mde" />
                 <IconButton
                   icon="expand"
@@ -549,7 +549,7 @@ function CheckStep({
         )}
         {expanded === 'mde' && precision && (
           <div className="pad check-mde-full">
-            <MdeRows precision={precision} names={mdeNames(run.spec, focus, recipes, loaded, binary)} digits="full" />
+            <MdeRows precision={precision} names={mdeNames(run.spec, focus, recipes, loaded, binary, view.gap)} digits="full" />
           </div>
         )}
         {expanded === 'card' && open && (

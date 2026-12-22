@@ -66,6 +66,8 @@ export const state = {
   influential: [7, 9] as number[] | null,
   /** Holds each look's append to the log until it settles, as a slow disk would. */
   looking: Promise.resolve() as Promise<unknown>,
+  /** Whether the exact percentage change is beyond what a number holds. */
+  percentTooLarge: false,
   /** A model the engine refuses to estimate. */
   refuses: (_spec: ModelSpec) => false,
   /** What opening a project file answers. */
@@ -172,7 +174,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         kind: 'logs',
         form: 'log-level',
         effect: { estimate: 43.21, se: 0.74, ci: [31.23, 51.23] },
-        exact: { estimate: 54.05, se: 1.1, ci: [36.6, 66.9] },
+        ...(state.percentTooLarge ? { percentTooLarge: true } : { exact: { estimate: 54.05, se: 1.1, ci: [36.6, 66.9] } }),
       };
     case 'diagnose': {
       if (state.influential === null) throw new Error('The engine couldn’t read the influential points.');
@@ -272,6 +274,7 @@ export async function setUp(): Promise<Kit> {
     asked: [],
     influential: [7, 9],
     looking: Promise.resolve(),
+    percentTooLarge: false,
     refuses: () => false,
     opens: null,
   });

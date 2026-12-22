@@ -3,7 +3,19 @@ import json
 import numpy as np
 import pandas as pd
 import pytest
-from reference import EXAMPLE_76, PANEL, SE_TYPES, close, example76, native, printed, term, workers
+from reference import (
+    EXAMPLE_76,
+    FEMALE_MARRIED,
+    MODEL_714,
+    PANEL,
+    SE_TYPES,
+    close,
+    example76,
+    native,
+    printed,
+    term,
+    workers,
+)
 from scipy import stats
 
 from ceteris_engine import EngineError
@@ -375,17 +387,38 @@ def test_binary_names_the_regressors_whose_values_in_the_sample_are_exactly_0_an
 
 
 def test_a_product_of_two_0_1_variables_built_as_an_interaction_is_named_0_1_too(wage1):
-    recipe = {
-        "id": "r-fm",
-        "name": "female_married",
-        "kind": "interaction",
-        "inputs": ["female", "married"],
-        "params": {},
-    }
-    frame, _ = build_terms(wage1, [recipe])
+    frame, _ = build_terms(wage1, [FEMALE_MARRIED])
     model = spec("HC1", ["female_married", "female", "married", "educ"])
-    result = estimate(frame, model, recipes=[recipe], focus="female_married", small_sample=False)
+    result = estimate(frame, model, recipes=[FEMALE_MARRIED], focus="female_married", small_sample=False)
     assert result["binary"] == ["female_married", "female", "married"]
+
+
+def test_a_product_of_two_0_1_variables_of_interest_is_the_extra_gap_in_the_outcomes_own_units(wage1):
+    """Wooldridge (7.14) prints -.301 on female·married: log points, since two percentage gaps differ by no one
+    percentage, so the detectable effect is in them too."""
+    frame, _ = build_terms(wage1, [FEMALE_MARRIED])
+    of_interest = {"focus": "female_married", "small_sample": False}
+    logged = {"recipes": [FEMALE_MARRIED], "columns": {"lwage": log_of("wage")}}
+    result = estimate(frame, spec("HC1", MODEL_714), **of_interest, **logged)
+    printed(coefs(result)["female_married"]["estimate"], "-.301")
+    assert result["gap"] == {"term": "female_married", "of": "married", "at": "female"}
+    detects(result, 2.8 * native(frame, "lwage", MODEL_714, "HC1").bse["female_married"], "level")
+    # A loaded column with the same recipe reads the same.
+    loaded = {"lwage": log_of("wage"), "female_married": {k: FEMALE_MARRIED[k] for k in ("kind", "inputs", "params")}}
+    same = estimate(frame, spec("HC1", MODEL_714), **of_interest, columns=loaded)
+    assert (same["gap"], same["mde"]) == (result["gap"], result["mde"])
+
+
+def test_a_product_is_an_extra_gap_only_of_two_0_1_variables_both_in_the_model(wage1):
+    product = FEMALE_MARRIED | {"name": "female_educ", "inputs": ["female", "educ"]}
+    frame, _ = build_terms(wage1, [FEMALE_MARRIED, product])
+    known = {"recipes": [FEMALE_MARRIED, product], "columns": {"lwage": log_of("wage")}, "small_sample": False}
+    # Without married, the coefficient compares married women with every man and single women alike: two groups.
+    alone = estimate(frame, spec("HC1", ["female_married", "female", "educ"]), focus="female_married", **known)
+    by_educ = estimate(frame, spec("HC1", ["female_educ", "female", "educ"]), focus="female_educ", **known)
+    other = estimate(frame, spec("HC1", MODEL_714), focus="educ", **known)
+    for result in (alone, by_educ, other):
+        assert "gap" not in result and result["mde"]["unit"] == "percent"
 
 
 def test_a_column_of_only_zeros_never_reads_as_0_and_1_because_it_never_estimates(wage1):
@@ -627,6 +660,10 @@ def test_a_detectable_percentage_too_large_for_a_number_reads_in_log_points_of_t
     reference = native(frame, "lwage", ["rate", "z"], "HC1")
     assert 2.8 * reference.bse["rate"] > np.log(np.finfo(float).max)
     detects(result, 2.8 * reference.bse["rate"], "level")
+    # Told apart from an outcome in levels, whose unit is the same.
+    assert result["mde"]["percentTooLarge"] is True
+    assert "percentTooLarge" not in estimate(frame, model, focus="rate", small_sample=False)["mde"]
+    assert "percentTooLarge" not in estimate(frame, model, focus="z", small_sample=False)["mde"]
     json.dumps(result, allow_nan=False)
 
 

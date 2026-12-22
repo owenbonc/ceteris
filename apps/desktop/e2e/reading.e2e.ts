@@ -169,12 +169,17 @@ test('with lwage, a square reads the exact percentage change at the mean of educ
   await close();
 });
 
-test('with lwage, a product of two 0/1 variables of interest compares its two groups in percent', async () => {
+test('with lwage, a product of two 0/1 variables of interest reads as the extra gap in log points, never a percentage (P2.1)', async () => {
   test.setTimeout(180_000);
   const terms = [recipe('fm', 'female_married', 'interaction', ['female', 'married'])];
-  const { headline } = await readResult(await seed('product', spec(['female_married', 'female', 'married', 'educ', 'exper', 'tenure']), terms, 'female_married'));
-  // 100(e^b − 1) of its coefficient, −0.3156, as native statsmodels gives it.
-  expect(headline).toMatch(/^−27\.06% wage for female_married = 1 against female_married = 0, other things equal · /);
+  const { headline, rows } = await readResult(await seed('product', spec(['female_married', 'female', 'married', 'educ', 'exper', 'tenure']), terms, 'female_married'));
+  await shoot('product');
+  // Its coefficient, −0.3156, as native statsmodels gives it.
+  expect(headline).toMatch(/^The gap between married = 1 and married = 0 is 0\.316 lwage lower at female = 1 than at female = 0, other things equal · /);
+  expect(rows).toContain('Gap between married = 1 and married = 0, at female = 1 against female = 0');
+  expect(rows.filter((row) => row.includes('female_married'))).toEqual([]);
+  // The gap in each group is a comparison of two groups like any other, so it keeps its percentage.
+  expect(rows).toEqual(expect.arrayContaining(['married = 1 against married = 0 at female = 0: exact % change', 'married = 1 against married = 0 at female = 1: exact % change']));
   await close();
 });
 
