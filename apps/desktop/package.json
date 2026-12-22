@@ -1,0 +1,40 @@
+{
+  "name": "@ceteris/desktop",
+  "productName": "Ceteris",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "out/main/index.js",
+  "scripts": {
+    "postinstall": "node node_modules/electron/install.js",
+    "dev": "pnpm --filter @ceteris/engine-bridge fetch-pyodide && node scripts/build.mjs --watch",
+    "build": "pnpm --filter @ceteris/engine-bridge fetch-pyodide && node scripts/build.mjs",
+    "dist": "pnpm build && electron-builder --config electron-builder.yml",
+    "package": "electron-builder --dir --config electron-builder.yml -c.electronDist=node_modules/electron/dist",
+    "e2e": "pnpm package && ../../scripts/e2e-queue.py playwright test --config e2e/playwright.config.ts"
+  },
+  "devDependencies": {
+    "@base-ui/react": "1.9.0",
+    "@ceteris/contracts": "workspace:*",
+    "@ceteris/engine-bridge": "workspace:*",
+    "@ceteris/project": "workspace:*",
+    "@dnd-kit/core": "6.3.1",
+    "@fontsource-variable/google-sans-code": "5.3.3",
+    "@fontsource-variable/google-sans-flex": "5.3.5",
+    "@playwright/test": "1.66.0",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.15",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "fflate": "0.8.2",
+    "jsdom": "31.2.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vite": "8.4.2",
+    "zod": "4.6.7"
+  }
+}

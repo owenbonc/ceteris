@@ -1,0 +1,402 @@
+/* Model (5.5): the equation card, then the results beside the specification tests. */
+.model {
+  /* The tray's measures: its section labels' column, its height before it scrolls, and the search box once open. */
+  --tray-label: 118px;
+  --tray-height: 210px;
+  --tray-search: 224px;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.model-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  container-type: inline-size;
+}
+/* Until the first estimate the equation card is the step's one object, in the middle; auto margins centre it and still
+   let a short window scroll to its top. */
+.model-body:not(.model-est) > .eq-card {
+  margin-block: auto;
+}
+.eq-card {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+}
+.eq-line {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: var(--space-4) 18px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.model-body:not(.model-est) .eq-line {
+  padding: 36px 18px 30px;
+}
+.eq-line > .card-note {
+  align-self: stretch;
+  padding-inline: 0;
+  border: 0;
+}
+.eq-wrap {
+  width: 100%;
+  position: relative;
+}
+.eq {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  gap: 0;
+  width: 100%;
+  min-height: 46px;
+}
+/* Where a dragged variable will land: its neighbours part around a dashed slot (the wireframe's drag state). */
+.eq-slot {
+  display: inline-block;
+  width: 5.6em;
+  height: 1.9em;
+  border: 1.5px dashed var(--action);
+  border-radius: var(--r-control);
+}
+/* The measuring copy: laid out like the line, out of sight, clipped so it never widens the step. */
+.eq-measure-box {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+.eq-measure {
+  width: max-content;
+  font-size: var(--text-headline);
+}
+.eq-run,
+.eq-item {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+.eq-op {
+  padding: 0 0.5em;
+  color: var(--ink-2);
+}
+/* Sized in em, so the whole line steps down from the headline size to the body size before anything folds. */
+.eq .chip.term,
+.eq .eq-group {
+  font-size: inherit;
+  padding: 0.2em 0.65em;
+  border-radius: var(--r-control);
+}
+.term .nm,
+.eq-group .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 28ch;
+}
+.term-outcome {
+  flex-shrink: 1;
+}
+/* The variable of interest's name alone runs rose into plum, in regular weight (the No-Text Rule's exception); its chip takes no fill. */
+.eq .term-focus .nm {
+  background-image: linear-gradient(90deg, var(--focus-from), var(--focus-to));
+  background-clip: text;
+  color: transparent;
+}
+@media (forced-colors: active) {
+  .eq .term-focus .nm {
+    background-image: none;
+    color: CanvasText;
+  }
+}
+.eq-group {
+  gap: 6px;
+}
+.eq-panel {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2) var(--space-5);
+}
+.eq-panel-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.eq-panel .chip.term {
+  font-size: var(--text-md);
+}
+.eq-panel-label {
+  font-weight: 600;
+}
+/* A dragged variable lifts flat, without tilting; its place stays dashed. */
+.var-lifted {
+  border-style: dashed;
+  opacity: 0.55;
+}
+.var-overlay {
+  box-shadow: var(--shadow-pop);
+  border-color: var(--line-strong);
+  cursor: grabbing;
+}
+
+/* The tray: sections fold on a click, the search pill at the end of the first row. */
+.tray {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+  max-height: var(--tray-height);
+  border-radius: 0 0 var(--r-card) var(--r-card);
+}
+.tray-over {
+  outline: 2px dashed var(--action);
+  outline-offset: calc(-1 * var(--space-1));
+}
+/* Room for the focus ring of the first row's chips, without a scrollbar for it. */
+.tray-secs {
+  flex: 1;
+  min-width: 0;
+  max-height: calc(var(--tray-height) - 2 * var(--space-3));
+  padding: var(--space-1);
+  margin: calc(-1 * var(--space-1));
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tray-sec {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.tray-head {
+  flex: none;
+  width: var(--tray-label);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--r-chip);
+  background: none;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-align: left;
+}
+.tray-head:hover {
+  background: var(--hover);
+}
+.tray-items {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.var {
+  cursor: grab;
+  touch-action: none;
+}
+.var > .icon {
+  color: var(--ink-2);
+}
+.var .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 22ch;
+}
+.tray-items > .hint {
+  margin-left: var(--space-1);
+}
+.tray-none {
+  padding: 4px 6px;
+}
+/* Search: a small pill that opens into a box in place on a click, Tab or "/", and closes once empty and left (5.5). */
+.tray-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  width: 34px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-2);
+  cursor: pointer;
+  overflow: hidden;
+  transition:
+    width var(--dur-panel) var(--ease-turn),
+    border-color var(--dur-hover);
+}
+.tray-pill:hover {
+  border-color: var(--ink-2);
+}
+.tray-pill input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  padding: 0;
+  background: none;
+  color: var(--ink);
+  opacity: 0;
+  transition: opacity var(--dur-hover);
+}
+.tray-pill:focus-within,
+.tray-pill-open {
+  width: var(--tray-search);
+  border-color: var(--nc);
+  cursor: text;
+}
+.tray-pill:focus-within input,
+.tray-pill-open input {
+  opacity: 1;
+}
+.tray-pill:focus-within {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tray-pill,
+  .tray-pill input {
+    transition: none;
+  }
+}
+.eq-act {
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+/* After the first estimate: the results beside the specification tests, one height that fills the step. */
+.model-results {
+  flex: 1;
+  min-height: 360px;
+  display: flex;
+  gap: var(--space-4);
+}
+.model-enter {
+  animation: model-in var(--dur-drawer) var(--ease-out) var(--dur-out) both;
+}
+@keyframes model-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .model-enter {
+    animation: none;
+  }
+}
+.res-card {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.res-run,
+.res-looked {
+  font-weight: 400;
+  margin-left: var(--space-2);
+}
+/* A long run name ends in an ellipsis inside the header, never over its buttons or the next card (4.1). */
+.res-card .card-title {
+  display: flex;
+  align-items: baseline;
+  flex: 1 1 0;
+  white-space: nowrap;
+}
+.res-run {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.res-looked {
+  flex: none;
+}
+.res-loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) 18px;
+}
+.model-side {
+  width: clamp(264px, 27%, 390px);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+/* A long name wraps in the narrow tests column rather than widening it past the step, on Model and Result. */
+.spec-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 100%;
+  overflow-wrap: break-word;
+}
+.spec-scroll {
+  overflow: auto;
+  min-height: 0;
+}
+.spec-asks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+}
+.spec-none {
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.spec-ask {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 10px 12px 10px 18px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  background: none;
+  text-align: left;
+  font-size: var(--text-sm);
+}
+.spec-ask > span {
+  display: flex;
+  flex-direction: column;
+}
+.spec-ask:hover {
+  background: var(--hover);
+}
+.spec-asks li:last-child .spec-ask {
+  border-bottom: 0;
+  border-radius: 0 0 var(--r-card) var(--r-card);
+}
+/* A narrow workbench: the specification tests move under the results. */
+@container (max-width: 860px) {
+  .model-results {
+    flex-direction: column;
+  }
+  .model-side {
+    width: auto;
+  }
+}
+.model-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

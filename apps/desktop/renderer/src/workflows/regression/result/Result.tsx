@@ -1,0 +1,440 @@
+// Result (5.7): the locked model's full result in one view. Its reading first (the size, then the significance, borderline
+// when HC1 and HC3 disagree), the expected sign beside the found one, the hypothesis tests about the estimand, then the
+// full table. Only the locked run is shown, and only what its masked view carries (rule 5), with Check's line when the
+// data changed since it.
+import type { Dataset, Project, Run, RunView, TestRequest, Thread } from '@ceteris/contracts';
+import { builtFrom, columnRecipes, datasetColumns, frameOf, modelLabel } from '@ceteris/project';
+import { useEffect, useState } from 'react';
+import { actions, useSession } from '../../../state';
+import { Button, IconButton } from '../../../ui/buttons';
+import { Card, Chip, Skeleton, StepBody } from '../../../ui/card';
+import { Margin, Teach } from '../../../ui/explain';
+import { attempt } from '../../../ui/failure';
+import { InfoLink } from '../../../ui/help';
+import { Icon } from '../../../ui/icons';
+import { ExpandView } from '../../../ui/overlays';
+import { useDraft, usePlaceKey } from '../../../ui/place';
+import {
+  ASKS,
+  CoefTable,
+  DataChanged,
+  Helpers,
+  ResultsTable,
+  TestBuilder,
+  TestList,
+  atDummyValues,
+  formats,
+  helperRequests,
+  isRestrictionTest,
+  levelOf,
+  pText,
+  seName,
+  termsOf,
+  useHidden,
+  useRunTests,
+  type Ask,
+  type HelperItem,
+  type Precision,
+  type ShownCoef,
+  type TestOf,
+} from '../shared';
+import '../model/model.css';
+import { LockedBar, NoLockedModel, focusIn, seOf } from './locked';
+import { conclusionOf, foundSign, signWord, sizeOf } from './reading';
+
+export function Result({ threadId }: { threadId: string }) {
+  const session = useSession();
+  const project = session?.project;
+  const thread = project?.threads.find((t) => t.id === threadId);
+  const dataset = project?.datasets.find((d) => d.meta.hash === thread?.dataset);
+  // During a step transition the old route draws for a frame against the new state: draw nothing then.
+  if (!session || !project || !thread || !dataset) return null;
+  const locked = project.runs.find((r) => r.id === thread.lockedRunId);
+  if (!locked) return <NoLockedModel threadId={thread.id} />;
+  const focus = focusIn(project, thread, dataset, locked);
+  if (!focus) return null;
+  const label = modelLabel(session.log, thread.id);
+  return (
+    <ResultStep
+      key={locked.id}
+      project={project}
+      thread={thread}
+      dataset={dataset}
+      locked={locked}
+      focus={focus}
+      label={label && (label.kind === 'pre-specified' ? 'Pre-specified' : `Chosen after looking at ${String(label.looked)} of ${String(label.of)} models`)}
+    />
+  );
+}
+
+type Props = {
+  project: Project;
+  thread: Thread;
+  dataset: Dataset;
+  locked: Run;
+  focus: string;
+  label: string | null;
+};
+
+function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
+  const key = usePlaceKey();
+  const [view, setView] = useState<RunView | null>(null);
+  const [helpers, setHelpers] = useState<HelperItem[]>([]);
+  const [builder, setBuilder] = useState<Ask | null>(null);
+  const [expanded, setExpanded] = useState<'reading' | 'tests' | 'table' | null>(null);
+  const [classical, setClassical] = useDraft(key, 'classical', false);
+  const { clean, terms: recipes } = frameOf(project, dataset, locked);
+  const focusTerms = useHidden(locked, builtFrom(focus, recipes, datasetColumns(dataset, clean)));
+  const [tests, setTests] = useRunTests(locked);
+  const outcome = locked.spec.outcome;
+  const loaded = columnRecipes(dataset.meta.columns, clean);
+  const levelName = (name: string) => levelOf(name, recipes, loaded);
+  // Only a view of the locked run is ever drawn, and it carries only what its look revealed.
+  const shown = view?.runId === locked.id ? view : null;
+  const binary = new Set(shown?.binary);
+  const coef = shown?.coefs.find((c): c is ShownCoef => c.term === focus && c.state === 'shown') ?? null;
+  const direction = thread.estimand.expected?.sign;
+  const about = (test: TestOf) => termsOf(test).some((term) => focusTerms.has(term));
+
+  useEffect(() => {
+    let live = true;
+    actions.runView(locked.id).then((next) => {
+      if (live) setView(next);
+    }, actions.fail);
+    return () => {
+      live = false;
+    };
+  }, [locked.id, locked.lookedAt]);
+
+  useEffect(() => {
+    if (!shown) return;
+    let live = true;
+    const requests = atDummyValues(helperRequests(locked.spec, recipes, columnRecipes(dataset.meta.columns, clean), focus), binary);
+    void Promise.allSettled(
+      requests.map(async (request) => ({
+        request,
+        view: await actions.runHelper(locked.id, request),
+      })),
+    ).then((settled) => {
+      if (!live) return;
+      setHelpers(settled.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : [])));
+      for (const s of settled) if (s.status === 'rejected') actions.fail(s.reason);
+    });
+    return () => {
+      live = false;
+    };
+  }, [locked.id, shown?.visibility]);
+
+  const runTest = async (test: TestRequest) => {
+    if (isRestrictionTest(test) && !about(test))
+      throw new Error(`A test here includes ${focus} or a term built from it. Tests of the other terms are on Model.`);
+    const result = await actions.runTest(locked.id, test);
+    setTests((current) => [...current.filter((t) => JSON.stringify(t.request) !== JSON.stringify(test)), { request: test, view: result }]);
+  };
+  const readAt: Parameters<typeof Helpers>[0]['onAt'] = (request, next) => {
+    attempt(
+      actions.runHelper(locked.id, next).then((result) => {
+        setHelpers((current) => current.map((h) => (h.request === request ? { request: next, view: result } : h)));
+      }),
+    );
+  };
+
+  // Result lists only the tests with the variable of interest or a term built from it (5.7).
+  const shownTests = tests.filter((t) => t.view.state === 'shown' && isRestrictionTest(t.request) && about(t.request));
+  const seLabel = seName(locked.spec.se);
+  const reading = (precision: Precision) =>
+    shown &&
+    coef && (
+      <Reading
+        run={shown}
+        coef={coef}
+        size={sizeOf({ coef, helpers, focus, outcome, level: levelName(outcome), focusLevel: levelName(focus), binary: binary.has(focus) })}
+        focus={focus}
+        se={locked.spec.se}
+        expected={direction}
+        precision={precision}
+      />
+    );
+
+  return (
+    <>
+      <div className="conclude-step">
+        <StepBody className="conclude result">
+          <Card
+            className="result-reading"
+            title={
+              <span className="result-spec">
+                <span className="nm" title={`${outcome} on ${locked.spec.regressors.join(', ')}`}>
+                  {outcome} on {locked.spec.regressors.join(', ')}
+                </span>
+                <Chip>{seOf(locked.spec)}</Chip>
+                {label && (
+                  <>
+                    <Chip icon={label === 'Pre-specified' ? 'check' : undefined}>{label}</Chip>
+                    <InfoLink entry="label" />
+                  </>
+                )}
+              </span>
+            }
+            onExpand={
+              coef
+                ? () => {
+                    setExpanded('reading');
+                  }
+                : undefined
+            }
+          >
+            <DataChanged project={project} dataset={dataset} run={locked} />
+            {!shown ? (
+              <div className="result-wait" aria-label="Loading the result">
+                <Skeleton width="48%" height={22} />
+                <Skeleton width="62%" />
+              </div>
+            ) : (
+              (reading('display') ?? <p className="result-wait muted">The result on {focus} shows once this model’s look is logged: lock it on Check.</p>)
+            )}
+          </Card>
+          <div className="result-lower model-results">
+            <Card
+              className="result-table"
+              title="Full table"
+              actions={
+                <IconButton
+                  icon="cols"
+                  label={classical ? 'Hide classical SEs' : 'Show classical SEs for comparison'}
+                  aria-pressed={classical}
+                  onClick={() => {
+                    setClassical(!classical);
+                  }}
+                />
+              }
+              onExpand={
+                shown
+                  ? () => {
+                      setExpanded('table');
+                    }
+                  : undefined
+              }
+            >
+              {shown ? (
+                <ResultsTable runs={[shown]} focus={[focus]} classical={classical} footer={<Helpers helpers={helpers} binary={binary} level={levelName} onAt={readAt} />} />
+              ) : (
+                <div className="result-wait" aria-label="Loading the table">
+                  {[70, 90, 80, 60].map((w) => (
+                    <Skeleton key={w} width={`${String(w)}%`} height={14} />
+                  ))}
+                </div>
+              )}
+            </Card>
+            <div className="model-side">
+              <Card
+                className="spec-card"
+                title={
+                  <>
+                    Hypothesis tests <span className="result-sub muted">about {focus} · two-sided</span>
+                  </>
+                }
+                actions={
+                  <IconButton
+                    icon="plus"
+                    label="New test"
+                    aria-haspopup="dialog"
+                    disabled={!coef}
+                    onClick={() => {
+                      setBuilder('value');
+                    }}
+                  />
+                }
+                onExpand={
+                  shownTests.length > 0
+                    ? () => {
+                        setExpanded('tests');
+                      }
+                    : undefined
+                }
+              >
+                {shownTests.length > 0 ? (
+                  <div className="spec-scroll">
+                    <TestList tests={shownTests} seLabel={seLabel} binary={binary} />
+                  </div>
+                ) : (
+                  coef && (
+                    <ul className="spec-asks">
+                      <li className="small muted spec-none">No tests about {focus} yet.</li>
+                      {ASKS.map((a) => (
+                        <li key={a.ask}>
+                          <button
+                            type="button"
+                            className="spec-ask"
+                            aria-haspopup="dialog"
+                            onClick={() => {
+                              setBuilder(a.ask);
+                            }}
+                          >
+                            <span>
+                              {a.question}
+                              <span className="small muted">{a.test}</span>
+                            </span>
+                            <Icon name="chev" small />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )
+                )}
+              </Card>
+            </div>
+            {builder && (
+              <TestBuilder
+                terms={locked.spec.regressors}
+                ask={builder}
+                seLabel={seLabel}
+                binary={binary}
+                direction={direction === '+' || direction === '-' ? direction : undefined}
+                note={`Each test here includes ${focus} or a term built from it; tests of the other terms are on Model.`}
+                onRun={runTest}
+                onClose={() => {
+                  setBuilder(null);
+                }}
+              />
+            )}
+          </div>
+        </StepBody>
+        <Margin>
+          <Teach title="Reading the result">
+            The first line gives the size of the effect of {focus} on {outcome} in plain units, then whether it is significant at 5 percent. Size comes first: a
+            tiny effect can be significant in a big sample, and a large one can miss in a small sample.
+          </Teach>
+          {coef?.hc3 && (
+            <Teach title="HC3 decides">
+              The estimand has a model under 250 rows, so the conclusion follows HC3, the more cautious standard error, decided before you looked. When HC1 and
+              HC3 disagree at 5 percent, the result is borderline. <InfoLink entry="se" />
+            </Teach>
+          )}
+          <Teach title="Hypothesis tests">
+            Ask whether the effect of {focus} differs from a value, equals another coefficient, or matters together with terms built from it. Each test is
+            two-sided; with an expected sign, the one-sided p in that direction shows beside it.
+          </Teach>
+        </Margin>
+      </div>
+      <LockedBar thread={thread}>
+        <Button
+          onClick={() => {
+            actions.navigate({
+              screen: 'estimand',
+              threadId: thread.id,
+              step: 'model',
+            });
+          }}
+        >
+          Back to Model
+        </Button>
+        <Button
+          variant="primary"
+          trailingIcon="arrowr"
+          onClick={() => {
+            attempt(
+              actions.reach({
+                screen: 'estimand',
+                threadId: thread.id,
+                step: 'robustness',
+              }),
+            );
+          }}
+        >
+          Next: Robustness
+        </Button>
+      </LockedBar>
+      {coef && (
+        <ExpandView
+          open={expanded === 'reading'}
+          onOpenChange={(open) => {
+            if (!open) setExpanded(null);
+          }}
+          title="Result"
+        >
+          {reading('full')}
+        </ExpandView>
+      )}
+      <ExpandView
+        open={expanded === 'tests'}
+        onOpenChange={(open) => {
+          if (!open) setExpanded(null);
+        }}
+        title={`Hypothesis tests about ${focus}`}
+      >
+        <TestList tests={shownTests} seLabel={seLabel} binary={binary} precision="full" />
+      </ExpandView>
+      {shown && (
+        <ExpandView
+          open={expanded === 'table'}
+          onOpenChange={(open) => {
+            if (!open) setExpanded(null);
+          }}
+          title="Full table"
+        >
+          <ResultsTable runs={[shown]} focus={[focus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} binary={binary} level={levelName} precision="full" />} />
+        </ExpandView>
+      )}
+    </>
+  );
+}
+
+/** The one-line reading, then its row of the results table, then what rule 10 did and the expected sign against the found one. */
+function Reading({
+  run,
+  coef,
+  size,
+  focus,
+  se,
+  expected,
+  precision,
+}: {
+  run: RunView;
+  coef: ShownCoef;
+  size: string;
+  focus: string;
+  se: Run['spec']['se'];
+  expected: NonNullable<Thread['estimand']['expected']>['sign'] | undefined;
+  precision: Precision;
+}) {
+  const f = formats(precision);
+  const verdict = conclusionOf(coef);
+  const p = (x: number) => `p ${pText(f.p(x))}`;
+  const hc3 = verdict.followsHc3 ? ' (HC3)' : '';
+  const significance = verdict.borderline ? 'borderline' : verdict.significant ? `${p(verdict.p)}${hc3}` : `not significant at 5% (${p(verdict.p)}${hc3})`;
+  return (
+    <div className="result-read">
+      <p className="result-headline">
+        {size} · {significance}
+      </p>
+      <div className="result-row small">
+        <CoefTable run={run} focus={focus} only precision={precision} />
+      </div>
+      <p className="result-flags small">
+        {verdict.borderline && (
+          <span className="result-flag result-warn">
+            <Icon name="alert" small /> Borderline: {seName(se)} and HC3 disagree <InfoLink entry="se" />
+          </span>
+        )}
+        {verdict.followsHc3 && (
+          <span className="result-flag">
+            HC3 · under 250 rows <InfoLink entry="se" />
+          </span>
+        )}
+        {expected && (
+          <span className="result-flag muted">
+            Expected {signWord(expected)}, found {foundSign(coef.estimate)} <InfoLink entry="question" />
+          </span>
+        )}
+      </p>
+      <Teach>
+        {verdict.borderline
+          ? `${seName(se)} and HC3 disagree at the 5 percent level, so the result is borderline: the conclusion follows HC3, the more cautious one, as decided before you looked.`
+          : verdict.significant
+            ? `The data reject that ${focus} has no effect at the 5 percent level; the interval gives the range of effects the data are consistent with.`
+            : `The data can’t tell this effect from zero at the 5 percent level; the interval shows how large it could still be.`}
+      </Teach>
+    </div>
+  );
+}

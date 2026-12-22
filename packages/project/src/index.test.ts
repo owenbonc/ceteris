@@ -1,0 +1,774 @@
+import { dataset, type CleanBlock, type ColumnMeta, type ColumnRecipe, type Dataset, type Estimand, type ModelSpec, type Project, type Run, type TermRecipe } from '@ceteris/contracts';
+import { describe, expect, it } from 'vitest';
+import { at, hash, Story, wage1 } from './fixtures.test-util';
+import {
+  renameLine,
+  addBuiltFrom,
+  addDataset,
+  addRun,
+  addTest,
+  AppMadeRunError,
+  askOnAnotherDataset,
+  changeClean,
+  changedSince,
+  claimRun,
+  confirmCard,
+  datasetColumns,
+  describeColumn,
+  editEstimand,
+  findRun,
+  findRunNow,
+  lastLock,
+  lock,
+  markLooked,
+  nests,
+  noteRun,
+  openSteps,
+  pageComplete,
+  pickDataset,
+  promote,
+  reach,
+  recordRun,
+  renameInputs,
+  renameProject,
+  renameTerm,
+  runName,
+  setCard,
+  setColumnRecipe,
+  setColumnType,
+  setReleased,
+  setSource,
+  specNow,
+  threadOf,
+  type ColumnType,
+} from './index';
+
+const spec = (regressors: string[], change: Partial<ModelSpec> = {}): ModelSpec => ({ outcome: 'lwage', regressors, se: 'HC1', ...change }) as ModelSpec;
+const run = (id: string, regressors: string[], change: Partial<Run> = {}): Run => ({
+  id,
+  threadId: 't1',
+  createdAt: at(3),
+  spec: spec(regressors),
+  pipelineHash: hash('b'),
+  recipeHash: hash('c'),
+  tests: [],
+  ...change,
+});
+const record = (story: Story, r: Run, n = 526, clean: CleanBlock[] = [], terms: TermRecipe[] = []) =>
+  recordRun(story.project, { run: r, clean, terms, n, now: r.createdAt });
+
+const rename = (id: string, from: string, to: string): CleanBlock => ({ id, enabled: true, kind: 'rename', params: { from, to } });
+const block = (id: string, change: Partial<CleanBlock> = {}): CleanBlock =>
+  ({ id, enabled: true, kind: 'dropMissing', params: { columns: [id] }, ...change }) as CleanBlock;
+
+describe('datasets', () => {
+  it('logs a dataset once, with its overlaps, and reaches its Data step', () => {
+    const story = new Story().dataset();
+    expect(story.log).toEqual([{ type: 'datasetAdded', at: at(1), dataset: hash('a'), name: 'wage1.csv', overlaps: [] }]);
+    expect(story.project.reached).toEqual({ [hash('a')]: ['data'] });
+    expect(addDataset(story.project, { dataset: wage1, now: at(2) })).toEqual({ project: story.project, entries: [] });
+  });
+
+  it('gives an estimand waiting for data the project’s first dataset', () => {
+    const story = new Story().estimand('t1', 1, null).dataset(wage1, 2);
+    expect(story.project.threads[0]?.dataset).toBe(hash('a'));
+    expect(story.log.at(-1)).toEqual({ type: 'datasetPicked', at: at(2), threadId: 't1', dataset: hash('a') });
+  });
+
+  it('logs every Clean block that changed as a sample change', () => {
+    const story = new Story().dataset();
+    const changes = (clean: CleanBlock[]) =>
+      story.apply(changeClean(story.project, { dataset: hash('a'), clean, pipelineHash: hash('b'), now: at(5) })).log.splice(1).map((e) => e.type === 'sampleChange' && [e.change, e.block.id]);
+    expect(changes([block('x'), block('y'), block('z')])).toEqual([['added', 'x'], ['added', 'y'], ['added', 'z']]);
+    // Dragging x to the end moves x; y and z only shift.
+    expect(changes([block('y'), block('z'), block('x')])).toEqual([['moved', 'x']]);
+    expect(changes([block('y', { enabled: false }), block('z', { params: { columns: ['w'] } }), block('x')])).toEqual([
+      ['disabled', 'y'],
+      ['edited', 'z'],
+    ]);
+    expect(changes([block('z', { params: { columns: ['w'] } })])).toEqual([['removed', 'y'], ['removed', 'x']]);
+    expect(story.project.datasets[0]?.clean).toEqual([block('z', { params: { columns: ['w'] } })]);
+  });
+
+  it('never logs a change that only renames as a sample change: a Rename added, edited, switched, moved or deleted (5.2)', () => {
+    const story = new Story().dataset();
+    const changes = (clean: CleanBlock[]) => {
+      const before = story.log.length;
+      story.apply(changeClean(story.project, { dataset: hash('a'), clean, pipelineHash: hash('b'), now: at(5) }));
+      return story.log.slice(before).map((e) => e.type === 'sampleChange' && [e.change, e.block.id]);
+    };
+    const rename = (from: string, to: string): CleanBlock => ({ id: 'r', enabled: true, kind: 'rename', params: { from, to } });
+    const filter = (column: string): CleanBlock => ({ id: 'f', enabled: true, kind: 'filter', params: { column, op: '<', value: 40 } });
+    expect(changes([filter('exper')])).toEqual([['added', 'f']]);
+    expect(changes([filter('exper'), rename('wage', 'pay')])).toEqual([]);
+    expect(changes([filter('exper'), rename('wage', 'hourly')])).toEqual([]);
+    expect(changes([filter('exper'), { ...rename('wage', 'hourly'), enabled: false }])).toEqual([]);
+    expect(changes([{ ...rename('exper', 'years'), enabled: false }, filter('exper')])).toEqual([]);
+    // Moved above the filter, the Rename takes the filter's column with it: the same rows, under a new name.
+    expect(changes([rename('exper', 'years'), filter('years')])).toEqual([]);
+    expect(changes([filter('exper')])).toEqual([]);
+  });
+
+  it('logs a Rename edit that points a later block at another column, since the rows change', () => {
+    const story = new Story().dataset();
+    const rename = (from: string): CleanBlock => ({ id: 'r', enabled: true, kind: 'rename', params: { from, to: 'pay' } });
+    const filter: CleanBlock = { id: 'f', enabled: true, kind: 'filter', params: { column: 'pay', op: '<', value: 40 } };
+    story.apply(changeClean(story.project, { dataset: hash('a'), clean: [rename('wage'), filter], pipelineHash: hash('b'), now: at(5) }));
+    const edited = changeClean(story.project, { dataset: hash('a'), clean: [rename('educ'), filter], pipelineHash: hash('b'), now: at(6) });
+    expect(edited.entries.map((e) => e.type === 'sampleChange' && [e.change, e.block.id])).toEqual([['edited', 'r']]);
+  });
+
+  it('gives the report its own line of the old and new name of each Rename block that is on (5.2)', () => {
+    const rename = (id: string, from: string, to: string, enabled = true): CleanBlock => ({ id, enabled, kind: 'rename', params: { from, to } });
+    const filter: CleanBlock = { id: 'f', enabled: true, kind: 'filter', params: { column: 'pay', op: '<', value: 40 } };
+    expect(renameLine([rename('r1', 'wage', 'pay'), filter, rename('r2', 'exper', 'years'), rename('r3', 'educ', 'school', false)])).toBe('Renamed: wage → pay, exper → years');
+    expect(renameLine([filter])).toBeNull();
+  });
+
+  it('reads a block’s params by value, whatever order their keys come in', () => {
+    const filter: CleanBlock = { id: 'f', enabled: true, kind: 'filter', params: { column: 'exper', op: '<', value: 40 } };
+    const story = new Story().dataset();
+    story.apply(changeClean(story.project, { dataset: hash('a'), clean: [filter], pipelineHash: hash('b'), now: at(5) }));
+    const reordered: CleanBlock = { ...filter, params: { value: 40, op: '<', column: 'exper' } };
+    expect(changeClean(story.project, { dataset: hash('a'), clean: [reordered], pipelineHash: hash('b'), now: at(6) }).entries).toEqual([]);
+  });
+});
+
+describe('a column’s description', () => {
+  it('is set trimmed, removed when emptied, and touches no run', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.apply(record(story, run('A', ['educ'])));
+    const described = describeColumn(story.project, { dataset: hash('a'), column: 'educ', description: ' years of education ' });
+    expect(described.datasets[0]?.meta.columns.find((c) => c.name === 'educ')).toEqual({ name: 'educ', kind: 'numeric', description: 'years of education' });
+    expect(described.runs).toBe(story.project.runs);
+    const cleared = describeColumn(described, { dataset: hash('a'), column: 'educ', description: '' });
+    expect(cleared.datasets[0]?.meta.columns.find((c) => c.name === 'educ')).toEqual({ name: 'educ', kind: 'numeric' });
+    expect(() => describeColumn(cleared, { dataset: hash('a'), column: 'salary', description: 'x' })).toThrow('no column salary');
+  });
+});
+
+describe('a column’s type', () => {
+  it('is set on the dataset’s meta, a log naming what it is the log of, with no log entry and no run touched', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.apply(record(story, run('A', ['educ'])));
+    const before = story.project;
+    const described = { ...before, datasets: [{ ...wage1, meta: { ...wage1.meta, columns: [{ name: 'lwage', kind: 'numeric' as const, description: 'log(wage)' }] } }] };
+    const logged = setColumnType(described, { dataset: hash('a'), column: 'lwage', type: { kind: 'log', of: ' wage ' } });
+    expect(logged.datasets[0]?.meta.columns).toEqual([{ name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} }, description: 'log(wage)' }]);
+    expect(logged.runs).toBe(before.runs);
+    const back = setColumnType(logged, { dataset: hash('a'), column: 'lwage', type: { kind: 'numeric' } });
+    expect(back.datasets[0]?.meta.columns).toEqual([{ name: 'lwage', kind: 'numeric', description: 'log(wage)' }]);
+    expect(dataset.parse(back.datasets[0])).toEqual(back.datasets[0]);
+  });
+
+  it('sets and clears a source line and a column description, changing no data or run', () => {
+    const { project } = new Story().dataset();
+    const sourced = setSource(project, { dataset: hash('a'), source: ' CPS March 1976 ' });
+    expect(sourced.datasets[0]?.meta.source).toBe('CPS March 1976');
+    expect(setSource(sourced, { dataset: hash('a'), source: ' ' }).datasets[0]?.meta).not.toHaveProperty('source');
+    const column = project.datasets[0]?.meta.columns[0]?.name ?? '';
+    const described = describeColumn(project, { dataset: hash('a'), column, description: 'hourly wage' });
+    expect(described.datasets[0]?.meta.columns[0]?.description).toBe('hourly wage');
+    expect(described.runs).toBe(project.runs);
+    expect(describeColumn(described, { dataset: hash('a'), column, description: '' }).datasets[0]?.meta.columns[0]).not.toHaveProperty('description');
+    expect(dataset.parse(described.datasets[0])).toEqual(described.datasets[0]);
+    expect(() => describeColumn(project, { dataset: hash('a'), column: 'salary', description: 'x' })).toThrow('no column salary');
+  });
+
+  it('refuses a log that names nothing and a column the dataset lacks', () => {
+    const { project } = new Story().dataset();
+    expect(() => setColumnType(project, { dataset: hash('a'), column: 'lwage', type: { kind: 'log', of: '  ' } })).toThrow('names the variable');
+    expect(() => setColumnType(project, { dataset: hash('a'), column: 'salary', type: { kind: 'numeric' } })).toThrow('no column salary');
+  });
+
+  it('remembers for good every column once typed a log of another, whatever its type says now (rule 5, 5.1)', () => {
+    const columns = [
+      { name: 'sales', kind: 'numeric' as const },
+      { name: 'lsales', kind: 'log' as const, recipe: { kind: 'log' as const, inputs: ['sales'] as [string], params: {} } },
+      { name: 'roe', kind: 'numeric' as const },
+    ];
+    const { project } = new Story().dataset({ ...wage1, meta: { ...wage1.meta, columns } });
+    const retype = (p: Project, column: string, type: ColumnType) => setColumnType(p, { dataset: hash('a'), column, type });
+    const history = (p: Project) => p.datasets[0]?.recipeHistory;
+    expect(history(retype(project, 'lsales', { kind: 'log', of: 'sales' }))).toEqual([]);
+    expect(history(retype(project, 'roe', { kind: 'binary' }))).toEqual([]);
+    const numeric = retype(project, 'lsales', { kind: 'numeric' });
+    expect(history(numeric)).toEqual([{ column: 'lsales', recipe: { kind: 'log', inputs: ['sales'], params: {} } }]);
+    const again = retype(retype(numeric, 'lsales', { kind: 'log', of: 'sales' }), 'lsales', { kind: 'numeric' });
+    expect(history(again)).toEqual([{ column: 'lsales', recipe: { kind: 'log', inputs: ['sales'], params: {} } }]);
+    expect(history(retype(project, 'lsales', { kind: 'log', of: 'roe' }))).toEqual([{ column: 'lsales', recipe: { kind: 'log', inputs: ['sales'], params: {} } }]);
+  });
+});
+
+describe('what a column is built from', () => {
+  const columns: ColumnMeta[] = [
+    { name: 'exper', kind: 'numeric' as const },
+    { name: 'expersq', kind: 'numeric' as const, recipe: { kind: 'power' as const, inputs: ['exper'] as [string], params: { power: 2 as const } } },
+    { name: 'lexper', kind: 'log' as const, recipe: { kind: 'log' as const, inputs: ['exper'] as [string], params: {} } },
+    { name: 'bins', kind: 'numeric' as const, description: 'tenure in bands' },
+  ];
+  const named = (p: Project, column: string, recipe: ColumnRecipe | null) => setColumnRecipe(p, { dataset: hash('a'), column, recipe });
+  const story = () => {
+    const s = new Story().dataset({ ...wage1, meta: { ...wage1.meta, columns } }).estimand('t1', 2);
+    s.apply(record(s, run('A', ['educ'])));
+    return s.project;
+  };
+  const column = (p: Project, name: string) => p.datasets[0]?.meta.columns.find((c) => c.name === name);
+  const history = (p: Project) => p.datasets[0]?.recipeHistory;
+
+  it('sets, changes and clears it, touching no run, and keeps every recipe it had for good (rule 5, 5.1)', () => {
+    const project = story();
+    const other: ColumnRecipe = { kind: 'other', inputs: ['tenure'], params: {} };
+    const binned = named(project, 'bins', other);
+    expect(column(binned, 'bins')).toEqual({ name: 'bins', kind: 'numeric', recipe: other, description: 'tenure in bands' });
+    expect(binned.runs).toBe(project.runs);
+    expect(history(binned)).toEqual([]);
+    const cleared = named(binned, 'bins', null);
+    expect(column(cleared, 'bins')).toEqual({ name: 'bins', kind: 'numeric', description: 'tenure in bands' });
+    expect(history(cleared)).toEqual([{ column: 'bins', recipe: other }]);
+    const again = named(named(cleared, 'bins', other), 'bins', null);
+    expect(history(again)).toEqual([{ column: 'bins', recipe: other }]);
+    const cube: ColumnRecipe = { kind: 'power', inputs: ['exper'], params: { power: 3 } };
+    expect(history(named(project, 'expersq', cube))).toEqual([{ column: 'expersq', recipe: { kind: 'power', inputs: ['exper'], params: { power: 2 } } }]);
+    expect(dataset.parse(again.datasets[0])).toEqual(again.datasets[0]);
+  });
+
+  it('types the column Log with a log recipe, and takes a log column back to Numeric with another or none', () => {
+    const project = story();
+    const log: ColumnRecipe = { kind: 'log', inputs: ['tenure'], params: {} };
+    expect(column(named(project, 'bins', log), 'bins')).toMatchObject({ kind: 'log', recipe: log });
+    expect(column(named(project, 'lexper', null), 'lexper')).toEqual({ name: 'lexper', kind: 'numeric' });
+    const rescaled: ColumnRecipe = { kind: 'rescale', inputs: ['exper'], params: { factor: 2 } };
+    expect(column(named(project, 'lexper', rescaled), 'lexper')).toEqual({ name: 'lexper', kind: 'numeric', recipe: rescaled });
+  });
+
+  it('keeps a recipe through a change of type, except Log’s own', () => {
+    const project = story();
+    expect(column(setColumnType(project, { dataset: hash('a'), column: 'expersq', type: { kind: 'categorical' } }), 'expersq')).toMatchObject({ kind: 'categorical', recipe: { kind: 'power' } });
+    const logged = setColumnType(project, { dataset: hash('a'), column: 'expersq', type: { kind: 'log', of: 'exper' } });
+    expect(history(logged)).toEqual([{ column: 'expersq', recipe: { kind: 'power', inputs: ['exper'], params: { power: 2 } } }]);
+  });
+
+  it('Add a term adds built from to what a column has, never changing its type or dropping its form (5.4)', () => {
+    const project = story();
+    const added = (p: Project, column: string, input = 'educ') => addBuiltFrom(p, { dataset: hash('a'), column, input });
+    const logged = added(project, 'lexper');
+    expect(column(logged, 'lexper')).toEqual(column(project, 'lexper'));
+    expect(history(logged)).toEqual([{ column: 'lexper', recipe: { kind: 'other', inputs: ['educ'], params: {} } }]);
+    expect(datasetColumns(logged.datasets[0] ?? wage1, [])).toContainEqual({ name: 'lexper', inputs: ['educ'] });
+    expect(history(added(logged, 'lexper'))).toEqual(history(logged));
+    expect(column(added(project, 'expersq'), 'expersq')).toEqual(column(project, 'expersq'));
+    const bins = added(project, 'bins');
+    expect(column(bins, 'bins')).toEqual({ name: 'bins', kind: 'numeric', recipe: { kind: 'other', inputs: ['educ'], params: {} }, description: 'tenure in bands' });
+    expect(column(added(bins, 'bins', 'female'), 'bins')).toMatchObject({ recipe: { kind: 'other', inputs: ['educ', 'female'], params: {} } });
+    expect(() => added(project, 'exper', 'exper')).toThrow('itself');
+    expect(() => added(project, 'salary')).toThrow('no column salary');
+  });
+
+  it('refuses a column built from itself, a malformed recipe and a column the dataset lacks', () => {
+    const project = story();
+    expect(() => named(project, 'bins', { kind: 'other', inputs: ['bins'], params: {} })).toThrow('itself');
+    expect(() => named(project, 'bins', { kind: 'dummies', inputs: ['female', 'married'], params: { values: [1] } })).toThrow();
+    expect(() => named(project, 'salary', null)).toThrow('no column salary');
+  });
+});
+
+describe('estimands', () => {
+  const page: Estimand = {
+    text: 'What is the effect of education on wages?',
+    outcome: { column: 'lwage' },
+    focus: { column: 'educ' },
+    unit: 'person',
+    reading: 'causal',
+    expected: { sign: '+', why: 'Schooling raises productivity.', at: at(2) },
+  };
+
+  it('lets the page change freely until the first estimate, then fixes outcome, variable of interest, reading and expected sign', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: page, now: at(0) }).project;
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } }, now: at(0) }).project;
+    story.apply(record(story, run('A', ['exper'])));
+    const after = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, unit: 'worker', text: 'Returns to experience?' }, now: at(0) }).project;
+    expect(after.threads[0]?.estimand.unit).toBe('worker');
+    expect(() => editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, outcome: { column: 'wage' } }, now: at(0) }).project).toThrow('fixed');
+    expect(() => editEstimand(story.project, { threadId: 't1', estimand: page, now: at(0) }).project).toThrow('fixed');
+    expect(() => editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, expected: { sign: '-', at: at(2) } }, now: at(0) }).project).toThrow('fixed');
+    expect(() => editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, reading: 'association' }, now: at(0) }).project).toThrow('fixed');
+    const reordered = { at: at(2), why: 'Schooling raises productivity.', sign: '+' as const };
+    expect(editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, expected: reordered }, now: at(0) }).project.threads[0]?.estimand.expected).toEqual(page.expected);
+  });
+
+  it('completes the page with the outcome, the variable of interest, the reading, the expected sign and No others; the unit and the why are optional', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const thread = (estimand: Estimand) => {
+      const filled = editEstimand(story.project, { threadId: 't1', estimand, now: at(0) }).project;
+      const confirmed = filled.threads[0] && setCard(filled, { threadId: 't1', card: confirmCard(filled.threads[0]) }).threads[0];
+      if (!confirmed) throw new Error('The story has no estimand.');
+      return confirmed;
+    };
+    expect(pageComplete(thread({ ...page, unit: null, expected: { sign: '+', at: at(2) } }))).toBe(true);
+    for (const missing of ['reading', 'expected', 'focus', 'outcome'] as const) expect(pageComplete(thread({ ...page, [missing]: null }))).toBe(false);
+  });
+
+  it('No others holds for its variable of interest on its dataset, through built terms, a lock and an unlock (5.4)', () => {
+    const story = new Story().dataset().dataset({ ...wage1, meta: { ...wage1.meta, hash: hash('d') } }, 2).estimand('t1', 3);
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: page, now: at(0) }).project;
+    const thread = () => {
+      const found = story.project.threads[0];
+      if (!found) throw new Error('The story has no estimand.');
+      return found;
+    };
+    const confirm = () => setCard(story.project, { threadId: 't1', card: confirmCard(thread()) });
+    story.project = reach(story.project, { threadId: 't1', step: 'model' });
+    expect(openSteps(thread())).toEqual(['estimand']);
+    story.project = confirm();
+    expect(openSteps(thread())).toEqual(['estimand', 'model']);
+
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } }, now: at(0) }).project;
+    expect(openSteps(thread())).toEqual(['estimand']);
+    story.project = confirm();
+    story.apply(pickDataset(story.project, { threadId: 't1', dataset: hash('d'), now: at(4) }));
+    expect(openSteps(thread())).toEqual(['estimand']);
+    story.project = confirm();
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' }, expected: null }, now: at(0) }).project;
+    expect(openSteps(thread())).toEqual(['estimand']);
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } }, now: at(0) }).project;
+
+    const square: TermRecipe = { id: 'r1', name: 'exper_sq', kind: 'power', inputs: ['exper'], params: { power: 2 } };
+    story.project = { ...story.project, datasets: story.project.datasets.map((d) => (d.meta.hash === hash('d') ? { ...d, terms: [square] } : d)) };
+    story.apply(record(story, run('A', ['exper'])));
+    story.lock('t1', 'A', 5).unlock('t1', 6);
+    expect(openSteps(thread())).toBe(thread().reached);
+    expect(thread().reached).toContain('model');
+  });
+
+  it('releases a column and ticks it back, each logged once, leaving No others as it is (5.4)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: page, now: at(0) }).project;
+    story.project = setCard(story.project, { threadId: 't1', card: confirmCard(threadOf(story.project, 't1')) });
+    const tick = (column: string, released: boolean, minute: number) => setReleased(story.project, { threadId: 't1', column, released, now: at(minute) });
+    story.apply(tick('size', true, 3));
+    expect(threadOf(story.project, 't1').released).toEqual(['size']);
+    expect(tick('size', true, 4)).toEqual({ project: story.project, entries: [] });
+    story.apply(tick('nonwhite', true, 4)).apply(tick('size', false, 5));
+    expect(threadOf(story.project, 't1').released).toEqual(['nonwhite']);
+    expect(tick('size', false, 6).entries).toEqual([]);
+    expect(story.log.slice(-3)).toEqual([
+      { type: 'release', at: at(3), threadId: 't1', dataset: hash('a'), column: 'size', released: true },
+      { type: 'release', at: at(4), threadId: 't1', dataset: hash('a'), column: 'nonwhite', released: true },
+      { type: 'release', at: at(5), threadId: 't1', dataset: hash('a'), column: 'size', released: false },
+    ]);
+    expect(pageComplete(threadOf(story.project, 't1'))).toBe(true);
+  });
+
+  it('keeps its releases while its variable of interest and dataset stay, and drops them when either changes', () => {
+    const story = new Story().dataset().dataset({ ...wage1, meta: { ...wage1.meta, hash: hash('d') } }, 2).estimand('t1', 3);
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: page, now: at(0) }).project;
+    const released = (project: Project) => project.threads[0]?.released;
+    const withRelease = { ...story.project, threads: story.project.threads.map((t) => ({ ...t, released: ['nonwhite'] })) };
+    expect(editEstimand(withRelease, { threadId: 't1', estimand: { ...page, unit: 'worker' }, now: at(4) })).toMatchObject({ entries: [] });
+    expect(released(editEstimand(withRelease, { threadId: 't1', estimand: { ...page, unit: 'worker' }, now: at(4) }).project)).toEqual(['nonwhite']);
+    const refocused = editEstimand(withRelease, { threadId: 't1', estimand: { ...page, focus: { column: 'exper' } }, now: at(4) });
+    expect(released(refocused.project)).toEqual([]);
+    expect(refocused.entries).toEqual([{ type: 'release', at: at(4), threadId: 't1', dataset: hash('a'), column: 'nonwhite', released: false, cleared: 'focus' }]);
+    const moved = pickDataset(withRelease, { threadId: 't1', dataset: hash('d'), now: at(4) });
+    expect(released(moved.project)).toEqual([]);
+    expect(moved.entries).toContainEqual({ type: 'release', at: at(4), threadId: 't1', dataset: hash('a'), column: 'nonwhite', released: false, cleared: 'dataset' });
+    expect(editEstimand(refocused.project, { threadId: 't1', estimand: page, now: at(5) }).entries).toEqual([]);
+  });
+
+  it('keeps its dataset once estimated', () => {
+    const story = new Story().dataset().dataset({ ...wage1, meta: { ...wage1.meta, hash: hash('d') } }, 2).estimand('t1', 3);
+    story.apply(pickDataset(story.project, { threadId: 't1', dataset: hash('d'), now: at(4) }));
+    expect(story.log.at(-1)).toEqual({ type: 'datasetPicked', at: at(4), threadId: 't1', dataset: hash('d') });
+    story.apply(record(story, run('A', ['educ'])));
+    expect(() => pickDataset(story.project, { threadId: 't1', dataset: hash('a'), now: at(5) })).toThrow('keeps its dataset');
+  });
+
+  it('copies an estimand onto another dataset by name, leaving out what the new dataset lacks', () => {
+    const interaction: TermRecipe = { id: 'r1', name: 'educ_female', kind: 'interaction', inputs: ['educ', 'female'], params: {} };
+    const cps: Dataset = {
+      ...wage1,
+      meta: { ...wage1.meta, name: 'cps.csv', hash: hash('d'), columns: ['lwage', 'schooling', 'female'].map((name) => ({ name, kind: 'numeric' as const })) },
+    };
+    const story = new Story().dataset().dataset(cps, 2).estimand('t1', 3);
+    story.project = editEstimand(story.project, { threadId: 't1', estimand: { ...page, focus: { term: 'r1' } }, now: at(0) }).project;
+    story.project = { ...story.project, datasets: story.project.datasets.map((d) => (d.meta.hash === hash('a') ? { ...d, terms: [interaction] } : d)) };
+
+    const byName = askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('d'), rename: {}, now: at(4), newId: () => 'r2' });
+    expect(byName.entries).toEqual([{ type: 'estimandCreated', at: at(4), threadId: 't2', dataset: hash('d'), from: 't1' }]);
+    expect(byName.project.threads[1]).toMatchObject({ dataset: hash('d'), estimand: { ...page, focus: null }, reached: ['estimand'] });
+
+    const renamed = askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('d'), rename: { educ: 'schooling' }, now: at(4), newId: () => 'r2' });
+    expect(renamed.project.threads[1]?.estimand).toEqual({ ...page, focus: { term: 'r2' } });
+    expect(renamed.project.datasets[1]?.terms).toEqual([{ ...interaction, id: 'r2', inputs: ['schooling', 'female'] }]);
+    expect(() => askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('a'), rename: {}, now: at(4), newId: () => 'r2' })).toThrow('other');
+  });
+});
+
+describe('runs', () => {
+  const clean = [block('b1')];
+  const terms: TermRecipe[] = [{ id: 'r1', name: 'expersq', kind: 'power', inputs: ['exper'], params: { power: 2 } }];
+
+  it('records a run with its snapshots and logs it', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const change = record(story, run('A', ['educ', 'exper'], { parentId: 'Z' }), 526, clean, terms);
+    expect(change.entries).toEqual([
+      { type: 'run', at: at(3), runId: 'A', threadId: 't1', spec: spec(['educ', 'exper']), pipelineHash: hash('b'), recipeHash: hash('c'), parentId: 'Z' },
+    ]);
+    expect(change.project.pipelines).toEqual({ [hash('b')]: clean });
+    expect(change.project.recipes).toEqual({ [hash('c')]: terms });
+    expect(change.project.runs).toEqual([change.run]);
+  });
+
+  it('reopens an existing run for the same spec and hashes, terms in any order: no new run, no entry', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.apply(record(story, run('A', ['educ', 'exper'])));
+    const again = record(story, run('B', ['exper', 'educ'], { createdAt: at(9) }));
+    expect(again).toEqual({ project: story.project, entries: [], run: story.project.runs[0] });
+    const key = { threadId: 't1', pipelineHash: hash('b'), recipeHash: hash('c') };
+    expect(findRun(story.project, { ...key, spec: spec(['educ', 'exper'], { se: 'HC3' }) })).toBeUndefined();
+    expect(findRun(story.project, { ...key, pipelineHash: hash('9'), spec: spec(['educ', 'exper']) })).toBeUndefined();
+    expect(findRun(story.project, { ...key, threadId: 't2', spec: spec(['educ', 'exper']) })).toBeUndefined();
+  });
+
+  it('keeps each run’s own snapshots after the pipeline and recipes change', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.apply(record(story, run('A', ['educ']), 526, clean, terms));
+    story.apply(record(story, run('B', ['educ'], { pipelineHash: hash('d'), recipeHash: hash('e') }), 526, [], []));
+    expect(story.project.pipelines).toEqual({ [hash('b')]: clean, [hash('d')]: [] });
+    expect(story.project.recipes).toEqual({ [hash('c')]: terms, [hash('e')]: [] });
+  });
+
+  it('adds a run before its observation count is known, leaving the small-sample rule as it was', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const added = addRun(story.project, { run: run('A', ['educ']), clean, terms, now: at(3) });
+    expect(added.project.runs).toEqual([added.run]);
+    expect(added.project.threads[0]?.smallSample).toBe(false);
+    expect(added.entries).toEqual(record(story, run('A', ['educ']), 249, clean, terms).entries);
+  });
+
+  it('turns the estimand small-sample once a run has under 250 observations, and never back (rule 10)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.apply(record(story, run('A', ['educ'])));
+    expect(story.project.threads[0]?.smallSample).toBe(false);
+    story.apply(record(story, run('B', ['educ', 'exper']), 249));
+    expect(story.project.threads[0]?.smallSample).toBe(true);
+    story.apply(record(story, run('C', ['educ', 'tenure']), 526));
+    expect(story.project.threads[0]?.smallSample).toBe(true);
+  });
+
+  it('names a run by what changed from the run it came from', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const recipes = (power: 2 | 3): TermRecipe[] => [{ id: 'r1', name: 'expersq', kind: 'power', inputs: ['exper'], params: { power } }];
+    const runs = [
+      run('A', ['educ', 'exper', 'expersq']),
+      run('B', ['educ', 'exper', 'expersq', 'tenure', 'tenursq'], { parentId: 'A' }),
+      run('C', ['educ', 'exper', 'expersq', 'tenure', 'tenursq'], { parentId: 'B', spec: spec(['educ', 'exper', 'expersq', 'tenure', 'tenursq'], { se: 'HC3' }) }),
+      run('D', ['educ', 'exper', 'expersq'], { parentId: 'B', spec: spec(['educ', 'exper', 'expersq'], { excludeRows: [3, 17, 40] }) }),
+      run('E', ['educ', 'exper', 'expersq'], { parentId: 'A', spec: spec(['educ', 'exper', 'expersq'], { se: 'cluster', clusterBy: 'region' }), pipelineHash: hash('d'), recipeHash: hash('e') }),
+    ];
+    for (const r of runs) story.apply(record(story, r, 526, r.id === 'E' ? clean : [], recipes(r.id === 'E' ? 3 : 2)));
+    expect(runs.map((r) => runName(story.project, r))).toEqual([
+      'educ, exper, expersq',
+      '+ tenure, tenursq',
+      'SE: HC3',
+      'Without tenure, tenursq; Without 3 influential points',
+      'SE: clustered by region; Clean changed; Recipe changed: expersq',
+    ]);
+  });
+
+  it('says what changed since a run: its equation or SE type, and the Clean pipeline or the recipes of its terms (5.5)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const unused: TermRecipe = { id: 'r2', name: 'tenursq', kind: 'power', inputs: ['tenure'], params: { power: 2 } };
+    story.apply(record(story, run('A', ['educ', 'expersq']), 526, clean, terms));
+    const [a] = story.project.runs;
+    if (!a) throw new Error('no run');
+    const now = (change: Partial<Dataset>) => ({ ...story.project.datasets[0], clean, terms, ...change }) as Dataset;
+    const since = (data: Dataset, model = spec(['expersq', 'educ'])) => changedSince(story.project, data, a, model);
+    expect(since(now({}))).toEqual({ equation: false, data: false });
+    expect(since(now({}), spec(['educ']))).toEqual({ equation: true, data: false });
+    expect(since(now({}), spec(['educ', 'expersq'], { se: 'HC3' }))).toEqual({ equation: true, data: false });
+    // Rows left out are part of the equation: a row without influential points is never the model on screen.
+    expect(since(now({}), spec(['expersq', 'educ'], { excludeRows: [3] }))).toEqual({ equation: true, data: false });
+    expect(since(now({ clean: [block('b1', { enabled: false })] }))).toEqual({ equation: false, data: true });
+    expect(since(now({ terms: [{ ...terms[0], params: { power: 3 } } as TermRecipe] }))).toEqual({ equation: false, data: true });
+    expect(since(now({ terms: [...terms, unused] }))).toEqual({ equation: false, data: false });
+    expect(since(now({ clean: [] }), spec(['educ']))).toEqual({ equation: true, data: true });
+  });
+
+  it('counts only a change that can touch a row or a value as a data change (5.5)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.apply(record(story, run('A', ['educ', 'expersq']), 526, clean, terms));
+    const [a] = story.project.runs;
+    if (!a) throw new Error('no run');
+    const now = (change: Partial<Dataset>) => ({ ...story.project.datasets[0], clean, terms, ...change }) as Dataset;
+    const data = (dataset: Dataset, model = spec(['educ', 'expersq'])) => changedSince(story.project, dataset, a, model).data;
+    const off = block('b2', { enabled: false });
+    expect(data(now({ clean: [...clean, off] }))).toBe(false);
+    expect(data(now({ clean: [off, ...clean] }))).toBe(false);
+    expect(data(now({ clean: [{ ...block('b1'), id: 'b9' }] }))).toBe(false);
+    expect(data(now({ clean: [block('b1', { enabled: false })] }))).toBe(true);
+    expect(data(now({ clean: [...clean, block('b2')] }))).toBe(true);
+    expect(data(now({ clean: [block('b2'), ...clean] }))).toBe(true);
+  });
+
+  it('counts a Rename of a term the run reads as a data change, not an equation change, its terms read under today’s names (5.5)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.apply(record(story, run('A', ['educ', 'expersq']), 526, clean, terms));
+    const [a] = story.project.runs;
+    if (!a) throw new Error('no run');
+    const renamed = [...clean, rename('b2', 'educ', 'schooling')];
+    const dataset = { ...story.project.datasets[0], clean: renamed, terms } as Dataset;
+    expect(changedSince(story.project, dataset, a, spec(['schooling', 'expersq']))).toEqual({ equation: false, data: true });
+    expect(changedSince(story.project, dataset, a, spec(['schooling']))).toEqual({ equation: true, data: true });
+    expect(specNow(story.project, dataset, a)).toEqual(spec(['schooling', 'expersq']));
+  });
+
+  it('counts a Rename of the run’s outcome or cluster column as a data change too (5.5)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const clustered = spec(['educ'], { se: 'cluster', clusterBy: 'female' });
+    story.apply(record(story, run('A', ['educ'], { spec: clustered }), 526, clean, terms));
+    const [a] = story.project.runs;
+    if (!a) throw new Error('no run');
+    const dataset = { ...story.project.datasets[0], clean: [...clean, rename('b2', 'lwage', 'logwage'), rename('b3', 'female', 'woman')], terms } as Dataset;
+    const today = spec(['educ'], { outcome: 'logwage', se: 'cluster', clusterBy: 'woman' });
+    expect(specNow(story.project, dataset, a)).toEqual(today);
+    expect(changedSince(story.project, dataset, a, today)).toEqual({ equation: false, data: true });
+    expect(changedSince(story.project, dataset, a, clustered).equation).toBe(true);
+    const outcomeOnly = { ...dataset, clean: [...clean, rename('b2', 'lwage', 'logwage')] };
+    expect(changedSince(story.project, outcomeOnly, a, { ...clustered, outcome: 'logwage' }).data).toBe(true);
+  });
+
+  it('names a run after a new name for a built variable its parent reads by that rename, not as a Clean change (5.10)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const square = (name: string): TermRecipe[] => [{ id: 'r1', name, kind: 'power', inputs: ['exper'], params: { power: 2 } }];
+    story.apply(record(story, run('A', ['educ', 'expersq']), 526, [], square('expersq')));
+    story.apply(record(story, run('B', ['educ', 'exper2'], { parentId: 'A', recipeHash: hash('e'), spec: spec(['educ', 'exper2'], { se: 'HC3' }) }), 526, [], square('exper2')));
+    expect(runName(story.project, story.project.runs[1] as Run)).toBe('SE: HC3; Renamed: expersq → exper2');
+  });
+
+  it('counts a run whose Clean or recipe snapshot the project lost as on changed data, so it never reopens (5.5)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.apply(record(story, run('A', ['educ']), 526, [], terms));
+    const [a] = story.project.runs;
+    if (!a) throw new Error('no run');
+    const dataset = { ...story.project.datasets[0], clean: [], terms } as Dataset;
+    expect(changedSince(story.project, dataset, a, spec(['educ'])).data).toBe(false);
+    for (const lost of [{ pipelines: {} }, { recipes: {} }]) {
+      const project = { ...story.project, ...lost };
+      expect(changedSince(project, dataset, a, spec(['educ'])).data).toBe(true);
+      expect(findRunNow(project, dataset, 't1', spec(['educ']))).toBeUndefined();
+    }
+  });
+
+  it('counts two blocks on rows swapped, where their order matters, as a data change (5.5)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const filter: CleanBlock = { id: 'f1', enabled: true, kind: 'filter', params: { column: 'tenure', op: '>', value: 0 } };
+    const missing: CleanBlock = { id: 'm1', enabled: true, kind: 'markMissing', params: { columns: ['tenure'], values: [-99] } };
+    story.apply(record(story, run('A', ['educ']), 526, [filter, missing], terms));
+    const [a] = story.project.runs;
+    if (!a) throw new Error('no run');
+    const now = (order: CleanBlock[]) => changedSince(story.project, { ...story.project.datasets[0], clean: order, terms } as Dataset, a, spec(['educ'])).data;
+    expect(now([filter, missing])).toBe(false);
+    expect(now([missing, filter])).toBe(true);
+  });
+
+  it('names a run under its own names; a Rename of a name it reads is Renamed, of another column none (5.10)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const renamed = [rename('b2', 'educ', 'schooling')];
+    story.apply(record(story, run('A', ['educ', 'exper'], { pipelineHash: hash('d') }), 526, [], terms));
+    story.apply(record(story, run('B', ['schooling', 'exper', 'tenure'], { parentId: 'A', pipelineHash: hash('e') }), 526, renamed, terms));
+    story.apply(record(story, run('C', ['schooling', 'exper'], { parentId: 'B', pipelineHash: hash('f'), spec: spec(['schooling', 'exper'], { se: 'HC3' }) }), 526, [...renamed, block('b3')], terms));
+    const quiet = [...renamed, rename('b4', 'married', 'wed')];
+    story.apply(record(story, run('D', ['schooling', 'exper', 'tenure'], { parentId: 'B', pipelineHash: hash('9'), spec: spec(['schooling', 'exper', 'tenure'], { se: 'HC3' }) }), 526, quiet, terms));
+    story.project = { ...story.project, datasets: [{ ...wage1, clean: [...quiet, rename('b5', 'exper', 'experience')], terms }] };
+    expect(story.project.runs.map((r) => runName(story.project, r))).toEqual(['educ, exper', '+ tenure; Renamed: educ → schooling', 'Without tenure; SE: HC3; Clean changed', 'SE: HC3']);
+  });
+
+  it('counts a Rename of a column the run doesn’t read, a recipe’s note or the new name of a variable it doesn’t read as no data change, and anything touching rows or values, or a name it reads, as one (5.5)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const filter = (column: string): CleanBlock => ({ id: 'f1', enabled: true, kind: 'filter', params: { column, op: '>', value: 0 } });
+    const cross: TermRecipe = { id: 'r2', name: 'educ_x_expersq', kind: 'interaction', inputs: ['educ', 'expersq'], params: {} };
+    story.apply(record(story, run('A', ['educ', 'educ_x_expersq']), 526, [filter('educ')], [...terms, cross]));
+    const [a] = story.project.runs;
+    if (!a) throw new Error('no run');
+    const now = (change: Partial<Dataset>) => changedSince(story.project, { ...story.project.datasets[0], clean: [filter('educ')], terms: [...terms, cross], ...change } as Dataset, a, spec(['educ', 'educ_x_expersq']));
+    // An unused column renamed is quiet; a used one renamed, even before the filter that reads it under its new name, is not.
+    expect(now({ clean: [filter('educ'), rename('b2', 'tenure', 'tenure_years')] })).toEqual({ equation: false, data: false });
+    expect(
+      changedSince(story.project, { ...story.project.datasets[0], clean: [rename('b2', 'educ', 'schooling'), filter('schooling')], terms: renameInputs([...terms, cross], 'educ', 'schooling') } as Dataset, a, spec(['schooling', 'educ_x_expersq'])),
+    ).toEqual({ equation: false, data: true });
+    expect(now({ terms: [{ ...terms[0], note: 'experience squared' } as TermRecipe, cross] })).toEqual({ equation: false, data: false });
+    // A built variable the run reads only through another renamed is quiet; one the run reads renamed is not.
+    const renamedTerm = renameTerm([...terms, cross], { term: 'r1' }, 'exper2');
+    expect(changedSince(story.project, { ...story.project.datasets[0], clean: [filter('educ')], terms: renamedTerm } as Dataset, a, spec(['educ', 'educ_x_expersq'])).data).toBe(false);
+    const renamedCross = renameTerm([...terms, cross], { term: 'r2' }, 'educ_by_expersq');
+    expect(changedSince(story.project, { ...story.project.datasets[0], clean: [filter('educ')], terms: renamedCross } as Dataset, a, spec(['educ', 'educ_by_expersq'])).data).toBe(true);
+    // A recode, a filter or a dropped row on a column the model doesn't use; a recipe built on, or used by, a term changing form.
+    expect(now({ clean: [filter('educ'), { id: 'm1', enabled: true, kind: 'markMissing', params: { columns: ['tenure'], values: [-99] } }] }).data).toBe(true);
+    expect(now({ clean: [filter('educ'), { ...filter('tenure'), id: 'f2' }] }).data).toBe(true);
+    expect(now({ clean: [filter('tenure')] }).data).toBe(true);
+    expect(now({ terms: [{ ...terms[0], params: { power: 3 } } as TermRecipe, cross] }).data).toBe(true);
+    expect(now({ terms: [...terms, { ...cross, inputs: ['exper', 'expersq'] }] }).data).toBe(true);
+  });
+
+  it('finds the run this model would make on the data as it stands: a Rename of a column it doesn’t read keeps it the same run (5.10)', () => {
+    const story = new Story().dataset().estimand('t1', 2).estimand('t2', 2);
+    story.apply(record(story, run('A', ['educ', 'expersq']), 526, clean, terms));
+    const [a] = story.project.runs;
+    const today = (change: Partial<Dataset>) => ({ ...story.project.datasets[0], clean, terms, ...change }) as Dataset;
+    const renamed = today({ clean: [...clean, rename('b2', 'educ', 'schooling')] });
+    expect(findRunNow(story.project, renamed, 't1', spec(['expersq', 'schooling']))).toBeUndefined();
+    expect(findRunNow(story.project, today({ clean: [...clean, rename('b2', 'tenure', 'years')] }), 't1', spec(['educ', 'expersq']))).toBe(a);
+    const quiet = today({ clean: [...clean, rename('b2', 'tenure', 'years')] });
+    expect(findRunNow(story.project, quiet, 't1', spec(['educ', 'expersq'], { se: 'HC3' }))).toBeUndefined();
+    expect(findRunNow(story.project, quiet, 't1', spec(['educ', 'expersq'], { excludeRows: [3] }))).toBeUndefined();
+    expect(findRunNow(story.project, quiet, 't1', spec(['educ']))).toBeUndefined();
+    expect(findRunNow(story.project, quiet, 't2', spec(['educ', 'expersq']))).toBeUndefined();
+    expect(findRunNow(story.project, today({ clean: [...clean, block('b2')] }), 't1', spec(['educ', 'expersq']))).toBeUndefined();
+  });
+
+  it('reports a change to the recipe of the run’s outcome as a data change (5.5)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const outcome: TermRecipe = { id: 'r3', name: 'wagesq', kind: 'power', inputs: ['wage'], params: { power: 2 } };
+    story.apply(record(story, run('A', ['educ'], { spec: spec(['educ'], { outcome: 'wagesq' }) }), 526, clean, [outcome]));
+    const [a] = story.project.runs;
+    if (!a) throw new Error('no run');
+    const now = (recipe: TermRecipe) => ({ ...story.project.datasets[0], clean, terms: [recipe] }) as Dataset;
+    const model = spec(['educ'], { outcome: 'wagesq' });
+    expect(changedSince(story.project, now(outcome), a, model).data).toBe(false);
+    expect(changedSince(story.project, now({ ...outcome, params: { power: 3 } }), a, model).data).toBe(true);
+  });
+
+  it('keeps notes and tests on a run, each test once', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.apply(record(story, run('A', ['educ'])));
+    let project = noteRun(story.project, { runId: 'A', note: ' first try ' });
+    expect(project.runs[0]?.note).toBe('first try');
+    project = noteRun(project, { runId: 'A', note: '' });
+    expect(project.runs[0]).not.toHaveProperty('note');
+    project = addTest(addTest(project, { runId: 'A', test: { kind: 'reset' } }), { runId: 'A', test: { kind: 'reset' } });
+    project = addTest(project, { runId: 'A', test: { kind: 'linear', combination: [{ term: 'educ', weight: 1 }], value: 0 } });
+    project = addTest(project, { runId: 'A', test: { value: 0, combination: [{ weight: 1, term: 'educ' }], kind: 'linear' } });
+    expect(project.runs[0]?.tests).toEqual([{ kind: 'reset' }, { kind: 'linear', combination: [{ term: 'educ', weight: 1 }], value: 0 }]);
+  });
+
+  it('nests a model whose terms are a strict subset, on the same outcome and sample', () => {
+    expect(nests(spec(['educ']), spec(['educ', 'exper']))).toBe(true);
+    expect(nests(spec(['educ', 'exper']), spec(['exper', 'educ']))).toBe(false);
+    expect(nests(spec(['educ', 'tenure']), spec(['educ', 'exper']))).toBe(false);
+    expect(nests(spec(['educ']), spec(['educ', 'exper'], { outcome: 'wage' }))).toBe(false);
+    expect(nests(spec(['educ']), spec(['educ', 'exper'], { excludeRows: [4] }))).toBe(false);
+    expect(nests(spec(['educ']), spec(['educ', 'exper'], { se: 'HC3' }))).toBe(true);
+  });
+});
+
+describe('locking', () => {
+  const locked = () => new Story().dataset().estimand('t1', 2).run('t1', 'A', ['educ'], 3).run('t1', 'B', ['educ', 'exper'], 4);
+
+  it('locks with the open cards and the reason for switching, and reaches Result and Robustness', () => {
+    const story = locked();
+    story.apply(lock(story.project, { threadId: 't1', runId: 'A', openCards: ['mlr4'], now: at(5), log: story.log }));
+    story.unlock('t1', 6);
+    story.apply(lock(story.project, { threadId: 't1', runId: 'B', openCards: [], reason: ' tenure affects both ', now: at(7), log: story.log }));
+    expect(story.log.slice(-3)).toEqual([
+      { type: 'lock', at: at(5), threadId: 't1', runId: 'A', openCards: ['mlr4'] },
+      { type: 'unlock', at: at(6), threadId: 't1', runId: 'A' },
+      { type: 'lock', at: at(7), threadId: 't1', runId: 'B', openCards: [], reason: 'tenure affects both' },
+    ]);
+    expect(story.project.threads[0]).toMatchObject({
+      lockedRunId: 'B',
+      reached: ['estimand', 'result', 'robustness'],
+      lockLog: [
+        { at: at(5), runId: 'A', openCards: ['mlr4'] },
+        { at: at(6), runId: null, openCards: [] },
+        { at: at(7), runId: 'B', openCards: [], reason: 'tenure affects both' },
+      ],
+    });
+    const thread = threadOf(story.project, 't1');
+    expect([lastLock(thread, 'A')?.openCards, lastLock(thread, 'B')?.at, lastLock(thread, 'C'), lastLock(thread, null)]).toEqual([['mlr4'], at(7), undefined, undefined]);
+  });
+
+  it('does nothing when the model is already locked, or already unlocked', () => {
+    const story = locked().lock('t1', 'A', 5);
+    expect(lock(story.project, { threadId: 't1', runId: 'A', openCards: [], now: at(6), log: story.log }).entries).toEqual([]);
+    story.unlock('t1', 6);
+    expect(story.unlock('t1', 7).log.filter((e) => e.type === 'unlock')).toHaveLength(1);
+    expect(() => lock(story.project, { threadId: 't1', runId: 'X', openCards: [], now: at(8), log: story.log })).toThrow('no run');
+  });
+
+  it('refuses to lock a run the app made for a robustness row, with a typed error: one leaving rows out, ever, and a standard row until the user estimates it (rule 3, 5.6)', () => {
+    const story = locked().lock('t1', 'A', 5).standardRun('t1', 'S', ['educ'], 6, 'HC0').standardRun('t1', 'P', ['educ'], 6, 'HC1', [3, 9]).unlock('t1', 7);
+    const locking = (runId: string) => () => lock(story.project, { threadId: 't1', runId, openCards: [], now: at(8), log: story.log });
+    for (const runId of ['S', 'P']) expect(locking(runId)).toThrow(AppMadeRunError);
+    story.claim('S', 8).claim('P', 8);
+    expect(locking('P')).toThrow(AppMadeRunError);
+    expect(locking('S')().project.threads[0]?.lockedRunId).toBe('S');
+  });
+
+  it('promotes a run to a robustness row of the locked model, once, naming the locked run', () => {
+    const story = locked();
+    // A promotion for a model no longer locked (none, or another since) changes nothing.
+    expect(promote(story.project, { threadId: 't1', runId: 'B', lockedRunId: 'A', now: at(5) })).toEqual({ project: story.project, entries: [] });
+    story.lock('t1', 'A', 5);
+    expect(promote(story.project, { threadId: 't1', runId: 'A', lockedRunId: 'B', now: at(6) })).toEqual({ project: story.project, entries: [] });
+    story.apply(promote(story.project, { threadId: 't1', runId: 'B', lockedRunId: 'A', now: at(6) }));
+    expect(story.log.at(-1)).toEqual({ type: 'robustness', at: at(6), threadId: 't1', runId: 'B', lockedRunId: 'A' });
+    expect(promote(story.project, { threadId: 't1', runId: 'B', lockedRunId: 'A', now: at(7) }).entries).toEqual([]);
+    expect(promote(story.project, { threadId: 't1', runId: 'B', lockedRunId: 'A', now: at(7), standard: true }).entries).toEqual([]);
+    expect(promote(story.project, { threadId: 't1', runId: 'A', lockedRunId: 'A', now: at(7) }).entries).toEqual([]);
+    expect(story.project.threads[0]?.robustness).toEqual({ A: [{ runId: 'B' }] });
+  });
+
+  it('keeps rows by the locked run they were added under (5.8): relocking brings a model’s own rows back', () => {
+    const story = locked().run('t1', 'C', ['educ', 'tenure'], 5).lock('t1', 'A', 6).promote('t1', 'C', 7, true);
+    story.unlock('t1', 8).lock('t1', 'B', 9).promote('t1', 'A', 10);
+    expect(story.project.threads[0]?.robustness).toEqual({ A: [{ runId: 'C', standard: true }], B: [{ runId: 'A' }] });
+    const entries = story.log.length;
+    story.unlock('t1', 11).lock('t1', 'A', 12);
+    expect(promote(story.project, { threadId: 't1', runId: 'C', lockedRunId: 'A', now: at(13), standard: true }).entries).toEqual([]);
+    expect(story.log.slice(entries).map((e) => e.type)).toEqual(['unlock', 'lock']);
+  });
+
+  it('the user promoting a row the app filled in makes it theirs: their choice wins whichever came first', () => {
+    const story = locked().lock('t1', 'A', 5).promote('t1', 'B', 6, true).promote('t1', 'B', 7);
+    expect(story.log.filter((e) => e.type === 'robustness')).toEqual([
+      { type: 'robustness', at: at(6), threadId: 't1', runId: 'B', lockedRunId: 'A', standard: true },
+      { type: 'robustness', at: at(7), threadId: 't1', runId: 'B', lockedRunId: 'A' },
+    ]);
+    expect(story.project.threads[0]?.robustness).toEqual({ A: [{ runId: 'B' }] });
+    expect(promote(story.project, { threadId: 't1', runId: 'B', lockedRunId: 'A', now: at(8), standard: true }).entries).toEqual([]);
+  });
+
+  it('logs a run the app made for a standard row as such; the user estimating it later claims it under rule 10', () => {
+    const story = locked().lock('t1', 'A', 5);
+    const made = run('S', ['educ'], { spec: spec(['educ'], { se: 'HC0' }), parentId: 'A', createdAt: at(6) });
+    story.apply(addRun(story.project, { run: made, clean: [], terms: [], now: at(6), standard: true }));
+    expect(story.log.at(-1)).toMatchObject({ type: 'run', runId: 'S', standard: true });
+    story.apply(claimRun(story.project, { runId: 'S', n: 200, now: at(7) }));
+    expect(story.log.at(-1)).toEqual({ type: 'run', at: at(7), runId: 'S', threadId: 't1', spec: made.spec, pipelineHash: hash('b'), recipeHash: hash('c'), parentId: 'A' });
+    expect(story.project.runs.filter((r) => r.id === 'S')).toHaveLength(1);
+    expect(story.project.threads[0]?.smallSample).toBe(true);
+  });
+
+  it('records the first look only', () => {
+    const project = markLooked(markLooked(locked().project, { runId: 'A', at: at(5) }), { runId: 'A', at: at(9) });
+    expect(project.runs.map((r) => r.lookedAt)).toEqual([at(5), undefined]);
+  });
+});
+
+describe('the rest of the project', () => {
+  it('renames, reaches steps once and keeps one state per card', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    expect(renameProject(story.project, ' Wages ').name).toBe('Wages');
+    expect(() => renameProject(story.project, '  ')).toThrow('name');
+    let project = reach(reach(story.project, { dataset: hash('a'), step: 'clean' }), { dataset: hash('a'), step: 'clean' });
+    project = reach(project, { threadId: 't1', step: 'model' });
+    expect(project.reached).toEqual({ [hash('a')]: ['data', 'clean'] });
+    expect(project.threads[0]?.reached).toEqual(['estimand', 'model']);
+    project = setCard(project, { threadId: 't1', card: { card: 'ovb', status: 'not-checked', answers: {} } });
+    project = setCard(project, { threadId: 't1', card: { card: 'ovb', status: 'reasoned', answers: { x2: 'ability' } } });
+    expect(project.threads[0]?.cards).toEqual([{ card: 'ovb', status: 'reasoned', answers: { x2: 'ability' } }]);
+  });
+});

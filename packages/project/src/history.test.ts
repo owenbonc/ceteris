@@ -1,0 +1,272 @@
+import type { Dataset } from '@ceteris/contracts';
+import { describe, expect, it } from 'vitest';
+import { at, hash, Story, wage1 } from './fixtures.test-util';
+import {
+  askOnAnotherDataset,
+  chanceLines,
+  changeClean,
+  countLine,
+  estimandMarking,
+  lock,
+  locks,
+  modelLabel,
+  pickDataset,
+  promote,
+  sampleChanges,
+  threadLog,
+  threadOf,
+  undoLock,
+  unlock,
+} from './index';
+
+const educ = ['educ', 'exper'];
+const tenure = ['educ', 'exper', 'tenure'];
+const female = ['educ', 'exper', 'tenure', 'female'];
+
+/** One estimand t1 with runs A, B and C, none locked. */
+const threeRuns = () => new Story().dataset().estimand('t1', 2).run('t1', 'A', educ, 3).run('t1', 'B', tenure, 4).run('t1', 'C', female, 5);
+
+describe('the model label (5.10)', () => {
+  it('is null until the estimand has a locked model, and again once it is unlocked', () => {
+    const story = threeRuns();
+    expect(modelLabel(story.log, 't1')).toBeNull();
+    story.lock('t1', 'A', 6).unlock('t1', 7);
+    expect(modelLabel(story.log, 't1')).toBeNull();
+  });
+
+  it('calls the first model locked pre-specified', () => {
+    expect(modelLabel(threeRuns().lock('t1', 'A', 6).log, 't1')).toEqual({ kind: 'pre-specified' });
+  });
+
+  it('calls relocking the first model pre-specified after looking at another (criterion 9)', () => {
+    const story = threeRuns().lock('t1', 'A', 6).unlock('t1', 7).lock('t1', 'B', 8).unlock('t1', 9).lock('t1', 'A', 10);
+    expect(story.log.filter((e) => e.type === 'look').map((e) => e.runId)).toEqual(['A', 'B']);
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'pre-specified' });
+  });
+
+  it('counts the runs looked at and created before the reported model was last locked', () => {
+    // A looked at, B looked at, then C, created after B's look, is locked: looked at 2 of 3.
+    const story = threeRuns().lock('t1', 'A', 6).unlock('t1', 7).lock('t1', 'B', 8).unlock('t1', 9).lock('t1', 'C', 10);
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 2, of: 3 });
+  });
+
+  it('counts only runs created before that lock, the reported model included', () => {
+    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', educ, 3).lock('t1', 'A', 4).unlock('t1', 5);
+    story.run('t1', 'B', tenure, 6).lock('t1', 'B', 7).run('t1', 'C', female, 8);
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 1, of: 2 });
+  });
+
+  it('switching straight from one locked model to another is the same as unlocking first', () => {
+    const story = threeRuns().lock('t1', 'A', 6).lock('t1', 'B', 7);
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 1, of: 3 });
+  });
+
+  it('reads a lock that was undone as never made, whatever was locked before it (rule 2)', () => {
+    const undone = (story: Story, runId: string, minute: number) => {
+      story.apply(lock(story.project, { threadId: 't1', runId, openCards: [], now: at(minute), log: story.log }));
+      story.log.push({ type: 'lockUndone', at: at(minute), threadId: 't1', runId });
+      return story;
+    };
+    const chosen = () => threeRuns().lock('t1', 'A', 6).unlock('t1', 7).lock('t1', 'B', 8);
+    expect(modelLabel(undone(chosen(), 'C', 9).log, 't1')).toEqual(modelLabel(chosen().log, 't1'));
+    expect(modelLabel(undone(threeRuns().lock('t1', 'A', 6), 'B', 7).log, 't1')).toEqual({ kind: 'pre-specified' });
+    expect(modelLabel(undone(threeRuns().lock('t1', 'A', 6).unlock('t1', 7), 'B', 8).log, 't1')).toBeNull();
+    // An undo naming another run than the last lock's takes nothing back.
+    const story = chosen();
+    story.log.push({ type: 'lockUndone', at: at(9), threadId: 't1', runId: 'A' });
+    expect(threadLog(story.log, 't1').filter((e) => e.type === 'lock').map((e) => e.runId)).toEqual(['A', 'B']);
+  });
+
+  /** A locked, then the two standard rows the app makes for it. */
+  const standardRows = () => {
+    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', educ, 3).lock('t1', 'A', 4);
+    return story.standardRun('t1', 'S0', educ, 5, 'HC0').promote('t1', 'S0', 5, true).standardRun('t1', 'S3', educ, 6, 'HC3').promote('t1', 'S3', 6, true);
+  };
+
+  it('leaves out runs the app made for standard robustness rows, from both counts (5.10)', () => {
+    const story = standardRows().unlock('t1', 7).run('t1', 'B', tenure, 8).lock('t1', 'B', 9);
+    expect(story.log.flatMap((e) => (e.type === 'run' && e.standard ? [e.runId] : []))).toEqual(['S0', 'S3']);
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 1, of: 2 });
+  });
+
+  it('counts a run the user made that a standard row reuses', () => {
+    const story = new Story().dataset().estimand('t1', 2).run('t1', 'H0', educ, 3, 526, 'HC0').run('t1', 'A', educ, 4).lock('t1', 'A', 5);
+    story.promote('t1', 'H0', 6, true).unlock('t1', 7).run('t1', 'B', tenure, 8).lock('t1', 'B', 9);
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 2, of: 3 });
+  });
+
+  it('counts a standard row the user then estimated on Model: it is theirs from then', () => {
+    const story = standardRows().unlock('t1', 7).claim('S0', 8).run('t1', 'B', tenure, 9).lock('t1', 'B', 10);
+    // A and S0 looked at; A, S0 and B made by the user: S3 stays out.
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 2, of: 3 });
+  });
+
+  it('counts a standard row the user promoted themselves, whichever promotion came first', () => {
+    const first = new Story().dataset().estimand('t1', 2).run('t1', 'A', educ, 3).lock('t1', 'A', 4);
+    first.standardRun('t1', 'S0', educ, 5, 'HC0').promote('t1', 'S0', 6).promote('t1', 'S0', 6, true);
+    const second = standardRows().promote('t1', 'S0', 7);
+    for (const story of [first, second]) {
+      story.unlock('t1', 8).run('t1', 'B', tenure, 9).lock('t1', 'B', 10);
+      expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 2, of: 3 });
+    }
+  });
+
+  it('counts the reported model when it began as a standard row: estimated on Model, then locked, it is 2 of 2 (5.10)', () => {
+    const story = standardRows().unlock('t1', 7).claim('S0', 8).lock('t1', 'S0', 9);
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 2, of: 2 });
+  });
+
+  it('counts a row without influential points, which leaves rows out, only once the user promoted it themselves', () => {
+    const app = standardRows().standardRun('t1', 'P', educ, 7, 'HC1', [3]).promote('t1', 'P', 7, true);
+    const user = standardRows().standardRun('t1', 'P', educ, 7, 'HC1', [3]).promote('t1', 'P', 7, true).promote('t1', 'P', 8);
+    for (const story of [app, user]) story.claim('P', 8).unlock('t1', 9).run('t1', 'B', tenure, 10).lock('t1', 'B', 11);
+    // The user can't estimate a run that leaves rows out, so a claim never makes it theirs.
+    expect(modelLabel(app.log, 't1')).toEqual({ kind: 'chosen-after', looked: 1, of: 2 });
+    expect(modelLabel(user.log, 't1')).toEqual({ kind: 'chosen-after', looked: 2, of: 3 });
+  });
+
+  it('reads only its own estimand', () => {
+    const story = threeRuns().estimand('t2', 6).run('t2', 'D', educ, 7).lock('t2', 'D', 8).unlock('t2', 9);
+    story.lock('t1', 'B', 10);
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'pre-specified' });
+  });
+});
+
+describe('the lock the log records (rule 2)', () => {
+  /** A deterministic stream of numbers in [0, 1), so a failing sequence replays. */
+  const random = (seed: number) => () => ((seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648);
+
+  it('undoing a lock takes back that lock alone, never a later relock of the same run', () => {
+    const story = threeRuns().lock('t1', 'A', 6).lock('t1', 'B', 7).unlock('t1', 8).lock('t1', 'B', 9);
+    story.apply(undoLock(story.project, { threadId: 't1', runId: 'B', lockedAt: at(7), now: at(10) }));
+    expect(threadOf(story.project, 't1').lockedRunId).toBe('B');
+    expect(story.log.at(-1)?.type).toBe('lock');
+    story.apply(undoLock(story.project, { threadId: 't1', runId: 'B', lockedAt: at(9), now: at(11) }));
+    expect(threadOf(story.project, 't1')).toMatchObject({ lockedRunId: null, lockLog: [{ runId: 'A' }, { runId: 'B' }, { runId: null }] });
+    expect(locks(story.log, 't1')).toEqual(pick(threadOf(story.project, 't1')));
+  });
+
+  const pick = ({ lockedRunId, lockLog }: { lockedRunId: string | null; lockLog: unknown[] }) => ({ lockedRunId, lockLog });
+
+  it('folds the log to the project’s lock and lock log under any order of locks, switches, unlocks, rows and late undos', () => {
+    for (let seed = 1; seed <= 400; seed++) {
+      const next = random(seed);
+      const choose = <T>(items: T[]): T | undefined => items[Math.floor(next() * items.length)];
+      const story = threeRuns();
+      // Locks whose reveal is still pending, any of which may fail and be undone later, in any order.
+      const pending: { runId: string; lockedAt: string }[] = [];
+      for (let step = 0; step < 30; step++) {
+        const now = `2026-12-12T15:00:00.${String(step).padStart(3, '0')}Z`;
+        const locked = threadOf(story.project, 't1').lockedRunId;
+        const kind = next();
+        if (kind < 0.4) {
+          const runId = choose(['A', 'B', 'C']) ?? 'A';
+          story.apply(lock(story.project, { threadId: 't1', runId, openCards: [], now, log: story.log }));
+          if (story.log.at(-1)?.at === now) pending.push({ runId, lockedAt: now });
+        } else if (kind < 0.6) story.apply(unlock(story.project, { threadId: 't1', now }));
+        else if (kind < 0.7 && locked !== null) {
+          const runId = choose(['A', 'B', 'C'].filter((r) => r !== locked)) ?? 'A';
+          story.apply(promote(story.project, { threadId: 't1', runId, lockedRunId: locked, now }));
+        } else if (pending.length > 0) {
+          const [undone] = pending.splice(Math.floor(next() * pending.length), 1);
+          if (undone) story.apply(undoLock(story.project, { threadId: 't1', ...undone, now }));
+        }
+        expect(locks(story.log, 't1'), `seed ${String(seed)}, step ${String(step)}`).toEqual(pick(threadOf(story.project, 't1')));
+      }
+    }
+  });
+});
+
+const wage2: Dataset = { ...wage1, meta: { ...wage1.meta, name: 'wage2.csv', hash: hash('d') }, overlap: [{ with: hash('a'), share: 0.94, reverse: 0.9 }] };
+const fresh: Dataset = { ...wage1, meta: { ...wage1.meta, name: 'cps.csv', hash: hash('e') }, overlap: [{ with: hash('a'), share: 0.02, reverse: 0.01 }] };
+const uncomparable: Dataset = { ...wage1, meta: { ...wage1.meta, name: 'nls.csv', hash: hash('f') }, overlap: [{ with: hash('a'), share: null, reverse: null }] };
+
+describe('planned or exploratory (5.4)', () => {
+  it('counts every estimand created before the first look as planned, however many there are', () => {
+    const story = new Story().dataset().estimand('t1', 2).estimand('t2', 3).estimand('t3', 4).run('t1', 'A', educ, 5).lock('t1', 'A', 6);
+    for (const id of ['t1', 't2', 't3']) expect(estimandMarking(story.log, id)).toEqual({ kind: 'planned' });
+  });
+
+  it('marks an estimand started after another estimand’s first look exploratory, after that estimand', () => {
+    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', educ, 3).lock('t1', 'A', 4).estimand('t2', 5);
+    expect(estimandMarking(story.log, 't2')).toEqual({ kind: 'exploratory', after: 't1' });
+  });
+
+  it('marks a question-first estimand exploratory once it picks the dataset another was looked at on', () => {
+    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', educ, 3).lock('t1', 'A', 4).estimand('t2', 5, null);
+    expect(estimandMarking(story.log, 't2')).toEqual({ kind: 'planned' });
+    story.apply(pickDataset(story.project, { threadId: 't2', dataset: hash('a'), now: at(6) }));
+    expect(estimandMarking(story.log, 't2')).toEqual({ kind: 'exploratory', after: 't1' });
+  });
+
+  it('ignores looks on other datasets for a new estimand', () => {
+    const story = new Story().dataset().dataset(fresh, 2).estimand('t1', 3).run('t1', 'A', educ, 4).lock('t1', 'A', 5);
+    story.estimand('t2', 6, hash('e'));
+    expect(estimandMarking(story.log, 't2')).toEqual({ kind: 'planned' });
+  });
+
+  const copied = (dataset: Dataset) => {
+    const story = new Story().dataset().dataset(dataset, 2).estimand('t1', 3).run('t1', 'A', educ, 4).lock('t1', 'A', 5);
+    return story.apply(askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: dataset.meta.hash, rename: {}, now: at(6), newId: () => 'copied' }));
+  };
+
+  it('marks a copy onto data sharing over 10 percent of its rows with the source’s exploratory, and says the share', () => {
+    expect(estimandMarking(copied(wage2).log, 't2')).toEqual({ kind: 'exploratory', overlap: { from: 't1', share: 0.94 } });
+  });
+
+  it('counts a copy onto really new data as planned, even after the look that prompted it', () => {
+    expect(estimandMarking(copied(fresh).log, 't2')).toEqual({ kind: 'planned' });
+  });
+
+  it('doesn’t guess when the rows couldn’t be compared, and says so for the report', () => {
+    expect(estimandMarking(copied(uncomparable).log, 't2')).toEqual({ kind: 'planned', uncompared: { from: 't1' } });
+  });
+
+  it('reads the share of the copy’s own rows found in its source’s dataset, whichever was added first', () => {
+    // A subset loaded first, then the full file: every row of the subset is in it, and the subset is a tenth of it.
+    const subset: Dataset = { ...fresh, overlap: [] };
+    const full: Dataset = { ...wage1, overlap: [{ with: hash('e'), share: 0.1, reverse: 1 }] };
+    const story = new Story().dataset(subset, 1).dataset(full, 2).estimand('t1', 3, hash('a')).estimand('t2', 4, hash('e'));
+    story.apply(askOnAnotherDataset(story.project, { from: 't1', threadId: 't3', dataset: hash('e'), rename: {}, now: at(5), newId: () => 'copied' }));
+    story.apply(askOnAnotherDataset(story.project, { from: 't2', threadId: 't4', dataset: hash('a'), rename: {}, now: at(6), newId: () => 'copied' }));
+    expect(estimandMarking(story.log, 't3')).toEqual({ kind: 'exploratory', overlap: { from: 't1', share: 1 } });
+    expect(estimandMarking(story.log, 't4')).toEqual({ kind: 'planned' });
+  });
+});
+
+describe('the report’s lines (5.10)', () => {
+  it('counts the estimands, planned and exploratory', () => {
+    const story = new Story().dataset().dataset(wage2, 2).estimand('t1', 3).estimand('t2', 4).run('t1', 'A', educ, 5).lock('t1', 'A', 6);
+    story.estimand('t3', 7).estimand('t4', 8);
+    story.apply(askOnAnotherDataset(story.project, { from: 't1', threadId: 't5', dataset: hash('d'), rename: {}, now: at(9), newId: () => 'copied' }));
+    expect(countLine(story.log)).toBe('5 estimands: 2 planned, 3 exploratory');
+    expect(countLine(new Story().dataset().estimand('t1', 2).log)).toBe('1 estimand: 1 planned, 0 exploratory');
+  });
+
+  it('sets the significant exploratory estimands of one question beside what chance alone gives', () => {
+    const story = new Story().dataset().estimand('t0', 2).run('t0', 'A', educ, 3).lock('t0', 'A', 4);
+    const subgroups = Array.from({ length: 12 }, (_, i) => `s${String(i)}`);
+    subgroups.forEach((id, i) => story.estimand(id, 5 + i));
+    const results = [
+      { threadId: 't0', outcome: 'lwage', focus: 'educ', significant: true },
+      ...subgroups.map((threadId, i) => ({ threadId, outcome: 'lwage', focus: 'educ', significant: i === 0 })),
+      { threadId: 's0', outcome: 'wage', focus: 'tenure', significant: true },
+    ];
+    expect(chanceLines(story.log, results)).toEqual([
+      { outcome: 'lwage', focus: 'educ', line: '1 of 12 significant; about 0.6 expected by chance' },
+    ]);
+  });
+
+  it('lists the Clean changes on the estimand’s dataset made after its first look', () => {
+    const dropMissing = { id: 'b1', enabled: true, kind: 'dropMissing' as const, params: { columns: ['educ'] } };
+    const filter = { id: 'b2', enabled: true, kind: 'filter' as const, params: { column: 'exper', op: '<' as const, value: 40 } };
+    const story = new Story().dataset().estimand('t1', 2);
+    story.apply(changeClean(story.project, { dataset: hash('a'), clean: [dropMissing], pipelineHash: hash('b'), now: at(3) }));
+    story.run('t1', 'A', educ, 4).lock('t1', 'A', 5);
+    story.apply(changeClean(story.project, { dataset: hash('a'), clean: [dropMissing, filter], pipelineHash: hash('9'), now: at(6) }));
+    expect(sampleChanges(story.log, 't1')).toEqual([
+      { type: 'sampleChange', at: at(6), dataset: hash('a'), pipelineHash: hash('9'), change: 'added', block: filter },
+    ]);
+    expect(sampleChanges(new Story().dataset().estimand('t1', 2).log, 't1')).toEqual([]);
+  });
+});

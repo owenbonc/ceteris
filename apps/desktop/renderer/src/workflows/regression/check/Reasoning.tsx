@@ -1,0 +1,669 @@
+// The reasoning cards (5.6): MLR.2's sample selection and MLR.4's omitted variables, measurement error, proxy variables
+// and bad controls. Answers are saved with actions.setCard and stay with the estimand; a card is reasoned through only
+// when the user marks it (rule 7).
+import type { CardState, RunView, VariableRef } from '@ceteris/contracts';
+import { sameRef } from '@ceteris/project';
+import { useState, type ReactNode } from 'react';
+import { actions } from '../../../state';
+import { Button, IconButton, Tip } from '../../../ui/buttons';
+import { Notice } from '../../../ui/card';
+import { Teach } from '../../../ui/explain';
+import { attempt } from '../../../ui/failure';
+import { ChoiceGroup, Select, TextField } from '../../../ui/fields';
+import { formatCount } from '../../../ui/format';
+import { Icon } from '../../../ui/icons';
+import { useDraft, usePlaceKey } from '../../../ui/place';
+import { Table, Td, Th } from '../../../ui/table';
+import { debatableControls } from './answers';
+import { reasonedStatus, type ReasoningId } from './cards';
+import type { ControlRow } from './controls';
+import { BadControlDiagram, MeasurementDiagram, OmittedDiagram, ProxyDiagram, SelectionDiagram, short, type Sign } from './diagrams';
+
+type Answers = Record<string, unknown>;
+export type Saved = { id: string; answers: Answers; reasoned: boolean; note: string; save: (change: { answers?: Answers; reasoned?: boolean; note?: string }) => void };
+
+/** A reasoning card's saved state, and a save that keeps whatever the change leaves out. */
+export function savedCard(threadId: string, cards: CardState[], id: 'mlr2' | ReasoningId): Saved {
+  const stored = cards.find((c) => c.card === id);
+  const answers = stored?.answers ?? {};
+  const reasoned = reasonedStatus(cards, id) === 'reasoned';
+  const note = stored?.note ?? '';
+  return {
+    id,
+    answers,
+    reasoned,
+    note,
+    save(change) {
+      const nextNote = (change.note ?? note).trim();
+      const card: CardState = {
+        card: id,
+        status: (change.reasoned ?? reasoned) ? 'reasoned' : 'cant-test',
+        answers: { ...answers, ...change.answers },
+        ...(nextNote && { note: nextNote }),
+      };
+      attempt(actions.setCard(threadId, card));
+    },
+  };
+}
+
+const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+/** A question label starts with a capital, whatever the name it opens with. */
+const sentence = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
+const pick = <T extends string>(value: unknown, options: readonly T[]): T | null => (options.find((o) => o === value) ?? null);
+const SIGNS = ['+', '-', '?'] as const;
+// A picker's "none" choice: column names are never empty (contracts' name schema).
+const NONE = '';
+
+function Question<T extends string>({ label, value, options, onChange }: { label: string; value: T | null; options: { value: T; label: ReactNode }[]; onChange: (value: T) => void }) {
+  return (
+    <div className="field">
+      <span className="field-label">{label}</span>
+      <ChoiceGroup label={label} value={value} options={options} onChange={onChange} />
+    </div>
+  );
+}
+
+const unsure = (
+  <>
+    <Icon name="help" small />
+    Unsure
+  </>
+);
+
+/** The verdict a card's answers lead to, and the note the report carries beside it. */
+function Verdict({ saved, children }: { saved: Saved; children: ReactNode }) {
+  const [draft, setDraft] = useDraft(usePlaceKey(), `note:${saved.id}`, saved.note);
+  return (
+    <section className="check-verdict">
+      {children && <p className="read">{children}</p>}
+      <TextField
+        label="Note for the report"
+        value={draft}
+        onChange={(event) => {
+          setDraft(event.target.value);
+        }}
+        onBlur={() => {
+          if (draft.trim() !== saved.note) saved.save({ note: draft });
+        }}
+      />
+    </section>
+  );
+}
+
+/** The footer's primary until pressed: the symbol changes only when it is pressed, and pressing again takes the mark back. */
+export function MarkReasoned({ saved }: { saved: Saved }) {
+  return (
+    <Button
+      variant={saved.reasoned ? 'secondary' : 'primary'}
+      icon="pen"
+      aria-pressed={saved.reasoned}
+      onClick={() => {
+        saved.save({ reasoned: !saved.reasoned });
+      }}
+    >
+      {saved.reasoned ? 'Reasoned through' : 'Mark as reasoned through'}
+    </Button>
+  );
+}
+
+export function Selection({
+  saved,
+  view,
+  loaded,
+  cleaned,
+  columns,
+  fixInModel,
+}: {
+  saved: Saved;
+  view: RunView | null;
+  /** Rows in the file as loaded, and after the run's Clean pipeline (null until the engine answers). */
+  loaded: number;
+  cleaned: number | null;
+  columns: string[];
+  fixInModel: () => void;
+}) {
+  const cut = pick(saved.answers.cut, ['none', 'x', 'y', 'unsure'] as const);
+  const missing = pick(saved.answers.missing, ['no', 'yes', 'unsure'] as const);
+  const groups = text(saved.answers.groups);
+  const lost = Object.entries(view?.rowsLost ?? {}).filter(([, n]) => n > 0);
+  const clustered = view?.seType === 'cluster' && groups !== null && view.clusterBy === groups;
+  return (
+    <>
+      <SelectionDiagram />
+      <div className="duo">
+        <section className="check-sec">
+          <h3 className="check-lab">Rows</h3>
+          <Table>
+            <thead>
+              <tr>
+                <Th>Step</Th>
+                <Th num>Rows</Th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <Td>Original data</Td>
+                <Td num>{formatCount(loaded)}</Td>
+              </tr>
+              <tr>
+                <Td>After Clean</Td>
+                <Td num>{cleaned === null ? '' : formatCount(cleaned)}</Td>
+              </tr>
+              {lost.map(([variable, n]) => (
+                <tr key={variable}>
+                  <Td>Lost to missing {variable}</Td>
+                  <Td num>{formatCount(n)}</Td>
+                </tr>
+              ))}
+              {view && (
+                <tr>
+                  <Td>In this model</Td>
+                  <Td num>{formatCount(view.n)}</Td>
+                </tr>
+              )}
+            </tbody>
+          </Table>
+        </section>
+        <div className="stack">
+          <Question
+            label="Was the sample cut on anything?"
+            value={cut}
+            options={[
+              { value: 'none', label: 'Not cut' },
+              { value: 'x', label: 'On a regressor' },
+              { value: 'y', label: 'On the outcome' },
+              { value: 'unsure', label: unsure },
+            ]}
+            onChange={(next) => {
+              saved.save({ answers: { cut: next } });
+            }}
+          />
+          <Question
+            label="Could rows be missing for a reason?"
+            value={missing}
+            options={[
+              { value: 'no', label: 'No' },
+              { value: 'yes', label: 'Yes' },
+              { value: 'unsure', label: unsure },
+            ]}
+            onChange={(next) => {
+              saved.save({ answers: { missing: next } });
+            }}
+          />
+          <div className="field">
+            <span className="field-label">Do observations come in groups?</span>
+            <Select
+              label="Do observations come in groups? The grouping column"
+              value={groups ?? NONE}
+              options={[{ value: NONE, label: 'No grouping column' }, ...columns.map((c) => ({ value: c, label: c }))]}
+              onChange={(next) => {
+                saved.save({ answers: { groups: next === NONE ? null : next } });
+              }}
+            />
+          </div>
+        </div>
+      </div>
+      {groups !== null && (
+        <Notice tone="info" actions={clustered ? undefined : <Button onClick={fixInModel}>Fix in Model</Button>}>
+          {clustered
+            ? `This model already uses cluster-robust SEs by ${groups}.`
+            : `Observations come in groups by ${groups}: cluster-robust SEs by ${groups} suit this model. Pick them in Model's SE type.`}{' '}
+        </Notice>
+      )}
+      <Verdict saved={saved}>
+        {cut === 'y' ? (
+          <>
+            <b>Selection on the outcome:</b> the estimate is likely biased.
+          </>
+        ) : cut === 'x' ? (
+          <>
+            <b>Cut on a regressor:</b> fine if the variables it was cut on are in the model.
+          </>
+        ) : cut === 'none' ? (
+          <>
+            {missing === 'no' ? (
+              <>
+                <b>Not cut and no rows missing for a reason, as you answered:</b> no selection on the outcome to worry about.
+              </>
+            ) : missing === 'yes' ? (
+              <>
+                <b>Not cut, as you answered,</b> but rows missing for a reason act like a cut on whatever drives them.
+              </>
+            ) : (
+              <b>Not cut, as you answered.</b>
+            )}{' '}
+            The data can’t test this, so it is your reasoning, not evidence from the data.
+          </>
+        ) : null}
+        {cut !== 'none' && missing === 'yes' && ' Rows missing for a reason act like a cut on whatever drives them.'}
+      </Verdict>
+    </>
+  );
+}
+
+type Candidate = { name: string; effect: Sign; moves: Sign };
+const candidatesOf = (answers: Answers): Candidate[] =>
+  Array.isArray(answers.candidates)
+    ? answers.candidates.flatMap((c: unknown) => {
+        if (typeof c !== 'object' || c === null) return [];
+        const { name, effect, moves } = c as Record<string, unknown>;
+        return typeof name === 'string' ? [{ name, effect: pick(effect, SIGNS) ?? '?', moves: pick(moves, SIGNS) ?? '?' }] : [];
+      })
+    : [];
+
+/** The sign table: an omitted variable that raises y and moves with x biases x's estimate up, and so on. */
+export function biasOf(effect: Sign, moves: Sign): 'upward' | 'downward' | null {
+  if (effect === '?' || moves === '?') return null;
+  return effect === moves ? 'upward' : 'downward';
+}
+
+function Fraction({ top, bottom }: { top: string; bottom: string }) {
+  return (
+    <span className="frac" role="math" aria-label={`${top} divided by ${bottom}`}>
+      <span>{top}</span>
+      <span>{bottom}</span>
+    </span>
+  );
+}
+
+export function Omitted({ saved, focus, outcome }: { saved: Saved; focus: string; outcome: string }) {
+  const candidates = candidatesOf(saved.answers);
+  const chosen = candidates.find((c) => c.name === text(saved.answers.selected)) ?? candidates[0] ?? null;
+  const [naming, setNaming] = useState(false);
+  const [name, setName, clearName] = useDraft(usePlaceKey(), 'candidate', '');
+  const update = (next: Candidate[], selected = chosen?.name ?? null) => {
+    saved.save({ answers: { candidates: next, selected } });
+  };
+  const add = () => {
+    const trimmed = name.trim();
+    if (trimmed && !candidates.some((c) => c.name === trimmed)) update([...candidates, { name: trimmed, effect: '?', moves: '?' }], trimmed);
+    clearName();
+    setNaming(false);
+  };
+  const guess = (change: Partial<Candidate>) => {
+    if (chosen) update(candidates.map((c) => (c === chosen ? { ...c, ...change } : c)));
+  };
+  const bias = chosen && biasOf(chosen.effect, chosen.moves);
+  const who = chosen?.name ?? 'the omitted variable';
+  return (
+    <>
+      <div className="row-wrap">
+        <span className="field-label">Candidates</span>
+        {candidates.map((c) => (
+          <button
+            key={c.name}
+            type="button"
+            className="chip chip-choice"
+            aria-pressed={c === chosen}
+            data-checked={c === chosen ? '' : undefined}
+            onClick={() => {
+              update(candidates, c.name);
+            }}
+          >
+            {c.name}
+          </button>
+        ))}
+        {naming ? (
+          <TextField
+            label="Name a candidate"
+            className="inline-field"
+            value={name}
+            autoFocus
+            onChange={(event) => {
+              setName(event.target.value);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') add();
+              if (event.key === 'Escape') {
+                event.stopPropagation();
+                setNaming(false);
+              }
+            }}
+            onBlur={add}
+          />
+        ) : (
+          <IconButton
+            icon="plus"
+            size="sm"
+            label="Name a variable left out of the model"
+            onClick={() => {
+              setNaming(true);
+            }}
+          />
+        )}
+      </div>
+      {candidates.length === 0 && <p className="small muted">Name a variable that affects {outcome} and moves with {focus} but isn't in the model, such as ability in a wage equation.</p>}
+      {chosen && (
+        <>
+          <OmittedDiagram candidate={chosen.name} focus={focus} outcome={outcome} effect={chosen.effect} moves={chosen.moves} />
+          <div className="duo">
+            <Question
+              label={sentence(`${chosen.name}'s effect on ${outcome}`)}
+              value={chosen.effect}
+              options={[
+                { value: '+', label: 'Raises it' },
+                { value: '-', label: 'Lowers it' },
+                { value: '?', label: unsure },
+              ]}
+              onChange={(effect) => {
+                guess({ effect });
+              }}
+            />
+            <Question
+              label={sentence(`${chosen.name} and ${focus} move`)}
+              value={chosen.moves}
+              options={[
+                { value: '+', label: 'Together' },
+                { value: '-', label: 'Opposite' },
+                { value: '?', label: unsure },
+              ]}
+              onChange={(moves) => {
+                guess({ moves });
+              }}
+            />
+          </div>
+        </>
+      )}
+      <section className="check-sec">
+        <h3 className="check-lab">Bias on {focus}</h3>
+        <p className="formula">
+          <span>bias on {focus} =</span>
+          <span>
+            effect of {who} on {outcome} × <Fraction top={`Cov(${focus}, ${who})`} bottom={`Var(${focus})`} />
+          </span>
+        </p>
+        <Table className="sign">
+          <thead>
+            <tr>
+              <Th />
+              <Th>moves with {focus}</Th>
+              <Th>moves against {focus}</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {(['+', '-'] as const).map((effect) => (
+              <tr key={effect}>
+                <Th scope="row">{effect === '+' ? `raises ${outcome}` : `lowers ${outcome}`}</Th>
+                {(['+', '-'] as const).map((moves) => {
+                  const lit = chosen?.effect === effect && chosen.moves === moves;
+                  return (
+                    <Td key={moves} className={lit ? 'sign-on' : undefined}>
+                      {biasOf(effect, moves)} bias
+                    </Td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+        <Teach title="In words">The omitted variable's effect on y, times how it moves with your variable of interest.</Teach>
+      </section>
+      <p className="warn">
+        <Icon name="alert" small />
+        <span>With other regressors: approximate; the sign can flip.</span>
+      </p>
+      <Verdict saved={saved}>
+        {bias === 'upward' ? (
+          <>
+            <b>Likely upward bias:</b> the estimate on {focus} is too high.
+          </>
+        ) : bias === 'downward' ? (
+          <>
+            <b>Likely downward bias:</b> the estimate on {focus} is too low.
+          </>
+        ) : null}
+      </Verdict>
+    </>
+  );
+}
+
+const RECORDED = ['administrative', 'self-reported', 'rounded', 'estimated'] as const;
+const recordedOptions = RECORDED.map((value) => ({ value, label: value.charAt(0).toUpperCase() + value.slice(1) }));
+
+export function Measurement({ saved, focus, outcome }: { saved: Saved; focus: string; outcome: string }) {
+  const recorded = (typeof saved.answers.recorded === 'object' && saved.answers.recorded !== null ? saved.answers.recorded : {}) as Record<string, unknown>;
+  const how = (variable: string) => pick(recorded[variable], RECORDED);
+  const set = (variable: string, value: string) => {
+    saved.save({ answers: { recorded: { ...recorded, [variable]: value } } });
+  };
+  const x = how(focus);
+  return (
+    <>
+      <MeasurementDiagram focus={focus} outcome={outcome} />
+      <div className="duo">
+        <Question
+          label={`How was ${focus} recorded?`}
+          value={x}
+          options={recordedOptions}
+          onChange={(value) => {
+            set(focus, value);
+          }}
+        />
+        <Question
+          label={`How was ${outcome} recorded?`}
+          value={how(outcome)}
+          options={recordedOptions}
+          onChange={(value) => {
+            set(outcome, value);
+          }}
+        />
+      </div>
+      <section className="check-sec">
+        <h3 className="check-lab">Classical error in {focus}</h3>
+        <div className="frow">
+          <span className="field-label">Simple regression</span>
+          <p className="formula">
+            <span>estimate ≈</span>
+            <span>
+              true effect × <Fraction top={`Var(true ${focus})`} bottom={`Var(true ${focus}) + Var(error)`} />
+            </span>
+          </p>
+          <span className="field-label">With controls</span>
+          <p className="formula">
+            <span>estimate ≈</span>
+            <span>
+              true effect × <Fraction top={`Var(true ${focus} net of controls)`} bottom={`Var(true ${focus} net of controls) + Var(error)`} />
+            </span>
+          </p>
+        </div>
+        <p className="small">Same ratio on {focus} net of the others: it shrinks more, and the other estimates are biased too.</p>
+        <Teach title="In words">The estimate keeps only the share of the variation in recorded {focus} that is real.</Teach>
+      </section>
+      <p className="small">
+        Error in {outcome} mostly costs precision, unless the error moves with a regressor (for example, grant recipients over-reporting productivity).
+      </p>
+      <p className="warn">
+        <Icon name="alert" small />
+        <span>Noise alone doesn't prove it's too small: outside the classical case the bias can go either way.</span>
+      </p>
+      <Verdict saved={saved}>
+        {x === 'administrative' ? (
+          <>
+            <b>Recorded administratively:</b> little classical error in {focus} to expect.
+          </>
+        ) : x !== null ? (
+          <>
+            <b>Possibly pulled toward zero:</b> classical error in a {x} {focus} shrinks its estimate.
+          </>
+        ) : null}
+      </Verdict>
+    </>
+  );
+}
+
+const CONDITION = [
+  { value: 'holds', label: 'Holds' },
+  { value: 'fails', label: "Doesn't hold" },
+  { value: 'unsure', label: unsure },
+] as const;
+
+export function Proxy({ saved, focus, outcome, columns }: { saved: Saved; focus: string; outcome: string; columns: string[] }) {
+  const [standsFor, setStandsFor] = useDraft(usePlaceKey(), 'stands-for', text(saved.answers.for) ?? '');
+  const proxy = text(saved.answers.proxy);
+  const c1 = pick(saved.answers.c1, ['holds', 'fails', 'unsure'] as const);
+  const c2 = pick(saved.answers.c2, ['holds', 'fails', 'unsure'] as const);
+  const missing = text(saved.answers.for) ?? 'the missing variable';
+  return (
+    <>
+      <div className="duo">
+        <TextField
+          label="Standing in for"
+          placeholder="ability"
+          value={standsFor}
+          onChange={(event) => {
+            setStandsFor(event.target.value);
+          }}
+          onBlur={() => {
+            if (standsFor.trim() !== (text(saved.answers.for) ?? '')) saved.save({ answers: { for: standsFor.trim() || null } });
+          }}
+        />
+        <div className="field">
+          <span className="field-label">Proxy</span>
+          <Select
+            label="Proxy column"
+            value={proxy ?? NONE}
+            options={[{ value: NONE, label: 'No column chosen' }, ...columns.filter((c) => c !== focus && c !== outcome).map((c) => ({ value: c, label: c }))]}
+            onChange={(next) => {
+              saved.save({ answers: { proxy: next === NONE ? null : next } });
+            }}
+          />
+        </div>
+      </div>
+      <ProxyDiagram missing={missing} proxy={proxy} focus={focus} outcome={outcome} />
+      <div className="duo">
+        <Question label="1 · The proxy stays out of the ideal error" value={c1} options={[...CONDITION]} onChange={(next) => { saved.save({ answers: { c1: next } }); }} />
+        <Question
+          label={`2 · Given the proxy, the other regressors don't predict ${missing}`}
+          value={c2}
+          options={[...CONDITION]}
+          onChange={(next) => {
+            saved.save({ answers: { c2: next } });
+          }}
+        />
+      </div>
+      <Verdict saved={saved}>
+        {proxy === null ? (
+          <>
+            <b>No proxy in this model.</b> The omitted-variable reasoning stands.
+          </>
+        ) : c1 === 'holds' && c2 === 'holds' ? (
+          <>
+            <b>Both conditions hold:</b> with {proxy} in the model, the bias from {missing} goes.
+          </>
+        ) : c1 === 'fails' || c2 === 'fails' ? (
+          <>
+            <b>A condition fails:</b> {proxy} shrinks the bias at best.
+          </>
+        ) : null}
+      </Verdict>
+    </>
+  );
+}
+
+const BAD = ['no', 'maybe', 'yes', 'unsure'] as const;
+const badOptions = [
+  { value: 'no', label: 'No' },
+  { value: 'maybe', label: 'Maybe' },
+  { value: 'yes', label: 'Yes' },
+  { value: 'unsure', label: 'Unsure' },
+];
+
+export function BadControls({ saved, cards, focus, outcome, controls }: { saved: Saved; cards: CardState[]; focus: string; outcome: string; controls: ControlRow[] }) {
+  const answers = (typeof saved.answers.controls === 'object' && saved.answers.controls !== null ? saved.answers.controls : {}) as Record<string, unknown>;
+  const answer = (row: ControlRow, question: 'channel' | 'caused') => {
+    const found = answers[row.key];
+    return typeof found === 'object' && found !== null ? pick((found as Record<string, unknown>)[question], BAD) : null;
+  };
+  const set = (row: ControlRow, question: 'channel' | 'caused', value: string) => {
+    const found = answers[row.key];
+    saved.save({ answers: { controls: { ...answers, [row.key]: { ...(typeof found === 'object' ? found : {}), [question]: value } } } });
+  };
+  const said = (row: ControlRow, options: readonly string[]) =>
+    (['channel', 'caused'] as const).some((question) => {
+      const given = answer(row, question);
+      return given !== null && options.includes(given);
+    });
+  const name = (row: ControlRow) => row.terms.join(', ');
+  const doubtful = controls.filter((row) => said(row, ['maybe', 'yes']));
+  const debatable = debatableControls(cards);
+  const marked = (ref: VariableRef) => debatable.some((d) => sameRef(d, ref));
+  // A control the user is unsure of can be marked debatable, which adds the estimate without it to Robustness (5.8).
+  const markable = controls.flatMap((row) => (row.ref !== null && (said(row, ['maybe', 'unsure']) || marked(row.ref)) ? [{ row, ref: row.ref }] : []));
+  return (
+    <>
+      <BadControlDiagram focus={focus} outcome={outcome} control={doubtful[0]?.key ?? 'occupation'} />
+      {controls.length === 0 ? (
+        <p className="small muted">The model has no controls yet.</p>
+      ) : (
+        <div className="scroll">
+          <Table className="bad">
+            <thead>
+              <tr>
+                <Th>Control</Th>
+                <Th>A channel?</Th>
+                <Th>Caused by {short(outcome)}?</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {controls.map((row) => (
+                <tr key={row.key}>
+                  <Td>
+                    <Tip label={name(row)}>
+                      <span className="bad-name">{name(row)}</span>
+                    </Tip>
+                  </Td>
+                  {(['channel', 'caused'] as const).map((question) => (
+                    <Td key={question}>
+                      <Select
+                        label={question === 'channel' ? `Is ${name(row)} a channel of ${focus}?` : `Is ${name(row)} caused by ${outcome}?`}
+                        value={answer(row, question)}
+                        placeholder="Choose"
+                        options={badOptions}
+                        onChange={(value) => {
+                          set(row, question, value);
+                        }}
+                      />
+                    </Td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
+      )}
+      {markable.length > 0 && (
+        <div className="row-wrap">
+          {markable.map(({ row, ref }) => (
+            <Button
+              key={row.key}
+              icon="pin"
+              aria-pressed={marked(ref)}
+              onClick={() => {
+                saved.save({ answers: { debatable: marked(ref) ? debatable.filter((d) => !sameRef(d, ref)) : [...debatable, ref] } });
+              }}
+            >
+              Mark {name(row)} as debatable
+            </Button>
+          ))}
+        </div>
+      )}
+      <Verdict saved={saved}>
+        {doubtful.length > 0 ? (
+          <>
+            <b>
+              {doubtful.length === 1 ? 'One control' : `${formatCount(doubtful.length)} controls`} to think about:
+            </b>{' '}
+            {doubtful.map(name).join('; ')}.
+          </>
+        ) : controls.length > 0 && controls.every((row) => answer(row, 'channel') === 'no' && answer(row, 'caused') === 'no') ? (
+          <>
+            <b>
+              No control is a channel of {focus} or caused by {outcome}, as you answered:
+            </b>{' '}
+            the data can’t test this, so it is your reasoning, not evidence from the data.
+          </>
+        ) : null}
+      </Verdict>
+    </>
+  );
+}

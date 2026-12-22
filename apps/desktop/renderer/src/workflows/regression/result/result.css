@@ -1,0 +1,90 @@
+/* Result (5.7) and Robustness (5.8): the locked model's result, its reading first, then what changes under other choices. */
+.conclude-step {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.conclude {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  container-type: inline-size;
+}
+.conclude-none {
+  align-self: flex-start;
+  width: min(520px, 100%);
+}
+
+/* The reading: the size and significance as one line, the numbers it rests on, then rule 10's effect and the signs. */
+.result-reading {
+  flex: none;
+}
+.result-spec {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-weight: 400;
+  font-size: var(--text-sm);
+}
+.result-spec > .nm {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.result-spec > .chip {
+  flex: none;
+}
+.result-read {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) 18px var(--space-4);
+}
+.result-headline {
+  font-size: var(--text-headline);
+  font-weight: 600;
+  text-wrap: balance;
+  font-variant-numeric: tabular-nums;
+}
+.result-flags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+}
+.result-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.result-warn > .icon {
+  color: var(--amber);
+}
+.result-wait {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) 18px;
+}
+
+/* The full table beside the tests, in Model's layout (model-results, model-side); the test builder opens over both. */
+.result-lower {
+  position: relative;
+}
+.result-sub {
+  font-weight: 400;
+  margin-left: var(--space-2);
+}
+.result-table {
+  flex: 1;
+  min-width: 0;
+  min-height: 300px;
+  display: flex;
+  flex-direction: column;
+}
+/* The focus row under the reading: the results table's headings and one row, kept tight so the full table keeps its rows. */
+.result-row .res-table :is(th, td) {
+  padding-block: 3px;
+}

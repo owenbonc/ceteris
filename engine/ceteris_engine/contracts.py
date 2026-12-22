@@ -1,0 +1,45 @@
+"""Python names for the shapes in packages/contracts/src (model.ts and engine.ts), which define them.
+
+Payloads arrive as plain dicts parsed from JSON; results go back the same way, as JSON-safe values (no NaN: use None
+where the contract allows null, and leave optional fields out rather than sending null).
+"""
+
+from typing import Any, Literal, NamedTuple
+
+import pandas as pd
+
+type FileFormat = Literal["csv", "xlsx", "xls", "dta"]
+type SampleName = Literal["wage1", "wage2", "gpa1", "hprice1", "ceosal1", "401ksubs"]
+type ColumnKind = Literal["numeric", "log", "binary", "categorical", "text", "date"]
+type DiagnosticTest = Literal["reset", "breuschPagan", "white", "jarqueBera"]
+
+type CleanBlock = dict[str, Any]
+type TermRecipe = dict[str, Any]
+type ModelSpec = dict[str, Any]
+type TestRequest = dict[str, Any]
+type HelperRequest = dict[str, Any]
+type Project = dict[str, Any]
+type ColumnRef = dict[str, Any]  # {name, kind}
+
+type ColumnMeta = dict[str, Any]  # {name, kind, recipe? (a log recipe exactly when kind is "log"), description?}
+# {kind, inputs, params}: what a column is built from (5.1), its inputs in the frame's or the loaded file's names.
+type ColumnRecipe = dict[str, Any]
+# {built, releasable}: the frame's other columns built from the focus row by row after the releases, and those only
+# the releasable rule hides (5.1)
+type BuiltFromFocusResult = dict[str, Any]
+type BlockEffect = dict[str, Any]  # {block, dropped, changed, kept}
+type HealthReport = dict[str, Any]
+type RowsResult = dict[str, Any]
+type SummaryResult = dict[str, Any]
+type EstimateResult = dict[str, Any]  # binary: [regressor]; mde: {value, unit, se, at?: {variable: mean}} (5.5)
+type TestResult = dict[str, Any]  # conclusion: {significant, borderline}, the verdict at 5 percent (rule 10)
+type HelperResult = dict[str, Any]
+type DiagnoseResult = dict[str, Any]
+
+
+class Table(NamedTuple):
+    """A dataset as read: its index is each row's position in the original file, which Clean never changes."""
+
+    frame: pd.DataFrame
+    # Column name to plain-English description, from a .dta file's variable labels or a sample's notes.
+    descriptions: dict[str, str]

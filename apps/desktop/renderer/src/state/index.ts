@@ -1,0 +1,1074 @@
+// The renderer's project store and the hooks every screen reads. The rule-5 bridge is private to this module: steps get
+// masked views from the run actions and open results from `engine`, and only lock and promote reveal.
+import {
+  SAMPLES,
+  SIDEBAR_WIDTH,
+  datasetStep,
+  estimandStep,
+  type CardState,
+  type CeterisApi,
+  type ChannelOutput,
+  type CleanBlock,
+  type ColumnRecipe,
+  type DatasetMeta,
+  type DatasetStep,
+  type Estimand,
+  type EstimandStep,
+  type HelperRequest,
+  type HelperView,
+  type InitResult,
+  type LogEntry,
+  type LookEntry,
+  type ModelSpec,
+  type OpenedProject,
+  type PickedFile,
+  type PipelineResult,
+  type Project,
+  type ProjectGroup,
+  type ProjectPlace,
+  type RecentProject,
+  type Run,
+  type RunView,
+  type SampleName,
+  type Settings,
+  type SidebarLayout,
+  type TermRecipe,
+  type TestRequest,
+  type TestView,
+  type Thread,
+} from '@ceteris/contracts';
+import { createBridge, type Bridge } from '@ceteris/engine-bridge';
+import * as domain from '@ceteris/project';
+import { useSyncExternalStore } from 'react';
+
+/**
+ * Where the main area is. start: the composer for a new project, filed in a group when groupId is set (4.1). settings:
+ * General or one of Help's pages (5.13); entry: the Why page's entry an info link opened.
+ */
+export type Route =
+  | { screen: 'start'; groupId: string | null }
+  | { screen: 'dataset'; dataset: string; step: DatasetStep }
+  | { screen: 'estimand'; threadId: string; step: EstimandStep }
+  | { screen: 'settings'; page: SettingsPage; entry?: string };
+export type SettingsPage = 'general' | 'about' | 'howto' | 'why';
+
+/** The open project: its state, file path (null until first saved), log and the warnings it opened with. */
+export type Session = { project: Project; path: string | null; log: LogEntry[]; warnings: string[] };
+
+/** What the start screen's composer sends: the app picks the track from it (4.1). */
+export type StartInput = { question: string; dataset: DatasetSource | null; groupId: string | null };
+export type DatasetSource = { file: PickedFile } | { sample: SampleName };
+
+/** A working copy a crash left behind, which the app offers to restore (5.11). */
+export type Recoverable = ChannelOutput<'project:recoverable'>[number];
+
+export type EngineStatus =
+  | { state: 'starting' }
+  | ({ state: 'ready' } & InitResult)
+  | { state: 'failed'; message: string };
+
+type State = {
+  route: Route;
+  session: Session | null;
+  /** null until main has answered, so nothing that depends on an empty list shows early. */
+  recent: RecentProject[] | null;
+  archived: string[];
+  /** The groups in the sidebar; archivedGroups: those Archive group took out of it, which Search lists under Archived. */
+  groups: ProjectGroup[];
+  archivedGroups: ProjectGroup[];
+  /** The sidebar's layout as saved; sidebarShown: as on screen, behind it only while a swap's slide waits for its frame. */
+  sidebar: SidebarLayout;
+  sidebarShown: SidebarLayout;
+  recoverable: Recoverable[];
+  /** null until main has answered, so no how-to hint flashes for a returning user. */
+  settings: Settings | null;
+  engine: EngineStatus;
+  /** An action that failed, in main's words, shown until the user dismisses it. */
+  failure: string | null;
+  /** The run on screen in each estimand, by thread id, which Model and Check share; forgotten when the project closes. */
+  shown: Record<string, string>;
+  /** The dataset the engine is reading, so the main area shows the Data step's skeleton until it lands (5.1). */
+  loading: LoadingDataset | null;
+};
+
+/** bytes: the file's size, null for a bundled sample. */
+export type LoadingDataset = { name: string; format: DatasetMeta['format']; bytes: number | null };
+
+const concise: Settings = { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: SIDEBAR_WIDTH.start, projectViews: {} };
+
+const startLayout: SidebarLayout = { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } };
+
+let state: State = {
+  route: { screen: 'start', groupId: null },
+  session: null,
+  recent: null,
+  archived: [],
+  groups: [],
+  archivedGroups: [],
+  sidebar: startLayout,
+  sidebarShown: startLayout,
+  recoverable: [],
+  settings: null,
+  engine: { state: 'starting' },
+  failure: null,
+  shown: {},
+  loading: null,
+};
+const listeners = new Set<() => void>();
+const subscribe = (listener: () => void) => {
+  load();
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+};
+function set(next: Partial<State>) {
+  state = { ...state, ...next };
+  state.route = opened(state.route, state.session);
+  for (const listener of listeners) listener();
+}
+
+/** The one guard on every route to a step: an estimand's later steps open only once its page is complete (4.2, 5.4). */
+function opened(route: Route, session: Session | null): Route {
+  if (route.screen !== 'estimand' || route.step === 'estimand') return route;
+  const thread = session?.project.threads.find((t) => t.id === route.threadId);
+  return !thread || domain.pageComplete(thread) ? route : { ...route, step: 'estimand' };
+}
+const useStore = <T>(select: (current: State) => T): T => useSyncExternalStore(subscribe, () => select(state));
+
+export const useRoute = () => useStore((s) => s.route);
+export const useSession = () => useStore((s) => s.session);
+export const useRecentProjects = () => useStore((s) => s.recent);
+export const useArchived = () => useStore((s) => s.archived);
+export const useGroups = () => useStore((s) => s.groups);
+export const useArchivedGroups = () => useStore((s) => s.archivedGroups);
+export const useSidebarLayout = () => useStore((s) => s.sidebarShown);
+export const useRecoverable = () => useStore((s) => s.recoverable);
+export const useSettings = () => useStore((s) => s.settings ?? concise);
+export const useTipsDone = () => useStore((s) => s.settings?.tipsDone ?? null);
+/** false until main has answered, so nothing saves the defaults over the user's settings. */
+export const useSettingsLoaded = () => useStore((s) => s.settings !== null);
+/** undefined until the settings have loaded, so a dismissed release never shows for a moment. */
+export const useUpdateDismissed = () => useStore((s) => s.settings?.updateDismissed);
+export const useEngineStatus = () => useStore((s) => s.engine);
+export const useFailure = () => useStore((s) => s.failure);
+export const useLoadingDataset = () => useStore((s) => s.loading);
+
+/**
+ * The estimand's run on screen: the one last shown while it is still the estimand's, else the locked run, else the
+ * latest that is no robustness row. Never a run the app made for a row, which is never the main model (5.6, 5.8).
+ */
+function shownOf({ session, shown }: State, threadId: string): Run | null {
+  if (!session) return null;
+  const thread = session.project.threads.find((t) => t.id === threadId);
+  const runs = session.project.runs.filter((r) => r.threadId === threadId && !domain.appMade(session.log, r.id));
+  const rows = new Set(Object.values(thread?.robustness ?? {}).flatMap((row) => row.map((r) => r.runId)));
+  return runs.find((r) => r.id === shown[threadId]) ?? runs.find((r) => r.id === thread?.lockedRunId) ?? runs.findLast((r) => !rows.has(r.id)) ?? runs.at(-1) ?? null;
+}
+export const useShownRun = (threadId: string) => useStore((s) => shownOf(s, threadId));
+export const shownRun = (threadId: string): Run | null => shownOf(state, threadId);
+
+function show(threadId: string, runId: string): void {
+  set({ shown: { ...state.shown, [threadId]: runId } });
+}
+
+/** An error in the user's words: Electron wraps an error from main in its own, and the user needs only main's. */
+export const plainMessage = (error: unknown): string =>
+  (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, '');
+
+const closedListeners = new Set<() => void>();
+/** Calls closed each time the open project closes, before another opens: for what is kept only while one is open. */
+export function onProjectClosed(closed: () => void): void {
+  closedListeners.add(closed);
+}
+
+const api = (): CeterisApi => window.ceteris;
+const now = () => new Date().toISOString();
+const newId = () => crypto.randomUUID();
+
+function current(): Session {
+  if (!state.session) throw new Error('No project is open.');
+  return state.session;
+}
+
+let loading = false;
+// Whether the layout on screen is main's answer, so a failed read's start layout never overwrites the stored one.
+let sidebarRead = false;
+
+/** One read at a time: a change waits for the read in flight, and after a failed one starts another. */
+function reader<T>(read: () => Promise<T>): () => Promise<T> {
+  let reading: Promise<T> | null = null;
+  return () =>
+    (reading ??= read().catch((error: unknown) => {
+      reading = null;
+      throw error;
+    }));
+}
+let settingsSaved: Settings | null = null;
+const readSettings = reader(async () => {
+  const settings = await api().invoke('settings:get');
+  settingsSaved = settings;
+  set({ settings });
+  return settings;
+});
+const readSidebar = reader(async () => {
+  const sidebar = await api().invoke('sidebar:get');
+  sidebarRead = true;
+  set({ sidebar, sidebarShown: sidebar });
+});
+const unread = (what: string, error: unknown) => new Error(`Ceteris couldn’t read your ${what}, so it changed nothing: ${plainMessage(error)}`, { cause: error });
+
+/** Settings, the recent list, groups and crash leftovers, read once when the first screen subscribes, each on its own. */
+function load(): void {
+  if (loading) return;
+  loading = true;
+  api().on('app:closeRequested', () => void quit());
+  readSettings().then(() => {
+    void pruneViews().catch(actions.fail);
+  }, actions.fail);
+  readSidebar().catch(actions.fail);
+  api().invoke('project:recoverable').then((recoverable) => {
+    set({ recoverable });
+  }, actions.fail);
+  void refreshLibrary();
+}
+
+// Whether the recent list on screen is main's answer, not the empty stand-in a failed read leaves.
+let libraryRead = false;
+
+async function refreshLibrary(): Promise<void> {
+  try {
+    const [recent, archived, groups] = await Promise.all([api().invoke('project:recent'), api().invoke('project:archived'), api().invoke('groups:list')]);
+    set({ recent, archived, groups: groups.filter((g) => !g.archived), archivedGroups: groups.filter((g) => g.archived) });
+    libraryRead = true;
+    await pruneViews();
+  } catch (error) {
+    set({ recent: state.recent ?? [] });
+    actions.fail(error);
+  }
+}
+
+/** Runs each job once every earlier one in its queue is done, whether or not it failed. */
+function queue(): <T>(job: () => Promise<T>) => Promise<T> {
+  let last: Promise<unknown> = Promise.resolve();
+  return (job) => {
+    const next = last.then(job);
+    last = next.catch(() => undefined);
+    return next;
+  };
+}
+const queued = queue();
+// Opening, starting and archiving close the open project first, one at a time, so none is left half open by the next.
+const queuedOpen = queue();
+const queuedSettings = queue();
+
+/**
+ * Views of projects the library no longer lists go, however they left it (forgotten, deleted, replaced by main, or before
+ * this run); the open project's always stays. Only on a library main answered, and nothing is written when none goes.
+ */
+async function pruneViews(): Promise<void> {
+  if (!state.settings || !state.recent || !libraryRead) return;
+  const listed = new Set([...state.recent.map((r) => r.id), state.session?.project.id]);
+  const views = Object.entries(state.settings.projectViews);
+  const kept = views.filter(([id]) => listed.has(id));
+  if (kept.length < views.length) await actions.setSettings({ projectViews: Object.fromEntries(kept) });
+}
+const queuedSidebar = queue();
+
+/**
+ * Makes a change to the open project once every earlier one is done, from the state they left: its entries are
+ * appended first, then the session takes it and the working copy autosaves it, so a failed append leaves no trace.
+ */
+function persist<C extends domain.Change>(change: (project: Project) => C): Promise<C> {
+  return queued(() => save(change(current().project)));
+}
+
+/**
+ * persist's body, for a job already in the queue. The log is the record: a change stands once its entries are on disk,
+ * and what the log decides reopens from the log (enter), so a failed project write after them never contradicts it.
+ */
+async function save<C extends domain.Change>(next: C): Promise<C> {
+  if (next.entries.length > 0) await api().invoke('project:appendLog', { projectId: next.project.id, entries: next.entries });
+  const session = current();
+  set({ session: { ...session, project: next.project, log: [...session.log, ...next.entries] } });
+  if (next.project !== session.project) {
+    unwritten = true;
+    await api().invoke('project:write', { project: next.project });
+    unwritten = false;
+  }
+  return next;
+}
+
+/** Set while the latest of this session's project writes failed: its changes are in the session alone. */
+let unwritten = false;
+
+async function edit(change: (project: Project) => Project): Promise<void> {
+  await persist((project) => ({ project: change(project), entries: [] }));
+}
+
+/** The blocks and recipes behind each hash the engine answered this session, newest last, so a lost frame can be rebuilt. */
+const applied = { pipelines: new Map<string, CleanBlock[]>(), recipes: new Map<string, TermRecipe[]>() };
+function remember<T>(kept: Map<string, T>, hash: string, value: T): void {
+  kept.delete(hash);
+  kept.set(hash, value);
+  // shortcut: the last 48 of each, well past the engine's 8 frames; raise it if a step asks for older ones.
+  for (const old of kept.keys()) if (kept.size > 48) kept.delete(old);
+}
+
+let booted: { bridge: Bridge; ready: Promise<InitResult> } | undefined;
+
+/** The app's one engine behind the rule-5 bridge, booted on first use. Only actions.lock and actions.promote reveal. */
+function boot(): { bridge: Bridge; ready: Promise<InitResult> } {
+  if (booted) return booted;
+  const bridge = createBridge({
+    restore: {
+      async dataset(hash) {
+        const { project } = current();
+        const { meta } = domain.datasetOf(project, hash);
+        const bytes = await api().invoke('project:readData', { projectId: project.id, hash });
+        // A sample is the bundled CSV's bytes, kept in data/ like any loaded file, so a newer bundle can't change it.
+        return { type: 'loadDataset', payload: { name: meta.name, format: meta.format === 'sample' ? 'csv' : meta.format, bytes } };
+      },
+      pipeline(key) {
+        const { project } = current();
+        // A run's frame comes from its snapshots; any other frame from a pipeline applied this session.
+        const clean = project.pipelines[key.pipeline] ?? applied.pipelines.get(key.pipeline);
+        const terms = project.recipes[key.recipes] ?? applied.recipes.get(key.recipes);
+        if (!clean || !terms) return Promise.reject(new Error('Ceteris no longer holds this cleaned data; open the step again to rebuild it.'));
+        return Promise.resolve({ clean, terms });
+      },
+    },
+    appendLook: async (entry) => {
+      await persist((project) => ({ project, entries: [entry] }));
+    },
+    record: (runId, results) => api().invoke('project:recordResults', { projectId: current().project.id, runId, results }),
+  });
+  const ready = bridge.request('init', {});
+  ready.then(
+    (result) => {
+      set({ engine: { state: 'ready', ...result } });
+    },
+    (error: unknown) => {
+      set({ engine: { state: 'failed', message: error instanceof Error ? error.message : String(error) } });
+    },
+  );
+  return (booted = { bridge, ready });
+}
+
+const theBridge = () => boot().bridge;
+
+/** The library versions the engine reported, which a project file records and opening one compares (5.11). */
+const versions = async () => (await boot().ready).versions;
+
+/** Requests rule 5 never hides: rows, summary, health check, diagnose and the rest. Runs go through the actions. */
+export const engine: Pick<Bridge, 'request' | 'cancel'> & { start(): void } = {
+  /** Boots the engine now, so it is ready before a step asks; any request boots it too. */
+  start() {
+    theBridge();
+  },
+  async request(type, payload) {
+    const result = await theBridge().request(type, payload);
+    if (type === 'applyPipeline') {
+      const { clean, terms } = payload as Parameters<typeof engine.request<'applyPipeline'>>[1];
+      const { pipelineHash, recipeHash } = result as Awaited<ReturnType<typeof engine.request<'applyPipeline'>>>;
+      remember(applied.pipelines, pipelineHash, clean);
+      remember(applied.recipes, recipeHash, terms);
+    }
+    return result;
+  },
+  cancel() {
+    booted?.bridge.cancel();
+  },
+};
+
+/** A dataset read by the engine, with the bytes and file name the project keeps in data/. */
+async function read(source: DatasetSource): Promise<{ meta: DatasetMeta; bytes: Uint8Array<ArrayBuffer>; name: string }> {
+  if ('file' in source) {
+    const { name, format, bytes } = source.file;
+    return { meta: await engine.request('loadDataset', { name, format, bytes }), bytes, name };
+  }
+  const { meta, bytes } = await engine.request('loadSample', { name: source.sample });
+  return { meta, bytes, name: `${source.sample}.csv` };
+}
+
+const loads: LoadingDataset[] = [];
+
+/** Shows the Data step's skeleton while any load runs, the latest one's, until each has landed or failed (5.1). */
+async function loadingWhile<T>(source: DatasetSource, load: () => Promise<T>): Promise<T> {
+  const shown: LoadingDataset = 'file' in source ? { ...source.file, bytes: source.file.bytes.length } : { name: SAMPLES[source.sample].label, format: 'sample', bytes: null };
+  loads.push(shown);
+  set({ loading: shown });
+  try {
+    return await load();
+  } finally {
+    loads.splice(loads.indexOf(shown), 1);
+    set({ loading: loads.at(-1) ?? null });
+  }
+}
+
+/** analysis.py, regenerated on every save (5.10); a project still saves when the engine can't write it. */
+async function script(project: Project): Promise<string> {
+  try {
+    return (await engine.request('exportPython', { project })).script;
+  } catch (error) {
+    // Python ends a line at \r\n, \r or \n, so each line of the message is commented, or its text would run.
+    const note = `Ceteris couldn't write this script: ${error instanceof Error ? error.message : String(error)}`;
+    return `${note.split(/\r\n|\r|\n/).map((line) => `# ${line}`).join('\n')}\n`;
+  }
+}
+
+/** Where an opened project lands: place, while that step is still reached, else the furthest step it reached (section 10). */
+function landing(project: Project, place: ProjectPlace | null): Route {
+  if (place?.screen === 'dataset' && project.reached[place.dataset]?.includes(place.step)) return place;
+  const thread = place?.screen === 'estimand' ? project.threads.find((t) => t.id === place.threadId) : undefined;
+  if (place?.screen === 'estimand' && thread && (place.step === 'estimand' || thread.reached.includes(place.step))) return place;
+  return furthest(project);
+}
+
+/** The furthest step reached in its latest estimand, else in its latest dataset. */
+function furthest(project: Project): Route {
+  const thread = project.threads.at(-1);
+  if (thread) return { screen: 'estimand', threadId: thread.id, step: estimandStep.options.findLast((s) => thread.reached.includes(s)) ?? 'estimand' };
+  const hash = project.datasets.at(-1)?.meta.hash;
+  const reached = hash === undefined ? [] : (project.reached[hash] ?? []);
+  if (hash) return { screen: 'dataset', dataset: hash, step: datasetStep.options.findLast((s) => reached.includes(s)) ?? 'data' };
+  return { screen: 'start', groupId: null };
+}
+
+/** Counts each project opened or closed, so work begun in one never lands in the next. */
+let sessions = 0;
+/** The session the last close ended and its project, so a rename queued behind that close still reaches it. */
+let closed: { session: number; projectId: string } | null = null;
+/** Set when a quit couldn't close the project, so asking again quits; a close that goes through clears it. */
+let quitFailed = false;
+
+const lostWarning = (lost: number) => {
+  const [models, them] = lost === 1 ? ['1 model estimated then is', 'it'] : [`${String(lost)} models estimated then are`, 'them'];
+  return `The last changes before Ceteris failed to save this project weren’t kept: ${models} in its log but not in the project. Estimate ${them} again on Model to have ${them} back.`;
+};
+
+/** Opens saved at route, or where its place lands once the log has decided its locks. */
+function enter(saved: OpenedProject, route?: Route): void {
+  sessions++;
+  // A run's lookedAt and each estimand's lock are what the log says, so a project write that failed after its entries
+  // reached the log reopens as the log has it (rule 2, rule 6).
+  const looked = saved.log.reduce((p, e) => (e.type === 'look' ? domain.markLooked(p, e) : p), saved.project);
+  const held = new Set(looked.runs.map((r) => r.id));
+  // A lock on a run whose writes all failed is no lock: the project can't show that model, nor put an earlier one in its place.
+  const lockOn = (thread: Thread, { lockedRunId, lockLog }: ReturnType<typeof domain.locks>): Thread =>
+    lockedRunId !== null && held.has(lockedRunId) ? { ...thread, lockLog, lockedRunId, reached: domain.lockedSteps(thread.reached) } : { ...thread, lockLog, lockedRunId: null };
+  const project = { ...looked, threads: looked.threads.map((t) => lockOn(t, domain.locks(saved.log, t.id))) };
+  const lost = new Set(saved.log.flatMap((e) => (e.type === 'run' && !held.has(e.runId) ? [e.runId] : []))).size;
+  const warnings = lost === 0 ? saved.warnings : [...saved.warnings, lostWarning(lost)];
+  const opened = { ...saved, project, warnings };
+  theBridge().open(project, opened.log);
+  set({ session: opened, route: route ?? landing(project, saved.place), recoverable: state.recoverable.filter((r) => r.projectId !== opened.project.id) });
+  void refreshLibrary();
+}
+
+/** A close whose working-copy write failed after a change's own write had failed: that change is in the session alone. */
+class UnsavedError extends Error {}
+
+/**
+ * Closes the open project once every change before it has reached the working copy; it never asks (5.11). A failed
+ * write of the working copy or the file keeps it open. Closing again, or with none open, does nothing.
+ */
+async function close(): Promise<void> {
+  if (!state.session) return;
+  const closing = sessions;
+  // The step open as it closes, which reopening returns to (section 10).
+  const { route } = state;
+  const place = route.screen === 'dataset' || route.screen === 'estimand' ? route : null;
+  await queued(async () => {
+    if (closing !== sessions) return;
+    const { project, path } = current();
+    // A change whose own write failed after its entries is in the session alone, and main packs the working copy.
+    await api().invoke('project:write', { project }).catch((error: unknown) => {
+      throw unwritten ? new UnsavedError(plainMessage(error), { cause: error }) : error;
+    });
+    unwritten = false;
+    const file = path === null ? null : { analysis: await script(project), versions: await versions() };
+    await api().invoke('project:close', { projectId: project.id, file, place });
+    closed = { session: closing, projectId: project.id };
+    quitFailed = false;
+    sessions++;
+    set({ session: null, shown: {}, route: { screen: 'start', groupId: null } });
+    for (const listener of closedListeners) listener();
+  });
+  void refreshLibrary();
+}
+
+/** How long a quit waits on the work queued before its close (the engine, a Save dialog) before it says so (5.11). */
+const QUIT_WAIT_MS = 20_000;
+/** Set while a quit's close is still waiting past QUIT_WAIT_MS, so asked again the app quits without waiting again. */
+let stalled = false;
+
+/**
+ * Quitting closes the open project as Close does. When its file can't be written the app stays open to say so; past
+ * QUIT_WAIT_MS it says so and quits once the close is done. Asked again, it quits, keeping the working copy (5.11).
+ */
+async function quit(): Promise<void> {
+  try {
+    if (!stalled) await closeWithin(QUIT_WAIT_MS);
+  } catch (error) {
+    if (!quitFailed) {
+      quitFailed = true;
+      actions.fail(error);
+      return;
+    }
+  }
+  await api().invoke('app:quit');
+}
+
+const unclosed = (error: unknown) =>
+  new Error(
+    `${plainMessage(error)} Quit again to leave it: ${error instanceof UnsavedError ? 'the changes since Ceteris last saved this project aren’t in its working copy, so they are lost.' : 'Ceteris keeps your work and offers it back when it next opens.'}`,
+  );
+
+/**
+ * Closes once the project starting or opening and every change before it are done. Past ms it rejects with the stall,
+ * and the close carries on: done, the app quits; failed, it says why.
+ */
+function closeWithin(ms: number): Promise<void> {
+  const closing = (async () => {
+    // A project still starting or opening is open once its turn is done, so the close waits for it.
+    await queuedOpen(() => Promise.resolve());
+    await queued(() => Promise.resolve());
+    await close();
+  })();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      stalled = true;
+      reject(
+        new Error(
+          `Ceteris has waited ${String(ms / 1000)} seconds for earlier work to finish (the engine, or a Save dialog still open), so this project isn’t closed yet. Ceteris quits once it is; quit again to leave now: Ceteris keeps every change it saved and offers it back when it next opens; a change still waiting then is lost.`,
+        ),
+      );
+      closing
+        .then(
+          () => {
+            stalled = false;
+            return api().invoke('app:quit');
+          },
+          (error: unknown) => {
+            stalled = false;
+            actions.fail(unclosed(error));
+          },
+        )
+        .catch(actions.fail);
+    }, ms);
+    closing.then(
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(unclosed(error));
+      },
+    );
+  });
+}
+
+/** Holds the run in the bridge, refitting it after a reopen, then reveals it: the look is logged before any number shows. */
+async function reveal(runId: string): Promise<RunView> {
+  await theBridge().estimate(current().project, runId);
+  const view = await theBridge().reveal(runId);
+  const look = current().log.find((e): e is LookEntry => e.type === 'look' && e.runId === runId);
+  if (look && current().project.runs.find((r) => r.id === runId)?.lookedAt === undefined) await edit((project) => domain.markLooked(project, look));
+  return view;
+}
+
+/** A new project from the start screen's composer, on the track its input picks (4.1). */
+async function started({ question, dataset, groupId }: StartInput): Promise<void> {
+  const text = question.trim();
+  if (!text && !dataset) throw new Error('Type a question or attach a dataset to start.');
+  const loaded = dataset && (await read(dataset));
+  await queuedOpen(async () => {
+    await close();
+    const threadId = newId();
+    // One turn on the write queue from creation to the first change, so a quit in between closes the project whole.
+    await queued(async () => {
+      const at = now();
+      // Named after its first dataset or estimand (4.1); with both at once, the question says more.
+      const name = text || (loaded ? loaded.meta.name.replace(/\.(csv|xlsx|xls|dta)$/i, '') : '');
+      const project = domain.createProject({ id: newId(), name, track: loaded ? 'data-first' : 'question-first', now: at });
+      await api().invoke('project:create', { project, groupId });
+      if (loaded) await api().invoke('project:addData', { projectId: project.id, hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes });
+      enter({ project, path: null, log: [], warnings: [], place: null }, state.route);
+      const added = loaded ? domain.addDataset(project, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }) : { project, entries: [] };
+      if (!text) return save(added);
+      const asked = domain.newEstimand(added.project, { threadId, text, dataset: loaded ? loaded.meta.hash : null, now: at });
+      return save({ project: asked.project, entries: [...added.entries, ...asked.entries] });
+    });
+    actions.navigate(loaded ? { screen: 'dataset', dataset: loaded.meta.hash, step: 'data' } : { screen: 'estimand', threadId, step: 'estimand' });
+  });
+}
+
+export const actions = {
+  navigate(route: Route): void {
+    set({ route });
+  },
+
+  showRun: show,
+
+  async start(input: StartInput): Promise<void> {
+    if (input.dataset) await loadingWhile(input.dataset, () => started(input));
+    else await started(input);
+  },
+
+  /**
+   * Import project, or a project from the sidebar or Search: path null asks for the file first. groupId files it there,
+   * and without one it keeps its group; place: the step to open it at, instead of where it was left.
+   */
+  async openProject(path: string | null, { groupId = null, place }: { groupId?: string | null; place?: ProjectPlace } = {}): Promise<void> {
+    const file = path ?? (await api().invoke('project:pick'));
+    if (file === null) return;
+    await queuedOpen(async () => {
+      await close();
+      const opened = await api().invoke('project:open', { path: file, groupId, versions: await versions() });
+      enter({ ...opened, place: place ?? opened.place });
+    });
+  },
+
+  /** A .ctrs file the operating system asked to open, as Import project opens one: main keeps its path, by request. */
+  async openRequested(request: string): Promise<void> {
+    await queuedOpen(async () => {
+      let running: InitResult['versions'];
+      try {
+        await close();
+        running = await versions();
+      } catch (error) {
+        await api().invoke('app:openDropped', { request });
+        throw error;
+      }
+      const opened = await api().invoke('app:openRequested', { request, versions: running });
+      enter(opened);
+    });
+  },
+
+  /** Opens a project from its working copy: a crash's leftover, or one with no file; place as for openProject. */
+  async restoreProject(projectId: string, { place }: { place?: ProjectPlace } = {}): Promise<void> {
+    await queuedOpen(async () => {
+      await close();
+      const opened = await api().invoke('project:restore', { projectId });
+      enter({ ...opened, place: place ?? opened.place });
+    });
+  },
+
+  /** A project from the sidebar or Search: from its file, or from its working copy when it has none (5.11). */
+  openListed: ({ id, path }: { id: string; path: string | null }, options?: { place?: ProjectPlace }): Promise<void> =>
+    path === null ? actions.restoreProject(id, options) : actions.openProject(path, options),
+
+  /** as: always ask where, for Save As; saved as another file, the project carries on under that file's new id. */
+  async saveProject(as: boolean): Promise<void> {
+    await queued(async () => {
+      const { project } = current();
+      const [analysis, running] = await Promise.all([script(project), versions()]);
+      const saved = await api().invoke('project:save', { projectId: project.id, as, analysis, versions: running });
+      const session = current();
+      if (saved) set({ session: { ...session, project: { ...session.project, id: saved.projectId }, path: saved.path } });
+    });
+    await refreshLibrary();
+  },
+
+  /** The replication package (5.10): main zips the working copy's data and log with projectId's report and analysis.py. */
+  async exportPackage(projectId: string, report: string): Promise<string | null> {
+    const still = () => {
+      const { project } = current();
+      if (project.id !== projectId) throw new Error('The project this report came from is no longer open, so no replication package was saved.');
+      return project;
+    };
+    const [analysis, running] = await Promise.all([script(still()), versions()]);
+    return queued(() => api().invoke('project:exportPackage', { projectId: still().id, report, analysis, versions: running }));
+  },
+
+  /** The warnings the project opened with stay dismissed while it is open, on every step. */
+  dismissWarnings(): void {
+    set({ session: { ...current(), warnings: [] } });
+  },
+
+  async closeProject(): Promise<void> {
+    await close();
+  },
+
+  /** Renames the open project; one whose close was queued first is renamed by its id once it is closed. */
+  renameProject(name: string): Promise<void> {
+    const opened = sessions;
+    return queued(async () => {
+      if (sessions === opened) {
+        await save({ project: domain.renameProject(current().project, name), entries: [] });
+        return;
+      }
+      if (closed?.session !== opened) throw new Error('No project is open.');
+      await api().invoke('project:rename', { projectId: closed.projectId, name });
+      await refreshLibrary();
+    });
+  },
+
+  async renameListedProject(projectId: string, name: string): Promise<void> {
+    await api().invoke('project:rename', { projectId, name });
+    await refreshLibrary();
+  },
+
+  async forgetProject(projectId: string): Promise<void> {
+    await api().invoke('project:forget', { projectId });
+    await refreshLibrary();
+  },
+
+  /** Delete project…, for a project with no file: main asks first, and only a Delete there removes it. */
+  async deleteProject(projectId: string): Promise<void> {
+    if (await api().invoke('project:delete', { projectId })) await refreshLibrary();
+  },
+
+  /** Archiving the open project closes it first, as Close does, so every change reaches its file (4.1). */
+  async archiveProject(projectId: string, archived: boolean): Promise<void> {
+    await queuedOpen(async () => {
+      if (archived && state.session?.project.id === projectId) await close();
+      await api().invoke('project:archive', { projectId, archived });
+    });
+    await refreshLibrary();
+  },
+
+  async archiveGroup(groupId: string, archived: boolean): Promise<void> {
+    await queuedOpen(async () => {
+      const openId = state.session?.project.id;
+      // Main's list, not the sidebar's cached one, which a move just made may not have reached.
+      if (archived && openId !== undefined && (await api().invoke('groups:list')).find((g) => g.id === groupId)?.projects.includes(openId)) await close();
+      await api().invoke('groups:archive', { groupId, archived });
+    });
+    await refreshLibrary();
+  },
+
+  async revealProject(projectId: string): Promise<void> {
+    await api().invoke('project:reveal', { projectId });
+  },
+
+  /**
+   * Saves the layout at once; show puts it on screen, at once unless the caller holds that for a slide's frame. A layout
+   * main fails to keep goes back, on screen too. Waits for the layout to be read, as setSettings does.
+   */
+  async setSidebarLayout(change: Partial<SidebarLayout>, show = (flip: () => void) => { flip(); }): Promise<void> {
+    if (!sidebarRead) await readSidebar().catch((error: unknown) => { throw unread('sidebar layout', error); });
+    const before = state.sidebar;
+    const sidebar = { ...before, ...change };
+    set({ sidebar });
+    const saved = queuedSidebar(() => api().invoke('sidebar:set', sidebar));
+    // The latest layout asked for, which a change made while this one waited for its frame has moved past.
+    show(() => { set({ sidebarShown: state.sidebar }); });
+    try {
+      await saved;
+    } catch (error) {
+      if (state.sidebar === sidebar) set({ sidebar: before, sidebarShown: before });
+      throw error;
+    }
+  },
+
+  async createGroup(name: string): Promise<ProjectGroup> {
+    const group = await api().invoke('groups:create', { name });
+    await refreshLibrary();
+    return group;
+  },
+
+  async renameGroup(groupId: string, name: string): Promise<void> {
+    await api().invoke('groups:rename', { groupId, name });
+    await refreshLibrary();
+  },
+
+  async deleteGroup(groupId: string): Promise<void> {
+    await api().invoke('groups:delete', { groupId });
+    await refreshLibrary();
+  },
+
+  async moveToGroup(projectId: string, groupId: string | null): Promise<void> {
+    await api().invoke('groups:move', { projectId, groupId });
+    await refreshLibrary();
+  },
+
+  /**
+   * Takes the change at once onto the settings as they are now, so changes close together all stick, then saves it; one
+   * main fails to save goes back, unless a later change is on top of it, whose own write decides.
+   * Waits for the settings to be read, reading them again after a failed read, so the defaults never overwrite them.
+   */
+  async setSettings(change: Partial<Settings> | ((now: Settings) => Partial<Settings>)): Promise<void> {
+    const read = state.settings ?? (await readSettings().catch((error: unknown) => { throw unread('settings', error); }));
+    // A change that waited with this one may have landed first, on the settings the read set.
+    const now = state.settings ?? read;
+    const settings = { ...now, ...(typeof change === 'function' ? change(now) : change) };
+    set({ settings });
+    try {
+      await queuedSettings(async () => {
+        await api().invoke('settings:set', settings);
+        settingsSaved = settings;
+      });
+    } catch (error) {
+      if (state.settings === settings) set({ settings: settingsSaved });
+      throw error;
+    }
+  },
+
+  /** Retires a how-to hint when its action first happens; retiring it again, or before the settings are read, does nothing. */
+  async retireTip(id: string): Promise<void> {
+    const tipsDone = state.settings?.tipsDone;
+    if (tipsDone && !tipsDone.includes(id)) await actions.setSettings({ tipsDone: [...tipsDone, id] });
+  },
+
+  /** Shows a failed action where the user is looking, until dismissed. */
+  fail: (error: unknown): void => {
+    set({ failure: plainMessage(error) });
+  },
+
+  dismissFailure: (): void => {
+    set({ failure: null });
+  },
+
+  /**
+   * Loads another dataset, comparing its rows with each of the project's both ways (5.4); the same file twice is the same
+   * dataset. Answers its hash, or null when another project opened while it loaded, which it then leaves alone.
+   */
+  addDataset: (source: DatasetSource): Promise<string | null> =>
+    loadingWhile(source, async () => {
+      const session = sessions;
+      const { meta, bytes, name } = await read(source);
+      if (session !== sessions) return null;
+      const { project } = current();
+      if (!project.datasets.some((d) => d.meta.hash === meta.hash)) {
+        const share = async (a: string, b: string) => (await engine.request('compareRows', { a, b })).share;
+        const overlap = await Promise.all(
+          project.datasets.map(async ({ meta: { hash } }) => ({ with: hash, share: await share(meta.hash, hash), reverse: await share(hash, meta.hash) })),
+        );
+        if (session !== sessions) return null;
+        await api().invoke('project:addData', { projectId: project.id, hash: meta.hash, name, bytes });
+        await persist((latest) => domain.addDataset(latest, { dataset: { meta, clean: [], terms: [], overlap, recipeHistory: [] }, now: now() }));
+      }
+      actions.navigate({ screen: 'dataset', dataset: meta.hash, step: 'data' });
+      return meta.hash;
+    }),
+
+  /**
+   * Logs each Clean block that changed as a sample change, and answers what the engine said of the pipeline (5.2).
+   * update runs on the pipeline as the queue reaches it, so a change queued earlier is never undone.
+   */
+  changeClean: (dataset: string, update: (clean: CleanBlock[]) => CleanBlock[]): Promise<PipelineResult> =>
+    queued(async () => {
+      const at = now();
+      const clean = update(domain.datasetOf(current().project, dataset).clean);
+      const change = (project: Project, pipelineHash: string) => domain.changeClean(project, { dataset, clean, pipelineHash, now: at });
+      // The recipes follow the columns the new pipeline renames, so the engine builds them as the project will hold them.
+      const { terms } = domain.datasetOf(change(current().project, '').project, dataset);
+      const applied = await engine.request('applyPipeline', { dataset, clean, terms });
+      await save(change(current().project, applied.pipelineHash));
+      return applied;
+    }),
+
+  /** change runs on the dataset's terms as the queue reaches it, so an edit queued earlier is never undone. */
+  changeTerms: (dataset: string, change: (terms: TermRecipe[]) => TermRecipe[]): Promise<void> =>
+    edit((project) => domain.changeTerms(project, { dataset, terms: change(domain.datasetOf(project, dataset).terms) })),
+
+  /** A built variable's recipe changed: saved as a new recipe, so earlier runs keep theirs (5.5). */
+  changeRecipe: (dataset: string, from: string, recipe: TermRecipe): Promise<void> => edit((project) => domain.changeRecipe(project, { dataset, from, recipe })),
+
+  /** A loaded column renamed from its details card: a Rename block in Clean, and the recipes built on it follow (5.2, 5.5). */
+  async renameColumn(dataset: string, column: string, to: string): Promise<void> {
+    const [blockId, at] = [newId(), now()];
+    const rename = (project: Project, pipelineHash: string) => domain.renameColumn(project, { dataset, column, to, blockId, pipelineHash, now: at });
+    const { clean, terms } = domain.datasetOf(rename(current().project, '').project, dataset);
+    const { pipelineHash } = await engine.request('applyPipeline', { dataset, clean, terms });
+    await persist((project) => rename(project, pipelineHash));
+  },
+
+  /** A column's type, set on Data (5.1): a log names the variable it is the log of. It changes no data and no run. */
+  setColumnType: (dataset: string, column: string, type: domain.ColumnType): Promise<void> =>
+    edit((project) => domain.setColumnType(project, { dataset, column, type })),
+
+  /** What a column is built from, named on Data (5.1); null clears it. It changes no data and no run. */
+  setColumnRecipe: (dataset: string, column: string, recipe: ColumnRecipe | null): Promise<void> =>
+    edit((project) => domain.setColumnRecipe(project, { dataset, column, recipe })),
+
+  /** The Estimand page's Add a term (5.4): column is built from input too, keeping its type and form. */
+  addBuiltFrom: (dataset: string, column: string, input: string): Promise<void> => edit((project) => domain.addBuiltFrom(project, { dataset, column, input })),
+
+  /** Where the dataset came from (5.1); blank removes it. */
+  setSource: (dataset: string, source: string): Promise<void> => edit((project) => domain.setSource(project, { dataset, source })),
+
+  /** A column's plain-English description (5.1), from its details card; it changes no data and no run. */
+  describeColumn: (dataset: string, column: string, description: string): Promise<void> =>
+    edit((project) => domain.describeColumn(project, { dataset, column, description })),
+
+  async newEstimand(text: string, dataset: string | null): Promise<void> {
+    const threadId = newId();
+    await persist((project) => domain.newEstimand(project, { threadId, text, dataset, now: now() }));
+    actions.navigate({ screen: 'estimand', threadId, step: 'estimand' });
+  },
+
+  /** Copies the estimand onto another dataset by variable name; its page asks for any the dataset lacks (5.4). */
+  async askOnAnotherDataset(threadId: string, dataset: string): Promise<void> {
+    const copy = newId();
+    await persist((project) => domain.askOnAnotherDataset(project, { from: threadId, threadId: copy, dataset, rename: {}, now: now(), newId }));
+    actions.navigate({ screen: 'estimand', threadId: copy, step: 'estimand' });
+  },
+
+  async pickDataset(threadId: string, dataset: string): Promise<void> {
+    await persist((project) => domain.pickDataset(project, { threadId, dataset, now: now() }));
+  },
+
+  /**
+   * After the first estimate, a new outcome, variable of interest or reading starts a new estimand with its own expected
+   * sign, history and lock, and opens its page (5.4); the expected sign itself can't change.
+   */
+  async editEstimand(threadId: string, estimand: Estimand): Promise<void> {
+    const { project } = current();
+    const { estimand: before, dataset } = domain.threadOf(project, threadId);
+    const same = domain.sameRef(before.outcome, estimand.outcome) && domain.sameRef(before.focus, estimand.focus) && before.reading === estimand.reading;
+    if (!domain.estimated(project, threadId) || same) {
+      await persist((latest) => domain.editEstimand(latest, { threadId, estimand, now: now() }));
+      return;
+    }
+    const fresh = newId();
+    await persist((latest) => {
+      const created = domain.newEstimand(latest, { threadId: fresh, text: estimand.text, dataset, now: now() });
+      const filled = domain.editEstimand(created.project, { threadId: fresh, estimand: { ...estimand, expected: null }, now: now() });
+      return { project: filled.project, entries: [...created.entries, ...filled.entries] };
+    });
+    actions.navigate({ screen: 'estimand', threadId: fresh, step: 'estimand' });
+  },
+
+  /** Opens the step a Next button leads to, adding it to the sidebar's reached steps (4.2). */
+  async reach(route: Exclude<Route, { screen: 'start' | 'settings' }>): Promise<void> {
+    const target = route.screen === 'dataset' ? { dataset: route.dataset, step: route.step } : { threadId: route.threadId, step: route.step };
+    actions.navigate(route);
+    await edit((project) => domain.reach(project, target));
+  },
+
+  /**
+   * Runs, through the bridge: an existing run of this model whose data hasn't changed as 5.5 compares it reopens, with no
+   * new run and no new look (5.10), except that one the app made for a standard robustness row becomes the user's, as a new
+   * run would (5.10). Estimating never unlocks: Model unlocks a locked estimand when its equation or data changes. warnings:
+   * the engine's notes on the built terms, such as rows a log left out (5.5); reopened: an existing run came back.
+   */
+  async estimate(threadId: string, spec: ModelSpec, parentId?: string): Promise<{ run: Run; view: RunView; warnings: string[]; reopened: boolean }> {
+    const { dataset } = domain.threadOf(current().project, threadId);
+    if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
+    const own = domain.datasetOf(current().project, dataset);
+    const { clean, terms } = own;
+    const { pipelineHash, recipeHash, warnings } = await engine.request('applyPipeline', { dataset, clean, terms });
+    const key = { threadId, spec, pipelineHash, recipeHash };
+    const existing = domain.findRunNow(current().project, own, threadId, spec);
+    if (existing && !domain.appMade(current().log, existing.id)) {
+      const view = await theBridge().estimate(current().project, existing.id);
+      show(threadId, existing.id);
+      return { run: existing, view, warnings, reopened: true };
+    }
+
+    const fresh: Run = { id: newId(), createdAt: now(), ...key, ...(parentId !== undefined && { parentId }), tests: [] };
+    const run = existing ?? fresh;
+    // Fitted before it is recorded, since its observation count decides the estimand's small-sample rule (rule 10).
+    const { n } = await theBridge().estimate(existing ? current().project : domain.addRun(current().project, { run, clean, terms, now: run.createdAt }).project, run.id);
+    const { project, wasSmall } = await persist((latest) => ({
+      ...(existing ? domain.claimRun(latest, { runId: run.id, n, now: now() }) : domain.recordRun(latest, { run, clean, terms, n, now: run.createdAt })),
+      wasSmall: domain.threadOf(latest, threadId).smallSample,
+    }));
+    // The rule just switched on: every run of the estimand is refit under it, its tests with it (rule 10, 5.11). Queued,
+    // so a save or close waits for the refits; one that fails leaves the others refit.
+    if (!wasSmall && domain.threadOf(project, threadId).smallSample) {
+      await queued(async () => {
+        const errors: unknown[] = [];
+        for (const other of project.runs) if (other.threadId === threadId) await theBridge().estimate(current().project, other.id).catch((error: unknown) => errors.push(error));
+        if (errors.length > 0) throw errors[0];
+      });
+    }
+    show(threadId, run.id);
+    return { run, view: await theBridge().estimate(current().project, run.id), warnings, reopened: false };
+  },
+
+  /**
+   * A robustness alternative to lockedId, the locked model (5.8): estimated on its own snapshots under the estimand's
+   * small-sample rule as it stands. It never switches the rule on nor refits another run (rule 2, rule 10); an existing
+   * run with the same spec and snapshots reopens. standard: the app makes it for a standard row, which the log records.
+   * null, with nothing kept, once lockedId is no longer the locked model.
+   */
+  async estimateAlternative(threadId: string, lockedId: string, spec: ModelSpec, standard?: true): Promise<Run | null> {
+    const stale = (project: Project) => domain.threadOf(project, threadId).lockedRunId !== lockedId;
+    if (stale(current().project)) return null;
+    const locked = current().project.runs.find((r) => r.id === lockedId);
+    if (!locked) throw new Error(`The project has no run ${lockedId}.`);
+    const { pipelineHash, recipeHash } = locked;
+    const clean = current().project.pipelines[pipelineHash];
+    const terms = current().project.recipes[recipeHash];
+    if (!clean || !terms) throw new Error('The project has lost the snapshots of the locked model’s Clean pipeline or term recipes, so no row can be estimated on its data.');
+    const key = { threadId, spec, pipelineHash, recipeHash };
+    const existing = domain.findRun(current().project, key);
+    if (existing) return existing;
+    const fresh: Run = { id: newId(), createdAt: now(), ...key, parentId: locked.id, tests: [] };
+    // Fitted before it is recorded, so a model the engine refuses leaves no run behind.
+    await theBridge().estimate(domain.addRun(current().project, { run: fresh, clean, terms, now: fresh.createdAt }).project, fresh.id);
+    const added = await persist((latest) =>
+      stale(latest) ? { project: latest, entries: [], run: null } : domain.addRun(latest, { run: fresh, clean, terms, now: fresh.createdAt, standard }),
+    );
+    return added.run;
+  },
+
+  runView: (runId: string): Promise<RunView> => theBridge().estimate(current().project, runId),
+
+  /** Rule 5's hidden set for the run, as the bridge masks it, which no test or control list outside Result offers (5.1). */
+  hidden: (runId: string): Promise<Set<string>> => theBridge().hidden(current().project, runId),
+
+  async runTest(runId: string, test: TestRequest): Promise<TestView> {
+    const view = await theBridge().test(current().project, runId, test);
+    // A test the run already holds is read, not written again.
+    const stored = current().project.runs.find((r) => r.id === runId)?.tests.some((t) => domain.sameValue(t, test)) ?? false;
+    if (!stored) await edit((project) => domain.addTest(project, { runId, test }));
+    return view;
+  },
+
+  runHelper: (runId: string, helper: HelperRequest): Promise<HelperView> => theBridge().helper(current().project, runId, helper),
+
+  noteRun: (runId: string, note: string): Promise<void> => edit((project) => domain.noteRun(project, { runId, note })),
+
+  setCard: (threadId: string, card: CardState): Promise<void> => edit((project) => domain.setCard(project, { threadId, card })),
+
+  /**
+   * Lock and see result: logs the lock, then reveals the run through the bridge, which logs the look first. openCards:
+   * the cards still open, which the lock dialog listed (5.6); reason: the answer to Why switch (4.3).
+   */
+  async lock(threadId: string, runId: string, openCards: string[], reason?: string): Promise<RunView> {
+    await theBridge().estimate(current().project, runId);
+    const lockedAt = now();
+    const { entries } = await persist((project) => domain.lock(project, { threadId, runId, openCards, reason, now: lockedAt, log: current().log }));
+    show(threadId, runId);
+    try {
+      return await reveal(runId);
+    } catch (error) {
+      // A lock whose look never reached the log showed no result, so the estimand goes back to its earlier lock.
+      if (!current().log.some((e) => e.type === 'look' && e.runId === runId)) {
+        await persist((project) => domain.undoLock(project, { threadId, runId, lockedAt, now: now() })).catch(() => undefined);
+        // A failed undo leaves this lock (or the one it found in place) with its result masked, and Check offers Unlock; a
+        // relock made since answers for itself.
+        const last = domain.threadOf(current().project, threadId).lockLog.at(-1);
+        if (last?.runId === runId && (last.at === lockedAt || entries.length === 0)) {
+          throw new Error(`${plainMessage(error)} This model is locked without its result: unlock it and lock it again to see it.`, { cause: error });
+        }
+      }
+      throw error;
+    }
+  },
+
+  async release(threadId: string, column: string, released: boolean): Promise<void> {
+    await persist((project) => domain.setReleased(project, { threadId, column, released, now: now() }));
+  },
+
+  /** Pins the locked run on screen first: with no lock to fall back to, the screen would move to the latest run. */
+  async unlock(threadId: string): Promise<void> {
+    const { lockedRunId } = domain.threadOf(current().project, threadId);
+    if (lockedRunId) show(threadId, lockedRunId);
+    await persist((project) => domain.unlock(project, { threadId, now: now() }));
+  },
+
+  /**
+   * Adds the run as a robustness row of lockedId and reveals it through the bridge, which logs the look first; nothing
+   * once lockedId is no longer the locked model. standard: a row the app fills in (5.8).
+   */
+  async promote(threadId: string, lockedId: string, runId: string, standard?: true): Promise<void> {
+    await theBridge().estimate(current().project, runId);
+    const { project } = await persist((latest) => domain.promote(latest, { threadId, runId, lockedRunId: lockedId, now: now(), standard }));
+    if (domain.threadOf(project, threadId).lockedRunId === lockedId) await reveal(runId);
+  },
+};

@@ -1,0 +1,38 @@
+[project]
+name = "ceteris-engine"
+version = "0.0.0"
+description = "Ceteris's statistics engine: pandas and statsmodels, run in Pyodide by the app and natively by its tests"
+requires-python = "==3.14.2"
+# Exactly what Pyodide 314.0.8 ships (its pyodide-lock.json), so a result checked here is the result the app shows.
+# tests/test_pins.py fails when these drift from the installed pyodide npm package.
+dependencies = [
+  "numpy==2.4.6",
+  "scipy==1.18.0",
+  "pandas==3.0.2",
+  "statsmodels==0.14.6",
+  "patsy==1.0.2",
+  "python-dateutil==2.9.0.post0",
+  "pytz==2026.1.post1",
+  "six==1.17.0",
+  "packaging==26.1",
+  "python-calamine==0.6.2",
+  "tzdata==2025.3; sys_platform == 'win32'",
+]
+
+[dependency-groups]
+dev = ["pytest==9.2.0", "ruff==0.17.7", "wooldridge==0.5.0"]
+
+[tool.uv]
+# The app loads the package from source; nothing is built or installed from here.
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]

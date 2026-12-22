@@ -1,0 +1,1260 @@
+// @vitest-environment jsdom
+// Model over the real store and bridge, with the engine's far side faked: rule 5 in the page (criterion 7), building by
+// keyboard (criterion 4), the HC3 column (criterion 6) and the specification test builder's terms.
+import { channels, type Channel, type CleanBlock, type FrameKey, type ModelSpec, type Project, type TestRequest } from '@ceteris/contracts';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createHash } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+const hash = 'a'.repeat(64);
+const columns = [
+  { name: 'wage', kind: 'numeric' },
+  { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },
+  { name: 'educ', kind: 'numeric' },
+  { name: 'exper', kind: 'numeric' },
+  { name: 'tenure', kind: 'numeric' },
+  { name: 'female', kind: 'binary' },
+  { name: 'leduc', kind: 'log', recipe: { kind: 'log', inputs: ['educ'], params: {} } },
+  { name: 'educ2', kind: 'numeric', recipe: { kind: 'power', inputs: ['educ'], params: { power: 2 } } },
+];
+// Numbers rule 5 hides, each chosen so the form it shows in (section 10) can be searched for in the page.
+const SECRET = {
+  educ: 0.4321,
+  educT: 43.21,
+  educP: 0.03217,
+  educCi: [0.3123, 0.5123],
+  sq: -0.0004321,
+  r2: 0.6543,
+  adjR2: 0.6432,
+  f: 65.43,
+  turning: 12.34,
+};
+const secrets = ['0.432', '43.21', '0.032', '0.312', '0.512', '0.00043', '0.6543', '0.6432', '65.43', '12.34'];
+
+let n = 526;
+const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+// The pipelines with a Clean filter on, whose frames hold 100 rows fewer.
+const filtered = new Set<string>();
+// The pipelines with a Clean filter on female, whose estimates the engine refuses.
+const refused = new Set<string>();
+let explanations: 'concise' | 'detailed' = 'concise';
+let written: Project | undefined;
+let writes = 0;
+let asked: { type: string; payload: Record<string, unknown> }[] = [];
+// A request of this type held until the test lets it finish, to see the step while it runs.
+let held: { type: string; until: Promise<unknown> } | null = null;
+// The term whose numbers are the hidden SECRET ones: the variable of interest.
+let focus = 'educ';
+// The regressors the engine finds are exactly 0 and 1.
+let zeroOne = ['female'];
+// The columns the engine finds are built from the variable of interest row by row, with no recipe recorded (5.1).
+let inferred: string[] = [];
+const FAILS = { kind: 'bad-request' as const, message: 'Cluster-robust SEs need more clusters than slopes.' };
+const REFUSED = { kind: 'bad-request' as const, message: 'female is the same for every row left.' };
+function engine(type: string, payload: Record<string, unknown>): unknown {
+  asked.push({ type, payload });
+  switch (type) {
+    case 'init':
+      return {
+        versions: {
+          python: '3.14.2',
+          pyodide: '314.0.8',
+          numpy: '2',
+          scipy: '1',
+          pandas: '3',
+          statsmodels: '0.14.6',
+          patsy: '1',
+        },
+        loadMs: 1,
+      };
+    case 'loadDataset':
+      return { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns };
+    case 'applyPipeline': {
+      if ((payload.clean as CleanBlock[]).some((b) => b.kind === 'filter' && b.enabled)) filtered.add(digest(payload.clean));
+      if ((payload.clean as CleanBlock[]).some((b) => b.kind === 'filter' && b.enabled && b.params.column === 'female')) refused.add(digest(payload.clean));
+      const terms = (payload.terms as { name: string }[]).map((t) => ({
+        name: t.name,
+        kind: 'numeric',
+      }));
+      return {
+        meta: {
+          name: 'wage1.csv',
+          format: 'csv',
+          rows: 526,
+          hash,
+          columns: [...columns, ...terms],
+        },
+        pipelineHash: digest(payload.clean),
+        recipeHash: digest(payload.terms),
+        effects: [],
+        warnings: [],
+      };
+    }
+    case 'estimate': {
+      const spec = payload.spec as ModelSpec;
+      if (spec.se === 'cluster' && spec.clusterBy === 'wage') return { failure: FAILS };
+      if (refused.has((payload.key as FrameKey).pipeline)) return { failure: REFUSED };
+      const hc3 = (se: number) =>
+        payload.smallSample && spec.se !== 'cluster'
+          ? {
+              hc3: {
+                se: se * 1.1,
+                t: 2.2,
+                p: 0.04,
+                ci: [0.01, 0.02] as [number, number],
+              },
+            }
+          : {};
+      const coef = (term: string) =>
+        term === focus
+          ? {
+              term,
+              estimate: SECRET.educ,
+              se: 0.0074,
+              classicalSe: 0.0072,
+              t: SECRET.educT,
+              p: SECRET.educP,
+              ci: SECRET.educCi,
+              conclusion: { significant: true, borderline: false },
+              ...hc3(0.0074),
+            }
+          : term === 'educsq' || term === 'educ2'
+            ? {
+                term,
+                estimate: SECRET.sq,
+                se: 0.00041,
+                classicalSe: 0.0004,
+                t: -5.719,
+                p: 0.0002,
+                ci: [-0.0031, -0.0015],
+                conclusion: { significant: true, borderline: false },
+                ...hc3(0.00041),
+              }
+            : {
+                term,
+                estimate: 0.0268,
+                se: 0.0052,
+                classicalSe: 0.0051,
+                t: 5.154,
+                p: 0.0001,
+                ci: [0.0166, 0.037],
+                conclusion: { significant: true, borderline: false },
+                ...hc3(0.0052),
+              };
+      const coefs = [...spec.regressors, 'const'].map(coef);
+      const rows = filtered.has((payload.key as FrameKey).pipeline) ? n - 100 : n;
+      return {
+        n: rows,
+        df: rows - coefs.length,
+        rowsLost: {},
+        coefs,
+        binary: spec.regressors.filter((r) => zeroOne.includes(r)),
+        r2: SECRET.r2,
+        adjR2: SECRET.adjR2,
+        f: { stat: SECRET.f, p: 0.00001, df: [coefs.length - 1, rows - coefs.length], robust: true },
+        seType: spec.se,
+        ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy }),
+        mde: { value: 0.0207, se: 0.0074, unit: 'level' },
+      };
+    }
+    case 'builtFromFocus':
+      return { built: inferred.filter((name) => !(payload.released as string[]).includes(name)), releasable: [] };
+    case 'runTest': {
+      const test = payload.test as TestRequest;
+      return {
+        test: test.kind,
+        statistic: 17.94,
+        df: [2, 522],
+        p: 0.00001,
+        reading: 'tenure and tenursq matter together at the 5 percent level.',
+        classical: { statistic: 19.32, p: 0.00001 },
+        conclusion: { significant: true, borderline: false },
+      };
+    }
+    case 'helper':
+      if ((payload.helper as { kind: string }).kind === 'interaction')
+        // exact: the percent reading a logged outcome adds (5.7), as hidden as the effect it is built from.
+        return {
+          kind: 'interaction',
+          form: focus === 'female' ? 'log-level' : 'level',
+          effects: [0, 1].map((at) => ({
+            at,
+            estimate: 0.0123 + at,
+            se: 0.001,
+            ci: [0.0103 + at, 0.0143 + at],
+            ...(focus === 'female' && { exact: { estimate: 77.77 + at, se: 0.1, ci: [77.5, 78.1] } }),
+          })),
+        };
+      return {
+        kind: 'quadratic',
+        form: 'level',
+        at: 12.56,
+        marginal: { estimate: 0.31, se: 0.01, ci: [0.29, 0.33] },
+        turningPoint: { estimate: SECRET.turning, se: 1.1, ci: [10.1, 14.5] },
+        sharePast: 0.4,
+      };
+    default:
+      throw new Error(`not implemented: ${type}`);
+  }
+}
+
+function fakeMain() {
+  const answer = (channel: Channel): unknown => {
+    switch (channel) {
+      case 'settings:get':
+        return { explanations, tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} };
+      case 'sidebar:get':
+        return { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } };
+      case 'project:recent':
+      case 'project:archived':
+      case 'groups:list':
+      case 'project:recoverable':
+        return [];
+      default:
+        return undefined;
+    }
+  };
+  return {
+    invoke(channel: Channel, input?: unknown) {
+      const parsed = channels[channel].input.parse(input);
+      // The project as the store last wrote it, read here because the store's hooks need a component.
+      if (channel === 'project:write') {
+        written = (parsed as { project: Project }).project;
+        writes += 1;
+      }
+      return Promise.resolve(channels[channel].output.parse(answer(channel)));
+    },
+    on: () => () => undefined,
+  };
+}
+
+vi.mock('@ceteris/engine-bridge', async (original) => {
+  const bridge = await original<typeof import('@ceteris/engine-bridge')>();
+  return {
+    ...bridge,
+    createBridge: (options: Parameters<typeof bridge.createBridge>[0]) =>
+      new bridge.Bridge({
+        ...options,
+        engine: {
+          async request(type: string, payload: Record<string, unknown>) {
+            const answer = engine(type, payload);
+            if (type === held?.type) await held.until;
+            if (answer && typeof answer === 'object' && 'failure' in answer) throw new bridge.EngineError(answer.failure as typeof FAILS);
+            return answer;
+          },
+          cancel: () => undefined,
+        } as never,
+      }),
+  };
+});
+
+let store: typeof import('../../../state');
+let Model: typeof import('./Model').Model;
+let ui: {
+  TipProvider: typeof import('../../../ui/buttons').TipProvider;
+  PlaceContext: typeof import('../../../ui/place').PlaceContext;
+};
+
+beforeEach(async () => {
+  n = 526;
+  focus = 'educ';
+  zeroOne = ['female'];
+  inferred = [];
+  explanations = 'concise';
+  writes = 0;
+  asked = [];
+  held = null;
+  vi.stubGlobal('ceteris', fakeMain());
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  vi.resetModules();
+  store = await import('../../../state');
+  ({ Model } = await import('./Model'));
+  ui = {
+    TipProvider: (await import('../../../ui/buttons')).TipProvider,
+    PlaceContext: (await import('../../../ui/place')).PlaceContext,
+  };
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+async function ready(): Promise<string> {
+  await store.actions.start({
+    question: 'Does schooling raise wages?',
+    dataset: {
+      file: { name: 'wage1.csv', format: 'csv', bytes: new Uint8Array([1]) },
+    },
+    groupId: null,
+  });
+  const threadId = written?.threads[0]?.id ?? '';
+  await store.actions.changeTerms(hash, () => [
+    {
+      id: 'sq',
+      name: 'educsq',
+      kind: 'power',
+      inputs: ['educ'],
+      params: { power: 2 },
+    },
+  ]);
+  await store.actions.editEstimand(threadId, {
+    text: 'Does schooling raise wages?',
+    outcome: { column: 'lwage' },
+    focus: { column: focus },
+    unit: 'person',
+    reading: 'causal',
+    expected: { sign: '+', at: '2026-12-13T09:00:00.000Z' },
+  });
+  return threadId;
+}
+
+function show(threadId: string) {
+  return render(
+    <ui.TipProvider>
+      <ui.PlaceContext value={`project/estimand/${threadId}/model`}>
+        <Model threadId={threadId} />
+      </ui.PlaceContext>
+    </ui.TipProvider>,
+  );
+}
+
+/** Everything the page holds: its text, every attribute value and so every accessible name. */
+function page(): string {
+  const parts = [document.body.textContent];
+  for (const el of document.body.querySelectorAll('*')) for (const attr of el.attributes) parts.push(attr.value);
+  return parts.join('\n');
+}
+
+const tray = () => screen.getByRole('group', { name: 'Variables not in the equation' });
+const equation = () =>
+  screen.getByRole('list', {
+    name: 'Equation. Drop a variable here to add it',
+  });
+const said = () => document.querySelector('.model-said')?.textContent.trim();
+const line = () =>
+  within(equation())
+    .getAllByRole('button')
+    .map((b) => b.textContent);
+const seChip = () => screen.getByRole('button', { name: /^Standard error type/ });
+async function pickSe(...path: string[]) {
+  const user = userEvent.setup();
+  await user.click(seChip());
+  for (const name of path.slice(0, -1)) await user.click(await screen.findByRole('menuitem', { name }));
+  fireEvent.click(await screen.findByRole(path.length > 1 ? 'menuitem' : 'menuitemradio', { name: new RegExp(`^${path.at(-1) ?? ''}`) }));
+}
+
+async function add(name: string) {
+  const user = userEvent.setup();
+  within(tray())
+    .getByRole('button', { name: `${name}. Enter adds it to the equation` })
+    .focus();
+  await user.keyboard('{Enter}');
+}
+
+async function estimate() {
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+  await screen.findByRole('table');
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+}
+
+describe('Model', () => {
+  test('rule 5: before the lock no hidden number is in the page; the lock fills them in; a changed model hides them again', async () => {
+    const threadId = await ready();
+    const shown = show(threadId);
+    await add('educsq');
+    await add('exper');
+    await estimate();
+    expect(page()).toContain('0.027');
+    for (const secret of secrets) expect(page()).not.toContain(secret);
+    const cells = (term: string) =>
+      within(screen.getByRole('row', { name: new RegExp(`^${term} `) }))
+        .getAllByRole('cell')
+        .map((c) => c.textContent);
+    expect(cells('educ')).toEqual(['shows at the lock', '0.007', '', '', '', '']);
+    expect(cells('educsq')).toEqual(['shows at the lock', '0.00041', '', '', '', '']);
+
+    const runId = written?.runs[0]?.id ?? '';
+    await act(() => store.actions.lock(threadId, runId, []));
+    shown.unmount();
+    show(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('12.34');
+    });
+    for (const secret of secrets) expect(page()).toContain(secret);
+
+    await add('tenure');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await waitFor(() => {
+      expect(screen.getByText(/New model: its result for educ waits for the lock/)).toBeTruthy();
+    });
+    for (const secret of secrets) expect(page()).not.toContain(secret);
+    await waitFor(() => {
+      expect(written?.threads[0]?.lockedRunId).toBeNull();
+    });
+  });
+
+  test('rule 5: a loaded square of the variable of interest shows no hidden number before the lock, in text, attributes or names', async () => {
+    const threadId = await ready();
+    show(threadId);
+    await add('educ2');
+    await add('exper');
+    await estimate();
+    expect(page()).toContain('0.027');
+    for (const secret of secrets) expect(page()).not.toContain(secret);
+    const cells = within(screen.getByRole('row', { name: /^educ2 / }))
+      .getAllByRole('cell')
+      .map((c) => c.textContent);
+    expect(cells).toEqual(['shows at the lock', '0.00041', '', '', '', '']);
+    expect(asked.filter((a) => a.type === 'helper').map((a) => a.payload.helper)).toContainEqual({ kind: 'quadratic', term: 'educ', square: 'educ2' });
+  });
+
+  test('builds by keyboard, each move announced, and the variable of interest stays put', async () => {
+    show(await ready());
+    await add('exper');
+    expect(said()).toBe('Added exper to the equation.');
+    await add('tenure');
+    const user = userEvent.setup();
+    within(equation())
+      .getByRole('button', { name: /^tenure\./ })
+      .focus();
+    await user.keyboard('{Alt>}{ArrowLeft}{/Alt}');
+    expect(said()).toBe('Moved tenure to place 2 of 3.');
+    await user.keyboard('{Alt>}{ArrowLeft}{/Alt}');
+    expect(
+      within(equation())
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['educ', 'tenure', 'exper']);
+    within(equation())
+      .getByRole('button', { name: /^tenure\./ })
+      .focus();
+    await user.keyboard('{Delete}');
+    expect(said()).toBe('Removed tenure from the equation.');
+    expect(document.activeElement?.textContent).toBe('exper');
+    within(equation()).getByRole('button', { name: 'educ, the variable of interest' }).focus();
+    await user.keyboard('{Delete}');
+    expect(
+      within(equation()).getByRole('button', {
+        name: 'educ, the variable of interest',
+      }),
+    ).toBeTruthy();
+    await user.keyboard('/');
+    await user.keyboard('ten{Enter}');
+    expect(said()).toBe('Added tenure to the equation.');
+  });
+
+  test('the unsaved equation keeps its terms through a rename in a details card, and a deleted variable takes only its own chip', async () => {
+    show(await ready());
+    await add('educsq');
+    await add('exper');
+    await add('tenure');
+    const user = userEvent.setup();
+    await user.click(within(equation()).getByRole('button', { name: /^exper\./ }));
+    const name = await screen.findByRole('textbox', { name: /^Name of exper/ });
+    await user.clear(name);
+    await user.type(name, 'experience{Enter}');
+    await waitFor(() => {
+      expect(line()).toEqual(['educ', 'educsq', 'experience', 'tenure']);
+    });
+    await user.keyboard('{Escape}');
+    await user.click(within(equation()).getByRole('button', { name: /^educsq\./ }));
+    expect(await screen.findByText('It leaves the equation too.')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => {
+      expect(line()).toEqual(['educ', 'experience', 'tenure']);
+    });
+  });
+
+  test('the specification test builder never offers the variable of interest or a term built from it', async () => {
+    show(await ready());
+    await add('educsq');
+    await add('exper');
+    await add('tenure');
+    await estimate();
+    await userEvent.setup().click(
+      screen.getByRole('button', {
+        name: /Do several terms matter together/,
+      }),
+    );
+    const builder = screen.getByRole('dialog', { name: 'New test' });
+    const offered = within(within(builder).getByRole('group', { name: 'Terms' }))
+      .getAllByRole('button')
+      .map((b) => b.textContent);
+    expect(offered).toEqual(['exper', 'tenure']);
+  });
+
+  test('the specification test builder never offers a column the data show is built from the variable of interest, with no recipe recorded (rule 5, 5.1)', async () => {
+    inferred = ['tenure'];
+    show(await ready());
+    await add('exper');
+    await add('tenure');
+    await estimate();
+    await userEvent.setup().click(screen.getByRole('button', { name: /Do several terms matter together/ }));
+    const builder = screen.getByRole('dialog', { name: 'New test' });
+    const offered = within(within(builder).getByRole('group', { name: 'Terms' }))
+      .getAllByRole('button')
+      .map((b) => b.textContent);
+    expect(offered).toEqual(['exper']);
+  });
+
+  test('the HC3 column shows from the first model under 250 rows, never beside a clustered one', async () => {
+    n = 187;
+    show(await ready());
+    await add('exper');
+    await estimate();
+    await waitFor(() => {
+      expect(screen.getByRole('columnheader', { name: 'SE (HC3)' })).toBeTruthy();
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /^Standard error type: HC1/ }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Cluster by' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'female' }));
+    await waitFor(() => {
+      expect(screen.getByRole('columnheader', { name: 'SE (clustered)' })).toBeTruthy();
+    });
+    expect(screen.queryByRole('columnheader', { name: 'SE (HC3)' })).toBeNull();
+  });
+
+  test('terms built from the variable of interest stay at the front, so a keyboard move says what the line shows', async () => {
+    show(await ready());
+    await add('exper');
+    await add('educsq');
+    expect(line()).toEqual(['educ', 'educsq', 'exper']);
+    within(equation())
+      .getByRole('button', { name: /^educsq\./ })
+      .focus();
+    await userEvent.setup().keyboard('{Alt>}{ArrowLeft}{/Alt}');
+    expect(said()).toBe('Added educsq to the equation.');
+    expect(line()).toEqual(['educ', 'educsq', 'exper']);
+  });
+
+  test('an unestimated draft starts again once the estimand changes its outcome or variable of interest', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await add('tenure');
+    first.unmount();
+    await store.actions.editEstimand(threadId, {
+      text: 'Does experience raise wages?',
+      outcome: { column: 'wage' },
+      focus: { column: 'exper' },
+      unit: 'person',
+      reading: 'causal',
+      expected: { sign: '+', at: '2026-12-13T09:00:00.000Z' },
+    });
+    show(threadId);
+    expect(line()).toEqual(['exper']);
+    expect(within(equation()).getByText('wage')).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await screen.findByRole('table');
+    expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ outcome: 'wage', regressors: ['exper'] });
+  });
+
+  test('a Rename added after the starting run shows its new name in the line, and the next estimate sends it', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    first.unmount();
+    await store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]);
+    show(threadId);
+    expect(line()).toEqual(['schooling', 'exper']);
+    await add('tenure');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await waitFor(() => {
+      expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ regressors: ['schooling', 'exper', 'tenure'] });
+    });
+  });
+
+  test('why the variable of interest has no estimate yet is taught only while the run on screen is not revealed', async () => {
+    explanations = 'detailed';
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    expect(screen.getByText(/Why educ’s estimate isn’t in the table yet/)).toBeTruthy();
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    await act(() => store.actions.unlock(threadId));
+    first.unmount();
+    show(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('0.432');
+    });
+    expect(screen.queryByText(/Why educ’s estimate isn’t in the table yet/)).toBeNull();
+  });
+
+  test('a column once typed log of the variable of interest is pinned and never offered to a test, and gets no log reading as a level', async () => {
+    const threadId = await ready();
+    await store.actions.setColumnType(hash, 'leduc', { kind: 'numeric' });
+    await store.actions.editEstimand(threadId, {
+      text: 'Does schooling raise wages?',
+      outcome: { column: 'wage' },
+      focus: { column: 'educ' },
+      unit: 'person',
+      reading: 'causal',
+      expected: { sign: '+', at: '2026-12-13T09:00:00.000Z' },
+    });
+    show(threadId);
+    await add('exper');
+    await add('leduc');
+    expect(line()).toEqual(['educ', 'leduc', 'exper']);
+    await estimate();
+    expect(asked.filter((a) => a.type === 'helper').map((a) => a.payload.helper)).not.toContainEqual({ kind: 'logs', term: 'leduc' });
+    await userEvent.setup().click(screen.getByRole('button', { name: /Do several terms matter together/ }));
+    const builder = screen.getByRole('dialog', { name: 'New test' });
+    const offered = within(within(builder).getByRole('group', { name: 'Terms' }))
+      .getAllByRole('button')
+      .map((b) => b.textContent);
+    expect(offered).toEqual(['exper']);
+  });
+
+  test('a Clean change since the run on screen says so and offers Estimate; the old data reopens its run', async () => {
+    const threadId = await ready();
+    const setFilter = (enabled: boolean) =>
+      act(() => store.actions.changeClean(hash, () => [{ id: 'f1', enabled, kind: 'filter', params: { column: 'wage', op: '>', value: 0 } }]));
+    const rows = () => document.querySelector('.res-pairs dd')?.textContent;
+    await setFilter(true);
+    show(threadId);
+    await add('exper');
+    await estimate();
+    expect(rows()).toBe('426');
+    expect(screen.queryByText(/changed since Run/)).toBeNull();
+
+    await setFilter(false);
+    expect(screen.getByText(/Data changed since Run 1\. Showing Run 1\./)).toBeTruthy();
+    for (const secret of secrets) expect(page()).not.toContain(secret);
+    await estimate();
+    await waitFor(() => {
+      expect(rows()).toBe('526');
+    });
+    expect(written?.runs).toHaveLength(2);
+    expect(screen.queryByText(/changed since Run/)).toBeNull();
+
+    await setFilter(true);
+    expect(screen.getByText(/Data changed since Run 2\./)).toBeTruthy();
+    await estimate();
+    await waitFor(() => {
+      expect(rows()).toBe('426');
+    });
+    expect(written?.runs).toHaveLength(2);
+    expect(document.querySelector('.res-run')?.textContent).toMatch(/^Run 1:/);
+    expect(screen.queryByText(/changed since Run/)).toBeNull();
+    expect(screen.getByRole('button', { name: /Next: Check/ })).toBeTruthy();
+  });
+
+  test('a changed equation on changed data is one notice; estimating a locked model on changed data unlocks it and keeps the locked run', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    const runId = written?.runs[0]?.id ?? '';
+    await act(() => store.actions.lock(threadId, runId, []));
+    first.unmount();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'f1', enabled: true, kind: 'filter', params: { column: 'wage', op: '>', value: 0 } }]));
+    show(threadId);
+    await waitFor(() => {
+      expect(screen.getByText(/Data changed since Run 1\./)).toBeTruthy();
+    });
+    expect(written?.threads[0]?.lockedRunId).toBe(runId);
+    await add('tenure');
+    expect(screen.getAllByText(/changed since Run 1/)).toHaveLength(1);
+    expect(screen.getByText(/Equation and data changed since Run 1 \(\+ tenure\)\./)).toBeTruthy();
+    await act(() => store.actions.unlock(threadId));
+    await act(() => store.actions.lock(threadId, runId, []));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await waitFor(() => {
+      expect(written?.threads[0]?.lockedRunId).toBeNull();
+    });
+    expect(written?.runs.map((r) => r.id)).toContain(runId);
+    await waitFor(() => {
+      expect(document.querySelector('.res-run')?.textContent).toMatch(/^Run 2:/);
+    });
+    for (const secret of secrets) expect(page()).not.toContain(secret);
+  });
+
+  test('an estimate on changed data that fails leaves the lock as it was, from Estimate and from the SE chip (5.5)', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    const runId = written?.runs[0]?.id ?? '';
+    await act(() => store.actions.lock(threadId, runId, []));
+    first.unmount();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'f1', enabled: true, kind: 'filter', params: { column: 'female', op: '>', value: 0 } }]));
+    show(threadId);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Estimate' }));
+    await screen.findByText(REFUSED.message);
+    expect(written?.threads[0]?.lockedRunId).toBe(runId);
+    const tries = asked.filter((a) => a.type === 'estimate').length;
+    await pickSe('HC0');
+    await waitFor(() => {
+      expect(asked.filter((a) => a.type === 'estimate').length).toBeGreaterThan(tries);
+    });
+    await waitFor(() => {
+      expect(seChip()).toHaveProperty('disabled', false);
+    });
+    expect(written?.threads[0]?.lockedRunId).toBe(runId);
+    expect(written?.runs).toHaveLength(1);
+  });
+
+  test('an edit that leaves the locked equation as it was keeps the lock on changed data, until it is estimated (4.3, 5.5)', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    await add('tenure');
+    const runId = written?.runs[0]?.id ?? '';
+    await act(() => store.actions.lock(threadId, runId, []));
+    first.unmount();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'f1', enabled: true, kind: 'filter', params: { column: 'wage', op: '>', value: 0 } }]));
+    show(threadId);
+    within(equation())
+      .getByRole('button', { name: /^tenure\./ })
+      .focus();
+    await userEvent.setup().keyboard('{Delete}');
+    expect(line()).toEqual(['educ', 'exper']);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(written?.threads[0]?.lockedRunId).toBe(runId);
+  });
+
+  test('a column the run doesn’t read renamed in Clean says nothing; one it reads says Data changed, the line under its new name (5.5)', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    first.unmount();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'tenure_years' } }]));
+    const quiet = show(threadId);
+    expect(screen.queryByText(/changed since Run/)).toBeNull();
+    expect(screen.getByRole('button', { name: /Next: Check/ })).toBeTruthy();
+    quiet.unmount();
+    await act(() => store.actions.changeClean(hash, (clean) => [...clean, { id: 'r2', enabled: true, kind: 'rename', params: { from: 'exper', to: 'experience' } }]));
+    show(threadId);
+    expect(line()).toEqual(['educ', 'experience']);
+    expect(screen.getByText(/^Data changed since Run 1\. Showing Run 1\./)).toBeTruthy();
+  });
+
+  test('estimating the locked model after a Rename of a column it doesn’t read reopens the locked run and keeps the lock (5.5, 5.10)', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    await add('tenure');
+    await estimate();
+    const [lockedId, otherId] = written?.runs.map((r) => r.id) ?? [];
+    await act(() => store.actions.lock(threadId, lockedId ?? '', []));
+    act(() => {
+      store.actions.showRun(threadId, otherId ?? '');
+    });
+    first.unmount();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'tenure_years' } }]));
+    show(threadId);
+    expect(line()).toEqual(['educ', 'exper', 'tenure_years']);
+    within(equation())
+      .getByRole('button', { name: /^tenure_years\./ })
+      .focus();
+    await userEvent.setup().keyboard('{Delete}');
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Estimate' }));
+    await waitFor(() => {
+      expect(document.querySelector('.res-run')?.textContent).toMatch(/^Run 1:/);
+    });
+    expect(written?.threads[0]?.lockedRunId).toBe(lockedId);
+    expect(written?.runs).toHaveLength(2);
+    expect(screen.queryByText(/changed since Run/)).toBeNull();
+  });
+
+  test('a run shown after its variable of interest is renamed, or swapped with a control, keeps the focus row on its own focus (rule 5)', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    first.unmount();
+    const focusRow = async () => {
+      await screen.findByRole('table');
+      return [...(document.querySelector('tr.res-focus')?.querySelectorAll('td') ?? [])].map((c) => c.textContent);
+    };
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]));
+    const renamed = show(threadId);
+    expect(await focusRow()).toEqual(['shows at the lock', '0.007', '', '', '', '']);
+    renamed.unmount();
+    await act(() =>
+      store.actions.changeClean(hash, () => [
+        { id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'tmp' } },
+        { id: 'r2', enabled: true, kind: 'rename', params: { from: 'exper', to: 'educ' } },
+        { id: 'r3', enabled: true, kind: 'rename', params: { from: 'tmp', to: 'exper' } },
+      ]),
+    );
+    show(threadId);
+    expect(line()).toEqual(['exper', 'educ']);
+    expect(await focusRow()).toEqual(['shows at the lock', '0.007', '', '', '', '']);
+    expect(screen.getByText(/^Data changed since Run 1\./)).toBeTruthy();
+    // The test builder offers the run's control, under its name in the run, never its variable of interest.
+    await userEvent.setup().click(screen.getByRole('button', { name: /Do several terms matter together/ }));
+    const builder = screen.getByRole('dialog', { name: 'New test' });
+    const terms = within(within(builder).getByRole('group', { name: 'Terms' })).getAllByRole('button');
+    expect(terms.map((b) => b.textContent)).toEqual(['exper']);
+    await userEvent.setup().click(terms[0] as HTMLElement);
+    await userEvent.setup().click(within(builder).getByRole('button', { name: /Run test/ }));
+    await waitFor(() => {
+      expect(asked.findLast((a) => a.type === 'runTest')?.payload.test).toEqual({ kind: 'joint', terms: ['exper'] });
+    });
+    for (const secret of secrets) expect(page()).not.toContain(secret);
+  });
+
+  test('after a Rename of a term, the SE chip estimates the model on screen under today’s names and offers no regressor to cluster by', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    first.unmount();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'exper', to: 'experience' } }]));
+    show(threadId);
+    await screen.findByRole('table');
+    const user = userEvent.setup();
+    await user.click(seChip());
+    await user.click(await screen.findByRole('menuitem', { name: 'Cluster by' }));
+    const menu = await screen.findByRole('menu', { name: 'Cluster by' });
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['female', 'wage', 'tenure', 'educ2']);
+    await user.keyboard('{Escape}');
+    await user.keyboard('{Escape}');
+    await pickSe('HC0');
+    await waitFor(() => {
+      expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ regressors: ['educ', 'experience'], se: 'HC0' });
+    });
+  });
+
+  test('a run clustered by a column renamed since says Data changed, not Equation, and the chip names its new name', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    await pickSe('Cluster by', 'female');
+    await waitFor(() => {
+      expect(seChip().getAttribute('aria-label')).toMatch(/female/);
+    });
+    first.unmount();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'female', to: 'woman' } }]));
+    show(threadId);
+    await screen.findByRole('table');
+    expect(seChip().getAttribute('aria-label')).toMatch(/woman/);
+    expect(document.querySelector('.res-card .card-note-text')?.textContent).toMatch(/^Data changed since Run 2\./);
+  });
+
+  test('estimating the locked model after a Rename of a term it reads makes a new run and unlocks it (5.5)', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    const lockedId = written?.runs[0]?.id ?? '';
+    await act(() => store.actions.lock(threadId, lockedId, []));
+    first.unmount();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'exper', to: 'experience' } }]));
+    show(threadId);
+    expect(screen.getByText(/^Data changed since Run 1\./)).toBeTruthy();
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Estimate' }));
+    await waitFor(() => {
+      expect(written?.threads[0]?.lockedRunId).toBeNull();
+    });
+    expect(written?.runs).toHaveLength(2);
+    expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ regressors: ['educ', 'experience'] });
+  });
+
+  test('estimating on the same data never unlocks: a locked estimand stays locked when another model is estimated', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    await add('tenure');
+    const runId = written?.runs[0]?.id ?? '';
+    await act(() => store.actions.lock(threadId, runId, []));
+    first.unmount();
+    show(threadId);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Estimate' }));
+    await waitFor(() => {
+      expect(written?.runs).toHaveLength(2);
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(written?.threads[0]?.lockedRunId).toBe(runId);
+  });
+
+  test.each([
+    ['the first Estimate', () => Promise.resolve()],
+    ['Estimate on a changed equation', async () => {
+      await estimate();
+      await add('tenure');
+    }],
+  ])('%s keeps focus while it runs, says it is busy, and estimates once however often it is pressed', async (_, before) => {
+    show(await ready());
+    await add('exper');
+    await before();
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'estimate', until: gate.promise };
+    const from = asked.length;
+    const user = userEvent.setup();
+    const button = screen.getByRole('button', { name: 'Estimate' });
+    await user.click(button);
+    expect(button.textContent).toBe('Estimating…');
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement).toBe(button);
+    await user.click(button);
+    await user.keyboard('{Enter}');
+    gate.resolve(undefined);
+    await waitFor(() => {
+      expect(document.querySelector('.res-run')?.textContent).toMatch(/^Run \d:/);
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(asked.slice(from).filter((a) => a.type === 'estimate')).toHaveLength(1);
+  });
+
+  test('Run test keeps focus while the test runs and runs it once; Escape still closes the builder, and focus returns to what opened it', async () => {
+    show(await ready());
+    await add('exper');
+    await add('tenure');
+    await estimate();
+    const opener = screen.getByRole('button', { name: /Do several terms matter together/ });
+    const user = userEvent.setup();
+    await user.click(opener);
+    const builder = screen.getByRole('dialog', { name: 'New test' });
+    await user.click(within(builder).getByRole('button', { name: 'exper' }));
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'runTest', until: gate.promise };
+    const from = asked.length;
+    const run = within(builder).getByRole('button', { name: /Run test/ });
+    await user.click(run);
+    expect(run.getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement).toBe(run);
+    await user.click(run);
+    await user.keyboard('{Enter}');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'New test' })).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    gate.resolve(undefined);
+    await screen.findByText(/tenure and tenursq matter together/);
+    expect(asked.slice(from).filter((a) => a.type === 'runTest')).toHaveLength(1);
+  });
+
+  test('the SE type chip waits while a change is estimated; a failed change leaves the chip and the card on the run shown', async () => {
+    show(await ready());
+    await add('exper');
+    await add('tenure');
+    await estimate();
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'estimate', until: gate.promise };
+    const from = asked.length;
+    await pickSe('HC0');
+    const chip = seChip();
+    await waitFor(() => {
+      expect(chip.getAttribute('aria-disabled')).toBe('true');
+    });
+    expect(document.activeElement).toBe(chip);
+    const user = userEvent.setup();
+    await user.click(chip);
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('menu')).toBeNull();
+    gate.resolve(undefined);
+    held = null;
+    await waitFor(() => {
+      expect(seChip().getAttribute('aria-label')).toMatch(/^Standard error type: HC0/);
+    });
+    expect(seChip().getAttribute('aria-disabled')).toBe('false');
+    expect(asked.slice(from).filter((a) => a.type === 'estimate')).toHaveLength(1);
+
+    await pickSe('Cluster by', 'wage');
+    await screen.findByText(FAILS.message);
+    expect(seChip().getAttribute('aria-label')).toMatch(/^Standard error type: HC0/);
+    expect(screen.queryByText(/Equation changed/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Next: Check' })).toBeTruthy();
+  });
+
+  test('an SE type picked by keyboard gives the chip its focus back once the new run is shown', async () => {
+    show(await ready());
+    await add('exper');
+    await estimate();
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'estimate', until: gate.promise };
+    const user = userEvent.setup();
+    act(() => {
+      seChip().focus();
+    });
+    await user.keyboard('{Enter}');
+    act(() => {
+      screen.getByRole('menuitemradio', { name: /^HC0/ }).focus();
+    });
+    await user.keyboard('{Enter}');
+    gate.resolve(undefined);
+    held = null;
+    await waitFor(() => {
+      expect(seChip().getAttribute('aria-label')).toMatch(/^Standard error type: HC0/);
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(seChip());
+    });
+  });
+
+  test('the focus return never takes focus from a control the user moved to while the SE change was estimated', async () => {
+    show(await ready());
+    await add('exper');
+    await estimate();
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'estimate', until: gate.promise };
+    await pickSe('HC0');
+    const next = screen.getByRole('button', { name: 'Next: Check' });
+    act(() => {
+      next.focus();
+    });
+    gate.resolve(undefined);
+    held = null;
+    await waitFor(() => {
+      expect(seChip().getAttribute('aria-label')).toMatch(/^Standard error type: HC0/);
+    });
+    expect(document.activeElement).toBe(next);
+  });
+
+  test('changing the SE type of a locked model unlocks it and shows the new run: its estimate and R², no t, p, CI or F (rule 10)', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    first.unmount();
+    show(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('43.21');
+    });
+    await pickSe('HC3');
+    await waitFor(() => {
+      expect(written?.threads[0]?.lockedRunId).toBeNull();
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/^Run \d:/).textContent).toMatch(/^Run 2:/);
+    });
+    await screen.findByText(/Only the SE type differs from a model you have seen/);
+    expect(seChip().getAttribute('aria-label')).toMatch(/^Standard error type: HC3/);
+    expect(page()).toContain('0.432');
+    for (const secret of ['43.21', '0.032', '0.312', '0.512', '65.43']) expect(page()).not.toContain(secret);
+  });
+
+  test('changing the SE type estimates the model on screen, not the unsaved equation', async () => {
+    show(await ready());
+    await add('exper');
+    await estimate();
+    await add('tenure');
+    await pickSe('HC0');
+    await waitFor(() => {
+      expect(seChip().getAttribute('aria-label')).toMatch(/^Standard error type: HC0/);
+    });
+    expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ regressors: ['educ', 'exper'], se: 'HC0' });
+    expect(screen.getByText(/Equation changed since Run 2 \(\+ tenure\)/)).toBeTruthy();
+  });
+
+  test('a small-sample model under HC3 shows its HC3 columns once', async () => {
+    n = 187;
+    show(await ready());
+    await add('exper');
+    await estimate();
+    await pickSe('HC3');
+    await waitFor(() => {
+      expect(screen.getAllByRole('columnheader', { name: 'SE (HC3)' })).toHaveLength(1);
+    });
+    const heads = screen.getAllByRole('columnheader').map((h) => h.textContent);
+    expect(new Set(heads).size).toBe(heads.length);
+  });
+
+  test('Model shows the run on screen the store holds: after relocking an earlier run and unlocking, that run', async () => {
+    const threadId = await ready();
+    const spec = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, se: 'HC1' });
+    const a = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    await store.actions.estimate(threadId, spec(['educ', 'exper', 'tenure']));
+    await store.actions.lock(threadId, a, []);
+    await store.actions.unlock(threadId);
+    show(threadId);
+    expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 1:/);
+  });
+
+  test('History’s start from a row the app made brings back its equation beside the locked model, never the row itself (5.6, rule 3)', async () => {
+    const threadId = await ready();
+    const spec: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'HC1' };
+    const a = (await store.actions.estimate(threadId, spec)).run.id;
+    await store.actions.lock(threadId, a, []);
+    for (const row of [{ ...spec, excludeRows: [7, 9] }, { ...spec, se: 'HC0' as const }]) {
+      const run = await store.actions.estimateAlternative(threadId, a, row, true);
+      if (!run) throw new Error('no row');
+      await store.actions.promote(threadId, a, run.id, true);
+    }
+    show(threadId);
+    const user = userEvent.setup();
+    // Run 2 leaves out the influential rows: its equation is the locked model's, which stays on screen, ready for Check.
+    await user.click(await screen.findByRole('button', { name: 'Start the next change from Run 2' }));
+    expect(store.shownRun(threadId)?.id).toBe(a);
+    expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 1:/);
+    expect(line()).toEqual(['educ', 'exper']);
+    expect(screen.getByRole('button', { name: /Next: Check/ })).toBeTruthy();
+    expect(screen.getByText('Rows left out stay in Robustness. The equation starts from Run 1.')).toBeTruthy();
+    // Run 3 is the locked model under HC0: its SE type comes into the draft, and estimating it makes it the user's own.
+    await user.click(screen.getByRole('button', { name: 'Start the next change from Run 3' }));
+    expect(screen.queryByText(/Rows left out/)).toBeNull();
+    expect(store.shownRun(threadId)?.id).toBe(a);
+    expect(await screen.findByText(/Equation changed since Run 1\. Showing Run 1\./)).toBeTruthy();
+    await estimate();
+    await waitFor(() => {
+      expect(seChip().textContent).toMatch(/HC0/);
+    });
+    expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 3:/);
+    // With nothing locked and a later model on screen, the row still comes back beside the model it was made under.
+    await act(() => store.actions.unlock(threadId));
+    await act(() => store.actions.estimate(threadId, { ...spec, regressors: ['educ', 'exper', 'tenure'] }));
+    await user.click(screen.getByRole('button', { name: 'Start the next change from Run 2' }));
+    expect(store.shownRun(threadId)?.id).toBe(a);
+    expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 1:/);
+    expect(screen.getByText('Rows left out stay in Robustness. The equation starts from Run 1.')).toBeTruthy();
+  });
+
+  test('switching back to a run reads its stored tests without writing the project', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await add('tenure');
+    await estimate();
+    await userEvent.setup().click(screen.getByRole('button', { name: /Do several terms matter together/ }));
+    const builder = screen.getByRole('dialog', { name: 'New test' });
+    await userEvent.setup().click(within(builder).getByRole('button', { name: 'exper' }));
+    await userEvent.setup().click(within(builder).getByRole('button', { name: /Run test/ }));
+    await screen.findByText(/tenure and tenursq matter together/);
+    first.unmount();
+    writes = 0;
+    show(threadId);
+    await screen.findByText(/tenure and tenursq matter together/);
+    expect(writes).toBe(0);
+  });
+
+  test('a term dragged out lands after a keyboard add made in the same moment, and neither is lost', async () => {
+    show(await ready());
+    await add('exper');
+    await add('tenure');
+    // jsdom lays nothing out: the tray sits below the equation, and the drag moves the chip onto it.
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const top = this.closest('.tray') ? 500 : 0;
+      return { x: 0, y: top, left: 0, top, right: 100, bottom: top + 40, width: 100, height: 40, toJSON: () => ({}) };
+    });
+    const chip = within(equation()).getByRole('button', { name: /^tenure\./ });
+    fireEvent.pointerDown(chip, { clientX: 10, clientY: 10, isPrimary: true, button: 0 });
+    fireEvent.pointerMove(document, { clientX: 10, clientY: 30 });
+    fireEvent.pointerMove(document, { clientX: 10, clientY: 520 });
+    fireEvent.pointerUp(document, { clientX: 10, clientY: 520 });
+    await add('female');
+    await waitFor(() => {
+      expect(line()).toEqual(['educ', 'exper', 'female']);
+    });
+    vi.restoreAllMocks();
+  });
+
+  test('an interaction with a 0/1 variable reads at 0 and at 1, with no value to pick (5.5)', async () => {
+    const threadId = await ready();
+    await store.actions.changeTerms(hash, (terms) => [...terms, { id: 'xf', name: 'experfemale', kind: 'interaction', inputs: ['exper', 'female'], params: {} }]);
+    show(threadId);
+    await add('exper');
+    await add('female');
+    await add('experfemale');
+    // Not estimate(): the readings come as a second table, which may land as soon as the first.
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    expect(await screen.findByText(/Effect of one more exper at female = 0/)).toBeTruthy();
+    expect(asked.filter((a) => a.type === 'helper').map((a) => a.payload.helper)).toContainEqual({ kind: 'interaction', term: 'exper', by: 'female', interaction: 'experfemale', at: [0, 1] });
+    expect(screen.getByText(/Effect of one more exper at female = 1/)).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: /to read the effect at/ })).toBeNull();
+  });
+
+  test('an interaction with a column typed binary that the engine finds isn’t 0 and 1 reads at its mean (5.5)', async () => {
+    zeroOne = [];
+    const threadId = await ready();
+    await store.actions.changeTerms(hash, (terms) => [...terms, { id: 'xf', name: 'experfemale', kind: 'interaction', inputs: ['exper', 'female'], params: {} }]);
+    show(threadId);
+    await add('exper');
+    await add('female');
+    await add('experfemale');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await waitFor(() => {
+      expect(asked.filter((a) => a.type === 'helper').map((a) => a.payload.helper)).toContainEqual({ kind: 'interaction', term: 'exper', by: 'female', interaction: 'experfemale' });
+    });
+  });
+
+  test('rule 5: a 0/1 variable of interest is read as its two groups compared only once locked; before, no row or number of it (5.7)', async () => {
+    focus = 'female';
+    const threadId = await ready();
+    await store.actions.changeTerms(hash, (terms) => [...terms, { id: 'fe', name: 'femaleeduc', kind: 'interaction', inputs: ['female', 'educ'], params: {} }]);
+    const before = show(threadId);
+    await add('educ');
+    await add('femaleeduc');
+    await estimate();
+    expect(page()).toContain('0.027');
+    for (const secret of [...secrets, '0.012', '77.7', '78.7']) expect(page(), secret).not.toContain(secret);
+    expect(page()).not.toContain('female = 1 against female = 0');
+
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    before.unmount();
+    show(threadId);
+    fireEvent.click(await screen.findByRole('button', { name: /^Readings · 4/ }));
+    expect(await screen.findByText(/Effect of female = 1 against female = 0 at educ = 0/)).toBeTruthy();
+    expect(page()).toContain('0.012');
+    expect(page()).toContain('0.432');
+    expect(await screen.findByText(/female = 1 against female = 0 at educ = 0 \(its mean\): exact % change/)).toBeTruthy();
+    expect(page()).toContain('77.77');
+    expect(page()).not.toContain('one more female');
+  });
+
+  test('tests are asked from the Specification tests card alone, whose empty state says there are none yet (5.5)', async () => {
+    show(await ready());
+    await add('exper');
+    await estimate();
+    const results = screen.getByRole('heading', { name: /^Results/ }).closest('section');
+    expect(results && within(results).queryByRole('button', { name: /test/i })).toBeNull();
+    const tests = screen.getByRole('heading', { name: 'Specification tests' }).closest('section');
+    expect(tests?.textContent).toContain('No tests yet.');
+    expect(tests && within(tests).getByRole('button', { name: 'New test' })).toBeTruthy();
+  });
+
+  test('an open details card closes when its variable starts to be dragged (5.5)', async () => {
+    show(await ready());
+    await add('tenure');
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const top = this.closest('.tray') ? 500 : 0;
+      return { x: 0, y: top, left: 0, top, right: 100, bottom: top + 40, width: 100, height: 40, toJSON: () => ({}) };
+    });
+    const chip = within(equation()).getByRole('button', { name: /^tenure\./ });
+    fireEvent.click(chip);
+    expect(await screen.findByRole('dialog', { name: 'tenure, details' })).toBeTruthy();
+    fireEvent.pointerDown(chip, { clientX: 10, clientY: 10, isPrimary: true, button: 0 });
+    fireEvent.pointerMove(document, { clientX: 10, clientY: 30 });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'tenure, details' })).toBeNull();
+    });
+    fireEvent.pointerUp(document, { clientX: 10, clientY: 30 });
+    // The drop lands 100 ms late (Model's dnd-kit shortcut): let it, so nothing of this drag reaches the next test.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 150)));
+    vi.restoreAllMocks();
+  });
+
+  test('Cluster by offers grouping columns first, never the outcome, a regressor or a log', async () => {
+    show(await ready());
+    await add('exper');
+    await estimate();
+    const user = userEvent.setup();
+    await user.click(seChip());
+    await user.click(await screen.findByRole('menuitem', { name: 'Cluster by' }));
+    const menu = await screen.findByRole('menu', { name: 'Cluster by' });
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['female', 'wage', 'tenure', 'educ2']);
+  });
+});

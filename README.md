@@ -10,7 +10,7 @@ A project holds datasets and estimands. An estimand is the quantity you set out 
 
 Each dataset has three steps:
 
-- **Data:** load a CSV, XLSX or Stata `.dta` file from your device, or a bundled sample dataset.
+- **Data:** load a CSV, XLSX, XLS or Stata `.dta` file from your device, or a bundled sample dataset.
 - **Clean:** a data health check lists missing values, likely missing codes, duplicate rows and constant columns. Each fix is a block you can turn off, move or delete, and the original data never changes.
 - **Summary:** summary statistics per column.
 
@@ -55,7 +55,7 @@ Robustness: other reasonable choices sit under the locked result and never repla
 
 ## Status
 
-Phase 1 (guided OLS on cross-section data, no agents) is in development on the `phase-1` branch. The `main` branch holds the spec and the project setup until Phase 1 merges; the commands and folders below describe `phase-1`. There is no release or installer yet. When there is one, it will be a download for macOS and Windows from this repository's GitHub Releases.
+Phase 1 (guided OLS on cross-section data, no agents) is built. There is no release or installer yet. When there is one, it will be a download for macOS and Windows from this repository's GitHub Releases.
 
 Later phases, as named in [`SPEC.md`](SPEC.md) section 11:
 

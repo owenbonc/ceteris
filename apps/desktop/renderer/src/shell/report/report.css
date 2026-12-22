@@ -1,0 +1,129 @@
+/* Report: one card, one centred column, long by nature, so it scrolls inside its card while the decision bar stays
+   put (section 10). */
+.rep-body {
+  display: flex;
+  flex-direction: column;
+}
+.rep-card {
+  flex: 1;
+  min-height: 240px;
+  display: flex;
+  flex-direction: column;
+}
+.rep-card .card-title {
+  overflow-wrap: anywhere;
+}
+.rep-sub {
+  font-weight: 400;
+  margin-left: var(--space-2);
+}
+.rep-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.rep-loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) 18px;
+}
+.rep-col {
+  max-width: 880px;
+  margin-inline: auto;
+}
+.rep-sec {
+  padding: var(--space-3) 18px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+/* A row's heading reads from the top of its row, as its cells do. */
+.rep-sec .tbl th[scope='row'] {
+  vertical-align: top;
+}
+/* Only the columns that hold names may break inside a word, so a long name wraps and the short columns keep theirs whole. */
+.rep-sec .tbl th[scope='row'],
+.rep-models-table td:is(:nth-child(2), :nth-child(4)) {
+  overflow-wrap: anywhere;
+}
+.rep-sec h3 {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+.rep-sec h4 {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  margin-top: var(--space-2);
+}
+.rep-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.rep-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.rep-hash {
+  display: block;
+  font-family: var(--font-code);
+  font-size: var(--text-xs);
+}
+.rep-models {
+  border-bottom: 0;
+}
+.rep-models .tbl td,
+.rep-models .tbl th {
+  font-size: var(--text-sm);
+}
+.rep-models-table th[scope='row'],
+.rep-models-table td.tn {
+  white-space: nowrap;
+}
+.rep-run {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.rep-run h4 {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.rep-table {
+  overflow-x: auto;
+}
+.rep-estimand > h2 {
+  font-size: var(--text-lg);
+  padding: var(--space-4) 18px 0;
+}
+.rep-export {
+  width: 340px;
+  padding: var(--space-3) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.rep-export-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.rep-export-title {
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+.rep-export-save {
+  align-self: flex-end;
+}

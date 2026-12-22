@@ -1,0 +1,621 @@
+// The engine inside real Pyodide, in Node: the worker's request loop and the client, without Electron.
+import type { CleanBlock, DatasetMeta, Estimand, Project, RunView, TermRecipe } from '@ceteris/contracts';
+import { requestEnvelope } from '@ceteris/contracts/engine';
+import { addDataset, changeClean, changeTerms, createProject, editEstimand, newEstimand, pickDataset, recordRun, setColumnRecipe, setColumnType, threadOf } from '@ceteris/project';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { loadPyodide, type PyodideAPI } from 'pyodide';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { Bridge } from './bridge';
+import { EngineClient, type Restore, type WorkerLike } from './client';
+import { bootEngine, type Engine } from './host';
+
+const indexURL = fileURLToPath(new URL('../public/pyodide/', import.meta.url));
+const csv = new TextEncoder().encode('wage,educ\n3.10,11\n3.24,12\n3.10,11\n');
+const csvHash = createHash('sha256').update(csv).digest('hex');
+
+/** What worker.ts does with each message, in-process. */
+class InProcessWorker implements WorkerLike {
+  onmessage: WorkerLike['onmessage'] = null;
+  onerror: WorkerLike['onerror'] = null;
+  constructor(private readonly engine: Engine) {}
+  postMessage(message: unknown): void {
+    void this.engine.handle(requestEnvelope.parse(message)).then((data) => {
+      this.onmessage?.(new MessageEvent('message', { data }));
+    });
+  }
+  terminate(): void {}
+}
+
+let py: PyodideAPI;
+let engine: Engine;
+let bootMs: number;
+
+beforeAll(async () => {
+  if (!existsSync(`${indexURL}pandas-3.0.2-cp314-cp314-pyemscripten_2026_0_wasm32.whl`)) {
+    throw new Error('Pyodide is not fetched: run `pnpm fetch-pyodide` first.');
+  }
+  const started = performance.now();
+  py = await loadPyodide({ indexURL });
+  engine = await bootEngine(py);
+  bootMs = performance.now() - started;
+});
+
+const client = (restore: Restore) => new EngineClient({ restore, spawn: () => new InProcessWorker(engine) });
+const noRestore: Restore = { dataset: () => Promise.reject(new Error('unused')), pipeline: () => Promise.reject(new Error('unused')) };
+
+/** A CEOSAL1 project on the loaded dataset: one estimand on sales, run A with lsales and its square, built by the engine. */
+async function ceoProject(engineClient: EngineClient, meta: DatasetMeta): Promise<Project> {
+  const terms: TermRecipe[] = [{ id: 'r1', name: 'lsalessq', kind: 'power', inputs: ['lsales'], params: { power: 2 } }];
+  const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms });
+  const at = '2026-12-13T00:00:00.000Z';
+  return {
+    id: 'p',
+    name: 'CEO pay',
+    createdAt: at,
+    track: 'data-first',
+    workflow: 'regression-cross-section',
+    datasets: [{ meta, clean: [], terms, overlap: [], recipeHistory: [] }],
+    pipelines: { [pipelineHash]: [] },
+    recipes: { [recipeHash]: terms },
+    threads: [
+      {
+        id: 't',
+        dataset: meta.hash,
+        estimand: { text: 'Do sales raise CEO pay?', outcome: { column: 'lsalary' }, focus: { column: 'sales' }, unit: 'firm', reading: 'causal', expected: null },
+        smallSample: false,
+        lockedRunId: null,
+        reached: [],
+        lockLog: [],
+        cards: [],
+        robustness: {},
+        released: [],
+      },
+    ],
+    reached: {},
+    runs: [{ id: 'A', threadId: 't', createdAt: at, spec: { outcome: 'lsalary', regressors: ['sales', 'lsales', 'lsalessq', 'roe'], se: 'HC1' }, pipelineHash, recipeHash, tests: [] }],
+  };
+}
+
+describe('the engine in Pyodide', () => {
+  it('boots with the pinned versions and reports them through init', async () => {
+    const { versions, loadMs } = await client(noRestore).request('init', {});
+    expect(versions).toMatchObject({ python: '3.14.2', pyodide: '314.0.8', pandas: '3.0.2', statsmodels: '0.14.6', numpy: '2.4.6', scipy: '1.18.0' });
+    expect(loadMs).toBeGreaterThan(0);
+    expect(bootMs).toBeLessThan(60_000);
+  });
+
+  it('receives a file’s bytes intact: its hash is the SHA-256 of what was sent', async () => {
+    const meta = await client(noRestore).request('loadDataset', { name: 'wage.csv', format: 'csv', bytes: csv });
+    expect(meta).toEqual({
+      name: 'wage.csv',
+      format: 'csv',
+      rows: 3,
+      hash: csvHash,
+      columns: [
+        { name: 'wage', kind: 'numeric' },
+        { name: 'educ', kind: 'numeric' },
+      ],
+    });
+  });
+
+  it('loads an .xls file’s first sheet as its CSV copy loads, error cells and empty cells missing and "None" kept', async () => {
+    const engineClient = client(noRestore);
+    const xls = new Uint8Array(readFileSync(new URL('../../../engine/tests/fixtures/synthetic.xls', import.meta.url)));
+    const copy = 'id,wage,educ,region,note,ratio\n1,12.5,12,north,None,0.25\n2,9.75,10,south,,1.5\n3,20,16,north,x,\n4,7.25,8,west,None,\n5,15,14,south,y,2\n6,11,,west,z,0.5\n';
+    const loaded = await engineClient.request('loadDataset', { name: 'synthetic.xls', format: 'xls', bytes: xls });
+    const fromCsv = await engineClient.request('loadDataset', { name: 'synthetic.csv', format: 'csv', bytes: new TextEncoder().encode(copy) });
+    expect(loaded).toEqual({ ...fromCsv, name: 'synthetic.xls', format: 'xls', hash: createHash('sha256').update(xls).digest('hex') });
+    const health = async (dataset: string) => {
+      const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset, clean: [], terms: [] });
+      return engineClient.request('healthCheck', { key: { dataset, pipeline: pipelineHash, recipes: recipeHash } });
+    };
+    const report = await health(loaded.hash);
+    expect(report).toEqual(await health(fromCsv.hash));
+    expect(report.missing.map(({ column, count }) => [column, count])).toEqual([['educ', 1], ['note', 1], ['ratio', 2]]);
+  });
+
+  it('refuses a CSV with column names but no rows, naming what is empty (5.1)', async () => {
+    const engineClient = client(noRestore);
+    const headers = new TextEncoder().encode('wage,educ\n');
+    await expect(engineClient.request('loadDataset', { name: 'headers.csv', format: 'csv', bytes: headers })).rejects.toThrow('The CSV file has column names but no rows.');
+  });
+
+  it('loads a bundled sample whose hash is the SHA-256 of the bytes it returns', async () => {
+    const { meta, bytes } = await client(noRestore).request('loadSample', { name: 'wage1' });
+    expect(meta).toMatchObject({ name: 'WAGE1', format: 'sample', rows: 526 });
+    expect(meta.hash).toBe(createHash('sha256').update(bytes).digest('hex'));
+  });
+
+  it('infers WAGE1’s lwage as the log of wage and reads it as a log in the helpers, with no log built (5.1, 5.5)', async () => {
+    const engineClient = client(noRestore);
+    const { meta } = await engineClient.request('loadSample', { name: 'wage1' });
+    const logs = meta.columns.filter((c) => c.kind === 'log');
+    expect(logs).toEqual([{ name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} }, description: 'log(wage)' }]);
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    const reading = await engineClient.request('helper', {
+      key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash },
+      spec: { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], se: 'HC1' },
+      smallSample: false,
+      helper: { kind: 'logs', term: 'educ' },
+      recipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} } },
+    });
+    if (reading.kind !== 'logs' || !reading.exact) throw new Error(`expected a log-level reading, got ${JSON.stringify(reading)}`);
+    expect(reading.form).toBe('log-level');
+    expect(reading.exact.estimate).toBeCloseTo(100 * Math.expm1(reading.effect.estimate / 100), 10);
+  });
+
+  it('hides CEOSAL1’s lsales before the look when the focus is sales, though its type was changed to numeric (rule 5)', async () => {
+    const engineClient = client(noRestore);
+    const { meta } = await engineClient.request('loadSample', { name: 'ceosal1' });
+    const columns = meta.columns.map((c) => (c.name === 'lsales' ? { name: c.name, kind: 'numeric' as const } : c));
+    const project = await ceoProject(engineClient, { ...meta, columns });
+    const bridge = new Bridge({ engine: engineClient, appendLook: () => Promise.resolve(), record: () => Promise.resolve() });
+    const view = await bridge.estimate(project, 'A');
+    expect(Object.fromEntries(view.coefs.map((c) => [c.term, c.state]))).toEqual({ const: 'shown', sales: 'hidden', lsales: 'hidden', lsalessq: 'hidden', roe: 'shown' });
+    expect((await bridge.helper(project, 'A', { kind: 'logs', term: 'lsales' })).state).toBe('withheld');
+  });
+
+  describe('a declared log of sales the data can’t confirm, retyped to numeric before the lock (rule 5, 5.1)', () => {
+    const at = '2026-12-13T00:00:00.000Z';
+    const terms: TermRecipe[] = [{ id: 'r1', name: 'lsalessq', kind: 'power', inputs: ['lsales'], params: { power: 2 } }];
+    const about = (column: string): Estimand => ({ text: 'Do sales raise CEO pay?', outcome: { column: 'lsalary' }, focus: { column }, unit: 'firm', reading: 'causal', expected: null });
+    let engineClient: EngineClient;
+    let cut: DatasetMeta;
+    let other: DatasetMeta;
+
+    beforeAll(async () => {
+      engineClient = client(noRestore);
+      const { bytes } = await engineClient.request('loadSample', { name: 'ceosal1' });
+      const [header = '', ...rows] = new TextDecoder().decode(bytes).trimEnd().split('\n');
+      const cutRows = rows.map((row) => row.replace(/[^,]+$/, (lsales) => (Math.floor(Number(lsales) * 100) / 100).toFixed(2)));
+      cut = await engineClient.request('loadDataset', { name: 'ceosal1-cut.csv', format: 'csv', bytes: new TextEncoder().encode([header, ...cutRows, ''].join('\n')) });
+      expect(cut.columns.find((c) => c.name === 'lsales')).toEqual({ name: 'lsales', kind: 'numeric' });
+      ({ meta: other } = await engineClient.request('loadSample', { name: 'wage1' }));
+    });
+
+    /** CEOSAL1 (cut) and WAGE1 loaded, CEOSAL1's recipes set; no estimand yet. */
+    function loaded(): Project {
+      let project = createProject({ id: 'p', name: 'CEO pay', track: 'data-first', now: at });
+      for (const meta of [cut, other]) project = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }).project;
+      return changeTerms(project, { dataset: cut.hash, terms });
+    }
+    const estimandOn = (project: Project, threadId: string, focus: string) =>
+      editEstimand(newEstimand(project, { threadId, text: 'Do sales raise CEO pay?', dataset: cut.hash, now: at }).project, { threadId, estimand: about(focus), now: at }).project;
+    const declaredThenNumeric = (project: Project) => {
+      const declared = setColumnType(project, { dataset: cut.hash, column: 'lsales', type: { kind: 'log', of: 'sales' } });
+      return setColumnType(declared, { dataset: cut.hash, column: 'lsales', type: { kind: 'numeric' } });
+    };
+
+    /** Estimates the estimand on lsales and its square, as the store does, and reads every view of lsales before the look. */
+    async function viewsOfLsales(project: Project, threadId: string) {
+      const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: cut.hash, clean: [], terms });
+      const run = { id: `${threadId}-A`, threadId, createdAt: at, spec: { outcome: 'lsalary', regressors: ['sales', 'lsales', 'lsalessq', 'roe'], se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
+      const estimated = recordRun(project, { run, clean: [], terms, n: cut.rows, now: at }).project;
+      const bridge = new Bridge({ engine: engineClient, appendLook: () => Promise.resolve(), record: () => Promise.resolve() });
+      const view = await bridge.estimate(estimated, run.id);
+      return {
+        coefs: Object.fromEntries(view.coefs.map((c) => [c.term, c.state])),
+        joint: (await bridge.test(estimated, run.id, { kind: 'joint', terms: ['lsales', 'roe'] })).state,
+        helper: (await bridge.helper(estimated, run.id, { kind: 'quadratic', term: 'lsales', square: 'lsalessq' })).state,
+      };
+    }
+    const hidden = { coefs: { const: 'shown', sales: 'hidden', lsales: 'hidden', lsalessq: 'hidden', roe: 'shown' }, joint: 'withheld', helper: 'withheld' };
+
+    it('stays hidden after the focus moves to roe and back to sales', async () => {
+      const project = declaredThenNumeric(estimandOn(loaded(), 't', 'sales'));
+      const back = editEstimand(editEstimand(project, { threadId: 't', estimand: about('roe'), now: at }).project, { threadId: 't', estimand: about('sales'), now: at }).project;
+      expect(await viewsOfLsales(back, 't')).toEqual(hidden);
+    });
+
+    it('stays hidden after another dataset is picked and then this one again', async () => {
+      const project = declaredThenNumeric(estimandOn(loaded(), 't', 'sales'));
+      const away = pickDataset(project, { threadId: 't', dataset: other.hash, now: at }).project;
+      const back = pickDataset(away, { threadId: 't', dataset: cut.hash, now: at }).project;
+      expect(threadOf(back, 't').dataset).toBe(cut.hash);
+      expect(await viewsOfLsales(back, 't')).toEqual(hidden);
+    });
+
+    it('is hidden in a new estimand on sales on the same dataset', async () => {
+      const project = estimandOn(declaredThenNumeric(estimandOn(loaded(), 't1', 'sales')), 't2', 'sales');
+      expect(await viewsOfLsales(project, 't2')).toEqual(hidden);
+    });
+
+    it('is hidden in an estimand on sales when it was retyped on Data before any estimand had a focus', async () => {
+      expect(await viewsOfLsales(estimandOn(declaredThenNumeric(loaded()), 't', 'sales'), 't')).toEqual(hidden);
+    });
+  });
+
+  describe('WAGE1 with exper as the variable of interest and loaded columns built from it (rule 5, 5.1)', () => {
+    const at = '2026-12-13T00:00:00.000Z';
+    const regressors = ['educ', 'exper', 'expersq', 'tenure', 'tenursq', 'experbin'];
+    let engineClient: EngineClient;
+    let wage1: DatasetMeta;
+
+    beforeAll(async () => {
+      engineClient = client(noRestore);
+      const { bytes } = await engineClient.request('loadSample', { name: 'wage1' });
+      // experbin: decades of experience, a form the inference doesn't know, so only naming it by hand records it.
+      const [header = '', ...rows] = new TextDecoder().decode(bytes).trimEnd().split('\n');
+      const exper = header.split(',').indexOf('exper');
+      const binned = rows.map((row) => `${row},${String(Math.floor(Number(row.split(',')[exper]) / 10))}`);
+      wage1 = await engineClient.request('loadDataset', { name: 'wage1-bins.csv', format: 'csv', bytes: new TextEncoder().encode([`${header},experbin`, ...binned, ''].join('\n')) });
+    });
+
+    /** WAGE1 loaded, an estimand on exper, and run A on the regressors, as the store records it. */
+    async function estimated(change: (project: Project) => Project = (p) => p): Promise<Project> {
+      let project = createProject({ id: 'p', name: 'Wages', track: 'data-first', now: at });
+      project = change(addDataset(project, { dataset: { meta: wage1, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }).project);
+      project = newEstimand(project, { threadId: 't', text: 'Does experience raise wages?', dataset: wage1.hash, now: at }).project;
+      project = editEstimand(project, { threadId: 't', estimand: { text: 'Does experience raise wages?', outcome: { column: 'lwage' }, focus: { column: 'exper' }, unit: 'worker', reading: 'causal', expected: null }, now: at }).project;
+      const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: wage1.hash, clean: [], terms: [] });
+      const run = { id: 'A', threadId: 't', createdAt: at, spec: { outcome: 'lwage', regressors, se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
+      return recordRun(project, { run, clean: [], terms: [], n: wage1.rows, now: at }).project;
+    }
+    const bridgeOn = () => new Bridge({ engine: engineClient, appendLook: () => Promise.resolve(), record: () => Promise.resolve() });
+    const binnedFromExper = (project: Project) => setColumnRecipe(project, { dataset: wage1.hash, column: 'experbin', recipe: { kind: 'other', inputs: ['exper'], params: {} } });
+
+    it('infers expersq as the square of exper and leaves experbin to be named', () => {
+      expect(wage1.columns.find((c) => c.name === 'expersq')?.recipe).toEqual({ kind: 'power', inputs: ['exper'], params: { power: 2 } });
+      expect(wage1.columns.find((c) => c.name === 'experbin')).toEqual({ name: 'experbin', kind: 'numeric' });
+    });
+
+    it('hides the loaded expersq and its conclusion, a joint test on it, its helper and the fit until the lock, and shows tenure’s square', async () => {
+      const project = await estimated();
+      const bridge = bridgeOn();
+      const view = await bridge.estimate(project, 'A');
+      const states = Object.fromEntries(view.coefs.map((c) => [c.term, c.state]));
+      expect(states).toMatchObject({ exper: 'hidden', expersq: 'hidden', tenure: 'shown', tenursq: 'shown', experbin: 'shown' });
+      const expersq = view.coefs.find((c) => c.term === 'expersq');
+      for (const field of ['estimate', 't', 'p', 'ci', 'conclusion']) expect(expersq).not.toHaveProperty(field);
+      expect(view.fit.state).toBe('hidden');
+      expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['expersq'] })).state).toBe('withheld');
+      expect((await bridge.helper(project, 'A', { kind: 'quadratic', term: 'exper', square: 'expersq' })).state).toBe('withheld');
+      expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['tenursq'] })).state).toBe('shown');
+      const revealed = await bridge.reveal('A');
+      expect(revealed.coefs.find((c) => c.term === 'expersq')).toHaveProperty('conclusion.significant');
+      expect(revealed.fit.state).toBe('shown');
+      expect((await bridge.helper(project, 'A', { kind: 'quadratic', term: 'exper', square: 'expersq' })).state).toBe('shown');
+    });
+
+    it('hides experbin once named as built from exper, and still once its recipe is cleared', async () => {
+      const named = await estimated(binnedFromExper);
+      const cleared = await estimated((p) => setColumnRecipe(binnedFromExper(p), { dataset: wage1.hash, column: 'experbin', recipe: null }));
+      expect(cleared.datasets[0]?.meta.columns.find((c) => c.name === 'experbin')).not.toHaveProperty('recipe');
+      for (const project of [named, cleared]) {
+        const bridge = bridgeOn();
+        const view = await bridge.estimate(project, 'A');
+        expect(view.coefs.find((c) => c.term === 'experbin')).toEqual(expect.objectContaining({ state: 'hidden' }));
+        expect(view.coefs.find((c) => c.term === 'experbin')).not.toHaveProperty('conclusion');
+        expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['experbin', 'tenure'] })).state).toBe('withheld');
+      }
+    });
+
+    it('shows a looked-at model’s estimate under another SE type after a Rename it doesn’t read, and hides it after one it reads (rule 10, 5.5)', async () => {
+      const after = async (from: string, to: string) => {
+        let project = await estimated();
+        const clean: CleanBlock[] = [{ id: 'r', enabled: true, kind: 'rename', params: { from, to } }];
+        const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: wage1.hash, clean, terms: [] });
+        project = changeClean(project, { dataset: wage1.hash, clean, pipelineHash, now: at }).project;
+        const spec = { outcome: 'lwage', regressors: regressors.map((r) => (r === from ? to : r)), se: 'HC3' as const };
+        project = recordRun(project, { run: { id: 'B', threadId: 't', createdAt: at, spec, pipelineHash, recipeHash, tests: [] }, clean, terms: [], n: wage1.rows, now: at }).project;
+        const bridge = bridgeOn();
+        await bridge.estimate(project, 'A');
+        const seen = await bridge.reveal('A');
+        return { seen, view: await bridge.estimate(project, 'B') };
+      };
+      const exper = (view: RunView) => view.coefs.find((c) => c.term === 'exper');
+      const quiet = await after('smsa', 'metro');
+      const seen = exper(quiet.seen);
+      expect(quiet.view.visibility).toBe('estimate');
+      expect(exper(quiet.view)).toMatchObject({ state: 'estimate', estimate: seen?.state === 'shown' && seen.estimate });
+      expect(exper(quiet.view)).not.toHaveProperty('t');
+      expect(quiet.view.fit).toMatchObject({ state: 'estimate', r2: quiet.seen.fit.state === 'shown' && quiet.seen.fit.r2 });
+      const read = await after('tenure', 'ten');
+      expect(read.view.visibility).toBe('hidden');
+      expect(exper(read.view)).not.toHaveProperty('estimate');
+      expect(read.view.fit.state).toBe('hidden');
+    });
+  });
+
+  describe('WAGE1 with grouping columns blank on a third of the rows, so clustering by one fits fewer rows (rule 5, rule 10)', () => {
+    const at = '2026-12-13T00:00:00.000Z';
+    const base = { outcome: 'lwage', regressors: ['exper', 'educ', 'tenure'] };
+    const specs = {
+      HC1: { ...base, se: 'HC1' },
+      HC3: { ...base, se: 'HC3' },
+      grpA: { ...base, se: 'cluster', clusterBy: 'grpa' },
+      grpB: { ...base, se: 'cluster', clusterBy: 'grpb' },
+    } as const;
+    let engineClient: EngineClient;
+    let wage1: DatasetMeta;
+
+    beforeAll(async () => {
+      engineClient = client(noRestore);
+      const { bytes } = await engineClient.request('loadSample', { name: 'wage1' });
+      const [header = '', ...rows] = new TextDecoder().decode(bytes).trimEnd().split('\n');
+      const group = (i: number, blank: number) => (i % 3 === blank ? '' : `g${String(i % 20)}`);
+      const grouped = rows.map((row, i) => `${row},${group(i, 0)},${group(i, 1)}`);
+      wage1 = await engineClient.request('loadDataset', { name: 'wage1-groups.csv', format: 'csv', bytes: new TextEncoder().encode([`${header},grpa,grpb`, ...grouped, ''].join('\n')) });
+    });
+
+    /** The runs of one estimand on exper, each on the loaded data; the first is revealed, the second is the one viewed. */
+    async function viewed(seen: keyof typeof specs, then: keyof typeof specs) {
+      let project = createProject({ id: 'p', name: 'Wages', track: 'data-first', now: at });
+      project = addDataset(project, { dataset: { meta: wage1, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }).project;
+      project = newEstimand(project, { threadId: 't', text: 'Does experience raise wages?', dataset: wage1.hash, now: at }).project;
+      project = editEstimand(project, { threadId: 't', estimand: { text: 'Does experience raise wages?', outcome: { column: 'lwage' }, focus: { column: 'exper' }, unit: 'worker', reading: 'causal', expected: null }, now: at }).project;
+      const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: wage1.hash, clean: [], terms: [] });
+      for (const [id, spec] of [['A', specs[seen]], ['B', specs[then]]] as const) {
+        project = recordRun(project, { run: { id, threadId: 't', createdAt: at, spec, pipelineHash, recipeHash, tests: [] }, clean: [], terms: [], n: wage1.rows, now: at }).project;
+      }
+      const bridge = new Bridge({ engine: engineClient, appendLook: () => Promise.resolve(), record: () => Promise.resolve() });
+      await bridge.estimate(project, 'A');
+      return { seen: await bridge.reveal('A'), view: await bridge.estimate(project, 'B') };
+    }
+    const exper = (view: RunView) => view.coefs.find((c) => c.term === 'exper');
+
+    it.each([
+      ['HC1', 'grpA'],
+      ['grpA', 'HC1'],
+      ['grpA', 'grpB'],
+    ] as const)('hides the estimate and fit of a model clustered differently from the one seen (%s, then %s), whose sample differs', async (seen, then) => {
+      const { seen: shown, view } = await viewed(seen, then);
+      expect(view.n).not.toBe(shown.n);
+      expect(view.visibility).toBe('hidden');
+      expect(exper(view)).toMatchObject({ state: 'hidden' });
+      expect(exper(view)).not.toHaveProperty('estimate');
+      expect(view.fit).toEqual({ state: 'hidden' });
+    });
+
+    it('keeps the estimate and R² seen when only the HC type changes, on the same sample', async () => {
+      const { seen, view } = await viewed('HC1', 'HC3');
+      const shown = exper(seen);
+      expect(view.visibility).toBe('estimate');
+      expect(view.n).toBe(seen.n);
+      expect(exper(view)).toMatchObject({ state: 'estimate', estimate: shown?.state === 'shown' && shown.estimate });
+      expect(view.fit).toMatchObject({ state: 'estimate', r2: seen.fit.state === 'shown' && seen.fit.r2 });
+    });
+  });
+
+  describe('loaded columns the data show are built from the variable of interest, with no recipe recorded (rule 5, 5.1)', () => {
+    const at = '2026-12-13T00:00:00.000Z';
+    type Row = Record<string, number | string>;
+    let engineClient: EngineClient;
+    let wage1Rows: Row[];
+
+    beforeAll(async () => {
+      engineClient = client(noRestore);
+      const { bytes } = await engineClient.request('loadSample', { name: 'wage1' });
+      const [header = '', ...lines] = new TextDecoder().decode(bytes).trimEnd().split('\n');
+      const names = header.split(',');
+      wage1Rows = lines.map((line) => {
+        const cells = line.split(',');
+        return Object.fromEntries(names.map((name, i) => [name, Number(cells[i])]));
+      });
+    });
+
+    const csvOf = (rows: Row[]) => [Object.keys(rows[0] ?? {}).join(','), ...rows.map((row) => Object.values(row).join(',')), ''].join('\n');
+    const num = (value: number | string | undefined) => Number(value);
+    /** WAGE1 with each row remade, its columns in the order the row's keys give. */
+    const wage1 = (remake: (row: Row, i: number) => Row) => csvOf(wage1Rows.map(remake));
+
+    /** Loads the CSV with every recipe the label search found cleared, so only rule 5's own check can tell, and estimates run A. */
+    async function estimated(csv: string, focus: string, outcome: string, regressors: string[], released: string[] = []) {
+      const loaded = await engineClient.request('loadDataset', { name: 'built.csv', format: 'csv', bytes: new TextEncoder().encode(csv) });
+      const meta: DatasetMeta = { ...loaded, columns: loaded.columns.map((c) => ({ name: c.name, kind: c.kind === 'log' ? 'numeric' : c.kind })) };
+      let project = createProject({ id: 'p', name: 'Built', track: 'data-first', now: at });
+      project = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }).project;
+      project = newEstimand(project, { threadId: 't', text: 'q', dataset: meta.hash, now: at }).project;
+      project = editEstimand(project, { threadId: 't', estimand: { text: 'q', outcome: { column: outcome }, focus: { column: focus }, unit: 'u', reading: 'causal', expected: null }, now: at }).project;
+      project = { ...project, threads: project.threads.map((t) => ({ ...t, released })) };
+      const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+      const run = { id: 'A', threadId: 't', createdAt: at, spec: { outcome, regressors, se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
+      project = recordRun(project, { run, clean: [], terms: [], n: meta.rows, now: at }).project;
+      const bridge = new Bridge({ engine: engineClient, appendLook: () => Promise.resolve(), record: () => Promise.resolve() });
+      const view = await bridge.estimate(project, 'A');
+      const states = Object.fromEntries(view.coefs.map((c) => [c.term, c.state]));
+      const builtFrom = async (hidden: string[]) =>
+        (await engineClient.request('builtFromFocus', { key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash }, focus: hidden, released })).built;
+      return { project, bridge, view, states, builtFrom };
+    }
+
+    it('hides an interaction with a dummy rare on most rows: its numbers, conclusion, joint test and fit, until the lock', async () => {
+      const csv = wage1((r) => ({ ...r, educ_nonwhite: num(r.educ) * num(r.nonwhite) }));
+      const { project, bridge, view, states } = await estimated(csv, 'educ', 'lwage', ['educ', 'nonwhite', 'educ_nonwhite', 'exper']);
+      expect(states).toEqual({ const: 'shown', educ: 'hidden', nonwhite: 'shown', educ_nonwhite: 'hidden', exper: 'shown' });
+      const coef = view.coefs.find((c) => c.term === 'educ_nonwhite');
+      for (const field of ['estimate', 't', 'p', 'ci', 'conclusion']) expect(coef).not.toHaveProperty(field);
+      expect(view.fit.state).toBe('hidden');
+      expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['educ_nonwhite'] })).state).toBe('withheld');
+      expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['nonwhite'] })).state).toBe('shown');
+      const revealed = await bridge.reveal('A');
+      expect(revealed.coefs.find((c) => c.term === 'educ_nonwhite')).toHaveProperty('conclusion.significant');
+      expect(revealed.fit.state).toBe('shown');
+      expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['educ_nonwhite'] })).state).toBe('shown');
+    });
+
+    it('hides both of a mutual pair and what is built from either', async () => {
+      const csv = wage1((r) => ({ ...r, male: 1 - num(r.female), femeduc: num(r.female) * num(r.educ) }));
+      const { states, builtFrom } = await estimated(csv, 'male', 'lwage', ['male', 'educ', 'femeduc', 'exper']);
+      expect(states).toMatchObject({ male: 'hidden', femeduc: 'hidden', educ: 'shown', exper: 'shown' });
+      expect(await builtFrom(['male'])).toEqual(['female', 'femeduc']);
+    });
+
+    it('hides a square of the focus whatever copy of it comes first, and a combination dummy whatever categorical could name it', async () => {
+      const copied = await estimated(wage1((r) => ({ years: r.exper ?? '', ...r })), 'exper', 'lwage', ['exper', 'expersq', 'educ']);
+      expect(copied.states).toMatchObject({ exper: 'hidden', expersq: 'hidden', educ: 'shown' });
+      expect(await copied.builtFrom(['exper'])).toEqual(['years', 'expersq']);
+      const status = (r: Row) => `${num(r.female) ? 'fem' : 'male'}-${num(r.married) ? 'married' : 'single'}`;
+      const csv = wage1((r) => ({ ...r, status: status(r), marrfem: num(r.female) * num(r.married) }));
+      const { states } = await estimated(csv, 'female', 'lwage', ['female', 'married', 'marrfem', 'educ']);
+      expect(states).toMatchObject({ female: 'hidden', marrfem: 'hidden', married: 'shown', educ: 'shown' });
+    });
+
+    it('hides the dummies of a status that splits the focus, a product of one, its joint test and the fit, and shows them at the lock', async () => {
+      const csv = wage1(({ married, ...r }) => {
+        const status = `${num(r.female) ? 'F' : 'M'}${num(married) ? 'm' : 's'}`;
+        return { ...r, status, st_Mm: Number(status === 'Mm'), st_Fm: Number(status === 'Fm'), st_Fs: Number(status === 'Fs'), Fs_educ: Number(status === 'Fs') * num(r.educ) };
+      });
+      const { project, bridge, view, states, builtFrom } = await estimated(csv, 'female', 'lwage', ['female', 'st_Mm', 'st_Fm', 'Fs_educ', 'educ']);
+      expect(await builtFrom(['female'])).toEqual(['status', 'st_Mm', 'st_Fm', 'st_Fs', 'Fs_educ']);
+      expect(states).toEqual({ const: 'shown', female: 'hidden', st_Mm: 'hidden', st_Fm: 'hidden', Fs_educ: 'hidden', educ: 'shown' });
+      expect(view.fit.state).toBe('hidden');
+      expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['st_Mm', 'st_Fm'] })).state).toBe('withheld');
+      expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['educ'] })).state).toBe('shown');
+      const revealed = await bridge.reveal('A');
+      expect(revealed.coefs.find((c) => c.term === 'st_Fm')).toHaveProperty('conclusion.significant');
+      expect(revealed.fit.state).toBe('shown');
+    });
+
+    it('shows an occupation only men hold and its siblings, and the other regions beside a region column', async () => {
+      let men = 0;
+      const occupation = (r: Row, i: number) => (!num(r.female) && men++ % 5 === 0 ? 'occZ' : `occ${String(i % 3)}`);
+      const csv = wage1((r, i) => {
+        const occ = occupation(r, i);
+        return { ...r, occ, occ1: Number(occ === 'occ1'), occ2: Number(occ === 'occ2'), occZ: Number(occ === 'occZ') };
+      });
+      const byOccupation = await estimated(csv, 'female', 'lwage', ['female', 'occ1', 'occ2', 'occZ', 'educ']);
+      expect(byOccupation.states).toEqual({ const: 'shown', female: 'hidden', occ1: 'shown', occ2: 'shown', occZ: 'shown', educ: 'shown' });
+      expect(await byOccupation.builtFrom(['female'])).toEqual([]);
+      const region = (r: Row) => (num(r.south) ? 'south' : num(r.west) ? 'west' : num(r.northcen) ? 'northcen' : 'east');
+      const byRegion = await estimated(wage1((r) => ({ ...r, region: region(r) })), 'south', 'lwage', ['south', 'west', 'northcen', 'educ']);
+      expect(byRegion.states).toEqual({ const: 'shown', south: 'hidden', west: 'shown', northcen: 'shown', educ: 'shown' });
+      expect(await byRegion.builtFrom(['south'])).toEqual([]);
+    });
+
+    it('shows every control beside a column present on 2 rows, which fits any line there', async () => {
+      const csv = wage1((r, i) => ({ ...r, sparse: i === 3 ? 7.5 : i === 100 ? 1.25 : '' }));
+      const { states, builtFrom } = await estimated(csv, 'educ', 'lwage', ['educ', 'exper', 'tenure', 'female']);
+      expect(states).toEqual({ const: 'shown', educ: 'hidden', exper: 'shown', tenure: 'shown', female: 'shown' });
+      expect(await builtFrom(['educ'])).toEqual([]);
+    });
+
+    it('shows west beside three regions when south is the focus, and occupations one sex holds beside a mixed one', async () => {
+      const region = (r: Row) => (num(r.south) ? 'S' : num(r.west) ? 'W' : 'N');
+      const byRegion = await estimated(wage1(({ northcen: _, ...r }) => ({ ...r, region: region(r), reg_N: Number(region(r) === 'N') })), 'south', 'lwage', ['south', 'west', 'educ']);
+      expect(byRegion.states).toEqual({ const: 'shown', south: 'hidden', west: 'shown', educ: 'shown' });
+      expect(await byRegion.builtFrom(['south'])).toEqual([]);
+      const occupation = (r: Row, i: number) => (num(r.female) ? (i % 5 < 2 ? 'nurse' : 'clerk') : i % 2 ? 'clerk' : 'miner');
+      const csv = wage1((r, i) => ({ ...r, nurse: Number(occupation(r, i) === 'nurse'), clerk: Number(occupation(r, i) === 'clerk'), miner: Number(occupation(r, i) === 'miner') }));
+      const byOccupation = await estimated(csv, 'female', 'lwage', ['female', 'nurse', 'miner', 'educ']);
+      expect(byOccupation.states).toEqual({ const: 'shown', female: 'hidden', nurse: 'shown', miner: 'shown', educ: 'shown' });
+      expect(await byOccupation.builtFrom(['female'])).toEqual([]);
+    });
+
+    it('hides the focus’s square at a tenth rounded to whole numbers, and shows a control’s', async () => {
+      const csv = wage1((r) => ({ ...r, esq10: Math.round(num(r.expersq) / 10), tsq10: Math.round(num(r.tenursq) / 10) }));
+      const { states, view } = await estimated(csv, 'exper', 'lwage', ['exper', 'esq10', 'tenure', 'tsq10', 'educ']);
+      expect(states).toEqual({ const: 'shown', exper: 'hidden', esq10: 'hidden', tenure: 'shown', tsq10: 'shown', educ: 'shown' });
+      expect(view.coefs.find((c) => c.term === 'esq10')).not.toHaveProperty('estimate');
+    });
+
+    it('hides round(12 × wage) and a 60-category column that splits sex, and shows a control rounded at 2.5 times', async () => {
+      const csv = wage1((r, i) => ({ ...r, w12: Math.round(12 * num(r.wage)), e25: Math.round(2.5 * num(r.educ)), cell: `${num(r.female) ? 'F' : 'M'}${String(i % 30)}` }));
+      const { states, builtFrom } = await estimated(csv, 'wage', 'educ', ['wage', 'w12', 'e25', 'exper']);
+      expect(states).toEqual({ const: 'shown', wage: 'hidden', w12: 'hidden', e25: 'shown', exper: 'shown' });
+      expect(await builtFrom(['female'])).toEqual(['cell']);
+    });
+
+    it('hides a product with the 65th of 70 number columns', async () => {
+      let seed = 7;
+      const draw = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648).toFixed(3);
+      const rows = Array.from({ length: 300 }, () => {
+        const row: Row = Object.fromEntries(Array.from({ length: 70 }, (_, i) => [`x${String(i)}`, Number(draw())]));
+        return { ...row, y: Number(draw()), x0_x64: num(row.x0) * num(row.x64) };
+      });
+      const { states } = await estimated(csvOf(rows), 'x0', 'y', ['x0', 'x64', 'x0_x64', 'x1']);
+      expect(states).toMatchObject({ x0: 'hidden', x0_x64: 'hidden', x64: 'shown', x1: 'shown' });
+    });
+
+    it('hides a square of the focus filled only in the last 5 percent of rows', async () => {
+      const csv = wage1((r, i) => ({ ...r, expersq: i >= 500 ? (r.expersq ?? '') : '' }));
+      const { states } = await estimated(csv, 'exper', 'lwage', ['exper', 'expersq', 'educ']);
+      expect(states).toMatchObject({ exper: 'hidden', expersq: 'hidden', educ: 'shown' });
+    });
+
+    it('hides what a one-to-one form of the focus is built from: exper under expersq, sales under lsales', async () => {
+      expect((await estimated(wage1((r) => r), 'expersq', 'lwage', ['exper', 'expersq', 'educ'])).states).toMatchObject({ exper: 'hidden', expersq: 'hidden', educ: 'shown' });
+      const { bytes } = await engineClient.request('loadSample', { name: 'ceosal1' });
+      const ceo = new TextDecoder().decode(bytes);
+      expect((await estimated(ceo, 'lsales', 'lsalary', ['sales', 'lsales', 'roe'])).states).toMatchObject({ sales: 'hidden', lsales: 'hidden', roe: 'shown' });
+      expect((await estimated(ceo, 'sales', 'lsalary', ['sales', 'lsales', 'roe'])).states).toMatchObject({ sales: 'hidden', lsales: 'hidden', roe: 'shown' });
+    });
+
+    it('shows a control’s square, a product of two controls, a near miss of the focus’s square and a control that only correlates with it', async () => {
+      const last = wage1Rows.length - 1;
+      const csv = wage1((r, i) => ({ ...r, tenure_educ: num(r.tenure) * num(r.educ), near: num(r.expersq) + (i === last ? 1 : 0) }));
+      const { states } = await estimated(csv, 'exper', 'lwage', ['exper', 'tenure', 'tenursq', 'tenure_educ', 'near', 'educ']);
+      expect(states).toMatchObject({ exper: 'hidden', tenure: 'shown', tenursq: 'shown', tenure_educ: 'shown', near: 'shown', educ: 'shown' });
+    });
+
+    it('shows a released nested control before the lock, and keeps hiding an unreleased one and a log whose release is ignored', async () => {
+      // Twenty states in ten pairs that share a minimum wage: each pair's capital code and each state's population nest in it.
+      let seed = 11;
+      const draw = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+      const capitals = [7, 2, 9, 4, 1, 10, 5, 3, 8, 6];
+      const populations = Array.from({ length: 20 }, () => 500_000 + Math.floor(draw() * 29_500_000));
+      const rows = Array.from({ length: 600 }, (_, i) => {
+        const state = Math.floor(i / 30);
+        const minwage = 7.25 + 0.35 * Math.floor(state / 2);
+        return { minwage: minwage.toFixed(2), lminwage: Math.log(minwage).toFixed(6), pop: populations[state] ?? 0, capital: capitals[Math.floor(state / 2)] ?? 0, hours: (30 + 20 * draw()).toFixed(1) };
+      });
+      const regressors = ['minwage', 'lminwage', 'pop', 'capital'];
+      const kept = await estimated(csvOf(rows), 'minwage', 'hours', regressors);
+      expect(kept.states).toEqual({ const: 'shown', minwage: 'hidden', lminwage: 'hidden', pop: 'hidden', capital: 'hidden' });
+      const { states, view, bridge, project } = await estimated(csvOf(rows), 'minwage', 'hours', regressors, ['pop', 'lminwage']);
+      expect(states).toEqual({ const: 'shown', minwage: 'hidden', lminwage: 'hidden', pop: 'shown', capital: 'hidden' });
+      expect(view.coefs.find((c) => c.term === 'pop')).toHaveProperty('estimate');
+      expect(view.coefs.find((c) => c.term === 'capital')).not.toHaveProperty('estimate');
+      expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['pop'] })).state).toBe('shown');
+      expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['lminwage'] })).state).toBe('withheld');
+      const asked = await engineClient.request('builtFromFocus', { key: { dataset: project.threads[0]?.dataset ?? '', pipeline: project.runs[0]?.pipelineHash ?? '', recipes: project.runs[0]?.recipeHash ?? '' }, focus: ['minwage'], released: ['pop', 'lminwage'] });
+      expect(asked).toEqual({ built: ['lminwage', 'capital'], releasable: ['pop', 'capital'] });
+    });
+
+    it('answers zero rows for a Clean filter that keeps none', async () => {
+      const { meta } = await engineClient.request('loadSample', { name: 'wage1' });
+      const nothing = { id: 'b1', enabled: true, kind: 'filter' as const, params: { column: 'educ', op: '>' as const, value: 100 } };
+      expect((await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [nothing], terms: [] })).meta.rows).toBe(0);
+    });
+  });
+
+  it('reads in log points a detectable percentage too large for a number: 400 rows of a rate in [1e-6, 5e-6] under a logged outcome', async () => {
+    const engineClient = client(noRestore);
+    const draw = (i: number, k: number) => ((Math.sin(i * 12.9898 + k * 78.233) * 43758.5453) % 1 + 1) % 1;
+    const lines = Array.from({ length: 400 }, (_, i) => `${String(1e-6 + 4e-6 * draw(i, 1))},${String(draw(i, 2))},${String(draw(i, 3))}`);
+    const bytes = new TextEncoder().encode(['rate,z,lwage', ...lines].join('\n'));
+    const meta = await engineClient.request('loadDataset', { name: 'rates.csv', format: 'csv', bytes });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    const result = await engineClient.request('estimate', {
+      key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash },
+      spec: { outcome: 'lwage', regressors: ['rate', 'z'], se: 'HC1' },
+      smallSample: false,
+      focus: 'rate',
+      recipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} } },
+    });
+    expect(result.mde.unit).toBe('level');
+    expect(Number.isFinite(Math.expm1(result.mde.value))).toBe(false);
+    expect(result.mde.value).toBeCloseTo(2.8 * result.mde.se, 6);
+  });
+
+  it('answers a request the engine can’t take with a typed error', async () => {
+    const response: unknown = JSON.parse(await engine.handle({ id: '9', type: 'rows', payload: { key: {}, offset: 0, limit: 5 } }));
+    expect(response).toMatchObject({ id: '9', ok: false, error: { kind: 'bad-request' } });
+  });
+
+  it('gets back what a restarted worker lost, through the project’s restore callbacks', async () => {
+    py.runPython('from ceteris_engine import protocol; protocol._datasets.clear(); protocol._frames.clear()');
+    const dataset = vi.fn(() => Promise.resolve({ type: 'loadDataset' as const, payload: { name: 'wage.csv', format: 'csv' as const, bytes: csv } }));
+    const pipeline = vi.fn(() => Promise.resolve({ clean: [], terms: [] }));
+    const engineClient = client({ dataset, pipeline });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: csvHash, clean: [], terms: [] });
+    expect(dataset).toHaveBeenCalledTimes(1);
+    py.runPython('from ceteris_engine import protocol; protocol._datasets.clear(); protocol._frames.clear()');
+    const report = await engineClient.request('healthCheck', { key: { dataset: csvHash, pipeline: pipelineHash, recipes: recipeHash } });
+    expect(report).toEqual({ missing: [], codes: [], duplicates: { count: 1, rows: [2], handled: false }, constant: [], created: [] });
+    expect(dataset).toHaveBeenCalledWith(csvHash);
+    expect(pipeline).toHaveBeenCalledWith({ dataset: csvHash, pipeline: pipelineHash, recipes: recipeHash });
+  });
+});

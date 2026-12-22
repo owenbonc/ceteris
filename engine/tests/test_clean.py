@@ -1,0 +1,300 @@
+import io
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from ceteris_engine import EngineError, clean, protocol
+
+# A survey with each problem the health check looks for: missing cells, a -99 code among incomes, "NA" text among
+# numbers, a real category "None", two exact duplicate rows and a column that never varies.
+SURVEY = (
+    "id,income,hours,pets,country\n"
+    + "".join(f"{i},{1000 + 37 * i},{20 + i % 30},{'None' if i % 3 else 'cat'},FR\n" for i in range(40))
+    + "".join(f"{i},-99,{'NA' if i % 2 else 35},dog,FR\n" for i in range(40, 46))
+    + "46,,12,,FR\n"
+    + "47,1500,,dog,FR\n" * 2
+)
+
+
+def ask(type_: str, payload: dict, data: bytes | None = None) -> dict:
+    response = json.loads(protocol.respond(json.dumps({"id": "r1", "type": type_, "payload": payload}), data))
+    return response["result"] if response["ok"] else response["error"]
+
+
+def load(text: str = SURVEY) -> str:
+    return ask("loadDataset", {"name": "survey.csv", "format": "csv"}, text.encode())["hash"]
+
+
+def built(dataset: str, blocks: list[dict]) -> dict:
+    return ask("applyPipeline", {"dataset": dataset, "clean": blocks, "terms": []})
+
+
+def key(dataset: str, result: dict) -> dict:
+    return {"dataset": dataset, "pipeline": result["pipelineHash"], "recipes": result["recipeHash"]}
+
+
+def block(kind: str, params: dict, id_: str = "b1", enabled: bool = True) -> dict:
+    return {"id": id_, "enabled": enabled, "kind": kind, "params": params}
+
+
+def as_loaded(text: str = SURVEY) -> pd.DataFrame:
+    """The survey read by native pandas, with rows numbered by their place in the file as the engine numbers them."""
+    return pd.read_csv(io.StringIO(text), keep_default_na=False, na_values=[""])
+
+
+def positions(mask: pd.Series) -> list[int]:
+    return [int(i) for i in mask[mask].index]
+
+
+def test_the_health_check_lists_each_problem_with_its_rows_in_the_data_as_loaded():
+    dataset = load()
+    native = as_loaded()
+    report = ask("healthCheck", {"key": key(dataset, built(dataset, []))})
+    missing = [(name, native[name].isna()) for name in ["income", "hours", "pets"]]
+    assert report["missing"] == [
+        {"column": name, "count": int(mask.sum()), "rows": positions(mask), "handled": False} for name, mask in missing
+    ]
+    codes = [("income", -99, 1000), ("hours", "NA", None), ("pets", "None", None)]
+    assert report["codes"] == [
+        {
+            "column": name,
+            "value": value,
+            "nearest": nearest,
+            "count": int((native[name] == value).sum()),
+            "rows": positions(native[name] == value),
+            "handled": False,
+        }
+        for name, value, nearest in codes
+    ]
+    assert report["duplicates"] == {"count": 1, "rows": positions(native.duplicated()), "handled": False}
+    assert report["constant"] == ["country"]
+    assert report["created"] == []
+
+
+def test_a_code_s_nearest_value_is_the_closest_other_value_in_its_column():
+    native = as_loaded()
+    incomes = native["income"][native["income"] != -99].dropna().astype(float)
+    nearest = clean.health_check(pd.DataFrame({"income": native["income"]}), [])["codes"][0]["nearest"]
+    assert nearest == incomes.iloc[(incomes + 99).abs().argmin()] == 1000
+
+
+def test_a_code_s_nearest_value_skips_infinities_and_stays_a_number():
+    incomes = pd.Series([-99.0] * 6 + [-np.inf], name="income")
+    assert clean.health_check(pd.DataFrame({"income": incomes}), [])["codes"][0]["nearest"] is None
+    beside = pd.concat([incomes, pd.Series([np.inf, 1000.0, 1037.0], name="income")], ignore_index=True)
+    finite = beside[np.isfinite(beside) & (beside != -99)]
+    nearest = clean.health_check(pd.DataFrame({"income": beside}), [])["codes"][0]["nearest"]
+    assert nearest == finite.iloc[(finite + 99).abs().argmin()] == 1000
+
+
+def test_a_finding_is_handled_only_by_an_enabled_block_that_does_it_under_a_renamed_name():
+    dataset = load()
+    blocks = [
+        block("rename", {"from": "income", "to": "earnings"}, "name"),
+        block("markMissing", {"columns": ["earnings"], "values": [-99]}, "codes"),
+        block("dropMissing", {"columns": ["hours"]}, "drop"),
+        block("dropDuplicates", {}, "dupes", enabled=False),
+    ]
+    report = ask("healthCheck", {"key": key(dataset, built(dataset, blocks))})
+    assert [(f["column"], f["handled"]) for f in report["missing"]] == [
+        ("income", False),
+        ("hours", True),
+        ("pets", False),
+    ]
+    assert [(f["column"], f["value"], f["handled"]) for f in report["codes"]] == [
+        ("income", -99, True),
+        ("hours", "NA", False),
+        ("pets", "None", False),
+    ]
+    assert report["duplicates"]["handled"] is False
+    switched_on = [*blocks[:3], {**blocks[3], "enabled": True}]
+    assert ask("healthCheck", {"key": key(dataset, built(dataset, switched_on))})["duplicates"]["handled"] is True
+
+
+def test_the_missing_values_a_block_creates_get_their_drop_missing_offer():
+    dataset = load()
+    mark = block("markMissing", {"columns": ["income"], "values": [-99]}, "codes")
+    report = ask("healthCheck", {"key": key(dataset, built(dataset, [mark]))})
+    native = as_loaded()
+    marked = native["income"] == -99
+    assert report["created"] == [{"column": "income", "count": 6, "rows": positions(marked), "handled": False}]
+    drop = block("dropMissing", {"columns": ["income"]}, "drop")
+    assert ask("healthCheck", {"key": key(dataset, built(dataset, [mark, drop]))})["created"][0]["handled"] is True
+    assert ask("healthCheck", {"key": key(dataset, built(dataset, [drop, mark]))})["created"][0]["handled"] is False
+
+
+def test_a_finding_sends_its_first_100_rows_and_the_rows_request_returns_them():
+    many = "x\n" + "".join("-99\n" if i % 2 else f"{i}\n" for i in range(400))
+    dataset = load(many)
+    as_is = built(dataset, [])
+    code = ask("healthCheck", {"key": key(dataset, as_is)})["codes"][0]
+    assert (code["count"], len(code["rows"]), code["rows"][:3]) == (200, 100, [1, 3, 5])
+    page = ask("rows", {"key": key(dataset, as_is), "offset": 0, "limit": 100, "positions": code["rows"]})
+    assert page["positions"] == code["rows"]
+    assert {value for (value,) in page["values"]} == {-99}
+
+
+def test_a_textbook_sample_passes_the_health_check(wage1):
+    assert clean.health_check(wage1, []) == {
+        "missing": [],
+        "codes": [],
+        "duplicates": {"count": 0, "rows": [], "handled": False},
+        "constant": [],
+        "created": [],
+    }
+
+
+def test_question_marks_and_dashes_are_missing_like_text():
+    report = clean.health_check(pd.DataFrame({"answer": ["yes", "?", "no", "-", "?"]}), [])
+    assert [(code["value"], code["rows"]) for code in report["codes"]] == [("?", [1, 4]), ("-", [3])]
+
+
+def recipe(kind: str, name: str, inputs: list[str], params: dict) -> dict:
+    return {"id": name, "name": name, "kind": kind, "inputs": inputs, "params": params}
+
+
+def test_the_health_check_leaves_out_built_terms_so_each_finding_runs_as_its_block():
+    ltenure = recipe("log", "ltenure", ["tenure"], {"dropNonPositive": True})
+
+    firstborn = {"dummies": [{"id": "f", "name": "firstborn", "values": [1]}], "base": [2]}
+    recipes = [
+        ltenure,
+        recipe("power", "feducsq", ["feduc"], {"power": 2}),
+        recipe("dummies", "birth", ["brthord"], firstborn),
+    ]
+    wage2 = ask("loadSample", {"name": "wage2"})["meta"]["hash"]
+    report = ask(
+        "healthCheck", {"key": key(wage2, ask("applyPipeline", {"dataset": wage2, "clean": [], "terms": recipes}))}
+    )
+    assert [(f["column"], f["count"]) for f in report["missing"]] == [("brthord", 83), ("meduc", 78), ("feduc", 194)]
+    assert (report["codes"], report["constant"], report["duplicates"]["count"]) == ([], [], 0)
+    for finding in report["missing"]:
+        fix = block("dropMissing", {"columns": [finding["column"]]})
+        assert "pipelineHash" in ask("applyPipeline", {"dataset": wage2, "clean": [fix], "terms": recipes})
+
+
+def test_a_code_shows_only_when_it_is_far_more_common_than_the_whole_numbers_near_it():
+    rng = np.random.default_rng(7)
+    ages = pd.Series(np.r_[rng.integers(18, 90, 3000), [99] * 40], name="age")
+    wages = pd.Series(np.r_[rng.uniform(3, 30, 500).round(2), [9.0] * 6, [8.0, 10.0, 11.0] * 6], name="wage")
+    incomes = pd.Series(np.r_[np.zeros(300), rng.lognormal(10, 1, 3000).round(), [9999] * 8], name="income")
+    report = clean.health_check(pd.concat([ages, wages, incomes], axis=1), [])
+    assert [(code["column"], code["value"], code["count"]) for code in report["codes"]] == [("income", 9999, 8)]
+
+
+# Each column holds a 99 and decoys near it: the digits in the other type, a leading zero, a decimal point, 9 and 990.
+DECOYS = "score,label\n99,099\n99.0,99\n9,99.0\n990,x\n1,9\n2,990\n"
+
+
+def marked(values: list) -> tuple[set[tuple[int, str]], int]:
+    """The cells a Mark as missing block over both columns turns missing, and the count it reports."""
+    dataset = load(DECOYS)
+    result = built(dataset, [block("markMissing", {"columns": ["score", "label"], "values": values})])
+    page = ask("rows", {"key": key(dataset, result), "offset": 0, "limit": 6})
+    cells = {
+        (row, name)
+        for row, (score, label) in enumerate(page["values"])
+        for name, cell in [("score", score), ("label", label)]
+        if cell is None
+    }
+    return cells, result["effects"][0]["changed"]
+
+
+@pytest.mark.parametrize(
+    ("values", "cells"),
+    [
+        ([99], {(0, "score"), (1, "score")}),
+        (["99"], {(1, "label")}),
+        ([99, "99"], {(0, "score"), (1, "score"), (1, "label")}),
+        ([99, 99, "99", "99"], {(0, "score"), (1, "score"), (1, "label")}),
+    ],
+)
+def test_a_missing_code_matches_each_column_by_its_own_type_and_nothing_near_it(values: list, cells: set):
+    assert marked(values) == (cells, len(cells))
+
+
+def test_each_finding_is_fixed_by_its_block_and_the_effect_is_reported():
+    dataset = load()
+    blocks = [
+        block("markMissing", {"columns": ["income"], "values": [-99]}, "codes"),
+        block("markMissing", {"columns": ["hours"], "values": ["NA"]}, "text"),
+        block("dropDuplicates", {}, "dupes"),
+        block("dropMissing", {"columns": ["income", "hours"]}, "drop"),
+    ]
+    result = built(dataset, blocks)
+    assert result["effects"] == [
+        {"block": "codes", "dropped": 0, "changed": 6, "kept": 49},
+        {"block": "text", "dropped": 0, "changed": 3, "kept": 49},
+        {"block": "dupes", "dropped": 1, "changed": 0, "kept": 48},
+        {"block": "drop", "dropped": 8, "changed": 0, "kept": 40},
+    ]
+    assert result["meta"]["rows"] == 49 - 1 - 8
+    assert {"name": "hours", "kind": "numeric"} in result["meta"]["columns"]
+    report = ask("healthCheck", {"key": key(dataset, result)})
+    assert [(f["column"], f["handled"]) for f in report["missing"]] == [
+        ("income", True),
+        ("hours", True),
+        ("pets", False),
+    ]
+    assert [(code["value"], code["handled"]) for code in report["codes"]] == [
+        (-99, True),
+        ("NA", True),
+        ("None", False),
+    ]
+    assert report["duplicates"]["handled"] is True
+    assert [(f["column"], f["count"], f["handled"]) for f in report["created"]] == [
+        ("income", 6, True),
+        ("hours", 3, True),
+    ]
+
+
+def test_the_original_data_never_changes_and_rows_keep_their_place_in_the_file():
+    dataset = load()
+    before = protocol._datasets[dataset].table.frame.copy()
+    result = built(dataset, [block("filter", {"column": "income", "op": ">", "value": 2000})])
+    pd.testing.assert_frame_equal(protocol._datasets[dataset].table.frame, before)
+    assert load() == dataset
+    page = ask("rows", {"key": key(dataset, result), "offset": 0, "limit": 2})
+    assert page["positions"] == [28, 29]
+    assert page["values"][0][:2] == [28, 2036]
+
+
+def test_a_block_turned_off_does_nothing_and_blocks_apply_in_order():
+    frame = pd.DataFrame({"educ": [12, 16, np.nan], "wage": [3.0, 5.0, 4.0]})
+    blocks = [
+        block("dropMissing", {"columns": ["educ"]}, "off", enabled=False),
+        block("rename", {"from": "educ", "to": "schooling"}, "name"),
+        block("filter", {"column": "schooling", "op": "!=", "value": 12}, "keep"),
+    ]
+    cleaned, effects = clean.apply_pipeline(frame, blocks)
+    assert effects == [
+        {"block": "name", "dropped": 0, "changed": 0, "kept": 3},
+        {"block": "keep", "dropped": 2, "changed": 0, "kept": 1},
+    ]
+    assert cleaned.to_dict("list") == {"schooling": [16.0], "wage": [5.0]}
+    assert frame.columns.tolist() == ["educ", "wage"]
+
+
+def test_rename_changes_a_name_and_never_values():
+    frame = pd.DataFrame({"educ": [12, 16], "wage": [3.0, 5.0]})
+    renamed, _ = clean.apply_pipeline(frame, [block("rename", {"from": "wage", "to": "pay"})])
+    assert renamed["pay"].tolist() == frame["wage"].tolist()
+    assert renamed.columns.tolist() == ["educ", "pay"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        block("dropMissing", {"columns": ["salary"]}),
+        block("rename", {"from": "wage", "to": "educ"}),
+        block("filter", {"column": "wage", "op": ">", "value": "high"}),
+        block("filter", {"column": "name", "op": "==", "value": 3}),
+    ],
+)
+def test_a_block_the_data_cant_take_is_refused_in_plain_english(bad):
+    frame = pd.DataFrame({"educ": [12, 16], "wage": [3.0, 5.0], "name": ["a", "b"]})
+    with pytest.raises(EngineError) as raised:
+        clean.apply_pipeline(frame, [bad])
+    assert raised.value.kind == "bad-request"

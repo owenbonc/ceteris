@@ -1,0 +1,433 @@
+// The test builder and the list of tests run (5.5's specification tests, 5.7's hypothesis tests): plain questions in,
+// each test out as its reading, its null as a formula, and its statistics under the model's SE type with the classical
+// version beside them and HC3 where the small-sample rule applies (rule 10).
+import type { TestRequest, TestView } from '@ceteris/contracts';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { plainMessage } from '../../../state';
+import { Button, IconButton, cx } from '../../../ui/buttons';
+import { Teach } from '../../../ui/explain';
+import { Select } from '../../../ui/fields';
+import { formatCount } from '../../../ui/format';
+import { Table, Td, Th } from '../../../ui/table';
+import { ASKS, blankDraft, formulaOf, nullOf, questionOf, requestOf, statOf, wordsOf, type Ask, type Draft, type Line, type TestOf } from './hypothesis';
+import { formats, type Precision } from './ResultsTable';
+import './shared.css';
+
+const Beta = ({ term }: { term: string }) => (
+  <span className="beta">
+    β<sub>{term}</sub>
+  </span>
+);
+
+function FormulaLine({ line }: { line: Line }) {
+  if (line.kind === 'text') return line.text;
+  if (line.kind === 'chain') {
+    return (
+      <>
+        {line.terms.map((term, i) => (
+          <span key={term}>
+            {i > 0 && ' = '}
+            <Beta term={term} />
+          </span>
+        ))}
+        {line.zero && ' = 0'}
+      </>
+    );
+  }
+  return (
+    <>
+      {line.parts.map((part) => (
+        <span key={part.term}>
+          {part.sign && ` ${part.sign} `}
+          {part.weight !== null && `${String(part.weight)} `}
+          <Beta term={part.term} />
+        </span>
+      ))}
+      {` = ${String(line.value).replace('-', '−')}`}
+    </>
+  );
+}
+
+/** A test's null hypothesis, written with its components (5.12): H₀: β_exper = β_expersq = 0. */
+export function Formula({ lines }: { lines: Line[] }) {
+  return (
+    <span className="null tn">
+      <span className="null-h">
+        H<sub>0</sub>:
+      </span>{' '}
+      {lines.map((line, i) => (
+        <span key={i}>
+          {i > 0 && ', '}
+          <FormulaLine line={line} />
+        </span>
+      ))}
+    </span>
+  );
+}
+
+export type TestBuilderProps = {
+  /** The terms it offers, in the model's order. On Model, never the variable of interest or a term built from it. */
+  terms: string[];
+  /** The question it opens on. */
+  ask?: Ask;
+  /** The model's SE type, named beside the formula. */
+  seLabel: string;
+  /** The expected sign's direction, which adds the one-sided p to a t test (5.7). */
+  direction?: '+' | '-';
+  /** A line under the question, such as where the tests with the variable of interest are. */
+  note?: ReactNode;
+  /** The run's 0/1 regressors, as the engine found them (RunView.binary): a test of one reads as its two groups. */
+  binary: ReadonlySet<string>;
+  onRun: (test: TestOf) => Promise<void>;
+  onClose: () => void;
+};
+
+function TermPick({ terms, value, onChange, label }: { terms: string[]; value: string | null; onChange: (term: string) => void; label: string }) {
+  return <Select label={label} value={value} onChange={onChange} options={terms.map((t) => ({ value: t, label: t }))} placeholder="term" />;
+}
+
+/** A weighted sum of coefficients equal to a value, written as it reads: term − term = value. */
+function Combination({
+  terms,
+  rows,
+  value,
+  onChange,
+  label,
+}: {
+  terms: string[];
+  rows: Draft['combination'];
+  value: string;
+  onChange: (rows: Draft['combination'], value: string) => void;
+  label: string;
+}) {
+  return (
+    <span className="tb-part">
+      {rows.map((row, i) => (
+        <span key={i} className="tb-part">
+          {i > 0 && (
+            <Select
+              label={`${label}: sign of term ${String(i + 1)}`}
+              value={row.weight.trim().startsWith('-') || row.weight.trim().startsWith('−') ? '-1' : '1'}
+              onChange={(weight) => {
+                onChange(
+                  rows.map((r, j) => (j === i ? { ...r, weight } : r)),
+                  value,
+                );
+              }}
+              options={[
+                { value: '1', label: '+' },
+                { value: '-1', label: '−' },
+              ]}
+            />
+          )}
+          <TermPick
+            label={`${label}: term ${String(i + 1)}`}
+            terms={terms}
+            value={row.term}
+            onChange={(term) => {
+              onChange(
+                rows.map((r, j) => (j === i ? { ...r, term } : r)),
+                value,
+              );
+            }}
+          />
+        </span>
+      ))}
+      =
+      <input
+        className="field-input tb-value tn"
+        inputMode="decimal"
+        aria-label={`${label}: value`}
+        value={value}
+        onChange={(e) => {
+          onChange(rows, e.target.value);
+        }}
+      />
+      <IconButton
+        icon="plus"
+        size="sm"
+        label={`${label}: add a term`}
+        onClick={() => {
+          onChange([...rows, { term: null, weight: '1' }], value);
+        }}
+      />
+    </span>
+  );
+}
+
+/** Builds one of the four tests from its question; Escape or Close leaves it, and focus returns to what opened it. */
+export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, binary, onRun, onClose }: TestBuilderProps) {
+  const [draft, setDraft] = useState<Draft>(() => blankDraft(ask));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const errorId = useId();
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    root.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus();
+    return () => opener?.focus();
+  }, []);
+  const request = requestOf(draft, direction);
+  const set = (change: Partial<Draft>) => {
+    setDraft({ ...draft, ...change });
+    setError(null);
+  };
+  const run = async () => {
+    if (busy) return;
+    if (typeof request === 'string') {
+      setError(request);
+      return;
+    }
+    setBusy(true);
+    try {
+      await onRun(request);
+      onClose();
+    } catch (failure) {
+      setError(plainMessage(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div
+      ref={root}
+      className="tb"
+      role="dialog"
+      aria-labelledby={titleId}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && !e.defaultPrevented) {
+          e.stopPropagation();
+          onClose();
+        }
+      }}
+    >
+      <div className="tb-head">
+        <b id={titleId}>New test</b>
+        <IconButton icon="x" label="Close" onClick={onClose} />
+      </div>
+      <div className="tb-body">
+      <div className="tb-asks" role="radiogroup" aria-label="What do you want to ask?">
+        {ASKS.map((a) => (
+          <button
+            key={a.ask}
+            type="button"
+            role="radio"
+            aria-checked={draft.ask === a.ask}
+            tabIndex={draft.ask === a.ask ? 0 : -1}
+            className={cx('tb-ask', draft.ask === a.ask && 'on')}
+            onClick={() => {
+              setDraft(blankDraft(a.ask));
+              setError(null);
+            }}
+            onKeyDown={(e) => {
+              const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
+              if (step === 0) return;
+              e.preventDefault();
+              const next = ASKS[(ASKS.findIndex((x) => x.ask === draft.ask) + step + ASKS.length) % ASKS.length];
+              if (!next) return;
+              setDraft(blankDraft(next.ask));
+              setError(null);
+              const buttons = root.current?.querySelectorAll<HTMLElement>('.tb-ask');
+              buttons?.[ASKS.indexOf(next)]?.focus();
+            }}
+          >
+            <span className="tb-ask-q">{a.question}</span>
+            <span className="small muted">{a.short}</span>
+          </button>
+        ))}
+      </div>
+      {terms.length === 0 ? (
+        <p className="small muted">Add a term to the equation to test it.</p>
+      ) : (
+        <div className="tb-fill">
+          {draft.ask === 'value' && (
+            <span className="tb-part">
+              <TermPick
+                label="Coefficient"
+                terms={terms}
+                value={draft.term}
+                onChange={(term) => {
+                  set({ term });
+                }}
+              />
+              =
+              <input
+                className="field-input tb-value tn"
+                inputMode="decimal"
+                aria-label="Value"
+                value={draft.value}
+                onChange={(e) => {
+                  set({ value: e.target.value });
+                }}
+              />
+            </span>
+          )}
+          {draft.ask === 'combination' && (
+            <Combination
+              label="Combination"
+              terms={terms}
+              rows={draft.combination}
+              value={draft.value}
+              onChange={(combination, value) => {
+                set({ combination, value });
+              }}
+            />
+          )}
+          {draft.ask === 'joint' && (
+            <div className="tb-terms" role="group" aria-label="Terms">
+              {terms.map((term) => {
+                const on = draft.terms.includes(term);
+                return (
+                  <button
+                    key={term}
+                    type="button"
+                    className="chip chip-button chip-choice"
+                    data-checked={on || undefined}
+                    aria-pressed={on}
+                    onClick={() => {
+                      set({
+                        terms: on ? draft.terms.filter((t) => t !== term) : terms.filter((t) => t === term || draft.terms.includes(t)),
+                      });
+                    }}
+                  >
+                    {term}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {draft.ask === 'restrictions' && (
+            <div className="stack tb-restrictions">
+              {draft.restrictions.map((r, i) => (
+                <Combination
+                  key={i}
+                  label={`Restriction ${String(i + 1)}`}
+                  terms={terms}
+                  rows={r.combination}
+                  value={r.value}
+                  onChange={(combination, value) => {
+                    set({
+                      restrictions: draft.restrictions.map((x, j) => (j === i ? { combination, value } : x)),
+                    });
+                  }}
+                />
+              ))}
+              <Button
+                variant="quiet"
+                icon="plus"
+                onClick={() => {
+                  set({
+                    restrictions: [...draft.restrictions, ...blankDraft('restrictions').restrictions],
+                  });
+                }}
+              >
+                Restriction
+              </Button>
+            </div>
+          )}
+          <div className="tb-formula">
+            {typeof request === 'string' ? <span className="small muted">H₀ appears once the test is filled in</span> : <Formula lines={formulaOf(request)} />}
+            <span className="small muted">{seLabel} · classical alongside</span>
+          </div>
+          {typeof request !== 'string' && <Teach>{wordsOf(request, binary)}</Teach>}
+        </div>
+      )}
+      {note && <p className="small muted">{note}</p>}
+      </div>
+      <div className="tb-actions">
+        <p className="field-error" id={errorId} aria-live="polite">
+          {error}
+        </p>
+        <Button variant="primary" icon="play" disabled={terms.length === 0} aria-disabled={busy} aria-describedby={errorId} onClick={() => void run()}>
+          Run test
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export type TestItem = { request: TestRequest; view: TestView };
+
+export type TestListProps = {
+  /** Tests run on the run, each with its masked view; a withheld one shows nothing (rule 5). */
+  tests: TestItem[];
+  /** The run's SE type, named before the statistics of a test that follows it. */
+  seLabel: string;
+  /** The run's 0/1 regressors, as the engine found them (RunView.binary): a test of one reads as its two groups. */
+  binary: ReadonlySet<string>;
+  precision?: Precision;
+};
+
+/** Each test led by its question and reading, then its null, in words in Detailed, and its statistics as a table. */
+export function TestList({ tests, seLabel, binary, precision }: TestListProps) {
+  const f = formats(precision);
+  return (
+    <ul className="tl">
+      {tests.map(({ request, view }) => {
+        if (view.state !== 'shown') return null;
+        const terms = view.terms ?? [];
+        const stat = statOf(request);
+        const df = view.df?.map((d) => formatCount(d)).join(', ');
+        // One row per SE type, in the results table's order: the model's own, HC3, then classical (section 10).
+        const rows: { se: string; statistic: number; p: number; oneSidedP?: number }[] = [
+          { se: seLabel, statistic: view.statistic, p: view.p, ...(view.oneSidedP !== undefined && { oneSidedP: view.oneSidedP }) },
+          ...(view.hc3 ? [{ se: 'HC3', ...view.hc3 }] : []),
+          ...(view.classical ? [{ se: 'classical', ...view.classical }] : []),
+        ];
+        const oneSided = rows.some((row) => row.oneSidedP !== undefined);
+        return (
+          <li key={JSON.stringify(request)} className="tl-item">
+            <b>{questionOf(request, terms)}</b>
+            <span>{view.reading}</span>
+            <Formula lines={nullOf(request, terms)} />
+            <Teach>{wordsOf(request, binary, terms)}</Teach>
+            <Table className="tl-stats">
+              <thead>
+                <tr>
+                  <Th scope="col">SEs</Th>
+                  <Th scope="col" num>
+                    Statistic
+                  </Th>
+                  <Th scope="col" num>
+                    p
+                  </Th>
+                  {oneSided && (
+                    <Th scope="col" num>
+                      One-sided p
+                    </Th>
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.se}>
+                    <Td>{row.se}</Td>
+                    <Td num>
+                      {stat}
+                      {df && `(${df})`} = {f.stat(row.statistic)}
+                    </Td>
+                    <Td num>
+                      <span className="tl-label">p </span>
+                      {f.p(row.p)}
+                    </Td>
+                    {oneSided && (
+                      <Td num>
+                        {row.oneSidedP !== undefined && (
+                          <>
+                            <span className="tl-label">one-sided p </span>
+                            {f.p(row.oneSidedP)}
+                          </>
+                        )}
+                      </Td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

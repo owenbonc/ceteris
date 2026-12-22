@@ -1,0 +1,257 @@
+// The interpretation helpers (5.5): log readings, a quadratic's marginal effect and turning point, an interaction's
+// effect at a chosen value, each a row with its SE and interval. A withheld helper (it uses the variable of interest before the
+// look) shows nothing, not a placeholder (rule 5).
+import { Collapsible } from '@base-ui/react/collapsible';
+import type { HelperRequest, HelperView } from '@ceteris/contracts';
+import { useState, type ReactNode } from 'react';
+import { Teach } from '../../../ui/explain';
+import { TextField } from '../../../ui/fields';
+import { formatCount, formatPercent, formatValue } from '../../../ui/format';
+import { Icon } from '../../../ui/icons';
+import { Table, Td, Th } from '../../../ui/table';
+import { formats, type Precision } from './ResultsTable';
+import './shared.css';
+
+export type HelperItem = { request: HelperRequest; view: HelperView };
+
+/** A helper that reads at a value of x: a quadratic's marginal effect, or an interaction's effect at a value of its other variable. */
+export type AtRequest = Extract<HelperRequest, { kind: 'quadratic' | 'interaction' }>;
+
+export type HelpersProps = {
+  helpers: HelperItem[];
+  /** The run's 0/1 regressors, as the engine found them (RunView.binary): each reads as its two groups compared, not one more of it. */
+  binary: ReadonlySet<string>;
+  /** A term before its log (exper for lexper), which a 1 percent change is of; the term itself when it isn't a log. */
+  level: (term: string) => string;
+  /** Beyond 'display' (the expanded view, the exported report), every reading shows open. */
+  precision?: Precision;
+  /** Reads a helper at another value of x: next is the request to run in place of request (no at: the sample mean). */
+  onAt?: (request: AtRequest, next: AtRequest) => void;
+};
+
+type WithCi = {
+  estimate: number;
+  se: number;
+  ci: [number, number];
+  hc3?: { se: number; ci: [number, number] };
+};
+
+// More readings than this wait behind a closed disclosure, so the table keeps its rows.
+const INLINE = 2;
+
+/** The value a reading is taken at: a whole number as typed or as a dummy's 0 and 1, else in the card's value format. */
+export const atText = (x: number, format = formatValue) => (Number.isInteger(x) ? formatCount(x) : format(x));
+
+/** One step of x in a reading: one more of it, or for a 0/1 variable its two groups compared (5.7). */
+export const stepOf = (x: string, binary: boolean) => (binary ? `${x} = 1 against ${x} = 0` : `one more ${x}`);
+
+/** Whether a reading's effect is per 1% of the term's level: the term is logged, with or without the outcome (5.5). */
+export const perPercent = (form: Extract<HelperView, { state: 'shown' }>['form']) => form === 'log-log' || form === 'level-log';
+
+/** "per one more educ", or "for female = 1 against female = 0": what an effect in a reading is per (5.7). */
+export const perStep = (x: string, binary: boolean) => `${binary ? 'for' : 'per'} ${stepOf(x, binary)}`;
+
+/** The request read at x; undefined goes back to the sample mean. */
+function readAt(request: AtRequest, at: number | undefined): AtRequest {
+  if (request.kind === 'quadratic') return { kind: 'quadratic', term: request.term, square: request.square, ...(at !== undefined && { at }) };
+  return { kind: 'interaction', term: request.term, by: request.by, interaction: request.interaction, ...(at !== undefined && { at: [at] }) };
+}
+
+/** A reading's row: its words, the figure with its SE and intervals, and a field to read it elsewhere. */
+type Reading = { key: string; name: ReactNode; x: WithCi; percent?: boolean; at?: ReactNode };
+
+export function Helpers({ helpers, binary, level, precision = 'display', onAt }: HelpersProps) {
+  const f = formats(precision);
+  const readings: Reading[] = [];
+  const teach: { key: string; text: ReactNode }[] = [];
+  for (const { request, view } of helpers) {
+    if (view.state !== 'shown') continue;
+    const key = JSON.stringify(request);
+    const step = stepOf(request.term, binary.has(request.term));
+    // A sentence may start with "One more", never with a capitalised variable name.
+    const lead = step.replace(/^one more/, 'One more');
+    // With the term logged, the engine reads a square's or an interaction's effect per 1% of it (5.5).
+    const effectOf = view.kind !== 'logs' && perPercent(view.form) ? `1% more ${level(request.term)}` : step;
+    if (view.kind === 'quadratic' && request.kind === 'quadratic') {
+      readings.push(
+        {
+          key: `${key}:turn`,
+          name: (
+            <>
+              Turning point of {request.term} <span className="muted">· {formatPercent(view.sharePast)} of rows past it</span>
+            </>
+          ),
+          x: view.turningPoint,
+        },
+        {
+          key,
+          name: (
+            <>
+              Effect of {effectOf} at {request.term} = {atText(view.at, f.value)}
+              {request.at === undefined && ' (its mean)'}
+            </>
+          ),
+          x: view.marginal,
+          at: onAt && <AtField request={request} x={request.term} value={view.at} onAt={onAt} />,
+        },
+      );
+      if (view.marginal.exact)
+        readings.push({ key: `${key}:exact`, name: `${lead} at ${request.term} = ${atText(view.at, f.value)}${request.at === undefined ? ' (its mean)' : ''}: exact % change`, x: view.marginal.exact, percent: true });
+      teach.push({
+        key,
+        text: (
+          <>
+            With a square, the effect of {request.term} changes with {request.term}: it is β<sub>{request.term}</sub> + 2β<sub>{request.square}</sub> ×{' '}
+            {request.term}. Past the turning point the effect changes sign.
+          </>
+        ),
+      });
+    }
+    if (view.kind === 'logs' && request.kind === 'logs') {
+      readings.push({
+        key,
+        name:
+          view.form === 'log-level'
+            ? `${lead}: % change in the outcome`
+            : view.form === 'log-log'
+              ? `Elasticity of the outcome to ${request.term}`
+              : `1% more ${level(request.term)}: change in the outcome`,
+        x: view.effect,
+        percent: view.form === 'log-level',
+      });
+      if (view.exact) readings.push({ key: `${key}:exact`, name: `${lead}: exact % change`, x: view.exact, percent: true });
+      teach.push({
+        key,
+        text:
+          view.form === 'log-level'
+            ? `With a logged outcome, 100 × β is close to the percent change for ${step}; the exact change is 100(e^β − 1), which matters once β is large.`
+            : view.form === 'log-log'
+              ? `With both logged, a 1% change in ${level(request.term)} goes with a β% change in the outcome.`
+              : `With only ${request.term} logged, a 1% change in ${level(request.term)} goes with a change of β/100 in the outcome, in the outcome's units.`,
+      });
+    }
+    if (view.kind === 'interaction' && request.kind === 'interaction') {
+      view.effects.forEach((e, i) => {
+        readings.push({
+          key: `${key}:${String(e.at)}`,
+          name: (
+            <>
+              Effect of {effectOf} at {request.by} = {atText(e.at, f.value)}
+              {request.at === undefined && ' (its mean)'}
+            </>
+          ),
+          x: e,
+          // Read at one value, it can be read at another; a 0/1 variable is read at both of its values, with nothing to pick.
+          at: view.effects.length === 1 && i === 0 && onAt && <AtField request={request} x={request.by} value={e.at} onAt={onAt} />,
+        });
+        if (e.exact)
+          readings.push({ key: `${key}:${String(e.at)}:exact`, name: `${lead} at ${request.by} = ${atText(e.at, f.value)}${request.at === undefined ? ' (its mean)' : ''}: exact % change`, x: e.exact, percent: true });
+      });
+      teach.push({
+        key,
+        text: (
+          <>
+            With an interaction, the effect of {request.term} depends on {request.by}: it is β<sub>{request.term}</sub> + β<sub>{request.interaction}</sub> ×{' '}
+            {request.by}.
+          </>
+        ),
+      });
+    }
+  }
+  if (readings.length === 0) return null;
+  const hc3 = readings.some((r) => r.x.hc3);
+  const table = (
+    <>
+      <Table className="readings">
+        <thead>
+          <tr>
+            <Th scope="col">Reading</Th>
+            <Th scope="col" num>
+              Estimate
+            </Th>
+            <Th scope="col" num>
+              SE
+            </Th>
+            <Th scope="col" colSpan={2} num>
+              [95% conf. interval]
+            </Th>
+            {hc3 && (
+              <Th scope="col" colSpan={2} num>
+                [95% conf. interval, HC3]
+              </Th>
+            )}
+          </tr>
+        </thead>
+        <tbody>
+          {readings.map((r) => {
+            const n = r.percent ? f.percent : f.value;
+            return (
+            <tr key={r.key}>
+              <th scope="row">
+                {r.name}
+                {r.at}
+              </th>
+              <Td num>{n(r.x.estimate)}</Td>
+              <Td num>{n(r.x.se)}</Td>
+              <Td num>{n(r.x.ci[0])}</Td>
+              <Td num>{n(r.x.ci[1])}</Td>
+              {hc3 && <Td num>{r.x.hc3 && n(r.x.hc3.ci[0])}</Td>}
+              {hc3 && <Td num>{r.x.hc3 && n(r.x.hc3.ci[1])}</Td>}
+            </tr>
+            );
+          })}
+        </tbody>
+      </Table>
+      {teach.map((t) => (
+        <Teach key={t.key}>{t.text}</Teach>
+      ))}
+    </>
+  );
+  if (readings.length <= INLINE || precision !== 'display') return table;
+  return (
+    <Collapsible.Root className="readings-fold">
+      <Collapsible.Trigger className="readings-toggle panel-fold">
+        Readings · {readings.length}
+        <Icon name="chevd" small />
+      </Collapsible.Trigger>
+      <Collapsible.Panel className="panel-body">{table}</Collapsible.Panel>
+    </Collapsible.Root>
+  );
+}
+
+/** The value of x to read the effect at, holding the value read now (its sample mean at first); empty is the mean (5.5). */
+function AtField({ request, x, value, onAt }: { request: AtRequest; x: string; value: number; onAt: NonNullable<HelpersProps['onAt']> }) {
+  const [text, setText] = useState(String(Number(value.toFixed(3))));
+  // The text last read, so leaving the field after Enter asks nothing more.
+  const [read, setRead] = useState(text.trim());
+  const [error, setError] = useState<string | null>(null);
+  const submit = () => {
+    const trimmed = text.trim();
+    if (trimmed === read) return;
+    const at = trimmed === '' ? undefined : Number(trimmed);
+    if (at !== undefined && !Number.isFinite(at)) {
+      setError('Give a number');
+      return;
+    }
+    setRead(trimmed);
+    onAt(request, readAt(request, at));
+  };
+  return (
+    <TextField
+      className="helper-at"
+      label={`Value of ${x} to read the effect at`}
+      aria-label={`Value of ${x} to read the effect at: empty is its sample mean, Enter reads it`}
+      inputMode="decimal"
+      value={text}
+      error={error}
+      onChange={(e) => {
+        setText(e.target.value);
+        setError(null);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') submit();
+      }}
+      onBlur={submit}
+    />
+  );
+}

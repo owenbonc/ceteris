@@ -1,0 +1,40 @@
+# Installers from the production build in out/. Main and preload are bundled, so the app ships no node_modules; the
+# renderer, Pyodide and its wheels go beside it as resources/web. Nothing is native, so either Mac builds both archs.
+appId: app.ceteris
+productName: Ceteris
+directories:
+  output: release
+files:
+  - package.json
+  - out/main/**
+  - out/preload/**
+extraResources:
+  - from: out/web
+    to: web
+afterPack: scripts/after-pack.mjs
+# The 1024 px master of SPEC §10's icon, which electron-builder converts to .icns and .ico.
+icon: ../../docs/design/app-icon.png
+# Double-clicking a .ctrs opens it in Ceteris (5.11): macOS's Info.plist, Windows' installer, Linux's desktop entry.
+fileAssociations:
+  - ext: ctrs
+    name: Ceteris project
+    role: Editor
+    rank: Owner
+    mimeType: application/x-ceteris-project
+mac:
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+  category: public.app-category.education
+  # Ad-hoc signature: builds carry no Apple certificate (SPEC §6).
+  identity: '-'
+  hardenedRuntime: false
+win:
+  target: nsis
+linux:
+  target: AppImage
+  # The name e2e/support.ts launches from release/linux-unpacked.
+  executableName: ceteris
+  category: Education

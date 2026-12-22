@@ -1,0 +1,375 @@
+// The report (5.10), drawn from what loadReport read, in one column: the project's context, then each estimand's
+// question, reported model with its label, result, robustness, open cards, sample changes, columns released and every
+// model estimated. Nothing prints twice: the reported model's table and tests are under its result only. Every number
+// comes from a masked view through the shared pieces, so a run not looked at shows none of its hidden numbers (rule 5).
+import type { Dataset, LogEntry } from '@ceteris/contracts';
+import { chanceLines, columnName, countLine, estimandMarking, lastLock, modelLabel, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
+import type { ReactNode } from 'react';
+import { Teach } from '../../ui/explain';
+import { dateAndTime, formatCount, formatPercent } from '../../ui/format';
+import { InfoLink } from '../../ui/help';
+import { Icon } from '../../ui/icons';
+import { Table, Td, Th } from '../../ui/table';
+import { CARDS, type CardId } from '../../workflows/regression/check';
+import { Helpers, Num, ResultsTable, TestList, formats, robustnessSummary, rowName, seChoiceLabel, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
+import { focusName } from '../history/runs';
+import { CopyTableButton } from './copy';
+import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
+import type { EstimandData, ReportData, RunData } from './load';
+
+export function Context({ data }: { data: ReportData }) {
+  const { project, log } = data;
+  const chance = chanceLines(log, data.reported);
+  const name = (hash: string) => project.datasets.find((d) => d.meta.hash === hash)?.meta.name ?? hash;
+  return (
+    <section className="rep-sec">
+      <h3>Project</h3>
+      <p>
+        <b>{countLine(log)}</b> <InfoLink entry="lockrule" />
+      </p>
+      <Teach>An estimand started after another estimand&rsquo;s result was seen is exploratory: the result may have prompted it.</Teach>
+      <ul className="rep-list small">
+        {project.datasets.map((d) => (
+          <li key={d.meta.hash}>
+            <b>{d.meta.name}</b> · {formatCount(d.meta.rows)} rows
+            {d.overlap.map((o) => (
+              <span key={o.with}>
+                {' · '}
+                {o.share === null ? `its rows couldn’t be compared with ${name(o.with)}` : `shares ${formatPercent(o.share)} of its rows with ${name(o.with)}`}
+              </span>
+            ))}
+            <br />
+            <span className="muted">{d.meta.source ?? (d.meta.format === 'sample' ? 'Bundled sample (Wooldridge)' : `${d.meta.format.toUpperCase()} file`)}</span>
+            <span className="rep-hash muted">SHA-256 {d.meta.hash}</span>
+          </li>
+        ))}
+      </ul>
+      {chance.map((c) => (
+        <p key={`${c.outcome}:${c.focus}`} className="small">
+          Exploratory estimands of {c.focus} on {c.outcome}: {c.line}
+        </p>
+      ))}
+    </section>
+  );
+}
+
+const nameIn = (dataset: Dataset | undefined, ref: Parameters<typeof variableName>[0] | null) =>
+  (ref && dataset && variableName(ref, dataset.clean, dataset.terms)) ?? (ref && 'column' in ref ? ref.column : null) ?? 'not chosen';
+
+function Question({ data, estimand }: { data: ReportData; estimand: EstimandData }) {
+  const { project, log } = data;
+  const { thread } = estimand;
+  const { estimand: e } = thread;
+  const dataset = project.datasets.find((d) => d.meta.hash === thread.dataset);
+  const question = (id: string) => project.threads.find((t) => t.id === id)?.estimand.text ?? id;
+  return (
+    <section className="rep-sec">
+      <h3>Estimand</h3>
+      <p>{e.text}</p>
+      <p className="small muted">
+        Asked on {dataset?.meta.name ?? 'no dataset yet'} · outcome {nameIn(dataset, e.outcome)} · variable of interest {nameIn(dataset, e.focus)}
+        {e.unit && ` · unit ${e.unit}`}
+        {e.reading && ` · ${e.reading === 'causal' ? 'causal' : 'association'} reading`}
+        {e.expected && ` · expected sign ${SIGNS[e.expected.sign]}${e.expected.why ? ` (“${e.expected.why}”)` : ''}, set ${dateAndTime(e.expected.at)}`}
+      </p>
+      <p className="small">{markingLine(estimandMarking(log, thread.id), question)}</p>
+      {e.reading === 'association' && <Teach>A descriptive association: the report claims no effect of holding other things fixed.</Teach>}
+    </section>
+  );
+}
+
+function Reported({ data, estimand }: { data: ReportData; estimand: EstimandData }) {
+  const { thread, runs } = estimand;
+  const label = modelLabel(data.log, thread.id);
+  const locked = runs.find((r) => r.run.id === thread.lockedRunId);
+  const lockEntry = lastLock(thread, thread.lockedRunId);
+  if (!label || !locked || !lockEntry)
+    return (
+      <section className="rep-sec">
+        <h3>Reported model</h3>
+        <p className="small">No model is locked yet: the report shows one once it is locked on Check.</p>
+      </section>
+    );
+  return (
+    <section className="rep-sec">
+      <h3>Reported model</h3>
+      <p>
+        <b>
+          Run {locked.number}: {labelLine(label)}
+        </b>{' '}
+        <InfoLink entry="label" />
+      </p>
+      <p className="small">
+        Locked at {dateAndTime(lockEntry.at)}.
+        {label.kind === 'chosen-after' &&
+          ` ${String(label.looked)} of the ${String(label.of)} runs made before that lock had been looked at; the ${String(label.of)} include this model.`}
+      </p>
+      {label.kind === 'chosen-after' && (
+        <p className="small">
+          <b>Why switch to this model:</b> {lockEntry.reason ? `“${lockEntry.reason}”` : 'no reason given'}
+        </p>
+      )}
+      <p className="small muted">The label covers this project only. Work done elsewhere on the same data can&rsquo;t be counted.</p>
+    </section>
+  );
+}
+
+const runSe = (data: RunData) => (data.run.spec.se === 'cluster' ? seChoiceLabel(data.run.spec) : data.run.spec.se);
+
+function Result({ data, estimand, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
+  const { thread, runs, helpers, binary, level } = estimand;
+  const locked = runs.find((r) => r.run.id === thread.lockedRunId);
+  if (!locked) return null;
+  const focus = focusName(data.project, thread, locked.run);
+  const coef = locked.view.coefs.find((c) => c.term === focus);
+  const expected = thread.estimand.expected;
+  return (
+    <section className="rep-sec" data-copy>
+      <div className="rep-head">
+        <h3>Result</h3>
+        <CopyTableButton />
+      </div>
+      {coef?.state === 'shown' && expected && (
+        <p className="small">
+          Expected {SIGNS[expected.sign]}, found {coef.estimate > 0 ? 'positive' : coef.estimate < 0 ? 'negative' : 'zero'}
+        </p>
+      )}
+      <div className="rep-table">
+        <ResultsTable runs={[locked.view]} focus={[focus]} precision={precision} footer={<Helpers helpers={helpers} binary={binary} level={level} precision={precision} />} />
+      </div>
+      {locked.tests.length > 0 && (
+        <>
+          <h4>Tests on this model</h4>
+          <TestList tests={locked.tests} seLabel={seName(locked.run.spec.se)} binary={binary} precision={precision} />
+        </>
+      )}
+    </section>
+  );
+}
+
+function Robustness({ data, estimand, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
+  const { thread, runs } = estimand;
+  const locked = runs.find((r) => r.run.id === thread.lockedRunId);
+  if (!locked) return null;
+  const rows = (thread.robustness[locked.run.id] ?? []).flatMap(({ runId }) => runs.filter((r) => r.run.id === runId));
+  const coefOf = (row: RunData) => row.view.coefs.find((c): c is ShownCoef => c.state === 'shown' && c.term === focusName(data.project, thread, row.run));
+  const main = coefOf(locked);
+  const coefs = rows.flatMap((row) => coefOf(row) ?? []);
+  const summary = main && coefs.length === rows.length ? robustnessSummary(main, coefs) : null;
+  const f = formats(precision);
+  // The row's own SE type, whose name the SE column gives; HC3 decides only the conclusion (rule 10).
+  const cells = (coef: ShownCoef | undefined) =>
+    coef
+      ? ([
+          [coef.estimate, f.value],
+          [coef.se, f.value],
+          [coef.p, f.p],
+          [coef.ci[0], f.value],
+          [coef.ci[1], f.value],
+        ] as const).map(([x, format]) => <Num x={x} format={format} />)
+      : ['', '', '', '', ''];
+  const line = (row: RunData, label: string, holds: boolean | undefined) => (
+    <tr key={row.run.id}>
+      <th scope="row">{label}</th>
+      <Td>{runSe(row)}</Td>
+      {cells(coefOf(row)).map((cell, i) => (
+        <Td key={i} num>
+          {cell}
+        </Td>
+      ))}
+      <Td num>{formatCount(row.view.n)}</Td>
+      <Td>{holds === undefined ? '' : holds ? 'Holds' : 'Doesn’t hold'}</Td>
+    </tr>
+  );
+  return (
+    <section className="rep-sec" data-copy>
+      <div className="rep-head">
+        <h3>Robustness</h3>
+        {rows.length > 0 && <CopyTableButton />}
+      </div>
+      {rows.length === 0 ? (
+        <p className="small">No robustness rows.</p>
+      ) : (
+        <>
+          {summary && (
+            <p>
+              <b>{summary.lead}</b> {summary.rest}
+            </p>
+          )}
+          <div className="rep-table">
+            <Table>
+              <thead>
+                <tr>
+                  <Th scope="col">Row</Th>
+                  <Th scope="col">SE</Th>
+                  <Th scope="col" num>
+                    Estimate
+                  </Th>
+                  <Th scope="col" num>
+                    SE
+                  </Th>
+                  <Th scope="col" num>
+                    p
+                  </Th>
+                  <Th scope="col" colSpan={2} num>
+                    [95% conf. interval]
+                  </Th>
+                  <Th scope="col" num>
+                    n
+                  </Th>
+                  <Th scope="col">Holds</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {line(locked, 'Main result (locked)', undefined)}
+                {rows.map((row, i) => line(row, `Run ${String(row.number)}: ${rowName(data.project, row.run, locked.run)}`, summary?.holds[i]))}
+              </tbody>
+            </Table>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData }) {
+  const { thread } = estimand;
+  const changes = sampleChanges(data.log, thread.id);
+  const releases = data.log.filter((e): e is Extract<LogEntry, { type: 'release' }> => e.type === 'release' && e.threadId === thread.id);
+  const nameIn = (hash: string, column: string) => {
+    const clean = data.project.datasets.find((d) => d.meta.hash === hash)?.clean;
+    return clean ? columnName(column, clean) : column;
+  };
+  const dataset = data.project.datasets.find((d) => d.meta.hash === thread.dataset);
+  const renamed = dataset && renameLine(dataset.clean);
+  const open = lastLock(thread, thread.lockedRunId)?.openCards ?? [];
+  const list = (items: ReactNode[]) => (items.length === 0 ? <p className="small">None.</p> : <ul className="rep-list small">{items}</ul>);
+  return (
+    <>
+      {thread.lockedRunId && (
+        <section className="rep-sec">
+          <h3>Assumptions open at lock</h3>
+          {list(open.map((card) => <li key={card}>{card in CARDS ? CARDS[card as CardId].name : card}</li>))}
+        </section>
+      )}
+      <section className="rep-sec">
+        <h3>Sample changes after the first look</h3>
+        {list(
+          changes.map((c, i) => (
+            <li key={i}>
+              {blockLine(c.block)} · {c.change} at {dateAndTime(c.at)}
+            </li>
+          )),
+        )}
+        <Teach>Clean changes made after the first look can change the sample, so the report lists them (rule 3).</Teach>
+        {renamed && <p className="small">{renamed}</p>}
+      </section>
+      {releases.length > 0 && (
+        <section className="rep-sec">
+          <h3>Columns released before the lock</h3>
+          {list(
+            releases.map((r, i) => (
+              <li key={i}>
+                {nameIn(r.dataset, r.column)} {r.released ? 'released' : 'hidden again'}
+                {r.cleared && `: the ${r.cleared === 'focus' ? 'variable of interest' : 'dataset'} changed`} at {dateAndTime(r.at)}
+              </li>
+            )),
+          )}
+          <Teach>A column found only because it nests inside the variable of interest’s groups can be released on the Estimand page, so its result shows before the lock (5.4).</Teach>
+        </section>
+      )}
+    </>
+  );
+}
+
+function Models({ data, estimand, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
+  const { thread, runs } = estimand;
+  const number = (runId: string) => runs.find((r) => r.run.id === runId)?.number ?? 0;
+  return (
+    <section className="rep-sec rep-models" data-copy>
+      <div className="rep-head">
+        <h3>Every model estimated</h3>
+        <CopyTableButton />
+      </div>
+      <Table className="rep-models-table">
+        <thead>
+          <tr>
+            <Th scope="col">Run</Th>
+            <Th scope="col">What changed</Th>
+            <Th scope="col">SE</Th>
+            <Th scope="col">Tests run</Th>
+            <Th scope="col">Looked at</Th>
+            <Th scope="col">Role</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {runs.map((row) => (
+            <tr key={row.run.id}>
+              <th scope="row">Run {row.number}</th>
+              <Td>
+                {runName(data.project, row.run)}
+                {row.run.note && <span className="muted"> · {row.run.note}</span>}
+              </Td>
+              <Td>{runSe(row)}</Td>
+              <Td>{row.run.tests.map((t) => testName(t, number)).join(', ') || 'None'}</Td>
+              <Td className="tn">
+                {row.run.lookedAt ? (
+                  <>
+                    <Icon name="eye" small /> {dateAndTime(row.run.lookedAt)}
+                  </>
+                ) : (
+                  'Not looked at'
+                )}
+              </Td>
+              <Td>{roleOf(row.run.id, thread, number)}</Td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+      {runs
+        .filter((row) => row.run.id !== thread.lockedRunId)
+        .map((row) => (
+          <div key={row.run.id} className="rep-run" data-copy>
+            <div className="rep-head">
+              <h4>
+                Run {row.number}: {runName(data.project, row.run)}
+              </h4>
+              <CopyTableButton />
+            </div>
+            <ResultsTable runs={[row.view]} focus={[focusName(data.project, thread, row.run)]} precision={precision} />
+            {row.tests.length > 0 && <TestList tests={row.tests} seLabel={seName(row.run.spec.se)} binary={new Set(row.view.binary)} precision={precision} />}
+          </div>
+        ))}
+    </section>
+  );
+}
+
+export function EstimandReport({ data, estimand, precision, context }: { data: ReportData; estimand: EstimandData; precision: Precision; context?: ReactNode }) {
+  return (
+    <div className="rep-col">
+      {context}
+      <Question data={data} estimand={estimand} />
+      <Reported data={data} estimand={estimand} />
+      <Result data={data} estimand={estimand} precision={precision} />
+      <Robustness data={data} estimand={estimand} precision={precision} />
+      <Changes data={data} estimand={estimand} />
+      <Models data={data} estimand={estimand} precision={precision} />
+    </div>
+  );
+}
+
+export function ReportBody({ data, precision }: { data: ReportData; precision: Precision }) {
+  const [only, ...more] = data.estimands;
+  if (only && more.length === 0) return <EstimandReport data={data} estimand={only} precision={precision} context={<Context data={data} />} />;
+  return (
+    <>
+      <Context data={data} />
+      {data.estimands.map((estimand) => (
+        <article key={estimand.thread.id} className="rep-estimand">
+          <h2>{estimand.thread.estimand.text}</h2>
+          <EstimandReport data={data} estimand={estimand} precision={precision} />
+        </article>
+      ))}
+    </>
+  );
+}

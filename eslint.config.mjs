@@ -3,14 +3,41 @@ import { defineConfig, globalIgnores } from 'eslint/config';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
+const fullResults = {
+  group: ['@ceteris/contracts/engine', '@ceteris/engine-bridge/*', '**/contracts/src/engine*', '**/engine-bridge/src/**'],
+  message: 'Full engine results stay behind the bridge (rule 5): import from @ceteris/engine-bridge.',
+};
+
 export default defineConfig([
   // .claude/ holds other sessions' worktrees when this runs from the main checkout.
-  globalIgnores(['**/dist/', '**/out/', '**/release/', '**/coverage/', '.claude/', 'docs/', 'engine/']),
+  globalIgnores(['**/dist/', '**/out/', '**/release/', '**/coverage/', '**/public/pyodide/', '.claude/', 'docs/', 'engine/']),
   js.configs.recommended,
   { files: ['**/*.{js,mjs,cjs}'], languageOptions: { globals: globals.node } },
   {
     files: ['**/*.{ts,tsx,mts,cts}'],
     extends: [tseslint.configs.strictTypeChecked],
     languageOptions: { parserOptions: { projectService: true } },
+    // A leading underscore marks a parameter a signature needs and the body doesn't use, as in stubs.
+    rules: { '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }] },
   },
+  {
+    // Rule 5: the UI reaches the engine only through the bridge's masked views, and only the store holds the bridge.
+    files: ['apps/desktop/renderer/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [fullResults],
+          paths: [
+            {
+              name: '@ceteris/engine-bridge',
+              importNames: ['createBridge', 'Bridge'],
+              message: 'Only the store holds the bridge (rule 5): use its actions and engine.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  { files: ['apps/desktop/renderer/src/state/**'], rules: { 'no-restricted-imports': ['error', { patterns: [fullResults] }] } },
 ]);

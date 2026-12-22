@@ -1,0 +1,89 @@
+/* History beside the results: its rows scroll inside it while it shares the side column's height with the tests. */
+.hist-card {
+  flex: 0 1000 auto;
+  min-height: 181px;
+  display: flex;
+  flex-direction: column;
+  margin-bottom: var(--space-4);
+}
+.hist-card .panel-body {
+  overflow: auto;
+  min-height: 0;
+}
+.hist-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.hist-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px var(--space-3) 10px var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+.hist-row:last-child {
+  border-bottom: 0;
+}
+.hist-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.hist-pick {
+  flex: none;
+  accent-color: var(--action);
+}
+.hist-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: break-word;
+  /* A run named by many long terms keeps to three lines; its tooltip holds the whole name. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.hist-current {
+  font-weight: 600;
+}
+.hist-note,
+.hist-meta {
+  padding-left: 24px;
+}
+.hist-note {
+  overflow-wrap: break-word;
+}
+.hist-note-input {
+  margin-left: 24px;
+  padding-left: var(--space-2);
+  width: calc(100% - 24px);
+}
+.hist-meta .icon {
+  vertical-align: -2px;
+}
+.hist-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* Test the difference floats from the card's header as the test builder does, so the table keeps the card. */
+.cmp-run {
+  align-self: flex-end;
+}
+.cmp-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.cmp-card .card-title .icon {
+  vertical-align: -3px;
+}
+/* A test named by a long term wraps inside the builder instead of scrolling it sideways. */
+.cmp-diff .tb-body {
+  overflow-wrap: anywhere;
+}

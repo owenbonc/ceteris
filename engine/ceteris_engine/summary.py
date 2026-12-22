@@ -1,0 +1,71 @@
+"""Summary (5.3)."""
+
+import math
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from .clean import column, numbers
+from .contracts import ColumnRef, SummaryResult
+from .io import cell
+
+
+def summarize(
+    frame: pd.DataFrame, columns: list[ColumnRef], correlate: list[str], scatter: list[tuple[str, str]]
+) -> SummaryResult:
+    """Statistics and a histogram or frequency table per column (by the kind the user gave it), the correlation
+    table of the correlate columns, and the points of each scatter pair."""
+    for name in correlate:
+        numbers(frame, name)
+    matrix = frame[correlate].astype(float).corr().to_numpy()
+    return {
+        "columns": [_summary(frame, ref["name"], ref["kind"]) for ref in columns],
+        "correlations": {"columns": correlate, "matrix": [[_stat(r) for r in row] for row in matrix]},
+        "scatter": [_points(frame, x, y) for x, y in scatter],
+    }
+
+
+def _summary(frame: pd.DataFrame, name: str, kind: str) -> dict[str, Any]:
+    values = column(frame, name)
+    counts = {"name": name, "count": int(values.notna().sum()), "missing": int(values.isna().sum())}
+    if kind == "categorical":
+        frequencies = [
+            {"value": cell(value), "count": int(n), "share": float(share)}
+            for (value, n), share in zip(
+                values.value_counts().items(), values.value_counts(normalize=True), strict=True
+            )
+        ]
+        return {"kind": "categorical", **counts, "frequencies": frequencies}
+    if kind not in ("numeric", "log", "binary"):
+        return {"kind": "other", **counts}
+    x = numbers(frame, name)
+    q1, median, q3 = x.quantile([0.25, 0.5, 0.75])
+    finite = x[np.isfinite(x)]
+    bars, edges = np.histogram(finite, bins=2 if kind == "binary" else "sturges") if len(finite) else ([], [])
+    return {
+        "kind": "numeric",
+        **counts,
+        "mean": _stat(x.mean()),
+        "sd": _stat(x.std()),
+        "min": _stat(x.min()),
+        "q1": _stat(q1),
+        "median": _stat(median),
+        "q3": _stat(q3),
+        "max": _stat(x.max()),
+        "histogram": {
+            "edges": [float(edge) for edge in edges],
+            "counts": [int(n) for n in bars],
+            "shares": [float(n / len(finite)) for n in bars],
+        },
+    }
+
+
+def _points(frame: pd.DataFrame, x: str, y: str) -> dict[str, Any]:
+    xs, ys = numbers(frame, x).to_numpy(), numbers(frame, y).to_numpy()
+    both = np.isfinite(xs) & np.isfinite(ys)
+    return {"x": x, "y": y, "xs": xs[both].tolist(), "ys": ys[both].tolist()}
+
+
+def _stat(value: float) -> float | None:
+    return float(value) if math.isfinite(value) else None

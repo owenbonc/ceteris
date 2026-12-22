@@ -1,0 +1,501 @@
+// @vitest-environment jsdom
+// The shared pieces show exactly what a masked view carries (rule 5, rule 10): a withheld number leaves its cell empty,
+// with no placeholder, in one run's table, in several runs side by side, and in the list of tests.
+import type { CoefView, RunView, TestRequest, TestView } from '@ceteris/contracts';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { TipProvider } from '../../../ui/buttons';
+import { Helpers, type HelperItem } from './helpers';
+import { ResultsTable } from './ResultsTable';
+import { TestList } from './tests';
+
+// The store behind Teach asks the main process for the settings once.
+beforeEach(() => {
+  vi.stubGlobal('ceteris', {
+    invoke: (channel: string) => Promise.resolve(channel === 'settings:get' ? { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} } : []),
+    on: () => () => undefined,
+  });
+});
+afterEach(cleanup);
+
+// Each hidden number as it shows (section 10), so it can be searched for: estimate, t, p, interval, R², adjusted R², F.
+const HIDDEN = ['0.432', '43.21', '0.032', '0.312', '0.512', '0.6543', '0.6432', '65.43'];
+
+const shownCoef = (term: string, estimate: number): Extract<CoefView, { state: 'shown' }> => ({
+  state: 'shown',
+  term,
+  estimate,
+  se: 0.0052,
+  classicalSe: 0.0051,
+  t: 5.154,
+  p: 0.0001,
+  ci: [0.0166, 0.037],
+  conclusion: { significant: true, borderline: false },
+});
+
+const revealed = (runId: string, focus: string): RunView => ({
+  runId,
+  visibility: 'revealed',
+  n: 526,
+  df: 522,
+  rowsLost: {},
+  binary: [],
+  seType: 'HC1',
+  mde: { value: 0.02, se: 0.0074, unit: 'level' },
+  coefs: [
+    { ...shownCoef(focus, 0.4321), t: 43.21, p: 0.03217, ci: [0.3123, 0.5123] },
+    shownCoef('exper', 0.0268),
+    shownCoef('const', 0.2843),
+  ],
+  fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f: { stat: 65.43, p: 0.00001, df: [2, 522], robust: true } },
+});
+
+const hidden = (runId: string): RunView => ({
+  runId,
+  visibility: 'hidden',
+  n: 526,
+  df: 521,
+  rowsLost: { tenure: 3 },
+  binary: [],
+  seType: 'HC1',
+  mde: { value: 0.02, se: 0.0074, unit: 'level' },
+  coefs: [{ state: 'hidden', term: 'educ', se: 0.0074, classicalSe: 0.0072 }, shownCoef('exper', 0.0271), shownCoef('tenure', 0.0169), shownCoef('const', 0.3101)],
+  fit: { state: 'hidden' },
+});
+
+/** The SE type changed after a look: the estimate and R² show, while t, p, CI and F wait (rule 10). */
+const seOnly = (runId: string): RunView => ({
+  runId,
+  visibility: 'estimate',
+  n: 526,
+  df: 522,
+  rowsLost: {},
+  binary: [],
+  seType: 'HC3',
+  mde: { value: 0.02, se: 0.0074, unit: 'level' },
+  coefs: [
+    { state: 'estimate', term: 'educ', estimate: 0.0827, se: 0.0081, classicalSe: 0.0072 },
+    shownCoef('exper', 0.0268),
+    shownCoef('const', 0.2843),
+  ],
+  fit: { state: 'estimate', r2: 0.3157, adjR2: 0.3131 },
+});
+
+function page(): string {
+  const parts = [document.body.textContent];
+  for (const el of document.body.querySelectorAll('*')) for (const attr of el.attributes) parts.push(attr.value);
+  return parts.join('\n');
+}
+
+/** Each row's cells' text, headings included. */
+const rowsOf = (root: HTMLElement) =>
+  within(root)
+    .getAllByRole('row')
+    .map((r) => [...(r as HTMLTableRowElement).cells].map((c) => c.textContent));
+
+/** The fit block's label and value pairs. */
+const fit = () => Object.fromEntries([...document.querySelectorAll('dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]));
+
+const table = (...props: Parameters<typeof ResultsTable>) =>
+  render(
+    <TipProvider>
+      <ResultsTable {...props[0]} />
+    </TipProvider>,
+  );
+
+describe('ResultsTable, one run', () => {
+  // The bridge's views have no field for a hidden number; these carry one anyway, so the table is shown to render by state.
+  const smuggled = { estimate: 0.4321, t: 43.21, p: 0.03217, ci: [0.3123, 0.5123] };
+  const builtHidden = (): RunView => {
+    const run = hidden('r1');
+    return {
+      ...run,
+      coefs: [
+        { ...run.coefs[0], ...smuggled } as CoefView,
+        run.coefs[1] as CoefView,
+        { state: 'hidden', term: 'educsq', se: 0.00041, classicalSe: 0.0004, ...smuggled },
+        ...run.coefs.slice(2),
+      ],
+    };
+  };
+  const cellsOf = (term: string) =>
+    within(screen.getByRole('row', { name: new RegExp(`^${term} `) }))
+      .getAllByRole('cell')
+      .map((c) => c.textContent);
+  const waits = (term: string) => {
+    const id = screen.getByRole('row', { name: new RegExp(`^${term} `) }).getAttribute('aria-describedby') ?? '';
+    return document.getElementById(id)?.textContent;
+  };
+
+  test('before the look the variable of interest’s row is pinned with its standard error, and nothing of its estimate, t, p or CI is in the page', () => {
+    table({ runs: [builtHidden()], focus: ['educ'] });
+    const head = screen.getAllByRole('rowgroup')[0];
+    expect(within(head as HTMLElement).getByRole('rowheader', { name: 'educ' })).toBeTruthy();
+    // In the empty estimate cell's place, a quiet note with the lock rule's info link (5.5); other hidden rows stay empty.
+    expect(cellsOf('educ')).toEqual(['shows at the lock', '0.007', '', '', '', '']);
+    expect(within(screen.getByRole('row', { name: /^educ / })).getByRole('button', { name: 'Why: Why the result waits for the lock' })).toBeTruthy();
+    expect(waits('educ')).toBe('shown when you lock the model');
+    // A term built from it says the same in words, without a second info link (5.5).
+    expect(cellsOf('educsq')).toEqual(['shows at the lock', '0.00041', '', '', '', '']);
+    expect(within(screen.getByRole('row', { name: /^educsq / })).queryByRole('button')).toBeNull();
+    expect(waits('educsq')).toBe('shown when you lock the model');
+    // A copy carries every digit of what is shown, and only that: the SEs, never a hidden cell.
+    for (const term of ['educ', 'educsq'])
+      expect([...screen.getByRole('row', { name: new RegExp(`^${term} `) }).querySelectorAll('[data-exact]')].map((el) => el.closest('td')?.cellIndex)).toEqual([2]);
+    expect(document.querySelector('.res-focus [data-exact]')?.getAttribute('data-exact')).toBe('0.0074');
+    expect(screen.getAllByRole('rowheader').map((h) => h.textContent)).toEqual(['educ', 'exper', 'educsq', 'tenure', 'constant']);
+    for (const number of HIDDEN) expect(page()).not.toContain(number);
+    expect(page()).not.toMatch(/R-squared|F\(|Prob/);
+    expect(fit()).toEqual({ 'Number of obs': '526', 'Residual df': '521' });
+    expect(waits('exper')).toBeUndefined();
+  });
+
+  test('after an SE-type-only change the estimate and R² show, and t, p, CI and F are absent', () => {
+    const run = seOnly('r1');
+    table({ runs: [{ ...run, coefs: [{ ...smuggled, ...run.coefs[0] } as CoefView, ...run.coefs.slice(1)] }], focus: ['educ'] });
+    expect(cellsOf('educ')).toEqual(['0.083', '0.008', '', '', '', '']);
+    expect(page()).not.toContain('shows at the lock');
+    for (const number of ['43.21', '0.032', '0.312', '0.512']) expect(page()).not.toContain(number);
+    expect(waits('educ')).toBe('shown when you lock the model');
+    expect(fit()).toEqual({ 'Number of obs': '526', 'Residual df': '522', 'R-squared': '0.3157', 'Adj R-squared': '0.3131' });
+    expect(page()).not.toMatch(/F\(|Prob/);
+  });
+
+  test('a revealed run fills its rows, the F with the engine’s degrees of freedom', () => {
+    table({ runs: [revealed('r1', 'educ')], focus: ['educ'] });
+    expect(cellsOf('educ')).toEqual(['0.432', '0.005', '43.21', '0.032', '0.312', '0.512']);
+    expect([...screen.getByRole('row', { name: /^educ / }).querySelectorAll('[data-exact]')].map((el) => el.getAttribute('data-exact'))).toEqual([
+      '0.4321',
+      '0.0052',
+      '43.21',
+      '0.03217',
+      '0.3123',
+      '0.5123',
+    ]);
+    expect(screen.getByRole('columnheader', { name: '[95% conf. interval]' }).getAttribute('colspan')).toBe('2');
+    for (const number of HIDDEN) expect(page()).toContain(number);
+    expect(fit()).toEqual({
+      'Number of obs': '526',
+      'Residual df': '522',
+      'R-squared': '0.6543',
+      'Adj R-squared': '0.6432',
+      'F(2, 522)': '65.43',
+      'Prob > F': '< 0.001',
+    });
+    expect(page()).not.toContain('shown when you lock the model');
+    expect(page()).not.toContain('shows at the lock');
+  });
+
+  test('with several SE types, F and Prob > F take a column per type; the small-sample interval names HC3', () => {
+    const run = revealed('r1', 'educ');
+    const small: RunView = {
+      ...run,
+      coefs: run.coefs.map((c) => ({ ...c, hc3: { se: 0.0099, t: 1, p: 0.04, ci: [0.01, 0.02] } }) as CoefView),
+      fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f: { stat: 65.43, p: 0.00001, df: [2, 522], robust: true, hc3: { statistic: 61.2, p: 0.0002 }, classical: { statistic: 70.1, p: 0.00001 } } },
+    };
+    table({ runs: [small], focus: ['educ'] });
+    expect(screen.getByRole('columnheader', { name: '[95% conf. interval, HC3]' })).toBeTruthy();
+    expect(cellsOf('educ').slice(-2)).toEqual(['0.010', '0.020']);
+    expect(screen.getAllByRole('columnheader').slice(-3).map((h) => h.textContent)).toEqual(['HC1', 'HC3', 'classical']);
+    expect(cellsOf('F\\(2, 522\\)')).toEqual(['65.43', '61.20', '70.10']);
+    expect(cellsOf('Prob > F')).toEqual(['< 0.001', '< 0.001', '< 0.001']);
+    expect(fit()['F(2, 522)']).toBeUndefined();
+  });
+});
+
+describe('ResultsTable, several runs', () => {
+  const cells = (row: RegExp) => within(screen.getByRole('row', { name: row })).getAllByRole('cell').map((c) => c.textContent);
+
+  test('etable’s shape: the estimate over its SE in parentheses, the variable of interest first, the constant last, then Observations, R-squared and SE type', () => {
+    table({ runs: [revealed('r1', 'educ'), revealed('r2', 'educ')], focus: ['educ', 'educ'], titles: ['Run 1', 'Run 2'] });
+    expect(screen.getAllByRole('rowheader').map((h) => h.textContent)).toEqual(['educ', 'exper', 'constant', 'Observations', 'R-squared', 'SE type']);
+    expect(cells(/^educ/)).toEqual(['0.432(0.005)', '0.432(0.005)']);
+    expect(cells(/^Observations/)).toEqual(['526', '526']);
+    expect(cells(/^SE type/)).toEqual(['HC1', 'HC1']);
+    // Nothing but the estimate and its SE: each run's own table has its t, p and interval.
+    for (const number of ['43.21', '0.032', '0.312', '0.512', '65.43']) expect(document.querySelector('table')?.textContent).not.toContain(number);
+  });
+
+  test('a run not looked at stays masked cell by cell beside a revealed one, with no placeholder and no digits to copy', () => {
+    table({ runs: [revealed('r1', 'schooling'), hidden('r2')], focus: ['schooling', 'educ'], titles: ['Run 1', 'Run 2'], classical: true });
+    expect(cells(/^schooling \/ educ/)).toEqual(['0.432(0.005)', '(0.007)']);
+    expect(screen.queryByRole('rowheader', { name: 'educ' })).toBeNull();
+    expect(cells(/^R-squared/)).toEqual(['0.6543', '']);
+    const r2 = within(screen.getByRole('row', { name: /^R-squared/ })).getAllByRole('cell')[1];
+    expect(r2?.innerHTML).toBe('');
+    const [, masked] = within(screen.getByRole('row', { name: /^schooling \/ educ/ })).getAllByRole('cell');
+    expect([...(masked?.querySelectorAll('[data-exact]') ?? [])].map((el) => el.getAttribute('data-exact'))).toEqual(['0.0074']);
+    expect(masked?.children).toHaveLength(1);
+  });
+
+  test('the SE-type-only state shows the estimate and R-squared', () => {
+    table({ runs: [hidden('r1'), seOnly('r2')], focus: ['educ', 'educ'] });
+    expect(cells(/^educ/)).toEqual(['(0.007)', '0.083(0.008)']);
+    expect(cells(/^R-squared/)).toEqual(['', '0.3157']);
+    expect(cells(/^SE type/)).toEqual(['HC1', 'HC3']);
+  });
+
+  test('a clustered run names its column in the SE type row', () => {
+    table({ runs: [revealed('r1', 'educ'), { ...revealed('r2', 'educ'), seType: 'cluster', clusterBy: 'female' }], focus: ['educ', 'educ'] });
+    expect(cells(/^SE type/)).toEqual(['HC1', 'clustered by female']);
+  });
+});
+
+describe('TestList', () => {
+  const result = (test: TestView['test'], extra: Partial<Extract<TestView, { state: 'shown' }>> = {}): TestView => ({
+    state: 'shown',
+    test,
+    statistic: 4.2,
+    df: [2, 520],
+    p: 0.015,
+    reading: `${test} reading.`,
+    conclusion: { significant: true, borderline: false },
+    ...extra,
+  });
+  const nestedRequest: TestRequest = {
+    kind: 'nested',
+    against: { runId: 'r1', spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC1' }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64) },
+  };
+  const all: { request: TestRequest; view: TestView }[] = [
+    { request: { kind: 'reset' }, view: result('reset', { classical: { statistic: 4.1, p: 0.02 } }) },
+    { request: { kind: 'breuschPagan' }, view: result('breuschPagan', { df: [3] }) },
+    { request: { kind: 'white' }, view: result('white', { df: [2] }) },
+    { request: { kind: 'jarqueBera' }, view: result('jarqueBera', { df: [2] }) },
+    { request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: result('joint') },
+    { request: { kind: 'linear', combination: [{ term: 'exper', weight: 1 }], value: 0 }, view: result('linear', { df: [520] }) },
+    {
+      request: { kind: 'restrictions', restrictions: [{ combination: [{ term: 'exper', weight: 1 }], value: 0 }] },
+      view: result('restrictions', { df: [1, 520] }),
+    },
+    {
+      request: nestedRequest,
+      view: result('nested', {
+        terms: ['tenure'],
+        reading: 'tenure matters at the 5 percent level. The smaller run used 526 rows and this one 523; the test uses this run’s rows.',
+      }),
+    },
+    { request: { kind: 'joint', terms: ['educ', 'educsq'] }, view: { state: 'withheld', test: 'joint', terms: ['educ', 'educsq'] } },
+  ];
+
+  test('shows every kind the engine returns, each with its question, reading and null, and nothing of a withheld one', () => {
+    render(<TestList tests={all} seLabel="HC1" binary={new Set()} />);
+    const items = screen.getAllByRole('listitem');
+    expect(items).toHaveLength(8);
+    expect(items.map((li) => li.querySelector('b')?.textContent)).toEqual([
+      'Is the functional form right? (RESET)',
+      'Is the error variance the same in every row? (Breusch-Pagan)',
+      'Is the error variance the same in every row? (White)',
+      'Are the errors normal? (Jarque-Bera)',
+      'Do exper and tenure matter together?',
+      'Is exper different from 0?',
+      'Does this restriction hold?',
+      'Test the difference: does tenure matter?',
+    ]);
+    for (const li of items) expect(li.querySelector('.null')?.textContent).toMatch(/^H0: \S/);
+    expect(items[1]?.textContent).toContain('Var(u | x₁, …, xₖ) = Var(u)');
+    const rows = (li: HTMLElement | undefined) => rowsOf(li as HTMLElement);
+    // A p cell carries its own label, which shows only where the card is too narrow for the table's headings.
+    expect(rows(items[1])).toEqual([
+      ['SEs', 'Statistic', 'p'],
+      ['HC1', 'LM(3) = 4.20', 'p 0.015'],
+    ]);
+    expect(rows(items[0])).toEqual([
+      ['SEs', 'Statistic', 'p'],
+      ['HC1', 'F(2, 520) = 4.20', 'p 0.015'],
+      ['classical', 'F(2, 520) = 4.10', 'p 0.020'],
+    ]);
+    expect(items[7]?.textContent).toContain('The smaller run used 526 rows');
+    expect(items[7]?.querySelector('.null')?.textContent).toBe('H0: βtenure = 0');
+    expect(page()).not.toContain('educsq');
+  });
+
+  test('a test’s SE types come in the results table’s order: the model’s own, HC3, then classical', () => {
+    const small = result('joint', { classical: { statistic: 4.1, p: 0.02 }, hc3: { statistic: 3.9, p: 0.021 } });
+    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel="HC1" binary={new Set()} />);
+    expect(rowsOf(screen.getByRole('listitem')).map((row) => row[0])).toEqual(['SEs', 'HC1', 'HC3', 'classical']);
+  });
+
+});
+
+describe('Helpers', () => {
+  const ci = { se: 0.5, ci: [1, 3] as [number, number] };
+  const logs = (term: string): HelperItem => ({
+    request: { kind: 'logs', term },
+    view: { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: 2.68, ...ci }, exact: { estimate: 2.716, ...ci } },
+  });
+  const quadratic: HelperItem = {
+    request: { kind: 'quadratic', term: 'exper', square: 'expersq' },
+    view: { state: 'shown', kind: 'quadratic', form: 'level', at: 17.02, marginal: { estimate: 0.012, ...ci }, turningPoint: { estimate: 24.4, ...ci }, sharePast: 0.4 },
+  };
+  const shownHelpers = (items: HelperItem[], props: Partial<Parameters<typeof Helpers>[0]> = {}) =>
+    render(
+      <TipProvider>
+        <Helpers helpers={items} binary={new Set()} level={(term) => term} {...props} />
+      </TipProvider>,
+    );
+
+  test('two readings show inline as rows of the results table’s columns, the exact change its own row', () => {
+    shownHelpers([logs('exper')]);
+    expect(rowsOf(document.body)).toEqual([
+      ['Reading', 'Estimate', 'SE', '[95% conf. interval]'],
+      ['One more exper: % change in the outcome', '2.68', '0.50', '1.00', '3.00'],
+      ['One more exper: exact % change', '2.72', '0.50', '1.00', '3.00'],
+    ]);
+    expect(screen.queryByRole('button', { name: /Readings/ })).toBeNull();
+  });
+
+  test('an HC3 interval gets its own two columns, headed with HC3', () => {
+    shownHelpers([{ ...quadratic, view: { ...quadratic.view, marginal: { estimate: 0.012, ...ci, hc3: { se: 0.6, ci: [0.8, 3.2] } } } as HelperItem['view'] }]);
+    expect(screen.getByRole('columnheader', { name: '[95% conf. interval, HC3]' }).getAttribute('colspan')).toBe('2');
+    const [, turn, marginal] = rowsOf(document.body);
+    expect(turn?.slice(1)).toEqual(['24.400', '0.500', '1.000', '3.000', '', '']);
+    expect(marginal?.slice(1)).toEqual(['0.012', '0.500', '1.000', '3.000', '0.800', '3.200']);
+  });
+
+  test('more than two readings wait behind a closed disclosure that opens to the list; the expanded view shows them all', async () => {
+    const many = [logs('exper'), logs('tenure'), logs('female')];
+    const { unmount } = shownHelpers(many);
+    const toggle = screen.getByRole('button', { name: 'Readings · 6' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText(/One more tenure/)).toBeNull();
+    await userEvent.setup().click(toggle);
+    expect(screen.getAllByText(/One more tenure/)).toHaveLength(2);
+    unmount();
+    shownHelpers(many, { precision: 'full' });
+    expect(screen.queryByRole('button', { name: /Readings/ })).toBeNull();
+    expect(screen.getAllByRole('row')).toHaveLength(7);
+  });
+
+  test('a quadratic’s marginal effect reads at a value of x: Enter then leaving the field asks once, and text that isn’t a number says so', async () => {
+    const onAt = vi.fn();
+    shownHelpers([quadratic], { onAt });
+    const field = screen.getByRole('textbox', { name: /^Value of exper to read the effect at/ });
+    // The mean the engine read it at is the field's value, not a placeholder.
+    expect((field as HTMLInputElement).value).toBe('17.02');
+    expect(field.getAttribute('placeholder')).toBeNull();
+    await userEvent.setup().clear(field);
+    const user = userEvent.setup();
+    await user.clear(field);
+    await user.type(field, 'ten{Enter}');
+    expect(onAt).not.toHaveBeenCalled();
+    expect((field as HTMLInputElement).value).toBe('ten');
+    expect(screen.getByText('Give a number')).toBeTruthy();
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    await user.clear(field);
+    await user.type(field, '10{Enter}');
+    fireEvent.blur(field);
+    expect(onAt).toHaveBeenCalledTimes(1);
+    expect(onAt).toHaveBeenCalledWith(quadratic.request, { kind: 'quadratic', term: 'exper', square: 'expersq', at: 10 });
+    expect(screen.queryByText('Give a number')).toBeNull();
+  });
+
+  test('an interaction with a 0/1 variable reads at 0 and at 1, two rows with no value to pick', () => {
+    const effect = (at: number, estimate: number) => ({ at, estimate, ...ci });
+    shownHelpers(
+      [
+        {
+          request: { kind: 'interaction', term: 'educ', by: 'female', interaction: 'educ_female', at: [0, 1] },
+          view: { state: 'shown', kind: 'interaction', form: 'level', effects: [effect(0, 0.08), effect(1, 0.05)] },
+        },
+      ],
+      { onAt: vi.fn() },
+    );
+    expect(rowsOf(document.body).map((row) => row[0])).toEqual(['Reading', 'Effect of one more educ at female = 0', 'Effect of one more educ at female = 1']);
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  test('a 0/1 term reads as its two groups compared, never as one more of it (5.7)', () => {
+    shownHelpers(
+      [
+        logs('female'),
+        {
+          request: { kind: 'interaction', term: 'female', by: 'educ', interaction: 'female_educ', at: [12] },
+          view: { state: 'shown', kind: 'interaction', form: 'level', effects: [{ at: 12, estimate: -0.3, ...ci }] },
+        },
+      ],
+      { binary: new Set(['female']), precision: 'full' },
+    );
+    expect(rowsOf(document.body).map((row) => row[0])).toEqual([
+      'Reading',
+      'female = 1 against female = 0: % change in the outcome',
+      'female = 1 against female = 0: exact % change',
+      'Effect of female = 1 against female = 0 at educ = 12',
+    ]);
+  });
+
+  test('with a logged outcome each effect of a square or an interaction is followed by its exact % change, in percent (C12)', () => {
+    const effect = (at: number, estimate: number, exact: number) => ({ at, estimate, ...ci, exact: { estimate: exact, ...ci } });
+    shownHelpers(
+      [
+        {
+          request: { kind: 'interaction', term: 'educ', by: 'female', interaction: 'educ_female', at: [0, 1] },
+          view: { state: 'shown', kind: 'interaction', form: 'log-level', effects: [effect(0, 0.09027, 9.448), effect(1, 0.08303, 8.658)] },
+        },
+        {
+          request: { kind: 'quadratic', term: 'exper', square: 'expersq' },
+          view: { state: 'shown', kind: 'quadratic', form: 'log-level', at: 17, marginal: { estimate: 0.01, ...ci, exact: { estimate: 1.005, ...ci } }, turningPoint: { estimate: 24.4, ...ci }, sharePast: 0.4 },
+        },
+      ],
+      { precision: 'full' },
+    );
+    const rows = rowsOf(document.body);
+    expect(rows.map((row) => row[0])).toEqual([
+      'Reading',
+      'Effect of one more educ at female = 0',
+      'One more educ at female = 0: exact % change',
+      'Effect of one more educ at female = 1',
+      'One more educ at female = 1: exact % change',
+      'Turning point of exper · 40.00% of rows past it',
+      'Effect of one more exper at exper = 17 (its mean)',
+      'One more exper at exper = 17 (its mean): exact % change',
+    ]);
+    expect(rows.find((row) => row[0] === 'One more educ at female = 0: exact % change')?.[1]).toMatch(/^9\.448/);
+  });
+
+  test('with only the term logged each effect of a square or an interaction, and its log reading, is per 1% more of its level (5.5)', () => {
+    shownHelpers(
+      [
+        { request: { kind: 'logs', term: 'lexper' }, view: { state: 'shown', kind: 'logs', form: 'level-log', effect: { estimate: 0.012, ...ci } } },
+        {
+          request: { kind: 'interaction', term: 'lexper', by: 'female', interaction: 'lexper_female', at: [0] },
+          view: { state: 'shown', kind: 'interaction', form: 'level-log', effects: [{ at: 0, estimate: 0.012, ...ci }] },
+        },
+        {
+          request: { kind: 'quadratic', term: 'lexper', square: 'lexpersq', at: 1 },
+          view: { state: 'shown', kind: 'quadratic', form: 'level-log', at: 1, marginal: { estimate: 0.01, ...ci }, turningPoint: { estimate: 3, ...ci }, sharePast: 0.1 },
+        },
+      ],
+      { precision: 'full', level: (term) => (term === 'lexper' ? 'exper' : term) },
+    );
+    expect(rowsOf(document.body).map((row) => row[0])).toEqual([
+      'Reading',
+      '1% more exper: change in the outcome',
+      'Effect of 1% more exper at female = 0',
+      'Turning point of lexper · 10.00% of rows past it',
+      'Effect of 1% more exper at lexper = 1',
+    ]);
+  });
+
+  test('with the outcome and the term both logged each effect of a square or an interaction is per 1% more of its level, as the reading says (5.5)', () => {
+    shownHelpers(
+      [
+        {
+          request: { kind: 'interaction', term: 'lexper', by: 'female', interaction: 'lexper_female', at: [0] },
+          view: { state: 'shown', kind: 'interaction', form: 'log-log', effects: [{ at: 0, estimate: 0.012, ...ci }] },
+        },
+        {
+          request: { kind: 'quadratic', term: 'lexper', square: 'lexpersq', at: 1 },
+          view: { state: 'shown', kind: 'quadratic', form: 'log-log', at: 1, marginal: { estimate: 0.01, ...ci }, turningPoint: { estimate: 3, ...ci }, sharePast: 0.1 },
+        },
+      ],
+      { precision: 'full', level: (term) => (term === 'lexper' ? 'exper' : term) },
+    );
+    expect(rowsOf(document.body).map((row) => row[0])).toEqual([
+      'Reading',
+      'Effect of 1% more exper at female = 0',
+      'Turning point of lexper · 10.00% of rows past it',
+      'Effect of 1% more exper at lexper = 1',
+    ]);
+  });
+});

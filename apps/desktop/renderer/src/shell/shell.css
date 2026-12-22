@@ -1,0 +1,1084 @@
+/* The shell: the window's layout, the sidebar and rail, the start screen, the step frame and Settings. */
+.app {
+  display: flex;
+  height: 100%;
+}
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: auto;
+}
+/* The start screen sits on the aurora's glow: no window edge to protect, so no card. */
+.main-glow {
+  background:
+    radial-gradient(620px 340px at 40% 42%, var(--pink), transparent 70%),
+    radial-gradient(660px 360px at 60% 62%, var(--lav), transparent 72%),
+    var(--surface);
+}
+.frame-notices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5) 0;
+  flex: none;
+}
+.frame-notices:empty {
+  display: none;
+}
+.update-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.work {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- sidebar ---------- */
+.side-wrap {
+  display: flex;
+  flex: none;
+  /* Its view-transition-name makes it a stacking context, like .main's; above .main, the handle's half over the border takes the press. */
+  z-index: 1;
+}
+.side {
+  /* Three steps of space (4.1): rows sit 2px apart, the two sections --between-sections apart, and the top actions (New,
+     Search) --after-actions above the first section, each measured from a row's edge to the heading's words. */
+  --between-sections: var(--space-5);
+  --after-actions: var(--space-6);
+  /* The right-end column: the fold button, Search's key, a heading's plus, a row's dots and plus are all centred this
+     far from the sidebar's inner edge, in slots of one width. */
+  --slot-centre: 20px;
+  --slot: 28px;
+  /* Its width is the user's (4.1), set on the element; 272px until settings load. */
+  width: 272px;
+  position: relative;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  padding: 14px var(--space-3);
+  gap: 2px;
+  min-height: 0;
+}
+/* The right edge's resize handle: 6px wide, centred on the border, showing a line while hovered, dragged or focused. */
+.side-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -3.5px;
+  width: 6px;
+  z-index: 2;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  outline: 0;
+}
+.side-handle::after {
+  content: '';
+  position: absolute;
+  inset: 0 2px;
+  transition: background-color var(--dur-hover);
+}
+.side-handle:hover::after,
+.resizing > .side-handle::after {
+  background: var(--line-strong);
+}
+.side-handle:focus-visible::after {
+  inset: 0 1px;
+  background: var(--action);
+}
+.resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+.rail {
+  width: 64px;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 14px 0;
+  gap: 10px;
+}
+.rail-end {
+  margin-top: auto;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: 600;
+  font-size: var(--text-lg);
+  /* The 32px fold button ends 4px in, so its centre sits in the right-end column. */
+  padding: 2px calc(var(--slot-centre) - 16px) 10px 6px;
+}
+.brand-mark {
+  flex: none;
+}
+.brand-end {
+  margin-left: auto;
+}
+/* Only the groups and projects scroll; New and Settings stay put. */
+.sesslist {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  /* The heading's own top padding makes up the rest of the gap to its words. */
+  gap: calc(var(--between-sections) - var(--space-1));
+  /* Room for the drop outline and focus rings, which would be clipped at the scroll edge. */
+  margin: 0 calc(-1 * var(--space-3)) 0 -4px;
+  padding: var(--space-1);
+  /* Its own 8px scrollbar, on every platform, lives in the sidebar's right padding, so the list's slots stay in the
+     right-end column whether it overflows or not. */
+  scrollbar-gutter: stable;
+  /* A row leaves softly at the lower edge instead of being sliced above Settings. */
+  padding-bottom: var(--space-4);
+  mask-image: linear-gradient(#000 calc(100% - 16px), transparent);
+}
+.sesslist::-webkit-scrollbar {
+  width: calc(var(--space-3) - var(--space-1));
+}
+.sesslist::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 4px;
+  border: 2px solid var(--surface);
+}
+.side-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: none;
+  border-radius: var(--r-control);
+}
+.side-sec > .pgrp {
+  flex: 1;
+}
+/* A section dragged by its heading lifts as one block and follows the pointer; the other slides into its place. */
+.block-lift {
+  position: relative;
+  z-index: 2;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  cursor: grabbing;
+}
+.block-slide {
+  transition: translate var(--dur-slot) var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .block-slide {
+    transition: none;
+  }
+}
+.nav {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 7px var(--space-2);
+  border-radius: var(--r-control);
+  border: 0;
+  background: transparent;
+  text-align: left;
+  width: 100%;
+  min-width: 0;
+  flex: none;
+  transition:
+    background-color var(--dur-hover),
+    scale var(--dur-press) var(--ease-out);
+}
+.nav:hover {
+  background: var(--hover);
+}
+.nav.cur {
+  background: var(--slice);
+  font-weight: 600;
+}
+.nav .end {
+  margin-left: auto;
+  color: var(--ink-2);
+  display: flex;
+}
+.nm {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-row {
+  margin-top: 6px;
+}
+.sessrow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  position: relative;
+}
+.sessrow > .nav {
+  flex: 1;
+}
+.nav.new-row {
+  height: 36px;
+}
+.sess {
+  font-weight: 500;
+}
+.sess > .icon {
+  color: var(--ink-2);
+  flex: none;
+}
+/* An unopened project's dataset chip, at the row's right end, where the dots show on hover. */
+.sess-ds {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+}
+.hover-row:hover > .nav .sess-ds,
+.hover-row:has(:focus-visible) > .nav .sess-ds,
+.hover-row:has(> .hv[data-popup-open]) > .nav .sess-ds {
+  display: none;
+}
+/* Search sits under New; the actions read as their own block, further from the sections than they are from each other
+   (Owen, December 13). The aside's 2px gap, the list's and the heading's top padding make up the rest. */
+.search-row {
+  position: relative;
+  margin-bottom: calc(var(--after-actions) - 2px - var(--space-1) * 2);
+}
+/* Its key shows only while the row is hovered or has keyboard focus (Owen, December 13), centred in the right-end column. */
+.search-key {
+  position: absolute;
+  right: var(--slot-centre);
+  translate: 50% 0;
+  border-color: var(--line-strong);
+  color: var(--ink-2);
+  line-height: 18px;
+  padding: 0 5px;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--dur-out) ease-out,
+    visibility 0s var(--dur-out);
+}
+.search-row:hover > .search-key,
+.search-row:focus-visible > .search-key {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity var(--dur-hover) var(--ease-out);
+}
+.navh {
+  font-size: var(--text-xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  padding: 14px var(--space-2) var(--space-1);
+  font-weight: 600;
+}
+.navh {
+  padding-top: var(--space-3);
+}
+h2.hf {
+  font-size: var(--text-xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.sech {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  border: 0;
+  background: none;
+  border-radius: 8px;
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+}
+.hover-row:hover .sech {
+  color: var(--ink);
+}
+.sechrow,
+.strow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.strow > .stg {
+  flex: 1;
+}
+.psec {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: none;
+}
+.pgrp {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: none;
+  border-radius: var(--r-control);
+  transition:
+    background-color var(--dur-press),
+    box-shadow var(--dur-press);
+}
+/* A dragged project's drop target: the whole group block, its row and its open projects, or Projects, outlined in the
+   chart mark's periwinkle with a faint fill, thinner and softer than the focus ring so the two never look alike. */
+.drop-target {
+  background: rgb(47 86 176 / 6%);
+  box-shadow: inset 0 0 0 1.5px var(--mark);
+}
+
+/* A folding row's arrow follows its name, so the dots and plus at the right end never cover it (4.1). */
+.tw {
+  color: var(--ink-2);
+  margin-left: -4px;
+  flex: none;
+  transition: rotate var(--dur-panel) var(--ease-turn);
+}
+[aria-expanded='true'] > .tw {
+  rotate: 90deg;
+}
+.gh .cnt {
+  font-size: var(--text-xs);
+  flex: none;
+}
+/* The dots and plus show on hover or keyboard focus, and the dots stay while their menu is open. Nothing shifts. The
+   rightmost sits in the right-end column; a group's dots one slot to its left. */
+.gplus,
+.hv {
+  position: absolute;
+  right: calc(var(--slot-centre) - 12px);
+  top: 50%;
+  margin-top: -12px;
+  z-index: 1;
+  opacity: 0;
+  scale: 0.9;
+  transition:
+    background-color var(--dur-hover),
+    opacity var(--dur-out) ease-out,
+    scale var(--dur-out) ease-out;
+}
+.sessrow:has(> .gplus) > .hv {
+  right: calc(var(--slot-centre) + var(--slot) - 12px);
+}
+.hover-row:hover > .gplus,
+.hover-row:hover > .hv,
+.hv[data-popup-open] {
+  opacity: 1;
+  scale: 1;
+  transition:
+    background-color var(--dur-hover),
+    opacity var(--dur-hover) var(--ease-out),
+    scale var(--dur-hover) var(--ease-out);
+}
+.hover-row:has(:focus-visible) > .gplus,
+.hover-row:has(:focus-visible) > .hv {
+  opacity: 1;
+  scale: 1;
+  transition: none;
+}
+/* At rest a name runs to the row's end, its dataset or its count; hovered, focused or with its menu open, the row makes
+   room for its dots (and a group's plus), and the count steps aside with them. */
+.hover-row:hover > .nav.sess,
+.hover-row:has(:focus-visible) > .nav.sess,
+.hover-row:has(> .hv[data-popup-open]) > .nav.sess {
+  padding-right: 34px;
+}
+.hover-row:hover > .nav.gh,
+.hover-row:has(:focus-visible) > .nav.gh,
+.hover-row:has(> .hv[data-popup-open]) > .nav.gh {
+  padding-right: 64px;
+}
+.hover-row:hover > .nav .cnt,
+.hover-row:has(:focus-visible) > .nav .cnt,
+.hover-row:has(> .hv[data-popup-open]) > .nav .cnt {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .gplus,
+  .hv {
+    scale: 1;
+  }
+}
+/* While a project is dragged its slot closes up, as in the Claude desktop app's Code sidebar: its neighbours slide
+   together over 130ms. The drop lands at once, so only the closing is animated. */
+.drag-source {
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  transition: height var(--dur-slot) var(--ease-out);
+}
+/* The lifted project: a compact flat pill under the pointer. */
+.lift {
+  width: max-content;
+  max-width: 240px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-pop);
+  cursor: grabbing;
+}
+.lift:hover {
+  background: var(--surface);
+}
+.name-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 3px 6px 5px var(--space-2);
+  flex: none;
+}
+.name-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.name-row input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--action);
+  border-radius: 8px;
+  padding: var(--space-1) var(--space-2);
+  background: var(--surface);
+}
+/* The hint starts under the text, past the field's icon when it has one. */
+.name-row:has(> .icon) + .name-hint {
+  padding-left: 26px;
+}
+/* Folds grow open from nothing; closing is at once, since the rows below should be there when the user looks. */
+.psec,
+.tree,
+.steps {
+  overflow: clip;
+  /* Room for focus rings and the drop outline at the fold's edge. */
+  overflow-clip-margin: 4px;
+  transition: height var(--dur-fold) var(--ease-out);
+}
+@starting-style {
+  .psec,
+  .tree,
+  .steps {
+    height: 0;
+  }
+}
+.steps.gp {
+  margin-left: var(--space-4);
+  padding-left: var(--space-1);
+  border-left: 1px solid var(--line);
+}
+
+/* ---------- the open project's tree ---------- */
+.tree {
+  margin: 2px 0 6px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: none;
+}
+.stg {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  border: 0;
+  background: none;
+  border-radius: var(--r-control);
+  padding: 6px var(--space-2);
+  text-align: left;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  transition:
+    background-color var(--dur-hover),
+    scale var(--dur-press) var(--ease-out);
+}
+.stg:hover,
+.hover-row:hover > .stg {
+  background: var(--hover);
+}
+.stg:active,
+.nav:active {
+  scale: 0.98;
+}
+.stg.cur {
+  background: var(--slice);
+}
+.steps {
+  margin: 1px 0 var(--space-1) var(--space-4);
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.steps > .nav {
+  padding: 5px var(--space-2);
+}
+.sect > .steps {
+  margin-left: 9px;
+  padding-left: 7px;
+}
+.ent > .stg {
+  font-weight: 500;
+}
+/* An entry's row is one target that opens it, under its content; only the arrow, a toggle of its own, sits above it (4.1). */
+.erow {
+  position: relative;
+}
+/* Everything in the row lets the pointer through to its target, at any depth, except the target and the arrow; the
+   universal selector adds no specificity, so the exception below always wins. */
+.erow * {
+  pointer-events: none;
+}
+.erow .ehit,
+.erow .fold {
+  pointer-events: auto;
+}
+.ehit {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  background: none;
+  border-radius: inherit;
+}
+.fold {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  margin-left: -4px;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--ink-2);
+  border-radius: var(--r-control);
+}
+/* Hit slop: the arrow is small, its target is not. */
+.fold::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+.fold:hover {
+  color: var(--ink);
+}
+.fold > .tw {
+  margin-left: 0;
+  color: inherit;
+}
+.erow:has(.fold:active) {
+  scale: none;
+}
+.ent > .steps {
+  margin-left: 15px;
+  padding-left: var(--space-2);
+}
+.strow > .stg {
+  padding-right: 36px;
+}
+/* An estimand's row is its page: no icon of its own, the question in up to two lines, then, with two or more datasets, its dataset. */
+.qe {
+  align-items: flex-start;
+  font-weight: 500;
+}
+.qt {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.ql {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+/* The arrow follows the question's clamped block, outside it, so the clamp never hides it or scrolls to it. */
+.qh {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+.qh > .fold,
+.xpl {
+  flex: none;
+  margin: 1px 0 0;
+}
+.qm {
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.xpl {
+  color: var(--rz);
+  display: inline-grid;
+  place-items: center;
+}
+/* A new estimand's row while its page is written: a line, shimmering softly; still under reduced motion. */
+.skq {
+  height: 11px;
+  width: 82%;
+  margin: 3px 0 3.5px;
+}
+.qsk .skeleton {
+  background-image: linear-gradient(90deg, rgb(79 63 99 / 10%) 25%, rgb(79 63 99 / 4%) 50%, rgb(79 63 99 / 10%) 75%);
+}
+
+/* ---------- start screen ---------- */
+.start {
+  flex: 1;
+  min-height: 100%;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
+  place-items: center;
+  padding: var(--space-6) 0;
+}
+.composer {
+  grid-row: 2;
+  width: 720px;
+  max-width: calc(100% - 48px);
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  align-items: center;
+  text-align: center;
+}
+.composer > .notice {
+  align-self: stretch;
+}
+.restore {
+  grid-row: 3;
+  align-self: stretch;
+  width: 720px;
+  max-width: calc(100% - 48px);
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-5);
+}
+.restore > :first-child {
+  margin-top: auto;
+}
+.start-title {
+  font-size: var(--text-display);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+/* The only box: a pale hairline and a soft shadow so it sits lightly on the glow; its focus ring stays strong. */
+.box {
+  width: 100%;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-card);
+  padding: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  box-shadow:
+    0 1px 2px rgb(79 63 99 / 5%),
+    0 8px 24px -8px rgb(79 63 99 / 14%);
+  text-align: left;
+}
+.box:focus-within {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+.box-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+.box-row > .ib {
+  width: 36px;
+  height: 36px;
+}
+.box textarea {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  max-height: 204px;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: none;
+  font-size: var(--text-composer);
+  line-height: 24px;
+  padding: 6px var(--space-1);
+  /* Hidden until the text passes the cap, so no scrollbar's width adds a blank second line. */
+  overflow-y: hidden;
+  display: block;
+}
+.box textarea::placeholder {
+  color: var(--ink-2);
+}
+.box-row > .go {
+  background: var(--deep);
+  border-color: transparent;
+}
+.box-busy {
+  opacity: 0.8;
+}
+.box-files {
+  padding-left: 42px;
+  display: flex;
+}
+.box-files .chip {
+  max-width: 100%;
+  padding-right: 3px;
+}
+/* Under the composer, like the Claude desktop app's: the group picker at the left, Import project at the right, both
+   quiet so the composer stays the only box. */
+.under {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: -14px;
+  padding: 0 var(--space-1);
+}
+.picker,
+.under-import {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  padding: 0 var(--space-3) 0 10px;
+  transition:
+    background-color var(--dur-hover),
+    color var(--dur-hover),
+    scale var(--dur-press) var(--ease-out);
+}
+.picker {
+  max-width: 50%;
+}
+.picker:hover:not(:disabled),
+.picker[data-popup-open],
+.under-import:hover:not(:disabled) {
+  background: rgb(255 255 255 / 70%);
+  color: var(--ink);
+}
+.picker:active:not(:disabled),
+.under-import:active:not(:disabled) {
+  scale: 0.97;
+}
+.picker:disabled,
+.under-import:disabled {
+  opacity: 0.55;
+}
+.picker-chev {
+  flex: none;
+  transition: rotate var(--dur-fold) var(--ease-turn);
+}
+.picker[data-popup-open] .picker-chev {
+  rotate: 180deg;
+}
+.under .name-field {
+  width: 260px;
+  max-width: 50%;
+  padding: 0;
+}
+.samples {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+}
+.asked {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+}
+.asked b {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.start-edit {
+  width: 100%;
+  font-size: var(--text-md);
+  padding: var(--space-2) var(--space-3);
+}
+
+/* ---------- step frame ---------- */
+.top {
+  height: 56px;
+  flex: none;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-5);
+  background: var(--surface);
+}
+.crumb {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+.top-title {
+  font-size: var(--text-title);
+  flex: none;
+}
+.top-end {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+/* ---------- settings ---------- */
+.settings {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 256px minmax(0, 820px);
+  grid-template-rows: minmax(0, 1fr);
+  justify-content: center;
+  align-items: start;
+  gap: var(--space-4);
+  padding: var(--space-5);
+}
+.set-nav {
+  padding: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.set-page {
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+  min-height: 0;
+}
+.set-body {
+  overflow: auto;
+  min-height: 0;
+}
+.set-rows {
+  margin: -16px -18px;
+}
+.set-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.set-row:last-child {
+  border-bottom: 0;
+}
+.set-row > div {
+  flex: 1;
+  min-width: 0;
+}
+.set-name {
+  font-size: var(--text-md);
+}
+.set-value {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.wsec {
+  padding-top: 20px;
+  padding-bottom: 22px;
+  scroll-margin-top: 0;
+}
+.wsec h3 {
+  font-size: var(--text-title);
+  margin-bottom: var(--space-3);
+  outline-offset: 4px;
+}
+.wsec.cur {
+  box-shadow: inset 3px 0 0 var(--action);
+}
+
+.tip-sub {
+  display: block;
+  font-weight: 400;
+  opacity: 0.85;
+}
+
+/* ---------- Search ---------- */
+/* Laid out like the Claude desktop app's palette, in Ceteris's light surfaces: the field, the tabs, the results, the keys. */
+.palette {
+  position: fixed;
+  z-index: 31;
+  top: calc(var(--title-strip) + 14vh);
+  left: 50%;
+  translate: -50% 0;
+  width: min(680px, calc(100vw - 64px));
+  /* One size at every window size down to the 640px minimum (4.1): only the results scroll. */
+  height: 480px;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-dialog);
+  box-shadow: var(--shadow-dialog);
+  overflow: hidden;
+  outline: 0;
+}
+/* Opened from the keyboard many times a day, Search appears and goes at once, its scrim too. */
+.scrim.pal-scrim {
+  transition: none;
+}
+.pal-head,
+.pal-tabs,
+.pal-foot {
+  flex: none;
+}
+.pal-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 6px 20px;
+}
+.pal-head > .icon {
+  color: var(--ink-2);
+  flex: none;
+}
+.pal-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  font-size: var(--text-composer);
+  line-height: 24px;
+  padding: 8px 0;
+}
+.pal-input::placeholder {
+  color: var(--ink-2);
+}
+.pal-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px 14px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.pal-tab {
+  border: 0;
+  background: none;
+  border-radius: var(--r-control);
+  padding: 5px 10px;
+  font-size: var(--text-md);
+  color: var(--ink-2);
+  transition:
+    background-color var(--dur-hover),
+    color var(--dur-hover);
+}
+.pal-tab:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.pal-tab.cur {
+  background: var(--slice);
+  color: var(--ink);
+  font-weight: 600;
+}
+.pal-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+}
+.pal-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 44px;
+  padding: 0 var(--space-3) 0 14px;
+  border-radius: var(--r-control);
+  cursor: default;
+  scroll-margin: 6px;
+}
+.pal-row > .icon {
+  color: var(--ink-2);
+  flex: none;
+}
+.pal-row > .nm {
+  flex: 1;
+}
+.pal-row.cur {
+  background: var(--hover);
+}
+.pal-meta {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+.pal-restore {
+  flex: none;
+}
+/* With nothing to list, the empty words take the list's room. */
+.pal-list:empty {
+  display: none;
+}
+.pal-empty {
+  flex: 1;
+  padding: var(--space-5) 20px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.pal-foot {
+  display: flex;
+  gap: 20px;
+  padding: 10px 20px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+.pal-foot .kbd {
+  margin-left: 6px;
+}
+.pal-foot .kbd + .kbd {
+  margin-left: 3px;
+}
+.sr-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* Swapped from the keyboard or the sidebar's menu, the two sections slide past each other. */
+:active-view-transition-type(swap) .side-sec[data-section='groups'] {
+  view-transition-name: sec-groups;
+}
+:active-view-transition-type(swap) .side-sec[data-section='projects'] {
+  view-transition-name: sec-projects;
+}

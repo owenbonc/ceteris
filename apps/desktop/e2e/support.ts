@@ -1,0 +1,106 @@
+// What every e2e suite needs: launching the built app on a throwaway settings folder, calling main as the store does,
+// answering the save dialog, and starting a project from a bundled sample through the File menu.
+import type { Channel, ChannelInput, ChannelOutput, CeterisApi, SampleName } from '@ceteris/contracts';
+import { _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test';
+import path from 'node:path';
+
+type PageGlobal = typeof globalThis & { ceteris: CeterisApi };
+export type Launched = { ceteris: ElectronApplication; page: Page };
+
+export const packaged = path.join(
+  import.meta.dirname,
+  '../release',
+  { darwin: `mac${process.arch === 'arm64' ? '-arm64' : ''}/Ceteris.app/Contents/MacOS/Ceteris`, win32: 'win-unpacked/Ceteris.exe' }[process.platform as string] ??
+    `linux${process.arch === 'arm64' ? '-arm64' : ''}-unpacked/ceteris`,
+);
+
+/** The opt-in for the tests that must show a full-screen window, take the keyboard or use the system clipboard (SPEC §6). */
+export const intrusive = process.env.CETERIS_E2E_INTRUSIVE === '1';
+export const intrusiveOnly = 'it takes the screen, the keyboard or the clipboard, so it runs only with CETERIS_E2E_INTRUSIVE=1';
+
+/** In a default run, a test reaching the system clipboard or full screen fails instead of touching the person at the machine. */
+const refuseIntrusion = (ceteris: ElectronApplication) =>
+  ceteris.evaluate(({ BrowserWindow, clipboard }, reason) => {
+    const refuse = (what: string) => () => {
+      throw new Error(`A test reached ${what}: ${reason}.`);
+    };
+    for (const [name, value] of Object.entries(clipboard)) if (typeof value === 'function') Object.assign(clipboard, { [name]: refuse(`clipboard.${name}`) });
+    Object.assign(BrowserWindow.prototype, { setFullScreen: refuse('full screen') });
+  }, intrusiveOnly);
+
+/**
+ * The packaged app under --test-hooks, its settings in userData, kept off the keyboard of whoever is using the machine
+ * and its native dialogs off the screen, its window and Dock icon too on macOS (CETERIS_INACTIVE); env adds harness hooks such as CETERIS_REQUEST_LOG and
+ * CETERIS_UPDATE_FEED. Without a feed it makes no update check, so no test reaches the real one. files: what the
+ * operating system passes a launch for a double-click on Windows and Linux.
+ */
+export async function start(userData: string, env: Record<string, string> = {}, files: string[] = []): Promise<ElectronApplication> {
+  const ceteris = await electron.launch({ executablePath: packaged, args: ['--test-hooks', ...files], env: { ...process.env, CETERIS_USER_DATA: userData, CETERIS_INACTIVE: '1', ...env } });
+  if (!intrusive) await refuseIntrusion(ceteris);
+  return ceteris;
+}
+
+export async function launch(userData: string, env: Record<string, string> = {}, files: string[] = []): Promise<Launched> {
+  const ceteris = await start(userData, env, files);
+  const page = await ceteris.firstWindow();
+  await page.waitForFunction(() => 'ceteris' in globalThis);
+  return { ceteris, page };
+}
+
+/** Through the preload, as the store calls main; bytes cross as a plain array because evaluate serialises JSON-like values. */
+export const invoke = <C extends Channel>(page: Page, channel: C, input?: ChannelInput<C>) =>
+  page.evaluate(
+    ([name, value, data]) => {
+      const call = [name, data ? { ...(value as object), bytes: new Uint8Array(data) } : value] as Parameters<CeterisApi['invoke']>;
+      return (globalThis as PageGlobal).ceteris.invoke(...call);
+    },
+    [channel, input, input && typeof input === 'object' && 'bytes' in input ? [...input.bytes] : null] as const,
+  ) as Promise<ChannelOutput<C>>;
+
+/** Picks the column `name` from the open variable menu, returning once that menu has closed, so the next menu opened is the only one. */
+export async function pickVariable(page: Page, name: string): Promise<void> {
+  const item = page.getByRole('menuitem', { name: new RegExp(`^${name}( |$)`) });
+  const menu = page.getByRole('menu').filter({ has: item });
+  await expect(menu).toBeVisible();
+  await item.click();
+  await expect(menu).toHaveCount(0);
+}
+
+/** Asks the app to open file as macOS does for a double-click on it, through main's own check and hold. */
+export const openFile = (ceteris: ElectronApplication, file: string) =>
+  ceteris.evaluate(({ app }, target) => {
+    app.emit('open-file', { preventDefault: () => undefined }, target);
+  }, file);
+
+/** The next save dialog answers with file. */
+export const saveTo = (ceteris: ElectronApplication, file: string) =>
+  ceteris.evaluate(({ dialog }, target) => {
+    Object.assign(dialog, { showSaveDialog: () => Promise.resolve({ canceled: false, filePath: target }) });
+  }, file);
+
+/** From now on main hands the clipboard's items to this list instead of the system clipboard. */
+export const captureClipboard = (ceteris: ElectronApplication) =>
+  ceteris.evaluateHandle(({ clipboard }) => {
+    const written: Parameters<typeof clipboard.write>[0] = [];
+    Object.assign(clipboard, { write: (items: typeof written) => { written.push(...items); } });
+    return written;
+  });
+
+/**
+ * File › Open Sample Dataset › name, as the user picks it: it starts a project on the sample, or adds the sample to the
+ * open one, and lands on its Data step once the engine has read it.
+ */
+export async function openSample({ ceteris, page }: Launched, name: SampleName): Promise<void> {
+  const label = name.toUpperCase();
+  // The menu's command reaches only a shell already on screen, which listens for it.
+  await expect(page.getByRole('main')).toBeVisible({ timeout: 60_000 });
+  await ceteris.evaluate(({ Menu }, item) => {
+    const file = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu;
+    const samples = file?.items.find((m) => m.label === 'Open Sample Dataset')?.submenu;
+    const sample = samples?.items.find((m) => m.label === item);
+    if (!sample) throw new Error(`The File menu has no sample ${item}.`);
+    // Electron types click loosely; the menu's handlers ignore their arguments.
+    (sample.click as () => void)();
+  }, label);
+  await expect(page.getByRole('region', { name: `Rows of ${label} as loaded` })).toBeVisible({ timeout: 60_000 });
+}

@@ -1,0 +1,480 @@
+/* The shared regression pieces: the results table, the test builder and list, the helpers. */
+
+/* The table fills its card: the rows scroll under the pinned headings and the variable of interest's row, and the
+   footer stays put, so the card keeps one size whatever the number of terms (5.5). */
+.res {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.res-sample {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px var(--space-2);
+  padding: 9px 18px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.res-why {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+.res-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 18px;
+}
+.res-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+.res-table th[scope='row'] {
+  font-weight: 400;
+  font-size: var(--text-md);
+  color: var(--ink);
+  vertical-align: top;
+  padding: 7px 10px 7px 0;
+  border-bottom: 1px solid var(--line-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The numbers take their own width and the Term column the rest, so a long name has the room the numbers don't use;
+   max-width: 0 keeps a name from widening the table, and it ends in an ellipsis with its full text in its tooltip. */
+.res-table :is(td, th):not(:first-child) {
+  width: 1%;
+  white-space: nowrap;
+  padding-left: var(--space-5);
+}
+.res-table :is(td, th):first-child {
+  min-width: 180px;
+  max-width: 0;
+}
+.res-table thead th[scope='col'] {
+  white-space: nowrap;
+}
+/* In a narrow card the gaps between the numbers tighten, so every SE type's column fits without a sideways scroll. */
+@container (max-width: 1099px) {
+  .res-table :is(td, th):not(:first-child) {
+    padding-left: var(--space-3);
+  }
+  .res-table :is(td, th):not(:last-child) {
+    padding-right: var(--space-1);
+  }
+  .res-table td,
+  .res-table th[scope='row'] {
+    font-size: var(--text-sm);
+  }
+  .res-table :is(td, th):first-child {
+    min-width: 120px;
+  }
+  .res-table .res-waits {
+    white-space: normal;
+  }
+}
+/* :is(th, td) outweighs the plain table's "no rule under the last row", since the focus row is its head's last. */
+.res-table thead tr.res-focus > :is(th, td) {
+  border-bottom: 1px solid var(--line);
+}
+/* The variable of interest's name alone is lit, rose into plum, in regular weight; its row takes no fill. */
+.res-focus-name {
+  background-image: linear-gradient(90deg, var(--focus-from), var(--focus-to));
+  background-clip: text;
+  color: transparent;
+}
+@media (forced-colors: active) {
+  .res-focus-name {
+    background-image: none;
+    color: CanvasText;
+  }
+}
+/* Quiet, and never taller than a row: the info link's 20px target overhangs the line instead of growing it. */
+.res-waits {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  line-height: 1;
+  color: var(--ink-2);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.res-waits .info {
+  margin-block: -4px;
+}
+.res-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.res-compare td {
+  vertical-align: top;
+}
+.res-compare td > span {
+  display: block;
+}
+/* Past three runs the table scrolls sideways under its pinned Term column. */
+.res-compare :is(td, th):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+.res-compare tfoot > tr:first-child > * {
+  border-top: 1px solid var(--line);
+}
+.res-compare tfoot > tr > * {
+  border-bottom: 0;
+}
+.res-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-height: 40%;
+  padding: 10px 18px;
+  border-top: 1px solid var(--line);
+  flex: none;
+}
+.res-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) 18px;
+  margin: 0;
+  flex: none;
+}
+/* The fit as Stata prints it: label and value pairs, two to a row, values right-aligned so their digits line up; with
+   several SE types, F and Prob > F take a small table headed by type. */
+.res-fit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-1) var(--space-6);
+  flex: none;
+}
+.res-pairs {
+  display: grid;
+  grid-template-columns: repeat(2, max-content max-content);
+  gap: 2px var(--space-3);
+  margin: 0;
+}
+.res-pairs > div {
+  display: contents;
+}
+.res-pairs dt {
+  color: var(--ink-2);
+}
+.res-pairs dd {
+  margin: 0 var(--space-3) 0 0;
+  text-align: right;
+}
+.res-ftable {
+  width: auto;
+}
+.res-fit .res-ftable :is(th, td) {
+  padding-block: 0 2px;
+  border-bottom: 0;
+  line-height: inherit;
+}
+.res-fit .res-ftable td {
+  font-size: inherit;
+}
+.res-fit .res-ftable th[scope='row'] {
+  font-size: inherit;
+  font-weight: 400;
+  color: var(--ink-2);
+  text-align: left;
+  padding-right: var(--space-3);
+}
+
+/* The null as written: β with the term as its subscript; "H₀:" never breaks from what follows. */
+.null {
+  white-space: normal;
+}
+.null-h {
+  white-space: nowrap;
+}
+.beta sub,
+.null-h > sub {
+  font-size: 0.8em;
+}
+
+/* The test builder floats over its card's corner, as a popover the step stays behind. Its head and Run test stay put;
+   only the middle scrolls, so the primary action is never cut off. */
+.tb {
+  position: absolute;
+  right: var(--space-3);
+  top: 52px;
+  z-index: 5;
+  width: min(480px, calc(100% - 2 * var(--space-3)));
+  max-height: calc(100% - 64px);
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-3) 0 var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow-pop);
+}
+.tb-head,
+.tb-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 0 var(--space-4);
+}
+.tb-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+.tb-asks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.tb-ask {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-3);
+  text-align: left;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  transition: border-color var(--dur-hover);
+}
+.tb-ask:hover {
+  border-color: var(--ink-2);
+}
+.tb-ask.on {
+  border-color: var(--action);
+  box-shadow: inset 0 0 0 1px var(--action);
+}
+.tb-ask-q {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tb-ask > .small {
+  flex: none;
+}
+.tb-fill {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.tb-part {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tb-terms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tb-value {
+  width: 8ch;
+  padding-block: 4px;
+  text-align: right;
+}
+.tb-formula {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.tb-formula .null {
+  font-size: var(--text-lg);
+}
+.tb-actions {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line-soft);
+}
+.tb-actions > .field-error {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The tests run: question, reading, null, then the statistics. */
+.tl {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  container-type: inline-size;
+}
+.tl-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: var(--text-sm);
+}
+.tl-item:last-child {
+  border-bottom: 0;
+}
+/* A test's statistics: one row per SE type, as Check's own test table. */
+.tl-stats {
+  align-self: flex-start;
+  width: auto;
+  margin-top: var(--space-1);
+}
+.tl-stats :is(th, td) {
+  padding-block: 3px;
+}
+.tl-stats :is(th, td):not(:first-child) {
+  padding-left: var(--space-5);
+}
+.tl-label {
+  display: none;
+}
+/* Too narrow for the table's columns (a side card): each SE type's statistics wrap as one labelled line, never scrolling. */
+@container (max-width: 360px) {
+  .tl .tl-stats,
+  .tl .tl-stats tbody {
+    display: block;
+  }
+  .tl .tl-stats thead {
+    display: none;
+  }
+  .tl .tl-stats tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--space-3);
+    padding-block: 3px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .tl .tl-stats tr:last-child {
+    border-bottom: 0;
+  }
+  .tl .tl-stats td {
+    padding: 0;
+    border-bottom: 0;
+  }
+  .tl .tl-stats td:first-child,
+  .tl-label {
+    color: var(--ink-2);
+  }
+  .tl-label {
+    display: inline;
+  }
+}
+
+/* The readings: a small table with the results table's columns, the words first. More than two fold behind
+   "Readings · N"; open, the table scrolls inside the footer's 40 percent, so the results table keeps its rows. */
+.readings th[scope='row'] {
+  font-size: inherit;
+  font-weight: 400;
+  color: var(--ink);
+  padding-block: 3px;
+}
+.readings td {
+  padding-block: 3px;
+}
+.readings-fold {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.readings-fold > .panel-body {
+  min-height: 0;
+  overflow: auto;
+}
+.readings-toggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.readings-toggle:hover {
+  color: var(--ink);
+}
+.helper-at {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: var(--space-3);
+}
+.helper-at .field-input {
+  width: 8ch;
+  padding-block: 2px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+/* The empty error line stays for the screen reader to announce; in a row it gives back its gap. */
+.helper-at .field-error:empty {
+  margin: 0 0 0 calc(-1 * var(--space-2));
+}
+
+/* Cluster by: a long list of columns scrolls inside the menu instead of growing past the window. */
+.se-cluster {
+  max-height: min(320px, 50vh);
+  overflow: auto;
+}
+/* A note at the top of a card: a line over a divider, not a box inside the box. */
+.card-note {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2) 18px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: var(--text-sm);
+}
+.card-note > .icon {
+  flex: none;
+  align-self: center;
+  color: var(--action);
+}
+.card-note-warn > .icon {
+  color: var(--amber);
+}
+.card-note-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Fixes go under the words, so a long list never squeezes the explanation. */
+.card-note-warn .card-note-actions {
+  flex-basis: 100%;
+  padding-left: calc(var(--space-2) + 15px);
+}
+.card-note-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+.card-note-name {
+  display: inline-block;
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}

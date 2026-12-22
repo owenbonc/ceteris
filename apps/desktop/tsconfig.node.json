@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "types": ["node"],
+    "tsBuildInfoFile": "../../node_modules/.tmp/desktop-node.tsbuildinfo"
+  },
+  "include": ["main", "preload", "scripts", "e2e", "vite.config.ts", "vitest.config.ts"]
+}

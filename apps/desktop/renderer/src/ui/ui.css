@@ -1,0 +1,938 @@
+/* The shared components (DESIGN.md): icons, buttons, cards, chips, statuses, the decision bar, menus and overlays. */
+
+/* ---------- icons ---------- */
+.icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.icon-sm {
+  width: 15px;
+  height: 15px;
+  /* Drawn smaller, a 1.75 stroke looks thinner; 2.1 keeps the line the same weight as the 18px icons'. */
+  stroke-width: 2.1;
+}
+
+/* ---------- buttons ---------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: var(--r-control);
+  padding: 7px var(--space-3);
+  font-weight: 500;
+  position: relative;
+  white-space: nowrap;
+  flex: none;
+  transition:
+    border-color var(--dur-hover),
+    scale var(--dur-press) var(--ease-out),
+    filter var(--dur-hover);
+}
+.btn:hover:not(:disabled, [aria-disabled='true']) {
+  border-color: var(--ink-2);
+}
+.btn-primary {
+  background: var(--deep);
+  border-color: transparent;
+  font-weight: 600;
+}
+.btn-primary:hover:not(:disabled, [aria-disabled='true']) {
+  border-color: transparent;
+  filter: saturate(1.25) brightness(0.97);
+}
+.btn-quiet {
+  border-color: transparent;
+  background: transparent;
+}
+.btn-quiet:hover:not(:disabled, [aria-disabled='true']) {
+  border-color: transparent;
+  background: var(--hover);
+}
+.btn-danger {
+  color: var(--bad);
+}
+.btn-danger:hover:not(:disabled, [aria-disabled='true']) {
+  border-color: var(--bad);
+}
+/* aria-disabled: a button busy with its own press keeps the focus it holds. */
+.btn:disabled,
+.btn[aria-disabled='true'],
+.ib:disabled,
+.ib[aria-disabled='true'],
+.chip-button:disabled,
+.chip-button[aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ib {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-control);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  display: inline-grid;
+  place-items: center;
+  position: relative;
+  color: var(--ink);
+  flex: none;
+  transition:
+    background-color var(--dur-hover),
+    scale var(--dur-press) var(--ease-out),
+    opacity var(--dur-out) ease-out;
+}
+/* Hit slop: small icon buttons answer a little outside their edge. */
+.ib::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+.ib:hover:not(:disabled, [aria-disabled='true']),
+.ib[data-popup-open] {
+  background: rgb(79 63 99 / 8%);
+}
+.ib-sm {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+}
+.ib-sm::after {
+  inset: -4px;
+}
+.ib-circle {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.ib-circle::after {
+  inset: -4px;
+}
+.ib-circle:hover:not(:disabled, [aria-disabled='true']) {
+  background: var(--surface);
+  border-color: var(--ink-2);
+}
+.btn:active:not(:disabled, [aria-disabled='true']),
+.ib:active:not(:disabled, [aria-disabled='true']),
+.chip-button:active:not(:disabled, [aria-disabled='true']) {
+  scale: 0.97;
+}
+
+.tip-positioner {
+  z-index: 50;
+}
+.tip {
+  background: var(--ink);
+  color: #fff;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  padding: var(--space-1) var(--space-2);
+  border-radius: 6px;
+  max-width: 320px;
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity var(--dur-press) var(--ease-out),
+    scale var(--dur-press) var(--ease-out);
+}
+.tip[data-starting-style],
+.tip[data-ending-style] {
+  opacity: 0;
+  scale: 0.97;
+}
+/* Once one tooltip shows, the next appears at once. */
+.tip[data-instant] {
+  transition: none;
+}
+
+.info {
+  color: var(--action);
+  border: 0;
+  background: none;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  position: relative;
+  vertical-align: -4px;
+  flex: none;
+}
+.info::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+
+.kbd {
+  display: inline-block;
+  border: 1px solid var(--nc);
+  border-radius: 6px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: var(--text-xs);
+  min-width: 22px;
+  text-align: center;
+}
+
+/* ---------- cards and chips ---------- */
+.card {
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  min-width: 0;
+}
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-2) 18px;
+  border-bottom: 1px solid var(--line);
+  min-height: 48px;
+  flex: none;
+}
+.card-title {
+  font-size: var(--text-md);
+  font-weight: 600;
+  min-width: 0;
+}
+.card-actions {
+  margin-left: auto;
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  flex: none;
+}
+.pad {
+  padding: var(--space-4) 18px;
+}
+.sec {
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.sec:last-child {
+  border-bottom: 0;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.measure {
+  max-width: 70ch;
+}
+.read {
+  font-size: var(--text-lg);
+  line-height: 1.4;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: var(--r-chip);
+  padding: 3px 9px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  min-width: 0;
+}
+.chip-xs {
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  padding: 0 6px;
+  border-radius: 6px;
+}
+.chip-button,
+.chip-choice {
+  transition:
+    border-color var(--dur-hover),
+    scale var(--dur-press) var(--ease-out);
+}
+.chip-button:hover:not(:disabled, [aria-disabled='true']),
+.chip-choice:hover {
+  border-color: var(--ink-2);
+}
+.chip-choice[data-checked] {
+  border-color: var(--ink-2);
+  font-weight: 500;
+}
+
+.skeleton {
+  display: block;
+  background: linear-gradient(90deg, #eeeaf3 25%, #f8f6fb 50%, #eeeaf3 75%);
+  background-size: 200% 100%;
+  border-radius: 8px;
+  animation: shimmer 1.4s linear infinite;
+}
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* ---------- statuses ---------- */
+.status {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+.status .icon {
+  width: 20px;
+  height: 20px;
+  stroke-width: 2;
+}
+.status-looks-fine {
+  color: var(--ok);
+}
+.status-violated {
+  color: var(--bad);
+}
+.status-cant-test {
+  color: var(--amber);
+}
+.status-reasoned {
+  color: var(--rz);
+}
+.status-not-checked {
+  color: var(--nc);
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  list-style: none;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+}
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* ---------- a step: its scrolling body, then the decision bar pinned below it ---------- */
+.step-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-5);
+}
+.decision-bar {
+  flex: none;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: var(--space-3) var(--space-5);
+  min-height: 68px;
+}
+.decision-back {
+  display: flex;
+  gap: 10px;
+}
+.decision-note {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: var(--text-sm);
+}
+.decision-main {
+  margin-left: auto;
+  display: flex;
+  gap: 10px;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 10px var(--space-2) 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  font-size: var(--text-sm);
+  text-align: left;
+}
+.notice > .icon {
+  color: var(--amber);
+}
+.notice-info > .icon {
+  color: var(--action);
+}
+.notice-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.notice-actions {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+
+/* ---------- teaching text, shown only in Detailed ---------- */
+.teach {
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--ink-2);
+  max-width: 34ch;
+}
+.teach b {
+  display: block;
+  color: var(--ink);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  margin-bottom: 1px;
+}
+.margin {
+  width: 248px;
+  flex: none;
+  border-left: 1px solid var(--line);
+  padding: 22px 20px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.margin-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+/* ---------- the Explanations coin: two faces, flipping on its vertical axis; a transition, so a second press turns it back ---------- */
+.coin {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  background: none;
+  perspective: 160px;
+  position: relative;
+  transition: scale var(--dur-press) var(--ease-out);
+}
+.coin::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+.coin-faces {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transition: transform var(--dur-flip) var(--ease-flip);
+}
+.coin-face {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  backface-visibility: hidden;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  transition: border-color var(--dur-hover);
+}
+.coin-back {
+  transform: rotateY(180deg);
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+.coin[aria-pressed='true'] .coin-faces {
+  transform: rotateY(180deg);
+}
+.coin:hover .coin-face {
+  border-color: var(--ink-2);
+}
+.coin:active {
+  scale: 0.94;
+}
+@media (prefers-reduced-motion: reduce) {
+  .coin-faces {
+    transition: none;
+  }
+}
+
+/* ---------- menus: grow from their trigger ---------- */
+.menu-positioner {
+  z-index: 40;
+}
+.menu {
+  /* A menu pushed up over the title strip still takes its clicks. */
+  -webkit-app-region: no-drag;
+  min-width: 220px;
+  max-width: 340px;
+  max-height: var(--available-height);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  padding: 6px;
+  outline: 0;
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity var(--dur-hover) var(--ease-out),
+    scale var(--dur-hover) var(--ease-out);
+}
+.menu[data-starting-style],
+.menu[data-ending-style] {
+  opacity: 0;
+  scale: 0.97;
+}
+.menu[data-ending-style] {
+  transition-duration: var(--dur-out);
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) 10px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: none;
+  text-align: left;
+  outline: 0;
+  cursor: default;
+  user-select: none;
+}
+.menu-item[data-highlighted],
+.menu-item[data-popup-open] {
+  background: var(--hover);
+}
+.menu-item[data-disabled] {
+  color: var(--ink-2);
+}
+.menu-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.menu-hint {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+.menu-end {
+  margin-left: auto;
+  color: var(--ink-2);
+}
+.menu-tick {
+  width: 18px;
+  display: inline-grid;
+  flex: none;
+}
+.menu-sep {
+  border-top: 1px solid var(--line);
+  margin: var(--space-1) 0;
+}
+
+/* ---------- overlays: the screen behind blurs and dims; both fade, and can be reversed mid-way ---------- */
+.scrim {
+  position: fixed;
+  inset: var(--title-strip) 0 0;
+  z-index: 30;
+  background: rgb(79 63 99 / 20%);
+  backdrop-filter: blur(7px);
+  transition: opacity var(--dur-panel) ease-out;
+}
+.scrim[data-starting-style],
+.scrim[data-ending-style] {
+  opacity: 0;
+}
+.scrim[data-ending-style] {
+  transition-duration: var(--dur-hover);
+}
+.scrim-peek {
+  background: rgb(79 63 99 / 7%);
+  backdrop-filter: blur(2.5px);
+}
+
+.dlg,
+.xcard {
+  position: fixed;
+  z-index: 31;
+  top: calc(50% + var(--title-strip) / 2);
+  left: 50%;
+  translate: -50% -50%;
+  background: var(--surface);
+  border-radius: var(--r-dialog);
+  box-shadow: var(--shadow-dialog);
+  transition:
+    opacity var(--dur-dialog) var(--ease-out),
+    transform var(--dur-dialog) var(--ease-out);
+}
+.dlg[data-starting-style],
+.dlg[data-ending-style],
+.xcard[data-starting-style],
+.xcard[data-ending-style] {
+  opacity: 0;
+  transform: translateY(8px) scale(0.98);
+}
+.dlg[data-ending-style],
+.xcard[data-ending-style] {
+  transition-duration: var(--dur-hover);
+}
+.dlg {
+  width: 440px;
+  max-width: calc(100vw - 64px);
+  padding: var(--space-5) 26px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.dlg-title {
+  font-size: var(--text-headline);
+}
+.dlg-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: var(--space-2);
+}
+.xcard {
+  min-width: min(560px, calc(100vw - 96px));
+  max-width: calc(100vw - 96px);
+  max-height: calc(100vh - 72px);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.xcard-body {
+  overflow: auto;
+  min-height: 0;
+}
+
+.peek {
+  position: fixed;
+  z-index: 31;
+  right: 0;
+  top: var(--title-strip);
+  bottom: 0;
+  width: max(50%, 600px);
+  background: var(--surface);
+  border-left: 1px solid var(--line);
+  box-shadow: -30px 0 60px -34px rgb(79 63 99 / 50%);
+  display: flex;
+  flex-direction: column;
+  outline: 0;
+  transition: transform var(--dur-drawer) var(--ease-drawer);
+}
+.peek[data-starting-style],
+.peek[data-ending-style] {
+  transform: translateX(100%);
+}
+.peek[data-ending-style] {
+  transition: transform var(--dur-hover) var(--ease-out);
+}
+.peek-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px var(--space-4) 14px var(--space-5);
+  border-bottom: 1px solid var(--line);
+  min-height: 64px;
+  flex: none;
+}
+.peek-title {
+  font-size: var(--text-title);
+  min-width: 0;
+}
+.peek-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.peek-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--line);
+  min-height: 68px;
+  flex: none;
+}
+
+/* ---------- Help ---------- */
+dl.rule {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 10px 14px;
+  margin: 0;
+}
+dl.rule dt {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink-2);
+  padding-top: 2px;
+}
+dl.rule dd {
+  margin: 0;
+  max-width: 70ch;
+}
+.doc-stack {
+  gap: 18px;
+}
+.doc-stack h3 {
+  font-size: var(--text-title);
+  margin-bottom: 6px;
+}
+.notices {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  font: var(--text-xs) / 1.5 var(--font-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.keys {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2) 28px;
+  margin: 0;
+}
+.key-row {
+  display: grid;
+  grid-template-columns: 70px 1fr;
+  gap: 14px;
+  align-items: center;
+}
+.key-row dt {
+  display: flex;
+  gap: var(--space-1);
+}
+.key-row dd {
+  margin: 0;
+}
+
+/* ---------- tables: text left and wrapping; numbers opt in to the right edge and tabular figures ---------- */
+.tbl th {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink-2);
+  text-align: left;
+  vertical-align: bottom;
+  padding: var(--space-2) 10px;
+  border-bottom: 1px solid var(--line);
+}
+.tbl td {
+  text-align: left;
+  vertical-align: top;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.tbl :is(th, td):first-child {
+  padding-left: 0;
+}
+.tbl tr:last-child td {
+  border-bottom: 0;
+}
+.tbl .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---------- fields ---------- */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.field-label {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.field-input {
+  min-width: 0;
+  border: 1px solid var(--nc);
+  border-radius: var(--r-control);
+  padding: 7px 10px;
+  background: var(--surface);
+  transition: border-color var(--dur-hover);
+}
+.field-input:hover {
+  border-color: var(--ink-2);
+}
+.field-input[aria-invalid] {
+  border-color: var(--bad);
+}
+.field-note,
+.field-error {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+.field-error {
+  color: var(--bad);
+}
+/* Kept in the accessibility tree while empty, so an error that appears is announced; this cancels its gap. */
+.field-error:empty {
+  margin-top: calc(-1 * var(--space-1));
+}
+.select {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  padding: 5px var(--space-2) 5px 10px;
+  font-weight: 500;
+  transition:
+    border-color var(--dur-hover),
+    scale var(--dur-press) var(--ease-out);
+}
+.select:hover:not([data-disabled]),
+.select[data-popup-open] {
+  border-color: var(--ink-2);
+}
+.select:active:not([data-disabled]) {
+  scale: 0.97;
+}
+.select > .icon {
+  color: var(--ink-2);
+  transition: rotate var(--dur-fold) var(--ease-out);
+}
+.select[data-popup-open] > .icon {
+  rotate: 180deg;
+}
+.select [data-placeholder] {
+  color: var(--ink-2);
+}
+.select-menu {
+  min-width: max(var(--anchor-width), 160px);
+}
+/* Base UI's own rule for a select list, kept here because the CSP allows no inline <style>. */
+.base-ui-disable-scrollbar {
+  scrollbar-width: none;
+}
+.base-ui-disable-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* ---------- panels fold to their header, in under 200ms; at once under reduced motion ---------- */
+.panel-body {
+  overflow: hidden;
+  height: var(--collapsible-panel-height);
+  transition: height var(--dur-fold) var(--ease-out);
+}
+.panel-body[data-starting-style],
+.panel-body[data-ending-style] {
+  height: 0;
+}
+.panel-fold .icon {
+  transition: rotate var(--dur-fold) var(--ease-out);
+}
+.panel-fold:not([data-panel-open]) .icon {
+  rotate: -90deg;
+}
+.panel:not(:has(.panel-body)) > .card-head {
+  border-bottom-color: transparent;
+}
+
+/* ---------- empty states and how-to hints ---------- */
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-5);
+  text-align: center;
+}
+.empty > .icon {
+  width: 24px;
+  height: 24px;
+  color: var(--ink-2);
+}
+.empty-title {
+  font-weight: 600;
+}
+.empty > .btn {
+  margin-top: var(--space-1);
+}
+.hint {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+/* ---------- view transitions (ui/transition.ts): the step cross-fades, the sidebar folds, a card grows ---------- */
+.main {
+  view-transition-name: main;
+}
+.side-wrap:not([hidden]) {
+  view-transition-name: side;
+}
+.xcard {
+  view-transition-name: expand;
+}
+::view-transition-group(*),
+::view-transition-old(*),
+::view-transition-new(*) {
+  animation-duration: var(--dur-hover);
+  animation-timing-function: var(--ease-out);
+}
+:active-view-transition-type(fold)::view-transition-group(*),
+:active-view-transition-type(fold)::view-transition-old(*),
+:active-view-transition-type(fold)::view-transition-new(*) {
+  animation-duration: var(--dur-fold);
+}
+:active-view-transition-type(expand)::view-transition-group(*),
+:active-view-transition-type(expand)::view-transition-old(*),
+:active-view-transition-type(expand)::view-transition-new(*) {
+  animation-duration: var(--dur-expand);
+}
+/* Growing out of its card, the expanded view skips its own fade in. */
+:active-view-transition-type(expand) .xcard[data-starting-style] {
+  opacity: 1;
+  transform: none;
+}
+
+/* ---------- a screen that failed to draw ---------- */
+.failed {
+  padding: var(--space-5);
+}

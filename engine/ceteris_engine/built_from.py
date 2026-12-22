@@ -1,0 +1,346 @@
+"""Which columns of a built frame the data show, row by row, are built from the columns rule 5 hides, and which of
+them the user may release: SPEC 5.1's closed list, and nothing else. Columns are compared with columns only, never with
+an outcome (rule 4).
+"""
+
+from collections.abc import Callable, Iterable
+from typing import Literal
+
+import numpy as np
+import pandas as pd
+
+from .contracts import BuiltFromFocusResult
+from .io import _SINGLE, _decimal_places, _error, _matches, _power, _screen
+
+type _Rows = np.ndarray | slice
+type _Form = Callable[[np.ndarray, float], tuple[np.ndarray, np.ndarray]]
+type _Kind = Literal["exact", "nested"] | None
+_ALL = slice(None)
+# A product's first pass reads every this-many-th row of its support, which rules out most columns at little cost.
+_QUICK = 16
+# Rows a relation must hold on beyond those that fix it, before it can't be chance.
+_ROWS = 10
+# A whole-number column needs this many values where it is compared before matching a rounded multiple can't be chance.
+_ROUNDED_VALUES = 10
+
+
+def built_from(frame: pd.DataFrame, focus: list[str], released: Iterable[str] = ()) -> BuiltFromFocusResult:
+    """built: the frame's other columns, in its order, built from focus or from a column found built from it, after the
+    releases; releasable: those only the releasable rule hides with nothing released (5.1)."""
+    seeds = [name for name in focus if name in frame.columns]
+    columns = _Columns(frame, seeds)
+    exact = columns.grow(set(seeds), lambda c, h: columns.kind(c, h) == "exact")
+    hidden = columns.grow(exact, lambda c, h: columns.kind(c, h) is not None)
+    free = set(released)
+
+    def joins_after_release(c: str, h: str) -> bool:
+        return columns.kind(c, h) == "exact" or (c not in free and columns.kind(c, h) is not None)
+
+    after = columns.grow(set(seeds), joins_after_release)
+    return {
+        "built": [name for name in frame.columns if name in after and name not in focus],
+        "releasable": [name for name in frame.columns if name in hidden and name not in exact],
+    }
+
+
+def _same(x: np.ndarray, places: float) -> tuple[np.ndarray, np.ndarray]:
+    return x, _error(x, places)
+
+
+def _log(x: np.ndarray, places: float) -> tuple[np.ndarray, np.ndarray]:
+    # log moves most, by -log(1 - e/x), when x was rounded up by e.
+    error = _error(x, places)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        inside = x > error
+        return np.log(np.where(inside, x, np.nan)), np.where(inside, -np.log1p(-error / x), np.nan)
+
+
+def _square(x: np.ndarray, places: float) -> tuple[np.ndarray, np.ndarray]:
+    return tuple(part.ravel() for part in _power(x, places, 2))
+
+
+def _cube(x: np.ndarray, places: float) -> tuple[np.ndarray, np.ndarray]:
+    return tuple(part.ravel() for part in _power(x, places, 3))
+
+
+_FORMS: list[_Form] = [_same, _log, _square, _cube]
+
+
+def _affine(y: np.ndarray, y_error: np.ndarray, u: np.ndarray, u_error: np.ndarray) -> bool | None:
+    """Whether y = a + bu with b not 0 on every row where both are present, within both roundings; None when those rows
+    can't tell. a and b come from the rows where u is least and most, with the error that carries."""
+    both = np.isfinite(y) & np.isfinite(u) & np.isfinite(u_error)
+    y, y_error, u, u_error = y[both], y_error[both], u[both], u_error[both]
+    if y.size < _ROWS + 2:
+        return None
+    i, j = u.argmin(), u.argmax()
+    span, span_error = u[j] - u[i], u_error[i] + u_error[j]
+    if not span > span_error:
+        return None
+    b = (y[j] - y[i]) / span
+    b_error = (y_error[i] + y_error[j] + abs(b) * span_error) / (span - span_error)
+    tolerance = y_error + y_error[i] + (abs(b) + b_error) * (u_error + u_error[i]) + b_error * np.abs(u - u[i])
+    if not (np.abs(y - y[i] - b * (u - u[i])) <= tolerance).all():
+        return False
+    # A b that rounding can't tell from 0 leaves y as good as constant, which is no recipe.
+    return True if abs(b) > b_error else None
+
+
+def _one_value(codes: np.ndarray) -> bool:
+    present = codes[codes >= 0]
+    return bool(present.size) and present.min() == present.max()
+
+
+def _scaled(y: np.ndarray, u: np.ndarray, u_error: np.ndarray) -> bool:
+    """Whether one s > 0 puts every y within a half of s*u, allowing for u's rounding and y's storage."""
+    reach = 0.5 + _SINGLE * np.abs(y)
+    # s(u - e) <= y + reach and s(u + e) >= y - reach, each a bound a*s <= b on s.
+    a = np.concatenate([u - u_error, -(u + u_error)])
+    b = np.concatenate([y + reach, reach - y])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        bound = b / a
+    low, high = bound[a < 0].max(initial=0.0), bound[a > 0].min(initial=np.inf)
+    # With no upper bound every u is within its rounding of 0, which any s fits.
+    return bool((b[a == 0] >= 0).all() and low <= high and 0 < high < np.inf)
+
+
+def _bits(flags: np.ndarray) -> np.ndarray:
+    """Each row's flags packed into 64-bit words, so a set of columns is a mask."""
+    packed = np.packbits(flags, axis=1, bitorder="little")
+    words = np.zeros((flags.shape[0], 8 * ((packed.shape[1] + 7) // 8)), dtype=np.uint8)
+    words[:, : packed.shape[1]] = packed
+    return words.view(np.uint64)
+
+
+def _enough(*codes: np.ndarray) -> bool:
+    """Whether the rows outnumber the combinations of the codes' categories on them by _ROWS."""
+    combined = np.zeros(codes[0].size, dtype=np.int64)
+    for code in codes:
+        combined = combined * (int(code.max(initial=0)) + 1) + code
+    return combined.size >= _ROWS + np.unique(combined).size
+
+
+class _Columns:
+    def __init__(self, frame: pd.DataFrame, seeds: list[str]) -> None:
+        self.frame = frame
+        counts = self.counts = frame.nunique()
+        self.varying = [name for name in frame.columns if counts[name] > 1]
+        numbers = [name for name in frame.columns if pd.api.types.is_numeric_dtype(frame[name])]
+        self.index = {name: i for i, name in enumerate(numbers)}
+        values = frame[numbers].to_numpy(dtype=float, na_value=np.nan)
+        # An infinity is no value a recipe could have made, so it counts as missing.
+        self.values = np.where(np.isfinite(values), values, np.nan)
+        self.places = _decimal_places(self.values)
+        self.errors = _error(self.values, self.places)
+        self.probe = _screen(len(frame))
+        self.present: dict[str, np.ndarray] = {}
+        self.seen = np.zeros(len(frame), dtype=bool)
+        for name in seeds:
+            self.seen |= self._present(name)
+        present = {name: self.values[:, i][np.isfinite(self.values[:, i])] for name, i in self.index.items()}
+        whole = {name: bool((values % 1 == 0).all()) for name, values in present.items()}
+        self.binary = [name for name in self.varying if name in self.index and np.isin(present[name], (0, 1)).all()]
+        self.groups = [name for name in frame.columns if name not in self.index or whole[name]]
+        self.codes: dict[str, np.ndarray] = {}
+        self.support: dict[str, np.ndarray] = {}
+        self.one_sided: dict[str, tuple[list[str], np.ndarray, np.ndarray]] = {}
+        self.kinds: dict[tuple[str, str], _Kind] = {}
+
+    def grow(self, start: set[str], joins: Callable[[str, str], object]) -> set[str]:
+        hidden, fresh = set(start), list(start)
+        while fresh:
+            fresh = [c for c in self.varying if c not in hidden and any(joins(c, h) for h in fresh)]
+            hidden.update(fresh)
+        return hidden
+
+    def kind(self, c: str, h: str) -> _Kind:
+        if (c, h) not in self.kinds:
+            self.kinds[c, h] = self.built(c, h)
+        return self.kinds[c, h]
+
+    def built(self, c: str, h: str) -> _Kind:
+        if (self._present(c) & self.seen & ~self._present(h)).any():
+            return None
+        numbers = c in self.index and h in self.index
+        if numbers and (self._one_input(c, h) or self._rounded(c, h) or self._product(c, h)):
+            return "exact"
+        if c in self.binary:
+            return self._dummy(c, h)
+        return self._splits(c, h) if c in self.groups else None
+
+    def _present(self, name: str) -> np.ndarray:
+        if name not in self.present:
+            i = self.index.get(name)
+            self.present[name] = (
+                np.isfinite(self.values[:, i]) if i is not None else self.frame[name].notna().to_numpy()
+            )
+        return self.present[name]
+
+    def _unexplained(self, c: str, rows: _Rows, defined: np.ndarray) -> bool:
+        """Whether c has a value on a row the names asked about reach where the form it is compared with has none."""
+        return bool((np.isfinite(self.values[rows, self.index[c]]) & self.seen[rows] & ~defined).any())
+
+    def _column(self, name: str, rows: _Rows) -> tuple[np.ndarray, np.ndarray]:
+        i = self.index[name]
+        return self.values[rows, i], self.errors[rows, i]
+
+    def _one_input(self, c: str, h: str) -> bool:
+        """c is an affine function of h, or of h's log, square or cube; or h is one of c's log, square or cube."""
+        # A column of two values gains nothing from a log, square or cube that its affine forms don't already say.
+        forms = [(c, h, _same)] + [(y, x, f) for f in _FORMS[1:] for y, x in ((c, h), (h, c)) if self.counts[x] > 2]
+        return any(self._fits(c, y, x, form) for y, x, form in forms)
+
+    def _fits(self, c: str, y: str, x: str, form: _Form) -> bool:
+        def on(rows: _Rows) -> bool | None:
+            u, u_error = form(self.values[rows, self.index[x]], self.places[self.index[x]])
+            y_values, y_error = self._column(y, rows)
+            if self._unexplained(c, rows, np.isfinite(u) & np.isfinite(y_values)):
+                return False
+            return _affine(y_values, y_error, u, u_error)
+
+        return on(self.probe) is not False and on(_ALL) is True
+
+    def _rounded(self, c: str, h: str) -> bool:
+        """c holds whole numbers: h, or its log, square or cube, times one constant, rounded on every row."""
+        if self.places[self.index[c]] != 0 or self.counts[c] < _ROUNDED_VALUES:
+            return False
+
+        def on(rows: _Rows, form: _Form) -> bool:
+            y = self.values[rows, self.index[c]]
+            u, u_error = form(self.values[rows, self.index[h]], self.places[self.index[h]])
+            both = np.isfinite(y) & np.isfinite(u)
+            if self._unexplained(c, rows, np.isfinite(u)) or (
+                rows is _ALL and np.unique(y[both]).size < _ROUNDED_VALUES
+            ):
+                return False
+            y, u, u_error = y[both], u[both], u_error[both]
+            return _scaled(y, u, u_error) or _scaled(y, -u, u_error)
+
+        return any(on(self.probe, form) and on(_ALL, form) for form in _FORMS)
+
+    def _product(self, c: str, h: str) -> bool:
+        """c is h times another column, and isn't only equal to that column (as when h is 1 wherever it isn't 0)."""
+        others = np.array([self.index[z] for z in self.varying if z in self.index and z != c], dtype=int)
+        places, support = self.places[[self.index[c]]], self._support(c)
+        for rows in (support[::_QUICK], support, _ALL):
+            y, (x, x_error) = self.values[rows, self.index[c]][:, None], self._column(h, rows)
+            z, z_error = self.values[rows][:, others], self.errors[rows][:, others]
+            xz = x[:, None] * z
+            spread = (np.abs(x) + x_error)[:, None] * (np.abs(z) + z_error) - np.abs(x)[:, None] * np.abs(z)
+            fits = _matches(y, places, xz, spread, evidence=False)
+            if rows is _ALL:
+                defined = np.isfinite(xz)
+                fits &= (np.isfinite(y) & defined).sum(axis=0) >= _ROWS
+                fits &= ~(np.isfinite(y) & self.seen[:, None] & ~defined).any(axis=0)
+                fits &= ~_matches(y, places, z, z_error)
+            others = others[fits]
+            if not others.size:
+                return False
+        return True
+
+    def _support(self, c: str) -> np.ndarray:
+        """Some of the rows where c isn't 0, the only rows that tell its product's other column apart."""
+        if c not in self.support:
+            y, y_error = self._column(c, _ALL)
+            rows = np.flatnonzero(np.abs(y) > y_error)
+            self.support[c] = rows[_screen(rows.size)]
+        return self.support[c]
+
+    def _dummy(self, c: str, h: str) -> _Kind:
+        """c is 1 exactly where h takes one category, alone or with a category another column names, or is coded with
+        its siblings as a category column that splits h's."""
+        y = self.values[:, self.index[c]]
+        category = self._codes(h)
+        rows = np.isfinite(y) & (category >= 0)
+        ones = rows & (y == 1)
+        if not _one_value(category[ones]):
+            return None
+        inside = category == category[ones][0]
+        if (ones == inside)[rows].all():
+            return "exact" if _enough(category[rows]) else None
+        if self._narrowed(c, h, rows, ones, inside):
+            return "exact"
+        return "nested" if self._coded(c, h, rows, ones) else None
+
+    def _narrowed(self, c: str, h: str, rows: np.ndarray, ones: np.ndarray, inside: np.ndarray) -> bool:
+        """c's 1s are where h takes its category and another column g one value w: no 0 inside h's category has w and
+        some has g, and outside it g takes both w and another value."""
+        on, off, outside = np.flatnonzero(ones), np.flatnonzero(rows & inside & ~ones), rows & ~inside
+        for group in self.groups:
+            codes = self._codes(group)
+            if (codes[on] < 0).any() or not _one_value(codes[on]):
+                continue
+            row = on[codes[on] >= 0][0]
+            if group in self.binary and self.values[row, self.index[group]] != 1:
+                continue
+            value = codes[row]
+            if (codes[off] == value).any() or (codes[off] < 0).all():
+                continue
+            beside = codes[outside]
+            both = rows & (codes >= 0)
+            if (
+                (beside == value).any()
+                and ((beside >= 0) & (beside != value)).any()
+                and _enough(self._codes(h)[both], codes[both])
+            ):
+                return True
+        return False
+
+    def _coded(self, c: str, h: str, rows: np.ndarray, ones: np.ndarray) -> bool:
+        """c and the other 0/1 columns inside one of h's categories that are never 1 where it is code, by each row's
+        pattern of them, a category column that splits h's."""
+        names, bits, missing = self._one_sided(h)
+        own = _bits(np.array([[name == c for name in names]]))[0]
+        mask = ~np.bitwise_or.reduce(bits[ones], axis=0) | own
+        rows = rows & ~(missing & mask).any(axis=1)
+        pattern = bits[rows] & mask
+        category = self._codes(h)[rows]
+        codes = (
+            pd.factorize(pattern[:, 0])[0]
+            if pattern.shape[1] == 1
+            else np.unique(pattern, axis=0, return_inverse=True)[1].ravel()
+        )
+        return _nests(codes, category) is not None and _enough(codes)
+
+    def _one_sided(self, h: str) -> tuple[list[str], np.ndarray, np.ndarray]:
+        """The 0/1 columns whose 1s are some, not all, of one of h's categories, with each row's 1s and missing values
+        among them as bits, read once for every c compared with h."""
+        if h not in self.one_sided:
+            category = self._codes(h)
+            names = []
+            for d in self.binary:
+                y = self.values[:, self.index[d]]
+                ones = (y == 1) & (category >= 0)
+                if _one_value(category[ones]) and ((category == category[ones][0]) & (y == 0)).any():
+                    names.append(d)
+            columns = self.values[:, [self.index[d] for d in names]]
+            self.one_sided[h] = names, _bits(columns == 1), _bits(np.isnan(columns))
+        return self.one_sided[h]
+
+    def _splits(self, c: str, h: str) -> _Kind:
+        """A one-to-one recode of a category column h renames it; a split, or a recode of decimals, nests in it."""
+        g, k = self._codes(c), self._codes(h)
+        rows = (g >= 0) & (k >= 0)
+        nests = _nests(g[rows], k[rows])
+        if nests is None or not _enough(g[rows]):
+            return None
+        return "exact" if nests == "recode" and h in self.groups else "nested"
+
+    def _codes(self, name: str) -> np.ndarray:
+        if name not in self.codes:
+            self.codes[name] = pd.factorize(self.frame[name])[0]
+        return self.codes[name]
+
+
+def _nests(g: np.ndarray, k: np.ndarray) -> Literal["split", "recode"] | None:
+    """Whether every category of g sits inside one of k's and splits at least two of them, or recodes k's one to one."""
+    width = int(k.max()) + 1 if k.size else 1
+    pairs = np.unique(g * width + k)
+    inner, outer = pairs // width, pairs % width
+    held = np.bincount(outer)
+    held = held[held > 0]
+    if np.unique(inner).size != inner.size:
+        return None
+    if (held > 1).sum() >= 2:
+        return "split"
+    return "recode" if held.size > 1 and (held == 1).all() else None

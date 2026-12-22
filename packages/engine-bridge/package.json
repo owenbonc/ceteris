@@ -1,0 +1,19 @@
+{
+  "name": "@ceteris/engine-bridge",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "fetch-pyodide": "node scripts/fetch-pyodide.mjs"
+  },
+  "dependencies": {
+    "@ceteris/contracts": "workspace:*",
+    "@ceteris/project": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "pyodide": "314.0.8"
+  }
+}

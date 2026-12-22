@@ -1,0 +1,223 @@
+/* The Estimand page (5.4): the one object of its page, in the middle; what is asked on the left, how it is read on the right. */
+.est-layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.est-body {
+  display: flex;
+  flex-direction: column;
+}
+.est-wrap {
+  margin: auto;
+  width: 100%;
+  max-width: 1040px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.est-wrap > .teach {
+  max-width: 70ch;
+}
+.est-card {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 22px 40px;
+  align-items: start;
+  padding: 28px 30px;
+}
+/* a calm note, never a warning: how this estimand came about */
+.est-note {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  font-size: var(--text-sm);
+  max-width: 96ch;
+}
+.est-note > .icon {
+  color: var(--rz);
+  margin-top: 3px;
+  flex: none;
+}
+.est-col {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+.est-question .field-input {
+  font-size: var(--text-title);
+  min-height: 52px;
+}
+.est-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+}
+.est-row > .field {
+  flex: 1;
+}
+.est-pick-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.est-pick {
+  flex: 1;
+  justify-content: space-between;
+  min-height: 38px;
+  padding: 7px 10px;
+  border-color: var(--nc);
+  font-weight: 400;
+  text-align: left;
+}
+.est-pick .nm {
+  font-weight: 500;
+}
+.menu-head {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink-2);
+  padding: var(--space-2) 10px var(--space-1);
+}
+.est-fixed-value {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 38px;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+}
+.est-locked {
+  background: var(--line-soft);
+}
+.est-lock {
+  margin-left: auto;
+  color: var(--ink-2);
+  flex: none;
+}
+.est-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.est-optional {
+  font-weight: 400;
+}
+.est-why {
+  min-height: 84px;
+  resize: vertical;
+  line-height: 1.45;
+}
+.est-fixed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+/* the variable menus: the list scrolls and Build a term stays in reach under it */
+.est-menu-list {
+  max-height: 300px;
+  overflow: auto;
+}
+.est-details {
+  flex: none;
+  width: 24px;
+  display: flex;
+  justify-content: center;
+}
+.est-pick-row > .est-fixed-value {
+  flex: 1;
+}
+.est-dataset .select {
+  justify-content: space-between;
+  min-height: 38px;
+  padding: 7px 10px;
+  border-color: var(--nc);
+}
+/* Other terms built from the variable of interest (5.4): the card's last row, under a divider, across both columns. */
+.est-built {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.est-built-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.est-built-why {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.est-built-error {
+  margin: 0;
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+.est-built-error > .icon {
+  color: var(--amber);
+  margin-top: 3px;
+  flex: none;
+}
+/* many rows flow into columns and scroll inside the card past six lines */
+.est-built-list {
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--space-2) var(--space-5);
+  max-height: calc(6 * 1.5em + 5 * var(--space-2));
+  overflow: auto;
+}
+.est-built-list > li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.est-built-list .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* a row with a tick takes the whole line, so its longer reason reads in full */
+.est-built-list > li:has(.est-built-tick) {
+  grid-column: 1 / -1;
+}
+.est-built-tick {
+  flex: none;
+  margin: 0;
+  accent-color: var(--action);
+  align-self: center;
+}
+.est-built-list > li > .nm:first-of-type {
+  font-weight: 500;
+  flex: none;
+  max-width: 60%;
+}
+.est-built-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.est-built-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--r-chip);
+}

@@ -1,0 +1,13 @@
+// The regression pieces Model, Result, compare and the report share: each takes masked views and shows exactly what
+// they carry (rule 5).
+export { CardNote } from './CardNote';
+export { DataChanged } from './DataChanged';
+export { CoefTable, Num, ResultsTable, formats, pText, rowsLostLine, seReason, type Precision, type CoefTableProps, type ResultsTableProps } from './ResultsTable';
+export { SeChip, seChoiceLabel, type ClusterColumns, type SeChoice } from './SeChip';
+export { Formula, TestBuilder, TestList, type TestBuilderProps, type TestItem, type TestListProps } from './tests';
+export { Helpers, atText, perPercent, perStep, type AtRequest, type HelperItem, type HelpersProps } from './helpers';
+export { atDummyValues, helperRequests } from './helperRequests';
+export { levelOf, mdeNames, mdeReading, type MdeNames } from './mde';
+export { ASKS, isRestrictionTest, listed, nullOf, questionOf, seName, statOf, termsOf, wordsOf, type Ask, type Line, type TestOf } from './hypothesis';
+export { robustnessSummary, rowName, type RobustnessSummary, type ShownCoef } from './robustness';
+export { useHidden, useRunTests } from './hooks';

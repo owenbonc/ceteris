@@ -1,0 +1,22 @@
+// Everything the UI may use. Full results live in './engine', which renderer code reaches only through the bridge (rule 5).
+export * from './model';
+export * from './log';
+export * from './ipc';
+export type * from './views';
+export {
+  diagnoseResult,
+  engineError,
+  healthReport,
+  initResult,
+  pipelineResult,
+  rowsResult,
+  summaryResult,
+  type ColumnSummary,
+  type DiagnoseResult,
+  type EngineErrorBody,
+  type HealthReport,
+  type InitResult,
+  type PipelineResult,
+  type RowsResult,
+  type SummaryResult,
+} from './engine';

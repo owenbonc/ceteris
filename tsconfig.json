@@ -1,4 +1,10 @@
 {
   "files": [],
-  "references": [{ "path": "./scripts" }]
+  "references": [
+    { "path": "./scripts" },
+    { "path": "./packages/contracts" },
+    { "path": "./packages/engine-bridge" },
+    { "path": "./packages/project" },
+    { "path": "./apps/desktop" }
+  ]
 }

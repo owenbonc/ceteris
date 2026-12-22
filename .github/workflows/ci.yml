@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -12,7 +15,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
@@ -22,6 +25,21 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: 0.13.7
+          enable-cache: true
+          cache-dependency-glob: engine/uv.lock
+      # Pyodide's wheels, fetched by the build and checked against pyodide-lock.json.
+      - uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/ceteris
+          key: pyodide-${{ hashFiles('pnpm-lock.yaml') }}
       - run: pnpm install --frozen-lockfile
-      # CI runs alone, so it takes every core rather than verify.sh's shared-machine cap.
-      - run: VITEST_MAX_WORKERS="$(nproc)" scripts/verify.sh
+      # Ubuntu's AppArmor blocks the user namespaces Electron's sandbox needs.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # CI runs alone, so it takes every core rather than verify.sh's shared-machine cap; Electron needs a display.
+      - run: VITEST_MAX_WORKERS="$(nproc)" xvfb-run -a scripts/verify.sh
+      # What each failed end-to-end test had on screen, since CI is the only Linux run.
+      - if: failure()
+        run: find apps/desktop/out/e2e-results -name error-context.md -exec sh -c 'echo "== $1"; head -c 8000 "$1"' _ {} \;

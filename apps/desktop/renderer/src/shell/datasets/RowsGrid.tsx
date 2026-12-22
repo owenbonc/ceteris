@@ -1,0 +1,128 @@
+// A frame's rows as a grid that scrolls inside its card. Only the rows in view are drawn and only their pages are asked
+// of the engine (5.1).
+import type { Cell, FrameKey } from '@ceteris/contracts';
+import { useEffect, useRef, useState } from 'react';
+import { engine, plainMessage } from '../../state';
+import { Skeleton } from '../../ui/card';
+import { formatCount } from '../../ui/format';
+
+const ROW = 35;
+const PAGE = 200;
+const OVERSCAN = 10;
+
+type Page = { positions: number[]; values: (Cell | null)[][] };
+
+/** positions: only these rows of the frame, such as a health finding's, total being their count. */
+export function RowsGrid({ frame, columns, total, positions, label }: { frame: FrameKey; columns: string[]; total: number; positions?: number[]; label: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState({ top: 0, height: 600 });
+  const [pages, setPages] = useState(() => new Map<number, Page>());
+  const [error, setError] = useState<string | null>(null);
+  const asked = useRef(new Set<number>());
+  const frameId = `${frame.dataset}/${frame.pipeline}/${frame.recipes}/${positions?.join(',') ?? ''}`;
+  // Wide enough for the last row's number.
+  const rowWidth = 32 + formatCount(total).length * 8;
+
+  // A new frame starts from its first page; pages of the old one are dropped.
+  useEffect(() => {
+    asked.current = new Set();
+    setPages(new Map());
+    setError(null);
+  }, [frameId]);
+
+  useEffect(() => {
+    const node = box.current;
+    if (!node) return;
+    const measure = () => {
+      setView({ top: node.scrollTop, height: node.clientHeight });
+    };
+    measure();
+    const resized = new ResizeObserver(measure);
+    resized.observe(node);
+    node.addEventListener('scroll', measure, { passive: true });
+    return () => {
+      resized.disconnect();
+      node.removeEventListener('scroll', measure);
+    };
+  }, []);
+
+  const first = Math.max(0, Math.floor(view.top / ROW) - OVERSCAN);
+  const last = Math.min(total, Math.ceil((view.top + view.height) / ROW) + OVERSCAN);
+
+  const shownFrame = useRef(frameId);
+  shownFrame.current = frameId;
+  useEffect(() => {
+    for (let page = Math.floor(first / PAGE); page * PAGE < last; page++) {
+      if (asked.current.has(page)) continue;
+      asked.current.add(page);
+      const asking = frameId;
+      // A page that lands after scrolling on is still kept; one for a frame no longer shown is dropped.
+      engine.request('rows', { key: frame, offset: page * PAGE, limit: PAGE, ...(positions && { positions }) }).then(
+        ({ positions, values }) => {
+          if (shownFrame.current === asking) setPages((held) => new Map(held).set(page, { positions, values }));
+        },
+        (failure: unknown) => {
+          if (shownFrame.current !== asking) return;
+          asked.current.delete(page);
+          setError(plainMessage(failure));
+        },
+      );
+    }
+    // frameId stands for the frame.
+  }, [first, last, frameId]);
+
+  const rows: { index: number; position: number | null; values: (Cell | null)[] | null }[] = [];
+  for (let index = first; index < last; index++) {
+    const page = pages.get(Math.floor(index / PAGE));
+    const at = index % PAGE;
+    rows.push({ index, position: page?.positions[at] ?? null, values: page?.values[at] ?? null });
+  }
+
+  return (
+    <div className="grid-scroll" ref={box} tabIndex={0} role="region" aria-label={label}>
+      {error && <p className="grid-error" role="alert">{error}</p>}
+      <table className="tbl grid" aria-rowcount={total + 1} style={{ minWidth: rowWidth + columns.length * 104 }}>
+        <colgroup>
+          <col style={{ width: rowWidth }} />
+          {columns.map((name) => (
+            <col key={name} />
+          ))}
+        </colgroup>
+        <thead>
+          <tr aria-rowindex={1}>
+            <th scope="col">Row</th>
+            {columns.map((name) => (
+              <th key={name} scope="col" className="num nm" title={name}>
+                {name}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {first > 0 && <tr aria-hidden="true" style={{ height: first * ROW }} />}
+          {rows.map(({ index, position, values }) => (
+            <tr key={index} aria-rowindex={index + 2} style={{ height: ROW }}>
+              {/* The row's place in the original file, counted from 1 as a spreadsheet does. */}
+              <td className="tn muted">{position === null ? <Skeleton width={32} /> : formatCount(position + 1)}</td>
+              {columns.map((name, c) => {
+                const text = values ? shown(values[c] ?? null) : null;
+                return (
+                  <td key={name} className="num nm" title={text ?? undefined}>
+                    {text ?? <Skeleton width="70%" className="grid-sk" />}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+          {last < total && <tr aria-hidden="true" style={{ height: (total - last) * ROW }} />}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/**
+ * A data value as the file holds it; a missing value is an empty cell. Fractions show 7 significant figures, so a value a
+ * file stored in single precision (3.0999999 for 3.1) reads as written; whole numbers show in full.
+ */
+const shown = (value: Cell | null) => (value === null ? '' : typeof value === 'number' && !Number.isInteger(value) ? String(Number(value.toPrecision(7))) : String(value));

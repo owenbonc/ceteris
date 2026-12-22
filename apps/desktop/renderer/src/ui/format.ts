@@ -1,0 +1,84 @@
+// How every number and moment reads on screen (SPEC section 10, 5.7), in Stata's format: fixed decimals per kind of number, so a
+// column's decimal points line up; counts whole; the expanded view at 8 significant digits, the exported report exact.
+const MINUS = '−';
+const SUPERSCRIPT: Record<string, string> = { '-': '⁻', 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹' };
+const grouping = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
+const decimals = (d: number) => new Intl.NumberFormat('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d });
+const DECIMALS = { 2: decimals(2), 3: decimals(3), 4: decimals(4) };
+
+/** x to `digits` significant figures, digits grouped, with a true minus sign and "× 10ⁿ" for tiny and huge values. */
+function significant(x: number, digits: number): string {
+  if (!Number.isFinite(x)) return '—';
+  const [mantissa = '', exponent] = Math.abs(x).toPrecision(digits).split('e');
+  const power = Number(exponent ?? 0);
+  let shown: string;
+  // From 10²¹ up, JavaScript stops writing whole numbers in full, so huge values take the same form as tiny ones.
+  if (power < 0 || power >= 21) shown = `${mantissa} × 10${String(power).replace(/[-0-9]/g, (c) => SUPERSCRIPT[c] ?? c)}`;
+  else if (exponent !== undefined) shown = grouping.format(Number(`${mantissa}e${String(power)}`));
+  else {
+    const [whole = '', fraction] = mantissa.split('.');
+    shown = grouping.format(Number(whole)) + (fraction === undefined ? '' : `.${fraction}`);
+  }
+  return x < 0 ? MINUS + shown : shown;
+}
+
+/** x at 2, 3 or 4 decimals, digits grouped, with a true minus sign; huge values as "× 10ⁿ". */
+function fixed(x: number, places: 2 | 3 | 4): string {
+  if (!Number.isFinite(x) || Math.abs(x) >= 1e21) return significant(x, 4);
+  const shown = DECIMALS[places].format(Math.abs(x));
+  return x < 0 ? MINUS + shown : shown;
+}
+
+/** Fixed decimals, except a nonzero value that would show as all zeros keeps 2 significant figures (0.000099). */
+const fixedOrSmall = (x: number, places: 2 | 3) => (x !== 0 && Math.abs(x) < 0.5 * 10 ** -places ? significant(x, 2) : fixed(x, places));
+
+/** An estimate, standard error, confidence limit or summary statistic: 3 decimals. */
+export const formatValue = (x: number): string => fixedOrSmall(x, 3);
+
+/** A t, z, F or chi-squared statistic, or a VIF: 2 decimals. */
+export const formatStat = (x: number): string => fixed(x, 2);
+
+/** 3 decimals, and "< 0.001" below that. */
+export const formatP = (p: number): string => (p < 0.001 ? '< 0.001' : fixed(p, 3));
+
+/** R² and adjusted R²: 4 decimals. */
+export const formatR2 = (r2: number): string => fixed(r2, 4);
+
+/** A percentage's number, for a table cell or a sentence that writes its own "%": 2 decimals. */
+export const formatPercentageValue = (x: number): string => fixedOrSmall(x, 2);
+
+/** A percentage, such as an effect read in percent: 2 decimals; a missing one is the plain dash. */
+export const formatPercentage = (x: number): string => (Number.isFinite(x) ? `${formatPercentageValue(x)}%` : '—');
+
+/** A share between 0 and 1, as a percentage. */
+export const formatPercent = (share: number): string => formatPercentage(share * 100);
+
+/** Rows, observations, categories and degrees of freedom. */
+export function formatCount(n: number): string {
+  if (!Number.isInteger(n)) throw new Error(`A count must be a whole number, not ${String(n)}.`);
+  return (n < 0 ? MINUS : '') + grouping.format(Math.abs(n));
+}
+
+/** Every digit the double carries (up to 17), from its shortest exact form: the exported report's Full precision. */
+export function formatExact(x: number): string {
+  const [mantissa = ''] = String(Math.abs(x)).split('e');
+  return significant(x, Math.max(1, mantissa.replace('.', '').replace(/^0+/, '').length));
+}
+
+/** The expanded card: 8 significant digits, trailing zeros kept so a column's decimal points line up. */
+export const formatFull = (x: number): string => significant(x, 8);
+
+const DAY = new Intl.DateTimeFormat([], { day: 'numeric', month: 'short', year: 'numeric' });
+const time = (at: Date) => at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+/** A moment's local date and time, "14 Dec 2026, 03:26 AM": what the report prints, since it is read on other days. */
+export function dateAndTime(iso: string): string {
+  const at = new Date(iso);
+  const part = (type: Intl.DateTimeFormatPartTypes) => DAY.formatToParts(at).find((p) => p.type === type)?.value ?? '';
+  return `${part('day')} ${part('month')} ${part('year')}, ${time(at)}`;
+}
+
+/** When something happened, in the app: the time alone if that was today in local time, otherwise the date and time. */
+export function clock(iso: string, now = new Date()): string {
+  return new Date(iso).toDateString() === now.toDateString() ? time(new Date(iso)) : dateAndTime(iso);
+}
