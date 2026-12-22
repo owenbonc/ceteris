@@ -124,7 +124,7 @@ function secondListWriteFails() {
 /** Every removal of one file of a project's working copy fails, as when another program holds it, until the function it returns is called. */
 function removalsFail(id: string, name: 'recipe.json' | 'where.json') {
   const held = path.join(userData, 'working', id, name);
-  vi.mocked(rm).mockImplementation((target, options) => (target === held ? Promise.reject(new Error('busy')) : fs.rm(target, options)));
+  vi.mocked(rm).mockImplementation((target, options) => (target === held ? Promise.reject(Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' })) : fs.rm(target, options)));
   return () => vi.mocked(rm).mockImplementation(fs.rm);
 }
 /** The project's file changed outside Ceteris's folder, as on another computer. */
@@ -369,7 +369,7 @@ describe('saving a project', () => {
     const release = removalsFail('p1', 'where.json');
     const second = path.join(dir, 'returns-hc3.ctrs');
     saveTo(second);
-    await expect(invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions })).rejects.toThrow('Ceteris wrote returns-hc3.ctrs, but couldn’t update its own records: busy. Your project is still open as returns.ctrs');
+    await expect(invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions })).rejects.toThrow('Ceteris wrote returns-hc3.ctrs, but couldn’t update its own records: another program has the file open. Your project is still open as returns.ctrs');
     release();
     expect(await copies()).toEqual(['p1']);
     await expect(invoke('project:write', { project: { ...project, name: 'Wages' } })).resolves.toBeUndefined();
@@ -752,6 +752,115 @@ describe('the working copy', () => {
     expect((await invoke('project:recent')).filter((r) => r.id !== 'p1')).toHaveLength(1);
   });
 
+  it('leaves no copy when an open that unpacked its file can’t be listed, so a newer file opens and closes as itself', async () => {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    const freeDisk = writesFail(list());
+    await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toThrow('no space left');
+    // Its folder can stay behind: what is left is unlinked, so it can't open in place of the file.
+    const release = removalsFail('p1', 'recipe.json');
+    await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toThrow('no space left');
+    release();
+    freeDisk();
+    expect(projects.isOpen()).toBe(false);
+    await renamedElsewhere(file, 'Newer');
+    expect((await invoke('project:open', { path: file, groupId: null, versions })).project.name).toBe('Newer');
+    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    expect(await nameIn(file)).toBe('Newer');
+  });
+
+  it('removes the copy a failed open unpacked', async () => {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    const freeDisk = writesFail(list());
+    await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toThrow('no space left');
+    freeDisk();
+    expect(await copies()).toEqual([]);
+  });
+
+  it('is removed when an open can’t finish unpacking it', async () => {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    const freeDisk = writesFail(path.join(userData, 'working', 'p1', 'where.json'));
+    await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toThrow('no space left');
+    freeDisk();
+    expect(await copies()).toEqual([]);
+  });
+
+  it('survives a failed open of its file with its unsaved work, and is still offered back', async () => {
+    const { entries } = await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    const look: LogEntry = { type: 'look', at: at(9), runId: 'A', threadId: 't1' };
+    await invoke('project:appendLog', { projectId: 'p1', entries: [look] });
+
+    main = handlers();
+    const freeDisk = writesFail(list());
+    await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toThrow('no space left');
+    freeDisk();
+    expect(await invoke('project:recoverable')).toMatchObject([{ projectId: 'p1' }]);
+    expect(await invoke('project:restore', { projectId: 'p1' })).toMatchObject({ path: file, log: [...entries, look] });
+  });
+
+  it('of a project with no file survives a failed open of a file holding the same, still with no file', async () => {
+    const { project, entries } = await started();
+    const file = path.join(dir, 'returns.ctrs');
+    const freeDisk = writesFail(list());
+    saveTo(file);
+    await expect(invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions })).rejects.toThrow('Ceteris wrote returns.ctrs');
+    freeDisk();
+    await invoke('project:close', { projectId: 'p1', file: null, place: null });
+    const full = writesFail(list());
+    await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toThrow('no space left');
+    full();
+    expect(await invoke('project:recent')).toMatchObject([{ id: 'p1', path: null }]);
+    expect(await copies()).toEqual(['p1']);
+    expect(await invoke('project:restore', { projectId: 'p1' })).toMatchObject({ project, path: null, log: entries });
+  });
+
+  it('already kept apart doesn’t stop an open when it can’t be removed, nor open in place of a file when that open stops midway', async () => {
+    const { project } = await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    const other = path.join(dir, 'returns from a colleague.ctrs');
+    await writeFile(other, await readFile(file));
+    await invoke('project:write', { project: { ...project, name: 'Wages' } });
+    const stale = path.join(userData, 'working', 'p1');
+    const crash = path.join(dir, 'crash');
+    await cp(stale, crash, { recursive: true });
+    main = handlers();
+    await invoke('project:open', { path: other, groupId: null, versions });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await cp(crash, stale, { recursive: true });
+
+    main = handlers();
+    let release = removalsFail('p1', 'recipe.json');
+    // Held open, the copy's recipe can't be replaced either.
+    const freeDisk = writesFail(path.join(stale, 'recipe.json'));
+    await expect(invoke('project:open', { path: other, groupId: null, versions })).rejects.toThrow('no space left');
+    freeDisk();
+    release();
+    expect((await invoke('project:open', { path: other, groupId: null, versions })).project.name).toBe('Returns to education');
+    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+
+    await cp(crash, stale, { recursive: true });
+    main = handlers();
+    release = removalsFail('p1', 'recipe.json');
+    await expect(invoke('project:open', { path: other, groupId: null, versions })).resolves.toMatchObject({ project: { name: 'Returns to education' }, path: other, warnings: [KEPT.replace('Returns to education', 'Wages')] });
+    release();
+  });
+
   it('keeps one copy apart when a move stopped midway is redone', async () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
@@ -1015,7 +1124,9 @@ describe('closing and quitting', () => {
     }
     const close = () => invoke('project:close', { projectId: 'p1', file: linked ? { analysis: '', versions } : null, place: null });
     const freeDisk = writesFail(list());
-    await expect(close()).rejects.toThrow('no space left');
+    await expect(close()).rejects.toThrow(
+      `Ceteris ${linked ? 'wrote returns.ctrs, but ' : ''}couldn’t update its own records: the disk is full. Your project is still open, with all your work: close it again.`,
+    );
     freeDisk();
     expect(projects.isOpen()).toBe(true);
     expect(await copies()).toEqual(['p1']);
@@ -1056,7 +1167,9 @@ describe('closing and quitting', () => {
       expect(await invoke('project:recoverable')).toEqual([]);
     };
     await close();
-    expect(await invoke('project:open', { path: file, groupId: null, versions })).toMatchObject({ project, path: file, log: entries, warnings: [KEPT] });
+    expect(await invoke('project:open', { path: file, groupId: null, versions })).toEqual({ project, path: file, log: entries, warnings: [], place: null });
+    expect(await copies()).toEqual(['p1']);
+    expect(await invoke('project:recent')).toHaveLength(1);
 
     await close();
     await renamedElsewhere(file, 'Newer');
@@ -1072,7 +1185,9 @@ describe('closing and quitting', () => {
     await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
     const close = () => invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
     const release = removalsFail('p1', 'where.json');
-    await expect(close()).rejects.toThrow('busy');
+    await expect(close()).rejects.toThrow(
+      'Ceteris wrote returns.ctrs, but couldn’t update its own records: another program has the file open. Your project is still open, with all your work: close it again.',
+    );
     release();
     expect(projects.isOpen()).toBe(true);
     await invoke('project:write', { project: { ...project, name: 'Wages' } });
@@ -1313,8 +1428,9 @@ describe('the recent list', () => {
     });
     await expect(invoke('project:open', { path: file, groupId: work.id, versions })).rejects.toThrow('no longer exists');
     expect(projects.isOpen()).toBe(false);
-    expect(await invoke('project:recoverable')).toMatchObject([{ projectId: 'p1' }]);
+    expect(await copies()).toEqual([]);
     await expect(invoke('project:rename', { projectId: 'p1', name: 'Wages' })).resolves.toBeUndefined();
+    expect((await invoke('project:open', { path: file, groupId: null, versions })).project.name).toBe('Wages');
   });
 
   it('leaves the groups as they were when the import fails to unpack', async () => {

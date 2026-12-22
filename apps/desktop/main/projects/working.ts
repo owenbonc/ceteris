@@ -14,6 +14,9 @@ const isTemporary = (name: string) => name.startsWith('.') && name.endsWith('.tm
 
 export type DataFile = { hash: string; name: string; bytes: Uint8Array };
 
+/** What a .ctrs file and a working copy both hold. */
+type Contents = { project: Project; log: Uint8Array; results: Uint8Array; data: DataFile[] };
+
 export type WorkingCopy = { project: Project; path: string | null; log: LogEntry[] };
 
 export function parseLog(text: string): LogEntry[] {
@@ -46,6 +49,9 @@ export function workingCopies(userData: string) {
     });
   const linked = async (projectId: string) => parseJson(where, (await readText(file(projectId, 'where.json'))) ?? '{"path":null}', 'where.json').path;
 
+  /** A copy's content as bytes, its recipe with the id blanked. */
+  const contentOf = (recipe: Project, log: Uint8Array, kept: Uint8Array) => Buffer.concat([Buffer.from(JSON.stringify({ ...recipe, id: '' })), log, kept]);
+
   /** Everything the copy stores, each checked by its schema as a .ctrs file's is on open; changes nothing on disk. */
   const stored = async (projectId: string) => {
     const text = (await readText(file(projectId, 'log.jsonl'))) ?? '';
@@ -59,7 +65,7 @@ export function workingCopies(userData: string) {
     project,
     /** The path of the copy's .ctrs file, null until its first save. */
     linked,
-    /** recipe.json goes last, so a working copy without it was never finished and is ignored. */
+    /** recipe.json goes after the data, log and results, so a working copy without it was never finished and is ignored. */
     exists: (projectId: string) => stat(file(projectId, 'recipe.json')).then(() => true, () => false),
 
     async create(created: Project): Promise<void> {
@@ -67,11 +73,11 @@ export function workingCopies(userData: string) {
       await writeAtomic(file(created.id, 'recipe.json'), JSON.stringify(created));
     },
 
-    /** Unpacks a .ctrs file's contents, keeping the log's bytes as they were so it only ever grows; saved: its path. */
-    async unpack(
-      { project: opened, log, results: kept, data }: { project: Project; log: Uint8Array; results: Uint8Array; data: DataFile[] },
-      saved: string | null,
-    ) {
+    /**
+     * Unpacks a .ctrs file's contents, keeping the log's bytes as they were so it only ever grows; saved: its path. The
+     * link goes last, so an unpack stopped midway over an old copy never leaves that copy linked to the file.
+     */
+    async unpack({ project: opened, log, results: kept, data }: Contents, saved: string | null) {
       const id = opened.id;
       await mkdir(path.join(dir(id), 'data'), { recursive: true });
       for (const { hash, name, bytes } of data) {
@@ -81,8 +87,8 @@ export function workingCopies(userData: string) {
       const ends = log.length === 0 || log.at(-1) === 0x0a;
       await writeAtomic(file(id, 'log.jsonl'), ends ? log : Buffer.concat([log, Buffer.from('\n')]));
       await writeAtomic(file(id, 'results.json'), kept);
-      await writeAtomic(file(id, 'where.json'), JSON.stringify({ path: saved }));
       await writeAtomic(file(id, 'recipe.json'), JSON.stringify(opened));
+      await writeAtomic(file(id, 'where.json'), JSON.stringify({ path: saved }));
     },
 
     async read(projectId: string): Promise<WorkingCopy> {
@@ -104,8 +110,13 @@ export function workingCopies(userData: string) {
     /** What names a kept copy: its recipe with the id blanked (raw when it won't parse), log and results, so a redone keep names the same id. */
     async content(projectId: string): Promise<Buffer> {
       const recipe = await project(projectId).catch(() => null);
-      const named = recipe === null ? await raw(projectId, 'recipe.json') : Buffer.from(JSON.stringify({ ...recipe, id: '' }));
-      return Buffer.concat([named, await raw(projectId, 'log.jsonl'), await raw(projectId, 'results.json')]);
+      const [log, kept] = [await raw(projectId, 'log.jsonl'), await raw(projectId, 'results.json')];
+      return recipe === null ? Buffer.concat([await raw(projectId, 'recipe.json'), log, kept]) : contentOf(recipe, log, kept);
+    },
+
+    /** Whether the project's copy has the same content as a .ctrs file. */
+    async holds({ project: opened, log, results: kept }: Contents): Promise<boolean> {
+      return (await this.content(opened.id)).equals(contentOf(opened, log, kept));
     },
 
     /**
