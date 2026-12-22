@@ -7,6 +7,7 @@ from reference import EXAMPLE_76, FEMALE_MARRIED, MODEL_714, PANEL, close, examp
 from scipy import stats
 
 from ceteris_engine import EngineError, protocol
+from ceteris_engine.regression.estimate import estimate
 from ceteris_engine.regression.refine import helper, nested_test, restriction_test
 from ceteris_engine.terms import build_terms
 
@@ -44,6 +45,55 @@ def test_a_joint_test_is_a_wald_f_under_the_models_se_type_with_the_classical_f_
     assert result["conclusion"] == {"significant": bool(model.pvalue < 0.05), "borderline": False}
     assert "hc3" not in result
     json.dumps(result, allow_nan=False)
+
+
+def pay(unit: float) -> pd.DataFrame:
+    """500 people in 50 firms, their salary, in thousands times unit, about 60 thousand."""
+    rng = np.random.default_rng(1)
+    thousands = rng.normal(60, 15, 500)
+    frame = pd.DataFrame({"firm": np.repeat(np.arange(50), 10), "manager": rng.integers(0, 2, 500)})
+    score = 0.01 * thousands + rng.normal(size=500)
+    return frame.assign(score=score, salary=unit * thousands, salarysq=(unit * thousands) ** 2)
+
+
+@pytest.mark.parametrize("unit", [1e-6, 1, 1e3, 1e5], ids=["billions", "thousands", "dollars", "cents"])
+@pytest.mark.parametrize("se", ["classical", "HC1", "HC3", "cluster"])
+def test_the_units_a_regressor_is_measured_in_never_change_a_joint_f(se, unit):
+    regressors = ["salary", "salarysq", "manager"]
+    model = spec(se, regressors, "score") | ({"clusterBy": "firm"} if se == "cluster" else {})
+    result = estimate(pay(unit), model, focus="manager", small_sample=False, recipes=[], columns={})["f"]
+    test = {"kind": "joint", "terms": ["salarysq", "manager"]}
+    joint = restriction_test(pay(unit), model, test, small_sample=False)
+    # At this scale statsmodels inverts the coefficients' covariance without loss.
+    reference = native(pay(1), "score", regressors, se, groups=pay(1).firm.to_numpy())
+    overall, expected = (
+        reference.f_test(", ".join(f"{term} = 0" for term in terms)) for terms in (regressors, test["terms"])
+    )
+    close([result["stat"], result["p"]], [float(np.squeeze(overall.fvalue)), float(overall.pvalue)])
+    close([joint["statistic"], joint["p"]], [float(np.squeeze(expected.fvalue)), float(expected.pvalue)])
+
+
+@pytest.mark.parametrize("se", ["classical", "HC1", "HC3", "cluster"])
+def test_a_joint_f_of_the_year_and_its_square_is_the_one_of_the_centred_year(wooldridge_data, se):
+    """The two span the same columns, but the raw year's are nearly collinear."""
+    panel = wooldridge_data("wagepan").assign(yearsq=lambda w: w.year**2)
+    middle = panel.assign(year=panel.year - 1983.5, yearsq=(panel.year - 1983.5) ** 2)
+    model = spec(se, ["year", "yearsq"]) | ({"clusterBy": "nr"} if se == "cluster" else {})
+    test = {"kind": "joint", "terms": ["year", "yearsq"]}
+    result = restriction_test(panel, model, test, small_sample=False)
+    reference = native(middle, "lwage", test["terms"], se, groups=panel.nr.to_numpy()).f_test("year = 0, yearsq = 0")
+    assert result["statistic"] == pytest.approx(float(np.squeeze(reference.fvalue)), rel=1e-6)
+
+
+def test_a_joint_f_the_clusters_cannot_give_is_refused_rather_than_shortened(wooldridge_data):
+    """Three dummies that are 1 for the same two workers have two workers' scores between them."""
+    panel = wooldridge_data("wagepan")
+    two = panel.nr.isin(panel.nr.unique()[:2])
+    events = {f"two{year}": (two & (panel.year == year)).astype(int) for year in (1985, 1986, 1987)}
+    model = spec("cluster", ["union", *events]) | {"clusterBy": "nr"}
+    test = {"kind": "joint", "terms": list(events)}
+    with pytest.raises(EngineError, match="too few of the groups"):
+        restriction_test(panel.assign(**events), model, test, small_sample=False)
 
 
 def test_a_joint_test_of_one_term_reads_in_the_singular_and_a_pass_recalls_confounders(wage):

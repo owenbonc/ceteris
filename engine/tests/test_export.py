@@ -319,6 +319,34 @@ def test_a_clustered_f_the_units_cannot_give_is_left_out_or_refused_by_the_scrip
     assert "ValueError: The tested terms vary in too few clusters" in done.stderr
 
 
+def test_the_script_gives_the_joint_f_of_regressors_of_very_different_scale(tmp_path):
+    f = Fixture(tmp_path)
+    rng = np.random.default_rng(1)
+    salary = rng.normal(60_000, 15_000, 500).round()
+    frame = pd.DataFrame(
+        {
+            "salary": salary,
+            "salarysq": salary**2,
+            "manager": rng.integers(0, 2, 500),
+            "score": (salary / 100_000 + rng.normal(size=500)).round(4),
+            "firm": np.repeat(np.arange(50), 10),
+        }
+    )
+    data = f.dataset("salaries.csv", "csv", frame.to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "manager"}, small_sample=False)
+    joint = {"kind": "joint", "terms": ["salarysq", "manager"]}
+    # A value that isn't zero, so the script moves it to the basis the test is made on too.
+    valued = [([("salary", 1), ("manager", -1)], 0.1), ([("manager", 1)], 0.2)]
+    restrictions = [
+        {"combination": [{"term": term, "weight": weight} for term, weight in parts], "value": value}
+        for parts, value in valued
+    ]
+    spec = {"outcome": "score", "regressors": ["salary", "salarysq", "manager"], "estimator": {"kind": "ols"}}
+    for se in ({"se": "classical"}, {"se": "HC1"}, {"se": "cluster", "clusterBy": "firm"}):
+        f.run(thread, "manager", spec | se, tests=[joint, {"kind": "restrictions", "restrictions": restrictions}])
+    check(f)
+
+
 def synthetic(rows: int = 230) -> pd.DataFrame:
     rng = np.random.default_rng(7)
     frame = pd.DataFrame(

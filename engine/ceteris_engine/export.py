@@ -58,6 +58,7 @@ import scipy
 import statsmodels
 import statsmodels.api as sm
 from scipy import stats
+from scipy.linalg import solve_triangular
 from statsmodels.regression.linear_model import OLSResults, RegressionResultsWrapper
 from statsmodels.stats.diagnostic import het_breuschpagan
 from statsmodels.stats.stattools import jarque_bera
@@ -149,11 +150,14 @@ def dummy(frame, columns, values):
 
 def ols(y, x, se, groups):
     """OLS under one SE type, with t and F reference distributions under every type, as Stata and Wooldridge use."""
-    return sm.OLS(y, x).fit(
+    results = sm.OLS(y, x).fit(
         cov_type="nonrobust" if se == "classical" else se,
         cov_kwds={"groups": groups} if se == "cluster" else None,
         use_t=True,
     )
+    # The same model on other columns that span x's space, for wald.
+    results.refit = lambda columns: ols(y, columns, se, groups)
+    return results
 
 
 def fit(frame, outcome, regressors, se, cluster=None, exclude=(), small_sample=False):
@@ -218,7 +222,9 @@ def panel_ols(y, x, units, se, left, t_df):
         n, count, slopes = len(y), len(scores), x.shape[1] - ("const" in x)
         covariance = bread @ scores.T @ scores @ bread * count / (count - 1) * (n - 1) / (n - slopes - 1)
     inference = {"cov_params_default": covariance, "df_resid": left, "df_resid_inference": t_df}
-    return RegressionResultsWrapper(OLSResults(model.model, model.params.to_numpy(), bread, use_t=True, **inference))
+    results = RegressionResultsWrapper(OLSResults(model.model, model.params.to_numpy(), bread, use_t=True, **inference))
+    results.refit = lambda columns: panel_ols(y, columns, units, se, left, t_df)
+    return results
 
 
 def quasi_demeaned(run, x):
@@ -321,9 +327,18 @@ def clusters(run):
 
 
 def wald(results, matrix, values=None, groups=None):
+    """The Wald F that matrix @ coefficients equal values (zeros when None), under results' SEs. The model is fitted
+    again on an orthonormal basis of its regressors, because statsmodels' pseudo-inverse of the restrictions' covariance
+    drops a restriction where regressors differ widely in scale or are nearly collinear."""
     if too_few_clusters(results, matrix, groups):
         raise ValueError("The tested terms vary in too few clusters to be tested together under clustered SEs.")
-    test = results.f_test(matrix if values is None else (matrix, values))
+    model = results.model
+    sizes = np.linalg.norm(model.exog, axis=0)
+    regressors, r = np.linalg.qr(model.exog / sizes)
+    basis, mix = np.linalg.qr(solve_triangular(r, (matrix / sizes).T, trans="T"))
+    fitted = results.refit(pd.DataFrame(regressors, results.resid.index, model.exog_names))
+    target = np.zeros(len(mix)) if values is None else solve_triangular(mix, values, trans="T")
+    test = fitted.f_test((basis.T, target))
     return {"statistic": float(np.squeeze(test.fvalue)), "p": float(test.pvalue)}
 
 

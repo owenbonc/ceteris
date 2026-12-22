@@ -5,6 +5,7 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 import statsmodels.api as sm
+from scipy.linalg import solve_triangular
 from scipy.sparse.csgraph import connected_components
 from statsmodels.regression.linear_model import RegressionResultsWrapper
 
@@ -21,6 +22,8 @@ NO_OVERALL_F = (
     "There is no overall F: some regressors vary in too few of the groups the SEs are clustered by for all the slopes "
     "to be tested together."
 )
+# A variance this small a share of the largest among the restrictions tested together is zero, within rounding.
+_NO_VARIANCE = 1e-12
 
 
 class Sample(NamedTuple):
@@ -177,12 +180,15 @@ def collinear_sets(exog: pd.DataFrame, sizes: np.ndarray | None = None) -> list[
 
 
 def ols(endog: pd.Series, exog: pd.DataFrame | np.ndarray, se: str, groups: np.ndarray | None):
-    """OLS under one SE type, with t and F reference distributions for every type, as Stata and Wooldridge use."""
-    return sm.OLS(endog, exog).fit(
+    """OLS under one SE type, with t and F reference distributions for every type, as Stata and Wooldridge use.
+    refit: the same model on other columns that span exog's space, as wald needs of any results it tests."""
+    results = sm.OLS(endog, exog).fit(
         cov_type="nonrobust" if se == "classical" else se,
         cov_kwds={"groups": groups} if se == "cluster" else None,
         use_t=True,
     )
+    results.refit = lambda columns: ols(endog, columns, se, groups)
+    return results
 
 
 def fit(frame: pd.DataFrame, spec: ModelSpec, *, small_sample: bool) -> Fit:
@@ -253,10 +259,27 @@ def wald(
     *,
     groups: np.ndarray | None = None,
 ) -> dict:
-    """The Wald F of restrictions. groups and what it refuses: as too_few_clusters says."""
+    """The Wald F that restrictions @ coefficients equal values (zeros when None), under results' SEs. groups and what
+    it refuses: as too_few_clusters says. Raises EngineError("bad-request") when any other covariance of theirs has too
+    low a rank for that many restrictions."""
     if refusal := too_few_clusters(results, restrictions, groups):
         raise refusal
-    test = results.f_test(restrictions if values is None else (restrictions, values))
+    # The same model fitted on an orthonormal basis of its regressors: statsmodels inverts the restrictions' covariance
+    # by a pseudo-inverse, which drops a restriction where regressors differ widely in scale or are nearly collinear.
+    model = results.model
+    sizes = np.linalg.norm(model.exog, axis=0)
+    regressors, r = np.linalg.qr(model.exog / sizes)
+    basis, mix = np.linalg.qr(solve_triangular(r, (restrictions / sizes).T, trans="T"))
+    fitted = results.refit(pd.DataFrame(regressors, results.resid.index, model.exog_names))
+    covariance = basis.T @ fitted.cov_params().to_numpy() @ basis
+    if np.linalg.matrix_rank(covariance, rtol=_NO_VARIANCE, hermitian=True) < len(mix):
+        raise EngineError(
+            "bad-request",
+            "Too few rows tell these terms apart for robust SEs to test them together. Test fewer of them together, "
+            "leave some out, or pick another SE type.",
+        )
+    target = np.zeros(len(mix)) if values is None else solve_triangular(mix, values, trans="T")
+    test = fitted.f_test((basis.T, target))
     return {"statistic": float(np.squeeze(test.fvalue)), "p": float(test.pvalue)}
 
 
