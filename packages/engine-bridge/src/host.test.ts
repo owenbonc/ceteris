@@ -55,8 +55,8 @@ async function ceoProject(engineClient: EngineClient, meta: DatasetMeta): Promis
     name: 'CEO pay',
     createdAt: at,
     track: 'data-first',
-    workflow: 'regression-cross-section',
-    datasets: [{ meta, clean: [], terms, overlap: [], recipeHistory: [] }],
+    workflow: 'regression',
+    datasets: [{ meta, clean: [], terms, overlap: [], recipeHistory: [], panel: null }],
     pipelines: { [pipelineHash]: [] },
     recipes: { [recipeHash]: terms },
     threads: [
@@ -74,7 +74,7 @@ async function ceoProject(engineClient: EngineClient, meta: DatasetMeta): Promis
       },
     ],
     reached: {},
-    runs: [{ id: 'A', threadId: 't', createdAt: at, spec: { outcome: 'lsalary', regressors: ['sales', 'lsales', 'lsalessq', 'roe'], se: 'HC1' }, pipelineHash, recipeHash, tests: [] }],
+    runs: [{ id: 'A', threadId: 't', createdAt: at, spec: { outcome: 'lsalary', regressors: ['sales', 'lsales', 'lsalessq', 'roe'], estimator: { kind: 'ols' }, se: 'HC1' }, pipelineHash, recipeHash, tests: [] }],
   };
 }
 
@@ -109,7 +109,7 @@ describe('the engine in Pyodide', () => {
     expect(loaded).toEqual({ ...fromCsv, name: 'synthetic.xls', format: 'xls', hash: createHash('sha256').update(xls).digest('hex') });
     const health = async (dataset: string) => {
       const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset, clean: [], terms: [] });
-      return engineClient.request('healthCheck', { key: { dataset, pipeline: pipelineHash, recipes: recipeHash } });
+      return engineClient.request('healthCheck', { key: { dataset, pipeline: pipelineHash, recipes: recipeHash }, panel: null });
     };
     const report = await health(loaded.hash);
     expect(report).toEqual(await health(fromCsv.hash));
@@ -136,7 +136,7 @@ describe('the engine in Pyodide', () => {
     const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
     const reading = await engineClient.request('helper', {
       key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash },
-      spec: { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], se: 'HC1' },
+      spec: { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], estimator: { kind: 'ols' }, se: 'HC1' },
       smallSample: false,
       helper: { kind: 'logs', term: 'educ' },
       recipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} } },
@@ -178,7 +178,7 @@ describe('the engine in Pyodide', () => {
     /** CEOSAL1 (cut) and WAGE1 loaded, CEOSAL1's recipes set; no estimand yet. */
     function loaded(): Project {
       let project = createProject({ id: 'p', name: 'CEO pay', track: 'data-first', now: at });
-      for (const meta of [cut, other]) project = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }).project;
+      for (const meta of [cut, other]) project = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at }).project;
       return changeTerms(project, { dataset: cut.hash, terms });
     }
     const estimandOn = (project: Project, threadId: string, focus: string) =>
@@ -191,7 +191,7 @@ describe('the engine in Pyodide', () => {
     /** Estimates the estimand on lsales and its square, as the store does, and reads every view of lsales before the look. */
     async function viewsOfLsales(project: Project, threadId: string) {
       const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: cut.hash, clean: [], terms });
-      const run = { id: `${threadId}-A`, threadId, createdAt: at, spec: { outcome: 'lsalary', regressors: ['sales', 'lsales', 'lsalessq', 'roe'], se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
+      const run = { id: `${threadId}-A`, threadId, createdAt: at, spec: { outcome: 'lsalary', regressors: ['sales', 'lsales', 'lsalessq', 'roe'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
       const estimated = recordRun(project, { run, clean: [], terms, n: cut.rows, now: at }).project;
       const bridge = new Bridge({ engine: engineClient, appendLook: () => Promise.resolve(), record: () => Promise.resolve() });
       const view = await bridge.estimate(estimated, run.id);
@@ -246,11 +246,11 @@ describe('the engine in Pyodide', () => {
     /** WAGE1 loaded, an estimand on exper, and run A on the regressors, as the store records it. */
     async function estimated(change: (project: Project) => Project = (p) => p): Promise<Project> {
       let project = createProject({ id: 'p', name: 'Wages', track: 'data-first', now: at });
-      project = change(addDataset(project, { dataset: { meta: wage1, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }).project);
+      project = change(addDataset(project, { dataset: { meta: wage1, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at }).project);
       project = newEstimand(project, { threadId: 't', text: 'Does experience raise wages?', dataset: wage1.hash, now: at }).project;
       project = editEstimand(project, { threadId: 't', estimand: { text: 'Does experience raise wages?', outcome: { column: 'lwage' }, focus: { column: 'exper' }, unit: 'worker', reading: 'causal', expected: null }, now: at }).project;
       const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: wage1.hash, clean: [], terms: [] });
-      const run = { id: 'A', threadId: 't', createdAt: at, spec: { outcome: 'lwage', regressors, se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
+      const run = { id: 'A', threadId: 't', createdAt: at, spec: { outcome: 'lwage', regressors, estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
       return recordRun(project, { run, clean: [], terms: [], n: wage1.rows, now: at }).project;
     }
     const bridgeOn = () => new Bridge({ engine: engineClient, appendLook: () => Promise.resolve(), record: () => Promise.resolve() });
@@ -298,7 +298,7 @@ describe('the engine in Pyodide', () => {
         const clean: CleanBlock[] = [{ id: 'r', enabled: true, kind: 'rename', params: { from, to } }];
         const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: wage1.hash, clean, terms: [] });
         project = changeClean(project, { dataset: wage1.hash, clean, pipelineHash, now: at }).project;
-        const spec = { outcome: 'lwage', regressors: regressors.map((r) => (r === from ? to : r)), se: 'HC3' as const };
+        const spec = { outcome: 'lwage', regressors: regressors.map((r) => (r === from ? to : r)), estimator: { kind: 'ols' as const }, se: 'HC3' as const };
         project = recordRun(project, { run: { id: 'B', threadId: 't', createdAt: at, spec, pipelineHash, recipeHash, tests: [] }, clean, terms: [], n: wage1.rows, now: at }).project;
         const bridge = bridgeOn();
         await bridge.estimate(project, 'A');
@@ -321,7 +321,7 @@ describe('the engine in Pyodide', () => {
 
   describe('WAGE1 with grouping columns blank on a third of the rows, so clustering by one fits fewer rows (rule 5, rule 10)', () => {
     const at = '2026-12-13T00:00:00.000Z';
-    const base = { outcome: 'lwage', regressors: ['exper', 'educ', 'tenure'] };
+    const base = { outcome: 'lwage', regressors: ['exper', 'educ', 'tenure'], estimator: { kind: 'ols' as const } };
     const specs = {
       HC1: { ...base, se: 'HC1' },
       HC3: { ...base, se: 'HC3' },
@@ -343,7 +343,7 @@ describe('the engine in Pyodide', () => {
     /** The runs of one estimand on exper, each on the loaded data; the first is revealed, the second is the one viewed. */
     async function viewed(seen: keyof typeof specs, then: keyof typeof specs) {
       let project = createProject({ id: 'p', name: 'Wages', track: 'data-first', now: at });
-      project = addDataset(project, { dataset: { meta: wage1, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }).project;
+      project = addDataset(project, { dataset: { meta: wage1, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at }).project;
       project = newEstimand(project, { threadId: 't', text: 'Does experience raise wages?', dataset: wage1.hash, now: at }).project;
       project = editEstimand(project, { threadId: 't', estimand: { text: 'Does experience raise wages?', outcome: { column: 'lwage' }, focus: { column: 'exper' }, unit: 'worker', reading: 'causal', expected: null }, now: at }).project;
       const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: wage1.hash, clean: [], terms: [] });
@@ -406,12 +406,12 @@ describe('the engine in Pyodide', () => {
       const loaded = await engineClient.request('loadDataset', { name: 'built.csv', format: 'csv', bytes: new TextEncoder().encode(csv) });
       const meta: DatasetMeta = { ...loaded, columns: loaded.columns.map((c) => ({ name: c.name, kind: c.kind === 'log' ? 'numeric' : c.kind })) };
       let project = createProject({ id: 'p', name: 'Built', track: 'data-first', now: at });
-      project = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }).project;
+      project = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at }).project;
       project = newEstimand(project, { threadId: 't', text: 'q', dataset: meta.hash, now: at }).project;
       project = editEstimand(project, { threadId: 't', estimand: { text: 'q', outcome: { column: outcome }, focus: { column: focus }, unit: 'u', reading: 'causal', expected: null }, now: at }).project;
       project = { ...project, threads: project.threads.map((t) => ({ ...t, released })) };
       const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
-      const run = { id: 'A', threadId: 't', createdAt: at, spec: { outcome, regressors, se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
+      const run = { id: 'A', threadId: 't', createdAt: at, spec: { outcome, regressors, estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
       project = recordRun(project, { run, clean: [], terms: [], n: meta.rows, now: at }).project;
       const bridge = new Bridge({ engine: engineClient, appendLook: () => Promise.resolve(), record: () => Promise.resolve() });
       const view = await bridge.estimate(project, 'A');
@@ -590,7 +590,7 @@ describe('the engine in Pyodide', () => {
     const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
     const result = await engineClient.request('estimate', {
       key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash },
-      spec: { outcome: 'lwage', regressors: ['rate', 'z'], se: 'HC1' },
+      spec: { outcome: 'lwage', regressors: ['rate', 'z'], estimator: { kind: 'ols' }, se: 'HC1' },
       smallSample: false,
       focus: 'rate',
       recipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} } },
@@ -613,8 +613,8 @@ describe('the engine in Pyodide', () => {
     const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: csvHash, clean: [], terms: [] });
     expect(dataset).toHaveBeenCalledTimes(1);
     py.runPython('from ceteris_engine import protocol; protocol._datasets.clear(); protocol._frames.clear()');
-    const report = await engineClient.request('healthCheck', { key: { dataset: csvHash, pipeline: pipelineHash, recipes: recipeHash } });
-    expect(report).toEqual({ missing: [], codes: [], duplicates: { count: 1, rows: [2], handled: false }, constant: [], created: [] });
+    const report = await engineClient.request('healthCheck', { key: { dataset: csvHash, pipeline: pipelineHash, recipes: recipeHash }, panel: null });
+    expect(report).toEqual({ missing: [], codes: [], duplicates: { count: 1, rows: [2], handled: false }, constant: [], created: [], repeats: { count: 0, rows: [], handled: false } });
     expect(dataset).toHaveBeenCalledWith(csvHash);
     expect(pipeline).toHaveBeenCalledWith({ dataset: csvHash, pipeline: pipelineHash, recipes: recipeHash });
   });

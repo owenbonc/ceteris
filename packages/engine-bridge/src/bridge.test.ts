@@ -1,4 +1,4 @@
-import { termRecipe, type CleanBlock, type ColumnMeta, type ColumnRecipe, type Dataset, type LogEntry, type LookEntry, type Project, type Run, type RunView, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
+import { termRecipe, type CleanBlock, type ColumnMeta, type ColumnRecipe, type Dataset, type Estimator, type LogEntry, type LookEntry, type Project, type Run, type RunView, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
 import type { Coef, EstimateResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
 import { describe, expect, it, vi } from 'vitest';
 import { Bridge } from './bridge';
@@ -53,12 +53,12 @@ const schoolingRecipes = fromSchooling(recipes);
 const toSchooling: CleanBlock = { id: 'b1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } };
 const dropMissing: CleanBlock = { id: 'b2', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } };
 
-type SpecChange = { outcome?: string; regressors?: string[]; excludeRows?: number[] } & ({ se?: 'HC1' | 'HC3' } | { se: 'cluster'; clusterBy: string });
+type SpecChange = { outcome?: string; regressors?: string[]; excludeRows?: number[]; estimator?: Estimator } & ({ se?: 'classical' | 'HC1' | 'HC3' } | { se: 'cluster'; clusterBy: string });
 const makeRun = (id: string, { spec, ...change }: Partial<Omit<Run, 'spec'>> & { spec?: SpecChange } = {}): Run => ({
   id,
   threadId: 't1',
   createdAt: at,
-  spec: { outcome: 'lwage', regressors: [...builtFromEduc, ...others], se: 'HC1', ...spec },
+  spec: { outcome: 'lwage', regressors: [...builtFromEduc, ...others], estimator: { kind: 'ols' }, se: 'HC1', ...spec },
   pipelineHash: hash('b'),
   recipeHash: hash('c'),
   tests: [],
@@ -93,8 +93,8 @@ function makeProject(runs: Run[], { focus = { column: 'educ' }, smallSample = tr
     name: 'Returns to education',
     createdAt: at,
     track: 'data-first',
-    workflow: 'regression-cross-section',
-    datasets: [{ meta: { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('a'), columns: change.columns ?? [] }, clean: [], terms: change.terms ?? recipes, overlap: [], recipeHistory: change.recipeHistory ?? [] }],
+    workflow: 'regression',
+    datasets: [{ meta: { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('a'), columns: change.columns ?? [] }, clean: [], terms: change.terms ?? recipes, overlap: [], recipeHistory: change.recipeHistory ?? [], panel: null }],
     pipelines: change.pipelines ?? { [hash('b')]: [], [hash('d')]: [toSchooling], [hash('g')]: [dropMissing] },
     recipes: change.recipes ?? { [hash('c')]: recipes, [hash('e')]: cubed, [hash('f')]: schoolingRecipes },
     threads: [thread('t1'), thread('t2')],
@@ -158,21 +158,32 @@ function fakeEngine(built: Record<string, string[]>) {
       focuses.push(focus);
       estimateRecipes.push(recipes);
       return {
+        estimator: spec.estimator.kind,
         n: 200,
         df: 200 - spec.regressors.length - 1,
         rowsLost: { educ: 3 },
         coefs: ['const', ...spec.regressors].map(coef),
         binary: [],
         r2: secret(),
-        adjR2: secret(),
+        ...(spec.estimator.kind === 'ols' && { adjR2: secret() }),
         f: { stat: secret(), p: secret(), df: [2, 520], robust: true, classical: { statistic: secret(), p: secret() }, hc3: { statistic: secret(), p: secret() } },
         seType: spec.se,
+        ...(spec.estimator.kind !== 'ols' && {
+          panel: {
+            units: 25,
+            rowsPerUnit: [7, 8, 9],
+            singletons: 1,
+            unitShare: secret(),
+            ...(spec.estimator.kind === 'fe' ? { absorbed: 24 } : { r2: { within: secret(), between: secret(), overall: secret() } }),
+          },
+        }),
         // Marks which small-sample setting the result was estimated under.
         mde: { value: smallSample ? 0.0123 : 0.0456, se: 0.0074, unit: 'percent', at: { educ: 12.56 } },
       };
     },
     runTest: ({ test, smallSample }) => {
       const { hc3, ...result } = testResult(test.kind, test.kind === 'joint' ? test.terms : undefined);
+      if (test.kind === 'hausman') return { ...result, df: [3, 544], textbook: { statistic: secret(), df: 3, p: secret() } };
       return smallSample ? { ...result, hc3 } : result;
     },
     helper: (payload) => {
@@ -313,6 +324,69 @@ describe('the bridge before a run is revealed', () => {
     // @ts-expect-error estimate is not an open request
     await expect(bridge.request('estimate', {})).rejects.toThrow('mask');
     expect(engine.calls).toEqual([]);
+  });
+});
+
+describe('a fixed or random effects model (P2.2)', () => {
+  const byUnit = { se: 'cluster', clusterBy: 'nr' } as const;
+  const fe = (id: string) => makeRun(id, { spec: { estimator: { kind: 'fe', unit: 'nr' }, ...byUnit } });
+  const re = (id: string) => makeRun(id, { spec: { estimator: { kind: 're', unit: 'nr' }, ...byUnit } });
+  const counts = { units: 25, rowsPerUnit: [7, 8, 9], singletons: 1 };
+
+  it.each([
+    ['fixed', fe, { ...counts, absorbed: 24 }],
+    ['random', re, counts],
+  ])('shows a hidden %s effects run’s estimator and counts, and no R² or unit share', async (_, run, panel) => {
+    const { bridge } = setup();
+    const view = await bridge.estimate(makeProject([run('A')]), 'A');
+    expect(leaks(view)).toEqual([]);
+    expect(view).toMatchObject({ visibility: 'hidden', estimator: run('A').spec.estimator.kind });
+    expect(view.fit).toEqual({ state: 'hidden' });
+    expect(view.panel).toEqual(panel);
+  });
+
+  it.each([
+    ['fixed', fe],
+    ['random', re],
+  ])('shows a %s effects run’s R² and unit share, and still no F, where a looked-at run already gave them', async (_, run) => {
+    const { bridge, engine } = setup();
+    const project = makeProject([run('A'), run('B')]);
+    await bridge.estimate(project, 'A');
+    await bridge.reveal('A');
+    const { fit, panel } = await bridge.estimate(project, 'B');
+    if (fit.state !== 'estimate') throw new Error(`fit is ${fit.state}`);
+    expect(fit.r2).toBeGreaterThan(1000);
+    expect(fit.panel?.unitShare).toBeGreaterThan(1000);
+    expect(numbersIn(fit.panel?.r2)).toHaveLength(run === re ? 3 : 0);
+    expect(fit).not.toHaveProperty('f');
+    expect(panel).toMatchObject(counts);
+    expect(engine.calls).not.toContain('runTest');
+  });
+
+  it('hands over every fit number a panel model reports through reveal, beside its counts', async () => {
+    const { bridge, records } = setup();
+    const project = makeProject([fe('A'), re('B')]);
+    await bridge.estimate(project, 'A');
+    await bridge.estimate(project, 'B');
+    for (const [i, id] of ['A', 'B'].entries()) {
+      const full = records[i]?.[1].result;
+      const { fit, panel } = await bridge.reveal(id);
+      const { r2, unitShare, ...shown } = full?.panel ?? {};
+      expect(fit).toEqual({ state: 'shown', r2: full?.r2, f: full?.f, panel: { ...(r2 && { r2 }), unitShare } });
+      expect(panel).toEqual(shown);
+    }
+  });
+
+  it('shows the Hausman test in full before the look: it has no sign and no coefficient (rule 5)', async () => {
+    const { bridge, looks } = setup();
+    const project = makeProject([fe('A')]);
+    const view = await bridge.test(project, 'A', { kind: 'hausman' });
+    expect(view).toMatchObject({ state: 'shown', test: 'hausman', df: [3, 544], textbook: { df: 3 } });
+    // The robust F and its p, the textbook statistic and its p.
+    if (view.state !== 'shown' || !view.textbook || !('statistic' in view.textbook)) throw new Error('withheld');
+    for (const x of [view.statistic, view.p, view.textbook.statistic, view.textbook.p]) expect(x).toBeGreaterThan(1000);
+    expect((await bridge.test(project, 'A', joint(['educ']))).state).toBe('withheld');
+    expect(looks).toEqual([]);
   });
 });
 

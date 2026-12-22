@@ -18,15 +18,13 @@ export function runView(run: Run, state: Visibility, result: EstimateResult, hid
     const errors = { term: coef.term, se: coef.se, classicalSe: coef.classicalSe, ...(coef.hc3 && { hc3: { se: coef.hc3.se } }) };
     return state === 'estimate' ? { state: 'estimate', ...errors, estimate: coef.estimate } : { state: 'hidden', ...errors };
   });
-  const fit: FitView =
-    state === 'revealed'
-      ? { state: 'shown', r2: result.r2, adjR2: result.adjR2, f: result.f }
-      : state === 'estimate'
-        ? { state: 'estimate', r2: result.r2, adjR2: result.adjR2 }
-        : { state: 'hidden' };
+  const { r2, adjR2, f, panel } = result;
+  const numbers = { r2, adjR2, ...(panel && { panel: { r2: panel.r2, unitShare: panel.unitShare } }) };
+  const fit: FitView = state === 'revealed' ? { state: 'shown', ...numbers, f } : state === 'estimate' ? { state: 'estimate', ...numbers } : { state: 'hidden' };
   return {
     runId: run.id,
     visibility: state,
+    estimator: result.estimator,
     n: result.n,
     df: result.df,
     rowsLost: result.rowsLost,
@@ -36,6 +34,7 @@ export function runView(run: Run, state: Visibility, result: EstimateResult, hid
     mde: result.mde,
     coefs,
     fit,
+    ...(panel && { panel: { units: panel.units, rowsPerUnit: panel.rowsPerUnit, singletons: panel.singletons, absorbed: panel.absorbed } }),
   };
 }
 
@@ -46,6 +45,8 @@ export function testTerms(run: Run, test: TestRequest): string[] {
     case 'breuschPagan':
     case 'white':
     case 'jarqueBera':
+    case 'hausman':
+      // Rule 5 shows the Hausman test before the look: its statistic has no sign and names no coefficient.
       return [];
     case 'joint':
       return test.terms;
