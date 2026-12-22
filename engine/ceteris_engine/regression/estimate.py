@@ -5,6 +5,7 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 import statsmodels.api as sm
+from scipy.linalg import solve_triangular
 from scipy.sparse.csgraph import connected_components
 from statsmodels.regression.linear_model import RegressionResultsWrapper
 
@@ -15,6 +16,8 @@ from ..contracts import ColumnRecipe, EstimateResult, ModelSpec, TermRecipe
 SELF_FIT = 1 - 1e-8
 # A residual sum of squares this small a share of the total is a perfect fit, within rounding.
 EXACT_FIT = 1e-12
+# A variance this small a share of the largest among the restrictions tested together is zero, within rounding.
+_NO_VARIANCE = 1e-12
 
 
 class Sample(NamedTuple):
@@ -205,7 +208,24 @@ def conclusion(p: float, hc3: dict | None, se: str) -> Conclusion:
 
 
 def wald(results: RegressionResultsWrapper, restrictions: np.ndarray, values: np.ndarray | None = None) -> dict:
-    test = results.f_test(restrictions if values is None else (restrictions, values))
+    """The Wald F that restrictions @ coefficients equal values (zeros when None), under results' SEs. Raises
+    EngineError("bad-request") when their covariance has too low a rank for that many restrictions."""
+    # The same model fitted on an orthonormal basis of its regressors: statsmodels inverts the restrictions' covariance
+    # by a pseudo-inverse, which drops a restriction where regressors differ widely in scale or are nearly collinear.
+    model, kind = results.model, results.cov_type
+    sizes = np.linalg.norm(model.exog, axis=0)
+    regressors, r = np.linalg.qr(model.exog / sizes)
+    basis, mix = np.linalg.qr(solve_triangular(r, (restrictions / sizes).T, trans="T"))
+    fitted = ols(model.endog, regressors, "classical" if kind == "nonrobust" else kind, results.cov_kwds.get("groups"))
+    if np.linalg.matrix_rank(fitted.cov_params(r_matrix=basis.T), rtol=_NO_VARIANCE, hermitian=True) < len(mix):
+        raise EngineError(
+            "bad-request",
+            f"Too few {'clusters' if kind == 'cluster' else 'rows'} tell these terms apart for {kind} SEs to test them "
+            "together, as when several dummies are 1 for the same two clusters only. Test fewer of them together, "
+            "leave some out, or pick another SE type.",
+        )
+    target = np.zeros(len(mix)) if values is None else solve_triangular(mix, values, trans="T")
+    test = fitted.f_test((basis.T, target))
     return {"statistic": float(np.squeeze(test.fvalue)), "p": float(test.pvalue)}
 
 

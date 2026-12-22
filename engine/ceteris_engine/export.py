@@ -58,6 +58,7 @@ import scipy
 import statsmodels
 import statsmodels.api as sm
 from scipy import stats
+from scipy.linalg import solve_triangular
 from statsmodels.stats.diagnostic import het_breuschpagan
 from statsmodels.stats.stattools import jarque_bera
 
@@ -187,7 +188,16 @@ def df(results):
 
 
 def wald(results, matrix, values=None):
-    test = results.f_test(matrix if values is None else (matrix, values))
+    """The Wald F that matrix @ coefficients equal values (zeros when None), under results' SEs. The model is fitted
+    again on an orthonormal basis of its regressors, because statsmodels' pseudo-inverse of the restrictions' covariance
+    drops a restriction where regressors differ widely in scale or are nearly collinear."""
+    model, kind = results.model, results.cov_type
+    sizes = np.linalg.norm(model.exog, axis=0)
+    regressors, r = np.linalg.qr(model.exog / sizes)
+    basis, mix = np.linalg.qr(solve_triangular(r, (matrix / sizes).T, trans="T"))
+    fitted = ols(model.endog, regressors, "classical" if kind == "nonrobust" else kind, results.cov_kwds.get("groups"))
+    target = np.zeros(len(mix)) if values is None else solve_triangular(mix, values, trans="T")
+    test = fitted.f_test((basis.T, target))
     return {"statistic": float(np.squeeze(test.fvalue)), "p": float(test.pvalue)}
 
 
