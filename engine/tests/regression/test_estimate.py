@@ -661,7 +661,7 @@ def test_a_detectable_percentage_too_large_for_a_number_reads_in_log_points_of_t
     assert 2.8 * reference.bse["rate"] > np.log(np.finfo(float).max)
     detects(result, 2.8 * reference.bse["rate"], "level")
     # Told apart from an outcome in levels, whose unit is the same.
-    assert result["mde"]["percentTooLarge"] is True
+    assert result["mde"].get("percentTooLarge") is True
     assert "percentTooLarge" not in estimate(frame, model, focus="rate", small_sample=False)["mde"]
     assert "percentTooLarge" not in estimate(frame, model, focus="z", small_sample=False)["mde"]
     json.dumps(result, allow_nan=False)

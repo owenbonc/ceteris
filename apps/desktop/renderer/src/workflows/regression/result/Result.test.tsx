@@ -127,8 +127,9 @@ describe('Result', () => {
     const { threadId } = await locked();
     showResult(threadId);
     await waitFor(() => {
-      expect(page()).toContain('+0.432 lwage per one more educ · p = 0.032. Rescale educ (for example per 100) to read this as a percentage.');
+      expect(page()).toContain('+0.432 lwage per one more educ · p = 0.032');
     });
+    expect(page()).toContain('p = 0.032. Rescale educ (for example per 100) to read this as a percentage.');
   });
 
   test('5.7: a 0/1 variable of interest reads as its two groups compared, other things equal; before the lock none of it shows', async () => {

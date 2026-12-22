@@ -738,12 +738,12 @@ def test_an_exact_percentage_too_large_for_a_number_is_left_out_beside_its_log_p
     fit = native(frame, "lwage", ["rate", "z", "rate_z"], "HC1")
     assert np.abs(fit.conf_int().loc["rate"]).max() > np.log(np.finfo(float).max)
     result = helper(frame, model, {"kind": "logs", "term": "rate"}, **logs, small_sample=False)
-    assert "exact" not in result and result["percentTooLarge"] is True
+    assert "exact" not in result and result.get("percentTooLarge") is True
     close(result["effect"]["estimate"], 100 * fit.params["rate"])
     assert "percentTooLarge" not in helper(frame, model, {"kind": "logs", "term": "z"}, **logs, small_sample=False)
     request = {"kind": "interaction", "term": "rate", "by": "z", "interaction": "rate_z", "at": [0.0]}
     [effect] = helper(frame, model, request, **logs, small_sample=False)["effects"]
-    assert "exact" not in effect and effect["percentTooLarge"] is True
+    assert "exact" not in effect and effect.get("percentTooLarge") is True
     close(effect["estimate"], fit.params["rate"])
 
 
