@@ -1,7 +1,7 @@
 // The engine inside real Pyodide, in Node: the worker's request loop and the client, without Electron.
 import type { CleanBlock, DatasetMeta, Estimand, Project, RunView, TermRecipe } from '@ceteris/contracts';
 import { requestEnvelope } from '@ceteris/contracts/engine';
-import { addDataset, changeClean, changeTerms, createProject, editEstimand, newEstimand, pickDataset, recordRun, setColumnRecipe, setColumnType, threadOf } from '@ceteris/project';
+import { addDataset, changeClean, changeTerms, createProject, editEstimand, newEstimand, pickDataset, recordRun, setColumnRecipe, setColumnType, setPanel, threadOf } from '@ceteris/project';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -633,6 +633,44 @@ describe('the engine in Pyodide', () => {
     if (!hausman.textbook || 'unavailable' in hausman.textbook) throw new Error('expected the textbook statistic');
     same([hausman.statistic, hausman.textbook.statistic], [9.955297795134998, 28.11890393241346]);
     expect(hausman).toMatchObject({ df: [3, 544], terms: ['expersq', 'married', 'union'], textbook: { df: 3 } });
+  });
+
+  it('starts WAGEPAN’s fixed effects run hidden after a look at pooled OLS on the same equation, until its own reveal (rule 5, P2-3)', async () => {
+    const at = '2026-12-22T00:00:00.000Z';
+    const engineClient = client(noRestore);
+    const { meta } = await engineClient.request('loadSample', { name: 'wagepan' });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    let project = createProject({ id: 'p', name: 'Union wages', track: 'data-first', now: at });
+    project = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at }).project;
+    project = setPanel(project, { dataset: meta.hash, panel: { unit: 'nr', time: 'year' }, now: at }).project;
+    project = newEstimand(project, { threadId: 't', text: 'Do unions raise wages?', dataset: meta.hash, now: at }).project;
+    project = editEstimand(project, { threadId: 't', estimand: { text: 'Do unions raise wages?', outcome: { column: 'lwage' }, focus: { column: 'union' }, unit: 'worker', reading: 'causal', expected: null }, now: at }).project;
+    const regressors = ['expersq', 'married', 'union', 'd81', 'd82', 'd83', 'd84', 'd85', 'd86', 'd87'];
+    for (const [id, estimator] of [['A', { kind: 'ols' }], ['B', { kind: 'fe', unit: 'nr' }]] as const) {
+      const spec = { outcome: 'lwage', regressors, estimator, se: 'cluster' as const, clusterBy: 'nr' };
+      project = recordRun(project, { run: { id, threadId: 't', createdAt: at, spec, pipelineHash, recipeHash, tests: [] }, clean: [], terms: [], n: meta.rows, now: at }).project;
+    }
+    const looks: string[] = [];
+    const bridge = new Bridge({ engine: engineClient, appendLook: ({ runId }) => Promise.resolve(void looks.push(runId)), record: () => Promise.resolve() });
+    const union = (view: RunView) => view.coefs.find((c) => c.term === 'union');
+    await bridge.estimate(project, 'A');
+    expect(union(await bridge.reveal('A'))).toHaveProperty('estimate');
+
+    const hidden = await bridge.estimate(project, 'B');
+    expect(hidden).toMatchObject({ visibility: 'hidden', estimator: 'fe', panel: { units: 545, absorbed: 545 } });
+    expect(hidden.fit).toEqual({ state: 'hidden' });
+    expect(hidden.panel).not.toHaveProperty('unitShare');
+    expect(union(hidden)).toMatchObject({ state: 'hidden' });
+    for (const field of ['estimate', 't', 'p', 'ci', 'conclusion']) expect(union(hidden)).not.toHaveProperty(field);
+    expect((await bridge.test(project, 'B', { kind: 'joint', terms: ['union'] })).state).toBe('withheld');
+    expect(looks).toEqual(['A']);
+
+    const shown = await bridge.reveal('B');
+    const coef = union(shown);
+    expect(coef?.state === 'shown' && coef.estimate).toBeCloseTo(0.08000185534923385, 10);
+    expect(shown.fit).toMatchObject({ state: 'shown', panel: { unitShare: expect.closeTo(0.5547281687248348, 10) as number } });
+    expect((await bridge.test(project, 'B', { kind: 'joint', terms: ['union'] })).state).toBe('shown');
+    expect(looks).toEqual(['A', 'B']);
   });
 
   it('suggests WAGEPAN’s panel and describes it (P2.2)', async () => {
