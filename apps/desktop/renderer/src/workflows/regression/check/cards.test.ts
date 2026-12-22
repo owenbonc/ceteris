@@ -2,7 +2,29 @@
 // cards (criterion 8) and when Why switch is asked (4.3).
 import type { CardState, LogEntry, TestKind, TestView } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
-import { asksWhySwitch, CARDS, cardStatus, DIAGNOSTICS, firstLook, labelIfLocked, openCards, ORDER, REASONING, rejects, type CardId, type Verdicts } from './cards';
+import {
+  asksWhySwitch,
+  CARDS,
+  cardStatus,
+  DIAGNOSTICS,
+  firstLook,
+  labelIfLocked,
+  openCards,
+  openPanelCards,
+  ORDER,
+  PANEL_CARDS,
+  PANEL_GROUPS,
+  PANEL_REASONING,
+  PANEL_TESTS,
+  panelCardStatus,
+  REASONING,
+  rejects,
+  type CardId,
+  type PanelCardId,
+  type PanelContext,
+  type PanelKind,
+  type Verdicts,
+} from './cards';
 
 const STATES: CardState['status'][] = ['not-checked', 'looks-fine', 'violated', 'cant-test', 'reasoned'];
 const UNTESTABLE: CardId[] = ['mlr2', 'mlr4'];
@@ -93,6 +115,133 @@ describe('criterion 8: the cards a lock leaves open', () => {
     expect(openCards({ cards: [], verdicts: { reset: false, breuschPagan: true, white: false }, estimated: true })).toEqual(['mlr2', 'mlr4', 'mlr6']);
     const reasoned = ['mlr2', ...REASONING.map((r) => r.id)].map((card) => ({ card, status: 'reasoned' as const, answers: {} }));
     expect(openCards({ cards: reasoned, verdicts: { reset: true, breuschPagan: false, white: false, jarqueBera: false }, estimated: true })).toEqual([]);
+  });
+});
+
+// P2.2's Check table: which cards each panel estimator has, and what each may read (P2-7, P2-9).
+const KINDS: PanelKind[] = ['fe', 're'];
+const panelContext = (change: Partial<PanelContext> = {}): PanelContext => ({ estimator: 'fe', cards: [], se: 'cluster', n: 4360, estimated: true, ...change });
+const cardsOf = (kind: PanelKind) => PANEL_GROUPS[kind].flatMap((g) => g.cards);
+const reasoned = (ids: string[]): CardState[] => ids.map((card) => ({ card, status: 'reasoned', answers: {} }));
+
+/** Every context the two estimators can be read in, whatever is stored for a card and whatever the tests found. */
+function* everyContext(): Generator<PanelContext> {
+  const ids = [...new Set(KINDS.flatMap((kind) => [...cardsOf(kind), ...Object.values(PANEL_REASONING).flat()]))];
+  for (const estimator of KINDS)
+    for (const se of ['classical', 'cluster'] as const)
+      for (const n of [100, 249, 250, 4360])
+        for (const estimated of [true, false])
+          for (const jarqueBera of [true, false, undefined])
+            for (const hausman of [true, false, 'nothing-to-compare', undefined] as const)
+              for (const status of STATES) yield { estimator, se, n, estimated, jarqueBera, hausman, cards: ids.map((card) => ({ card, status, answers: {} })) };
+}
+
+describe('the cards each estimator has (P2-9)', () => {
+  test('fixed effects: FE.1 to FE.7 and the Hausman card among the Specification ones', () => {
+    expect(PANEL_GROUPS.fe).toEqual([
+      { name: 'Specification', cards: ['fe1', 'fe3', 'hausman'] },
+      { name: 'Sample', cards: ['fe2'] },
+      { name: 'Exogeneity', cards: ['fe4'] },
+      { name: 'Inference', cards: ['fe5', 'fe6', 'fe7'] },
+    ]);
+  });
+
+  test('random effects: RE.3, RE.4 and RE.5 in their places, and no normality card', () => {
+    expect(PANEL_GROUPS.re).toEqual([
+      { name: 'Specification', cards: ['fe1', 're3', 'hausman'] },
+      { name: 'Sample', cards: ['fe2'] },
+      { name: 'Exogeneity', cards: ['re4'] },
+      { name: 'Inference', cards: ['re5', 'fe6'] },
+    ]);
+  });
+
+  test('the tests Check asks for are the ones a card follows: Jarque-Bera on fixed effects alone', () => {
+    expect(PANEL_TESTS.fe).toEqual(['hausman', 'jarqueBera']);
+    expect(PANEL_TESTS.re).toEqual(['hausman']);
+    expect(PANEL_CARDS.hausman.name).toBe('Fixed or random effects');
+  });
+});
+
+describe('an untestable card never shows looks fine (rule 7)', () => {
+  test('FE.1, FE.2, FE.4 and RE.4, whatever is stored and whatever the tests found', () => {
+    for (const c of everyContext())
+      for (const card of ['fe1', 'fe2', 'fe4', 're4'] satisfies PanelCardId[]) expect(['cant-test', 'reasoned']).toContain(panelCardStatus(card, c));
+  });
+
+  test('FE.4 needs its five questions, RE.4 those and the unit effect’s own', () => {
+    const fe4 = PANEL_REASONING.fe4;
+    const re4 = PANEL_REASONING.re4;
+    expect(fe4).toEqual(['fe4-omitted', 'fe4-measurement', 'fe4-bad', 'fe4-feedback', 'fe4-lagged']);
+    expect(re4).toEqual([...fe4, 're4-unit']);
+    expect(panelCardStatus('fe4', panelContext({ cards: reasoned(fe4.slice(1)) }))).toBe('cant-test');
+    expect(panelCardStatus('fe4', panelContext({ cards: reasoned(fe4) }))).toBe('reasoned');
+    expect(panelCardStatus('re4', panelContext({ estimator: 're', cards: reasoned(fe4) }))).toBe('cant-test');
+    expect(panelCardStatus('re4', panelContext({ estimator: 're', cards: reasoned(re4) }))).toBe('reasoned');
+    // The MLR cards ask about other things, so their answers don't carry over.
+    expect(panelCardStatus('fe4', panelContext({ cards: reasoned(['mlr4-omitted', 'mlr4-measurement', 'mlr4-bad', 'mlr4-proxy']) }))).toBe('cant-test');
+  });
+});
+
+describe('the cards the estimate and the SE type decide', () => {
+  test('FE.3 and RE.3 are checked by the estimate itself', () => {
+    for (const card of ['fe3', 're3'] as const) {
+      expect(panelCardStatus(card, panelContext())).toBe('looks-fine');
+      expect(panelCardStatus(card, panelContext({ estimated: false }))).toBe('not-checked');
+    }
+  });
+
+  test('FE.5, RE.5 and FE.6 read handled under clustered SEs and not checked under classical ones, never looks fine or violated', () => {
+    for (const card of ['fe5', 're5', 'fe6'] as const) {
+      expect(panelCardStatus(card, panelContext())).toBe('handled');
+      expect(panelCardStatus(card, panelContext({ se: 'classical' }))).toBe('not-checked');
+      expect(panelCardStatus(card, panelContext({ estimated: false }))).toBe('not-checked');
+    }
+  });
+
+  test('FE.7 is not needed with clustered SEs or 250 rows; otherwise it follows Jarque-Bera', () => {
+    const status = (change: Partial<PanelContext>) => panelCardStatus('fe7', panelContext(change));
+    expect(status({ n: 100, jarqueBera: true })).toBe('looks-fine');
+    expect(status({ se: 'classical', n: 250, jarqueBera: true })).toBe('looks-fine');
+    expect(status({ se: 'classical', n: 249, jarqueBera: true })).toBe('violated');
+    expect(status({ se: 'classical', n: 249, jarqueBera: false })).toBe('looks-fine');
+    // Still waiting for the test, as on MLR.6.
+    expect(status({ n: 100 })).toBe('not-checked');
+  });
+});
+
+describe('the Hausman card follows the robust test (P2-7)', () => {
+  test('on random effects a rejection is violated and none looks fine', () => {
+    expect(panelCardStatus('hausman', panelContext({ estimator: 're', hausman: true }))).toBe('violated');
+    expect(panelCardStatus('hausman', panelContext({ estimator: 're', hausman: false }))).toBe('looks-fine');
+  });
+
+  test('on fixed effects it never reads violated', () => {
+    for (const c of everyContext()) if (c.estimator === 'fe') expect(panelCardStatus('hausman', c)).not.toBe('violated');
+    expect(panelCardStatus('hausman', panelContext({ hausman: true }))).toBe('looks-fine');
+  });
+
+  test('with nothing to compare it can’t be tested, and before an answer it is not checked', () => {
+    for (const estimator of KINDS) {
+      expect(panelCardStatus('hausman', panelContext({ estimator, hausman: 'nothing-to-compare' }))).toBe('cant-test');
+      expect(panelCardStatus('hausman', panelContext({ estimator }))).toBe('not-checked');
+    }
+  });
+
+  test('the verdict is the robust test’s, whatever the textbook statistic beside it says', () => {
+    const view: TestView = { state: 'shown', test: 'hausman', statistic: 0.4, df: [3, 544], p: 0.75, reading: '', textbook: { statistic: 28.12, df: 3, p: 0.000003 }, conclusion: { significant: false, borderline: false } };
+    expect(panelCardStatus('hausman', panelContext({ estimator: 're', hausman: rejects(view) ?? undefined }))).toBe('looks-fine');
+  });
+});
+
+describe('the cards a lock leaves open', () => {
+  test('those not checked and the untestable ones not reasoned through, in reading order; not a handled one', () => {
+    expect(openPanelCards(panelContext({ jarqueBera: true, hausman: true }))).toEqual(['fe1', 'fe2', 'fe4']);
+    expect(openPanelCards(panelContext({ estimator: 're', se: 'classical', hausman: true }))).toEqual(['fe1', 'fe2', 're4', 're5', 'fe6']);
+  });
+
+  test('a Hausman card with nothing to compare is not left open: no reasoning could close it', () => {
+    expect(openPanelCards(panelContext({ jarqueBera: false, hausman: 'nothing-to-compare' }))).not.toContain('hausman');
+    expect(openPanelCards(panelContext({ jarqueBera: false }))).toContain('hausman');
   });
 });
 

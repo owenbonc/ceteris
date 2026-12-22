@@ -1,6 +1,6 @@
 // Check's assumption cards (5.6) as plain data and rules: the catalogue, each card's status, the cards a lock leaves open
 // and what a lock would say (4.3). Statistics and every test's verdict come from the engine.
-import type { CardState, LogEntry, TestKind, TestView } from '@ceteris/contracts';
+import type { CardState, Estimator, LogEntry, SeType, TestKind, TestView } from '@ceteris/contracts';
 import { modelLabel, threadLog, type ModelLabel } from '@ceteris/project';
 import type { Status } from '../../../ui/status';
 
@@ -97,6 +97,96 @@ export function openCards(context: Parameters<typeof cardStatus>[1]): CardId[] {
     const status = cardStatus(card, context);
     return status === 'not-checked' || status === 'cant-test';
   });
+}
+
+/** Fixed and random effects, whose Check lists P2.2's cards in place of the MLR ones. */
+export type PanelKind = Exclude<Estimator['kind'], 'ols'>;
+export type PanelCardId = 'fe1' | 'fe2' | 'fe3' | 'fe4' | 'fe5' | 'fe6' | 'fe7' | 're3' | 're4' | 're5' | 'hausman';
+export type PanelReasoningId = 'fe1' | 'fe2' | 'fe4-omitted' | 'fe4-measurement' | 'fe4-bad' | 'fe4-feedback' | 'fe4-lagged' | 're4-unit';
+/** handled: the SEs clustered by unit allow for a failure, which nothing has tested. */
+export type PanelStatus = Status | 'handled';
+
+export const PANEL_CARDS: Record<PanelCardId, { name: string }> = {
+  fe1: { name: 'FE.1 Linear, with a unit effect' },
+  fe2: { name: 'FE.2 Random sampling' },
+  fe3: { name: 'FE.3 Variation over time' },
+  fe4: { name: 'FE.4 Strict exogeneity' },
+  fe5: { name: 'FE.5 Homoskedasticity' },
+  fe6: { name: 'FE.6 No serial correlation' },
+  fe7: { name: 'FE.7 Normality' },
+  re3: { name: 'RE.3 No perfect collinearity' },
+  re4: { name: 'RE.4 Strict exogeneity, and a unit effect unrelated to the regressors' },
+  re5: { name: 'RE.5 Homoskedasticity' },
+  hausman: { name: 'Fixed or random effects' },
+};
+
+export const PANEL_GROUPS: Record<PanelKind, { name: string; cards: PanelCardId[] }[]> = {
+  fe: [
+    { name: 'Specification', cards: ['fe1', 'fe3', 'hausman'] },
+    { name: 'Sample', cards: ['fe2'] },
+    { name: 'Exogeneity', cards: ['fe4'] },
+    { name: 'Inference', cards: ['fe5', 'fe6', 'fe7'] },
+  ],
+  re: [
+    { name: 'Specification', cards: ['fe1', 're3', 'hausman'] },
+    { name: 'Sample', cards: ['fe2'] },
+    { name: 'Exogeneity', cards: ['re4'] },
+    { name: 'Inference', cards: ['re5', 'fe6'] },
+  ],
+};
+
+/** The tests Check runs on a panel model: the ones its cards follow. */
+export const PANEL_TESTS: Record<PanelKind, ('hausman' | 'jarqueBera')[]> = { fe: ['hausman', 'jarqueBera'], re: ['hausman'] };
+
+const STRICT: PanelReasoningId[] = ['fe4-omitted', 'fe4-measurement', 'fe4-bad', 'fe4-feedback', 'fe4-lagged'];
+/** Each untestable card's questions, saved and reasoned through one by one. RE.4 asks FE.4's, then its own. */
+export const PANEL_REASONING: Record<'fe1' | 'fe2' | 'fe4' | 're4', PanelReasoningId[]> = { fe1: ['fe1'], fe2: ['fe2'], fe4: STRICT, re4: [...STRICT, 're4-unit'] };
+
+export type PanelContext = {
+  estimator: PanelKind;
+  cards: CardState[];
+  se: SeType;
+  n: number;
+  estimated: boolean;
+  /** Whether each test rejects, the Hausman one by its robust test; absent until it answers. */
+  jarqueBera?: boolean;
+  hausman?: boolean | 'nothing-to-compare';
+};
+
+/** A fixed or random effects card's status (P2.2). FE.1, FE.2, FE.4 and RE.4 read only their reasoning (rule 7). */
+export function panelCardStatus(card: PanelCardId, { estimator, cards, se, n, estimated, jarqueBera, hausman }: PanelContext): PanelStatus {
+  switch (card) {
+    case 'fe1':
+    case 'fe2':
+    case 'fe4':
+    case 're4':
+      return PANEL_REASONING[card].every((id) => reasonedStatus(cards, id) === 'reasoned') ? 'reasoned' : 'cant-test';
+    case 'fe3':
+    case 're3':
+      return estimated ? 'looks-fine' : 'not-checked';
+    case 'fe5':
+    case 're5':
+    case 'fe6':
+      return estimated && se === 'cluster' ? 'handled' : 'not-checked';
+    case 'fe7':
+      if (!estimated || jarqueBera === undefined) return 'not-checked';
+      return jarqueBera && se === 'classical' && n < 250 ? 'violated' : 'looks-fine';
+    case 'hausman':
+      if (!estimated || hausman === undefined) return 'not-checked';
+      if (hausman === 'nothing-to-compare') return 'cant-test';
+      // On fixed effects a rejection is consistent with the choice, so only random effects can be violated.
+      return hausman && estimator === 're' ? 'violated' : 'looks-fine';
+  }
+}
+
+/** openCards for a panel model. A Hausman card with nothing to compare isn't open: no reasoning could close it. */
+export function openPanelCards(context: PanelContext): PanelCardId[] {
+  return PANEL_GROUPS[context.estimator]
+    .flatMap((g) => g.cards)
+    .filter((card) => {
+      const status = panelCardStatus(card, context);
+      return status === 'not-checked' || (status === 'cant-test' && card !== 'hausman');
+    });
 }
 
 /** No result of the estimand has been shown yet: its next lock is its first look (4.3). */
