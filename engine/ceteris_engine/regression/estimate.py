@@ -418,10 +418,7 @@ def estimate(
 def _overall_f(f: Fit, se: str, slopes: np.ndarray) -> dict:
     """The Wald F of every slope under the model's SEs, or why the clusters give none."""
     if refusal := too_few_clusters(f.model, slopes, f.sample.groups if se == "cluster" else None):
-        return {
-            "kind": refusal.kind,
-            "unavailable": NO_OVERALL_F,
-        }
+        return {"kind": refusal.kind, "unavailable": NO_OVERALL_F}
     overall = wald(f.model, slopes)
     return {
         "stat": overall["statistic"],
