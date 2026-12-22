@@ -9,9 +9,9 @@ export const logEntry = z.discriminatedUnion('type', [
   z.strictObject({ ...at, type: z.literal('datasetAdded'), dataset: sha256, name: id, overlaps: z.array(overlap) }),
   // from: the estimand Ask on another dataset copied.
   z.strictObject({ ...at, type: z.literal('estimandCreated'), threadId: id, dataset: sha256.nullable(), from: id.optional() }),
-  // The estimand's page came to hold its question, outcome and variable of interest, or, once it had, the outcome or the
-  // variable of interest changed (null: cleared). Its marking reads when they were set, as they stand (5.4).
-  z.strictObject({ ...at, type: z.literal('estimandDefined'), threadId: id, outcome: variableRef.nullable(), focus: variableRef.nullable() }),
+  // The outcome or the variable of interest as changed on the estimand's page (null: none), with whether its question is
+  // written; also logged when the question is first written or emptied. Its marking reads when they were set (5.4).
+  z.strictObject({ ...at, type: z.literal('estimandDefined'), threadId: id, question: z.boolean(), outcome: variableRef.nullable(), focus: variableRef.nullable() }),
   // An estimand picks or changes its dataset on its page, before its first estimate.
   z.strictObject({ ...at, type: z.literal('datasetPicked'), threadId: id, dataset: sha256 }),
   z.strictObject({

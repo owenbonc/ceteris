@@ -179,6 +179,7 @@ function fakeEngine(built: Record<string, string[]>) {
     helper: (payload) => {
       helperRecipes.push(payload.recipes);
       if (payload.helper.kind === 'gap') return { kind: 'gap', of: 'female', at: 'educ', effect: { estimate: secret(), se: 0.5, ci: [secret(), secret()] } };
+      if (payload.helper.kind === 'logs') return { kind: 'logs', form: 'log-level', effect: { estimate: secret(), se: 0.5, ci: [secret(), secret()] }, percentTooLarge: true };
       if (payload.helper.kind === 'interaction') {
         const effect = (at: number) => ({ at, estimate: secret(), se: 0.5, ci: [secret(), secret()] as [number, number], exact: { estimate: secret(), se: secret(), ci: [secret(), secret()] as [number, number] } });
         return { kind: 'interaction', form: 'log-level', effects: [effect(0), effect(1)] };
@@ -303,6 +304,11 @@ describe('the bridge before a run is revealed', () => {
     const project = makeProject([makeRun('A')], { focus: { term: '4' } });
     expect((await bridge.estimate(project, 'A')).gap).toEqual({ term: 'educ_female', of: 'female', at: 'educ' });
     expect(await bridge.helper(project, 'A', { kind: 'gap', term: 'educ_female' })).toEqual({ state: 'withheld', kind: 'gap', terms: ['educ_female'] });
+  });
+
+  it('withholds that a log reading’s percentage is too large, which would say the hidden result is huge (P2.1)', async () => {
+    const { bridge } = setup();
+    expect(await bridge.helper(makeProject([makeRun('A')]), 'A', { kind: 'logs', term: 'leduc' })).toEqual({ state: 'withheld', kind: 'logs', terms: ['leduc'] });
   });
 
   it('withholds a nested test whose runs differ by a term built from the focus, whichever run it is asked on', async () => {
