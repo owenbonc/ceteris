@@ -828,7 +828,8 @@ describe('the working copy', () => {
     expect(await invoke('project:restore', { projectId: 'p1' })).toMatchObject({ project, path: null, log: entries });
   });
 
-  it('already kept apart doesn’t stop an open when it can’t be removed, nor open in place of a file when that open stops midway', async () => {
+  /** A crashed copy of returns.ctrs named Wages, already kept apart when a colleague's file was opened, left again. */
+  async function leftAgain() {
     const { project } = await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
@@ -843,22 +844,38 @@ describe('the working copy', () => {
     await invoke('project:open', { path: other, groupId: null, versions });
     await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
     await cp(crash, stale, { recursive: true });
-
     main = handlers();
-    let release = removalsFail('p1', 'recipe.json');
-    // Held open, the copy's recipe can't be replaced either.
-    const freeDisk = writesFail(path.join(stale, 'recipe.json'));
-    await expect(invoke('project:open', { path: other, groupId: null, versions })).rejects.toThrow('no space left');
-    freeDisk();
-    release();
-    expect((await invoke('project:open', { path: other, groupId: null, versions })).project.name).toBe('Returns to education');
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    return { file, other, stale };
+  }
 
-    await cp(crash, stale, { recursive: true });
-    main = handlers();
-    release = removalsFail('p1', 'recipe.json');
-    await expect(invoke('project:open', { path: other, groupId: null, versions })).resolves.toMatchObject({ project: { name: 'Returns to education' }, path: other, warnings: [KEPT.replace('Returns to education', 'Wages')] });
+  it('already kept apart doesn’t stop another file from opening when it can’t be removed', async () => {
+    const { other } = await leftAgain();
+    removalsFail('p1', 'recipe.json');
+    await expect(invoke('project:open', { path: other, groupId: null, versions })).resolves.toMatchObject({
+      project: { name: 'Returns to education' },
+      path: other,
+      warnings: [KEPT.replace('Returns to education', 'Wages')],
+    });
+  });
+
+  it.each([
+    ['recipe.json', 'other'],
+    ['where.json', 'file'],
+  ] as const)('already kept apart never opens in place of a file when the app stops as it unpacks over it, at %s', async (name, opens) => {
+    const paths = await leftAgain();
+    const release = removalsFail('p1', 'recipe.json');
+    // From this write on nothing on disk changes, as if the app had been killed.
+    vi.mocked(rename).mockImplementation((from, to) => {
+      if (to !== path.join(paths.stale, name)) return fs.rename(from, to);
+      vi.mocked(rm).mockRejectedValue(new Error('killed'));
+      return Promise.reject(new Error('killed'));
+    });
+    await expect(invoke('project:open', { path: paths.other, groupId: null, versions })).rejects.toThrow('killed');
+    vi.mocked(rename).mockImplementation(fs.rename);
     release();
+    main = handlers();
+    await renamedElsewhere(paths[opens], 'Newer');
+    expect((await invoke('project:open', { path: paths[opens], groupId: null, versions })).project.name).toBe('Newer');
   });
 
   it('keeps one copy apart when a move stopped midway is redone', async () => {
