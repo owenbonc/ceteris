@@ -65,8 +65,18 @@ export function workingCopies(userData: string) {
     project,
     /** The path of the copy's .ctrs file, null until its first save. */
     linked,
-    /** recipe.json goes after the data, log and results, so a working copy without it was never finished and is ignored. */
-    exists: (projectId: string) => stat(file(projectId, 'recipe.json')).then(() => true, () => false),
+    /**
+     * recipe.json goes after the data, log and results, so a working copy without it was never finished and is ignored.
+     * Only a missing file is no copy: any other error is thrown, so a copy is never written over unseen.
+     */
+    exists: (projectId: string) =>
+      stat(file(projectId, 'recipe.json')).then(
+        () => true,
+        (error: unknown) => {
+          if (isMissing(error)) return false;
+          throw new Error('Ceteris couldn’t read its own copy of this project, so it changed nothing. Try again.', { cause: error });
+        },
+      ),
 
     async create(created: Project): Promise<void> {
       await mkdir(path.join(dir(created.id), 'data'), { recursive: true });

@@ -329,8 +329,10 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
           }
           const changed = await renamed(await readFile(entry.path), name);
           if (changed.project.id !== projectId) throw new Error('That file holds another project now, so Ceteris won’t rename it.');
+          // Asked before the file is written, so a copy that can't be checked leaves both names as they were.
+          const copied = await working.exists(projectId);
           await writeAtomic(entry.path, changed.bytes);
-          if (await working.exists(projectId)) await working.write(renameProject(await working.project(projectId), name));
+          if (copied) await working.write(renameProject(await working.project(projectId), name));
           return changed.project;
         });
         await library.wrote(next);

@@ -18,7 +18,7 @@ vi.mock('electron', () => ({ ipcMain: {}, dialog, shell }));
 // hold a read to interleave two jobs.
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>();
-  return { ...fs, rename: vi.fn(fs.rename), readFile: vi.fn(fs.readFile), rm: vi.fn(fs.rm) };
+  return { ...fs, rename: vi.fn(fs.rename), readFile: vi.fn(fs.readFile), rm: vi.fn(fs.rm), stat: vi.fn(fs.stat) };
 });
 const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
 
@@ -70,6 +70,7 @@ import pandas
 const fallback = "# Ceteris couldn't write this script: the engine stopped.\n# Ceteris ran Python 3.14.2 with these libraries:\n#     pip install other\n";
 
 const KEPT = '“Returns to education” had changes in Ceteris that this file doesn’t, so Ceteris kept them as a separate project with no file, in the sidebar under the same name.';
+const UNCHECKED = 'Ceteris couldn’t read its own copy of this project, so it changed nothing. Try again.';
 const EARLIER = 'This project was saved by an earlier build of Ceteris and can’t be opened in this one.';
 // results.json as an earlier build wrote it, before the estimate named its 0/1 regressors.
 const earlierResults = () => JSON.stringify({ A: { result: { ...results.result, binary: undefined }, tests: [] } });
@@ -126,6 +127,16 @@ function removalsFail(id: string, name: 'recipe.json' | 'where.json') {
   const held = path.join(userData, 'working', id, name);
   vi.mocked(rm).mockImplementation((target, options) => (target === held ? Promise.reject(Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' })) : fs.rm(target, options)));
   return () => vi.mocked(rm).mockImplementation(fs.rm);
+}
+/** The next check for a project's working copy fails as a failing disk does, once. */
+function checkFails(id: string) {
+  const recipe = path.join(userData, 'working', id, 'recipe.json');
+  let failed = false;
+  vi.mocked(stat).mockImplementation(((target: string) => {
+    if (target !== recipe || failed) return fs.stat(target);
+    failed = true;
+    return Promise.reject(Object.assign(new Error('EIO: i/o error, stat'), { code: 'EIO' }));
+  }) as typeof stat);
 }
 /** The project's file changed outside Ceteris's folder, as on another computer. */
 async function renamedElsewhere(file: string, name: string) {
@@ -810,6 +821,27 @@ describe('the working copy', () => {
     freeDisk();
     expect(await invoke('project:recoverable')).toMatchObject([{ projectId: 'p1' }]);
     expect(await invoke('project:restore', { projectId: 'p1' })).toMatchObject({ path: file, log: [...entries, look] });
+  });
+
+  it('with unsaved work is never unpacked over when the disk can’t say whether it is there, and restores once it can', async () => {
+    const { entries } = await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    const look: LogEntry = { type: 'look', at: at(9), runId: 'A', threadId: 't1' };
+    await invoke('project:appendLog', { projectId: 'p1', entries: [look] });
+    const copy = () => Promise.all(['recipe.json', 'where.json', 'log.jsonl', 'results.json'].map((name) => readFile(path.join(userData, 'working', 'p1', name))));
+    const before = await copy();
+
+    main = handlers();
+    checkFails('p1');
+    await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toThrow(UNCHECKED);
+    expect(projects.isOpen()).toBe(false);
+    expect(await copy()).toEqual(before);
+    expect(await invoke('project:open', { path: file, groupId: null, versions })).toMatchObject({
+      log: [...entries, look],
+      warnings: ['Ceteris restored the changes made to this project before it last closed unexpectedly.'],
+    });
   });
 
   it('of a project with no file survives a failed open of a file holding the same, still with no file', async () => {
@@ -1558,6 +1590,19 @@ describe('renaming a project that isn’t open', () => {
     main = handlers();
     await invoke('project:rename', { projectId: 'p1', name: 'Wages' });
     expect((await invoke('project:restore', { projectId: 'p1' })).project.name).toBe('Wages');
+  });
+
+  it('changes nothing when the disk can’t say whether a crash left a working copy, so the file and the copy never differ in name', async () => {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    main = handlers();
+    checkFails('p1');
+    await expect(invoke('project:rename', { projectId: 'p1', name: 'Wages' })).rejects.toThrow(UNCHECKED);
+    expect(await nameIn(file)).toBe('Returns to education');
+    expect(await invoke('project:recent')).toMatchObject([{ name: 'Returns to education' }]);
+    expect((await invoke('project:restore', { projectId: 'p1' })).project.name).toBe('Returns to education');
   });
 
   it('is refused when a restore of the project gets there first', async () => {
