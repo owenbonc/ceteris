@@ -2,7 +2,7 @@ import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock
 import { EngineError, type Bridge, type Restore } from '@ceteris/engine-bridge';
 import { confirmCard, estimandMarking, lastLock, locks, modelLabel, threadLog, threadOf } from '@ceteris/project';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { unzipSync } from 'fflate';
@@ -119,6 +119,7 @@ function fakeMain() {
   const listeners = new Map<AppEvent, (payload: unknown) => void>();
   let closing: Error | null = null;
   let writing: Error | null = null;
+  let settingsFailures: (Error | null)[] = [];
   let opensWith: string[] = [];
   let picked: string | null = null;
   // The files the operating system asked to open, by request id, as main keeps them.
@@ -133,9 +134,12 @@ function fakeMain() {
     switch (channel) {
       case 'settings:get':
         return settings;
-      case 'settings:set':
+      case 'settings:set': {
+        const failure = settingsFailures.shift();
+        if (failure) throw failure;
         settings = input;
         return undefined;
+      }
       case 'sidebar:get':
         return { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } };
       case 'sidebar:set':
@@ -282,6 +286,10 @@ function fakeMain() {
     /** Every project:write fails with error from now on, as on a disk too full for recipe.json but not for log lines. */
     writesFail(error: Error | null) {
       writing = error;
+    },
+    /** How the next writes of the settings end, in turn: null goes through, an error fails that write. */
+    settingsWrites(...ends: (Error | null)[]) {
+      settingsFailures = ends;
     },
     /** Holds the answers to matching calls until the returned function is called, which fails them when given an error. */
     hold(channel: Channel, when: (input: Record<string, unknown>) => boolean) {
@@ -1892,6 +1900,61 @@ describe('the library and settings', () => {
     expect(main.sent('settings:set')).toEqual([{ explanations: 'detailed', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} }]);
   });
 
+  describe('when a write of the settings fails', () => {
+    const full = new Error('The disk is full.');
+    /** Changes the sidebar’s width and then the explanations at once; fails: which of the two writes fail. */
+    async function twice(...fails: [boolean, boolean]) {
+      main.storesSettings(stored);
+      store.useTipsDone();
+      await vi.waitFor(() => {
+        expect(store.useSettings()).toEqual(stored);
+      });
+      main.settingsWrites(...fails.map((fail) => (fail ? full : null)));
+      const changes = await Promise.allSettled([store.actions.setSettings({ sidebarWidth: 320 }), store.actions.setSettings({ explanations: 'detailed' })]);
+      expect(changes.map((c) => c.status === 'rejected')).toEqual(fails);
+    }
+
+    it('puts back what was on screen, and tells the caller', async () => {
+      main.storesSettings(stored);
+      main.settingsWrites(full);
+      const change = store.actions.setSettings({ sidebarWidth: 320 });
+      await expect(change).rejects.toThrow('The disk is full.');
+      expect(store.useSettings()).toEqual(stored);
+    });
+
+    it('shows what a later change saved on top of it', async () => {
+      await twice(true, false);
+      expect(main.sent('settings:set').at(-1)).toEqual({ ...stored, sidebarWidth: 320, explanations: 'detailed' });
+      expect(store.useSettings()).toEqual({ ...stored, sidebarWidth: 320, explanations: 'detailed' });
+    });
+
+    it('goes back to the change before it, which was saved', async () => {
+      await twice(false, true);
+      expect(store.useSettings()).toEqual({ ...stored, sidebarWidth: 320 });
+    });
+
+    it('goes back past an earlier change that wasn’t saved either', async () => {
+      await twice(true, true);
+      expect(store.useSettings()).toEqual(stored);
+    });
+
+    it('leaves a later change on screen while its own write is still to come', async () => {
+      main.storesSettings(stored);
+      store.useTipsDone();
+      await vi.waitFor(() => {
+        expect(store.useSettings()).toEqual(stored);
+      });
+      const release = main.hold('settings:set', (input) => input.explanations === 'detailed');
+      main.settingsWrites(full);
+      const first = store.actions.setSettings({ sidebarWidth: 320 });
+      const second = store.actions.setSettings({ explanations: 'detailed' });
+      await expect(first).rejects.toThrow('The disk is full.');
+      expect(store.useSettings()).toEqual({ ...stored, sidebarWidth: 320, explanations: 'detailed' });
+      release();
+      await second;
+    });
+  });
+
   it('keeps every tip retired and the Explanations flip when they come close together, writing each tip once', async () => {
     expect(store.useTipsDone()).toBeNull();
     await vi.waitFor(() => {
@@ -2252,9 +2315,8 @@ const underRule = (recorded: Recorded[string] | undefined) => {
 };
 const isRefit = (type: string, payload: Record<string, unknown>) => type === 'estimate' && payload.smallSample === true;
 
-describe('results.json once the small-sample rule switches on', () => {
+describe('on main’s own project handlers', () => {
   let userData: string;
-  const working = async () => JSON.parse(await readFile(path.join(userData, 'working', session().project.id, 'results.json'), 'utf8')) as Recorded;
   beforeEach(async () => {
     userData = await mkdtemp(path.join(tmpdir(), 'ceteris-store-'));
     const { handlers } = projectFiles({ userData, window: () => null, version: '0.1.0' });
@@ -2262,6 +2324,30 @@ describe('results.json once the small-sample rule switches on', () => {
     vi.stubGlobal('window', { ceteris: { ...main.api, invoke } });
   });
   afterEach(() => rm(userData, { recursive: true, force: true }));
+
+  it('saves and closes the project still open after a Save As that failed once its file was written (5.11)', async () => {
+    await ready();
+    const first = path.join(userData, 'returns.ctrs');
+    dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: first });
+    await store.actions.saveProject(false);
+    const { project } = session();
+    // A folder where the list's temporary file goes makes every write of the list fail.
+    const blocked = path.join(userData, '.projects.json.tmp');
+    await mkdir(blocked);
+    dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: path.join(userData, 'again.ctrs') });
+    await expect(store.actions.saveProject(true)).rejects.toThrow('Ceteris wrote again.ctrs, but couldn’t add it to its list of projects');
+    await rmdir(blocked);
+    expect(session()).toMatchObject({ project, path: first });
+
+    await store.actions.renameProject('Wages');
+    await store.actions.saveProject(false);
+    await store.actions.closeProject();
+    expect(store.useSession()).toBeNull();
+    await store.actions.openProject(first);
+    expect(session().project).toMatchObject({ id: project.id, name: 'Wages' });
+  });
+
+  const working = async () => JSON.parse(await readFile(path.join(userData, 'working', session().project.id, 'results.json'), 'utf8')) as Recorded;
 
   it('refits the estimand’s earlier runs and runs their tests again under it, so no test predates the rule (5.11, rule 10)', async () => {
     const threadId = await ready();

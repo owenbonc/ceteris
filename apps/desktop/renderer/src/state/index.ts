@@ -202,8 +202,11 @@ function reader<T>(read: () => Promise<T>): () => Promise<T> {
       throw error;
     }));
 }
+// The settings main last read or saved, which a change it fails to save goes back to.
+let settingsSaved: Settings | null = null;
 const readSettings = reader(async () => {
   const settings = await api().invoke('settings:get');
+  settingsSaved = settings;
   set({ settings });
   return settings;
 });
@@ -782,7 +785,8 @@ export const actions = {
   },
 
   /**
-   * Takes the change at once onto the settings as they are now, so changes close together all stick, then saves it.
+   * Takes the change at once onto the settings as they are now, so changes close together all stick, then saves it; one
+   * main fails to save goes back, unless a later change is on top of it, whose own write decides.
    * Waits for the settings to be read, reading them again after a failed read, so the defaults never overwrite them.
    */
   async setSettings(change: Partial<Settings> | ((now: Settings) => Partial<Settings>)): Promise<void> {
@@ -791,7 +795,15 @@ export const actions = {
     const now = state.settings ?? read;
     const settings = { ...now, ...(typeof change === 'function' ? change(now) : change) };
     set({ settings });
-    await queuedSettings(() => api().invoke('settings:set', settings));
+    try {
+      await queuedSettings(async () => {
+        await api().invoke('settings:set', settings);
+        settingsSaved = settings;
+      });
+    } catch (error) {
+      if (state.settings === settings) set({ settings: settingsSaved });
+      throw error;
+    }
   },
 
   /** Retires a how-to hint when its action first happens; retiring it again, or before the settings are read, does nothing. */
