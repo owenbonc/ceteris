@@ -14,10 +14,8 @@ import {
   type DatasetStep,
   type Estimand,
   type EstimandStep,
-  type Estimator,
   type LogEntry,
   type ModelSpec,
-  type Panel,
   type Project,
   type Run,
   type TermRecipe,
@@ -25,12 +23,14 @@ import {
   type Thread,
   type VariableRef,
 } from '@ceteris/contracts';
-import { appMade, panelAt } from './history';
-import { seStart, type ModelDraft, type SeChoice } from './panel';
-import { columnName, refOf, sameRef, termNames, variableName } from './variables';
+import { appMade } from './history';
+import { ESTIMATORS, unitChanged, unitOf } from './panel';
+import { datasetOf, sameValue, unchanged, updateDataset, type Change } from './project';
+import { columnName, frameOf, refOf, sameRef, specNow, termNames } from './variables';
 
-export { builtFrom, columnName, columnRecipes, datasetColumns, hiddenFrom, refOf, sameRef, termNames, variableName, type BuiltColumn } from './variables';
-export { panelNow, seStart, specToEstimate, type DraftSpec, type ModelDraft, type SeChoice } from './panel';
+export { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, hiddenFrom, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
+export { datasetOf, sameValue, type Change } from './project';
+export { panelNow, seStart, setPanel, specToEstimate, startingModel, type DraftSpec, type ModelDraft, type SeChoice } from './panel';
 export { datasetLabel, projectStage, projectSummary } from './summary';
 export {
   appMade,
@@ -47,31 +47,12 @@ export {
   type ReportedResult,
 } from './history';
 
-/** An operation's result: the project's next state and the log entries to append for it. */
-export type Change = { project: Project; entries: LogEntry[] };
-
-const unchanged = (project: Project): Change => ({ project, entries: [] });
 const withStep = <T extends string>(steps: T[], step: T): T[] => (steps.includes(step) ? steps : [...steps, step]);
-
-/** Whether two JSON values are equal, whatever order their objects' keys come in. */
-export function sameValue(a: unknown, b: unknown): boolean {
-  const sorted = (_key: string, value: unknown): unknown =>
-    value !== null && typeof value === 'object' && !Array.isArray(value)
-      ? Object.fromEntries(Object.entries(value).sort(([x], [y]) => (x < y ? -1 : 1)))
-      : value;
-  return JSON.stringify(a, sorted) === JSON.stringify(b, sorted);
-}
 
 export function threadOf(project: Project, threadId: string): Thread {
   const thread = project.threads.find((t) => t.id === threadId);
   if (!thread) throw new Error(`The project has no estimand ${threadId}.`);
   return thread;
-}
-
-export function datasetOf(project: Project, hash: string): Dataset {
-  const dataset = project.datasets.find((d) => d.meta.hash === hash);
-  if (!dataset) throw new Error(`The project has no dataset ${hash}.`);
-  return dataset;
 }
 
 function runOf(project: Project, threadId: string, runId: string): Run {
@@ -88,11 +69,6 @@ const updateThread = (project: Project, threadId: string, update: (thread: Threa
 const updateRun = (project: Project, runId: string, update: (run: Run) => Run): Project => ({
   ...project,
   runs: project.runs.map((r) => (r.id === runId ? update(r) : r)),
-});
-
-const updateDataset = (project: Project, hash: string, update: (dataset: Dataset) => Dataset): Project => ({
-  ...project,
-  datasets: project.datasets.map((d) => (d.meta.hash === hash ? update(d) : d)),
 });
 
 /** Whether the estimand has a run, which fixes its dataset, outcome, variable of interest, reading and expected sign (5.4). */
@@ -438,22 +414,6 @@ export function setSource(project: Project, { dataset, source }: { dataset: stri
   });
 }
 
-/**
- * Declares the dataset's panel, changes it, or with null removes it (P2.2), in loaded-file names, so a Rename leaves it
- * as it is. Every estimand on the dataset shares it, and a run keeps the unit it was estimated with.
- */
-export function setPanel(project: Project, { dataset, panel, now }: { dataset: string; panel: Panel | null; now: string }): Change {
-  const own = datasetOf(project, dataset);
-  if (sameValue(own.panel, panel)) return unchanged(project);
-  if (panel) {
-    if (panel.unit === panel.time) throw new Error('The unit and the time are two different columns.');
-    for (const name of [panel.unit, panel.time]) {
-      if (name !== null && !own.meta.columns.some((c) => c.name === name)) throw new Error(`The dataset has no column ${name}.`);
-    }
-  }
-  return { project: updateDataset(project, dataset, (d) => ({ ...d, panel })), entries: [{ type: 'panelChange', at: now, dataset, panel }] };
-}
-
 const withoutDescription = ({ description: _description, ...column }: ColumnMeta): ColumnMeta => column;
 
 /** A column's plain-English description (5.1); an empty one removes it. Changes no data and no run. */
@@ -587,9 +547,6 @@ export function editEstimand(project: Project, { threadId, estimand, now }: { th
 
 const sortedRows = (spec: ModelSpec) => [...(spec.excludeRows ?? [])].sort((a, b) => a - b);
 const asSet = (values: readonly (string | number)[] = []) => JSON.stringify([...values].sort());
-const ESTIMATORS: Record<Estimator['kind'], string> = { ols: 'pooled OLS', fe: 'fixed effects', re: 'random effects' };
-const unitOf = ({ estimator }: ModelSpec) => (estimator.kind === 'ols' ? null : estimator.unit);
-const seChoice = (spec: ModelSpec): SeChoice => (spec.se === 'cluster' ? { se: spec.se, clusterBy: spec.clusterBy } : { se: spec.se });
 const seLabel = (spec: ModelSpec) => (spec.se === 'cluster' ? `clustered by ${spec.clusterBy}` : spec.se);
 
 type ModelKey = Pick<Run, 'threadId' | 'spec' | 'pipelineHash' | 'recipeHash'>;
@@ -670,13 +627,6 @@ export function claimRun(project: Project, { runId, n, now }: { runId: string; n
 
 const plural = (count: number, word: string) => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
 
-/** The dataset as the run's snapshots built it: its Clean pipeline and term recipes then. */
-export const frameOf = (project: Project, dataset: Dataset, run: Run): Dataset => ({
-  ...dataset,
-  clean: project.pipelines[run.pipelineHash] ?? dataset.clean,
-  terms: project.recipes[run.recipeHash] ?? dataset.terms,
-});
-
 /**
  * Named by what changed from its parent, under its own names, for example "+ tenure, tenursq" or "SE: HC3" (5.10); a
  * first run by its terms. A new name for a name the parent reads, in Clean or of a built variable, is "Renamed", and a
@@ -722,15 +672,6 @@ export function runName(project: Project, run: Run): string {
   return changes.join('; ') || terms;
 }
 
-/** A run's name for a variable under the dataset's names as they stand: renamed since the run, in Clean or as a built variable, by its new name. */
-function nameNow(project: Project, dataset: Dataset, run: Run): (name: string) => string {
-  const { clean, terms } = frameOf(project, dataset, run);
-  return (name) => {
-    const ref = refOf(name, dataset.meta.columns, clean, terms);
-    return (ref && variableName(ref, dataset.clean, dataset.terms)) ?? name;
-  };
-}
-
 /** The enabled blocks that work on rows, without their ids, each column named as loaded. */
 const rowsWork = (dataset: Dataset) => rowWork(dataset, dataset.clean).flatMap(({ id: _id, ...block }) => (block.enabled ? [block] : []));
 
@@ -757,13 +698,8 @@ function recipesRead(dataset: Dataset, names: string[]): Record<string, unknown>
  */
 export function changedSince(project: Project, dataset: Dataset, run: Run, spec: ModelSpec): { equation: boolean; data: boolean } {
   const since = snapshotsSince(project, dataset, run, spec);
-  const unit = unitOf(run.spec);
-  return { ...since, data: since.data || (unit !== null && loadedColumn(project, dataset, run, unit) !== dataset.panel?.unit) };
+  return { ...since, data: since.data || unitChanged(project, dataset, run) };
 }
-
-/** The loaded column a run calls name, or undefined when no loaded column has it. */
-const loadedColumn = (project: Project, dataset: Dataset, run: Run, name: string) =>
-  dataset.meta.columns.find((c) => columnName(c.name, frameOf(project, dataset, run).clean) === name)?.name;
 
 /** changedSince whatever panel is declared now, since a declaration never changes which model a run is (P2.2). */
 function snapshotsSince(project: Project, dataset: Dataset, run: Run, spec: ModelSpec): { equation: boolean; data: boolean } {
@@ -804,35 +740,6 @@ export function sameModel(project: Project, seen: Run, run: Run): boolean {
   if (!sameValue(seenNow.estimator, run.spec.estimator) || cluster(seenNow) !== cluster(run.spec)) return false;
   const since = snapshotsSince(project, frame, seen, { ...seenNow, outcome: run.spec.outcome, regressors: run.spec.regressors });
   return !since.equation && !since.data;
-}
-
-/** The run's spec under the dataset's names as they stand: its outcome, terms, cluster and unit columns renamed since by their new names. */
-export function specNow(project: Project, dataset: Dataset, run: Run): ModelSpec {
-  const now = nameNow(project, dataset, run);
-  const { estimator } = run.spec;
-  const spec = {
-    ...run.spec,
-    outcome: now(run.spec.outcome),
-    regressors: run.spec.regressors.map(now),
-    estimator: estimator.kind === 'ols' ? estimator : { ...estimator, unit: now(estimator.unit) },
-  };
-  return spec.se === 'cluster' ? { ...spec, clusterBy: now(spec.clusterBy) } : spec;
-}
-
-/**
- * What the estimand's next model starts from beside its equation, run being the one on screen, which it grows from
- * (P2.2). estimator: null on a panel until the user has chosen one there, which an OLS run made before the panel was
- * declared doesn't say. Another estimator chosen later starts from seStart again.
- */
-export function startingModel(project: Project, log: LogEntry[], dataset: Dataset, run: Run | null): Pick<ModelDraft, 'estimator' | 'se'> {
-  const start = seStart(dataset);
-  const kind = run?.spec.estimator.kind;
-  if (!dataset.panel) return { estimator: 'ols', se: run && kind === 'ols' ? seChoice(specNow(project, dataset, run)) : start };
-  const declared = run && panelAt(log, dataset.meta.hash, run.id);
-  if (!run || kind === undefined || (kind === 'ols' && !declared)) return { estimator: null, se: start };
-  // SEs clustered by the unit follow the declaration; a pooled OLS model clustered by another column keeps the user's.
-  const byUnit = run.spec.se === 'cluster' && (kind !== 'ols' || loadedColumn(project, dataset, run, run.spec.clusterBy) === declared?.unit);
-  return { estimator: kind, se: byUnit ? start : seChoice(specNow(project, dataset, run)) };
 }
 
 /**
