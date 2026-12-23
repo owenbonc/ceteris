@@ -10,7 +10,7 @@ from exact import SE_TYPES, Design, Exact, designs, far_designs, few_cluster_des
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression.estimate import estimate, ols, wald
-from ceteris_engine.regression.wald import Ols, combined, no_f, wald_f
+from ceteris_engine.regression.wald import Ols, combined, no_f, orthonormal, wald_f
 
 # Every F given is this close to the exact one: relative, or absolute for an F below 1.
 TOLERANCE = 1e-5
@@ -157,6 +157,18 @@ def test_a_model_of_over_a_thousand_coefficients_fits_whatever_its_number_of_row
     fit = (script if name == "script" else {"ols": ols})["ols"](rng.normal(size=3073), x, "classical", None)
     assert np.abs(fit.basis.T @ fit.basis - np.eye(1100)).max() < 1e-12
     assert np.abs(fit.basis @ fit.triangle - x).max() < 1e-12
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("rows", [10_000, 100_000])
+def test_the_basis_holds_the_regressors_to_a_doubles_precision_whatever_the_number_of_rows(script, name, rows):
+    """Dummies in order, where the QR of all rows at once, or of 1,024, or of the blocks' triangles, loses digits."""
+    group = np.minimum(np.arange(rows) // 38, 3)
+    x = np.column_stack([np.ones(rows), group == 1, (group == 1) + (group == 2) / 2**26, group == 3])
+    basis, triangle, _, means = (script if name == "script" else {"orthonormal": orthonormal})["orthonormal"](x)
+    centered = x - means
+    lost = np.linalg.norm(centered - basis @ triangle, axis=0) / np.linalg.norm(centered, axis=0)
+    assert lost.max() < 4e-15
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
