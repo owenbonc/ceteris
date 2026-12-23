@@ -84,18 +84,26 @@ class Ols(NamedTuple):
         return 1 - (1 - self.r2) * (n - 1) / (n - k)
 
 
+def refined(
+    y: np.ndarray, basis: np.ndarray, columns: np.ndarray, triangle: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Least squares of y on columns, which are basis @ triangle but for rounding: y's coefficients on the basis, and
+    the residuals."""
+    effects, residuals = np.zeros(len(triangle)), y
+    # The second pass refines the fit against the columns themselves, or the first's rounding shows in the residuals.
+    for _ in range(2):
+        effects = effects + basis.T @ residuals
+        residuals = y - columns @ solve_triangular(triangle, effects)
+    return effects, residuals
+
+
 def ols(y: np.ndarray, x: np.ndarray, se: str, groups: np.ndarray | None) -> Ols:
     """Least squares of y on x, the constant first, on an orthonormal basis of x."""
     y, x = np.asarray(y, dtype=float), np.asarray(x, dtype=float)
     basis, triangle, condition, means = orthonormal(x)
-    centered = x - means
     level = y.mean()
     y = y - level
-    effects, residuals = np.zeros(x.shape[1]), y
-    # The second pass refines the fit against the regressors themselves, or the first's rounding shows in the residuals.
-    for _ in range(2):
-        effects = effects + basis.T @ residuals
-        residuals = y - centered @ solve_triangular(triangle, effects)
+    effects, residuals = refined(y, basis, x - means, triangle)
     triangle[0] += triangle[0, 0] * means
     return Ols(
         se=se,

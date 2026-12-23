@@ -13,7 +13,7 @@ from statsmodels.stats.stattools import jarque_bera
 from .. import EngineError
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
 from .estimate import Conclusion, Sample, conclusion, follows_hc3, listed_rows, sample, standardized, wald
-from .wald import Ols, lm_statistic, ols, white_regressors, with_powers
+from .wald import Ols, lm_statistic, ols, refined, white_regressors, with_powers
 
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
 LARGE = 10_000
@@ -158,12 +158,8 @@ def _corrected(fit: Ols, y: np.ndarray, smallest: float) -> tuple[Ols, np.ndarra
         return fit, np.eye(len(fit.triangle))
     columns = fit.basis + solve_triangular(fit.triangle, _missed(fit.x, fit.basis, fit.triangle).T, trans="T").T
     basis, turn = np.linalg.qr(columns)
-    effects, residuals = np.zeros(len(turn)), y - fit.level
-    # As ols refines a fit, but on these columns, which span the regressors: near copies among those would bring the
-    # rounding back.
-    for _ in range(2):
-        effects = effects + basis.T @ residuals
-        residuals = y - fit.level - columns @ solve_triangular(turn, effects)
+    # On these columns, which span the regressors: near copies among those would bring the rounding back.
+    effects, residuals = refined(y - fit.level, basis, columns, turn)
     corrected = fit._replace(
         basis=basis,
         triangle=turn @ fit.triangle,
