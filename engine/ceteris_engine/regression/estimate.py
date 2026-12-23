@@ -161,12 +161,14 @@ def standardized(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.
     lengths[lengths == 0] = 1
     means = x.mean(axis=0)
     means[0] = 0
-    sizes = np.maximum(np.linalg.norm(x - means, axis=0), lengths * LAST_DIGITS / COLLINEAR)
-    rows, block = (x - means) / sizes, max(256, 2 * x.shape[1])
+    rows, block = x - means, max(1024, 2 * x.shape[1])
     while len(rows) >= 2 * block:
         parts = np.array_split(rows, len(rows) // block)
         rows = np.vstack([np.linalg.qr(part, mode="r") for part in parts])
-    return np.linalg.qr(rows, mode="r"), means, sizes, lengths
+    triangle = np.linalg.qr(rows, mode="r")
+    # The triangle's columns are as long as the centered ones.
+    sizes = np.maximum(np.linalg.norm(triangle, axis=0), lengths * LAST_DIGITS / COLLINEAR)
+    return triangle / sizes, means, sizes, lengths
 
 
 def _collinear(exog: pd.DataFrame) -> list[list[str]]:
