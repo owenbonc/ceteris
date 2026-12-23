@@ -269,3 +269,16 @@ def test_random_effects_that_keep_almost_nothing_give_the_exact_f_or_the_reason_
             assert abs(f - exact.f("cluster")) <= TOLERANCE * max(f, 1)
             given += 1
     assert given and left_out
+
+
+@pytest.mark.parametrize("se", ["classical", "cluster"])
+@pytest.mark.parametrize("share", [0, 0.3])
+def test_a_panel_f_is_the_exact_one_beside_levels_1e12_times_the_changes(f_of, share, se):
+    rng = np.random.default_rng(5)
+    units = np.repeat(np.arange(12), np.tile([2, 3, 5], 4))
+    x = rng.normal(size=(len(units), 2))
+    y = 1e12 + x[:, 0] + rng.normal(size=len(units))
+    design = Design("levels", y, 1e12 + x, units, np.eye(3)[1:], np.zeros(2), 1.0, np.full(len(units), float(share)))
+    exact = Exact(design)
+    f = f_of(Judged(design, se, exact.f(se), 1.0, 1.0, exact.left))
+    assert f == pytest.approx(exact.f(se), rel=TOLERANCE)
