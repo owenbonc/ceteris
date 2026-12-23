@@ -8,15 +8,12 @@ import './shared.css';
 
 type Se = number | NoSe;
 
-/** A term's name on screen: the engine's "const" is the constant. */
 export const termLabel = (term: string) => (term === 'const' ? 'constant' : term);
 
-/** The SE of a coefficient's column or a reading's, or why there is none. */
 export const seIn = (column: { se: number } | NoSe): Se => ('unavailable' in column ? column : column.se);
 
 export const NoSeMark = () => <span className="res-waits muted">can’t be given</span>;
 
-/** An SE's cell: the number as the table draws it, or the marker in its place. */
 export const seCell = (se: Se, draw: (se: number) => ReactNode): ReactNode => (typeof se === 'number' ? draw(se) : <NoSeMark />);
 
 // Each cell is marked, so a reason that many rows share names the first few and counts the rest.

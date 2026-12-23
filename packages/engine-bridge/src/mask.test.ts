@@ -1,9 +1,9 @@
 // Rule 5 on every shape a coefficient arrives in: a hidden row carries each SE column's standard error, or why the data
 // can't give it (section 8), and nothing else.
 import type { Run } from '@ceteris/contracts';
-import type { Coef, EstimateResult } from '@ceteris/contracts/engine';
+import type { Coef, EstimateResult, HelperResult } from '@ceteris/contracts/engine';
 import { describe, expect, it } from 'vitest';
-import { runView } from './mask';
+import { helperView, runView } from './mask';
 
 const run: Run = {
   id: 'A',
@@ -16,10 +16,10 @@ const run: Run = {
 };
 const why = { unavailable: 'The outcome doesn’t vary where d1 is 1.' };
 const whyHc3 = { unavailable: 'One row decides this one alone.' };
-const own = { se: 0.01, t: 1001, p: 1002, ci: [1003, 1004] as [number, number] };
+const own = { se: 0.01, t: 1001, p: 1002, ci: [1003, 1004] as [number, number], ownSignificant: true };
 const hc3 = { se: 0.03, t: 1005, p: 1006, ci: [1007, 1008] as [number, number] };
 const kept = { term: 'd1', estimate: 1000, classicalSe: 0.02 };
-const conclusion = { significant: true, borderline: false, ownSignificant: true };
+const conclusion = { significant: true, borderline: false };
 
 const view = (coef: Coef, state: 'hidden' | 'estimate' | 'revealed', mde: EstimateResult['mde'] = why) =>
   runView(
@@ -51,5 +51,20 @@ describe('a coefficient before its look', () => {
       expect(view({ ...kept, ...why }, state).mde).toStrictEqual(why);
       expect(view({ ...kept, ...why }, state, numbers).mde).toStrictEqual(numbers);
     }
+  });
+});
+
+describe('a helper before its look', () => {
+  const marginal = { estimate: 1000, se: 0.01, ci: [1003, 1004] as [number, number] };
+  const helpers: [name: string, result: HelperResult][] = [
+    ['its SE given', { kind: 'gap', of: 'a', at: 'b', effect: marginal }],
+    ['its SE not given', { kind: 'logs', form: 'log-level', effect: { estimate: 1000, ...why } }],
+    ['no turning point', { kind: 'quadratic', form: 'level', at: 2, marginal, turningPoint: why }],
+  ];
+
+  it.each(helpers)('%s: says nothing, its reason included, until the look', (_, result) => {
+    const seen = (state: 'hidden' | 'estimate' | 'revealed') => helperView(['x', 'd1'], state, result, new Set(['d1']));
+    for (const state of ['hidden', 'estimate'] as const) expect(seen(state)).toStrictEqual({ state: 'withheld', kind: result.kind, terms: ['x', 'd1'] });
+    expect(seen('revealed')).toStrictEqual({ state: 'shown', ...result });
   });
 });

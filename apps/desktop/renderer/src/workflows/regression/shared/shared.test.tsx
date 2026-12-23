@@ -31,7 +31,8 @@ const shownCoef = (term: string, estimate: number): Extract<CoefView, { state: '
   t: 5.154,
   p: 0.0001,
   ci: [0.0166, 0.037],
-  conclusion: { significant: true, borderline: false, ownSignificant: true },
+  ownSignificant: true,
+  conclusion: { significant: true, borderline: false },
 });
 
 const revealed = (runId: string, focus: string): RunView => ({
@@ -238,7 +239,7 @@ describe('a standard error the data can’t give (section 8)', () => {
   });
 
   test('each column on its own: HC3’s, the model’s beside HC3’s, and the classical one', () => {
-    const hc3None: CoefView = { state: 'shown', term: 'exper', estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037], hc3: none };
+    const hc3None: CoefView = { state: 'shown', term: 'exper', estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037], ownSignificant: true, hc3: none };
     const coefs = [with3(shownCoef('educ', 0.4321)), hc3None, with3(noSe('d1')), { ...with3(shownCoef('d2', 0.0268)), classicalSe: none } as CoefView];
     table({ runs: [run(coefs)], focus: ['educ'], classical: true });
     // Estimate, SE (HC1), SE (HC3), SE (classical), p (HC1), p (HC3), the HC3 interval.
@@ -260,10 +261,10 @@ describe('a standard error the data can’t give (section 8)', () => {
     expect(screen.getByRole('row', { name: /^educ / }).querySelector('[data-exact]')).toBeNull();
   });
 
-  test('in Compare a cell shows the estimate alone, and before the look only that its SE can’t be given', () => {
+  test('in Compare a cell says its SE can’t be given, under the estimate or, before the look, alone', () => {
     const before: CoefView = { state: 'hidden', term: 'educ', ...none, classicalSe: 0.0072 };
     table({ runs: [run([noSe('educ')]), { ...hidden('r2'), coefs: [before] }], focus: ['educ', 'educ'] });
-    expect(within(screen.getByRole('row', { name: /^educ/ })).getAllByRole('cell').map((c) => c.textContent)).toEqual(['0.027', `(${mark})`]);
+    expect(within(screen.getByRole('row', { name: /^educ/ })).getAllByRole('cell').map((c) => c.textContent)).toEqual([`0.027(${mark})`, `(${mark})`]);
   });
 
   test('worst case: 40 terms with no SE in any column share one very long reason, printed once with the first names and a count', () => {
@@ -458,6 +459,28 @@ describe('Helpers', () => {
     expect(turn?.slice(1)).toEqual(['24.400', '0.500', '1.000', '3.000', 'can’t be given']);
     expect(marginal?.slice(1)).toEqual(['0.012', 'can’t be given', '', '', '0.800', '3.200']);
     expect(screen.getAllByText(why)).toHaveLength(1);
+  });
+
+  test('a reading whose HC3 interval alone can’t be given says why, beside another reading’s own reason (section 8)', () => {
+    const [own, small] = ['There is no HC1 SE.', 'There is no HC3 SE.'];
+    const view: HelperItem['view'] = { state: 'shown', kind: 'quadratic', form: 'level', at: 17.02, marginal: { estimate: 0.012, ...ci, hc3: { unavailable: small } }, turningPoint: { estimate: 24.4, unavailable: own }, sharePast: 0.4 };
+    shownHelpers([{ ...quadratic, view }]);
+    expect([screen.getAllByText(own), screen.getAllByText(small)].map((found) => found.length)).toEqual([1, 1]);
+  });
+
+  test('a square whose coefficient is 0 has why in its turning point’s place, with no share past it, and keeps its marginal effect (5.5)', () => {
+    const why = 'There is no turning point, because the coefficient on expersq is 0: the effect of exper is the same at every value of exper.';
+    const small = { se: 0.6, ci: [0.8, 3.2] as [number, number] };
+    for (const hc3 of [undefined, small]) {
+      const view: HelperItem['view'] = { state: 'shown', kind: 'quadratic', form: 'level', at: 17.02, marginal: { estimate: 0.012, ...ci, ...(hc3 && { hc3 }) }, turningPoint: { unavailable: why } };
+      const { unmount } = shownHelpers([{ ...quadratic, view }]);
+      const [, turn, marginal] = rowsOf(document.body);
+      expect(turn).toEqual(['Turning point of exper', 'can’t be given', '', '', '', ...(hc3 ? ['', ''] : [])]);
+      expect(marginal).toEqual(['Effect of one more exper at exper = 17.020 (its mean)', '0.012', '0.500', '1.000', '3.000', ...(hc3 ? ['0.800', '3.200'] : [])]);
+      expect(screen.getAllByText(why)).toHaveLength(1);
+      expect(page()).not.toMatch(/Past the turning point|undefined|NaN/);
+      unmount();
+    }
   });
 
   test('an extra gap whose standard error the data can’t give keeps its estimate, with the reason under the readings (section 8)', () => {

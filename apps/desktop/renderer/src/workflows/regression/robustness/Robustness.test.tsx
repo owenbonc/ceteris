@@ -348,6 +348,25 @@ describe('Robustness', () => {
     expect(page()).not.toMatch(/undefined|NaN|Infinity/);
   });
 
+  test('a row without an HC3 p keeps its mark from its own, and says under the table why HC3 has none (5.8, section 8)', async () => {
+    const why = 'One row decides this coefficient alone, so there is no HC3 SE.';
+    state.n = 187;
+    state.noSe = (spec) => (spec.se === 'classical' ? { hc3: why } : {});
+    await filled((await locked()).threadId, 4);
+    const row = /^SE: classical/;
+    expect([cell(row, 'p'), cell(row, 'HC3 SE'), cell(row, 'HC3 p'), cell(row, 'Holds')]).toEqual(['0.029', 'can’t be given', '', 'Holds']);
+    expect(screen.getAllByText(`SE: classical: ${why}`)).toHaveLength(1);
+  });
+
+  test('the axis reaches the main estimate’s line when its own interval can’t be given and no row’s reaches it (section 8)', async () => {
+    state.noSe = (spec) => (spec.se === 'HC1' ? { own: 'There is no HC1 SE.' } : {});
+    const { threadId, earlier } = await locked();
+    await kit.store.actions.lock(threadId, earlier, [], 'Tenure is a bad control.');
+    await filled(threadId, 5);
+    expect(cell(/^Main result/, 'Estimate')).toBe('−0.123');
+    expect([...table().querySelectorAll('.rob-ticks > span')].map((tick) => tick.textContent)).toEqual(['−0.123', '0.547']);
+  });
+
   test('with the main result’s own SE not given there is no count and no row is marked (section 8)', async () => {
     const why = 'The outcome doesn’t vary in the rows that decide it.';
     state.noSe = () => ({ own: why });

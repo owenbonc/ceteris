@@ -255,7 +255,6 @@ export function CoefTable({ run, focus, only = false, classical = false, precisi
   );
 }
 
-/** Why each standard error CoefTable marks can't be given. */
 function CoefReasons({ run, classical }: { run: RunView; classical: boolean }) {
   return <NoSeReasons rows={run.coefs.map((c) => ({ name: termLabel(c.term), ses: [seIn(c), c.hc3 && seIn(c.hc3), classical ? c.classicalSe : undefined] }))} />;
 }
@@ -292,8 +291,7 @@ function CompareCell({ coef, precision }: { coef: CoefView | undefined; precisio
           (<Num x={coef.se} format={f.value} />)
         </span>
       ) : (
-        // With no estimate to stand alone, an empty cell would read as a term the run doesn't have.
-        coef.state === 'hidden' && <span className="muted">(can’t be given)</span>
+        <span className="muted">(can’t be given)</span>
       )}
     </>
   );
