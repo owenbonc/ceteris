@@ -98,14 +98,14 @@ export type Ses = 'robust' | 'hc3' | 'classical';
 
 /**
  * A testable card's lead in Concise: its tests' verdicts at 5 percent in words, then what the model's SEs make of a
- * rejection. null until every test the card follows has answered. The engine's full sentences show in Detailed.
+ * rejection. null until every test the card follows has a verdict. The engine's full sentences show in Detailed.
  * strength: RESET's p and the rows it was read on ("p < 0.001, n = 517"), so MLR.1 says how strong the evidence is.
  */
 export function testLead(card: 'mlr1' | 'mlr5' | 'mlr6', verdicts: Verdicts, ses: Ses, strength = ''): { verdict: string; then: string } | null {
   switch (card) {
     case 'mlr1': {
       const reset = verdicts.reset;
-      if (reset === undefined) return null;
+      if (typeof reset !== 'boolean') return null;
       const evidence = strength && ` (${strength})`;
       // A rejection is about the form of the terms, never a verdict that OLS's linearity in parameters failed (Owen, December 14).
       return reset
@@ -114,14 +114,14 @@ export function testLead(card: 'mlr1' | 'mlr5' | 'mlr6', verdicts: Verdicts, ses
     }
     case 'mlr5': {
       const { breuschPagan: bp, white } = verdicts;
-      if (bp === undefined || white === undefined) return null;
+      if (typeof bp !== 'boolean' || typeof white !== 'boolean') return null;
       if (!bp && !white) return { verdict: 'Neither test rejects equal spread.', then: '' };
       const verdict = bp && white ? 'Both tests reject equal spread.' : bp ? "Breusch-Pagan rejects equal spread; White doesn't." : "White rejects equal spread; Breusch-Pagan doesn't.";
       return { verdict, then: { robust: 'Handled by robust SEs.', hc3: 'Handled by the HC3 SEs.', classical: 'Classical SEs assume it.' }[ses] };
     }
     case 'mlr6': {
       const jb = verdicts.jarqueBera;
-      if (jb === undefined) return null;
+      if (typeof jb !== 'boolean') return null;
       if (!jb) return { verdict: 'No evidence against normal residuals.', then: '' };
       const then = { robust: 'Not needed: robust SEs.', hc3: 'Not needed: the conclusion follows the HC3 SEs.', classical: 'Matters for classical SEs in small samples.' }[ses];
       return { verdict: 'Jarque-Bera rejects normal residuals.', then };

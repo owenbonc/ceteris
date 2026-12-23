@@ -5,6 +5,7 @@
 import { channels, type Channel, type ModelSpec, type Project } from '@ceteris/contracts';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { EngineFailure } from '@ceteris/engine-bridge';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { dateAndTime, formatP, formatR2, formatStat, formatValue } from '../../ui/format';
 
@@ -44,6 +45,8 @@ let packaged: { projectId: string; report: string; analysis: string }[] = [];
 let tested: unknown[] = [];
 // While set, the engine answers runTest only once it resolves, so a test can act while one is in flight.
 let held: Promise<undefined> | null = null;
+// While set, the engine refuses every test with it.
+let refused: EngineFailure | null = null;
 
 function engine(type: string, payload: Record<string, unknown>): unknown {
   switch (type) {
@@ -146,7 +149,14 @@ vi.mock('@ceteris/engine-bridge', async (original) => {
     createBridge: (options: Parameters<typeof bridge.createBridge>[0]) =>
       new bridge.Bridge({
         ...options,
-        engine: { request: (type: string, payload: Record<string, unknown>) => (type === 'runTest' && held ? held : Promise.resolve()).then(() => engine(type, payload)), cancel: () => undefined } as never,
+        engine: {
+          request: async (type: string, payload: Record<string, unknown>) => {
+            if (type === 'runTest' && held) await held;
+            if (type === 'runTest' && refused) throw new bridge.EngineError(refused);
+            return engine(type, payload);
+          },
+          cancel: () => undefined,
+        } as never,
       }),
   };
 });
@@ -163,6 +173,7 @@ beforeEach(async () => {
   packaged = [];
   tested = [];
   held = null;
+  refused = null;
   vi.stubGlobal('ceteris', fakeMain());
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -347,6 +358,34 @@ describe('Compare', () => {
     });
     expect(page()).not.toContain('24.61');
     expect(page()).not.toContain('tenure and south matter together');
+  });
+
+  test.each(['no-test', 'bad-request'] as const)('rule 5: a refused difference (%s) reads as withheld while the bigger run is hidden, and says why once it is looked at', async (kind) => {
+    const why = 'These terms vary too little to test them together.';
+    refused = { kind, message: why };
+    const threadId = await ready();
+    const r1 = await run(threadId, ['exper']);
+    const r2 = await run(threadId, ['educ', 'exper'], r1);
+    const Failure = () => <p role="alert">{store.useFailure()}</p>;
+    render(wrap(threadId, <><views.Compare threadId={threadId} runIds={[r1, r2]} onClose={() => undefined} /><Failure /></>));
+    await screen.findByRole('table');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Test the difference' }));
+    await user.click(screen.getByRole('button', { name: "Test Run 2's extra terms" }));
+    await screen.findByText(/so it shows once Run 2 is looked at/);
+    await settle();
+    expect(page()).not.toContain(why);
+    expect(screen.getByRole('alert').textContent).toBe('');
+    // A test the data can't give is on the run's record; a request the engine refused is not.
+    expect(project().runs.find((r) => r.id === r2)?.tests).toHaveLength(kind === 'no-test' ? 1 : 0);
+    await act(() => store.actions.lock(threadId, r2, []));
+    await settle();
+    await user.click(screen.getByRole('button', { name: "Test Run 2's extra terms" }));
+    if (kind === 'no-test') expect((await screen.findByText(why)).closest('li')?.textContent).toContain('Test the difference: does educ matter?');
+    else
+      await waitFor(() => {
+        expect(screen.getByRole('alert').textContent).toBe(why);
+      });
   });
 
   test('a withheld difference is not left standing once the bigger run is looked at', async () => {
@@ -680,6 +719,32 @@ describe('Report', () => {
     expect(document.querySelectorAll('.res-table')).toHaveLength(2);
     const models = within(screen.getByRole('heading', { name: 'Every model estimated' }).closest('section') as HTMLElement);
     expect(models.getByText('Reported model, shown above')).toBeTruthy();
+  });
+
+  test('a recorded test the data can’t give prints its reason in its place, for the reported model and every other run, on the page and in the file', async () => {
+    const threadId = await ready();
+    const a = await run(threadId, ['educ', 'exper']);
+    const b = await run(threadId, ['educ', 'exper', 'tenure'], a);
+    refused = { kind: 'no-test', message: 'RESET adds nothing new here.' };
+    await store.actions.runTest(a, { kind: 'reset' });
+    await store.actions.runTest(b, { kind: 'reset' });
+    refused = null;
+    await store.actions.runTest(b, { kind: 'joint', terms: ['exper', 'tenure'] });
+    await store.actions.lock(threadId, b, []);
+    await report(threadId);
+    const reasons = screen.getAllByText('RESET adds nothing new here.');
+    expect(reasons.map((p) => p.closest('li')?.querySelector('b')?.textContent)).toEqual(['Is the functional form right? (RESET)', 'Is the functional form right? (RESET)']);
+    for (const p of reasons) expect(p.closest('li')?.querySelector('table')).toBeNull();
+    expect(screen.getByText('tenure and south matter together at the 5 percent level.')).toBeTruthy();
+    expect(page()).not.toMatch(/undefined|NaN/);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Export HTML' }));
+    await user.click(await screen.findByRole('button', { name: 'Save the file' }));
+    await waitFor(() => {
+      expect(saved).toHaveLength(1);
+    });
+    // Both runs' lists, each drawn at display and at full precision.
+    expect(saved[0]?.content.match(/RESET adds nothing new here\./g)).toHaveLength(4);
   });
 
   test('an estimand created after a look reads exploratory, naming the result seen', async () => {

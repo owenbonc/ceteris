@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { estimateResult, requests, responseEnvelope, testResult } from './engine';
+import { estimateResult, requests, responseEnvelope, runResults, testResult } from './engine';
 import { channels, columnMeta, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
 
 const hash = (c: string) => c.repeat(64);
@@ -295,6 +295,18 @@ describe('engine messages', () => {
     const reset = { test: 'reset', statistic: 1.56, df: [2, 515], p: 0.21, reading: 'RESET doesn’t reject.', conclusion: { significant: false, borderline: false } };
     expect(testResult.parse(reset)).toEqual(reset);
     expect(testResult.safeParse({ ...reset, conclusion: undefined }).success).toBe(false);
+  });
+
+  it('takes a test’s numbers, or why the data can’t give it, never both; the engine itself answers only with numbers', () => {
+    const numbers = { test: 'reset', statistic: 1.56, p: 0.21, reading: 'RESET doesn’t reject.', conclusion: { significant: false, borderline: false } };
+    const none = { test: 'reset', unavailable: 'RESET adds nothing new here.' };
+    expect(testResult.parse(none)).toEqual(none);
+    expect(testResult.safeParse({ ...numbers, ...none }).success).toBe(false);
+    expect(testResult.safeParse({ ...none, p: 0.21 }).success).toBe(false);
+    expect(testResult.safeParse({ ...none, unavailable: '' }).success).toBe(false);
+    expect(runResults.parse({ result, tests: [{ request: { kind: 'reset' }, result: none }] }).tests[0]?.result).toEqual(none);
+    expect(requests.runTest.result.safeParse(numbers).success).toBe(true);
+    expect(requests.runTest.result.safeParse(none).success).toBe(false);
   });
 
   it('carries a typed error with a plain-English message', () => {

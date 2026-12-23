@@ -172,7 +172,7 @@ export const estimateResult = z.strictObject({
 });
 export type EstimateResult = z.infer<typeof estimateResult>;
 
-export const testResult = z.strictObject({
+const answeredTest = z.strictObject({
   test: testKind,
   statistic: z.number(),
   df: z.array(z.number()).optional(),
@@ -190,6 +190,8 @@ export const testResult = z.strictObject({
   // significant: the test rejects its null at 5 percent.
   conclusion,
 });
+// unavailable: why the data can't give the test (section 8), which the bridge holds from the engine's no-test refusal.
+export const testResult = z.union([answeredTest, z.strictObject({ test: testKind, unavailable: name })]);
 export type TestResult = z.infer<typeof testResult>;
 
 const withCi = z.strictObject({
@@ -269,7 +271,7 @@ export const requests = {
   },
   // recipes: the minimum detectable effect reads a loaded column by its recipe, like the helpers.
   estimate: { payload: z.strictObject({ ...keyed, focus: name, recipes }), result: estimateResult },
-  runTest: { payload: z.strictObject({ ...keyed, test: testRequest }), result: testResult },
+  runTest: { payload: z.strictObject({ ...keyed, test: testRequest }), result: answeredTest },
   // recipes: the helpers read a loaded column by its recipe, like the same recipe built in Model (5.5).
   helper: { payload: z.strictObject({ ...keyed, helper: helperRequest, recipes }), result: helperResult },
   diagnose: { payload: z.strictObject({ key: frameKey, spec: modelSpec }), result: diagnoseResult },

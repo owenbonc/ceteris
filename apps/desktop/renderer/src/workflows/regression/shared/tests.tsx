@@ -359,7 +359,7 @@ export type TestListProps = {
   precision?: Precision;
 };
 
-/** Each test led by its question and reading, then its null, in words in Detailed, and its statistics as a table. */
+/** Each test led by its question and its reading, or why the data can't give it, then its null, in words in Detailed, and its statistics as a table. */
 export function TestList({ tests, seLabel, binary, precision }: TestListProps) {
   const f = formats(precision);
   return (
@@ -368,63 +368,68 @@ export function TestList({ tests, seLabel, binary, precision }: TestListProps) {
         if (view.state !== 'shown') return null;
         const terms = view.terms ?? [];
         const stat = statOf(request);
-        const df = view.df?.map((d) => formatCount(d)).join(', ');
+        const none = 'unavailable' in view;
+        const df = none ? undefined : view.df?.map((d) => formatCount(d)).join(', ');
         // One row per SE type, in the results table's order: the model's own, HC3, then classical (section 10).
-        const rows: { se: string; statistic: number; p: number; oneSidedP?: number }[] = [
-          { se: seLabel, statistic: view.statistic, p: view.p, ...(view.oneSidedP !== undefined && { oneSidedP: view.oneSidedP }) },
-          ...(view.hc3 ? [{ se: 'HC3', ...view.hc3 }] : []),
-          ...(view.classical ? [{ se: 'classical', ...view.classical }] : []),
-        ];
+        const rows: { se: string; statistic: number; p: number; oneSidedP?: number }[] = none
+          ? []
+          : [
+              { se: seLabel, statistic: view.statistic, p: view.p, ...(view.oneSidedP !== undefined && { oneSidedP: view.oneSidedP }) },
+              ...(view.hc3 ? [{ se: 'HC3', ...view.hc3 }] : []),
+              ...(view.classical ? [{ se: 'classical', ...view.classical }] : []),
+            ];
         const oneSided = rows.some((row) => row.oneSidedP !== undefined);
         return (
           <li key={JSON.stringify(request)} className="tl-item">
             <b>{questionOf(request, terms)}</b>
-            <span>{view.reading}</span>
+            <span>{none ? view.unavailable : view.reading}</span>
             <Formula lines={nullOf(request, terms)} />
             <Teach>{wordsOf(request, binary, terms)}</Teach>
-            <Table className="tl-stats">
-              <thead>
-                <tr>
-                  <Th scope="col">SEs</Th>
-                  <Th scope="col" num>
-                    Statistic
-                  </Th>
-                  <Th scope="col" num>
-                    p
-                  </Th>
-                  {oneSided && (
+            {!none && (
+              <Table className="tl-stats">
+                <thead>
+                  <tr>
+                    <Th scope="col">SEs</Th>
                     <Th scope="col" num>
-                      One-sided p
+                      Statistic
                     </Th>
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row.se}>
-                    <Td>{row.se}</Td>
-                    <Td num>
-                      {stat}
-                      {df && `(${df})`} = {f.stat(row.statistic)}
-                    </Td>
-                    <Td num>
-                      <span className="tl-label">p </span>
-                      {f.p(row.p)}
-                    </Td>
+                    <Th scope="col" num>
+                      p
+                    </Th>
                     {oneSided && (
-                      <Td num>
-                        {row.oneSidedP !== undefined && (
-                          <>
-                            <span className="tl-label">one-sided p </span>
-                            {f.p(row.oneSidedP)}
-                          </>
-                        )}
-                      </Td>
+                      <Th scope="col" num>
+                        One-sided p
+                      </Th>
                     )}
                   </tr>
-                ))}
-              </tbody>
-            </Table>
+                </thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr key={row.se}>
+                      <Td>{row.se}</Td>
+                      <Td num>
+                        {stat}
+                        {df && `(${df})`} = {f.stat(row.statistic)}
+                      </Td>
+                      <Td num>
+                        <span className="tl-label">p </span>
+                        {f.p(row.p)}
+                      </Td>
+                      {oneSided && (
+                        <Td num>
+                          {row.oneSidedP !== undefined && (
+                            <>
+                              <span className="tl-label">one-sided p </span>
+                              {f.p(row.oneSidedP)}
+                            </>
+                          )}
+                        </Td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            )}
           </li>
         );
       })}
