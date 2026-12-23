@@ -66,6 +66,8 @@ export const state = {
   looking: Promise.resolve() as Promise<unknown>,
   /** A model the engine refuses to estimate. */
   refuses: (_spec: ModelSpec) => false,
+  /** Why the data can't give any test asked for; null: the engine answers them. */
+  noTest: null as string | null,
   /** What opening a project file answers. */
   opens: null as OpenedProject | null,
 };
@@ -239,6 +241,7 @@ export async function fakeBridge(original: () => Promise<typeof import('@ceteris
         engine: {
           // A failed request rejects, as the worker's does.
           request: (type: string, payload: Record<string, unknown>) => new Promise((resolve) => {
+              if (type === 'runTest' && state.noTest) throw new bridge.EngineError({ kind: 'no-test', message: state.noTest });
               resolve(engine(type, payload));
             }),
           cancel: () => undefined,
@@ -269,6 +272,7 @@ export async function setUp(): Promise<Kit> {
     influential: [7, 9],
     looking: Promise.resolve(),
     refuses: () => false,
+    noTest: null,
     opens: null,
   });
   vi.stubGlobal('ceteris', fakeMain());

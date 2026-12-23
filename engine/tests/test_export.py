@@ -30,8 +30,10 @@ TOUCH = "__import__('pathlib').Path('pwned').touch()"
 PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
 # The numbers the generator writes itself, beyond the project's, the pinned versions and its counters: the small-sample
 # rule and its citation, the encodings, datetime64, the powers RESET adds, the MDE's factor, power, size and percent,
-# the conclusion's 5 percent level, and the 4 significant figures it prints.
+# the conclusion's 5 percent level, the leverage that is 1 within rounding, the most rounding an F may carry, how close
+# that keeps it and the envelope it is always given in, and the 4 significant figures it prints.
 GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05"}
+GENERATOR |= {"1e-8", "1e-6", "1e-5", "1e7"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 
@@ -40,6 +42,15 @@ def ask(type_: str, payload: dict, data: bytes | None = None) -> dict:
     response = json.loads(protocol.respond(json.dumps({"id": "r", "type": type_, "payload": payload}), data))
     assert response["ok"], response
     return response["result"]
+
+
+def answer(payload: dict) -> dict:
+    """A test's result as the bridge holds it: the engine's answer, or its reason when the data can't give one."""
+    response = json.loads(protocol.respond(json.dumps({"id": "r", "type": "runTest", "payload": payload})))
+    if response["ok"]:
+        return response["result"]
+    assert response["error"]["kind"] == "no-test", response
+    return {"test": payload["test"]["kind"], "unavailable": response["error"]["message"]}
 
 
 class Fixture:
@@ -100,7 +111,7 @@ class Fixture:
         keyed = {"key": key, "spec": spec, "smallSample": small_sample}
         self.expected[run["id"]] = {
             "result": ask("estimate", keyed | {"focus": focus, "recipes": self.recipes(dataset["dataset"], clean)}),
-            "tests": [ask("runTest", keyed | {"test": test}) for test in tests],
+            "tests": [answer(keyed | {"test": test}) for test in tests],
         }
         return run
 
@@ -127,6 +138,12 @@ class Fixture:
         assert not (self.folder / "pwned").exists(), "text from the project ran as code"
         assert done.returncode == 0, done.stderr.decode()
         return script, json.loads(out.read_text())
+
+
+def printed(fixture: Fixture) -> str:
+    """What the script check wrote last prints when it is run as a user runs it."""
+    run = subprocess.run([sys.executable, "-I", "analysis.py"], cwd=fixture.folder, capture_output=True, text=True)
+    return run.stdout
 
 
 def same(rerun, engine, where: str = "") -> None:
@@ -226,6 +243,61 @@ def test_wage1_example_76_reruns_under_every_se_type_with_every_test(tmp_path):
         )
     script = check(f)
     assert "statsmodels==" in script and "pandas==" in script
+
+
+def test_the_script_gives_the_joint_f_of_regressors_of_very_different_scale(tmp_path):
+    f = Fixture(tmp_path)
+    rng = np.random.default_rng(1)
+    salary = rng.normal(60_000, 15_000, 500).round()
+    frame = pd.DataFrame(
+        {
+            "salary": salary,
+            "salarysq": salary**2,
+            "manager": rng.integers(0, 2, 500),
+            "score": (salary / 100_000 + rng.normal(size=500)).round(4),
+            "firm": np.repeat(np.arange(50), 10),
+        }
+    )
+    data = f.dataset("salaries.csv", "csv", frame.to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "manager"}, small_sample=False)
+    joint = {"kind": "joint", "terms": ["salarysq", "manager"]}
+    # A value that isn't zero, so the script moves it to the basis the test is made on too.
+    valued = [([("salary", 1), ("manager", -1)], 0.1), ([("manager", 1)], 0.2)]
+    restrictions = [
+        {"combination": [{"term": term, "weight": weight} for term, weight in parts], "value": value}
+        for parts, value in valued
+    ]
+    spec = {"outcome": "score", "regressors": ["salary", "salarysq", "manager"]}
+    for se in ({"se": "classical"}, {"se": "HC1"}, {"se": "cluster", "clusterBy": "firm"}):
+        f.run(thread, "manager", spec | se, tests=[joint, {"kind": "restrictions", "restrictions": restrictions}])
+    check(f)
+
+
+@pytest.mark.parametrize("small_sample", [False, True])
+def test_the_script_says_why_an_f_is_missing_and_carries_on(tmp_path, small_sample):
+    """No one is a union member in two of four regions, so robust SEs can't test the regions together."""
+    f = Fixture(tmp_path)
+    rng = np.random.default_rng(3)
+    region = np.repeat(np.arange(4), 75)
+    frame = pd.DataFrame({name: (region == i) * 1 for i, name in enumerate(["base", "south", "east", "west"])})
+    frame["member"] = np.where(region % 2, rng.random(300) < 0.4, False) * 1
+    data = f.dataset("regions.csv", "csv", frame.to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "west"}, small_sample=small_sample)
+    regions = ["south", "east", "west"]
+    fine = {"kind": "joint", "terms": ["south", "west"]}
+    # The data can't give the first two; the script prints why and carries on to the third.
+    tests = [{"kind": "joint", "terms": regions}, {"kind": "reset"}, fine]
+    for se in ("classical", "HC1"):
+        f.run(thread, "west", {"outcome": "member", "regressors": regions, "se": se}, tests=tests)
+    check(f)
+    lines = printed(f).splitlines()
+    assert sum(line.startswith("There is no overall F under HC1 SEs: ") for line in lines) == 1
+    assert sum(line.startswith("There is no overall F under HC3 SEs: ") for line in lines) == small_sample
+    assert sum(", F = " in line for line in lines) == 1
+    missing = [line for line in lines if line.startswith("joint: The outcome or these terms vary too little for HC")]
+    assert len(missing) == 1 + small_sample
+    assert sum(line.startswith("reset: RESET adds the square and cube of the fitted values") for line in lines) == 2
+    assert sum(line.startswith("joint: statistic ") for line in lines) == 3 - small_sample
 
 
 def synthetic(rows: int = 230) -> pd.DataFrame:

@@ -4,7 +4,7 @@
 import type { CleanBlock, Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TermRecipe, TestKind, Thread } from '@ceteris/contracts';
 import { builtFrom, columnName, columnRecipes, datasetColumns, lastLock, variableName } from '@ceteris/project';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { actions, engine, useSession, useSettings, useShownRun } from '../../../state';
+import { actions, engine, plainMessage, useSession, useSettings, useShownRun } from '../../../state';
 import { Button, cx, IconButton, Tip } from '../../../ui/buttons';
 import { Card, DecisionBar, EmptyState, Skeleton, StepBody } from '../../../ui/card';
 import { Margin, Teach } from '../../../ui/explain';
@@ -16,12 +16,12 @@ import { ExpandView, SidePeek } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { STATUS, StatusLegend, StatusSymbol, type Status } from '../../../ui/status';
 import { DataChanged, formats, mdeNames, mdeReading, pText, seName, useHidden, type MdeNames, type Precision } from '../shared';
-import { asksWhySwitch, CARDS, cardStatus, DIAGNOSTICS, firstLook, GROUPS, labelIfLocked, openCards, ORDER, REASONING, reasonedLine, rejects, type CardId, type ReasoningId, type Verdicts } from './cards';
+import { asksWhySwitch, CARDS, cardStatus, DIAGNOSTICS, firstLook, GROUPS, labelIfLocked, openCards, ORDER, REASONING, reasonedLine, verdictsOf, withoutNumbers, type CardId, type ReasoningId, type Tests } from './cards';
 import { controlRows, pairReason, type ControlRow } from './controls';
 import { LockDialog, type OpenCard } from './LockDialog';
 import { cardNotes, LIST_NOTES } from './notes';
 import { BadControls, MarkReasoned, Measurement, Omitted, Proxy, Selection, savedCard } from './Reasoning';
-import { Influence, Mlr1, Mlr3, Mlr5, Mlr6, readings, sesOf, type Evidence, type Tests } from './TestCards';
+import { Influence, Mlr1, Mlr3, Mlr5, Mlr6, readings, sesOf, type Evidence } from './TestCards';
 import './check.css';
 
 export function Check({ threadId }: { threadId: string }) {
@@ -148,7 +148,7 @@ function CheckStep({
         setView(next);
         await Promise.all(
           DIAGNOSTICS.map(async (kind) => {
-            const test = await actions.runTest(run.id, { kind });
+            const test = await actions.runTest(run.id, { kind }).catch((error: unknown) => ({ state: 'failed' as const, message: plainMessage(error) }));
             if (live) setTests((done) => ({ ...done, [kind]: test }));
           }),
         );
@@ -166,12 +166,7 @@ function CheckStep({
     // A run's spec and snapshots never change; the step remounts for another run or the small-sample rule.
   }, []);
 
-  const verdicts: Verdicts = {};
-  for (const kind of DIAGNOSTICS) {
-    const test = tests[kind];
-    const verdict = test ? rejects(test) : null;
-    if (verdict !== null) verdicts[kind] = verdict;
-  }
+  const verdicts = verdictsOf(tests);
   const ses = view && sesOf(view);
   const robust = view !== null && ses !== 'classical';
   const context = { cards: thread.cards, verdicts, estimated: view !== null, robust };
@@ -193,8 +188,10 @@ function CheckStep({
     const f = formats(precision);
     const p = (kind: TestKind) => {
       const test = tests[kind];
-      return test?.state === 'shown' ? `p ${pText(f.p(test.hc3?.p ?? test.p))}` : '';
+      return test?.state === 'shown' && !('unavailable' in test) ? `p ${pText(f.p(test.hc3?.p ?? test.p))}` : '';
     };
+    const [missing] = withoutNumbers(CARDS[card].tests, tests);
+    if (missing && status(card) !== 'violated') return missing.lead;
     switch (card) {
       case 'mlr1':
         return tests.reset ? `RESET ${p('reset')}` : '';
@@ -258,11 +255,13 @@ function CheckStep({
     actions.navigate({ screen: 'estimand', threadId: thread.id, step: 'model' });
   };
 
-  // The statuses as known now: a testable card whose test hasn't answered is recorded open, as still checking.
+  // The statuses as known now: a testable card whose test hasn't answered is recorded open, as still checking, and one
+  // whose test has no numbers says so.
   const stillOpen = openCards(context);
   const openList: OpenCard[] = stillOpen.map((card) => {
     const s = status(card) ?? 'not-checked';
-    return { id: card, name: CARDS[card].name, status: s, detail: card === 'mlr4' ? reasoned : s === 'cant-test' ? 'no reasoning yet' : 'still checking' };
+    const [missing] = withoutNumbers(CARDS[card].tests, tests);
+    return { id: card, name: CARDS[card].name, status: s, detail: card === 'mlr4' ? reasoned : (missing?.lead ?? (s === 'cant-test' ? 'no reasoning yet' : 'still checking')) };
   });
   const whySwitch = asksWhySwitch(log, thread.id, run.id);
   const runs = project.runs.filter((r) => r.threadId === thread.id);
