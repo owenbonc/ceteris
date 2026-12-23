@@ -35,6 +35,12 @@ def answer(y: np.ndarray, x: np.ndarray) -> dict | str:
     return result.get("noStudentized", result)
 
 
+def kept_from(result: dict, studentized: np.ndarray) -> bool:
+    """Whether result leaves out the studentized residuals that are infinite, saying the fit is exact, and no other."""
+    none = [value is None for value in result["studentized"]]
+    return EXACT in result.get("noStudentized", "") and none == np.isinf(studentized).tolist()
+
+
 def exact(y: np.ndarray, x: np.ndarray) -> tuple[Exact, float]:
     """The exact fit, and the design's difficulty: the condition number times the outcome's SD over the smallest
     residual SD, with every row and without each."""
@@ -183,10 +189,11 @@ def test_a_decimal_outcomes_level_never_passes_its_rounding_off_as_a_misfit():
         y, x, whole = leveled(rng)
         fit, difficulty = exact(whole, x)
         assert difficulty < ENVELOPE or difficulty == np.inf
-        result, (cooks, studentized) = answer(y, x), fit.influence()
+        given, (cooks, studentized) = checked(y, x), fit.influence()
+        result = given.get("noStudentized", given)
         if np.isinf(studentized[5]):
             seen["infinite"] += 1
-            if isinstance(result, dict) or EXACT not in result:
+            if not kept_from(given, studentized):
                 wrong.append(("infinite", len(y), abs(y).max(), result if isinstance(result, str) else "given"))
             continue
         if isinstance(result, dict):
@@ -199,6 +206,8 @@ def test_a_decimal_outcomes_level_never_passes_its_rounding_off_as_a_misfit():
                 wrong.append(("given", len(y), off))
             continue
         seen["unsure"] += 1
+        if [value is None for value in given["studentized"]] != [row == 5 for row in range(len(y))]:
+            wrong.append(("left out", len(y), given["studentized"][:7]))
         known, others = np.delete(np.column_stack([np.ones(len(y)), x]), 5, axis=0), np.delete(whole, 5)
         sd = (others - known @ np.linalg.lstsq(known, others)[0]).std()
         if others.mean() < (4e14 if EXACT in result else 4e10) * sd:
@@ -207,8 +216,8 @@ def test_a_decimal_outcomes_level_never_passes_its_rounding_off_as_a_misfit():
     assert not wrong, (len(wrong), seen, wrong[:5])
 
 
-@pytest.mark.parametrize(("rows", "misfit", "refused"), [(40, 0, True), (20_000, 0, True), (40, 1e-3, False)])
-def test_a_typo_beside_an_outcome_of_eight_figures(rows, misfit, refused):
+@pytest.mark.parametrize(("rows", "misfit", "left_out"), [(40, 0, True), (20_000, 0, True), (40, 1e-3, False)])
+def test_a_typo_beside_an_outcome_of_eight_figures(rows, misfit, left_out):
     """misfit: by how much of the outcome's SD the other rows miss 12,345,678 + 0.1 x, typed to one decimal or, with
     a misfit, to six."""
     x = np.arange(1.0, rows + 1)
@@ -216,14 +225,14 @@ def test_a_typo_beside_an_outcome_of_eight_figures(rows, misfit, refused):
     whole = np.round((tenths + misfit * tenths.std() * np.random.default_rng(1).normal(size=rows)) * 100_000)
     whole[5] += 3_000_000
     result, (cooks, studentized) = checked(whole / 1e6, x[:, None]), exact(whole, x[:, None])[0].influence()
-    assert np.isinf(studentized[5]) == refused
+    assert np.isinf(studentized[5]) == left_out
     assert result["cooks"] == pytest.approx(cooks, rel=TOLERANCE)
-    if refused:
+    if left_out:
         assert f"Without row 6 {EXACT}" in result["noStudentized"]
         assert result["studentized"][5] is None
         result["studentized"][5] = studentized[5]
     # Typed to one decimal, an outcome of eight figures is rounded by more than the other rows miss it by.
-    close = {"rel": TOLERANCE, "abs": TOLERANCE if refused else None}
+    close = {"rel": TOLERANCE, "abs": TOLERANCE if left_out else None}
     assert np.abs(result["studentized"]) == pytest.approx(studentized, **close)
 
 
@@ -234,8 +243,7 @@ def test_a_studentized_residual_that_is_infinite_is_never_given():
         fit, difficulty = exact(y, x)
         assert difficulty == np.inf and np.isinf(fit.influence()[1]).any()
         seen += 1
-        result = answer(y, x)
-        if isinstance(result, dict) or EXACT not in result:
+        if not kept_from(checked(y, x), fit.influence()[1]):
             given.append((x.shape, y[:7]))
     assert not given, (len(given), seen, given[:3])
 
@@ -256,9 +264,9 @@ def test_an_infinite_studentized_residual_is_never_given_beside_near_copies(misf
             continue
         seen += 1
         assert np.isinf(fit.influence()[1][3])
-        result = answer(y, x)
-        if isinstance(result, dict) or EXACT not in result:
-            given.append((size, result if isinstance(result, str) else result["studentized"][3]))
+        result = checked(y, x)
+        if not kept_from(result, fit.influence()[1]):
+            given.append((size, result.get("noStudentized"), result["studentized"][3]))
     assert seen > 500
     assert not given, (len(given), seen, given[:5])
 
@@ -394,18 +402,18 @@ def test_a_cooks_distance_is_the_exact_one_beside_a_leverage_just_short_of_a_ref
 
 
 @pytest.mark.parametrize(
-    ("noise", "refusal"), [(1e-7, None), (1e-8, None), (1e-11, UNSURE), (1e-13, UNSURE), (1e-15, EXACT)]
+    ("noise", "reason"), [(1e-7, None), (1e-8, None), (1e-11, UNSURE), (1e-13, UNSURE), (1e-15, EXACT)]
 )
-def test_the_other_rows_misfit_must_stand_clear_of_rounding(noise, refusal):
+def test_the_other_rows_misfit_must_stand_clear_of_rounding(noise, reason):
     """Given anyway, the studentized residual would be off by up to 1.4e-5 at 1e-11, and by 1e-4 at 1e-13."""
     rng = np.random.default_rng(1)
     x = rng.normal(size=(60, 2))
     y = x @ [1, 2] + noise * rng.normal(size=60)
     y[5] += 10
     result = answer(y, x)
-    if refusal:
+    if reason:
         assert isinstance(result, str)
-        assert refusal in result
+        assert reason in result
     else:
         assert isinstance(result, dict), result
         assert np.abs(result["studentized"]) == pytest.approx(exact(y, x)[0].influence()[1], rel=TOLERANCE)

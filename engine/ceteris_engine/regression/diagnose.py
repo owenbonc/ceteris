@@ -228,7 +228,9 @@ def _influence(s: Sample) -> _Influence:
     gaps = residuals / spare  # each row's outcome less what the model fitted without the row gives it
     ssr_without_row = ssr - gaps * residuals
     exact, unsure = [], []
-    for i in np.flatnonzero(np.minimum(ssr_without_row / ssr, spare) < REFIT):
+    # With one degree of freedom every row leaves an exact fit, and only its leverage says whether to fit again.
+    near = spare if fit.df == 1 else np.minimum(ssr_without_row / ssr, spare)
+    for i in np.flatnonzero(near < REFIT):
         without = _without(fit.x, y, i)
         gaps[i], spare[i], ssr_without_row[i] = without.gap, without.spare, without.ssr
         length = np.sqrt(without.ssr)

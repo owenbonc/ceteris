@@ -457,7 +457,17 @@ def no_studentized(frame: pd.DataFrame, model: dict) -> tuple[str, list[int]]:
     assert result["influential"]["rows"] == frame.index[influence.cooks_distance[0] > 4 / len(frame)].tolist()
     exog = fit.model.exog
     close([v["value"] for v in result["vif"]], [variance_inflation_factor(exog, i) for i in range(1, exog.shape[1])])
-    assert len(result["qq"]["sample"]) == len(frame)
+    qq = ProbPlot(influence.resid_studentized_internal)
+    plotted = {
+        "fitted": fit.fittedvalues,
+        "residuals": fit.resid,
+        "skewness": stats.skew(fit.resid),
+        "kurtosis": stats.kurtosis(fit.resid, fisher=False),
+    }
+    for name, value in plotted.items():
+        assert result[name] == pytest.approx(np.asarray(value).tolist(), rel=1e-8, abs=1e-12), name
+    for name, value in (("theoretical", qq.theoretical_quantiles), ("sample", qq.sample_quantiles)):
+        assert result["qq"][name] == pytest.approx(value.tolist(), rel=1e-8, abs=1e-12), name
     none = [row for row, value in zip(result["rows"], result["studentized"], strict=True) if value is None]
     return result["noStudentized"], none
 
