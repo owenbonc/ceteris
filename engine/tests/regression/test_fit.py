@@ -11,6 +11,7 @@ from exact import SE_TYPES, Design, Exact, designs
 from scipy import stats
 from test_wald import EACH, ENVELOPE, TOLERANCE
 
+from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
 from ceteris_engine.regression.estimate import estimate
 from ceteris_engine.regression.refine import helper, restriction_test
@@ -150,20 +151,23 @@ def test_r_squared_inside_the_envelope_is_the_exact_one(answers):
 
 
 def test_checks_numbers_inside_the_envelope_are_the_exact_ones(judged):
-    """Leverage, Cook's distance and the studentized residual per row, and each regressor's VIF."""
+    """Leverage, Cook's distance and the studentized residual per row, and each regressor's VIF. A model that fits
+    every row but one exactly has none, since that row's studentized residual is infinite."""
     wrong = []
     for case in judged:
         if case.design.difficulty >= ENVELOPE:
             continue
         frame, regressors = framed(case.design)
-        result = diagnose(frame, spec(regressors, "classical"))
         cooks, studentized = case.exact.influence()
-        # A residual studentized by rows the model fits exactly is infinite.
-        some = np.isfinite(studentized)
+        if np.isinf(studentized).any():
+            with pytest.raises(EngineError, match="the model fits every other row exactly"):
+                diagnose(frame, spec(regressors, "classical"))
+            continue
+        result = diagnose(frame, spec(regressors, "classical"))
         found = {
             "leverage": (np.array(result["leverage"]), case.exact.leverage().astype(float)),
             "cooks": (np.array(result["cooks"]), cooks),
-            "studentized": (np.abs(result["studentized"])[some], studentized[some]),
+            "studentized": (np.abs(result["studentized"]), studentized),
             "vif": (np.array([v["value"] for v in result["vif"]]), case.exact.vifs().astype(float)),
         }
         for name, (value, exact) in found.items():
