@@ -91,7 +91,7 @@ def test_a_joint_f_the_clusters_cannot_give_is_refused_rather_than_shortened(woo
     events = {f"two{year}": (two & (panel.year == year)).astype(int) for year in (1985, 1986, 1987)}
     model = spec("cluster", ["union", *events]) | {"clusterBy": "nr"}
     test = {"kind": "joint", "terms": list(events)}
-    with pytest.raises(EngineError, match="vary too little for cluster SEs to test them together"):
+    with pytest.raises(EngineError, match="vary too little for clustered SEs to test them"):
         restriction_test(panel.assign(**events), model, test, small_sample=False)
 
 
@@ -105,6 +105,8 @@ def test_a_joint_f_the_outcome_cannot_give_is_refused_by_its_cause(se, small_sam
     with pytest.raises(EngineError, match=r"The outcome or these terms vary too little for HC[13] SEs") as raised:
         restriction_test(frame, spec(se, test["terms"], "union"), test, small_sample=small_sample)
     assert raised.value.kind == "no-test"
+    # No SE type beside HC3's column can help a classical model here, so the reason suggests none.
+    assert "pick another" not in raised.value.message
     two = {"kind": "joint", "terms": ["r1", "r2"]}
     assert restriction_test(frame, spec(se, test["terms"], "union"), two, small_sample=small_sample)["statistic"] > 0
 

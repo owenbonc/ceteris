@@ -684,6 +684,10 @@ def test_an_overall_f_the_clusters_cant_give_is_left_out_and_the_model_still_est
     model = spec("cluster", [*events], clusterBy="nr")
     result = estimate(panel.assign(**events), model, focus="two1985", small_sample=False)
     assert result["f"].keys() == {"kind", "unavailable"} and result["f"]["kind"] == "too-little-variation"
+    assert result["f"]["unavailable"] == (
+        f"There is no overall F under clustered SEs: {NO_VARIATION}, as when several dummies are 1 for the same few "
+        "clusters only."
+    )
     reference = native(panel.assign(**events), "lwage", [*events], "cluster", groups=panel.nr.to_numpy())
     for name, coef in coefs(result).items():
         close([coef["estimate"], coef["se"]], [reference.params[term(name)], reference.bse[term(name)]])
