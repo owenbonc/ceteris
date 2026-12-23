@@ -1,8 +1,9 @@
 """The runnable Python script every project exports (5.10): analysis.py in the project file (5.11).
 
-The script carries the engine's own least squares (regression/wald.py) and repeats the rest of its semantics in plain
-pandas, scipy and statsmodels, without importing ceteris_engine, so it runs without the app. It holds the project's
-recipes and specs, never a fitted number: it reaches the file through the renderer, where rule 5 forbids hidden numbers.
+The script carries the engine's own least squares (regression/wald.py) and what takes the rounding out of its residuals
+(regression/diagnose.py), and repeats the rest of its semantics in plain pandas, scipy and statsmodels, without
+importing ceteris_engine, so it runs without the app. It holds the project's recipes and specs, never a fitted number:
+it reaches the file through the renderer, where rule 5 forbids hidden numbers.
 
 Every value from the project reaches the script's text through _literal or _comment, except a filter's comparison,
 checked against the engine's own: the script is run and shared, and its names, labels and notes come from datasets and
@@ -26,6 +27,7 @@ import statsmodels
 from . import EngineError
 from .clean import _OPS
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
+from .regression.diagnose import CORRECT, _corrected, _missed
 from .regression.estimate import mde_form, product_of
 from .regression.wald import (
     BLOCK_ROWS,
@@ -38,6 +40,7 @@ from .regression.wald import (
     ols,
     orthonormal,
     powers_of_fitted,
+    refined,
     scored,
     sound,
     wald_f,
@@ -46,8 +49,8 @@ from .regression.wald import (
 )
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
-_RULE = [in_blocks, orthonormal, Ols, ols, scored, combined, sound, wald_f, adds, powers_of_fitted, with_powers]
-_RULE += [white_regressors, lm_statistic, no_f]
+_RULE = [in_blocks, orthonormal, Ols, refined, ols, scored, combined, sound, wald_f, adds, powers_of_fitted]
+_RULE += [with_powers, white_regressors, lm_statistic, no_f, _missed, _corrected]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
 
@@ -68,6 +71,7 @@ $title
 import platform
 import warnings
 from io import BytesIO
+from math import sumprod
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
@@ -362,7 +366,8 @@ def white(run):
 
 def normality(run):
     """Jarque-Bera: are the residuals' skewness and kurtosis those of a normal distribution?"""
-    statistic, p, _, _ = jarque_bera(run.classical.residuals)
+    corrected, _ = _corrected(run.classical, run.y.to_numpy(), np.linalg.norm(run.classical.residuals))
+    statistic, p, _, _ = jarque_bera(corrected.residuals)
     return {"test": "jarqueBera", "statistic": float(statistic), "df": [2], "p": float(p)}
 
 
@@ -459,7 +464,9 @@ def export_python(project: Project) -> str:
             python=versions["python"],
             pins=pins,
             versions=json.dumps(versions, indent=4),
-            rule="\n\n".join([f"BLOCK_ROWS = {BLOCK_ROWS}\n", *map(inspect.getsource, _RULE)]).strip(),
+            rule="\n\n".join(
+                [f"BLOCK_ROWS = {BLOCK_ROWS}\nCORRECT = {CORRECT}\n", *map(inspect.getsource, _RULE)]
+            ).strip(),
         )
     ]
     loaded: dict[str, str] = {}

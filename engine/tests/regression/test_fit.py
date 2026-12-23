@@ -1,5 +1,5 @@
 """The engine's least squares and the exported script's, judged against exact rational arithmetic on seeded designs
-(exact.py). TOLERANCE and ENVELOPE, as test_wald.py states them for the F, state the fit's promise."""
+(exact.py). TOLERANCE and ENVELOPE, as test_wald.py states them for the F, say what holds of the fit on these."""
 
 from fractions import Fraction
 from typing import NamedTuple
