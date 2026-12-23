@@ -21,12 +21,12 @@ describe('report lines', () => {
   test('planned or exploratory, naming the estimand that prompted it', () => {
     const name = (id: string) => (id === 'q1' ? 'What is the effect of education on wages?' : id);
     expect(markingLine({ kind: 'planned' }, name)).toBe('Planned');
-    expect(markingLine({ kind: 'exploratory', after: 'q1' }, name)).toBe('Exploratory: started after seeing the result of “What is the effect of education on wages?”');
+    expect(markingLine({ kind: 'exploratory', after: 'q1' }, name)).toBe('Exploratory: set after seeing the result of “What is the effect of education on wages?”');
     expect(markingLine({ kind: 'exploratory', overlap: { from: 'q1', share: 0.94 } }, name)).toBe(
-      'Exploratory: its data shares 94.00% of its rows with the data of “What is the effect of education on wages?”',
+      'Exploratory: copied from “What is the effect of education on wages?” and asked on data that shares 94.00% of its rows with the data it came from',
     );
     expect(markingLine({ kind: 'planned', uncompared: { from: 'q1' } }, name)).toBe(
-      'Planned: its rows couldn’t be compared with the data of “What is the effect of education on wages?”',
+      'Planned: copied from “What is the effect of education on wages?”, and its rows couldn’t be compared with the data it came from',
     );
   });
 

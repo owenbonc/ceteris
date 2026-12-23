@@ -1,17 +1,10 @@
 import { describe, expect, test } from 'vitest';
-import { robustnessSummary, type ShownCoef } from './robustness';
+import { robustnessSummary, type Judged } from './robustness';
 
 // p and the conclusion as the engine gives them together: the summary reads only the conclusion and the sign.
-const coef = (estimate: number, p: number, significant: boolean, borderline = false): ShownCoef => ({
-  state: 'shown',
-  term: 'educ',
-  estimate,
-  se: 0.01,
-  classicalSe: 0.01,
-  t: 2,
-  p,
-  ci: [0, 1],
-  conclusion: { significant, borderline },
+const coef = (estimate: number, p: number, significant: boolean, ownSignificant = significant, se: Judged['se'] = 'HC1'): Judged => ({
+  se,
+  coef: { state: 'shown', term: 'educ', estimate, se: 0.01, classicalSe: 0.01, t: 2, p, ci: [0, 1], conclusion: { significant, borderline: significant !== ownSignificant, ownSignificant } },
 });
 
 describe('the robustness summary (criterion 14)', () => {
@@ -34,10 +27,14 @@ describe('the robustness summary (criterion 14)', () => {
     });
   });
 
-  test('significance is the engine’s conclusion, not the row’s own p (rule 10)', () => {
+  test('P2.1: in a small-sample estimand a row under another SE type is judged by its own verdict, a row under the main SE type by the conclusion (rule 10)', () => {
     const main = coef(0.03, 0.01, true);
-    // Significant under HC1 at p .04, not under HC3: the engine concludes not significant, borderline, so it doesn't hold.
+    // HC3 concludes significant for every row; classical SEs alone don't, so that row doesn't hold.
+    expect(robustnessSummary(main, [coef(0.03, 0.08, true, false, 'classical'), coef(0.03, 0.02, true, true, 'HC0')])?.holds).toEqual([false, true]);
+    // The main's own SE type on other rows or terms: significant under HC1 at p .04, not under HC3, so it doesn't hold.
     expect(robustnessSummary(main, [coef(0.03, 0.04, false, true)])?.holds).toEqual([false]);
+    // The main result itself keeps the conclusion that follows HC3.
+    expect(robustnessSummary(coef(0.03, 0.04, false, true), [coef(0.03, 0.03, false, true, 'HC0')])).toMatchObject({ rest: 'same sign, not significant at 5%', holds: [false] });
     expect(robustnessSummary(main, [coef(0.03, 0.06, true)])).toEqual({ lead: 'Holds in 1 of 1 alternative:', rest: 'same sign, significant at 5%', holds: [true] });
   });
 

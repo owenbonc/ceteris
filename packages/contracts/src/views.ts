@@ -21,7 +21,7 @@ export type FitView =
   | ({ state: 'estimate' } & Pick<EstimateResult, 'r2' | 'adjR2'>)
   | { state: 'hidden' };
 
-export type RunView = Pick<EstimateResult, 'n' | 'df' | 'rowsLost' | 'binary' | 'seType' | 'clusterBy' | 'mde'> & {
+export type RunView = Pick<EstimateResult, 'n' | 'df' | 'rowsLost' | 'binary' | 'gap' | 'seType' | 'clusterBy' | 'mde'> & {
   runId: string;
   visibility: Visibility;
   coefs: CoefView[];

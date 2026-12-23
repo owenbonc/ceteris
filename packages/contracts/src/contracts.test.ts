@@ -245,7 +245,7 @@ describe('engine messages', () => {
   });
 
   // Example 8.1's educ row under HC1, from the Phase 0 spike (P0.4).
-  const educ = { term: 'educ', estimate: 0.07891, se: 0.00741, classicalSe: 0.00669, t: 10.65, p: 1e-24, ci: [0.0643, 0.0935], conclusion: { significant: true, borderline: false } };
+  const educ = { term: 'educ', estimate: 0.07891, se: 0.00741, classicalSe: 0.00669, t: 10.65, p: 1e-24, ci: [0.0643, 0.0935], conclusion: { significant: true, borderline: false, ownSignificant: true } };
   const result = {
     n: 526,
     df: 517,
@@ -361,6 +361,8 @@ describe('log.jsonl entries', () => {
   it('accepts the entries the 5.10 label is worked out from', () => {
     const entries = [
       { at, type: 'estimandCreated', threadId: 't1', dataset: hash('a') },
+      { at, type: 'estimandDefined', threadId: 't1', question: true, outcome: { column: 'lwage' }, focus: { term: 'r1' } },
+      { at, type: 'estimandDefined', threadId: 't1', question: false, outcome: null, focus: { term: 'r1' } },
       { at, type: 'run', runId: 'A', threadId: 't1', spec: example86, pipelineHash: hash('b'), recipeHash: hash('c') },
       { at, type: 'lock', threadId: 't1', runId: 'A', openCards: [] },
       { at, type: 'look', threadId: 't1', runId: 'A' },

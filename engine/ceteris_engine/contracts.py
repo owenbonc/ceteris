@@ -31,8 +31,9 @@ type BlockEffect = dict[str, Any]  # {block, dropped, changed, kept}
 type HealthReport = dict[str, Any]
 type RowsResult = dict[str, Any]
 type SummaryResult = dict[str, Any]
+# binary: [regressor]; gap?: {term, of, at} (5.7); mde: {value, unit, se, at?: {variable: mean}, percentTooLarge?} (5.5)
 # f: {stat, p, df, robust, classical?, hc3?} or {kind, unavailable}, as may be its classical and hc3
-type EstimateResult = dict[str, Any]  # binary: [regressor]; mde: {value, unit, se, at?: {variable: mean}} (5.5)
+type EstimateResult = dict[str, Any]
 type TestResult = dict[str, Any]  # conclusion: {significant, borderline}, the verdict at 5 percent (rule 10)
 type HelperResult = dict[str, Any]
 type DiagnoseResult = dict[str, Any]

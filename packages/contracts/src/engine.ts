@@ -140,13 +140,20 @@ const column = z.strictObject({ se: z.number(), t: z.number(), p: z.number(), ci
 const estimated = { term: name, estimate: z.number(), classicalSe: z.union([z.number(), noSe]) };
 
 // se, t, p, ci: the model's SE column. A coefficient carries its conclusion exactly when that column and, where the
-// estimand shows one, the HC3 column can both be given.
+// estimand shows one, the HC3 column can both be given. ownSignificant: its own p's verdict under the model's SE type,
+// which judges a robustness row under another SE type (5.8).
 export const coef = z.union([
-  z.strictObject({ ...estimated, ...column.shape, hc3: column.optional(), conclusion }),
+  z.strictObject({ ...estimated, ...column.shape, hc3: column.optional(), conclusion: conclusion.extend({ ownSignificant: z.boolean() }) }),
   z.strictObject({ ...estimated, ...column.shape, hc3: noSe }),
   z.strictObject({ ...estimated, ...noSe.shape, hc3: z.union([column, noSe]).optional() }),
 ]);
 export type Coef = z.infer<typeof coef>;
+
+// The variable of interest is the product of two 0/1 variables that are both in the model: how much the gap between
+// of's two groups differs between at's (5.7).
+const extraGap = z.strictObject({ term: name, of: name, at: name });
+// The exact percentage change is beyond what a number holds, so the effect is in log points of the outcome (5.7).
+const percentTooLarge = z.literal(true).optional();
 
 // In place of an overall F the engine can't stand behind, why: the outcome or some regressors don't vary enough for the
 // SEs it is made with to test every slope together.
@@ -161,6 +168,7 @@ export const estimateResult = z.strictObject({
   coefs: z.array(coef),
   // The regressors whose values in the estimation sample are exactly 0 and 1: each reads as its two groups (5.7).
   binary: z.array(name),
+  gap: extraGap.optional(),
   r2: z.number(),
   adjR2: z.number(),
   // The overall Wald F of the slopes under the model's SE type, with the classical and HC3 ones beside it.
@@ -171,7 +179,7 @@ export const estimateResult = z.strictObject({
   // (level: of y per unit of x; percent: of y; elasticity; perPercent: of y per 1 percent of x); se: that SE; at: each
   // variable's sample mean the focus's marginal effect is read at, when the model holds terms built from the focus.
   // In its place when the SE it is made from can't be given, why (section 8).
-  mde: z.union([z.strictObject({ value: z.number(), se: z.number(), unit: z.enum(['level', 'percent', 'elasticity', 'perPercent']), at: z.record(name, z.number()).optional() }), noSe]),
+  mde: z.union([z.strictObject({ value: z.number(), se: z.number(), unit: z.enum(['level', 'percent', 'elasticity', 'perPercent']), at: z.record(name, z.number()).optional(), percentTooLarge }), noSe]),
 });
 export type EstimateResult = z.infer<typeof estimateResult>;
 
@@ -208,7 +216,7 @@ const withCi = reading({});
 
 const logForm = z.enum(['log-level', 'log-log', 'level-log']);
 // exact: 100(e^c - 1) of the combination c, the outcome's change in percent; log-level only (5.5).
-const exact = { exact: withCi.optional() };
+const exact = { exact: withCi.optional(), percentTooLarge };
 const combination = reading(exact);
 
 export const helperResult = z.discriminatedUnion('kind', [
@@ -218,7 +226,10 @@ export const helperResult = z.discriminatedUnion('kind', [
     form: logForm,
     effect: withCi,
     exact: withCi.optional(),
+    percentTooLarge,
   }),
+  // effect: the product's coefficient, in the outcome's own units.
+  z.strictObject({ kind: z.literal('gap'), of: name, at: name, effect: withCi }),
   // form: which of the outcome and the term are logged, so the combination reads in percent, as an elasticity, per 1 percent of the term (level-log, its weights scaled by 1/100) or in levels.
   z.strictObject({
     kind: z.literal('quadratic'),
