@@ -27,6 +27,7 @@ from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
 from ceteris_engine.regression.estimate import estimate
 from ceteris_engine.regression.refine import helper, restriction_test
+from ceteris_engine.regression.wald import ols
 
 
 class Judged(NamedTuple):
@@ -129,6 +130,23 @@ def test_every_coefficient_se_t_p_and_interval_inside_the_envelope_is_the_exact_
                 )
     assert seen > 10_000
     assert not wrong, (len(wrong), seen, wrong[:3])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_the_residuals_are_the_exact_ones_beside_three_rows_billions_of_times_further_out(script, name):
+    """Only the outcome's own last digits show in them: they are the regressors' own, and sum to zero."""
+    fit = (script if name == "script" else {"ols": ols})["ols"]
+    rows = np.arange(2000)
+    x = np.column_stack([rows < 3, 8 * (rows < 3) + (rows < 400)]) * 1.0
+    for seed in range(5):
+        y = 1e12 * x[:, 0] + np.random.default_rng(seed).integers(-500, 501, len(rows))
+        exact = Exact(Design("far", y, x, rows, np.eye(2, 3, k=1), np.zeros(2), 1.0))
+        # A power of two divides out of the whole numbers exact holds y in.
+        residuals = np.array([float(Fraction(int(v), exact.det)) for v in exact.residuals]) * (y.max() / max(exact.y))
+        found = fit(y, np.column_stack([np.ones(len(rows)), x]), "classical", None)
+        assert np.abs(found.residuals - residuals).max() < 5e-6 * residuals.std()
+        assert np.abs(found.basis.T @ found.residuals).max() < 2e-7 * np.linalg.norm(residuals)
+        assert abs(found.residuals.sum()) < 5e-8 * np.abs(residuals).sum()
 
 
 def test_degrees_of_freedom_are_rows_less_coefficients_or_clusters_less_one_on_every_design(answers):

@@ -621,6 +621,34 @@ describe('the engine in Pyodide', () => {
     await expect(engineClient.request('runTest', { ...asked('HC1'), test: { kind: 'joint', terms: regions } })).rejects.toThrow('vary too little for HC1 SEs');
   });
 
+  it('gives 10,000 rows beside three huge ones the exact F and t, and refuses the F of a copy too near to tell', async () => {
+    const engineClient = client(noRestore);
+    /** Rows 1 to 3 are 1.5e10 above the rest. copy is times the dummy that marks them, plus 1 in the first 1,000 rows. */
+    const asked = async (times: number) => {
+      let state = 1;
+      const lines = Array.from({ length: 10_000 }, (_, i) => {
+        state = (state * 48271) % 2147483647;
+        const huge = i < 3 ? 1 : 0;
+        return `${String(1.5e10 * huge + (state % 1001) - 500)},${String(huge)},${String(times * huge + (i < 1000 ? 1 : 0))}`;
+      });
+      const bytes = new TextEncoder().encode(['y,huge,copy', ...lines].join('\n'));
+      const meta = await engineClient.request('loadDataset', { name: 'huge.csv', format: 'csv', bytes });
+      const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+      const spec = { outcome: 'y', regressors: ['huge', 'copy'], se: 'HC1' as const };
+      return { key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash }, spec, smallSample: false };
+    };
+    const near = await asked(8);
+    const { coefs } = await engineClient.request('estimate', { ...near, focus: 'copy', recipes: {} });
+    const joint = async (terms: string[]) => (await engineClient.request('runTest', { ...near, test: { kind: 'joint', terms } })).statistic;
+    // Exact rational arithmetic on the same numbers (engine/tests/regression/exact.py) gives these. A fit that isn't
+    // refined is up to 5e-6 off in Pyodide, and right natively.
+    expect(Math.abs((coefs.find((c) => c.term === 'copy')?.t ?? NaN) + 1.1117553374961286)).toBeLessThan(1e-6);
+    expect(Math.abs((await joint(['copy'])) - 1.2359999304511309)).toBeLessThan(1e-6);
+    expect(Math.abs((await joint(['huge', 'copy'])) / 6030575527010254 - 1)).toBeLessThan(1e-6);
+
+    await expect(engineClient.request('runTest', { ...(await asked(2 ** 20)), test: { kind: 'joint', terms: ['copy'] } })).rejects.toThrow('vary too little for HC1 SEs');
+  });
+
   describe('a recorded test the data can’t give under the small-sample rule (section 8, rule 10)', () => {
     const at = '2026-12-13T00:00:00.000Z';
     const regions = ['south', 'east', 'west'];
