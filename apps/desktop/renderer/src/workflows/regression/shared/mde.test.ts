@@ -25,6 +25,22 @@ describe('the minimum detectable effect’s reading (5.5)', () => {
     expect(mdeReading({ value: 0.5, se: 0.0074, unit: 'level' }, names, 'display')).toBe('0.500 of wage per one more educ');
   });
 
+  it('reads an extra gap as one, in the outcome’s own units (P2.1)', () => {
+    const gap = { term: 'female_married', of: 'married', at: 'female' };
+    const names = mdeNames({ outcome: 'lwage' }, 'female_married', [], { lwage: log('wage') }, ['female_married', 'female', 'married'], gap);
+    expect(mdeReading({ value: 0.2018, se: 0.0721, unit: 'level' }, names, 'display')).toBe(
+      '0.202 of lwage in the gap between married = 1 and married = 0, at female = 1 against female = 0',
+    );
+  });
+
+  it('names the fix where the percentage is too large for a number (P2.1)', () => {
+    const rate = mdeNames({ outcome: 'lwage' }, 'rate', [], { lwage: log('wage') }, []);
+    expect(mdeReading({ value: 102841.7, se: 36729.2, unit: 'level', percentTooLarge: true }, rate, 'display')).toBe(
+      '102,841.700 of lwage per one more rate. Rescale rate (for example per 100) to read this as a percentage.',
+    );
+    expect(mdeReading({ value: 102841.7, se: 36729.2, unit: 'level' }, rate, 'display')).not.toContain('Rescale');
+  });
+
   it('reads a 0/1 variable of interest, as the engine found it, as its two groups compared (5.7) and a held one at its share', () => {
     const female = mdeNames({ outcome: 'lwage' }, 'female', [logWage], { lwage: log('wage') }, ['female']);
     expect(mdeReading({ value: 11.47, se: 0.04, unit: 'percent' }, female, 'display')).toBe('about 11.47% of wage for female = 1 against female = 0');

@@ -1,7 +1,7 @@
 // The Estimand page's domain (5.4): the terms built from the variable of interest it asks about, and how it says
 // whether the estimand is planned or exploratory, worked out from log.jsonl alone, as the report's marking is.
 import type { Dataset, LogEntry, Project, Thread, VariableRef } from '@ceteris/contracts';
-import { columnName, estimandMarking, variableName } from '@ceteris/project';
+import { columnName, copiedFrom, estimandMarking, variableName } from '@ceteris/project';
 import { formatPercent } from '../../ui/format';
 import { groupText, recipeText, variablesOf, type Variable } from '../../workflows/regression/model/terms/recipes';
 import type { Words } from '../../ui/name';
@@ -62,7 +62,7 @@ function reasonOf(dataset: Dataset, v: Variable, hidden: ReadonlySet<string>): W
   return recorded ? builtWords(recorded) : ['found in the data'];
 }
 
-export type MarkingNote = { exploratory: boolean; text: string };
+export type MarkingNote = { exploratory: boolean; icon: 'compass' | 'copy' | 'check'; text: string };
 
 const quoted = (project: Project, threadId: string) => {
   const text = project.threads.find((t) => t.id === threadId)?.estimand.text.trim();
@@ -102,36 +102,53 @@ function copied(project: Project, thread: Thread, from: Thread): string {
 }
 
 /**
- * The calm note while the page is written: exploratory and why, or how a copy counts. null for an estimand written
- * before any look on its dataset, which needs no note.
+ * The calm note until the first estimate fixes the estimand: planned or exploratory, and why. null while it has no
+ * dataset, which the marking depends on.
  */
 export function markingNote(project: Project, log: LogEntry[], thread: Thread): MarkingNote | null {
   const marking = estimandMarking(log, thread.id);
-  const created = log.find((e) => e.type === 'estimandCreated' && e.threadId === thread.id);
-  const from = created?.type === 'estimandCreated' && created.from !== undefined ? project.threads.find((t) => t.id === created.from) : undefined;
+  const copy = copiedFrom(log, thread.id);
+  const source = project.threads.find((t) => t.id === copy?.from);
+  const from = copy && source && { ...source, dataset: copy.dataset };
   const carried = from ? copied(project, thread, from) : '';
   const here = datasetName(project, thread.dataset);
   const there = datasetName(project, from?.dataset ?? null);
   const after = (text: string) => [text, carried].filter(Boolean).join(' ');
   if (marking.kind === 'exploratory') {
     if ('after' in marking) {
-      return { exploratory: true, text: after(`This estimand was started after seeing the result of ${quoted(project, marking.after)}. The report will say so, and nothing is blocked.`) };
+      return { exploratory: true, icon: 'compass', text: after(`This estimand’s question, outcome, variable of interest and dataset weren’t all set for good before you saw the result of ${quoted(project, marking.after)}. The report will say so, and nothing is blocked.`) };
     }
     return {
       exploratory: true,
+      icon: 'compass',
       text: after(
-        `Copied from ${quoted(project, marking.overlap.from)}: ${here} shares ${formatPercent(marking.overlap.share)} of its rows with ${there}, more than 10 percent, so it is no fresh test. The report will say so, and nothing is blocked.`,
+        `Copied from ${quoted(project, marking.overlap.from)} and asked on data that shares ${formatPercent(marking.overlap.share)} of its rows with ${there}, more than 10 percent, so it is no fresh test. The report will say so, and nothing is blocked.`,
       ),
     };
   }
   if ('uncompared' in marking) {
     return {
       exploratory: false,
+      icon: 'copy',
       text: after(`Copied from ${quoted(project, marking.uncompared.from)} on ${there}. Their rows couldn't be compared, so this estimand counts as planned, and the report says so.`),
     };
   }
-  if (!from || thread.dataset === null || from.dataset === null) return null;
+  if (thread.dataset === null) return null;
+  if (!from || from.dataset === null) {
+    // Estimated, the page shows this note only when the project lost the run, which settled it whatever was still missing.
+    if (log.some((e) => e.type === 'run' && e.threadId === thread.id)) {
+      return { exploratory: false, icon: 'check', text: 'This estimand counts as planned, going by the log: its first estimate and every change since.' };
+    }
+    const set = thread.estimand.text && thread.estimand.outcome && thread.estimand.focus;
+    return {
+      exploratory: false,
+      icon: 'check',
+      text: set
+        ? `This estimand counts as planned: its question, outcome and variable of interest were set before the result of any other estimand on ${here} was seen.`
+        : `This estimand counts as planned if you set its question, outcome and variable of interest before you see the result of another estimand on ${here}.`,
+    };
+  }
   const share = sharedRows(project, thread.dataset, from.dataset);
   const shares = typeof share === 'number' ? ` ${here} shares ${formatPercent(share)} of its rows with ${there}, so` : ' So';
-  return { exploratory: false, text: after(`Copied from ${quoted(project, from.id)} on ${there}.${shares} this estimand counts as planned.`) };
+  return { exploratory: false, icon: 'copy', text: after(`Copied from ${quoted(project, from.id)} on ${there}.${shares} this estimand counts as planned.`) };
 }
