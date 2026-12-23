@@ -416,12 +416,12 @@ def flat_designs(each: int) -> Iterator[tuple[Design, np.ndarray]]:
 
 
 def nearly_flat_designs(each: int) -> Iterator[Design]:
-    """Residuals whose size varies by 1e-8 to 1e-4 of itself."""
+    """Residuals whose size varies by 3e-9 to 1e-4 of itself."""
     rng = np.random.default_rng(3)
     for _ in range(each):
         n = _large(rng) // 20
         x = np.column_stack([np.arange(n) % 3 == 1, np.arange(n) % 3 == 2, rng.normal(size=n)]) * 1.0
-        errors = 0.25 * (1 + 10.0 ** rng.uniform(-8, -4) * rng.random(n) * (x[:, 2] > 0))
+        errors = 0.25 * (1 + 10.0 ** rng.uniform(-8.5, -4) * rng.random(n) * (x[:, 2] > 0))
         # In multiples a double adds to a whole number exactly, so that the fitted values are exactly the groups'.
         errors = np.round(errors * 2.0**45) / 2.0**45
         y, x = np.concatenate([x[:, 0] + errors, x[:, 0] - errors]), np.vstack([x, x])
@@ -438,3 +438,20 @@ def leaning_designs(each: int) -> Iterator[Design]:
         apart[3] = 10.0 ** rng.uniform(1, 4)
         x[:, 1] = x[:, 0] + 10.0 ** rng.uniform(-7, 0) / apart[3] * apart
         yield _regress(rng, "leaning", x, 10.0 ** rng.uniform(-2, 1), 0)
+
+
+def still_designs(each: int) -> Iterator[Design]:
+    """A group whose outcome never varies, and a regressor that varies in it alone, with one row so far out that its
+    leverage is within 1e-6 to 1e-8 of 1: that regressor's slope is exactly 0, and so is its SE under robust SEs."""
+    rng = np.random.default_rng(5)
+    for _ in range(each):
+        still, rest = rng.integers(6, 31, 2)
+        group = np.repeat([0.0, 1.0], [still, rest])
+        lone = np.where(group == 0, rng.normal(size=len(group)), 0)
+        lone[2] = 10.0 ** rng.uniform(3.4, 4.4)
+        y = np.where(group == 0, round(rng.normal(20, 4), 1), rng.normal(size=len(group)))
+        x = np.column_stack([lone, group, group * rng.normal(size=len(group))])[:, : rng.integers(2, 4)]
+        k = x.shape[1]
+        # The slope alone, or beside the difference between the groups.
+        tested = np.eye(k, k + 1, k=1)[: rng.integers(1, 3)]
+        yield Design("still", y, x, np.arange(len(y)) // 2, tested, np.zeros(len(tested)), 1.0)

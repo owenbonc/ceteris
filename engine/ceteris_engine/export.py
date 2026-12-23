@@ -37,13 +37,14 @@ from .regression.wald import (
     orthonormal,
     powers_of_fitted,
     scored,
+    sound,
     wald_f,
     white_regressors,
     with_powers,
 )
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
-_RULE = [orthonormal, Ols, ols, scored, combined, wald_f, adds, powers_of_fitted, with_powers, white_regressors]
+_RULE = [orthonormal, Ols, ols, scored, combined, sound, wald_f, adds, powers_of_fitted, with_powers, white_regressors]
 _RULE += [lm_statistic, no_f]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"

@@ -117,6 +117,27 @@ def combined(fit: Ols, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return turned.T @ fit.effects + weights[:, 0] * fit.level, np.sqrt(correction) * np.linalg.norm(scores, axis=0)
 
 
+def sound(fit: Ols, turned: np.ndarray, smallest: float) -> bool:
+    """Whether rounding is small enough beside smallest, the smallest singular value of scored(fit, turned), for a test
+    on turned's orthonormal columns to be trusted."""
+    # Rounding moves the F by about its share of the smallest SE. Above 1e-6 there is no F, so any F given is within
+    # 1e-5 of the exact one, but for restrictions that weigh together regressors whose SDs are twelve orders of
+    # magnitude or more apart, which it doesn't count.
+    # An F that exists is always given while the condition number times the ratio of the outcome's SD to the smallest
+    # residual SD is under 1e7.
+    if not fit.rounding < 1e-6 * smallest:
+        return False
+    if fit.se not in ("HC2", "HC3"):
+        return True
+    # These divide a row's residual, and the rounding in it, by what its leverage leaves of 1. An SE of exactly 0 then
+    # comes out at up to about sixty times that rounding over a million rows (measured), so there is no F below a
+    # hundred times it. That leaves out none that exists while the product above, over 1 less the largest leverage, is
+    # under 1e11, and any given is within 1e-4 of the exact one, or within 1e-5 while it is under 1e10.
+    spare = 1 - fit.leverage
+    carried = np.linalg.norm(fit.basis @ turned, axis=1) / (np.sqrt(spare) if fit.se == "HC2" else spare)
+    return bool(fit.rounding * carried.max() < 0.01 * smallest)
+
+
 def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None) -> float | None:
     """The Wald F that restrictions @ coefficients equal values (zeros when None) under fit's SEs, or None when the
     data can't give it."""
@@ -129,13 +150,7 @@ def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None)
     scores, correction = scored(fit, turned)
     root = np.linalg.qr(scores, mode="r")
     smallest = np.linalg.svd(root, compute_uv=False)[-1]
-    # Rounding moves the F by about its share of the smallest SE. Above 1e-6 there is no F, so any F given is within
-    # 1e-5 of the exact one, but for restrictions that weigh together regressors whose SDs are twelve orders of
-    # magnitude or more apart, which it doesn't count.
-    # An F that exists is always given while the condition number times the ratio of the outcome's SD to the smallest
-    # residual SD is under 1e7. HC2 and HC3 divide by 1 less a row's leverage: once that product, over 1 less the
-    # largest leverage, passes 1e10, their F and SEs are within 1e-4, not 1e-5.
-    if not fit.rounding < 1e-6 * smallest:
+    if not sound(fit, turned, smallest):
         return None
     return float((solve_triangular(root, gap, trans="T") ** 2).sum() / correction / q)
 

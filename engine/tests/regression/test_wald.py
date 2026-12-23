@@ -6,7 +6,7 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 import pytest
-from exact import SE_TYPES, Design, Exact, designs, leaning_designs
+from exact import SE_TYPES, Design, Exact, designs, leaning_designs, still_designs
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression.estimate import estimate, ols, wald
@@ -18,9 +18,11 @@ TOLERANCE = 1e-5
 # the ratio of the outcome's SD to the smallest residual SD is below this.
 ENVELOPE = 1e7
 # HC2 and HC3 divide by 1 less a row's leverage, and rounding grows with that. Once what ENVELOPE bounds, over 1 less
-# the largest leverage, passes this, their F and SEs are within LEANING_TOLERANCE inside the envelope, not TOLERANCE.
+# the largest leverage, passes LEANING, an F of theirs is within LEANING_TOLERANCE, not TOLERANCE, and once it passes
+# LEANING_ENVELOPE one that exists may be left out.
 LEANING = 1e10
 LEANING_TOLERANCE = 1e-4
+LEANING_ENVELOPE = 1e11
 EACH = 60  # designs a family
 
 
@@ -103,12 +105,27 @@ def test_no_f_is_ever_infinite_or_undefined(answers):
     assert not _named([(case, f) for case, f in answers if f is not None and not np.isfinite(f)])
 
 
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_no_f_of_a_slope_whose_robust_se_is_exactly_zero_is_given_beside_a_row_of_leverage_near_1(script, name):
+    given, seen = script if name == "script" else {"ols": ols, "wald_f": wald_f}, []
+    for design in still_designs(200):
+        exact = Exact(design)
+        spare = min(int(v) / exact.det for v in exact.spare)
+        for se in ("HC0", "HC1", "HC2", "HC3"):
+            assert exact.f(se) is None
+            f = given["wald_f"](given["ols"](design.y, _exog(design), se, None), design.restrictions)
+            seen.append((spare, se, f))
+    assert sum(1e-8 < spare < 1e-6 for spare, _, _ in seen) > len(seen) / 2
+    assert not [case for case in seen if case[2] is not None]
+
+
 class Leaning(NamedTuple):
     design: Design
     se: str
     f: float
     ses: np.ndarray
     tolerance: float
+    owed: bool  # whether the F must be given
 
 
 @pytest.fixture(scope="module")
@@ -120,24 +137,25 @@ def leaning() -> list[Leaning]:
         if design.difficulty >= ENVELOPE or spare < 2e-8:
             continue
         for se in SE_TYPES:
-            leans = se in ("HC2", "HC3") and design.difficulty / spare > LEANING
+            leans = design.difficulty / spare if se in ("HC2", "HC3") else 0
             ses = np.sqrt(exact.variances(se).astype(float))
-            cases.append(Leaning(design, se, exact.f(se), ses, LEANING_TOLERANCE if leans else TOLERANCE))
+            tolerance = LEANING_TOLERANCE if leans > LEANING else TOLERANCE
+            cases.append(Leaning(design, se, exact.f(se), ses, tolerance, leans < LEANING_ENVELOPE))
     return cases
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_beside_a_row_of_leverage_near_1_every_f_and_se_inside_the_envelope_is_given_within_its_tolerance(
+def test_beside_a_row_of_leverage_near_1_every_f_inside_the_envelope_and_its_ses_are_within_their_tolerance(
     leaning, script, name
 ):
     given = script if name == "script" else {"ols": ols, "wald_f": wald_f, "combined": combined}
     wrong = []
-    for design, se, exact_f, exact_ses, tolerance in leaning:
+    for design, se, exact_f, exact_ses, tolerance, owed in leaning:
         fit = given["ols"](design.y, _exog(design), se, design.groups)
         f = given["wald_f"](fit, design.restrictions, design.values)
         _, ses = given["combined"](fit, design.restrictions)
         off = np.abs(ses / exact_ses - 1).max()
-        if f is None or abs(f - exact_f) > tolerance * max(exact_f, 1) or off > tolerance:
+        if owed if f is None else abs(f - exact_f) > tolerance * max(exact_f, 1) or off > tolerance:
             wrong.append((se, f, exact_f, off, design.difficulty))
     assert {case.tolerance for case in leaning} == {TOLERANCE, LEANING_TOLERANCE}
     assert not wrong, (len(wrong), wrong[:3])
