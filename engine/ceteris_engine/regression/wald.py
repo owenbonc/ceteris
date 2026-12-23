@@ -135,10 +135,10 @@ def sound(fit: Ols, turned: np.ndarray, smallest: float) -> bool:
     if fit.se not in ("HC2", "HC3"):
         return True
     # These divide a row's residual by what its leverage leaves of 1, and with it the residual's rounding, which grows
-    # with the rows that a row far out is summed with. The F is off by up to four times the product below over smallest,
-    # and an SE of exactly 0 comes out about as large as the product. So from 2e-6 there is no F, and any given is
-    # within 1e-5 of the exact one. One that exists is given while the condition number plus the root of the number of
-    # rows, times that root and the ratio of SDs above, over 1 less the largest leverage, is under 9e9.
+    # with the rows that a row far out is summed with. The F moves by up to four times the product below over smallest,
+    # and an SE of exactly 0 comes out about as large as that product. From 2e-6 there is no F, so any given is within
+    # 1e-5 of the exact one. One that exists is given while the condition number plus the root of the number of rows,
+    # times that root and the ratio of SDs above, over 1 less the largest leverage, is under 9e9.
     n, spare = len(fit.x), 1 - fit.leverage
     carried = np.linalg.norm(fit.basis @ turned, axis=1) / (np.sqrt(spare) if fit.se == "HC2" else spare)
     rounding = np.finfo(float).eps * (fit.condition + np.sqrt(n)) * fit.length
