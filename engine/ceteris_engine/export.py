@@ -27,7 +27,7 @@ import statsmodels
 from . import EngineError
 from .clean import _OPS
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
-from .regression.diagnose import CORRECT, _corrected, _missed
+from .regression.diagnose import CORRECT, REFIT, _corrected, _missed, _plotted
 from .regression.estimate import mde_form, product_of
 from .regression.wald import (
     BLOCK_ROWS,
@@ -50,7 +50,7 @@ from .regression.wald import (
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
 _RULE = [in_blocks, orthonormal, Ols, refined, ols, scored, combined, sound, wald_f, adds, powers_of_fitted]
-_RULE += [with_powers, white_regressors, lm_statistic, no_f, _missed, _corrected]
+_RULE += [with_powers, white_regressors, lm_statistic, no_f, _missed, _corrected, _plotted]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
 
@@ -366,8 +366,7 @@ def white(run):
 
 def normality(run):
     """Jarque-Bera: are the residuals' skewness and kurtosis those of a normal distribution?"""
-    corrected, _ = _corrected(run.classical, run.y.to_numpy(), np.linalg.norm(run.classical.residuals))
-    statistic, p, _, _ = jarque_bera(corrected.residuals)
+    statistic, p, _, _ = jarque_bera(_plotted(run.classical, run.y.to_numpy()).residuals)
     return {"test": "jarqueBera", "statistic": float(statistic), "df": [2], "p": float(p)}
 
 
@@ -465,7 +464,7 @@ def export_python(project: Project) -> str:
             pins=pins,
             versions=json.dumps(versions, indent=4),
             rule="\n\n".join(
-                [f"BLOCK_ROWS = {BLOCK_ROWS}\nCORRECT = {CORRECT}\n", *map(inspect.getsource, _RULE)]
+                [f"BLOCK_ROWS = {BLOCK_ROWS}\nCORRECT = {CORRECT}\nREFIT = {REFIT}\n", *map(inspect.getsource, _RULE)]
             ).strip(),
         )
     ]
