@@ -315,8 +315,6 @@ test('WAGE1: locking a different model after a look asks Why switch, and the ans
   await page.locator('.side').getByText('Check', { exact: true }).click();
   await expect(page.locator('.top-title')).toHaveText('Check');
   await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
-  // 21 regressors at 1280 × 800: Closest pairs keeps its three rows and the VIF table gives way and scrolls; no table
-  // heading breaks inside a word.
   await size(1280, 800);
   // MLR.5's long SE table gives way too, scrolling inside itself, but keeps its first rows.
   await row('MLR.5 Homo').click();
@@ -329,6 +327,8 @@ test('WAGE1: locking a different model after a look asks Why switch, and the ans
   await size(1280, 800);
   await page.keyboard.press('Escape');
   await expect(peek()).toHaveCount(0);
+  // 21 regressors at 1280 × 800: Closest pairs keeps its three rows and the VIF table gives way and scrolls; no table
+  // heading breaks inside a word.
   await row('MLR.3 No perfect').click();
   const scrolls = peek().locator('.check-sec .scroll');
   await expect(peek().getByRole('heading', { name: 'Closest pairs' })).toBeVisible();
