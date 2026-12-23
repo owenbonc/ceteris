@@ -304,6 +304,38 @@ def test_a_sound_se_inside_the_envelope_is_never_left_out(answers):
     assert not missing, (len(missing), len(sound), missing[:3])
 
 
+def given_ses_off(y: np.ndarray, x: np.ndarray, groups: np.ndarray, se: str) -> list[tuple]:
+    """The coefficients whose SE under se is given and isn't the exact one within two parts in a thousand."""
+    design = Design("", y, x, groups, np.eye(x.shape[1] + 1), np.zeros(x.shape[1] + 1), 1.0)
+    frame, regressors = framed(design)
+    coefs = estimate(frame, spec(regressors, se), focus="x0", small_sample=False, recipes=[], columns={})["coefs"]
+    exact = np.sqrt(Exact(design).variances(se).astype(float))
+    return [
+        (se, c["term"], c["se"], e) for c, e in zip(coefs, exact, strict=True) if abs(c.get("se", e) / e - 1) > 2e-3
+    ]
+
+
+def test_no_se_is_given_many_times_too_large_where_a_few_clusters_vary_far_more_beside_a_near_copy():
+    """A dummy marks 16 rows whose outcome varies 68 million times more than the rest, beside a copy that differs by
+    2**-26 in 8 rows, in 250 clusters: computed, the copy's clustered SE is over twice the exact one."""
+    rows = np.arange(1000)
+    marked = rows < 16
+    x = np.column_stack([marked, marked + 2.0**-26 * ((rows >= 16) & (rows < 24))]) * 1.0
+    y = np.random.default_rng(139).integers(-500, 501, 1000) * np.where(marked, 68137777.0, 1)
+    assert not given_ses_off(y, x, rows % 250, "cluster")
+
+
+def test_no_se_is_given_off_on_13_rows_beside_a_copy_a_hundred_billionth_apart():
+    """The worst found of a family of near copies: computed, an HC3 SE is 1 percent off and the intercept's t 9."""
+    rng = np.random.default_rng([31, 1])
+    for _ in range(579):  # the draw that found it
+        n = int(rng.integers(10, 80))
+        a, b, e = rng.normal(size=(3, n))
+        y = a + rng.choice([0, 1]) * b * 10 ** rng.uniform(-3, 3) + e
+        x = np.column_stack([a, a + 10 ** rng.uniform(-12, -3) * b])
+    assert [off for se in ("classical", "HC1", "HC3") for off in given_ses_off(y, x, np.arange(n), se)] == []
+
+
 def test_the_t_test_of_a_combination_is_refused_exactly_when_one_of_its_ses_is_left_out(answers):
     wrong, refused = [], 0
     for case, se, _, linear in answers:
