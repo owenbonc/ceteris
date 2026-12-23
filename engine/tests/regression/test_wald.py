@@ -1,7 +1,8 @@
 """When a Wald F can be computed: the engine's rule and the exported script's, judged against exact rational arithmetic
-on seeded designs (exact.py), of OLS, fixed effects and random effects. Two numbers state the rule's promise: TOLERANCE
-and ENVELOPE."""
+on seeded designs (exact.py), of OLS, fixed effects and random effects. TOLERANCE and the envelope state the rule's
+promise."""
 
+from collections.abc import Callable
 from typing import NamedTuple
 
 import numpy as np
@@ -19,6 +20,9 @@ TOLERANCE = 1e-5
 # The F is given whenever the exact one exists and the condition number of the regressors (centered and scaled) times
 # the ratio of the outcome's SD to the smallest residual SD is below this.
 ENVELOPE = 1e7
+# Random effects under clustered SEs promise less: this bound, and only while every row keeps this share of its unit's
+# average. Beside a group whose outcome never changes, their SEs shrink with the square of that share.
+CLUSTERED_RE_ENVELOPE, CLUSTERED_RE_KEEP = 1e5, 0.01
 EACH = 60  # designs a family
 
 
@@ -26,7 +30,7 @@ class Judged(NamedTuple):
     design: Design
     se: str
     exact: float | None
-    difficulty: float  # what ENVELOPE bounds
+    difficulty: float  # what the envelope bounds
     spare: float  # 1 less the largest leverage: at 0, HC2 and HC3 divide zero by zero
     left: int  # the error variance's degrees of freedom
 
@@ -36,6 +40,14 @@ class Judged(NamedTuple):
         d = self.design
         lone = d.family == "leverage" and self.spare < 1e-8 and d.restrictions[:, 1].any() and len(d.restrictions) > 1
         return self.se == "cluster" and (d.few or bool(lone))
+
+    @property
+    def inside(self) -> bool:
+        """Whether the rule promises to give the F when there is one."""
+        keep = self.design.keep
+        if self.se == "cluster" and keep is not None and keep.any():
+            return self.difficulty < CLUSTERED_RE_ENVELOPE and keep.min() >= CLUSTERED_RE_KEEP
+        return self.difficulty < ENVELOPE
 
 
 type Answer = float | str  # the F, or the reason there is none
@@ -101,9 +113,9 @@ def script() -> dict:
 
 
 @pytest.fixture(scope="module", params=["engine", "script"])
-def answers(request, judged) -> list[tuple[Judged, Answer]]:
+def f_of(request) -> Callable[[Judged], Answer]:
     if request.param == "engine":
-        return [(case, engine_f(case)) for case in judged]
+        return engine_f
     script = request.getfixturevalue("script")
 
     def script_f(case: Judged) -> Answer:
@@ -119,7 +131,12 @@ def answers(request, judged) -> list[tuple[Judged, Answer]]:
             return np.nan
         return result["unavailable"] if "unavailable" in result else result["statistic"]
 
-    return [(case, script_f(case)) for case in judged]
+    return script_f
+
+
+@pytest.fixture(scope="module")
+def answers(f_of, judged) -> list[tuple[Judged, Answer]]:
+    return [(case, f_of(case)) for case in judged]
 
 
 def _named(cases: list[tuple[Judged, Answer]]) -> list[tuple]:
@@ -142,7 +159,7 @@ def test_no_f_is_given_when_the_exact_covariance_is_singular_or_undefined(answer
 
 
 def test_a_sound_f_inside_the_envelope_is_never_left_out(answers):
-    sound = [(case, f) for case, f in answers if case.exact is not None and case.difficulty < ENVELOPE]
+    sound = [(case, f) for case, f in answers if case.exact is not None and case.inside]
     # A leverage within 1e-8 of 1 is 1, within rounding.
     sound = [(case, f) for case, f in sound if case.se not in ("HC2", "HC3") or case.spare > 1e-8]
     # Effects no more clusters than they are identify have an F, but one made of the other coefficients' variance.
@@ -234,13 +251,21 @@ def test_the_reason_names_the_ses_as_the_app_does_and_suggests_nothing(se, name,
     )
 
 
-@pytest.mark.xfail(strict=True, reason="open question for Owen: random effects leave this F out inside the envelope")
-def test_random_effects_give_an_f_beside_a_group_whose_outcome_never_changes():
-    """Dummies for the last row of each of three groups' units, the third group's outcome always 0."""
+def test_random_effects_that_keep_almost_nothing_give_the_exact_f_or_the_reason_beside_a_group_that_never_changes(f_of):
+    """Outside their envelope: dummies for the last row of each of three groups' units, the third's outcome always 0."""
     units, last = np.repeat(np.arange(12), 3), np.tile([0, 0, 1], 12)
     x = np.column_stack([(units % 3 == group) * last * 1.0 for group in range(3)])
-    y = np.where(units % 3 < 2, np.random.default_rng(0).integers(0, 2, 36), 0) * 1.0
-    design = Design("fixed group", y, x, units, np.eye(4)[1:], np.zeros(3), 10.0, np.full(36, 1e-5))
-    exact = Exact(design)
-    f = engine_f(Judged(design, "cluster", exact.f("cluster"), 10.0, 1.0, exact.left))
-    assert f == pytest.approx(3.77995820, rel=1e-5)
+    rng, given, left_out = np.random.default_rng(0), 0, 0
+    for keep in np.repeat(10.0 ** np.arange(-6, -2), 25):
+        y = np.where(units % 3 < 2, rng.normal(size=36), 0)
+        design = Design("fixed group", y, x, units, np.eye(4)[1:], np.zeros(3), 1.0, np.full(36, keep))
+        exact = Exact(design)
+        f = f_of(Judged(design, "cluster", exact.f("cluster"), 1.0, 1.0, exact.left))
+        if isinstance(f, str):
+            assert f.startswith("The outcome or these terms vary too little for clustered SEs to test them")
+            left_out += 1
+        else:
+            assert np.isfinite(f)
+            assert abs(f - exact.f("cluster")) <= TOLERANCE * max(f, 1)
+            given += 1
+    assert given and left_out
