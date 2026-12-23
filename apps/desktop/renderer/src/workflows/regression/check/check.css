@@ -365,6 +365,11 @@
   min-height: 0;
   flex: 0 1 auto;
 }
+.check-x-body > .check-said {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
 .check-x-notes {
   max-height: 9lh;
   overflow: auto;

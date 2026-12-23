@@ -89,7 +89,7 @@ function Waiting() {
 
 const Said = ({ items }: { items: NoNumbers[] }) =>
   items.map(({ lead, why }) => (
-    <p key={lead} className="read">
+    <p key={lead} className="read check-said">
       <b>{lead}.</b> {why}
     </p>
   ));
