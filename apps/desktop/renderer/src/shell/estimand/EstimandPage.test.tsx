@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { Dataset, Estimand, LogEntry, Project } from '@ceteris/contracts';
-import { addDataset, confirmCard, createProject, editEstimand, lock, newEstimand, recordRun, setCard, threadOf, unlock, type Change } from '@ceteris/project';
+import { addDataset, confirmCard, createProject, editEstimand, lock, newEstimand, reach, recordRun, setCard, threadOf, unlock, type Change } from '@ceteris/project';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -169,9 +169,13 @@ describe('the Estimand page', () => {
     expect(store.actions.newEstimand).toHaveBeenCalledWith(question, hash);
   });
 
-  test('an estimand started after another’s look says it is exploratory while it is written', () => {
+  test('P2.1: an estimand set after another’s look says it is exploratory until its first estimate, and one set before says it is planned', async () => {
     const { project, log } = story((apply, current) => {
-      apply(newEstimand(current(), { threadId: 't1', text: question, dataset: hash, now: at(2) }));
+      for (const threadId of ['t1', 't3']) {
+        apply(newEstimand(current(), { threadId, text: question, dataset: hash, now: at(2) }));
+        apply(editEstimand(current(), { threadId, estimand: filled, now: at(2) }));
+      }
+      apply({ project: reach(current(), { threadId: 't3', step: 'model' }), entries: [] });
       const run = { id: 'A', threadId: 't1', createdAt: at(3), spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
       apply(recordRun(current(), { run, clean: [], terms: [], n: 526, now: at(3) }));
       apply(lock(current(), { threadId: 't1', runId: 'A', openCards: [], now: at(4), log: [] }));
@@ -180,10 +184,20 @@ describe('the Estimand page', () => {
     });
     store.seed(project, log);
     render(<EstimandPage threadId="t2" />);
-    expect(screen.getByRole('note').textContent).toContain(`Exploratory. This estimand was started after seeing the result of “${question}”.`);
+    expect(screen.getByRole('note').textContent).toContain(`Exploratory. This estimand’s question, outcome, variable of interest and dataset weren’t all set for good before you saw the result of “${question}”.`);
     cleanup();
     render(<EstimandPage threadId="t1" />);
     expect(screen.queryByRole('note')).toBeNull();
+    cleanup();
+    // t3 is written, was opened on Model, and isn't estimated: its variable of interest can still change.
+    const user = userEvent.setup();
+    render(<EstimandPage threadId="t3" />);
+    expect(screen.getByRole('note').textContent).toContain('This estimand counts as planned');
+    await user.click(screen.getByRole('button', { name: /^Variable of interest: educ/ }));
+    await user.click(await screen.findByRole('menuitem', { name: /^female/ }));
+    await waitFor(() => {
+      expect(screen.getAllByRole('note')[0]?.textContent).toContain('Exploratory. ');
+    });
   });
 
   test('picking as the outcome a log that leaves rows out warns that it selects the sample on y', async () => {

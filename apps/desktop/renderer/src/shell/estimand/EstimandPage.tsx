@@ -88,7 +88,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
     if (thread.dataset === null && only) attempt(actions.pickDataset(thread.id, only));
   }, [thread.dataset, thread.id, only]);
 
-  const note = !thread.reached.includes('model') ? markingNote(project, log, thread) : null;
+  const note = fixed ? null : markingNote(project, log, thread);
   const firstRun = project.runs.find((r) => r.threadId === thread.id);
   const others = project.datasets.filter((d) => d.meta.hash !== thread.dataset);
   const focusName = variables.find((v) => estimand.focus && sameRef(v.ref, estimand.focus))?.name;
@@ -126,7 +126,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
             <section className="card est-card" aria-label="Estimand">
               {note && (
                 <p className="est-note" role="note">
-                  <Icon name={note.exploratory ? 'compass' : 'copy'} small />
+                  <Icon name={note.icon} small />
                   <span>
                     {note.exploratory && <b>Exploratory. </b>}
                     {note.text} <InfoLink entry="lockrule" />
@@ -315,7 +315,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
           <Teach title="The reading">A causal reading needs the exogeneity reasoning in Check. An association needs less, and the report says so.</Teach>
           {note?.exploratory && (
             <Teach title="Planned or exploratory">
-              An estimand written before any result on its dataset has been seen is planned. One started after you saw a result may have been prompted by it: checking twelve subgroups at 5 percent finds at least one "significant" by chance about half the time. To test a lead as planned, add data you have not looked at and use Ask on another dataset.
+              An estimand is planned when its question, outcome and variable of interest were set before the result of any other estimand on its dataset was seen. One set, or changed, after you saw a result may have been prompted by it: checking twelve subgroups at 5 percent finds at least one "significant" by chance about half the time. To test a lead as planned, add data you have not looked at and use Ask on another dataset.
             </Teach>
           )}
         </Margin>

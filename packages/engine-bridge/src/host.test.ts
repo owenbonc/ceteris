@@ -10,6 +10,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Bridge } from './bridge';
 import { EngineClient, type Restore, type WorkerLike } from './client';
 import { bootEngine, type Engine } from './host';
+import { largeFile } from './large-file.test-util';
 
 const indexURL = fileURLToPath(new URL('../public/pyodide/', import.meta.url));
 const csv = new TextEncoder().encode('wage,educ\n3.10,11\n3.24,12\n3.10,11\n');
@@ -690,5 +691,28 @@ describe('the engine in Pyodide', () => {
     expect(report).toEqual({ missing: [], codes: [], duplicates: { count: 1, rows: [2], handled: false }, constant: [], created: [] });
     expect(dataset).toHaveBeenCalledWith(csvHash);
     expect(pipeline).toHaveBeenCalledWith({ dataset: csvHash, pipeline: pipelineHash, recipes: recipeHash });
+  });
+});
+
+describe('a 100,000 by 50 file (criterion 2)', () => {
+  let file: ReturnType<typeof largeFile>;
+  beforeAll(() => {
+    file = largeFile(py);
+  });
+
+  // Three times P0.3's limits: loose enough for a busy CI machine, tight enough to catch a real slowdown.
+  it.each([
+    ['csv', 6],
+    ['dta', 6],
+    ['xlsx', 45],
+  ] as const)('loads as %s within %i s', async (format, limit) => {
+    const bytes = file(format);
+    const started = performance.now();
+    const meta = await client(noRestore).request('loadDataset', { name: `large.${format}`, format, bytes });
+    const seconds = (performance.now() - started) / 1000;
+    expect(meta).toMatchObject({ rows: 100_000, format });
+    expect(meta.columns.map((c) => c.kind)).toEqual(expect.arrayContaining(['numeric', 'binary', 'categorical', 'text']));
+    expect(meta.columns).toHaveLength(50);
+    expect(seconds).toBeLessThan(limit);
   });
 });

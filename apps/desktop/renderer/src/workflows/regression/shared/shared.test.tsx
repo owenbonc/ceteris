@@ -31,7 +31,7 @@ const shownCoef = (term: string, estimate: number): Extract<CoefView, { state: '
   t: 5.154,
   p: 0.0001,
   ci: [0.0166, 0.037],
-  conclusion: { significant: true, borderline: false },
+  conclusion: { significant: true, borderline: false, ownSignificant: true },
 });
 
 const revealed = (runId: string, focus: string): RunView => ({
@@ -452,6 +452,13 @@ describe('Helpers', () => {
       'female = 1 against female = 0: exact % change',
       'Effect of female = 1 against female = 0 at educ = 12',
     ]);
+  });
+
+  test('P2.1: a product of two 0/1 variables of interest has one row, the extra gap in the outcome’s own units', () => {
+    shownHelpers([{ request: { kind: 'gap', term: 'female_married' }, view: { state: 'shown', kind: 'gap', of: 'married', at: 'female', effect: { estimate: -0.3006, se: 0.072, ci: [-0.442, -0.159] } } }], {
+      binary: new Set(['female', 'married', 'female_married']),
+    });
+    expect(rowsOf(document.body).slice(1)).toEqual([['Gap between married = 1 and married = 0, at female = 1 against female = 0', '−0.301', '0.072', '−0.442', '−0.159']]);
   });
 
   test('with a logged outcome each effect of a square or an interaction is followed by its exact % change, in percent (C12)', () => {

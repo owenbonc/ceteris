@@ -1,6 +1,6 @@
 // log.jsonl (5.11): one entry per line, appended and never edited. The 5.10 label and 5.4 marking are worked out from it alone.
 import { z } from 'zod';
-import { cleanBlock, isoTime, modelSpec, overlap, sha256 } from './model';
+import { cleanBlock, isoTime, modelSpec, overlap, sha256, variableRef } from './model';
 
 const id = z.string().min(1);
 const at = { at: isoTime };
@@ -9,6 +9,9 @@ export const logEntry = z.discriminatedUnion('type', [
   z.strictObject({ ...at, type: z.literal('datasetAdded'), dataset: sha256, name: id, overlaps: z.array(overlap) }),
   // from: the estimand Ask on another dataset copied.
   z.strictObject({ ...at, type: z.literal('estimandCreated'), threadId: id, dataset: sha256.nullable(), from: id.optional() }),
+  // The outcome or the variable of interest as changed on the estimand's page (null: none), with whether its question is
+  // written; also logged when the page's question goes from blank to written or back. Its marking reads when they were set (5.4).
+  z.strictObject({ ...at, type: z.literal('estimandDefined'), threadId: id, question: z.boolean(), outcome: variableRef.nullable(), focus: variableRef.nullable() }),
   // An estimand picks or changes its dataset on its page, before its first estimate.
   z.strictObject({ ...at, type: z.literal('datasetPicked'), threadId: id, dataset: sha256 }),
   z.strictObject({
