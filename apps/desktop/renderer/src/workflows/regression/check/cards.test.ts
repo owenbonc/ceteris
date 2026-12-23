@@ -2,7 +2,7 @@
 // cards (criterion 8) and when Why switch is asked (4.3).
 import type { CardState, LogEntry, TestKind, TestView } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
-import { asksWhySwitch, CARDS, cardStatus, DIAGNOSTICS, firstLook, labelIfLocked, openCards, ORDER, REASONING, verdictsOf, type CardId, type Tests, type Verdicts } from './cards';
+import { asksWhySwitch, CARDS, cardStatus, DIAGNOSTICS, firstLook, labelIfLocked, openCards, ORDER, REASONING, verdictsOf, type CardId, type Diagnosed, type Tests, type Verdicts } from './cards';
 
 const STATES: CardState['status'][] = ['not-checked', 'looks-fine', 'violated', 'cant-test', 'reasoned'];
 const UNTESTABLE: CardId[] = ['mlr2', 'mlr4'];
@@ -18,6 +18,22 @@ function* allVerdicts(): Generator<Verdicts> {
 
 // p values that disagree with the conclusion: the verdict is the engine's, never worked out here from p.
 const shown = (significant: boolean, borderline = false): TestView => ({ state: 'shown', test: 'reset', statistic: 1, p: significant ? 0.9 : 0.001, reading: '', conclusion: { significant, borderline } });
+
+const DIAGNOSE: Diagnosed = {
+  state: 'shown',
+  rows: [],
+  fitted: [],
+  residuals: [],
+  leverage: [],
+  cooks: [],
+  studentized: [],
+  influential: { cutoff: 1, rows: [] },
+  qq: { theoretical: [], sample: [] },
+  skewness: 0,
+  kurtosis: 3,
+  vif: [{ term: 'educ', value: 1.1, seFactor: 1.05 }],
+  pairs: [],
+};
 
 describe('criterion 12: an untestable card never shows looks fine', () => {
   test('whatever is stored for it, its reasoning cards or the tests', () => {
@@ -67,10 +83,18 @@ describe("criterion 10: a testable card's status follows its tests at 5 percent"
         expect(cardStatus(card, { cards: [], verdicts, diagnose: null, estimated: true })).toBe(want);
         expect(cardStatus(card, { cards: [], verdicts, diagnose: null, estimated: false })).toBe('not-checked');
       }
-    expect(cardStatus('mlr3', { cards: [], verdicts: {}, diagnose: null, estimated: true })).toBe('looks-fine');
-    const failed = { state: 'failed' as const, message: 'The engine stopped.' };
-    expect(cardStatus('mlr3', { cards: [], verdicts: {}, diagnose: failed, estimated: true })).toBe('not-checked');
     expect(cardStatus('influence', { cards: [], verdicts: {}, diagnose: null, estimated: true })).toBeNull();
+  });
+
+  test('5.6: MLR.3 is not checked, so open at a lock, until its VIFs answer', () => {
+    const context = (diagnose: Diagnosed) => ({ cards: [], verdicts: {}, diagnose, estimated: true });
+    for (const diagnose of [null, { state: 'failed' as const, message: 'The engine stopped.' }]) {
+      expect(cardStatus('mlr3', context(diagnose))).toBe('not-checked');
+      expect(openCards(context(diagnose))).toContain('mlr3');
+    }
+    expect(cardStatus('mlr3', context(DIAGNOSE))).toBe('looks-fine');
+    expect(openCards(context(DIAGNOSE))).not.toContain('mlr3');
+    expect(cardStatus('mlr3', { ...context(DIAGNOSE), estimated: false })).toBe('not-checked');
   });
 
   test("5.6: MLR.6 looks fine whatever Jarque-Bera finds, since no model's conclusion needs normality", () => {
@@ -95,9 +119,9 @@ describe("criterion 10: a testable card's status follows its tests at 5 percent"
 
 describe('criterion 8: the cards a lock leaves open', () => {
   test('testable cards not checked and untestable ones not reasoned through, in reading order', () => {
-    expect(openCards({ cards: [], verdicts: { reset: false, breuschPagan: true, white: false }, diagnose: null, estimated: true })).toEqual(['mlr2', 'mlr4', 'mlr6']);
+    expect(openCards({ cards: [], verdicts: { reset: false, breuschPagan: true, white: false }, diagnose: DIAGNOSE, estimated: true })).toEqual(['mlr2', 'mlr4', 'mlr6']);
     const reasoned = ['mlr2', ...REASONING.map((r) => r.id)].map((card) => ({ card, status: 'reasoned' as const, answers: {} }));
-    expect(openCards({ cards: reasoned, verdicts: { reset: true, breuschPagan: false, white: false, jarqueBera: false }, diagnose: null, estimated: true })).toEqual([]);
+    expect(openCards({ cards: reasoned, verdicts: { reset: true, breuschPagan: false, white: false, jarqueBera: false }, diagnose: DIAGNOSE, estimated: true })).toEqual([]);
   });
 });
 

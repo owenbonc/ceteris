@@ -115,7 +115,7 @@ export function reasonedStatus(cards: CardState[], id: string): 'reasoned' | 'ca
  * state can make them look fine (rule 7). Testable cards follow their tests: looks fine when none rejects, violated
  * when one does, not checked until every one has answered, can't be tested when the data can't give one. MLR.6 looks fine
  * on a rejection too, since no conclusion rests on normality: SEs are robust, HC3 leads (rule 10), or the sample is large.
- * MLR.3 is checked by the estimate itself, unless its VIFs didn't finish: then it is not checked. Influence has none.
+ * MLR.3 looks fine once its VIFs have answered, and is not checked until then. Influence has none.
  */
 export function cardStatus(
   card: CardId,
@@ -124,7 +124,7 @@ export function cardStatus(
   if (card === 'influence') return null;
   if (card === 'mlr2') return reasonedStatus(cards, card);
   if (card === 'mlr4') return REASONING.every((r) => reasonedStatus(cards, r.id) === 'reasoned') ? 'reasoned' : 'cant-test';
-  if (!estimated || (card === 'mlr3' && diagnose?.state === 'failed')) return 'not-checked';
+  if (!estimated || (card === 'mlr3' && diagnose?.state !== 'shown')) return 'not-checked';
   const found = CARDS[card].tests.map((kind) => verdicts[kind]);
   if (found.includes(true)) return card === 'mlr6' ? 'looks-fine' : 'violated';
   if (found.includes(undefined)) return 'not-checked';
@@ -134,7 +134,7 @@ export function cardStatus(
 export const reasonedLine = (cards: CardState[]) =>
   `${String(REASONING.filter((r) => reasonedStatus(cards, r.id) === 'reasoned').length)} of ${String(REASONING.length)} reasoned`;
 
-/** The cards a lock leaves open: testable ones without a verdict, untestable ones not reasoned through (5.6). */
+/** The cards a lock leaves open: testable ones not checked or that can't be tested, untestable ones not reasoned through (5.6). */
 export function openCards(context: Parameters<typeof cardStatus>[1]): CardId[] {
   return ORDER.filter((card) => {
     const status = cardStatus(card, context);

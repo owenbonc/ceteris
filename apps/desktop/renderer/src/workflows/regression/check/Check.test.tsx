@@ -45,7 +45,7 @@ let focus = 'educ';
 let zeroOne = ['female'];
 // The columns the engine finds are built from the variable of interest row by row, with no recipe recorded (5.1).
 let inferred: string[] = [];
-// Diagnostics held until the test lets them answer, to lock before they do.
+// Diagnostics and diagnose held until the test lets them answer, to lock before they do.
 let checking: Promise<void> | null = null;
 // Writes of the working copy held, to see the step while a change is half made.
 let writing: Promise<void> | null = null;
@@ -100,6 +100,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
       return { test: test.kind, statistic: 1.56, df: [2, 515], p: value, reading: READINGS[test.kind] ?? `${test.kind} reading`, conclusion: { significant: rejects, borderline: false } };
     }
     case 'diagnose':
+      if (checking) await checking;
       if (undiagnosed) throw new (await import('@ceteris/engine-bridge')).EngineError(undiagnosed);
       return {
         rows: [10, 11, 12, 13],
@@ -247,6 +248,7 @@ const statusOf = (name: string) => within(row(name)).getAllByRole('img', { hidde
 async function settled() {
   await waitFor(() => {
     expect(statusOf('MLR.6 Normality')).not.toBe('Not checked');
+    expect(row('MLR.3 No perfect').querySelector('.check-found')?.textContent).toMatch(/^Highest VIF|^VIF didn't finish/);
   });
 }
 
@@ -857,12 +859,12 @@ describe('Check', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
     const dialog = await screen.findByRole('alertdialog');
-    for (const card of ['MLR.1 Linear in parameters', 'MLR.5 Homoskedasticity', 'MLR.6 Normality']) expect(dialog.textContent).toContain(`${card} · still checking`);
+    for (const card of ['MLR.1 Linear in parameters', 'MLR.3 No perfect collinearity', 'MLR.5 Homoskedasticity', 'MLR.6 Normality']) expect(dialog.textContent).toContain(`${card} · still checking`);
     await user.click(within(dialog).getByRole('button', { name: 'Lock anyway' }));
     await waitFor(() => {
       expect(lock).toHaveBeenCalledTimes(1);
     });
-    expect(lock.mock.calls[0]?.[2]).toEqual(['mlr1', 'mlr2', 'mlr4', 'mlr5', 'mlr6']);
+    expect(lock.mock.calls[0]?.[2]).toEqual(['mlr1', 'mlr3', 'mlr2', 'mlr4', 'mlr5', 'mlr6']);
   });
 
   /** Opens MLR.1 from its row, then its expanded view, checking each says lead and why, with no table, dash or loading state. */
