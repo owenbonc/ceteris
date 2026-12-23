@@ -14,7 +14,7 @@ from exact import Design, Exact
 from test_wald import ENVELOPE, TOLERANCE
 
 from ceteris_engine import EngineError
-from ceteris_engine.regression.diagnose import _missed, diagnose
+from ceteris_engine.regression.diagnose import _missed, _without, diagnose
 
 EXACT = "the model fits every other row exactly, within rounding"
 UNSURE = "rounding leaves it unsure how far the model is from fitting every other row exactly"
@@ -327,6 +327,27 @@ def test_a_leverage_within_4e_8_of_1_leaves_the_studentized_residual_exact():
             wrong.append((off, value))
     assert seen > 200
     assert not wrong, (len(wrong), seen, wrong[:5])
+
+
+def test_a_model_with_nearly_as_many_terms_as_rows_is_not_fitted_again_for_each(monkeypatch):
+    """Every row then has a high leverage, but none near enough to 1 for rounding to show: a fit of its own for each
+    would take minutes on hundreds of terms."""
+    refitted = []
+
+    def without(x, y, row):
+        refitted.append(row)
+        return _without(x, y, row)
+
+    monkeypatch.setattr("ceteris_engine.regression.diagnose._without", without)
+    rng = np.random.default_rng(1)
+    x = rng.normal(size=(30, 24))
+    y = x.sum(axis=1) + rng.normal(size=30)
+    result, (cooks, studentized) = answer(y, x), exact(y, x)[0].influence()
+    assert isinstance(result, dict), result
+    assert min(result["leverage"]) > 0.5
+    assert np.abs(result["studentized"]) == pytest.approx(studentized, rel=TOLERANCE)
+    assert result["cooks"] == pytest.approx(cooks, rel=TOLERANCE)
+    assert refitted == []
 
 
 def test_a_large_sample_is_never_fitted_again_row_by_row():
