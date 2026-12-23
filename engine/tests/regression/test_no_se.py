@@ -2,6 +2,7 @@
 rule against exact arithmetic; these are the models users meet it in, and every answer built from such an SE."""
 
 import json
+import re
 
 import numpy as np
 import pandas as pd
@@ -62,7 +63,7 @@ def test_a_coefficient_whose_robust_se_is_zero_is_never_a_result(se):
         coefs = estimated(frame, se)
         for term in ("const", "d1"):
             assert coefs[term].keys() == {"term", "estimate", "unavailable", "classicalSe"}, coefs[term]
-            assert abs(coefs[term]["estimate"]) < 1e-12 and coefs[term]["classicalSe"] > 0.01
+            assert str(coefs[term]["estimate"]) == "0.0" and coefs[term]["classicalSe"] > 0.01
         for term in ("d2", "d3"):
             assert coefs[term]["t"] > 1 and "conclusion" in coefs[term]
         test = {"kind": "linear", "combination": [{"term": "d1", "weight": 1}], "value": 0}
@@ -223,6 +224,44 @@ def test_an_interactions_effect_is_left_without_an_se_only_at_the_value_whose_gr
     assert never == only(0.5) | {"at": 0, "exact": only(100 * np.expm1(0.5))}
     for reading in (varies, varies["exact"]):
         assert reading["se"] > 0 and reading["hc3"].keys() == {"se", "ci"}
+
+
+def balanced(values: dict[tuple, float], names: list[str]) -> pd.DataFrame:
+    """20 rows with each tuple's values of names, whose y lies as far above its figure as below."""
+    errors = np.random.default_rng(8).integers(1, 8, 10).repeat(2) * np.tile([0.25, -0.25], 10)
+    parts = [pd.DataFrame(dict(zip(names, key, strict=True)), index=range(20)) for key in values]
+    y = np.concatenate([figure + errors for figure in values.values()])
+    return pd.concat(parts, ignore_index=True).assign(y=y)
+
+
+@pytest.mark.parametrize("se", ["classical", "HC1", "HC3"])
+def test_two_groups_with_the_same_mean_differ_by_zero_with_a_t_of_zero_and_a_p_of_one(se):
+    frame = balanced({(0, 0): 2.0, (1, 0): 2.0, (0, 1): 3.0}, ["d1", "d2"])
+    coef = estimated(frame, se, regressors=["d1", "d2"], small_sample=True)["d1"]
+    for column in (coef, coef["hc3"]):
+        assert (column["t"], column["p"]) == (0, 1) and column["se"] > 0.1
+        assert column["ci"][0] == -column["ci"][1] < 0
+    assert coef["estimate"] == 0
+    assert coef["conclusion"] == {"significant": False, "borderline": False, "ownSignificant": False}
+    test = {"kind": "linear", "combination": [{"term": "d1", "weight": -1}], "value": 0, "direction": "+"}
+    result = ask("runTest", frame, se, regressors=["d1", "d2"], test=test)["result"]
+    assert (result["statistic"], result["p"], result["oneSidedP"]) == (0, 1, 0.5)
+    assert not re.search(r"-0\.0[],}]", json.dumps([coef, result]))
+
+
+def test_a_percentage_change_built_from_a_zero_is_zero_with_an_se():
+    frame = balanced({(0, 0): 2.0, (1, 0): 2.0, (0, 1): 3.0}, ["d1", "d2"])
+    result = helped(frame, ["d1", "d2"], {"kind": "logs", "term": "d1"}, LOG)
+    for reading in (result["effect"], result["exact"]):
+        assert str(reading["estimate"]) == "0.0" and reading["se"] > 0 and reading["ci"][0] < 0 < reading["ci"][1]
+
+
+@pytest.mark.parametrize("bend", [1.0, -1.0])
+def test_a_parabola_about_zero_turns_at_zero_and_never_at_minus_zero(bend):
+    frame = balanced({(-1, 1): 2 + bend, (0, 0): 2.0, (1, 1): 2 + bend}, ["x", "xsq"])
+    result = helped(frame, ["x", "xsq"], {"kind": "quadratic", "term": "x", "square": "xsq", "at": 0}, {})
+    assert (str(result["turningPoint"]["estimate"]), str(result["marginal"]["estimate"])) == ("0.0", "0.0")
+    assert result["turningPoint"]["se"] > 0
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")

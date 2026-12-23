@@ -326,7 +326,9 @@ def test_the_script_says_why_a_coefficient_has_no_se_and_carries_on(tmp_path, sm
         assert f"linear: There is no {runs} SE, because" in text and "linear: statistic " in text
         assert "nan" not in text.lower().replace("unavailable", "")
         [row] = [line.split() for line in text.splitlines() if line.startswith("south ")]
-        assert len(row) == 2, row  # the term and its estimate, the SE, t and p left empty
+        assert row == ["south", "0"]  # the SE, t and p left empty
+    [row] = [line.split() for line in classical.splitlines() if line.startswith("south ")]
+    assert (row[1], row[3], row[4]) == ("0", "0", "1")  # a sound SE's t of 0 and p of 1
 
 
 def synthetic(rows: int = 230) -> pd.DataFrame:
