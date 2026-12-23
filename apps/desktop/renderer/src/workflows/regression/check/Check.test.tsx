@@ -959,7 +959,15 @@ describe('Check', () => {
       expect([...card.querySelectorAll('.read')].map((read) => read.textContent), name).toContain(said);
       expect(card.querySelector('[aria-busy], .skeleton'), name).toBeNull();
       expect(card.querySelector('svg.plot'), name).toBeNull();
-      await user.keyboard('{Escape}');
+      if (name === 'MLR.3 No perfect') {
+        await user.click(within(card).getByRole('button', { name: 'Expand' }));
+        await waitFor(() => {
+          expect(expanded()?.querySelector('.read')?.textContent).toBe(said);
+        });
+        expect(expanded()?.querySelector('[aria-busy], .skeleton')).toBeNull();
+        await closeExpanded(user);
+      }
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Done' }));
       await waitFor(() => {
         expect(screen.queryByRole('dialog')).toBeNull();
       });
@@ -968,6 +976,21 @@ describe('Check', () => {
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog.textContent).toContain("MLR.3 No perfect collinearity · VIF didn't finish");
     expect(dialog.textContent).not.toContain('still checking');
+  });
+
+  test("when the run's view fails with diagnose, MLR.3's card says VIF didn't finish, as its row does", async () => {
+    const why = 'The engine stopped.';
+    undiagnosed = { kind: 'internal', message: why };
+    const threadId = await ready();
+    vi.spyOn(store.actions, 'runView').mockRejectedValue(new Error(why));
+    show(threadId);
+    await waitFor(() => {
+      expect(row('MLR.3 No perfect').querySelector('.check-found')?.textContent).toBe("VIF didn't finish");
+    });
+    await userEvent.setup().click(row('MLR.3 No perfect'));
+    const card = await screen.findByRole('dialog');
+    expect(card.querySelector('.peek-main .read')?.textContent).toBe(`VIF didn't finish. ${why}`);
+    expect(card.querySelector('[aria-busy]')).toBeNull();
   });
 
   test('5.6: a drawn diagram says it is an illustration; a plot of the run’s residuals does not', async () => {

@@ -174,8 +174,8 @@ export function Mlr1({ evidence: { view, tests, diagnose }, precision }: { evide
 }
 
 export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evidence: Evidence; precision: Precision }) {
+  if (diagnose?.state === 'failed') return <Said items={undiagnosed(DIAGNOSED.mlr3, diagnose)} />;
   if (!view || !diagnose) return <Waiting />;
-  if (diagnose.state === 'failed') return <Said items={undiagnosed(DIAGNOSED.mlr3, diagnose)} />;
   const f = formats(precision);
   const highest = diagnose.vif.reduce<DiagnoseResult['vif'][number] | null>((top, v) => (top === null || v.value > top.value ? v : top), null);
   const scale = Math.max(15, highest?.value ?? 0);
