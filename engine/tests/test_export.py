@@ -317,10 +317,10 @@ def test_the_script_says_why_a_coefficient_has_no_se_and_carries_on(tmp_path, sm
     check(f)
     classical, robust, clustered = printed(f).split("\nRun ")[1:]
     # A classical model lacks only the HC3 column a small-sample estimand shows.
-    assert ("south: There is no HC3 SE, because" in classical) == small_sample
-    assert "south: There is no HC1 SE, because the outcome doesn't vary in the rows that decide" in robust
-    assert ("south: There is no HC3 SE, because" in robust) == small_sample
-    assert "const: There is no clustered SE, because the outcome doesn't vary between the clusters" in clustered
+    assert ("const, south: There is no HC3 SE, because" in classical) == small_sample
+    assert "const, south: There is no HC1 SE, because the outcome doesn't vary in the rows that decide" in robust
+    assert ("const, south: There is no HC3 SE, because" in robust) == small_sample
+    assert "const, south: There is no clustered SE, because the outcome doesn't vary between the clusters" in clustered
     for text, runs in ((robust, "HC1"), (clustered, "clustered")):
         assert f"linear: There is no {runs} SE, because" in text and "linear: statistic " in text
         assert "nan" not in text.lower().replace("unavailable", "")

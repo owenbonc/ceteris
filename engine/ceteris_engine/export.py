@@ -448,10 +448,13 @@ def show(name, record):
         dtype=float,
     )
     print(table.to_string(float_format=lambda value: f"{value:.4g}", na_rep=""))
+    missing = {}
     for c in result["coefs"]:
         for column in (c, c.get("hc3", {})):
             if "unavailable" in column:
-                print(f"{c['term']}: {column['unavailable']}")
+                missing.setdefault(column["unavailable"], []).append(c["term"])
+    for reason, terms in missing.items():
+        print(f"{', '.join(terms)}: {reason}")
     if "gap" in result:
         term, of, at = (result["gap"][key] for key in ("term", "of", "at"))
         gap = f"{of} = 1 against {of} = 0, at {at} = 1 against {at} = 0"
