@@ -1,8 +1,8 @@
 """Check's numbers for each row, judged against exact rational arithmetic (exact.py) on designs with a row far out on a
 regressor or on the outcome. Inside the envelope test_wald.py states, with the smallest residual SD taken without the
-row, each leverage, Cook's distance and studentized residual is given and is the exact one within TOLERANCE, and the
-last two are beside near copies far outside it too. A studentized residual the model leaves infinite, because it fits
-every other row exactly, is never given."""
+row, each residual, fitted value, leverage, Cook's distance and studentized residual of these designs is given and is
+the exact one within TOLERANCE, and beside near copies far outside it too. A studentized residual the model leaves
+infinite, because it fits every other row exactly, is never given."""
 
 import time
 from fractions import Fraction
@@ -107,6 +107,7 @@ def test_every_rows_numbers_are_the_exact_ones_beside_a_row_far_out(family):
             off = np.abs(np.abs(result[name]) - value) / np.maximum(value, 1)
             if not off.max() <= TOLERANCE:
                 wrong.append((name, off.max(), difficulty))
+        wrong += [(name, off, difficulty) for name, off in plotted_off(result, fit, y).items() if not off <= TOLERANCE]
     assert seen > 500
     assert not wrong, (len(wrong), seen, wrong[:5])
 

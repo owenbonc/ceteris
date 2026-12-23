@@ -9,7 +9,7 @@ import pandas as pd
 from scipy.linalg import solve_triangular
 
 # In Pyodide, against blocks of 1,024 rows, the worst F found is at least 5 times nearer the exact one, and a fit of
-# 100,000 rows on 20 regressors takes 0.11 s in place of 0.07. 128, 256 and 512 are faster, and each less exact.
+# 100,000 rows on 20 regressors takes 0.11 s in place of 0.07.
 BLOCK_ROWS = 64
 
 
@@ -150,11 +150,11 @@ def combined(fit: Ols, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 def sound(fit: Ols, turned: np.ndarray, smallest: float) -> bool:
     """Whether rounding is small enough beside smallest, the smallest singular value of scored(fit, turned), for a test
     on turned's orthonormal columns to be trusted."""
-    # Rounding moves the F in proportion to the rounding of the outcome's SD over the smallest residual SD, and by up to
-    # the root of the number of rows more where a few rows vary far more than the rest beside regressors that are near
-    # copies. From 2e-7 there is no F. One given is within 1e-5 of the exact one but there, where the worst found is
-    # off by 2e-3, on a million rows in Pyodide, and for restrictions that weigh together regressors whose SDs are
-    # twelve orders of magnitude or more apart, which this doesn't count.
+    # This measures the rounding of the outcome's SD over the smallest residual SD, and from 2e-7 there is no F. Under
+    # 2.2e-9, where the condition number times the ratio of those SDs is under 1e7, an F given is within 1e-5 of the
+    # exact one on up to 1e5 rows and 2e-5 on a million. Between the two the worst found is 1.4e-3 off, on a million
+    # rows in Pyodide, where a few vary far more than the rest beside regressors that are near copies. This doesn't
+    # count restrictions that weigh together regressors whose SDs are twelve orders of magnitude or more apart.
     # An F that exists is given while the condition number times the ratio of those SDs is under 8e8, on any number of
     # rows. The smallest residual SD is the one that the SEs of the tested effects, or of any combination of them, stand
     # for: where the scores of a few clusters nearly cancel, that is far below the rows' own.
