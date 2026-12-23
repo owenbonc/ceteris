@@ -1,12 +1,12 @@
 """When a Wald F can be computed: the engine's rule and the exported script's, judged against exact rational arithmetic
-on seeded designs (exact.py). TOLERANCE and ENVELOPE state the rule's promise, and LEANING its one exception."""
+on seeded designs (exact.py). TOLERANCE and the envelopes state the rule's promise."""
 
 from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
 import pytest
-from exact import SE_TYPES, Design, Exact, designs, few_cluster_designs, leaning_designs, still_designs
+from exact import SE_TYPES, Design, Exact, designs, far_designs, few_cluster_designs, leaning_designs, still_designs
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression.estimate import estimate, ols, wald
@@ -21,12 +21,9 @@ ENVELOPE = 1e7
 # With those too, it is given whenever Exact.f_difficulty is below this: that counts that an SE then stands for a
 # residual SD far below the rows' own.
 FULL_ENVELOPE = 8e8
-# HC2 and HC3 divide by 1 less a row's leverage, and rounding grows with that. Once what ENVELOPE bounds, over 1 less
-# the largest leverage, passes LEANING, an F of theirs is within LEANING_TOLERANCE, not TOLERANCE, and once it passes
-# LEANING_ENVELOPE one that exists may be left out.
-LEANING = 1e10
-LEANING_TOLERANCE = 1e-4
-LEANING_ENVELOPE = 1e11
+# HC2 and HC3 divide by 1 less a row's leverage, and rounding grows with that. Inside ENVELOPE one of theirs that exists
+# may be left out once Leaning.leans passes this.
+LEANING_ENVELOPE = 9e9
 EACH = 60  # designs a family
 
 
@@ -134,12 +131,38 @@ def test_a_sound_f_of_a_million_rows_is_given_up_to_the_envelope(script, name):
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-@pytest.mark.parametrize("se", ["classical", "HC1"])
-def test_rounding_never_grows_with_the_rows_of_a_raw_year_and_its_powers(script, name, se):
-    """200,000 rows over the six years from 1980: their square and cube are nearly collinear, and the same model on the
-    centered year is not."""
+def test_no_f_of_a_near_copy_is_off_however_many_the_rows(script, name):
+    """A copy that is off by a whole number over 2**35 is one exactly, so its F is that of the whole number."""
     given = script if name == "script" else {"ols": ols, "wald_f": wald_f}
-    year = np.sort(1980.0 + np.arange(200_000) % 6)
+    for seed in range(10):
+        rng = np.random.default_rng(seed)
+        a, apart = rng.integers(-8, 9, (2, 200_000)).astype(float)
+        y = a + rng.normal(size=len(a))
+        near, exact = (
+            given["wald_f"](given["ols"](y, np.column_stack([np.ones(len(a)), a, b]), "classical", None), np.eye(3)[2:])
+            for b in (a + apart / 2**35, apart)
+        )
+        assert near is None or abs(near - exact) <= TOLERANCE * max(exact, 1)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_model_of_over_a_thousand_coefficients_fits_whatever_its_number_of_rows(script, name):
+    rng = np.random.default_rng(1)
+    x = np.column_stack([np.ones(3073), rng.normal(size=(3073, 1099))])
+    fit = (script if name == "script" else {"ols": ols})["ols"](rng.normal(size=3073), x, "classical", None)
+    assert np.abs(fit.basis.T @ fit.basis - np.eye(1100)).max() < 1e-12
+    assert np.abs(fit.basis @ fit.triangle - x).max() < 1e-12
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("se", ["classical", "HC1"])
+@pytest.mark.parametrize(("rows", "in_order"), [(20_000, True), (200_000, True), (200_000, False)])
+def test_rounding_never_grows_with_the_rows_of_a_raw_year_and_its_powers(script, name, se, rows, in_order):
+    """Rows over the six years from 1980, in order or not: their square and cube are nearly collinear, and the same
+    model on the centered year is not."""
+    given = script if name == "script" else {"ols": ols, "wald_f": wald_f}
+    year = 1980.0 + np.arange(rows) % 6
+    year = np.sort(year) if in_order else year
     y = np.random.default_rng(13).normal(size=len(year))
 
     def f(year: np.ndarray) -> float:
@@ -172,41 +195,40 @@ class Leaning(NamedTuple):
     se: str
     f: float
     ses: np.ndarray
-    tolerance: float
-    owed: bool  # whether the F must be given
+    leans: float  # the condition number plus root n, times root n and the design's spread, over 1 less the leverage
 
 
 @pytest.fixture(scope="module")
 def leaning() -> list[Leaning]:
     cases = []
-    for design in leaning_designs(150):
+    for design in [*leaning_designs(150), *far_designs(300)]:
         exact = Exact(design)
         spare = min(int(v) / exact.det for v in exact.spare)
         if design.difficulty >= ENVELOPE or spare < 2e-8:
             continue
-        for se in SE_TYPES:
-            leans = design.difficulty / spare if se in ("HC2", "HC3") else 0
-            ses = np.sqrt(exact.variances(se).astype(float))
-            tolerance = LEANING_TOLERANCE if leans > LEANING else TOLERANCE
-            cases.append(Leaning(design, se, exact.f(se), ses, tolerance, leans < LEANING_ENVELOPE))
+        for se in SE_TYPES if design.family == "leaning" else ("HC2", "HC3"):
+            root = len(design.y) ** 0.5
+            leans = (design.condition + root) * root * design.spread / spare if se in ("HC2", "HC3") else 0
+            cases.append(Leaning(design, se, exact.f(se), np.sqrt(exact.variances(se).astype(float)), leans))
     return cases
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_beside_a_row_of_leverage_near_1_every_f_inside_the_envelope_and_its_ses_are_within_their_tolerance(
+def test_beside_a_row_of_leverage_near_1_every_f_and_its_ses_are_the_exact_ones_and_given_in_their_envelope(
     leaning, script, name
 ):
     given = script if name == "script" else {"ols": ols, "wald_f": wald_f, "combined": combined}
-    wrong = []
-    for design, se, exact_f, exact_ses, tolerance, owed in leaning:
+    wrong, seen = [], {"given": 0, "refused": 0}
+    for design, se, exact_f, exact_ses, leans in leaning:
         fit = given["ols"](design.y, _exog(design), se, design.groups)
         f = given["wald_f"](fit, design.restrictions, design.values)
         _, ses = given["combined"](fit, design.restrictions)
         off = np.abs(ses / exact_ses - 1).max()
-        if owed if f is None else abs(f - exact_f) > tolerance * max(exact_f, 1) or off > tolerance:
-            wrong.append((se, f, exact_f, off, design.difficulty))
-    assert {case.tolerance for case in leaning} == {TOLERANCE, LEANING_TOLERANCE}
+        seen["refused" if f is None else "given"] += leans > LEANING_ENVELOPE
+        if leans < LEANING_ENVELOPE if f is None else abs(f - exact_f) > TOLERANCE * max(exact_f, 1) or off > TOLERANCE:
+            wrong.append((design.family, len(design.y), se, f, exact_f, off, leans))
     assert not wrong, (len(wrong), wrong[:3])
+    assert min(seen.values()) > 50, seen
 
 
 @pytest.mark.parametrize("se", SE_TYPES)

@@ -11,10 +11,12 @@ from exact import (
     SE_TYPES,
     Design,
     Exact,
+    copied_designs,
     designs,
     fitted_designs,
     flat_designs,
     leveled_designs,
+    leveled_fits,
     nearly_flat_designs,
     nearly_level_designs,
 )
@@ -237,20 +239,63 @@ def lm_statistics(name: str, design: Design, script: dict) -> list[float | None]
     ]
 
 
+def two_sizes(level: int, size: int, apart: int, unit: int) -> tuple[Design, np.ndarray]:
+    """200 rows on one dummy, whose residuals are size in one group and size + apart in the other, in whole units of
+    the outcome's last decimal: the design, and its outcome, as flat_designs gives them."""
+    x = np.arange(200) // 2 % 2
+    whole = (level + (size + apart * x) * np.tile([1, -1], 100)).astype(float)
+    return Design("two sizes", whole / unit, x[:, None] * 1.0, x, np.eye(1, 2, k=1), np.zeros(1), level / size), whole
+
+
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_squared_residuals_that_never_vary_give_a_statistic_of_zero_at_any_level_of_the_outcome(script, name):
+def test_squared_residuals_that_never_vary_give_a_statistic_of_zero_until_the_outcomes_level_hides_that(script, name):
     """An outcome of 16.6 is no exact double, so its level adds rounding of its own to residuals of 0.5. From a level
-    1e11 times the residuals' size, that is no longer next to nothing beside them, and the test may be refused."""
-    wrong, whites, high = [], 0, 0
-    for design, whole in flat_designs(400):
+    9e7 times the residuals' size, the squares could vary by a millionth of themselves unseen, and the test is
+    refused."""
+    wrong, whites, refused = [], 0, 0
+    for design, whole in [*flat_designs(400), *(two_sizes(level, 5, 0, 10) for level in (161, 4 * 10**8, 5 * 10**8))]:
         assert Exact(design._replace(y=whole)).breusch_pagan() is None
         found = lm_statistics(name, design, script)
         whites += len(found) - 1
-        high += 1e9 < design.spread < 1e11
-        if any(found) or (None in found and design.spread < 1e11):
+        refused += None in found
+        if set(found) != ({0} if design.spread < 9e7 else {None}):
             wrong.append((design.spread, len(design.y), found))
-    assert whites > 200 and high > 10
+    assert whites > 200 and refused > 50
     assert not wrong, (len(wrong), wrong[:3])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_few_rows_far_from_thousands_leave_squared_residuals_that_never_vary_a_statistic_of_zero(script, name):
+    """The fit's rounding then adds up over the rows, and equal squares come out furthest apart."""
+    for seed in range(40):
+        rng = np.random.default_rng(seed)
+        far = rng.random(1500) < 0.001
+        far[:2] = [False, True]
+        far = np.repeat(far, 2)
+        y = (rng.integers(-1000, 1000) + 10_000 * far + np.tile([1, -1], 1500)) / 10
+        design = Design("far", y, far[:, None] * 1.0, far, np.eye(1, 2, k=1), np.zeros(1), 1.0)
+        assert lm_statistics(name, design, script)[0] == 0
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_beside_a_near_copy_breusch_pagan_is_given_up_to_twice_its_envelope(script, name):
+    """The fit's own rounding moves the statistic by half of what the level's does."""
+    for design in copied_designs(40, 1.7 * SQUARES_ENVELOPE):
+        exact, found = Exact(design).breusch_pagan(), lm_statistics(name, design, script)[0]
+        assert found is not None and abs(found - exact) <= TOLERANCE * max(exact, 1)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_statistic_that_rounding_brings_to_zero_is_refused(script, name):
+    """Above 2**52 a double holds no decimals, so residuals 0.3 larger in one group are lost, and with them all that
+    the squares have to do with it."""
+    x = np.arange(200) // 2 % 2
+    sizes = np.where(np.arange(200) // 4 % 2, 11_000, 10_000) + 3 * x
+    tenths = sizes * np.tile([1.0, -1.0], 100)
+    design = Design("lost", 1.5 * 2**52 + tenths / 10, x[:, None] * 1.0, x, np.eye(1, 2, k=1), np.zeros(1), 1.0)
+    assert Exact(design).breusch_pagan() == 0
+    assert Exact(design._replace(y=tenths)).breusch_pagan() > 100 * TOLERANCE
+    assert lm_statistics(name, design, script)[0] is None
 
 
 class Leveled(NamedTuple):
@@ -262,7 +307,7 @@ class Leveled(NamedTuple):
 @pytest.fixture(scope="module")
 def leveled() -> list[Leveled]:
     cases = []
-    for design, whole in leveled_designs(400):
+    for design, whole in leveled_designs(500):
         exact = Exact(design._replace(y=whole))
         statistics = [exact.breusch_pagan(), exact.white()[1]]
         if statistics[0] is not None and exact.r2() < 1 - Fraction(2, 10**12):
@@ -296,12 +341,39 @@ def test_squared_residuals_that_vary_by_little_more_than_rounding_are_never_said
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_squared_residuals_that_vary_by_less_than_rounding_but_by_a_thousandth_are_never_said_not_to(script, name):
-    """Residuals of 100.0 in one group and 100.1 in the other, beside a level whose rounding is 0.01."""
-    x = np.arange(200) // 2 % 2
-    whole = 45 * 10**13 + (1000 + x) * np.tile([1, -1], 100)
-    design = Design("level", whole / 10, x[:, None] * 1.0, x, np.eye(1, 2, k=1), np.zeros(1), 1.0)
-    assert Exact(design._replace(y=whole.astype(float))).breusch_pagan() == 200
+@pytest.mark.parametrize("size", [1000, 10_000])
+def test_squared_residuals_that_vary_by_less_than_rounding_but_by_a_ten_thousandth_are_never_said_not_to(
+    script, name, size
+):
+    """Residuals of 1000.0 in one group and 1000.1 in the other, or a tenth of those sizes, beside a level whose
+    rounding is 0.01."""
+    design, whole = two_sizes(45 * 10**13, size, 1, 10)
+    assert Exact(design._replace(y=whole)).breusch_pagan() == 200
+    assert lm_statistics(name, design, script)[0] is None
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_squared_residuals_that_vary_by_a_hundred_thousandth_are_never_said_not_to_at_any_level(script, name):
+    """Residuals of 100.000 in one group and 100.001 in the other, or a thousandth of those sizes."""
+    found = {}
+    for level in [0, *(10**power for power in range(16))]:
+        for unit in (1000, 1_000_000):
+            design, whole = two_sizes(level, 100_000, 1, unit)
+            assert Exact(design._replace(y=whole)).breusch_pagan() == 200
+            found[level, unit] = lm_statistics(name, design, script)[0]
+    given = [statistic for statistic in found.values() if statistic is not None]
+    assert given == pytest.approx([200] * len(given), rel=TOLERANCE)
+    assert 10 < len(given) < len(found)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_raw_year_with_its_powers_never_hides_squared_residuals_that_vary_by_a_hundred_thousandth(script, name):
+    """Residuals of 200.000 in the first two of four years and 200.001 in the others."""
+    year = np.arange(1000) // 2 % 4
+    whole = 5_000_000.0 + 300_000 * year + (200_000 + (year > 1)) * np.tile([1, -1], 500)
+    x = np.column_stack([(2010.0 + year) ** power for power in (1, 2, 3)])
+    design = Design("years", whole / 1000, x, year, np.eye(1, 4, k=1), np.zeros(1), 1.0)
+    assert Exact(design._replace(y=whole)).breusch_pagan() == 1000
     assert lm_statistics(name, design, script)[0] is None
 
 
@@ -312,7 +384,7 @@ def test_a_level_far_above_the_residuals_never_hides_a_variance_that_changes(scr
     x = rng.integers(0, 2, 100_000)
     y = level + sd * x + sd * (1 + 2 * x) * rng.normal(size=len(x))
     design = Design("level", y, x[:, None] * 1.0, x, np.eye(1, 2, k=1), np.zeros(1), 1.0)
-    assert lm_statistics(name, design, script) == [None, None]
+    assert set(lm_statistics(name, design, script)) == {None}
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
@@ -458,6 +530,37 @@ UNSURE = {
 }
 
 
+# Beside any level, White's test keeps its degrees of freedom while the level over the fitted values' SD, over the
+# share of their length their square adds, is below this.
+LEVEL_ENVELOPE = 8e8
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_the_rounding_of_a_decimal_outcomes_level_is_never_read_as_fitted_values_that_vary(script, name):
+    """Nor as a square that adds something to two of them, or as powers that add something to RESET's dummies."""
+    wrong, seen = [], {"given": 0, "all the same": 0, "unsure": 0}
+    for design, whole in leveled_fits(400):
+        exact = Exact(design._replace(y=whole))
+        adds, statistic = exact.white()
+        found, why = answer(name, "white", design, script)
+        said = "given" if found else next((words for words in seen if words in why), None)
+        assert said, why
+        seen[said] += 1
+        if found:
+            good = found["df"] == [adds] and abs(found["statistic"] - statistic) <= TOLERANCE * max(statistic, 1)
+        elif adds:
+            varied = design.spread * exact.white_spread() * float(exact.r2()) ** 0.5
+            good = why == UNSURE_SQUARES or (why == UNSURE["white"] and varied > LEVEL_ENVELOPE)
+        else:
+            good = said == ("all the same" if design.spread < 4.5e9 else "unsure")
+        reset, why = answer(name, "reset", design, script)
+        good &= reset is None and ("neither" in why or (why == UNSURE["reset"] and design.spread > LEVEL_ENVELOPE))
+        if not good:
+            wrong.append((design.family, len(whole), found, why, adds, statistic, design.spread))
+    assert min(seen.values()) > 20, seen
+    assert not wrong, (len(wrong), wrong[:3])
+
+
 def few_years(slope: float) -> Design:
     """2,000 rows of the raw years 2010 to 2013 with their square and cube."""
     rng = np.random.default_rng(1)
@@ -498,6 +601,16 @@ def test_fitted_values_that_barely_vary_beside_a_near_copy_are_never_said_to_be_
     y = 0.003 * x + rng.integers(1, 8, 10_000).repeat(2) * np.tile([0.25, -0.25], 10_000)
     x = np.column_stack([x, x + 1e-10 * rng.normal(size=10_000).repeat(2)])
     design = Design("copy", y, x, np.arange(20_000), np.eye(2, 3, k=1), np.zeros(2), 1.0)
+    assert answer(name, test, design, script) == (None, UNSURE[test])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("test", ["white", "reset"])
+def test_fitted_values_that_barely_vary_beside_a_high_level_are_never_said_to_be_all_the_same(script, test, name):
+    """Two groups 0.04 apart at a level of 1e12, on enough rows that the fit's own rounding would hide more."""
+    x = np.arange(20_000) // 2 % 2
+    y = 1e12 + 0.04 * x + np.random.default_rng(5).integers(100, 500, 10_000).repeat(2) * np.tile([1, -1], 10_000)
+    design = Design("level", y, x[:, None] * 1.0, x, np.eye(1, 2, k=1), np.zeros(1), 1.0)
     assert answer(name, test, design, script) == (None, UNSURE[test])
 
 
