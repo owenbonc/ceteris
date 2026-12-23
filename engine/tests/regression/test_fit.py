@@ -604,6 +604,16 @@ def test_fitted_values_that_barely_vary_beside_a_near_copy_are_never_said_to_be_
     assert answer(name, test, design, script) == (None, UNSURE[test])
 
 
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("test", ["white", "reset"])
+def test_fitted_values_that_barely_vary_beside_a_high_level_are_never_said_to_be_all_the_same(script, test, name):
+    """Two groups 0.04 apart at a level of 1e12, on enough rows that the fit's own rounding would hide more."""
+    x = np.arange(20_000) // 2 % 2
+    y = 1e12 + 0.04 * x + np.random.default_rng(5).integers(100, 500, 10_000).repeat(2) * np.tile([1, -1], 10_000)
+    design = Design("level", y, x[:, None] * 1.0, x, np.eye(1, 2, k=1), np.zeros(1), 1.0)
+    assert answer(name, test, design, script) == (None, UNSURE[test])
+
+
 def year_design(first: int, last: int) -> Design:
     """200 rows, an outcome on a raw year, its square and its cube, and firms of four rows."""
     rng = np.random.default_rng(2)
