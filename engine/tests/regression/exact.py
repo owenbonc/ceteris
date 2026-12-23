@@ -21,10 +21,14 @@ class Design(NamedTuple):
     spread: float  # the outcome's SD over the smallest residual SD a tested effect rests on
 
     @property
-    def difficulty(self) -> float:
-        """The condition number of the regressors, centered and scaled, times spread."""
+    def condition(self) -> float:
+        """The condition number of the regressors, centered and scaled."""
         centered = self.x - self.x.mean(axis=0)
-        return np.linalg.cond(centered / np.linalg.norm(centered, axis=0)) * self.spread
+        return np.linalg.cond(centered / np.linalg.norm(centered, axis=0))
+
+    @property
+    def difficulty(self) -> float:
+        return self.condition * self.spread
 
 
 def _integers(columns: np.ndarray) -> tuple[np.ndarray, list[int]]:
@@ -54,9 +58,11 @@ def _solve(a: np.ndarray, b: np.ndarray) -> tuple[Fraction, np.ndarray | None]:
 
 
 def _r2(y: np.ndarray, x: np.ndarray) -> Fraction | None:
-    """R-squared of whole numbers y on x, the constant first; None when y never varies."""
+    """R-squared of whole numbers y on x, the constant first; None when y never varies or x is collinear."""
     total = Fraction(int(y @ y)) - Fraction(int(y.sum()) ** 2, len(y))
     _, b = _solve(x.T @ x, (x.T @ y)[:, None])
+    if b is None:
+        return None
     return 1 - (int(y @ y) - b[:, 0] @ (x.T @ y)) / total if total else None
 
 
@@ -149,10 +155,35 @@ class Exact:
     def white(self) -> tuple[int, Fraction | None]:
         """How many of the fitted values and their square add something beyond the constant, and n times the R-squared
         of the squared residuals on those; None when there is none or the squared residuals never vary."""
-        fitted = self.y * self.det - self.residuals
-        adds = min(len(set(fitted)) - 1, 2)
-        r2 = _r2(self.residuals**2, np.column_stack([fitted**power for power in range(adds + 1)])) if adds else None
-        return adds, None if r2 is None else self.n * r2
+        adds = min(len(set(self.fitted())) - 1, 2)
+        return adds, self.white_on(adds) if adds else None
+
+    def white_on(self, powers: int) -> Fraction | None:
+        r2 = _r2(self.residuals**2, np.column_stack([self.fitted() ** power for power in range(powers + 1)]))
+        return None if r2 is None else self.n * r2
+
+    def fitted(self) -> np.ndarray:
+        """Times det, in the whole numbers y is held in."""
+        return self.y * self.det - self.residuals
+
+    def white_spread(self) -> float:
+        """The outcome's SD over the fitted values' SD, and over the share of its length their square adds beyond them,
+        when it adds anything: what White's test rests on, as Design.spread is for an F."""
+        fitted = self.n * self.fitted() - int(self.fitted().sum())
+        if not any(fitted):
+            return np.inf
+        second, third, fourth = (int((fitted**power).sum()) for power in (2, 3, 4))
+        share = 1 - Fraction(second**2, self.n * fourth) - Fraction(third**2, second * fourth)
+        return float(self.r2() * (share or 1)) ** -0.5
+
+    def reset(self) -> tuple[int, float | None]:
+        """How many of the fitted values' square and cube add something to the model, and RESET's F of the two under
+        classical SEs, when both do."""
+        powers = [self.fitted() ** power for power in (2, 3)]
+        full = _r2(self.y, np.column_stack([self.x, *powers]))
+        if full is None:
+            return int(any(_r2(self.y, np.column_stack([self.x, power])) is not None for power in powers)), None
+        return 2, float((full - self.r2()) / 2 / ((1 - full) / (self.n - self.k - 2)))
 
     def f(self, se: str) -> float | None:
         """None when there is no F: the covariance is singular, or isn't defined."""
@@ -300,5 +331,68 @@ def designs(each: int) -> Iterator[Design]:
     """each designs of every family, the same ones in every run."""
     for number, family in enumerate(FAMILIES):
         rng = np.random.default_rng(number)
+        for _ in range(each):
+            yield family(rng)
+
+
+def _large(rng: np.random.Generator) -> int:
+    return int(10 ** rng.uniform(2.3, 4.3))
+
+
+def _raw_years(rng: np.random.Generator) -> Design:
+    """4 to 8 raw years with their square and cube, on 200 to 20,000 rows, that explain an outcome well or barely."""
+    n, distinct = _large(rng), rng.integers(4, 9)
+    year = rng.choice([1980.0, 2010.0]) + rng.permutation(np.arange(n) % distinct)
+    middle = (year - year.mean()) / year.std()
+    errors = rng.normal(size=n) * (1 + 0.2 * (middle - middle.min()))
+    y = 10 + 10.0 ** rng.uniform(-3, 1) * middle + 10.0 ** rng.uniform(-3, 0) * middle**2 + errors
+    x = np.column_stack([year, year**2, year**3])
+    return Design("raw years", y, x, np.arange(n) // 4, np.eye(3, 4, k=1), np.zeros(3), float(y.std() / errors.std()))
+
+
+def _paired(rng: np.random.Generator, family: str, x: np.ndarray, fitted: np.ndarray, unit: float) -> Design:
+    """Two rows for each of x's, the outcome as far above fitted as below, so that fitted is the exact fit."""
+    errors = rng.integers(1, 8, len(x)) * unit
+    y, x = np.concatenate([fitted + errors, fitted - errors]), np.vstack([x, x])
+    k = x.shape[1]
+    spread = float(y.std() / np.concatenate([errors, errors]).std())
+    return Design(family, y, x, np.arange(len(y)) // 2, np.eye(k, k + 1, k=1), np.zeros(k), spread)
+
+
+def _two_values(rng: np.random.Generator) -> Design:
+    """Three to eight groups, or raw years and their powers, whose mean outcomes take exactly two values."""
+    cells = rng.integers(3, 9)
+    group = np.concatenate([np.arange(cells), rng.choice(cells, _large(rng) // 2, p=rng.dirichlet(np.ones(cells)))])
+    if cells < 5 and rng.random() < 0.7:
+        x = np.column_stack([(rng.choice([1980.0, 2010.0]) + group) ** power for power in range(1, cells)])
+    else:
+        x = (group[:, None] == np.arange(1, cells)) * 1.0
+    means = np.array([0, 1, *rng.integers(0, 2, cells - 2)])
+    return _paired(rng, "two fitted values", x, rng.choice([0, 16, 1024]) + means[group] * 1.0, 0.25)
+
+
+def _nearly_two_values(rng: np.random.Generator) -> Design:
+    """Fitted values that lie from 1e-13 to 1e-3 of their SD off two values."""
+    n = _large(rng) // 2
+    x = np.column_stack([np.arange(n) % rng.choice([2, 10]) == 0, rng.normal(size=n)])
+    return _paired(rng, "nearly two fitted values", x, x[:, 0] + 10.0 ** rng.uniform(-13, -3) * x[:, 1], 0.25)
+
+
+def _barely_fitted(rng: np.random.Generator) -> Design:
+    """Nearly collinear regressors that explain next to none of the outcome."""
+    n = _large(rng)
+    x = rng.normal(size=(n, 2))
+    x[:, 1] = x[:, 0] + 10.0 ** rng.uniform(-8, 0) * x[:, 1]
+    errors = rng.normal(size=n) * (1 + (x[:, 0] > 0))
+    y = 10.0 ** rng.uniform(-4, 0) * x[:, 0] + errors
+    return Design(
+        "barely fitted", y, x, np.arange(n) // 2, np.eye(2, 3, k=1), np.zeros(2), float(y.std() / errors.std())
+    )
+
+
+def fitted_designs(each: int) -> Iterator[Design]:
+    """each designs of every family that is hard for White's test: its answer rests on how the fitted values vary."""
+    for number, family in enumerate([_raw_years, _two_values, _nearly_two_values, _barely_fitted]):
+        rng = np.random.default_rng([1, number])
         for _ in range(each):
             yield family(rng)

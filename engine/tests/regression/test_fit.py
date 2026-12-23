@@ -7,10 +7,11 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 import pytest
-from exact import SE_TYPES, Design, Exact, designs
+from exact import SE_TYPES, Design, Exact, designs, fitted_designs
 from scipy import stats
 from test_wald import EACH, ENVELOPE, TOLERANCE
 
+from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
 from ceteris_engine.regression.estimate import estimate
 from ceteris_engine.regression.refine import helper, restriction_test
@@ -199,6 +200,141 @@ def test_breusch_pagan_and_white_inside_the_envelope_are_the_exact_ones(judged, 
                 wrong.append((case.design.family, found, float(exact), df, case.design.difficulty))
     assert min(seen.values()) > 10
     assert not wrong, (len(wrong), wrong[:3])
+
+
+class White(NamedTuple):
+    design: Design
+    exact: Exact
+    difficulty: float  # as Design.difficulty, over all White's test rests on: ENVELOPE bounds it
+    lost: bool  # what the square adds, if anything, is no more than rounding moves the fitted values
+
+
+@pytest.fixture(scope="module")
+def whites(judged) -> list[White]:
+    cases = []
+    for design, exact in [*judged, *(Judged(d, Exact(d)) for d in fitted_designs(EACH))]:
+        condition, spread = design.condition, exact.white_spread()
+        rounding = np.finfo(float).eps * condition * spread * exact.n**0.5
+        cases.append(White(design, exact, condition * max(design.spread, spread), 20 * rounding > 1))
+    return cases
+
+
+def answer(name: str, test: str, design: Design, script: dict) -> tuple[dict | None, str]:
+    """RESET's or White's result under classical SEs from the engine or the script, or None and why there is none."""
+    frame, regressors = framed(design)
+    if name == "engine":
+        try:
+            return diagnostic_test(frame, spec(regressors, "classical"), test, small_sample=False), ""
+        except EngineError as refused:
+            assert refused.kind == "no-test"
+            return None, refused.message
+    try:
+        return script[test](script["fit"](frame, "y", regressors, "classical")), ""
+    except script["NoTest"] as refused:
+        return None, str(refused)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_every_white_statistic_given_is_the_exact_one_on_the_exact_degrees_of_freedom(whites, script, name):
+    """Inside the envelope White's test is always given. Outside it, a square that adds no more than rounding does adds
+    nothing."""
+    wrong, seen = [], {"1 df": 0, "2 df": 0, "refused": 0}
+    for case in whites:
+        found, _ = answer(name, "white", case.design, script)
+        if found is None:
+            seen["refused"] += 1
+            if case.difficulty < ENVELOPE:
+                wrong.append((case.design.family, "refused", case.difficulty))
+            continue
+        adds, exact = case.exact.white()
+        if found["df"] == [1] and adds == 2 and case.lost:
+            adds, exact = 1, case.exact.white_on(1)
+        exact = float(exact or 0)
+        seen[f"{adds} df"] += 1
+        good = found["df"] == [adds] and abs(found["statistic"] - exact) <= TOLERANCE * max(exact, 1)
+        if not (good and found["p"] == pytest.approx(stats.chi2.sf(exact, adds), rel=1e-3)):
+            wrong.append((case.design.family, found["statistic"], found["df"], exact, adds, case.difficulty))
+    assert min(seen.values()) > 20, seen
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_white_on_exactly_two_fitted_values_has_one_degree_of_freedom(whites, script, name):
+    """However many regressors make them."""
+    two = [case for case in whites if case.exact.white()[0] == 1 and case.difficulty < ENVELOPE]
+    assert len(two) > EACH
+    answers = [answer(name, "white", case.design, script)[0] for case in two]
+    assert [found and found["df"] for found in answers] == [[1]] * len(two)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_every_reset_given_is_the_exact_one_and_a_refusal_says_truly_what_the_powers_add(whites, script, name):
+    wrong, seen = [], {"given": 0, "neither": 0, "only one": 0, "unsure": 0}
+    for case in whites:
+        # Exact arithmetic on the powers of a longer sample takes too long.
+        if case.exact.n > 5000:
+            continue
+        adds, exact = case.exact.reset()
+        found, why = answer(name, "reset", case.design, script)
+        if found is not None:
+            seen["given"] += 1
+            good = adds == 2 and abs(found["statistic"] - exact) <= TOLERANCE * max(exact, 1)
+        else:
+            said = next((words for words in ("neither", "only one", "unsure") if words in why), None)
+            if said:
+                seen[said] += 1
+            # Powers that both add something, one of them no more than rounding does, may read as one. A model whose
+            # powers both do can still leave its F to rounding (test_wald.py).
+            lost = adds == 2 and case.design.family == "nearly two fitted values"
+            good = lost or said in ("unsure", None) or said == {0: "neither", 1: "only one"}.get(adds)
+            if adds < 2 and case.difficulty < ENVELOPE:
+                good = said == ("neither", "only one")[adds]
+        if not good:
+            wrong.append((case.design.family, found and found["statistic"], why, adds, exact, case.difficulty))
+    assert min(seen.values()) > 4, seen
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+ALMOST = "as when some regressors are almost an exact combination of others, or the fitted values barely vary or take "
+UNSURE = {
+    "white": "White's test asks whether the squared residuals change with the fitted values and their square. Here "
+    f"rounding leaves it unsure whether the square adds anything, {ALMOST}almost only two values. The test's degrees "
+    "of freedom would be a guess.",
+    "reset": "RESET adds the square and cube of the fitted values to the model and tests the two together. Here "
+    f"rounding leaves it unsure whether both add anything new, {ALMOST}almost too few different values.",
+}
+
+
+def few_years(slope: float) -> Design:
+    """2,000 rows of the raw years 2010 to 2013 with their square and cube."""
+    rng = np.random.default_rng(1)
+    year = rng.integers(2010, 2014, 2000).astype(float)
+    middle = year - year.mean()
+    y = 5 + slope * middle - slope * middle**2 / 3 + rng.normal(size=2000) * (1 + 0.1 * middle)
+    x = np.column_stack([year, year**2, year**3])
+    return Design("years", y, x, np.arange(2000) // 4, np.eye(3, 4, k=1), np.zeros(3), 1.0)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_white_on_four_raw_years_is_the_exact_one_or_refused_when_they_explain_next_to_nothing(script, name):
+    """Their square adds a second degree of freedom either way: without it the statistic is 18.9, not 43.7."""
+    given, refused = few_years(0.3), few_years(0.02)
+    adds, exact = Exact(given).white()
+    found, _ = answer(name, "white", given, script)
+    assert (found["df"], adds) == ([2], 2) and found["statistic"] == pytest.approx(float(exact), rel=TOLERANCE)
+    assert Exact(refused).white()[0] == 2
+    assert answer(name, "white", refused, script) == (None, UNSURE["white"])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("test", ["white", "reset"])
+def test_a_regressor_beside_its_near_copy_is_never_said_to_leave_the_fitted_values_all_the_same(script, test, name):
+    rng = np.random.default_rng(5)
+    x = rng.normal(size=200)
+    x = np.column_stack([x, x + 1e-10 * rng.normal(size=200)])
+    y = x[:, 0] + 0.01 * rng.normal(size=200)
+    design = Design("copy", y, x, np.arange(200), np.eye(2, 3, k=1), np.zeros(2), 1.0)
+    assert answer(name, test, design, script) == (None, UNSURE[test])
 
 
 def year_design(first: int, last: int) -> Design:

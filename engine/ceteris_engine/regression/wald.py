@@ -135,19 +135,32 @@ def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None)
     return float((solve_triangular(root, gap, trans="T") ** 2).sum() / correction / q)
 
 
-def powers_of_fitted(fit: Ols, exponents: list[int], basis: np.ndarray) -> tuple[np.ndarray, int]:
-    """The standardized fitted values raised to each exponent, and how many of these columns add something to basis,
-    within rounding: none when every fitted value is the same."""
+def adds(share: float, rounding: float, rows: int) -> bool | None:
+    """Whether a column whose new part is this share of its length adds something, or None when rounding, which moves
+    that share by about this much, leaves it unsure."""
+    # White's statistic moves by up to about thirty times rounding / share (measured), so above this cut it is within
+    # 1e-5 of the exact one.
+    if share > 5e6 * rounding:
+        return True
+    # The share of a column that adds nothing is rounding alone, which grows with the rows its sums run over: up to
+    # about twice sqrt(rows) * rounding (measured).
+    return False if rounding < 1e-6 and share <= 10 * np.sqrt(rows) * rounding else None
+
+
+def powers_of_fitted(fit: Ols, exponents: list[int], basis: np.ndarray) -> tuple[np.ndarray, list[bool | None]]:
+    """The standardized fitted values raised to each exponent, and whether a first, a second and so on of these columns
+    adds something to basis, as adds says: when the fitted values never vary, none does."""
     fitted = fit.basis @ fit.effects
-    size = np.linalg.norm(fitted)
-    if 1e-6 * size <= fit.rounding:
-        return np.empty((len(fitted), 0)), 0
+    size, rows = np.linalg.norm(fitted), len(fitted)
+    varies = adds(size / fit.length, fit.rounding / fit.length, rows)
+    if not varies:
+        return np.empty((rows, 0)), [varies] * len(exponents)
     # Standardized, the powers span the same columns with far less collinearity.
     z = fitted / fitted.std()
     powers = np.column_stack([z**exponent for exponent in exponents])
     new = powers / np.linalg.norm(powers, axis=0)
     new = new - basis @ (basis.T @ new)
-    return powers, int((np.linalg.svd(new, compute_uv=False) > fit.rounding / size / 1e-6).sum())
+    return powers, [adds(share, fit.rounding / size, rows) for share in np.linalg.svd(new, compute_uv=False)]
 
 
 def with_powers(fit: Ols) -> tuple[np.ndarray, str | None]:
@@ -156,13 +169,19 @@ def with_powers(fit: Ols) -> tuple[np.ndarray, str | None]:
     n, k = fit.x.shape
     if n <= k + 2:
         return fit.x, f"RESET adds two terms to the model, so it needs more than {k + 2} rows, and the model has {n}."
-    powers, adds = powers_of_fitted(fit, [2, 3], fit.basis)
-    if adds == 2:
+    powers, new = powers_of_fitted(fit, [2, 3], fit.basis)
+    if all(new):
         return np.column_stack([fit.x, powers]), None
+    if None in new:
+        return fit.x, (
+            "RESET adds the square and cube of the fitted values to the model and tests the two together. Here "
+            "rounding leaves it unsure whether both add anything new, as when some regressors are almost an exact "
+            "combination of others, or the fitted values barely vary or take almost too few different values."
+        )
     why = (
         "only one of them adds anything new, because the fitted values take too few different values for both, as when "
         "the only regressor takes three values"
-        if adds
+        if any(new)
         else "neither adds anything new, because the fitted values take too few different values, as in a model of one "
         "category's dummies"
     )
@@ -176,13 +195,20 @@ def white_regressors(fit: Ols) -> tuple[np.ndarray, str | None]:
     """The constant, the fitted values and, unless they take only two values, their square, for White's special form,
     and why there is no test, if there is none."""
     constant = np.ones((len(fit.x), 1))
-    powers, adds = powers_of_fitted(fit, [1, 2], constant / np.sqrt(len(constant)))
-    if adds:
-        return np.column_stack([constant, powers[:, :adds]]), None
-    return constant, (
-        "White's test asks whether the squared residuals change with the fitted values. Here the fitted values are all "
-        "the same, within rounding, so there is nothing to compare. That isn't a fault in the model."
-    )
+    powers, (varies, square) = powers_of_fitted(fit, [1, 2], constant / np.sqrt(len(constant)))
+    if varies is False:
+        return constant, (
+            "White's test asks whether the squared residuals change with the fitted values. Here the fitted values are "
+            "all the same, within rounding, so there is nothing to compare. That isn't a fault in the model."
+        )
+    if square is None:
+        return constant, (
+            "White's test asks whether the squared residuals change with the fitted values and their square. Here "
+            "rounding leaves it unsure whether the square adds anything, as when some regressors are almost an exact "
+            "combination of others, or the fitted values barely vary or take almost only two values. The test's "
+            "degrees of freedom would be a guess."
+        )
+    return np.column_stack([constant, powers[:, : 1 + square]]), None
 
 
 def lm_statistic(fit: Ols, x: np.ndarray) -> float:
