@@ -261,7 +261,7 @@ function CheckStep({
   const openList: OpenCard[] = stillOpen.map((card) => {
     const s = status(card) ?? 'not-checked';
     const [missing] = withoutNumbers(CARDS[card].tests, tests);
-    return { id: card, name: CARDS[card].name, status: s, detail: card === 'mlr4' ? reasoned : missing ? missing.lead : s === 'cant-test' ? 'no reasoning yet' : 'still checking' };
+    return { id: card, name: CARDS[card].name, status: s, detail: card === 'mlr4' ? reasoned : (missing?.lead ?? (s === 'cant-test' ? 'no reasoning yet' : 'still checking')) };
   });
   const whySwitch = asksWhySwitch(log, thread.id, run.id);
   const runs = project.runs.filter((r) => r.threadId === thread.id);

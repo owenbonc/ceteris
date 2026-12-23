@@ -359,7 +359,10 @@ export type TestListProps = {
   precision?: Precision;
 };
 
-/** Each test led by its question and its reading, or why the data can't give it, then its null, in words in Detailed, and its statistics as a table. */
+/**
+ * Each test led by its question and reading, then its null, in words in Detailed, and its statistics as a table; one the
+ * data can't give has its reason in place of both.
+ */
 export function TestList({ tests, seLabel, binary, precision }: TestListProps) {
   const f = formats(precision);
   return (

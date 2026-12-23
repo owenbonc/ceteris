@@ -92,9 +92,9 @@ export function reasonedStatus(cards: CardState[], id: string): 'reasoned' | 'ca
 /**
  * A card's status on the current run (5.6). Untestable cards read only whether they were reasoned through, so no stored
  * state can make them look fine (rule 7). Testable cards follow their tests: looks fine when none rejects, violated
- * when one does, not checked until every one has answered, can't be tested when the data can't give one. MLR.6 looks fine on a rejection when normality isn't needed:
- * robust: the model's SEs are robust or its conclusion follows HC3 (rule 10). MLR.3 is checked by the estimate itself.
- * Influence has none.
+ * when one does, not checked until every one has answered, can't be tested when the data can't give one. MLR.6 looks fine
+ * on a rejection when normality isn't needed: robust: the model's SEs are robust or its conclusion follows HC3 (rule 10).
+ * MLR.3 is checked by the estimate itself. Influence has none.
  */
 export function cardStatus(
   card: CardId,
@@ -113,7 +113,7 @@ export function cardStatus(
 export const reasonedLine = (cards: CardState[]) =>
   `${String(REASONING.filter((r) => reasonedStatus(cards, r.id) === 'reasoned').length)} of ${String(REASONING.length)} reasoned`;
 
-/** The cards a lock leaves open: testable ones not checked or that can't be tested, untestable ones not reasoned through (5.6). */
+/** The cards a lock leaves open: testable ones without a verdict, untestable ones not reasoned through (5.6). */
 export function openCards(context: Parameters<typeof cardStatus>[1]): CardId[] {
   return ORDER.filter((card) => {
     const status = cardStatus(card, context);
