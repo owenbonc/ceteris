@@ -69,6 +69,17 @@ describe('coming back keeps your place', () => {
       await new Promise((done) => setTimeout(done));
       expect(later.scrollTop).toBe(50);
       again.unmount();
+
+      // The place is still out of reach when the user clicks: what the click brings in stays where they are.
+      room = 0;
+      const acted = render(<Screen place={model} />);
+      const clicked = acted.container.firstElementChild as HTMLElement;
+      clicked.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      room = 1000;
+      clicked.append('columns the click asked for');
+      await new Promise((done) => setTimeout(done));
+      expect(clicked.scrollTop).toBe(0);
+      acted.unmount();
       expect(render(<Screen place={model} />).getAllByTestId('body').at(-1)?.scrollTop).toBe(50);
     } finally {
       Reflect.deleteProperty(HTMLElement.prototype, 'scrollTop');

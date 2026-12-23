@@ -42,17 +42,24 @@ export function useScrollPlace(key: string): RefCallback<HTMLElement> {
         node.scrollTop = left;
       });
       if (short) arriving.observe(node, { childList: true, subtree: true, attributes: true, characterData: true });
+      const arrived = () => {
+        short = false;
+        arriving.disconnect();
+      };
       const onScroll = () => {
         // Held at its end by content still short of the place, which is not where the user scrolled to.
         if (short && node.scrollTop < left - 1 && node.scrollTop >= node.scrollHeight - node.clientHeight - 1) return;
-        short = false;
-        arriving.disconnect();
+        arrived();
         place(key).scroll = node.scrollTop;
       };
       node.addEventListener('scroll', onScroll, { passive: true });
+      // Once the user acts on the screen, what that brings in belongs where they are, not at the old place.
+      const ACTS = ['pointerdown', 'keydown', 'wheel'] as const;
+      for (const act of ACTS) node.addEventListener(act, arrived, { passive: true });
       return () => {
         arriving.disconnect();
         node.removeEventListener('scroll', onScroll);
+        for (const act of ACTS) node.removeEventListener(act, arrived);
       };
     },
     [key],
