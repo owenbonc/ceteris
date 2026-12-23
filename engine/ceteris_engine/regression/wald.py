@@ -251,11 +251,11 @@ def lm_statistic(fit: Ols, x: np.ndarray) -> tuple[float | None, str | None]:
     # is no exact double, and the fit's own.
     level = np.linalg.norm(fit.residuals) * np.finfo(float).eps * abs(fit.level)
     own = np.abs(fit.residuals).max() * fit.rounding
-    # Equal squares come out varying by up to this much, as the fit's rounding grows with the rows its sums run over.
-    # Up to a thousandth of the squares themselves, that is next to nothing.
-    least = 50 * (level + np.sqrt(n) * own)
-    if auxiliary.length <= least:
-        if least < 1e-3 * np.linalg.norm(squares):
+    hidden = 50 * (level + np.sqrt(n) * own)
+    if auxiliary.length <= hidden:
+        # Past a millionth of the squares, rounding could hide that they vary. Equal ones pass it once the outcome's
+        # level, or the condition number times its length, is 9e7 times the residuals' size.
+        if hidden < 1e-6 * np.linalg.norm(squares):
             return 0, None
     else:
         statistic, moved = n * auxiliary.r2, (level + own / 2) / auxiliary.length

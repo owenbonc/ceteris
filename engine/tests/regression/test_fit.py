@@ -237,19 +237,28 @@ def lm_statistics(name: str, design: Design, script: dict) -> list[float | None]
     ]
 
 
+def two_sizes(level: int, size: int, apart: int, unit: int) -> tuple[Design, np.ndarray]:
+    """200 rows on one dummy, whose residuals are size in one group and size + apart in the other, in whole units of
+    the outcome's last decimal: the design, and its outcome, as flat_designs gives them."""
+    x = np.arange(200) // 2 % 2
+    whole = (level + (size + apart * x) * np.tile([1, -1], 100)).astype(float)
+    return Design("two sizes", whole / unit, x[:, None] * 1.0, x, np.eye(1, 2, k=1), np.zeros(1), level / size), whole
+
+
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_squared_residuals_that_never_vary_give_a_statistic_of_zero_at_any_level_of_the_outcome(script, name):
+def test_squared_residuals_that_never_vary_give_a_statistic_of_zero_until_the_outcomes_level_hides_that(script, name):
     """An outcome of 16.6 is no exact double, so its level adds rounding of its own to residuals of 0.5. From a level
-    1e11 times the residuals' size, that is no longer next to nothing beside them, and the test may be refused."""
-    wrong, whites, high = [], 0, 0
-    for design, whole in flat_designs(400):
+    9e7 times the residuals' size, the squares could vary by a millionth of themselves unseen, and the test is
+    refused."""
+    wrong, whites, refused = [], 0, 0
+    for design, whole in [*flat_designs(400), *(two_sizes(level, 5, 0, 10) for level in (161, 4 * 10**8, 5 * 10**8))]:
         assert Exact(design._replace(y=whole)).breusch_pagan() is None
         found = lm_statistics(name, design, script)
         whites += len(found) - 1
-        high += 1e9 < design.spread < 1e11
-        if any(found) or (None in found and design.spread < 1e11):
+        refused += None in found
+        if set(found) != ({0} if design.spread < 9e7 else {None}):
             wrong.append((design.spread, len(design.y), found))
-    assert whites > 200 and high > 10
+    assert whites > 200 and refused > 50
     assert not wrong, (len(wrong), wrong[:3])
 
 
@@ -296,12 +305,39 @@ def test_squared_residuals_that_vary_by_little_more_than_rounding_are_never_said
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_squared_residuals_that_vary_by_less_than_rounding_but_by_a_thousandth_are_never_said_not_to(script, name):
-    """Residuals of 100.0 in one group and 100.1 in the other, beside a level whose rounding is 0.01."""
-    x = np.arange(200) // 2 % 2
-    whole = 45 * 10**13 + (1000 + x) * np.tile([1, -1], 100)
-    design = Design("level", whole / 10, x[:, None] * 1.0, x, np.eye(1, 2, k=1), np.zeros(1), 1.0)
-    assert Exact(design._replace(y=whole.astype(float))).breusch_pagan() == 200
+@pytest.mark.parametrize("size", [1000, 10_000])
+def test_squared_residuals_that_vary_by_less_than_rounding_but_by_a_ten_thousandth_are_never_said_not_to(
+    script, name, size
+):
+    """Residuals of 1000.0 in one group and 1000.1 in the other, or a tenth of those sizes, beside a level whose
+    rounding is 0.01."""
+    design, whole = two_sizes(45 * 10**13, size, 1, 10)
+    assert Exact(design._replace(y=whole)).breusch_pagan() == 200
+    assert lm_statistics(name, design, script)[0] is None
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_squared_residuals_that_vary_by_a_hundred_thousandth_are_never_said_not_to_at_any_level(script, name):
+    """Residuals of 100.000 in one group and 100.001 in the other, or a thousandth of those sizes."""
+    found = {}
+    for level in [0, *(10**power for power in range(16))]:
+        for unit in (1000, 1_000_000):
+            design, whole = two_sizes(level, 100_000, 1, unit)
+            assert Exact(design._replace(y=whole)).breusch_pagan() == 200
+            found[level, unit] = lm_statistics(name, design, script)[0]
+    given = [statistic for statistic in found.values() if statistic is not None]
+    assert given == pytest.approx([200] * len(given), rel=TOLERANCE)
+    assert 10 < len(given) < len(found)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_raw_year_with_its_powers_never_hides_squared_residuals_that_vary_by_a_hundred_thousandth(script, name):
+    """Residuals of 200.000 in the first two of four years and 200.001 in the others."""
+    year = np.arange(1000) // 2 % 4
+    whole = 5_000_000.0 + 300_000 * year + (200_000 + (year > 1)) * np.tile([1, -1], 500)
+    x = np.column_stack([(2010.0 + year) ** power for power in (1, 2, 3)])
+    design = Design("years", whole / 1000, x, year, np.eye(1, 4, k=1), np.zeros(1), 1.0)
+    assert Exact(design._replace(y=whole)).breusch_pagan() == 1000
     assert lm_statistics(name, design, script)[0] is None
 
 
