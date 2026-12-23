@@ -52,8 +52,14 @@ async function seed(): Promise<string> {
   project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
   const estimand = { text: question, outcome: { column: 'revenue' }, focus: { column: 'stores' }, unit: 'firm', reading: 'causal' as const, expected: { sign: '+' as const, at: at(3) } };
   project = editEstimand(project, { threadId: 't1', estimand, now: at(0) }).project;
-  const run: Run = { id: 'A', threadId: 't1', createdAt: at(4), spec, pipelineHash: empty, recipeHash: empty, tests: [] };
-  project = step(recordRun(project, { run, clean: [], terms: [], n: 200, now: at(4) }));
+  // Earlier runs, enough that History is longer than the room it is given under the table.
+  const earlier: ModelSpec[] = (['classical', 'HC1', 'HC3'] as const).flatMap((se) => [['stores'], ['staff'], ['stores', 'staff']].map((regressors) => ({ outcome: 'revenue', regressors, se }))).filter((older) => older.se !== spec.se || older.regressors.length < 2);
+  for (const [i, older] of earlier.entries()) {
+    const past: Run = { id: `P${String(i)}`, threadId: 't1', createdAt: at(4), spec: older, pipelineHash: empty, recipeHash: empty, tests: [] };
+    project = step(recordRun(project, { run: past, clean: [], terms: [], n: 200, now: at(4) }));
+  }
+  const run: Run = { id: 'A', threadId: 't1', createdAt: at(5), spec, pipelineHash: empty, recipeHash: empty, tests: [] };
+  project = step(recordRun(project, { run, clean: [], terms: [], n: 200, now: at(5) }));
   project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
   await invoke('project:create', { project: created, groupId: null });
   await invoke('project:addData', { projectId: created.id, hash, name: 'revenue.csv', bytes });
@@ -109,6 +115,13 @@ test('a table too wide to sit beside the tests gets the row to itself at 1280, o
   await size(1280, 800);
   await page.screenshot({ path: path.join(shots, 'wide-table-model-1280.png') });
   expect.soft(await layout('.res-card'), 'Model at 1280').toEqual({ cutOff: false, tests: 'under' });
+  // History goes under the table with the tests: it shows a few runs and scrolls inside, so the tests stay near.
+  const history = await page.locator('.hist-card').evaluate((card: El) => {
+    const body = card.querySelector('.panel-body') as (El & { scrollHeight: number; clientHeight: number }) | null;
+    return { height: card.getBoundingClientRect().bottom - card.getBoundingClientRect().top, scrolls: body !== null && body.scrollHeight > body.clientHeight };
+  });
+  expect.soft(history.height, 'History under the table').toBeLessThanOrEqual(320);
+  expect.soft(history.scrolls, 'History scrolls inside').toBe(true);
   // Scrolled down to the tests, a change in the row measures the layout again and leaves the step where it was.
   const scrolled = await page.evaluate(() => {
     const root = (globalThis as unknown as { document: El & { createComment(text: string): unknown } }).document;

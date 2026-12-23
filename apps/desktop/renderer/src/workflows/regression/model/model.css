@@ -403,6 +403,11 @@
 .model-results[data-stacked] > .model-side {
   width: auto;
 }
+/* Under the table History has no height to fill, so it shows a few runs and scrolls, keeping the tests close (5.5). */
+.model-results[data-stacked] .hist-card {
+  flex: none;
+  max-height: 320px;
+}
 .model-said {
   position: absolute;
   width: 1px;
