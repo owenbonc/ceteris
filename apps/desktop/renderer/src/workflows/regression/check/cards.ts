@@ -75,6 +75,9 @@ export function verdictsOf(tests: Tests): Verdicts {
   return verdicts;
 }
 
+/** The p a test's verdict follows: HC3's where the engine sends one, the model's own otherwise (rule 10). */
+export const decidingP = (test: { p: number; hc3?: { p: number } }) => test.hc3?.p ?? test.p;
+
 export const TEST_NAMES: Record<Diagnostic, string> = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White (special form)', jarqueBera: 'Jarque-Bera' };
 
 export type NoNumbers = { lead: string; why: string };

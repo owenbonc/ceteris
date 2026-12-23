@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { TipProvider } from '../../../ui/buttons';
 import { Helpers, type HelperItem } from './helpers';
 import { ResultsTable } from './ResultsTable';
-import { TestList } from './tests';
+import { TestBuilder, TestList } from './tests';
 
 // The store behind Teach asks the main process for the settings once.
 beforeEach(() => {
@@ -216,6 +216,16 @@ describe('ResultsTable, one run', () => {
     expect(cellsOf('Prob > F')).toEqual(['< 0.001', '< 0.001', '< 0.001']);
     expect(fit()['F(2, 522)']).toBeUndefined();
   });
+
+  test.each([
+    ['classical', ['classical', 'HC3']],
+    ['HC3', ['HC3', 'classical']],
+  ] as const)('rule 10: beside a %s model the F block lists no SE type twice', (seType, heads) => {
+    const run = revealed('r1', 'educ');
+    const f = { stat: 65.43, p: 0.00001, df: [2, 522] as [number, number], robust: seType !== 'classical', hc3: { statistic: 61.2, p: 0.0002 }, classical: { statistic: 70.1, p: 0.00001 } };
+    table({ runs: [{ ...run, seType, fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f } }], focus: ['educ'] });
+    expect(within(document.querySelector<HTMLElement>('.res-ftable') ?? document.body).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(heads);
+  });
 });
 
 describe('ResultsTable, several runs', () => {
@@ -340,12 +350,35 @@ describe('TestList', () => {
     expect(page()).not.toMatch(/undefined|NaN/);
   });
 
+  test.each([
+    ['classical', ['classical', 'HC3']],
+    ['HC3', ['HC3', 'classical']],
+  ] as const)('rule 10: a test on a %s model lists no SE type twice', (seLabel, ses) => {
+    const small = result('joint', { classical: { statistic: 4.1, p: 0.02 }, hc3: { statistic: 3.9, p: 0.021 } });
+    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel={seLabel} binary={new Set()} />);
+    expect(rowsOf(screen.getByRole('listitem')).slice(1).map((row) => row[0])).toEqual(ses);
+  });
+
   test('a test’s SE types come in the results table’s order: the model’s own, HC3, then classical', () => {
     const small = result('joint', { classical: { statistic: 4.1, p: 0.02 }, hc3: { statistic: 3.9, p: 0.021 } });
     render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel="HC1" binary={new Set()} />);
     expect(rowsOf(screen.getByRole('listitem')).map((row) => row[0])).toEqual(['SEs', 'HC1', 'HC3', 'classical']);
   });
 
+});
+
+describe('TestBuilder', () => {
+  test.each([
+    ['HC1', 'HC1 · classical alongside'],
+    ['classical', 'classical'],
+  ])('rule 10: on a %s model the builder names the SE types its test will show, classical once', (seLabel, caption) => {
+    render(
+      <TipProvider>
+        <TestBuilder terms={['exper', 'tenure']} seLabel={seLabel} binary={new Set()} onRun={() => Promise.resolve()} onClose={() => undefined} />
+      </TipProvider>,
+    );
+    expect(document.querySelector('.tb-formula')?.lastElementChild?.textContent).toBe(caption);
+  });
 });
 
 describe('Helpers', () => {

@@ -8,7 +8,7 @@ import { Teach } from '../../../ui/explain';
 import { InfoLink } from '../../../ui/help';
 import { formatCount, formatExact, formatFull, formatP, formatPercentageValue, formatR2, formatStat, formatValue } from '../../../ui/format';
 import { Table, Td, Th } from '../../../ui/table';
-import { seName } from './hypothesis';
+import { oncePerSe, seName } from './hypothesis';
 import './shared.css';
 
 /** On screen, the expanded view, or the exported report's Full precision. */
@@ -51,7 +51,7 @@ export type ResultsTableProps = {
 };
 
 /** Whether the run carries the small-sample HC3 column beside its own SEs: never beside a clustered or an HC3 run (rule 10). */
-const hc3Column = (run: RunView) => run.seType !== 'HC3' && run.coefs.some((c) => c.hc3 !== undefined);
+export const hc3Column = (run: RunView) => run.seType !== 'HC3' && run.coefs.some((c) => c.hc3 !== undefined);
 const label = (term: string) => (term === 'const' ? 'constant' : term);
 const seHead = (run: RunView) => `SE (${seName(run.seType)})`;
 
@@ -111,7 +111,7 @@ function Fit({ run, precision }: { run: RunView; precision?: Precision }) {
     { se: 'HC3', f: F?.hc3 },
     { se: 'classical', f: F?.classical },
   ].flatMap(({ se, f }) => (f && 'statistic' in f ? [{ se, ...f }] : []));
-  const fs = F ? [{ se: seName(run.seType), statistic: F.stat, p: F.p }, ...beside] : [];
+  const fs = F ? oncePerSe([{ se: seName(run.seType), statistic: F.stat, p: F.p }, ...beside]) : [];
   const noF = run.fit.state === 'shown' ? [run.fit.f, F?.hc3, F?.classical].flatMap((f) => (f && 'unavailable' in f ? [f.unavailable] : [])) : [];
   const fHead = F && `F(${F.df.map(formatCount).join(', ')})`;
   if (fHead && fs.length === 1) pairs.push([fHead, f.stat(F.stat)], ['Prob > F', f.p(F.p)]);

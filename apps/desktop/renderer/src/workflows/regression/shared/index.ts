@@ -2,12 +2,12 @@
 // they carry (rule 5).
 export { CardNote } from './CardNote';
 export { DataChanged } from './DataChanged';
-export { CoefTable, Num, ResultsTable, formats, pText, rowsLostLine, seReason, type Precision, type CoefTableProps, type ResultsTableProps } from './ResultsTable';
+export { CoefTable, Num, ResultsTable, formats, hc3Column, pText, rowsLostLine, seReason, type Precision, type CoefTableProps, type ResultsTableProps } from './ResultsTable';
 export { SeChip, seChoiceLabel, type ClusterColumns, type SeChoice } from './SeChip';
 export { Formula, TestBuilder, TestList, type TestBuilderProps, type TestItem, type TestListProps } from './tests';
 export { Helpers, atText, gapBetween, perPercent, perStep, type AtRequest, type HelperItem, type HelpersProps } from './helpers';
 export { atDummyValues, helperRequests } from './helperRequests';
 export { levelOf, mdeNames, mdeReading, rescaleHint, type MdeNames } from './mde';
-export { ASKS, isRestrictionTest, listed, nullOf, questionOf, seName, statOf, termsOf, wordsOf, type Ask, type Line, type TestOf } from './hypothesis';
+export { ASKS, isRestrictionTest, listed, nullOf, oncePerSe, questionOf, seName, statOf, termsOf, wordsOf, type Ask, type Line, type TestOf } from './hypothesis';
 export { robustnessSummary, rowName, type RobustnessSummary, type ShownCoef } from './robustness';
 export { useHidden, useRunTests } from './hooks';
