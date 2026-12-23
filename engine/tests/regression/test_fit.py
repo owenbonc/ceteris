@@ -190,8 +190,8 @@ def test_a_coefficients_t_is_given_exactly_when_the_joint_test_of_it_alone_is_an
                 f = None
             seen["t" in coef] += 1
             # Outside the envelope the two are as close as each is to the exact one.
-            near = 1e-9 if d.difficulty < ENVELOPE else 3 * TOLERANCE
-            if ("t" in coef) != (f is not None) or (f is not None and abs(coef["t"] ** 2 - f) > near * max(f, 1)):
+            slack = 1e-9 if d.difficulty < ENVELOPE else 3 * TOLERANCE
+            if ("t" in coef) != (f is not None) or (f is not None and abs(coef["t"] ** 2 - f) > slack * max(f, 1)):
                 wrong.append((d.family, se, coef, f, d.difficulty))
     assert min(seen.values()) > 500
     assert not wrong, (len(wrong), wrong[:3])

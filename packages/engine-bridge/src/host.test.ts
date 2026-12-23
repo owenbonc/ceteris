@@ -630,7 +630,7 @@ describe('the engine in Pyodide', () => {
     const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
     const asked = (se: 'classical' | 'HC1' | 'cluster') => ({
       key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash },
-      spec: { outcome: 'member', regressors: ['south', 'east', 'west'], se, ...(se === 'cluster' ? { clusterBy: 'firm' } : {}) },
+      spec: { outcome: 'member', regressors: ['south', 'east', 'west'], ...(se === 'cluster' ? { se, clusterBy: 'firm' } : { se }) },
       smallSample: true,
     });
     const why = (name: string) => ({ unavailable: expect.stringContaining(`There is no ${name} SE, because the outcome doesn't vary`) as unknown });
@@ -645,8 +645,11 @@ describe('the engine in Pyodide', () => {
     expect(await south('HC1')).toMatchObject({ coef: { ...why('HC1'), hc3: why('HC3') }, mde: why('HC3') });
     expect(await south('classical')).toMatchObject({ coef: { se: expect.any(Number) as unknown, hc3: why('HC3') }, mde: why('HC3') });
     expect(await south('cluster')).toMatchObject({ coef: why('clustered'), mde: why('clustered') });
-    const recipes = { member: { kind: 'log' as const, inputs: ['joined'], params: {} } };
-    const logs = await engineClient.request('helper', { ...asked('HC1'), helper: { kind: 'logs', term: 'south' }, recipes });
+    const logs = await engineClient.request('helper', {
+      ...asked('HC1'),
+      helper: { kind: 'logs', term: 'south' },
+      recipes: { member: { kind: 'log', inputs: ['joined'], params: {} } },
+    });
     expect(logs).toMatchObject({ effect: { ...why('HC1'), hc3: why('HC3') }, exact: { ...why('HC1'), hc3: why('HC3') } });
     const zero = { kind: 'linear' as const, combination: [{ term: 'south', weight: 1 }], value: 0 };
     await expect(engineClient.request('runTest', { ...asked('HC1'), test: zero })).rejects.toThrow('There is no HC1 SE');
