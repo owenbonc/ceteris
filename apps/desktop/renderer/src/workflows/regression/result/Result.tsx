@@ -31,6 +31,7 @@ import {
   rescaleHint,
   seName,
   termsOf,
+  testsUnderWideTable,
   useHidden,
   useRunTests,
   type Ask,
@@ -196,7 +197,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               (reading('display') ?? <p className="result-wait muted">The result on {focus} shows once this model’s look is logged: lock it on Check.</p>)
             )}
           </Card>
-          <div className="result-lower model-results">
+          <div ref={testsUnderWideTable} className="result-lower model-results">
             <Card
               className="result-table"
               title="Full table"

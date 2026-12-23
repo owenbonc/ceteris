@@ -357,3 +357,26 @@ function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
     </div>
   );
 }
+
+/**
+ * A ref for the row holding the results table and the tests beside it: the tests go under the table while its columns
+ * don't fit beside them (5.7).
+ */
+export function testsUnderWideTable(row: HTMLElement | null) {
+  if (!row) return;
+  const fit = () => {
+    // Measured side by side: under the table the tests free its whole width, which says nothing of the room beside them.
+    delete row.dataset.stacked;
+    const table = row.querySelector('.res-scroll');
+    if (table && table.scrollWidth > table.clientWidth) row.dataset.stacked = '';
+  };
+  fit();
+  const resized = new ResizeObserver(fit);
+  resized.observe(row);
+  const changed = new MutationObserver(fit);
+  changed.observe(row, { childList: true, subtree: true, characterData: true });
+  return () => {
+    resized.disconnect();
+    changed.disconnect();
+  };
+}

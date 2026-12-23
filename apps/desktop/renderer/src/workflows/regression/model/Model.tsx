@@ -34,6 +34,7 @@ import {
   listed,
   seName,
   termsOf,
+  testsUnderWideTable,
   useHidden,
   useRunTests,
   type Ask,
@@ -623,6 +624,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           </DndContext>
           {estimated && (
             <div
+              ref={testsUnderWideTable}
               className={entering ? 'model-results model-enter' : 'model-results'}
               onAnimationEnd={() => {
                 setEntering(false);

@@ -1,0 +1,124 @@
+// The results table when its columns can't fit beside the tests (5.7's layout): nine-digit estimates under 250 rows, so
+// the HC3 layout's nine columns are each a dozen characters wide. At 1280 the tests card moves under the table and no
+// column is cut off, on Model and on Result; in a window wide enough for both, the tests stay beside it. Seeded with the
+// domain's own functions on a synthetic file and opened as a double-click on its file would.
+import type { Channel, ChannelInput, LogEntry, ModelSpec, Project, Run } from '@ceteris/contracts';
+import { addDataset, confirmCard, createProject, editEstimand, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import * as support from './support';
+
+let dir: string;
+let ceteris: ElectronApplication;
+let page: Page;
+
+const shots = process.env.SHOTS ?? path.join(import.meta.dirname, 'screenshots');
+const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
+const at = (minute: number) => `2026-12-13T09:${String(minute).padStart(2, '0')}:00.000Z`;
+const empty = createHash('sha256').update('[]').digest('hex');
+const invoke = <C extends Channel>(channel: C, input?: ChannelInput<C>) => support.invoke(page, channel, input);
+const spec: ModelSpec = { outcome: 'revenue', regressors: ['stores', 'staff'], se: 'HC1' };
+const question = 'What is the effect of stores on revenue?';
+
+/** 200 rows whose constant, slopes and standard errors all run to nine digits. */
+function csv(): string {
+  let seed = 7;
+  const rand = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  const rows = Array.from({ length: 200 }, (_, i) => {
+    const stores = 1 + (i % 8);
+    const staff = 1 + Math.floor(rand() * 9);
+    return [Math.round(9e7 + 1.2e7 * stores + 3e6 * staff + (rand() - 0.5) * 2e9), stores, staff].join(',');
+  });
+  return ['revenue,stores,staff', ...rows].join('\n') + '\n';
+}
+
+async function seed(): Promise<string> {
+  const bytes = new TextEncoder().encode(csv());
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  const columns = ['revenue', 'stores', 'staff'].map((name) => ({ name, kind: 'numeric' as const }));
+  const created = createProject({ id: 'wide-table-e2e', name: 'wide table', track: 'data-first', now: at(0) });
+  const entries: LogEntry[] = [];
+  const step = (change: { project: Project; entries: LogEntry[] }): Project => {
+    entries.push(...change.entries);
+    return change.project;
+  };
+  let project = step(addDataset(created, { dataset: { meta: { name: 'revenue.csv', format: 'csv', rows: 200, hash, columns }, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) }));
+  project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
+  const estimand = { text: question, outcome: { column: 'revenue' }, focus: { column: 'stores' }, unit: 'firm', reading: 'causal' as const, expected: { sign: '+' as const, at: at(3) } };
+  project = editEstimand(project, { threadId: 't1', estimand, now: at(0) }).project;
+  const run: Run = { id: 'A', threadId: 't1', createdAt: at(4), spec, pipelineHash: empty, recipeHash: empty, tests: [] };
+  project = step(recordRun(project, { run, clean: [], terms: [], n: 200, now: at(4) }));
+  project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
+  await invoke('project:create', { project: created, groupId: null });
+  await invoke('project:addData', { projectId: created.id, hash, name: 'revenue.csv', bytes });
+  await invoke('project:appendLog', { projectId: created.id, entries });
+  await invoke('project:write', { project });
+  const file = path.join(dir, 'wide.ctrs');
+  await support.saveTo(ceteris, file);
+  await invoke('project:save', { projectId: created.id, as: false, analysis: '', versions });
+  await invoke('project:close', { projectId: created.id, file: { analysis: '', versions }, place: null });
+  return file;
+}
+
+async function size(width: number, height: number) {
+  await ceteris.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]?.setContentSize(w ?? 0, h ?? 0), [width, height]);
+  await page.waitForTimeout(300);
+}
+
+type Box = { left: number; right: number; top: number; bottom: number };
+type El = { scrollWidth: number; clientWidth: number; getBoundingClientRect(): Box; querySelector(selector: string): El | null };
+
+/** The table's card and the tests card as they lie: whether the table scrolls sideways, and where the tests sit. */
+const layout = (table: string) =>
+  page.evaluate((selector) => {
+    const root = (globalThis as unknown as { document: El }).document;
+    const card = root.querySelector(selector);
+    const scroll = card?.querySelector('.res-scroll');
+    const tests = root.querySelector('.model-side');
+    if (!card || !scroll || !tests) return null;
+    const [a, b] = [card.getBoundingClientRect(), tests.getBoundingClientRect()];
+    return { cutOff: scroll.scrollWidth > scroll.clientWidth, tests: b.left >= a.right ? 'beside' : b.top >= a.bottom ? 'under' : 'overlapping' };
+  }, table);
+
+const step = (name: string) => page.locator('.steps').getByRole('button', { name, exact: true });
+
+test.beforeAll(async () => {
+  dir = await mkdtemp(path.join(tmpdir(), 'ceteris-e2e-wide-table-'));
+  await mkdir(shots, { recursive: true });
+  ({ ceteris, page } = await support.launch(path.join(dir, 'user-data')));
+  await support.openFile(ceteris, await seed());
+  await expect(step('Check')).toBeVisible({ timeout: 60_000 });
+});
+
+test.afterAll(async () => {
+  await ceteris.close();
+  await rm(dir, { recursive: true, force: true });
+});
+
+test('a table too wide to sit beside the tests gets the row to itself at 1280, on Model and on Result, and shares it in a wide window', async () => {
+  test.setTimeout(240_000);
+  await step('Model').click();
+  await expect(page.locator('.res-card thead').first()).toContainText('[95% conf. interval, HC3]', { timeout: 120_000 });
+  await expect(page.locator('.res-card tbody')).toContainText(/\d{2,3},\d{3},\d{3}\.\d{3}/);
+  await size(1280, 800);
+  await page.screenshot({ path: path.join(shots, 'wide-table-model-1280.png') });
+  expect.soft(await layout('.res-card'), 'Model at 1280').toEqual({ cutOff: false, tests: 'under' });
+  await size(1900, 1000);
+  expect.soft(await layout('.res-card'), 'Model at 1900').toEqual({ cutOff: false, tests: 'beside' });
+
+  await step('Check').click();
+  await page.getByRole('button', { name: 'Lock and see result' }).click({ timeout: 60_000 });
+  await page.getByRole('alertdialog').getByRole('button', { name: /Lock anyway|Lock and see result/ }).click();
+  await expect(page.locator('.result-headline')).toBeVisible({ timeout: 120_000 });
+  await expect(page.locator('.result-table tbody').first()).toContainText(/\d{2,3},\d{3},\d{3}\.\d{3}/);
+  expect.soft(await layout('.result-table'), 'Result at 1900').toEqual({ cutOff: false, tests: 'beside' });
+  await size(1280, 800);
+  await page.screenshot({ path: path.join(shots, 'wide-table-result-1280.png') });
+  expect.soft(await layout('.result-table'), 'Result at 1280').toEqual({ cutOff: false, tests: 'under' });
+});
