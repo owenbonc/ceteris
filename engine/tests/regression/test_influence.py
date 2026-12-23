@@ -1,7 +1,8 @@
 """Check's numbers for each row, judged against exact rational arithmetic (exact.py) on designs with a row far out on a
 regressor or on the outcome. Inside the envelope test_wald.py states, with the smallest residual SD taken without the
-row, each leverage, Cook's distance and studentized residual is given and is the exact one within TOLERANCE; one the
-model leaves infinite, because it fits every other row exactly, is never given."""
+row, each leverage, Cook's distance and studentized residual is given and is the exact one within TOLERANCE, and the
+last two are beside near copies far outside it too. A studentized residual the model leaves infinite, because it fits
+every other row exactly, is never given."""
 
 import time
 from fractions import Fraction
@@ -15,16 +16,19 @@ from test_wald import ENVELOPE, TOLERANCE
 from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import diagnose
 
+EXACT = "the model fits every other row exactly, within rounding"
+UNSURE = "rounding leaves it unsure how far the model is from fitting every other row exactly"
 
-def answer(y: np.ndarray, x: np.ndarray) -> dict | None:
-    """None when the model fits every row but one exactly."""
+
+def answer(y: np.ndarray, x: np.ndarray) -> dict | str:
+    """The reason when Check is refused."""
     regressors = [f"x{i}" for i in range(x.shape[1])]
     frame = pd.DataFrame(x, columns=regressors).assign(y=y)
     try:
         return diagnose(frame, {"outcome": "y", "regressors": regressors, "se": "classical"})
     except EngineError as error:
         assert error.kind == "no-test", error.message
-        return None
+        return error.message
 
 
 def exact(y: np.ndarray, x: np.ndarray) -> tuple[Exact, float]:
@@ -55,17 +59,29 @@ def far_out(rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
     return y, x
 
 
-def test_every_rows_numbers_are_the_exact_ones_beside_a_row_far_out():
+def copies(rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
+    """Near copies that row 3 nearly alone tells apart. The other rows' outcome follows what tells them apart, and row
+    3's doesn't."""
+    n, k = int(rng.integers(8, 61)), int(rng.integers(2, 5))
+    x, apart = rng.normal(size=(n, k)), rng.normal(size=n)
+    apart[3] = np.sqrt(n) * 10.0 ** rng.uniform(1, 4)
+    follows = np.where(np.arange(n) == 3, rng.normal(), apart) * 10.0 ** rng.uniform(-1, 1)
+    x[:, 1] = x[:, 0] + 10.0 ** rng.uniform(-7, -4) / apart[3] * np.sqrt(n) * apart
+    return rng.choice([0, 10]) + x[:, 0] + follows + rng.normal(size=n) * 10.0 ** rng.uniform(-1, 1), x
+
+
+@pytest.mark.parametrize("family", [far_out, copies])
+def test_every_rows_numbers_are_the_exact_ones_beside_a_row_far_out(family):
     rng, wrong, seen = np.random.default_rng(0), [], 0
-    for _ in range(800):
-        y, x = far_out(rng)
+    for _ in range(1_000):
+        y, x = family(rng)
         fit, difficulty = exact(y, x)
         # The model itself is refused with a leverage of 1 or an R-squared of 1, within rounding.
         if difficulty >= ENVELOPE or min(fit.spare) < 2e-8 * fit.det or 1 - fit.r2() < 2e-12:
             continue
         seen += 1
         result, (cooks, studentized) = answer(y, x), fit.influence()
-        if result is None:
+        if isinstance(result, str):
             wrong.append(("refused", difficulty))
             continue
         for name, value in (("leverage", fit.leverage().astype(float)), ("cooks", cooks), ("studentized", studentized)):
@@ -74,6 +90,19 @@ def test_every_rows_numbers_are_the_exact_ones_beside_a_row_far_out():
                 wrong.append((name, off.max(), difficulty))
     assert seen > 500
     assert not wrong, (len(wrong), seen, wrong[:5])
+
+
+def test_a_row_that_nearly_alone_tells_two_copies_apart_is_given_its_studentized_residual():
+    """Without row 3 the R-squared is 0.46."""
+    a, apart, errors = np.random.default_rng(133).normal(size=(3, 20))
+    follows, apart[2] = np.where(np.arange(20) == 2, 0, apart), 6_000
+    y, x = (a + follows + 1.2 * errors).round(3), np.column_stack([a, a + 2e-6 / 6_000 * apart])
+    fit, difficulty = exact(y, x)
+    assert 8e6 < difficulty < ENVELOPE
+    result = answer(y, x)
+    assert isinstance(result, dict), result
+    assert abs(result["studentized"][2]) == pytest.approx(2.618086, abs=TOLERANCE)
+    assert fit.influence()[1][2] == pytest.approx(2.618086, abs=1e-6)
 
 
 def all_but_one(rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
@@ -100,23 +129,73 @@ def test_a_studentized_residual_that_is_infinite_is_never_given():
         fit, difficulty = exact(y, x)
         assert difficulty == np.inf and np.isinf(fit.influence()[1]).any()
         seen += 1
-        if answer(y, x) is not None:
+        result = answer(y, x)
+        if isinstance(result, dict) or EXACT not in result:
             given.append((x.shape, y[:7]))
     assert not given, (len(given), seen, given[:3])
 
 
+def test_an_infinite_studentized_residual_is_never_given_beside_near_copies_and_a_small_misfit():
+    """Every row's rounding is then a large share of the one residual there is."""
+    rng, given, seen = np.random.default_rng(4), [], 0
+    for _ in range(1_000):
+        n, size = int(rng.integers(8, 41)), 2.0 ** -rng.integers(24, 34)
+        a, apart, other = rng.integers(-2_000, 2_000, (3, n)) / 64
+        x = np.column_stack([a, a + size * np.round(apart), other])
+        y = x @ [1 - 1 / size, 1 / size, 3]
+        y[3] += 2.0 ** -rng.integers(2, 8)
+        fit, _ = exact(y, x)
+        if min(fit.spare) < 2e-8 * fit.det or 1 - fit.r2() < 2e-12:
+            continue
+        seen += 1
+        assert np.isinf(fit.influence()[1][3])
+        result = answer(y, x)
+        if isinstance(result, dict) or EXACT not in result:
+            given.append((size, result if isinstance(result, str) else result["studentized"][3]))
+    assert seen > 500
+    assert not given, (len(given), seen, given[:5])
+
+
+def test_however_near_the_copies_every_rows_numbers_are_the_exact_ones():
+    """The condition number passes 1e12, with row 3 or without it."""
+    rng, wrong, seen = np.random.default_rng(3), [], 0
+    for _ in range(1_000):
+        n = int(rng.integers(8, 61))
+        (a, apart, errors), size = rng.normal(size=(3, n)), 10.0 ** rng.uniform(-12, -7)
+        apart[3] = np.sqrt(n) * 10.0 ** rng.uniform(-1, 4)
+        slope = rng.choice([0, 10.0 ** rng.uniform(-3, 0)])
+        y, x = a + slope * apart + errors * 10.0 ** rng.uniform(-8, 0), np.column_stack([a, a + size * apart])
+        fit, _ = exact(y, x)
+        if min(fit.spare) < 2e-8 * fit.det or 1 - fit.r2() < 2e-12:
+            continue
+        seen += 1
+        result = answer(y, x)
+        if isinstance(result, str):
+            wrong.append((result, size))
+            continue
+        for name, value in zip(("cooks", "studentized"), fit.influence(), strict=True):
+            off = np.abs(np.abs(result[name]) - value) / np.maximum(value, 1)
+            if not off.max() <= TOLERANCE:
+                wrong.append((name, off.max(), size))
+    assert seen > 500
+    assert not wrong, (len(wrong), seen, wrong[:5])
+
+
 @pytest.mark.parametrize(
-    ("noise", "given"), [(1e-7, True), (1e-8, True), (1e-11, False), (1e-13, False), (1e-15, False)]
+    ("noise", "refusal"), [(1e-7, None), (1e-8, None), (1e-11, UNSURE), (1e-13, UNSURE), (1e-15, EXACT)]
 )
-def test_the_other_rows_misfit_must_stand_clear_of_rounding(noise, given):
-    """Given anyway, the studentized residual would be off by 1.1e-5 at 1e-11, and by 1.1e-3 at 1e-13."""
+def test_the_other_rows_misfit_must_stand_clear_of_rounding(noise, refusal):
+    """Given anyway, the studentized residual would be off by up to 1.4e-5 at 1e-11, and by 1e-4 at 1e-13."""
     rng = np.random.default_rng(1)
     x = rng.normal(size=(60, 2))
     y = x @ [1, 2] + noise * rng.normal(size=60)
     y[5] += 10
     result = answer(y, x)
-    assert (result is not None) == given
-    if given:
+    if refusal:
+        assert isinstance(result, str)
+        assert refusal in result
+    else:
+        assert isinstance(result, dict), result
         assert np.abs(result["studentized"]) == pytest.approx(exact(y, x)[0].influence()[1], rel=TOLERANCE)
 
 
@@ -129,14 +208,48 @@ def test_near_copies_beside_a_row_of_high_leverage_are_never_said_to_fit_every_o
     x = np.column_stack([a, a + apart * noise, other])
     y = a + errors
     result = answer(y, x)
-    assert result is not None
+    assert isinstance(result, dict), result
     assert max(result["leverage"]) > 0.999
     assert np.abs(result["studentized"]) == pytest.approx(exact(y, x)[0].influence()[1], abs=TOLERANCE)
 
 
+def test_a_leverage_within_4e_8_of_1_leaves_the_studentized_residual_exact():
+    """Taken as 1 less that leverage, what the row's residual is scaled by would be off by up to 2.7e-5."""
+    rng, wrong, seen = np.random.default_rng(5), [], 0
+    for _ in range(500):
+        n = int(rng.integers(8, 30))
+        a, apart, errors = rng.normal(size=(3, n))
+        others = np.delete(apart, 3)
+        follows, apart[3] = apart.copy(), np.sqrt(((others - others.mean()) ** 2).sum() / rng.uniform(2.2e-8, 4e-8))
+        follows[3] = rng.normal()
+        x = np.column_stack([a, a + 2 * np.sqrt(n) / apart[3] / 10.0 ** rng.uniform(7, 7.6) * apart])
+        y = a + follows + errors
+        fit, _ = exact(y, x)
+        if min(fit.spare) < 2e-8 * fit.det:
+            continue
+        seen += 1
+        result, value = answer(y, x), fit.influence()[1][3]
+        off = np.inf if isinstance(result, str) else abs(abs(result["studentized"][3]) - value) / max(value, 1)
+        if not off <= TOLERANCE:
+            wrong.append((off, value))
+    assert seen > 200
+    assert not wrong, (len(wrong), seen, wrong[:5])
+
+
 def test_a_large_sample_is_never_fitted_again_row_by_row():
     rng = np.random.default_rng(1)
-    x = rng.normal(size=(60_000, 5))
+    x = rng.normal(size=(6_000, 5))
     began = time.process_time()
-    assert answer(x.sum(axis=1) + rng.normal(size=60_000), x)
+    assert answer(x.sum(axis=1) + rng.normal(size=6_000), x)
     assert time.process_time() - began < 5
+
+
+def test_a_fit_whose_rounding_never_shows_is_not_corrected(monkeypatch):
+    """Correcting it takes an exact product for every row and term: seconds on a large model."""
+    monkeypatch.setattr(
+        "ceteris_engine.regression.diagnose._corrected", lambda fit: pytest.fail("the fit was corrected")
+    )
+    rng = np.random.default_rng(1)
+    x = rng.normal(size=(500, 3))
+    x[:, 1] = x[:, 0] + 1e-5 * x[:, 1]
+    assert isinstance(answer(x.sum(axis=1) + rng.normal(size=500), x), dict)

@@ -11,9 +11,19 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 import pytest
-from exact import SE_TYPES, Design, Exact, designs, fitted_designs, flat_designs, nearly_flat_designs
+from exact import (
+    SE_TYPES,
+    Design,
+    Exact,
+    designs,
+    fitted_designs,
+    flat_designs,
+    leveled_designs,
+    nearly_flat_designs,
+    nearly_level_designs,
+)
 from scipy import stats
-from test_wald import EACH, ENVELOPE, TOLERANCE
+from test_wald import EACH, ENVELOPE, FULL_ENVELOPE, TOLERANCE
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
@@ -337,25 +347,104 @@ def test_breusch_pagan_and_white_inside_the_envelope_are_the_exact_ones(judged, 
     assert not wrong, (len(wrong), wrong[:3])
 
 
-def lm_statistics(name: str, design: Design, script: dict) -> list[float]:
-    """Breusch-Pagan's statistic, and White's where there is one."""
-    found, _ = answer(name, "white", design, script)
-    pagan, _ = answer(name, "breuschPagan" if name == "engine" else "breusch_pagan", design, script)
-    return [pagan["statistic"], *([found["statistic"]] if found else [])]
+# Breusch-Pagan's and White's statistics are given whenever Exact.squares_difficulty is below this: with normal errors,
+# whenever the outcome's level is under 1e8 residual SDs on 100,000 rows, or 1e9 on 1,000.
+SQUARES_ENVELOPE = 4e10
+UNSURE_SQUARES = (
+    "This test asks whether the squared residuals are larger in some rows than in others in step with the model. Here "
+    "rounding leaves it unsure how much they vary, if at all, as when the outcome's level is many orders of magnitude "
+    "above the size of the residuals, some regressors are almost an exact combination of others, or the residuals are "
+    "almost all the same size. The statistic would be a guess."
+)
+
+
+def lm_statistics(name: str, design: Design, script: dict) -> list[float | None]:
+    """Breusch-Pagan's statistic, and White's where its degrees of freedom are sure: None for one that is refused
+    because of the squared residuals."""
+    pagan, why = answer(name, "breuschPagan" if name == "engine" else "breusch_pagan", design, script)
+    assert pagan or why == UNSURE_SQUARES
+    found, why = answer(name, "white", design, script)
+    return [
+        result and result["statistic"] for result in ([pagan, found] if found or why == UNSURE_SQUARES else [pagan])
+    ]
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
 def test_squared_residuals_that_never_vary_give_a_statistic_of_zero_at_any_level_of_the_outcome(script, name):
-    """An outcome of 16.6 is no exact double, so its level adds rounding of its own to residuals of 0.5."""
-    wrong, whites = [], 0
-    for design, whole in flat_designs(300):
+    """An outcome of 16.6 is no exact double, so its level adds rounding of its own to residuals of 0.5. From a level
+    1e11 times the residuals' size, that is no longer next to nothing beside them, and the test may be refused."""
+    wrong, whites, high = [], 0, 0
+    for design, whole in flat_designs(400):
         assert Exact(design._replace(y=whole)).breusch_pagan() is None
         found = lm_statistics(name, design, script)
         whites += len(found) - 1
-        if any(found):
-            wrong.append((design.y.mean(), len(design.y), found))
-    assert whites > 200
+        high += 1e9 < design.spread < 1e11
+        if any(found) or (None in found and design.spread < 1e11):
+            wrong.append((design.spread, len(design.y), found))
+    assert whites > 200 and high > 10
     assert not wrong, (len(wrong), wrong[:3])
+
+
+class Leveled(NamedTuple):
+    design: Design
+    difficulty: float  # what SQUARES_ENVELOPE bounds
+    exact: list[float]  # Breusch-Pagan's statistic and White's
+
+
+@pytest.fixture(scope="module")
+def leveled() -> list[Leveled]:
+    cases = []
+    for design, whole in leveled_designs(400):
+        exact = Exact(design._replace(y=whole))
+        statistics = [exact.breusch_pagan(), exact.white()[1]]
+        if statistics[0] is not None and exact.r2() < 1 - Fraction(2, 10**12):
+            cases.append(Leveled(design, exact.squares_difficulty(design), [float(v) for v in statistics]))
+    return cases
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_beside_any_level_breusch_pagan_and_white_are_the_exact_ones_or_refused_and_given_in_their_envelope(
+    leveled, script, name
+):
+    wrong, given, refused = [], 0, 0
+    for design, difficulty, exact in leveled:
+        for found, statistic in zip(lm_statistics(name, design, script), exact, strict=False):
+            given, refused = given + (found is not None), refused + (found is None)
+            if (
+                difficulty < SQUARES_ENVELOPE
+                if found is None
+                else abs(found - statistic) > TOLERANCE * max(statistic, 1)
+            ):
+                wrong.append((design.family, len(design.y), found, statistic, difficulty))
+    assert min(given, refused) > 50, (given, refused)
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_squared_residuals_that_vary_by_little_more_than_rounding_are_never_said_not_to(script, name):
+    for design, whole in nearly_level_designs(50):
+        assert Exact(design._replace(y=whole)).breusch_pagan() > 1
+        assert set(lm_statistics(name, design, script)) == {None}
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_squared_residuals_that_vary_by_less_than_rounding_but_by_a_thousandth_are_never_said_not_to(script, name):
+    """Residuals of 100.0 in one group and 100.1 in the other, beside a level whose rounding is 0.01."""
+    x = np.arange(200) // 2 % 2
+    whole = 45 * 10**13 + (1000 + x) * np.tile([1, -1], 100)
+    design = Design("level", whole / 10, x[:, None] * 1.0, x, np.eye(1, 2, k=1), np.zeros(1), 1.0)
+    assert Exact(design._replace(y=whole.astype(float))).breusch_pagan() == 200
+    assert lm_statistics(name, design, script)[0] is None
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize(("level", "sd"), [(1e11, 1.0), (1e7, 1e-4), (1e12, 0.01)])
+def test_a_level_far_above_the_residuals_never_hides_a_variance_that_changes(script, name, level, sd):
+    rng = np.random.default_rng(1)
+    x = rng.integers(0, 2, 100_000)
+    y = level + sd * x + sd * (1 + 2 * x) * rng.normal(size=len(x))
+    design = Design("level", y, x[:, None] * 1.0, x, np.eye(1, 2, k=1), np.zeros(1), 1.0)
+    assert lm_statistics(name, design, script) == [None, None]
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
@@ -388,17 +477,17 @@ def whites(judged) -> list[White]:
     return cases
 
 
-def answer(name: str, test: str, design: Design, script: dict) -> tuple[dict | None, str]:
-    """RESET's or White's result under classical SEs from the engine or the script, or None and why there is none."""
+def answer(name: str, test: str, design: Design, script: dict, se: str = "classical") -> tuple[dict | None, str]:
+    """RESET's, Breusch-Pagan's or White's result from the engine or the script, or None and why there is none."""
     frame, regressors = framed(design)
     if name == "engine":
         try:
-            return diagnostic_test(frame, spec(regressors, "classical"), test, small_sample=False), ""
+            return diagnostic_test(frame, spec(regressors, se), test, small_sample=False), ""
         except EngineError as refused:
             assert refused.kind == "no-test"
             return None, refused.message
     try:
-        return script[test](script["fit"](frame, "y", regressors, "classical")), ""
+        return script[test](script["fit"](frame, "y", regressors, se, cluster="firm" if se == "cluster" else None)), ""
     except script["NoTest"] as refused:
         return None, str(refused)
 
@@ -436,6 +525,11 @@ def test_white_on_exactly_two_fitted_values_has_one_degree_of_freedom(whites, sc
     assert [found and found["df"] for found in answers] == [[1]] * len(two)
 
 
+# RESET's F under classical SEs is given whenever the first number of Exact.reset_difficulty is below this and the
+# second is inside FULL_ENVELOPE.
+RESET_ENVELOPE = 8e9
+
+
 @pytest.mark.parametrize("name", ["engine", "script"])
 def test_every_reset_given_is_the_exact_one_and_a_refusal_says_truly_what_the_powers_add(whites, script, name):
     wrong, seen = [], {"given": 0, "neither": 0, "only one": 0, "unsure": 0}
@@ -448,6 +542,8 @@ def test_every_reset_given_is_the_exact_one_and_a_refusal_says_truly_what_the_po
         if found is not None:
             seen["given"] += 1
             good = adds == 2 and abs(found["statistic"] - exact) <= TOLERANCE * max(exact, 1)
+        elif adds == 2 and np.less(case.exact.reset_difficulty(case.design), (RESET_ENVELOPE, FULL_ENVELOPE)).all():
+            good = False
         else:
             said = next((words for words in ("neither", "only one", "unsure") if words in why), None)
             if said:
@@ -462,6 +558,26 @@ def test_every_reset_given_is_the_exact_one_and_a_refusal_says_truly_what_the_po
             wrong.append((case.design.family, found and found["statistic"], why, adds, exact, case.difficulty))
     assert min(seen.values()) > 4, seen
     assert not wrong, (len(wrong), wrong[:3])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_reset_under_the_ses_of_two_clusters_is_refused_for_their_number_and_given_with_three(script, name):
+    """The scores of G clusters sum to zero, so their covariance has rank G - 1 at most."""
+    rng = np.random.default_rng(1)
+    x = rng.normal(size=(60, 1))
+    y = x[:, 0] + rng.normal(size=60)
+
+    def reset(clusters: int) -> tuple[dict | None, str]:
+        groups = np.arange(60) % clusters
+        design = Design("few clusters", y, x, groups, np.eye(1, 2, k=1), np.zeros(1), 1.0)
+        return answer(name, "reset", design, script, se="cluster")
+
+    assert reset(2) == (
+        None,
+        "RESET tests the two terms it adds to the model together, which clustered SEs can do only with more than 2 "
+        "clusters, and the model has 2.",
+    )
+    assert reset(3)[0]["df"] == [2, 2]
 
 
 ALMOST = "as when some regressors are almost an exact combination of others, or the fitted values barely vary or take "

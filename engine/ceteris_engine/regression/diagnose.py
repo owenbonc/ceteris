@@ -1,5 +1,6 @@
 """Check (5.6): the diagnostic tests and the plots and tables behind the assumption cards."""
 
+from math import sumprod
 from typing import NamedTuple
 
 import numpy as np
@@ -12,7 +13,7 @@ from statsmodels.stats.stattools import jarque_bera
 from .. import EngineError
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
 from .estimate import Conclusion, Sample, conclusion, follows_hc3, listed_rows, sample, standardized, wald
-from .wald import lm_statistic, ols, white_regressors, with_powers
+from .wald import Ols, lm_statistic, ols, white_regressors, with_powers
 
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
 LARGE = 10_000
@@ -23,6 +24,9 @@ CLOSEST_PAIRS = 3
 # loses too much of the row's influence numbers to rounding, so the model is fitted again without the row. Lower, their
 # rounding passes 1e-5 (at 1e-6 it does); at 1, every row of a large sample is a fit of its own.
 REFIT = 1e-3
+# From this share of the residuals' length, a fit's rounding shows in the rows' influence numbers and can hide a row
+# without which the model fits exactly, so it is taken out, in time that would slow Check on every large model.
+CORRECT = 1e-8
 
 
 class _Says(NamedTuple):
@@ -89,7 +93,7 @@ def _reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: str, hc3: bo
 
 
 def _reset(s: Sample, se: str, hc3: bool) -> dict:
-    exog, refused = with_powers(s.classical)
+    exog, refused = with_powers(s.classical._replace(se=se, groups=s.groups))
     if refused:
         raise EngineError("no-test", refused)
     powers = np.eye(2, exog.shape[1], k=exog.shape[1] - 2)
@@ -107,7 +111,7 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
     """RESET (powers 2 and 3 of the fitted values, F form, under spec's SE type with the classical F beside it and
     HC3 when follows_hc3), Breusch-Pagan and White's special form (LM, n times the auxiliary R-squared) or
     Jarque-Bera, with a plain-English reading that accounts for sample size and the SEs the conclusion follows. Raises
-    EngineError("no-test") when the data can't give RESET or White's test, saying why."""
+    EngineError("no-test") when the data can't give RESET, Breusch-Pagan or White's test, saying why."""
     s = sample(frame, spec)
     hc3 = follows_hc3(spec["se"], small_sample)
     if kind == "reset":
@@ -119,7 +123,9 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
         regressors, refused = white_regressors(s.classical) if kind == "white" else (s.classical.x, None)
         if refused:
             raise EngineError("no-test", refused)
-        statistic, df = lm_statistic(s.classical, regressors), regressors.shape[1] - 1
+        (statistic, refused), df = lm_statistic(s.classical, regressors), regressors.shape[1] - 1
+        if refused:
+            raise EngineError("no-test", refused)
         result = {"statistic": statistic, "df": [df], "p": float(stats.chi2.sf(statistic, df))}
     verdict = conclusion(result["p"], result.get("hc3"), spec["se"])
     return {
@@ -137,6 +143,48 @@ def _vifs(x: np.ndarray) -> np.ndarray:
     return ((triangle[1:] ** 2).sum(axis=0) * (inverse**2).sum(axis=1))[1:]
 
 
+def _missed(x: np.ndarray, basis: np.ndarray, triangle: np.ndarray) -> np.ndarray:
+    """x less basis @ triangle, rounded only once."""
+    rows = np.column_stack([x, -basis]).tolist()
+    columns = np.vstack([np.eye(x.shape[1]), triangle]).T.tolist()
+    return np.array([[sumprod(row, column) for column in columns] for row in rows])
+
+
+def _corrected(fit: Ols) -> tuple[np.ndarray, np.ndarray]:
+    """fit's basis with what rounding turned it by taken out, as a new basis @ a triangle near the identity."""
+    turn = solve_triangular(fit.triangle, _missed(fit.x, fit.basis, fit.triangle).T, trans="T").T
+    return np.linalg.qr(fit.basis + turn)
+
+
+class _Without(NamedTuple):
+    """What a fit to every row but one says of that row."""
+
+    gap: float  # the row's outcome less what the fit gives it
+    spare: float  # 1 less the row's leverage in the fit to every row
+    ssr: float
+    rounding: float  # about how far rounding moves the residuals' length
+
+
+def _without(x: np.ndarray, y: np.ndarray, row: int) -> _Without:
+    fit = ols(np.delete(y, row), np.delete(x, row, axis=0), "classical", None)
+    # A row that nearly alone tells two regressors apart leaves them near copies without it, so rounding turns the
+    # basis by up to 1e4 times what it does with every row.
+    basis, rest = _corrected(fit)
+    outcome = np.delete(y, row) - fit.level
+    effects = basis.T @ outcome
+    residuals = outcome - basis @ effects
+    # The row on the basis, its own rounding taken out the same way.
+    own = solve_triangular(fit.triangle, x[row], trans="T")
+    own += solve_triangular(fit.triangle, _missed(x[[row]], own[None], fit.triangle)[0], trans="T")
+    own = solve_triangular(rest, own, trans="T")
+    return _Without(
+        gap=y[row] - fit.level - own @ effects,
+        spare=1 / (1 + own @ own),
+        ssr=residuals @ residuals,
+        rounding=np.finfo(float).eps * fit.length,
+    )
+
+
 class _Influence(NamedTuple):
     studentized_with_row: np.ndarray
     studentized_without_row: np.ndarray
@@ -144,7 +192,8 @@ class _Influence(NamedTuple):
 
 
 def _influence(s: Sample) -> _Influence:
-    """Raises EngineError("no-test") when the model fits every row but one exactly, within rounding."""
+    """Raises EngineError("no-test") when the model fits every row but one exactly, within rounding, or rounding leaves
+    that unsure."""
     fit, y = s.classical, s.endog.to_numpy()
     n, k = fit.x.shape
     needs = "Check's plots and tables need each row's residual in standard deviations estimated without that row. "
@@ -154,33 +203,39 @@ def _influence(s: Sample) -> _Influence:
             f"{needs}The model has {k} coefficients and {n} rows, so without any one row it fits the others exactly, "
             "and there is no such standard deviation.",
         )
-    spare, ssr = 1 - fit.leverage, fit.residuals @ fit.residuals
-    gaps = fit.residuals / spare  # each row's outcome less what the model fitted without the row gives it
-    ssr_without_row = ssr - gaps * fit.residuals
-    exact = []
+    leverage, residuals = fit.leverage, fit.residuals
+    if not fit.rounding < CORRECT * np.linalg.norm(residuals):
+        basis, _ = _corrected(fit)
+        outcome = y - fit.level
+        leverage, residuals = (basis**2).sum(axis=1), outcome - basis @ (basis.T @ outcome)
+    spare, ssr = 1 - leverage, residuals @ residuals
+    gaps = residuals / spare  # each row's outcome less what the model fitted without the row gives it
+    ssr_without_row = ssr - gaps * residuals
+    exact, unsure = [], []
     for i in np.flatnonzero(np.minimum(ssr_without_row / ssr, spare) < REFIT):
-        without = ols(np.delete(y, i), np.delete(fit.x, i, axis=0), "classical", None)
-        turned = solve_triangular(without.triangle, fit.x[i], trans="T")
-        gaps[i] = y[i] - without.level - turned @ without.effects
-        spare[i] = 1 / (1 + turned @ turned)
-        ssr_without_row[i] = without.residuals @ without.residuals
-        # Rounding moves the residuals by about a double's precision times what the terms add up from.
-        slopes = solve_triangular(without.triangle, without.effects)[1:]
-        parts = np.abs(slopes) @ np.linalg.norm(without.triangle[1:, 1:], axis=0) + without.length
-        if not np.finfo(float).eps * parts < 1e-6 * np.sqrt(ssr_without_row[i]):
+        without = _without(fit.x, y, i)
+        gaps[i], spare[i], ssr_without_row[i] = without.gap, without.spare, without.ssr
+        length = np.sqrt(without.ssr)
+        # An exact fit still leaves about sqrt(n) times the rounding. Below 1e6 times it the studentized residual can be
+        # off by more than 1e-5.
+        if length <= 10 * np.sqrt(n) * without.rounding:
             exact.append(s.exog.index[i])
-    if exact:
-        where = f"{'any one of ' if len(exact) > 1 else ''}{listed_rows(exact)}"
+        elif length <= 1e6 * without.rounding:
+            unsure.append(s.exog.index[i])
+    if exact or unsure:
+        rows = exact or unsure
+        where = f"Without {'any one of ' if len(rows) > 1 else ''}{listed_rows(rows)}"
         raise EngineError(
             "no-test",
-            f"{needs}Without {where} the model fits every other row exactly, within rounding, so there is no such "
-            "standard deviation.",
+            f"{needs}{where} the model fits every other row exactly, within rounding, so there is no such standard "
+            "deviation."
+            if exact
+            else f"{needs}{where}, rounding leaves it unsure how far the model is from fitting every other row "
+            "exactly, so that standard deviation would be a guess.",
         )
-    residuals = gaps * np.sqrt(spare)
-    with_row = residuals / np.sqrt(ssr / fit.df)
-    return _Influence(
-        with_row, residuals / np.sqrt(ssr_without_row / (fit.df - 1)), with_row**2 * (1 - spare) / spare / k
-    )
+    scaled = gaps * np.sqrt(spare)
+    with_row = scaled / np.sqrt(ssr / fit.df)
+    return _Influence(with_row, scaled / np.sqrt(ssr_without_row / (fit.df - 1)), with_row**2 * (1 - spare) / spare / k)
 
 
 def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:

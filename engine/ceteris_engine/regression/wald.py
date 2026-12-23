@@ -15,7 +15,11 @@ def orthonormal(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
     means[0] = 0
     centered = x - means
     sizes = np.linalg.norm(centered, axis=0)
-    basis, triangle = np.linalg.qr(centered / sizes)
+    # In blocks of rows, because over many rows at once its rounding grows with their number.
+    blocks = np.array_split(centered / sizes, max(1, len(x) // max(1024, 2 * x.shape[1])))
+    bases, triangles = zip(*map(np.linalg.qr, blocks), strict=True)
+    turns, triangle = np.linalg.qr(np.vstack(triangles))
+    basis = np.vstack([each @ turn for each, turn in zip(bases, np.split(turns, len(blocks)), strict=True)])
     condition = np.linalg.cond(triangle)
     triangle = triangle * sizes
     triangle[0] += triangle[0, 0] * means
@@ -96,7 +100,7 @@ def scored(fit: Ols, turned: np.ndarray) -> tuple[np.ndarray, float]:
     zero where the SEs aren't defined, so that sound gives nothing made from them."""
     n, k = fit.x.shape
     if fit.se == "classical":
-        return turned * np.linalg.norm(fit.residuals), 1 / (n - k)
+        return turned * np.sqrt(np.mean(fit.residuals**2)), n / (n - k)
     scores = (fit.basis @ turned) * fit.residuals[:, None]
     if fit.se == "HC1":
         return scores, n / (n - k)
@@ -116,19 +120,20 @@ def sound(fit: Ols, turned: np.ndarray, smallest: float) -> bool:
     """Whether the data can give what is made from smallest: the least uncorrected SE, as scored(fit, turned) gives
     them, of the effects that turned's orthonormal columns weigh on the basis: one column for an SE and its t, one for
     each restriction for an F. An SE that is exactly zero in the data is computed as rounding."""
-    # Rounding moves an SE, a t or an F by about its share of smallest. Above 1e-6 there is none, so any given is within
-    # 1e-5 of the exact one, but for restrictions that weigh together regressors whose SDs are twelve orders of
-    # magnitude or more apart, which it doesn't count.
-    # One that exists is always given while the condition number times the ratio of the outcome's SD to the smallest
-    # residual SD is under 1e7.
-    if not fit.rounding < 1e-6 * smallest:
+    # Rounding moves an SE, a t or an F in proportion to the rounding of the outcome's SD over the smallest residual
+    # SD. From 2e-7 there is none, so any given is within 1e-5 of the exact one, but for restrictions that weigh
+    # together regressors whose SDs are twelve orders of magnitude or more apart, which it doesn't count.
+    # One that exists is given while the condition number times the ratio of those SDs is under 8e8, on any number of
+    # rows. The smallest residual SD is the one that the SEs of the tested effects, or of any combination of them, stand
+    # for: where the scores of a few clusters nearly cancel, that is far below the rows' own.
+    if not fit.rounding / np.sqrt(len(fit.x)) < 2e-7 * smallest:
         return False
     if fit.se not in ("HC2", "HC3"):
         return True
     # These divide a row's residual, and the rounding in it, by what its leverage leaves of 1. An SE of exactly 0 then
-    # comes out at up to about sixty times that rounding over a million rows (measured), so there is none below a
-    # hundred times it. That leaves out none that exists while the product above, over 1 less the largest leverage, is
-    # under 1e11, and any given is within 1e-4 of the exact one, or within 1e-5 while it is under 1e10.
+    # comes out at many times that rounding, so there is none below a hundred times it. That leaves out none that
+    # exists while the first product above, over 1 less the largest leverage, is under 1e11, and any given is within
+    # 1e-4 of the exact one, or within 1e-5 while it is under 1e10.
     spare = 1 - fit.leverage
     carried = np.linalg.norm(fit.basis @ turned, axis=1) / (np.sqrt(spare) if fit.se == "HC2" else spare)
     return bool(fit.rounding * carried.max() < 0.01 * smallest)
@@ -171,32 +176,31 @@ def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None)
     return float((solve_triangular(root, gap, trans="T") ** 2).sum() / correction / q)
 
 
-def adds(share: float, rounding: float, rows: int) -> bool | None:
-    """Whether a column whose new part is this share of its length adds something, or None when rounding, which moves
-    that share by about this much, leaves it unsure."""
-    # White's statistic moves by up to about thirty times rounding / share (measured), so above this cut it is within
-    # 1e-5 of the exact one.
-    if share > 5e6 * rounding:
+def adds(share: float, rounding: float, rows: int, enough: float) -> bool | None:
+    """Whether a column whose new part is this share of its length adds something: it does when that is enough times
+    rounding, which moves the share by about this much. None when rounding leaves it unsure."""
+    if share > enough * rounding:
         return True
-    # The share of a column that adds nothing is rounding alone, which grows with the rows its sums run over: up to
-    # about seven times sqrt(rows) * rounding over a million rows (measured). Above a rounding of 1e-6 that is no longer
-    # next to nothing.
+    # The share of a column that adds nothing is rounding alone, which grows with the rows its sums run over. Above a
+    # rounding of 1e-6 that is no longer next to nothing.
     return False if rounding < 1e-6 and share <= 10 * np.sqrt(rows) * rounding else None
 
 
-def powers_of_fitted(fit: Ols, exponents: list[int], basis: np.ndarray) -> tuple[np.ndarray, list[bool | None]]:
+def powers_of_fitted(
+    fit: Ols, exponents: list[int], basis: np.ndarray, enough: float
+) -> tuple[np.ndarray, list[bool | None]]:
     """The standardized fitted values raised to each exponent, and whether a first, a second and so on of these columns
     adds something to basis, as adds says: when the fitted values never vary, none does."""
     fitted = fit.basis @ fit.effects
     size, rows = np.linalg.norm(fitted), len(fitted)
-    varies = adds(size / fit.length, fit.rounding / fit.length, rows)
+    varies = adds(size / fit.length, fit.rounding / fit.length, rows, enough)
     if not varies:
         return np.empty((rows, 0)), [varies] * len(exponents)
     z = fitted / fitted.std()
     powers = np.column_stack([z**exponent for exponent in exponents])
     new = powers / np.linalg.norm(powers, axis=0)
     new = new - basis @ (basis.T @ new)
-    return powers, [adds(share, fit.rounding / size, rows) for share in np.linalg.svd(new, compute_uv=False)]
+    return powers, [adds(share, fit.rounding / size, rows, enough) for share in np.linalg.svd(new, compute_uv=False)]
 
 
 def with_powers(fit: Ols) -> tuple[np.ndarray, str | None]:
@@ -205,7 +209,13 @@ def with_powers(fit: Ols) -> tuple[np.ndarray, str | None]:
     n, k = fit.x.shape
     if n <= k + 2:
         return fit.x, f"RESET adds two terms to the model, so it needs more than {k + 2} rows, and the model has {n}."
-    powers, new = powers_of_fitted(fit, [2, 3], fit.basis)
+    if fit.se == "cluster" and fit.df < 2:
+        return fit.x, (
+            "RESET tests the two terms it adds to the model together, which clustered SEs can do only with more than 2 "
+            f"clusters, and the model has {fit.df + 1}."
+        )
+    # RESET's F moves by about rounding / share, so above this cut it is within 1e-5 of the exact one.
+    powers, new = powers_of_fitted(fit, [2, 3], fit.basis, 5e5)
     if all(new):
         return np.column_stack([fit.x, powers]), None
     if None in new:
@@ -231,7 +241,8 @@ def white_regressors(fit: Ols) -> tuple[np.ndarray, str | None]:
     """The constant, the fitted values and, unless they take only two values, their square, for White's special form,
     and why there is no test, if there is none."""
     constant = np.ones((len(fit.x), 1))
-    powers, (varies, square) = powers_of_fitted(fit, [1, 2], constant / np.sqrt(len(constant)))
+    # White's statistic moves by more than RESET's F, so it takes a higher cut to be within 1e-5 of the exact one.
+    powers, (varies, square) = powers_of_fitted(fit, [1, 2], constant / np.sqrt(len(constant)), 5e6)
     if varies is False:
         return constant, (
             "White's test asks whether the squared residuals change with the fitted values. Here the fitted values are "
@@ -247,17 +258,32 @@ def white_regressors(fit: Ols) -> tuple[np.ndarray, str | None]:
     return np.column_stack([constant, powers[:, : 1 + square]]), None
 
 
-def lm_statistic(fit: Ols, x: np.ndarray) -> float:
-    """n times the R-squared of fit's squared residuals on x: Koenker's form of the Breusch-Pagan test."""
-    n = len(x)
-    auxiliary = ols(fit.residuals**2, x, "classical", None)
-    # A residual carries the fit's rounding and, as a decimal outcome is no exact double, that of the outcome's level.
-    rounding = fit.rounding + np.finfo(float).eps * abs(fit.level) * np.sqrt(n)
-    # That gives equal squares a length of up to about twenty times sqrt(n) times the rounding of one (measured), so
-    # squares that vary by less than this are all the same, and there is nothing to explain.
-    if auxiliary.length <= 100 * np.sqrt(n) * 2 * np.abs(fit.residuals).max() * rounding:
-        return 0
-    return n * auxiliary.r2
+def lm_statistic(fit: Ols, x: np.ndarray) -> tuple[float | None, str | None]:
+    """n times the R-squared of fit's squared residuals on x, Koenker's form of the Breusch-Pagan test: 0 when they
+    never vary, within rounding. And why there is no statistic, if there is none."""
+    n, squares = len(x), fit.residuals**2
+    auxiliary = ols(squares, x, "classical", None)
+    # How far rounding moves the squares' length. A residual carries that of the outcome's level, as a decimal outcome
+    # is no exact double, and the fit's own.
+    level = np.linalg.norm(fit.residuals) * np.finfo(float).eps * abs(fit.level)
+    own = np.abs(fit.residuals).max() * fit.rounding
+    # Equal squares come out varying by up to this much, as the fit's rounding grows with the rows its sums run over.
+    # Up to a thousandth of the squares themselves, that is next to nothing.
+    least = 50 * (level + np.sqrt(n) * own)
+    if auxiliary.length <= least:
+        if least < 1e-3 * np.linalg.norm(squares):
+            return 0, None
+    else:
+        statistic, moved = n * auxiliary.r2, (level + own / 2) / auxiliary.length
+        # About the most the statistic is off by, which it is when the rounding lines up with x.
+        if np.sqrt(n * statistic) * moved + n * moved**2 <= 1e-5 * max(statistic, 1):
+            return statistic, None
+    return None, (
+        "This test asks whether the squared residuals are larger in some rows than in others in step with the model. "
+        "Here rounding leaves it unsure how much they vary, if at all, as when the outcome's level is many orders of "
+        "magnitude above the size of the residuals, some regressors are almost an exact combination of others, or the "
+        "residuals are almost all the same size. The statistic would be a guess."
+    )
 
 
 def no_f(test: str, se: str) -> str:
