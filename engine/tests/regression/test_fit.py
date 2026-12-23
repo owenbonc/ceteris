@@ -296,6 +296,16 @@ def test_squared_residuals_that_vary_by_little_more_than_rounding_are_never_said
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
+def test_squared_residuals_that_vary_by_less_than_rounding_but_by_a_thousandth_are_never_said_not_to(script, name):
+    """Residuals of 100.0 in one group and 100.1 in the other, beside a level whose rounding is 0.01."""
+    x = np.arange(200) // 2 % 2
+    whole = 45 * 10**13 + (1000 + x) * np.tile([1, -1], 100)
+    design = Design("level", whole / 10, x[:, None] * 1.0, x, np.eye(1, 2, k=1), np.zeros(1), 1.0)
+    assert Exact(design._replace(y=whole.astype(float))).breusch_pagan() == 200
+    assert lm_statistics(name, design, script)[0] is None
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
 @pytest.mark.parametrize(("level", "sd"), [(1e11, 1.0), (1e7, 1e-4), (1e12, 0.01)])
 def test_a_level_far_above_the_residuals_never_hides_a_variance_that_changes(script, name, level, sd):
     rng = np.random.default_rng(1)
