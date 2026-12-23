@@ -58,7 +58,9 @@ def wald_f(
     root = np.linalg.qr(scores, mode="r")
     smallest = np.linalg.svd(root, compute_uv=False)[-1]
     # Rounding moves the F by about this share: a double's precision, times the regressors' condition number, times the
-    # outcome's length over the smallest SE. Above 1e-6 there is no F, so any F given is within 1e-5 of the exact one.
+    # outcome's length over the smallest SE. Above 1e-6 there is no F, so any F given is within 1e-5 of the exact one,
+    # but for restrictions that weigh together regressors whose SDs are twelve orders of magnitude or more apart,
+    # which it doesn't count.
     # An F that exists is always given while the condition number times the ratio of the outcome's SD to the smallest
     # residual SD is under 1e7.
     rounding = np.finfo(float).eps * condition * np.linalg.norm(y)
