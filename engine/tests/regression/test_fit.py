@@ -127,6 +127,17 @@ def test_degrees_of_freedom_are_rows_less_coefficients_or_clusters_less_one_on_e
     assert not wrong, (len(wrong), wrong[:3])
 
 
+def test_no_coefficient_whose_se_isnt_zero_has_an_infinite_or_undefined_number(answers):
+    wrong = []
+    for case, se, result, linear in answers:
+        variances = case.exact.variances(se)
+        for i, found in enumerate([*result["coefs"], linear]):
+            numbers = [v for key in ("estimate", "se", "t", "p", "statistic") if (v := found.get(key)) is not None]
+            if variances[i] and not np.isfinite([*numbers, *found.get("ci", [])]).all():
+                wrong.append((case.design.family, se, i, found))
+    assert not wrong, (len(wrong), wrong[:3])
+
+
 def test_r_squared_inside_the_envelope_is_the_exact_one(answers):
     wrong = []
     for case, _, result, _ in answers:

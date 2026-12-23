@@ -587,6 +587,21 @@ def test_the_quadratic_reads_at_a_chosen_value_and_carries_hc3_in_a_small_sample
     close(result["turningPoint"]["hc3"]["ci"], [-b1 / (2 * b2) - half, -b1 / (2 * b2) + half])
 
 
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_a_square_with_a_coefficient_of_zero_has_an_undefined_turning_point_rather_than_an_error():
+    """The app then refuses the answer as one holding an undefined number (section 8)."""
+    points = []
+    for a in range(-6, 7):
+        for b in range(-6, 7):
+            frame = pd.DataFrame({"x": [-1.0, 1, -1, 1, 0, 0], "y": [a + 1.0, -a, a - 1, -a, b, -b]})
+            frame["xsq"] = frame.x**2
+            request = {"kind": "quadratic", "term": "x", "square": "xsq"}
+            model = spec(regressors=["x", "xsq"], outcome="y")
+            points.append(helper(frame, model, request, recipes=[], columns={}, small_sample=False)["turningPoint"])
+    undefined = [point for point in points if not np.isfinite(point["estimate"])]
+    assert undefined and not np.isfinite([point["se"] for point in undefined]).any()
+
+
 def test_a_square_that_isnt_the_terms_square_is_refused(wage1):
     request = {"kind": "quadratic", "term": "exper", "square": "tenursq"}
     with pytest.raises(EngineError, match="tenursq isn't the square of exper"):

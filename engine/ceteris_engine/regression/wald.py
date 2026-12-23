@@ -177,9 +177,11 @@ def white_regressors(fit: Ols) -> tuple[np.ndarray, str | None]:
     and why there is no test, if there is none."""
     constant = np.ones((len(fit.x), 1))
     powers, adds = powers_of_fitted(fit, [1, 2], constant / np.sqrt(len(constant)))
-    return np.column_stack([constant, powers[:, :adds]]), None if adds else (
+    if adds:
+        return np.column_stack([constant, powers[:, :adds]]), None
+    return constant, (
         "White's test asks whether the squared residuals change with the fitted values. Here the fitted values are all "
-        "the same, so there is nothing to compare. That isn't a fault in the model."
+        "the same, within rounding, so there is nothing to compare. That isn't a fault in the model."
     )
 
 
@@ -187,7 +189,7 @@ def lm_statistic(fit: Ols, x: np.ndarray) -> float:
     """n times the R-squared of fit's squared residuals on x: Koenker's form of the Breusch-Pagan test."""
     auxiliary = ols(fit.residuals**2, x, "classical", None)
     # Squares that are all the same, within the rounding the residuals carry, leave nothing to explain.
-    if 1e-6 * auxiliary.length <= 2 * np.abs(fit.residuals).max() * fit.rounding:
+    if auxiliary.length <= 2 * np.abs(fit.residuals).max() * fit.rounding:
         return 0
     return len(x) * auxiliary.r2
 

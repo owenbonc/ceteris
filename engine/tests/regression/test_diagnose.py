@@ -288,8 +288,17 @@ def test_white_is_refused_when_the_fitted_values_are_all_the_same():
     assert raised.value.kind == "no-test"
     assert raised.value.message == (
         "White's test asks whether the squared residuals change with the fitted values. Here the fitted values are all "
-        "the same, so there is nothing to compare. That isn't a fault in the model."
+        "the same, within rounding, so there is nothing to compare. That isn't a fault in the model."
     )
+
+
+def test_breusch_pagan_finds_nothing_in_squared_residuals_that_never_vary():
+    """Every residual is 0.3 or -0.3, so what varies in their squares is rounding."""
+    frame = pd.DataFrame({"x": np.repeat(np.arange(40.0), 2), "y": np.tile([0.1, 0.7], 40)})
+    result = diagnostic_test(
+        frame, {"outcome": "y", "regressors": ["x"], "se": "HC1"}, "breuschPagan", small_sample=False
+    )
+    assert (result["statistic"], result["p"]) == (0, 1)
 
 
 def test_jarque_bera_matches_native_statsmodels(wage):
@@ -397,6 +406,26 @@ def test_diagnose_gives_check_the_plots_and_vifs_of_native_statsmodels(wage):
     every = sorted((correlation.loc[a, b] for i, a in enumerate(EXAMPLE_76) for b in EXAMPLE_76[i + 1 :]), key=abs)
     close([pair["correlation"] for pair in result["pairs"]], every[:-4:-1])
     json.dumps(result, allow_nan=False)
+
+
+@pytest.mark.parametrize("typo", [1e2, 1e6, 1e8])
+def test_a_far_out_rows_studentized_residual_is_the_t_of_a_dummy_for_it(typo):
+    """Beside a row this far out the other rows' residuals are lost in a difference of two sums of squares."""
+    rng = np.random.default_rng(3)
+    frame = pd.DataFrame({"x": rng.normal(size=60), "only": 0.0})
+    frame["y"] = frame.x + rng.normal(size=60)
+    frame.loc[7, ["y", "only"]] = [typo, 1.0]
+    result = diagnose(frame, {"outcome": "y", "regressors": ["x"], "se": "HC1"})
+    t = native(frame, "y", ["x", "only"], "classical").tvalues["only"]
+    assert result["studentized"][7] == pytest.approx(t, rel=1e-6)
+
+
+def test_with_one_degree_of_freedom_no_residual_is_studentized_without_its_row():
+    """The model fits any other rows exactly, and the app refuses an undefined number (section 8)."""
+    rng = np.random.default_rng(3)
+    frame = pd.DataFrame(rng.normal(size=(4, 3)), columns=["y", "a", "b"])
+    result = diagnose(frame, {"outcome": "y", "regressors": ["a", "b"], "se": "classical"})
+    assert np.isnan(result["studentized"]).all()
 
 
 @pytest.mark.parametrize("check", ["diagnose", "reset", "breuschPagan", "white", "jarqueBera"])
