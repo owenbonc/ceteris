@@ -195,6 +195,15 @@ def test_two_rows_mean_of_exactly_zero_is_given_as_zero_beside_a_large_group_far
         assert slopes_and_level(name, script, rng.integers(3, 2000) * second + errors, second)[0] == 0
 
 
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_groups_whose_outcome_is_one_figure_differ_by_exactly_zero_beside_a_group_a_million_away(script, name):
+    """Their rounding reaches three millionths of the classical SE, and an estimate is given as 0 below ten."""
+    for seed in range(100):
+        group = np.repeat(np.arange(4), np.random.default_rng(seed).integers(100, 500, 4).tolist())
+        y = np.where(group == 2, np.where(np.arange(len(group)) % 2, 1, -1), 0) + (group == 3) * 1e6
+        assert slopes_and_level(name, script, y, *((group == g) * 1.0 for g in (1, 2, 3)))[:2].tolist() == [0, 0]
+
+
 def slope(name: str, script: dict, y: np.ndarray, *regressors: np.ndarray) -> tuple[float, float | None]:
     """The first regressor's estimate and its HC1 SE, None when the data can't give one."""
     given = script if name == "script" else {"ols": ols, "combined": combined}
