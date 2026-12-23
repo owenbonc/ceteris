@@ -1,8 +1,8 @@
 """Check's numbers for each row, judged against exact rational arithmetic (exact.py) on designs with a row far out on a
 regressor or on the outcome. Inside the envelope test_wald.py states, with the smallest residual SD taken without the
-row, each leverage, Cook's distance and studentized residual is given and is the exact one within TOLERANCE; one the
-model leaves infinite, because it fits every other row exactly, is never given. The studentized residual of a row that
-nearly alone tells two copies apart is given, and is the exact one within TOLERANCE, outside the envelope too."""
+row, each leverage, Cook's distance and studentized residual is given and is the exact one within TOLERANCE, and the
+last two are beside near copies far outside it too. A studentized residual the model leaves infinite, because it fits
+every other row exactly, is never given."""
 
 import time
 from fractions import Fraction
@@ -135,23 +135,48 @@ def test_a_studentized_residual_that_is_infinite_is_never_given():
     assert not given, (len(given), seen, given[:3])
 
 
-def test_however_near_the_copies_a_row_nearly_alone_tells_apart_its_studentized_residual_is_the_exact_one():
-    """The condition number without row 3 passes 1e12."""
+def test_an_infinite_studentized_residual_is_never_given_beside_near_copies_and_a_small_misfit():
+    """Every row's rounding is then a large share of the one residual there is."""
+    rng, given, seen = np.random.default_rng(4), [], 0
+    for _ in range(1_000):
+        n, size = int(rng.integers(8, 41)), 2.0 ** -rng.integers(24, 34)
+        a, apart, other = rng.integers(-2_000, 2_000, (3, n)) / 64
+        x = np.column_stack([a, a + size * np.round(apart), other])
+        y = x @ [1 - 1 / size, 1 / size, 3]
+        y[3] += 2.0 ** -rng.integers(2, 8)
+        fit, _ = exact(y, x)
+        if min(fit.spare) < 2e-8 * fit.det or 1 - fit.r2() < 2e-12:
+            continue
+        seen += 1
+        assert np.isinf(fit.influence()[1][3])
+        result = answer(y, x)
+        if isinstance(result, dict) or EXACT not in result:
+            given.append((size, result if isinstance(result, str) else result["studentized"][3]))
+    assert seen > 500
+    assert not given, (len(given), seen, given[:5])
+
+
+def test_however_near_the_copies_every_rows_numbers_are_the_exact_ones():
+    """The condition number passes 1e12, with row 3 or without it."""
     rng, wrong, seen = np.random.default_rng(3), [], 0
     for _ in range(1_000):
         n = int(rng.integers(8, 61))
         (a, apart, errors), size = rng.normal(size=(3, n)), 10.0 ** rng.uniform(-12, -7)
-        apart[3] = np.sqrt(n) * 10.0 ** rng.uniform(1.8, 4)
+        apart[3] = np.sqrt(n) * 10.0 ** rng.uniform(-1, 4)
         slope = rng.choice([0, 10.0 ** rng.uniform(-3, 0)])
         y, x = a + slope * apart + errors * 10.0 ** rng.uniform(-8, 0), np.column_stack([a, a + size * apart])
         fit, _ = exact(y, x)
         if min(fit.spare) < 2e-8 * fit.det or 1 - fit.r2() < 2e-12:
             continue
         seen += 1
-        result, value = answer(y, x), fit.influence()[1][3]
-        off = np.inf if isinstance(result, str) else abs(abs(result["studentized"][3]) - value) / max(value, 1)
-        if not off <= TOLERANCE:
-            wrong.append((off, value, size))
+        result = answer(y, x)
+        if isinstance(result, str):
+            wrong.append((result, size))
+            continue
+        for name, value in zip(("cooks", "studentized"), fit.influence(), strict=True):
+            off = np.abs(np.abs(result[name]) - value) / np.maximum(value, 1)
+            if not off.max() <= TOLERANCE:
+                wrong.append((name, off.max(), size))
     assert seen > 500
     assert not wrong, (len(wrong), seen, wrong[:5])
 
@@ -194,3 +219,18 @@ def test_a_large_sample_is_never_fitted_again_row_by_row():
     began = time.process_time()
     assert answer(x.sum(axis=1) + rng.normal(size=6_000), x)
     assert time.process_time() - began < 5
+
+
+def test_a_model_inside_the_envelope_takes_no_longer_for_its_near_copies():
+    rng = np.random.default_rng(1)
+    x = rng.normal(size=(3_000, 200))
+    y = x.sum(axis=1) + rng.normal(size=3_000)
+
+    def seconds() -> float:
+        began = time.process_time()
+        assert isinstance(answer(y, x), dict)
+        return time.process_time() - began
+
+    plain = min(seconds(), seconds())
+    x[:, 1] = x[:, 0] + 1e-5 * x[:, 1]
+    assert min(seconds(), seconds()) < 2 * plain

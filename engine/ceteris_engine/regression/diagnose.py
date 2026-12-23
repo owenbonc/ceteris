@@ -13,7 +13,7 @@ from statsmodels.stats.stattools import jarque_bera
 from .. import EngineError
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
 from .estimate import Conclusion, Sample, conclusion, follows_hc3, listed_rows, sample, standardized, wald
-from .wald import lm_statistic, ols, white_regressors, with_powers
+from .wald import Ols, lm_statistic, ols, white_regressors, with_powers
 
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
 LARGE = 10_000
@@ -24,6 +24,9 @@ CLOSEST_PAIRS = 3
 # loses too much of the row's influence numbers to rounding, so the model is fitted again without the row. Lower, their
 # rounding passes 1e-5 (at 1e-6 it does); at 1, every row of a large sample is a fit of its own.
 REFIT = 1e-3
+# From this share of the residuals' length, a fit's rounding shows in the rows' influence numbers and can hide a row
+# without which the model fits exactly, so it is taken out, in time that would slow Check on every large model.
+CORRECT = 1e-8
 
 
 class _Says(NamedTuple):
@@ -145,6 +148,12 @@ def _missed(x: np.ndarray, basis: np.ndarray, triangle: np.ndarray) -> np.ndarra
     return np.array([[sumprod(row, column) for column in columns] for row in rows])
 
 
+def _corrected(fit: Ols) -> tuple[np.ndarray, np.ndarray]:
+    """fit's basis with what rounding turned it by taken out, as a new basis @ a triangle near the identity."""
+    turn = solve_triangular(fit.triangle, _missed(fit.x, fit.basis, fit.triangle).T, trans="T").T
+    return np.linalg.qr(fit.basis + turn)
+
+
 class _Without(NamedTuple):
     """What a fit to every row but one says of that row."""
 
@@ -155,13 +164,10 @@ class _Without(NamedTuple):
 
 
 def _without(x: np.ndarray, y: np.ndarray, row: int) -> _Without:
-    others = np.delete(x, row, axis=0)
-    fit = ols(np.delete(y, row), others, "classical", None)
-    # A row that nearly alone tells two regressors apart leaves them near copies without it, and rounding turns the
-    # basis by up to 1e4 times what it does with every row. With that turn taken out, what is left is about a double's
-    # precision, whatever the condition number.
-    turn = solve_triangular(fit.triangle, _missed(others, fit.basis, fit.triangle).T, trans="T").T
-    basis, rest = np.linalg.qr(fit.basis + turn)
+    fit = ols(np.delete(y, row), np.delete(x, row, axis=0), "classical", None)
+    # A row that nearly alone tells two regressors apart leaves them near copies without it, so rounding turns the
+    # basis by up to 1e4 times what it does with every row.
+    basis, rest = _corrected(fit)
     outcome = np.delete(y, row) - fit.level
     effects = basis.T @ outcome
     residuals = outcome - basis @ effects
@@ -195,9 +201,14 @@ def _influence(s: Sample) -> _Influence:
             f"{needs}The model has {k} coefficients and {n} rows, so without any one row it fits the others exactly, "
             "and there is no such standard deviation.",
         )
-    spare, ssr = 1 - fit.leverage, fit.residuals @ fit.residuals
-    gaps = fit.residuals / spare  # each row's outcome less what the model fitted without the row gives it
-    ssr_without_row = ssr - gaps * fit.residuals
+    leverage, residuals = fit.leverage, fit.residuals
+    if not fit.rounding < CORRECT * np.linalg.norm(residuals):
+        basis, _ = _corrected(fit)
+        outcome = y - fit.level
+        leverage, residuals = (basis**2).sum(axis=1), outcome - basis @ (basis.T @ outcome)
+    spare, ssr = 1 - leverage, residuals @ residuals
+    gaps = residuals / spare  # each row's outcome less what the model fitted without the row gives it
+    ssr_without_row = ssr - gaps * residuals
     exact, unsure = [], []
     for i in np.flatnonzero(np.minimum(ssr_without_row / ssr, spare) < REFIT):
         without = _without(fit.x, y, i)
@@ -220,11 +231,9 @@ def _influence(s: Sample) -> _Influence:
             else f"{needs}{where}, rounding leaves it unsure how far the model is from fitting every other row "
             "exactly, so that standard deviation would be a guess.",
         )
-    residuals = gaps * np.sqrt(spare)
-    with_row = residuals / np.sqrt(ssr / fit.df)
-    return _Influence(
-        with_row, residuals / np.sqrt(ssr_without_row / (fit.df - 1)), with_row**2 * (1 - spare) / spare / k
-    )
+    scaled = gaps * np.sqrt(spare)
+    with_row = scaled / np.sqrt(ssr / fit.df)
+    return _Influence(with_row, scaled / np.sqrt(ssr_without_row / (fit.df - 1)), with_row**2 * (1 - spare) / spare / k)
 
 
 def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
