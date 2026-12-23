@@ -28,9 +28,11 @@ from .clean import _OPS
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
 from .regression.estimate import mde_form, product_of
 from .regression.wald import (
+    BLOCK_ROWS,
     Ols,
     adds,
     combined,
+    in_blocks,
     lm_statistic,
     no_f,
     no_se,
@@ -45,8 +47,8 @@ from .regression.wald import (
 )
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
-_RULE = [orthonormal, Ols, ols, scored, sound, combined, wald_f, adds, powers_of_fitted, with_powers, white_regressors]
-_RULE += [lm_statistic, no_f, no_se]
+_RULE = [in_blocks, orthonormal, Ols, ols, scored, sound, combined, wald_f, adds, powers_of_fitted, with_powers]
+_RULE += [white_regressors, lm_statistic, no_f, no_se]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
 
@@ -482,7 +484,7 @@ def export_python(project: Project) -> str:
             python=versions["python"],
             pins=pins,
             versions=json.dumps(versions, indent=4),
-            rule="\n\n".join(map(inspect.getsource, _RULE)).strip(),
+            rule="\n\n".join([f"BLOCK_ROWS = {BLOCK_ROWS}\n", *map(inspect.getsource, _RULE)]).strip(),
         )
     ]
     loaded: dict[str, str] = {}

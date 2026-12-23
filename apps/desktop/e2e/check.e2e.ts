@@ -434,6 +434,7 @@ test('a model of one category’s dummies: MLR.1 says why RESET can’t be run, 
   await shoot('no-reset');
   await peek().getByRole('button', { name: 'Done' }).click();
   await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
+  await expect(row('MLR.3 No perfect').getByRole('img').first()).toHaveAccessibleName('Looks fine', { timeout: 60_000 });
   await page.getByRole('button', { name: 'Lock and see result' }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText("MLR.1 Linear in parameters · RESET can't be run on this model");

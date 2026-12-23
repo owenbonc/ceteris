@@ -1,7 +1,7 @@
 // Check (5.6): the assumption cards as rows, each opening in the side peek, and the decision bar with the model's
 // precision beside Lock and see result, the app's one reveal path from a step (rule 5). Nothing here reads a hidden
 // number: the run's view carries none before the lock, and only actions.lock reveals.
-import type { CleanBlock, Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TermRecipe, TestKind, Thread } from '@ceteris/contracts';
+import type { CleanBlock, Dataset, LogEntry, Project, Run, RunView, TermRecipe, TestKind, Thread } from '@ceteris/contracts';
 import { builtFrom, columnName, columnRecipes, datasetColumns, lastLock, variableName } from '@ceteris/project';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { actions, engine, plainMessage, useSession, useSettings, useShownRun } from '../../../state';
@@ -16,7 +16,7 @@ import { ExpandView, SidePeek } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { STATUS, StatusLegend, StatusSymbol, type Status } from '../../../ui/status';
 import { DataChanged, formats, mdeNames, mdeReading, pText, seName, useHidden, type MdeNames, type Precision } from '../shared';
-import { asksWhySwitch, CARDS, cardStatus, DIAGNOSTICS, firstLook, GROUPS, labelIfLocked, openCards, ORDER, REASONING, reasonedLine, verdictsOf, withoutNumbers, type CardId, type ReasoningId, type Tests } from './cards';
+import { asksWhySwitch, CARDS, cardStatus, cardWithoutNumbers, DIAGNOSTICS, firstLook, GROUPS, labelIfLocked, openCards, ORDER, REASONING, reasonedLine, verdictsOf, type CardId, type Diagnosed, type Failed, type ReasoningId, type Tests } from './cards';
 import { controlRows, pairReason, type ControlRow } from './controls';
 import { LockDialog, type OpenCard } from './LockDialog';
 import { cardNotes, LIST_NOTES } from './notes';
@@ -125,8 +125,11 @@ function CheckStep({
 }) {
   const outcome = run.spec.outcome;
   const [view, setView] = useState<RunView | null>(null);
-  const [tests, setTests] = useState<Tests>({});
-  const [diagnose, setDiagnose] = useState<DiagnoseResult | null>(null);
+  const [viewFailed, setViewFailed] = useState<Failed | null>(null);
+  const [answers, setAnswers] = useState<Tests>({});
+  const [diagnosed, setDiagnosed] = useState<Diagnosed>(null);
+  const tests: Tests = viewFailed ? Object.fromEntries(DIAGNOSTICS.map((kind) => [kind, viewFailed])) : answers;
+  const diagnose = viewFailed ?? diagnosed;
   const [cleaned, setCleaned] = useState<number | null>(null);
   const [open, setOpen] = useState<CardId | null>(null);
   const [tab, setTab] = useDraft<ReasoningId>(usePlaceKey(), 'mlr4-tab', 'mlr4-omitted');
@@ -157,14 +160,22 @@ function CheckStep({
         await Promise.all(
           DIAGNOSTICS.map(async (kind) => {
             const test = await actions.runTest(run.id, { kind }).catch((error: unknown) => ({ state: 'failed' as const, message: plainMessage(error) }));
-            if (live) setTests((done) => ({ ...done, [kind]: test }));
+            if (live) setAnswers((done) => ({ ...done, [kind]: test }));
           }),
         );
       })
-      .catch(actions.fail);
-    engine.request('diagnose', { key, spec: run.spec }).then((next) => {
-      if (live) setDiagnose(next);
-    }, actions.fail);
+      .catch((error: unknown) => {
+        if (live) setViewFailed({ state: 'failed', message: plainMessage(error) });
+        actions.fail(error);
+      });
+    engine.request('diagnose', { key, spec: run.spec }).then(
+      (next) => {
+        if (live) setDiagnosed({ state: 'shown', ...next });
+      },
+      (error: unknown) => {
+        if (live) setDiagnosed({ state: 'failed', message: plainMessage(error) });
+      },
+    );
     engine.request('applyPipeline', { dataset: dataset.meta.hash, clean, terms: recipes }).then((next) => {
       if (live) setCleaned(next.meta.rows);
     }, actions.fail);
@@ -176,7 +187,7 @@ function CheckStep({
 
   const verdicts = verdictsOf(tests);
   const ses = view && sesOf(view);
-  const context = { cards: thread.cards, verdicts, estimated: view !== null };
+  const context = { cards: thread.cards, verdicts, diagnose, estimated: view !== null };
   const status = (card: CardId) => cardStatus(card, context);
   const locked = thread.lockedRunId === run.id;
   const columns = dataset.meta.columns.map((c) => columnName(c.name, clean));
@@ -197,18 +208,19 @@ function CheckStep({
       const test = tests[kind];
       return test?.state === 'shown' && !('unavailable' in test) ? `p ${pText(f.p(test.hc3?.p ?? test.p))}` : '';
     };
-    const [missing] = withoutNumbers(CARDS[card].tests, tests);
+    const missing = cardWithoutNumbers(card, tests, diagnose);
     if (missing && status(card) !== 'violated') return missing.lead;
     switch (card) {
       case 'mlr1':
         return tests.reset ? `RESET ${p('reset')}` : '';
       case 'mlr3': {
-        const highest = diagnose?.vif.reduce((top, v) => (v.value > top ? v.value : top), 0);
+        const highest = diagnose?.state === 'shown' && diagnose.vif.reduce((top, v) => (v.value > top ? v.value : top), 0);
         return highest ? `Highest VIF ${f.stat(highest)}` : '';
       }
       case 'mlr2': {
         if (status('mlr2') === 'reasoned') return 'Reasoned through';
-        const lost = Object.entries(view?.rowsLost ?? {}).filter(([, n]) => n > 0);
+        if (!view) return '';
+        const lost = Object.entries(view.rowsLost).filter(([, n]) => n > 0);
         return lost.length === 0 ? 'No rows lost to missing values' : `Rows lost to missing ${lost.map(([v]) => v).join(', ')}`;
       }
       case 'mlr4':
@@ -220,7 +232,7 @@ function CheckStep({
         if (view && ses && verdicts.jarqueBera) return `Not needed: ${{ robust: 'robust SEs, ', hc3: 'HC3 SEs, ', classical: '' }[ses]}${formatCount(view.n)} rows`;
         return status('mlr6') === 'looks-fine' ? `Jarque-Bera ${p('jarqueBera')}` : '';
       case 'influence': {
-        if (!diagnose) return '';
+        if (diagnose?.state !== 'shown') return '';
         const n = diagnose.influential.rows.length;
         return n === 0 ? 'None above the cut-off' : `${String(n)} above the cut-off`;
       }
@@ -261,12 +273,10 @@ function CheckStep({
     actions.navigate({ screen: 'estimand', threadId: thread.id, step: 'model' });
   };
 
-  // The statuses as known now: a testable card whose test hasn't answered is recorded open, as still checking, and one
-  // whose test has no numbers says so.
   const stillOpen = openCards(context);
   const openList: OpenCard[] = stillOpen.map((card) => {
     const s = status(card) ?? 'not-checked';
-    const [missing] = withoutNumbers(CARDS[card].tests, tests);
+    const missing = cardWithoutNumbers(card, tests, diagnose);
     return { id: card, name: CARDS[card].name, status: s, detail: card === 'mlr4' ? reasoned : (missing?.lead ?? (s === 'cant-test' ? 'no reasoning yet' : 'still checking')) };
   });
   const whySwitch = asksWhySwitch(log, thread.id, run.id);
@@ -349,7 +359,7 @@ function CheckStep({
                         {CARDS[card].name}
                         {CARDS[card].subtitle && <span className="check-sub">{CARDS[card].subtitle}</span>}
                       </span>
-                      <span className="check-found tn">{found || (view ? '' : <Skeleton width={120} />)}</span>
+                      <span className="check-found tn">{found || (view ?? viewFailed ? '' : <Skeleton width={120} />)}</span>
                       <Icon name="chev" small />
                     </button>
                   );
@@ -412,7 +422,7 @@ function CheckStep({
                 />
               </span>
             ) : (
-              <Skeleton width={420} />
+              !viewFailed && <Skeleton width={420} />
             )
           }
         >

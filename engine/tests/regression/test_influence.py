@@ -105,6 +105,23 @@ def test_a_row_that_nearly_alone_tells_two_copies_apart_is_given_its_studentized
     assert fit.influence()[1][2] == pytest.approx(2.618086, abs=1e-6)
 
 
+@pytest.mark.parametrize("beside", ["nothing", "a row of leverage near 1", "a near copy"])
+def test_rounding_barely_shows_in_check_beside_three_rows_a_million_times_further_out(beside):
+    """The fit's own residuals are this exact, so Check's are too: with every row, without the one of high leverage,
+    and with the rounding of a near copy taken out."""
+    for seed in range(5):
+        rng = np.random.default_rng(seed)
+        far, a, apart = np.arange(2_000) < 3, rng.integers(-64, 65, 2_000) / 64, rng.integers(-8, 9, 2_000)
+        if beside == "a row of leverage near 1":
+            a[7] = 20_000
+        x = np.column_stack([far, a, a + apart / 2**30] if beside == "a near copy" else [far, a])
+        y = 4e9 * far + a + rng.integers(-500, 501, 2_000)
+        result, (cooks, studentized) = answer(y, x), exact(y, x)[0].influence()
+        assert isinstance(result, dict), result
+        assert np.abs(result["studentized"]) == pytest.approx(studentized, rel=0, abs=2e-8)
+        assert result["cooks"] == pytest.approx(cooks, rel=2e-8, abs=2e-8)
+
+
 def all_but_one(rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
     """Whole numbers on which the model fits every row exactly but one."""
     n = int(rng.choice([12, 60, 300]))
@@ -351,7 +368,6 @@ def test_a_model_with_nearly_as_many_terms_as_rows_is_not_fitted_again_for_each(
 
 
 def test_a_large_sample_is_never_fitted_again_row_by_row():
-    """A typo in one row's outcome is one more fit."""
     rng = np.random.default_rng(1)
     x = rng.normal(size=(60_000, 5))
     y = x.sum(axis=1) + rng.normal(size=60_000)

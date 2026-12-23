@@ -151,13 +151,27 @@ def _missed(x: np.ndarray, basis: np.ndarray, triangle: np.ndarray) -> np.ndarra
     return np.array([[sumprod(row, column) for column in columns] for row in rows])
 
 
-def _corrected(fit: Ols, smallest: float) -> tuple[np.ndarray, np.ndarray]:
-    """fit's basis as a new basis @ a triangle near the identity, with what rounding turned it by taken out where that
-    shows in smallest, the smallest length the numbers rest on."""
+class _Corrected(NamedTuple):
+    basis: np.ndarray
+    turn: np.ndarray  # the fit's own basis, but for what rounding turned it by, as this basis @ turn
+    effects: np.ndarray
+    residuals: np.ndarray
+
+
+def _corrected(fit: Ols, y: np.ndarray, smallest: float) -> _Corrected:
+    """fit of y with what rounding turned its basis by taken out, where that shows in smallest, the smallest length the
+    numbers rest on."""
     if fit.rounding < CORRECT * smallest:
-        return fit.basis, np.eye(len(fit.triangle))
-    turn = solve_triangular(fit.triangle, _missed(fit.x, fit.basis, fit.triangle).T, trans="T").T
-    return np.linalg.qr(fit.basis + turn)
+        return _Corrected(fit.basis, np.eye(len(fit.triangle)), fit.effects, fit.residuals)
+    columns = fit.basis + solve_triangular(fit.triangle, _missed(fit.x, fit.basis, fit.triangle).T, trans="T").T
+    basis, turn = np.linalg.qr(columns)
+    effects, residuals = np.zeros(len(turn)), y - fit.level
+    # As ols refines a fit, but on these columns, which span the regressors: near copies among those would bring the
+    # rounding back.
+    for _ in range(2):
+        effects = effects + basis.T @ residuals
+        residuals = y - fit.level - columns @ solve_triangular(turn, effects)
+    return _Corrected(basis, turn, effects, residuals)
 
 
 class _Without(NamedTuple):
@@ -171,24 +185,22 @@ class _Without(NamedTuple):
 
 
 def _without(x: np.ndarray, y: np.ndarray, row: int) -> _Without:
-    fit = ols(np.delete(y, row), np.delete(x, row, axis=0), "classical", None)
+    others = np.delete(y, row)
+    fit = ols(others, np.delete(x, row, axis=0), "classical", None)
     own = solve_triangular(fit.triangle, x[row], trans="T")
     own += solve_triangular(fit.triangle, _missed(x[[row]], own[None], fit.triangle)[0], trans="T")
     # Cook's distance divides by what the row's leverage leaves of 1, so it can be large while this is next to nothing.
     scaled = (y[row] - fit.level - own @ fit.effects) / np.sqrt(1 + own @ own)
     # A row that nearly alone tells two regressors apart leaves them near copies without it, so rounding turns the
     # basis by up to 1e4 times what it does with every row.
-    basis, rest = _corrected(fit, min(abs(scaled), np.linalg.norm(fit.residuals)))
-    outcome = np.delete(y, row) - fit.level
-    effects = basis.T @ outcome
-    residuals = outcome - basis @ effects
-    own = solve_triangular(rest, own, trans="T")
+    corrected = _corrected(fit, others, min(abs(scaled), np.linalg.norm(fit.residuals)))
+    own = solve_triangular(corrected.turn, own, trans="T")
     return _Without(
-        gap=y[row] - fit.level - own @ effects,
+        gap=y[row] - fit.level - own @ corrected.effects,
         spare=1 / (1 + own @ own),
-        ssr=residuals @ residuals,
+        ssr=corrected.residuals @ corrected.residuals,
         rounding=np.finfo(float).eps * fit.length,
-        level_rounding=np.finfo(float).eps * abs(fit.level) * np.sqrt(len(outcome)),
+        level_rounding=np.finfo(float).eps * abs(fit.level) * np.sqrt(len(others)),
     )
 
 
@@ -210,9 +222,7 @@ def _influence(s: Sample) -> _Influence:
             f"{needs}The model has {k} coefficients and {n} rows, so without any one row it fits the others exactly, "
             "and there is no such standard deviation.",
         )
-    basis, _ = _corrected(fit, np.linalg.norm(fit.residuals))
-    outcome = y - fit.level
-    residuals = outcome - basis @ (basis.T @ outcome)
+    basis, _, _, residuals = _corrected(fit, y, np.linalg.norm(fit.residuals))
     spare, ssr = 1 - (basis**2).sum(axis=1), residuals @ residuals
     gaps = residuals / spare  # each row's outcome less what the model fitted without the row gives it
     ssr_without_row = ssr - gaps * residuals
@@ -221,9 +231,7 @@ def _influence(s: Sample) -> _Influence:
         without = _without(fit.x, y, i)
         gaps[i], spare[i], ssr_without_row[i] = without.gap, without.spare, without.ssr
         length = np.sqrt(without.ssr)
-        # An exact fit still leaves about sqrt(n) times the fit's rounding, and up to half the level's, as a decimal
-        # outcome is no exact double. Below 1e6 times the fit's, or 5e4 times the level's, the studentized residual can
-        # be off by more than 1e-5.
+        # Up to 1e6 times the fit's rounding plus 1e5 times the level's, the studentized residual can be over 1e-5 off.
         if length <= 10 * (np.sqrt(n) * without.rounding + without.level_rounding):
             exact.append(s.exog.index[i])
         elif length <= 1e6 * without.rounding + 1e5 * without.level_rounding:
