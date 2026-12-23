@@ -95,8 +95,12 @@ export function withoutNumbers(kinds: Diagnostic[], tests: Tests): NoNumbers[] {
 
 export const DIAGNOSED = { mlr3: 'VIF', influence: "Cook's distance" };
 
+/** What a card's row and the lock dialog say in place of its numbers: a check that didn't finish before one that can't be run. */
 export function cardWithoutNumbers(card: CardId, tests: Tests, diagnose: Diagnosed): NoNumbers | undefined {
-  return (card === 'mlr3' || card === 'influence' ? withoutDiagnose(DIAGNOSED[card], diagnose) : withoutNumbers(CARDS[card].tests, tests))[0];
+  if (card === 'mlr3' || card === 'influence') return withoutDiagnose(DIAGNOSED[card], diagnose)[0];
+  const kinds = CARDS[card].tests;
+  const failed = kinds.filter((kind) => tests[kind]?.state === 'failed');
+  return withoutNumbers([...failed, ...kinds], tests)[0];
 }
 
 const stored = (cards: CardState[], id: string) => cards.find((c) => c.card === id);

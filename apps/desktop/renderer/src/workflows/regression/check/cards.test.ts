@@ -2,7 +2,7 @@
 // cards (criterion 8) and when Why switch is asked (4.3).
 import type { CardState, LogEntry, TestKind, TestView } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
-import { asksWhySwitch, CARDS, cardStatus, DIAGNOSTICS, firstLook, labelIfLocked, openCards, ORDER, REASONING, verdictsOf, type CardId, type Diagnosed, type Tests, type Verdicts } from './cards';
+import { asksWhySwitch, CARDS, cardStatus, cardWithoutNumbers, DIAGNOSTICS, firstLook, labelIfLocked, openCards, ORDER, REASONING, verdictsOf, type CardId, type Diagnosed, type Tests, type Verdicts } from './cards';
 
 const STATES: CardState['status'][] = ['not-checked', 'looks-fine', 'violated', 'cant-test', 'reasoned'];
 const UNTESTABLE: CardId[] = ['mlr2', 'mlr4'];
@@ -95,6 +95,14 @@ describe("criterion 10: a testable card's status follows its tests at 5 percent"
     expect(cardStatus('mlr3', context(DIAGNOSE))).toBe('looks-fine');
     expect(openCards(context(DIAGNOSE))).not.toContain('mlr3');
     expect(cardStatus('mlr3', { ...context(DIAGNOSE), estimated: false })).toBe('not-checked');
+  });
+
+  test("5.6: a card names a check that didn't finish before one that can't be run", () => {
+    const cannot: Tests[TestKind] = { state: 'shown', test: 'breuschPagan', unavailable: 'Too few rows.' };
+    const failed: Tests[TestKind] = { state: 'failed', message: 'The engine stopped.' };
+    expect(cardWithoutNumbers('mlr5', { breuschPagan: cannot, white: failed }, null)).toEqual({ lead: "White (special form) didn't finish", why: 'The engine stopped.' });
+    expect(cardWithoutNumbers('mlr5', { breuschPagan: failed, white: cannot }, null)?.lead).toBe("Breusch-Pagan didn't finish");
+    expect(cardWithoutNumbers('mlr5', { breuschPagan: cannot, white: shown(false) }, null)?.lead).toBe("Breusch-Pagan can't be run on this model");
   });
 
   test("5.6: MLR.6 looks fine whatever Jarque-Bera finds, since no model's conclusion needs normality", () => {
