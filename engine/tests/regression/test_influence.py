@@ -109,7 +109,7 @@ def test_a_studentized_residual_that_is_infinite_is_never_given():
     ("noise", "given"), [(1e-7, True), (1e-8, True), (1e-11, False), (1e-13, False), (1e-15, False)]
 )
 def test_the_other_rows_misfit_must_stand_clear_of_rounding(noise, given):
-    """At 1e-13 of the outcome's SD, the exact studentized residual is off by 1e-3 in the engine."""
+    """Given anyway, the studentized residual would be off by 1.1e-5 at 1e-11, and by 1.1e-3 at 1e-13."""
     rng = np.random.default_rng(1)
     x = rng.normal(size=(60, 2))
     y = x @ [1, 2] + noise * rng.normal(size=60)
@@ -125,12 +125,12 @@ def test_near_copies_beside_a_row_of_high_leverage_are_never_said_to_fit_every_o
     """separate: the row is far out on a regressor of its own, so the copies stay near copies without it."""
     rng = np.random.default_rng(1)
     a, noise, errors, other = rng.normal(size=(4, 80))
-    (other if separate else a)[3] = 200
+    (other if separate else a)[3] = 400
     x = np.column_stack([a, a + apart * noise, other])
     y = a + errors
     result = answer(y, x)
     assert result is not None
-    assert max(result["leverage"]) > 0.99
+    assert max(result["leverage"]) > 0.999
     assert np.abs(result["studentized"]) == pytest.approx(exact(y, x)[0].influence()[1], abs=TOLERANCE)
 
 
