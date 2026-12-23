@@ -1,11 +1,28 @@
 """The engine's least squares, the rule for when a Wald F can be computed, and what RESET and White's test add.
 export.py writes these definitions' source into the exported script, so the app and the script share one fit and one
-rule: each needs only numpy, NamedTuple and solve_triangular."""
+rule: each needs only numpy, NamedTuple, solve_triangular and BLOCK_ROWS."""
 
 from typing import NamedTuple
 
 import numpy as np
 from scipy.linalg import solve_triangular
+
+# In Pyodide, against blocks of 1,024 rows, the worst F found is at least 5 times nearer the exact one, and a fit of
+# 100,000 rows on 20 regressors takes 0.11 s in place of 0.07. 128, 256 and 512 are faster, and each less exact.
+BLOCK_ROWS = 64
+
+
+def in_blocks(rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """rows as basis @ triangle with the basis orthonormal, from the QR of each block of rows and then, the same way, of
+    their triangles stacked: the rounding of one QR grows with its rows, and refining a fit on the basis can't take out
+    what is in the basis itself."""
+    # A block has at least twice as many rows as columns, so its triangle is square and the stack at most half as long.
+    count = len(rows) // max(BLOCK_ROWS, 2 * rows.shape[1])
+    if count < 2:
+        return np.linalg.qr(rows)
+    bases, triangles = zip(*map(np.linalg.qr, np.array_split(rows, count)), strict=True)
+    turns, triangle = in_blocks(np.vstack(triangles))
+    return np.vstack([basis @ turn for basis, turn in zip(bases, np.split(turns, count), strict=True)]), triangle
 
 
 def orthonormal(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, float, np.ndarray]:
@@ -16,11 +33,7 @@ def orthonormal(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, float, np.ndarra
     means[0] = 0
     centered = x - means
     sizes = np.linalg.norm(centered, axis=0)
-    # In blocks of rows, because over many rows at once its rounding grows with their number.
-    blocks = np.array_split(centered / sizes, max(1, len(x) // max(1024, 2 * x.shape[1])))
-    bases, triangles = zip(*map(np.linalg.qr, blocks), strict=True)
-    turns, triangle = np.linalg.qr(np.vstack(triangles))
-    basis = np.vstack([each @ turn for each, turn in zip(bases, np.split(turns, len(blocks)), strict=True)])
+    basis, triangle = in_blocks(centered / sizes)
     return basis, triangle * sizes, float(np.linalg.cond(triangle)), means
 
 
@@ -128,9 +141,11 @@ def combined(fit: Ols, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 def sound(fit: Ols, turned: np.ndarray, smallest: float) -> bool:
     """Whether rounding is small enough beside smallest, the smallest singular value of scored(fit, turned), for a test
     on turned's orthonormal columns to be trusted."""
-    # Rounding moves the F in proportion to the rounding of the outcome's SD over the smallest residual SD. From 2e-7
-    # there is no F, so any F given is within 1e-5 of the exact one, but for restrictions that weigh together regressors
-    # whose SDs are twelve orders of magnitude or more apart, which it doesn't count.
+    # Rounding moves the F in proportion to the rounding of the outcome's SD over the smallest residual SD, and by up to
+    # the root of the number of rows more where a few rows vary far more than the rest beside regressors that are near
+    # copies. From 2e-7 there is no F. One given is within 1e-5 of the exact one but there, where the worst found is
+    # off by 2e-3, on a million rows in Pyodide, and for restrictions that weigh together regressors whose SDs are
+    # twelve orders of magnitude or more apart, which this doesn't count.
     # An F that exists is given while the condition number times the ratio of those SDs is under 8e8, on any number of
     # rows. The smallest residual SD is the one that the SEs of the tested effects, or of any combination of them, stand
     # for: where the scores of a few clusters nearly cancel, that is far below the rows' own.
@@ -139,8 +154,8 @@ def sound(fit: Ols, turned: np.ndarray, smallest: float) -> bool:
     if fit.se not in ("HC2", "HC3"):
         return True
     # These divide a row's residual by what its leverage leaves of 1, and with it the residual's rounding, which grows
-    # with the rows that a row far out is summed with. From 2e-6 there is no F, so any given is within 1e-5 of the exact
-    # one. One that exists is given while the condition number plus the root of the number of rows, times that root and
+    # with the rows that a row far out is summed with. From 2e-6 there is no F, which keeps what this adds under 1e-5.
+    # One that exists is given while the condition number plus the root of the number of rows, times that root and
     # the ratio of SDs above, over 1 less the largest leverage, is under 9e9.
     n, spare = len(fit.x), 1 - fit.leverage
     carried = np.linalg.norm(fit.basis @ turned, axis=1) / (np.sqrt(spare) if fit.se == "HC2" else spare)

@@ -649,6 +649,28 @@ describe('the engine in Pyodide', () => {
     await expect(engineClient.request('runTest', { ...(await asked(2 ** 20)), test: { kind: 'joint', terms: ['copy'] } })).rejects.toThrow('vary too little for HC1 SEs');
   });
 
+  it('gives 10,000 rows whose first eight vary a thousand times more the exact t and F of two near copies', async () => {
+    const engineClient = client(noRestore);
+    let state = 19;
+    const lines = Array.from({ length: 10_000 }, (_, i) => {
+      state = (state * 48271) % 2147483647;
+      const loud = i < 8 ? 1 : 0;
+      return `${String(((state % 1001) - 500) * (loud ? 1000 : 1))},${String(loud)},${String(loud + (i >= 8 && i < 28 ? 2 ** -21 : 0))}`;
+    });
+    const bytes = new TextEncoder().encode(['y,loud,copy', ...lines].join('\n'));
+    const meta = await engineClient.request('loadDataset', { name: 'loud.csv', format: 'csv', bytes });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    const spec = { outcome: 'y', regressors: ['loud', 'copy'], se: 'HC1' as const };
+    const asked = { key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash }, spec, smallSample: false };
+    const { coefs } = await engineClient.request('estimate', { ...asked, focus: 'copy', recipes: {} });
+    const joint = async (terms: string[]) => (await engineClient.request('runTest', { ...asked, test: { kind: 'joint', terms } })).statistic;
+    // Exact rational arithmetic on the same numbers (engine/tests/regression/exact.py) gives these. With 1,024 rows to a
+    // block of the fit's QR they are 3e-5 to 6e-5 off in Pyodide, and up to 1.3e-5 natively.
+    expect(Math.abs((coefs.find((c) => c.term === 'copy')?.t ?? NaN) - 0.4304132530009049)).toBeLessThan(1e-5);
+    expect(Math.abs((await joint(['copy'])) - 0.18525556835882095)).toBeLessThan(1e-5);
+    expect(Math.abs((await joint(['loud', 'copy'])) - 0.27916965814763967)).toBeLessThan(1e-5);
+  });
+
   describe('a recorded test the data can’t give under the small-sample rule (section 8, rule 10)', () => {
     const at = '2026-12-13T00:00:00.000Z';
     const regions = ['south', 'east', 'west'];
