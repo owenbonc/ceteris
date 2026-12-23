@@ -248,7 +248,14 @@ def white_regressors(fit: Ols) -> tuple[np.ndarray, str | None]:
             "White's test asks whether the squared residuals change with the fitted values. Here the fitted values are "
             "all the same, within rounding, so there is nothing to compare. That isn't a fault in the model."
         )
-    if None in (varies, square):
+    if varies is None:
+        return constant, (
+            "White's test asks whether the squared residuals change with the fitted values and their square. Here "
+            "rounding leaves it unsure how much the fitted values vary, if at all, as when they barely vary, the "
+            "outcome's level is many orders of magnitude above its spread, or some regressors are almost an exact "
+            "combination of others. The statistic would be a guess."
+        )
+    if square is None:
         return constant, (
             "White's test asks whether the squared residuals change with the fitted values and their square. Here "
             "rounding leaves it unsure whether the square adds anything, as when some regressors are almost an exact "

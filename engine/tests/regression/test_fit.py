@@ -554,6 +554,10 @@ def test_reset_under_the_ses_of_two_clusters_is_refused_for_their_number_and_giv
 
 ALMOST = "as when some regressors are almost an exact combination of others, or the fitted values barely vary or take "
 UNSURE = {
+    "fitted": "White's test asks whether the squared residuals change with the fitted values and their square. Here "
+    "rounding leaves it unsure how much the fitted values vary, if at all, as when they barely vary, the outcome's "
+    "level is many orders of magnitude above its spread, or some regressors are almost an exact combination of others. "
+    "The statistic would be a guess.",
     "white": "White's test asks whether the squared residuals change with the fitted values and their square. Here "
     f"rounding leaves it unsure whether the square adds anything, {ALMOST}almost only two values. The test's degrees "
     "of freedom would be a guess.",
@@ -571,7 +575,7 @@ LEVEL_ENVELOPE = 8e8
 def test_the_rounding_of_a_decimal_outcomes_level_is_never_read_as_fitted_values_that_vary(script, name):
     """Nor as a square that adds something to two of them, or as powers that add something to RESET's dummies. And never
     as evidence that nothing varies or adds anything."""
-    wrong, seen = [], {"given": 0, "all the same": 0, "unsure": 0}
+    wrong, seen = [], {"given": 0, "all the same": 0, "unsure whether the square": 0, "unsure how much": 0}
     for design, whole in leveled_fits(400):
         exact = Exact(design._replace(y=whole))
         adds, statistic = exact.white()
@@ -579,16 +583,18 @@ def test_the_rounding_of_a_decimal_outcomes_level_is_never_read_as_fitted_values
         said = "given" if found else next((words for words in seen if words in why), None)
         assert said, why
         seen[said] += 1
+        distinct = len(np.unique(design.x, axis=0))
         if found:
             good = found["df"] == [adds] and abs(found["statistic"] - statistic) <= TOLERANCE * max(statistic, 1)
-        elif adds:
+        elif why == UNSURE["white"]:
             varied = design.spread * exact.white_spread() * float(exact.r2()) ** 0.5
-            guess = adds == 1 and level_hides(design)
-            good = why == UNSURE_SQUARES or (why == UNSURE["white"] and (guess or varied > LEVEL_ENVELOPE))
+            good = distinct > 2 and (adds == 1 and level_hides(design) or varied > LEVEL_ENVELOPE)
+        elif why == UNSURE["fitted"]:
+            good = design.spread > LEVEL_ENVELOPE if adds else level_hides(design)
         else:
-            good = said == ("unsure" if level_hides(design) else "all the same")
+            good = why == UNSURE_SQUARES if adds else said == "all the same" and not level_hides(design)
         reset, why = answer(name, "reset", design, script)
-        dummies = len(np.unique(design.x, axis=0)) == design.x.shape[1] + 1
+        dummies = distinct == design.x.shape[1] + 1
         sure = dummies or not level_hides(design)
         good &= reset is None and ("neither adds anything new" in why if sure else why == UNSURE["reset"])
         if not good:
@@ -632,7 +638,7 @@ def test_white_on_one_dummy_is_breusch_pagan_and_reset_adds_nothing_to_it_at_any
         for found in (white, pagan):
             assert found["statistic"] == pytest.approx(float(statistic), rel=TOLERANCE, abs=TOLERANCE)
     else:
-        assert why in (UNSURE["white"], UNSURE_SQUARES)
+        assert why in (UNSURE["fitted"], UNSURE_SQUARES)
     reset, why = answer(name, "reset", design, script)
     assert reset is None and "neither adds anything new" in why
 
@@ -655,29 +661,33 @@ def test_white_on_four_raw_years_is_the_exact_one_or_refused_when_they_explain_n
     found, _ = answer(name, "white", given, script)
     assert (found["df"], adds) == ([2], 2) and found["statistic"] == pytest.approx(float(exact), rel=TOLERANCE)
     assert Exact(refused).white()[0] == 2
-    assert answer(name, "white", refused, script) == (None, UNSURE["white"])
+    assert answer(name, "white", refused, script) == (None, UNSURE["fitted"])
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-@pytest.mark.parametrize("test", ["white", "reset"])
-def test_a_regressor_beside_its_near_copy_is_never_said_to_leave_the_fitted_values_all_the_same(script, test, name):
+@pytest.mark.parametrize(("test", "unsure"), [("white", "fitted"), ("reset", "reset")])
+def test_a_regressor_beside_its_near_copy_is_never_said_to_leave_the_fitted_values_all_the_same(
+    script, test, unsure, name
+):
     rng = np.random.default_rng(5)
     x = rng.normal(size=200)
     x = np.column_stack([x, x + 1e-10 * rng.normal(size=200)])
     y = x[:, 0] + 0.01 * rng.normal(size=200)
     design = Design("copy", y, x, np.arange(200), np.eye(2, 3, k=1), np.zeros(2), 1.0)
-    assert answer(name, test, design, script) == (None, UNSURE[test])
+    assert answer(name, test, design, script) == (None, UNSURE[unsure])
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-@pytest.mark.parametrize("test", ["white", "reset"])
-def test_fitted_values_that_barely_vary_beside_a_near_copy_are_never_said_to_be_all_the_same(script, test, name):
+@pytest.mark.parametrize(("test", "unsure"), [("white", "fitted"), ("reset", "reset")])
+def test_fitted_values_that_barely_vary_beside_a_near_copy_are_never_said_to_be_all_the_same(
+    script, test, unsure, name
+):
     rng = np.random.default_rng(5)
     x = np.repeat(rng.normal(size=10_000), 2)
     y = 0.003 * x + rng.integers(1, 8, 10_000).repeat(2) * np.tile([0.25, -0.25], 10_000)
     x = np.column_stack([x, x + 1e-10 * rng.normal(size=10_000).repeat(2)])
     design = Design("copy", y, x, np.arange(20_000), np.eye(2, 3, k=1), np.zeros(2), 1.0)
-    assert answer(name, test, design, script) == (None, UNSURE[test])
+    assert answer(name, test, design, script) == (None, UNSURE[unsure])
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
@@ -689,7 +699,7 @@ def test_fitted_values_that_barely_vary_beside_a_high_level_are_never_said_to_be
     y = 1e12 + 0.04 * x + np.random.default_rng(5).integers(100, 500, 10_000).repeat(2) * np.tile([1, -1], 10_000)
     design = Design("level", y, x[:, None] * 1.0, x, np.eye(1, 2, k=1), np.zeros(1), 1.0)
     found, why = answer(name, test, design, script)
-    assert found is None and (why == UNSURE["white"] if test == "white" else "neither adds anything new" in why)
+    assert found is None and (why == UNSURE["fitted"] if test == "white" else "neither adds anything new" in why)
 
 
 def year_design(first: int, last: int) -> Design:
