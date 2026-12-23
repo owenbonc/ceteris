@@ -622,6 +622,36 @@ describe('the engine in Pyodide', () => {
     await expect(engineClient.request('runTest', { ...asked('HC1'), test: { kind: 'joint', terms: regions } })).rejects.toThrow('vary too little for HC1 SEs');
   });
 
+  it('estimates a 0/1 outcome that is 0 for everyone in the base region and the south, the south’s robust and clustered SEs left out with the reason', async () => {
+    const engineClient = client(noRestore);
+    const lines = Array.from({ length: 200 }, (_, i) => `${String(i % 4 > 1 && i % 3 === 0 ? 1 : 0)},${[1, 2, 3].map((r) => String(i % 4 === r ? 1 : 0)).join(',')},${String(i % 40)}`);
+    const bytes = new TextEncoder().encode(['member,south,east,west,firm', ...lines].join('\n'));
+    const meta = await engineClient.request('loadDataset', { name: 'regions.csv', format: 'csv', bytes });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    const asked = (se: 'classical' | 'HC1' | 'cluster') => ({
+      key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash },
+      spec: { outcome: 'member', regressors: ['south', 'east', 'west'], se, ...(se === 'cluster' ? { clusterBy: 'firm' } : {}) },
+      smallSample: true,
+    });
+    const why = (name: string) => ({ unavailable: expect.stringContaining(`There is no ${name} SE, because the outcome doesn't vary`) as unknown });
+    const south = async (se: 'classical' | 'HC1' | 'cluster') => {
+      const { coefs, mde } = await engineClient.request('estimate', { ...asked(se), focus: 'south', recipes: {} });
+      expect(coefs.find((c) => c.term === 'east')).toHaveProperty('conclusion');
+      const coef = coefs.find((c) => c.term === 'south');
+      expect(coef).toMatchObject({ classicalSe: expect.any(Number) as unknown });
+      expect(coef).not.toHaveProperty('conclusion');
+      return { coef, mde };
+    };
+    expect(await south('HC1')).toMatchObject({ coef: { ...why('HC1'), hc3: why('HC3') }, mde: why('HC3') });
+    expect(await south('classical')).toMatchObject({ coef: { se: expect.any(Number) as unknown, hc3: why('HC3') }, mde: why('HC3') });
+    expect(await south('cluster')).toMatchObject({ coef: why('clustered'), mde: why('clustered') });
+    const recipes = { member: { kind: 'log' as const, inputs: ['joined'], params: {} } };
+    const logs = await engineClient.request('helper', { ...asked('HC1'), helper: { kind: 'logs', term: 'south' }, recipes });
+    expect(logs).toMatchObject({ effect: { ...why('HC1'), hc3: why('HC3') }, exact: { ...why('HC1'), hc3: why('HC3') } });
+    const zero = { kind: 'linear' as const, combination: [{ term: 'south', weight: 1 }], value: 0 };
+    await expect(engineClient.request('runTest', { ...asked('HC1'), test: zero })).rejects.toThrow('There is no HC1 SE');
+  });
+
   describe('a recorded test the data can’t give under the small-sample rule (section 8, rule 10)', () => {
     const at = '2026-12-13T00:00:00.000Z';
     const regions = ['south', 'east', 'west'];
