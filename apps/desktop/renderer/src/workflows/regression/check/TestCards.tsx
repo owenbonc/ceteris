@@ -10,7 +10,7 @@ import { formatCount, formatP, formatStat, formatValue } from '../../../ui/forma
 import { InfoLink } from '../../../ui/help';
 import { Table, Td, Th } from '../../../ui/table';
 import { formats, pText, seName, type Precision } from '../shared';
-import { CARDS, DIAGNOSED, TEST_NAMES, undiagnosed, verdictsOf, withoutNumbers, type CardId, type Diagnosed, type Diagnostic, type NoNumbers, type Tests } from './cards';
+import { CARDS, DIAGNOSED, TEST_NAMES, verdictsOf, withoutDiagnose, withoutNumbers, type CardId, type Diagnosed, type Diagnostic, type NoNumbers, type Tests } from './cards';
 import { testLead, type Ses } from './notes';
 import { Bar, Scatter } from './plots';
 
@@ -87,7 +87,6 @@ function Waiting() {
   );
 }
 
-/** What each check that answered without numbers says in their place. */
 const Said = ({ items }: { items: NoNumbers[] }) =>
   items.map(({ lead, why }) => (
     <p key={lead} className="read">
@@ -151,7 +150,7 @@ function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Dia
 
 function ResidualPlot({ diagnose, view, label }: { diagnose: Diagnosed; view: RunView; label: string }) {
   if (!diagnose) return <Skeleton width="100%" height={200} />;
-  if (diagnose.state === 'failed') return <Said items={undiagnosed('The residual plot', diagnose)} />;
+  if (diagnose.state === 'failed') return <Said items={withoutDiagnose('The residual plot', diagnose)} />;
   return (
     <section className="check-sec">
       <h3 className="check-lab">Residuals against fitted values</h3>
@@ -174,7 +173,7 @@ export function Mlr1({ evidence: { view, tests, diagnose }, precision }: { evide
 }
 
 export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evidence: Evidence; precision: Precision }) {
-  if (diagnose?.state === 'failed') return <Said items={undiagnosed(DIAGNOSED.mlr3, diagnose)} />;
+  if (diagnose?.state === 'failed') return <Said items={withoutDiagnose(DIAGNOSED.mlr3, diagnose)} />;
   if (!view || !diagnose) return <Waiting />;
   const f = formats(precision);
   const highest = diagnose.vif.reduce<DiagnoseResult['vif'][number] | null>((top, v) => (top === null || v.value > top.value ? v : top), null);
@@ -331,7 +330,7 @@ export function Mlr6({ evidence: { view, tests, diagnose }, precision }: { evide
         precision={precision}
         figures={diagnose?.state === 'shown' ? [['Skewness of the residuals', diagnose.skewness], ['Kurtosis of the residuals', diagnose.kurtosis]] : []}
       />
-      <Said items={undiagnosed('Skewness, kurtosis and the Q-Q plot', diagnose)} />
+      <Said items={withoutDiagnose('Skewness, kurtosis and the Q-Q plot', diagnose)} />
       {precision === 'display' &&
         diagnose?.state !== 'failed' &&
         (diagnose ? (
@@ -367,7 +366,7 @@ const rowLabel = (diagnose: DiagnoseResult, i: number) => `row ${formatCount((di
 
 export function Influence({ evidence: { diagnose }, precision }: { evidence: Evidence; precision: Precision }) {
   if (!diagnose) return <Waiting />;
-  if (diagnose.state === 'failed') return <Said items={undiagnosed(DIAGNOSED.influence, diagnose)} />;
+  if (diagnose.state === 'failed') return <Said items={withoutDiagnose(DIAGNOSED.influence, diagnose)} />;
   const f = formats(precision);
   const rows = flagged(diagnose);
   const { cutoff } = diagnose.influential;

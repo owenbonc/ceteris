@@ -358,6 +358,9 @@
   flex-direction: column;
   overflow: hidden;
 }
+.check-x .read {
+  overflow-wrap: anywhere;
+}
 .check-x-body {
   min-height: 0;
   flex: 0 1 auto;

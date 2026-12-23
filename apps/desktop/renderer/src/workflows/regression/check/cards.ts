@@ -77,13 +77,11 @@ export function verdictsOf(tests: Tests): Verdicts {
 
 export const TEST_NAMES: Record<Diagnostic, string> = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White (special form)', jarqueBera: 'Jarque-Bera' };
 
-/** What the user reads in the place of numbers that can't be shown. */
 export type NoNumbers = { lead: string; why: string };
 
 const unfinished = (name: string, { message }: Failed): NoNumbers => ({ lead: `${name} didn't finish`, why: message });
 
-/** What reads in the place of name, a part of the diagnose result, once that has failed. */
-export const undiagnosed = (name: string, diagnose: Diagnosed): NoNumbers[] => (diagnose?.state === 'failed' ? [unfinished(name, diagnose)] : []);
+export const withoutDiagnose = (name: string, diagnose: Diagnosed): NoNumbers[] => (diagnose?.state === 'failed' ? [unfinished(name, diagnose)] : []);
 
 /** The tests among these that answered without numbers, each with what the user reads in their place. */
 export function withoutNumbers(kinds: Diagnostic[], tests: Tests): NoNumbers[] {
@@ -95,12 +93,10 @@ export function withoutNumbers(kinds: Diagnostic[], tests: Tests): NoNumbers[] {
   });
 }
 
-/** What the diagnose result gives a card whose finding rests on it. */
 export const DIAGNOSED = { mlr3: 'VIF', influence: "Cook's distance" };
 
-/** What a card's row and the lock dialog read when a check the card rests on answered without numbers. */
 export function cardWithoutNumbers(card: CardId, tests: Tests, diagnose: Diagnosed): NoNumbers | undefined {
-  return (card === 'mlr3' || card === 'influence' ? undiagnosed(DIAGNOSED[card], diagnose) : withoutNumbers(CARDS[card].tests, tests))[0];
+  return (card === 'mlr3' || card === 'influence' ? withoutDiagnose(DIAGNOSED[card], diagnose) : withoutNumbers(CARDS[card].tests, tests))[0];
 }
 
 const stored = (cards: CardState[], id: string) => cards.find((c) => c.card === id);

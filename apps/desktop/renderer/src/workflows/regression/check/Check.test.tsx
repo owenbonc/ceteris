@@ -32,8 +32,7 @@ let n = 526;
 let written: Project | undefined;
 // Tests the engine refuses or fails on, by kind, each with the error it answers.
 let refused: Record<string, EngineFailure> = {};
-// The engine's refusal of diagnose, when it refuses.
-let undiagnosed: EngineFailure | null = null;
+let diagnoseRefusal: EngineFailure | null = null;
 // The minimum detectable effect the engine answers, and the loaded columns' recipes each estimate request sent.
 let mde: RunView['mde'] | null = null;
 let sentRecipes: unknown[] = [];
@@ -101,7 +100,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
     }
     case 'diagnose':
       if (checking) await checking;
-      if (undiagnosed) throw new (await import('@ceteris/engine-bridge')).EngineError(undiagnosed);
+      if (diagnoseRefusal) throw new (await import('@ceteris/engine-bridge')).EngineError(diagnoseRefusal);
       return {
         rows: [10, 11, 12, 13],
         fitted: [1, 2, 3, 4],
@@ -175,7 +174,7 @@ let ui: { TipProvider: typeof import('../../../ui/buttons').TipProvider; PlaceCo
 beforeEach(async () => {
   p = {};
   refused = {};
-  undiagnosed = null;
+  diagnoseRefusal = null;
   inferred = [];
   focus = 'educ';
   zeroOne = ['female'];
@@ -932,7 +931,7 @@ describe('Check', () => {
 
   test('when diagnose fails, no card that reads it keeps loading or looks fine: each says what went wrong, and the tests still answer', async () => {
     const why = "Perfectly collinear: exper and tenure. One is an exact combination of the others, so their separate effects can't be estimated (MLR.3). Leave one of them out.";
-    undiagnosed = { kind: 'collinear', message: why, terms: ['exper', 'tenure'] };
+    diagnoseRefusal = { kind: 'collinear', message: why, terms: ['exper', 'tenure'] };
     const threadId = await ready();
     const fail = vi.spyOn(store.actions, 'fail');
     show(threadId);
@@ -980,7 +979,7 @@ describe('Check', () => {
 
   test("when the run's view fails with diagnose, MLR.3's card says VIF didn't finish, as its row does", async () => {
     const why = 'The engine stopped.';
-    undiagnosed = { kind: 'internal', message: why };
+    diagnoseRefusal = { kind: 'internal', message: why };
     const threadId = await ready();
     vi.spyOn(store.actions, 'runView').mockRejectedValue(new Error(why));
     show(threadId);
