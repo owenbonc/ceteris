@@ -266,16 +266,17 @@ def _exact(f: Fit, weights: dict[str, float]) -> dict:
     return {"exact": exact} if np.isfinite(numbers).all() else {"percentTooLarge": True}
 
 
-def _turning_point(f: Fit, term: str, square: str) -> Measure:
-    """-b1 / (2 b2), its SE by the delta method: that of the combination its gradient weighs."""
+def _turning_point(f: Fit, term: str, square: str) -> dict:
+    """{"turningPoint": -b1 / (2 b2), "sharePast": the share of rows past it}, its SE by the delta method: that of the
+    combination its gradient weighs. With a b2 of 0, only why there is none, under turningPoint."""
     terms = f.sample.exog.columns
     (b1, b2), _, _ = combined(f.model, np.array([terms == term, terms == square], dtype=float))
     if b2 == 0:
-        raise EngineError(
-            "bad-request",
+        why = (
             f"There is no turning point, because the coefficient on {square} is 0: the effect of {term} is the same at "
-            f"every value of {term}.",
+            f"every value of {term}."
         )
+        return {"turningPoint": {"unavailable": why}}
     # Taken from 0, so that a b1 of 0 never gives -0.
     point = float(0 - b1 / (2 * b2))
     gradient = _combination(f, {term: -1 / (2 * b2), square: b1 / (2 * b2**2)})
@@ -286,7 +287,7 @@ def _turning_point(f: Fit, term: str, square: str) -> Measure:
             return reading
         return reading | {"ci": interval(point, reading["se"], fit.df)[0].tolist()}
 
-    return measure
+    return {"turningPoint": _with_ci(f, measure), "sharePast": float((f.sample.exog[term] > point).mean())}
 
 
 _LOG_FORMS = {
@@ -307,11 +308,11 @@ def helper(
 ) -> HelperResult:
     """Log readings, a quadratic's marginal effect and turning point (delta method), or an interaction's effect at
     values of by (its sample mean unless values are given), each with its SE and confidence interval under spec's SE
-    type, or unavailable, saying why, in their place when the data can't give that SE (section 8). With a logged
-    outcome and term in levels, a square's or an interaction's combination also comes as its exact percentage change,
-    and with only term logged, per 1 percent of term. An extra gap (extra_gap) is term's coefficient in the outcome's
-    own units, never a percentage, at a value of by too. A term reads by its recipe, built in Model (recipes) or a
-    loaded column's (columns, by frame name, 5.1)."""
+    type, or unavailable, saying why, in their place when the data can't give that SE (section 8), as in the turning
+    point's place when the square's coefficient is 0. With a logged outcome and term in levels, a square's or an
+    interaction's combination also comes as its exact percentage change, and with only term logged, per 1 percent of
+    term. An extra gap (extra_gap) is term's coefficient in the outcome's own units, never a percentage, at a value of
+    by too. A term reads by its recipe, built in Model (recipes) or a loaded column's (columns, by frame name, 5.1)."""
     f = fit(frame, spec, small_sample=small_sample)
     exog = f.sample.exog
     absent = [request[key] for key in ("term", "square", "interaction") if key in request and request[key] not in exog]
@@ -354,14 +355,12 @@ def helper(
         if not said and not np.allclose(exog[square], x**2):
             raise EngineError("bad-request", f"{square} isn't the square of {term}, so there is no quadratic reading.")
         at = float(request.get("at", x.mean()))
-        turning = _with_ci(f, _turning_point(f, term, square))
         return {
             "kind": "quadratic",
             "form": shape,
             "at": at,
             "marginal": reading({term: 1.0, square: 2 * at}),
-            "turningPoint": turning,
-            "sharePast": float((x > turning["estimate"]).mean()),
+            **_turning_point(f, term, square),
         }
 
     by, product = request["by"], request["interaction"]

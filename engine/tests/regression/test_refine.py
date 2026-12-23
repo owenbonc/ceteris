@@ -598,20 +598,30 @@ def test_the_quadratic_reads_at_a_chosen_value_and_carries_hc3_in_a_small_sample
     close(result["turningPoint"]["hc3"]["ci"], [-b1 / (2 * b2) - half, -b1 / (2 * b2) + half])
 
 
-def test_a_square_with_a_coefficient_of_zero_has_no_turning_point_and_the_refusal_says_so():
+@pytest.mark.parametrize("small_sample", [False, True])
+def test_a_square_with_a_coefficient_of_zero_has_no_turning_point_says_why_and_keeps_the_marginal_effect(small_sample):
     for a in range(-6, 7):
         for b in range(-6, 7):
-            frame = pd.DataFrame({"x": [-1.0, 1, -1, 1, 0, 0], "y": [a + 1.0, -a, a - 1, -a, b, -b]})
+            # y averages a at x = -1, 0 at 0 and -a at 1, so its line has slope -a and no bend.
+            frame = pd.DataFrame({"x": [-1.0, 1, -1, 1, 0, 0], "y": [a + 1.0, 1 - a, a - 1, -a - 1, b, -b]})
             frame["xsq"] = frame.x**2
-            request = {"kind": "quadratic", "term": "x", "square": "xsq"}
+            request = {"kind": "quadratic", "term": "x", "square": "xsq", "at": 0.5}
             model = spec(regressors=["x", "xsq"], outcome="y")
-            with pytest.raises(EngineError) as raised:
-                helper(frame, model, request, recipes=[], columns={}, small_sample=False)
-            assert (raised.value.kind, raised.value.message) == (
-                "bad-request",
-                "There is no turning point, because the coefficient on xsq is 0: the effect of x is the same at every "
-                "value of x.",
-            )
+            result = helper(frame, model, request, recipes=[], columns={}, small_sample=small_sample)
+            marginal = result.pop("marginal")
+            assert result == {
+                "kind": "quadratic",
+                "form": "level",
+                "at": 0.5,
+                "turningPoint": {
+                    "unavailable": "There is no turning point, because the coefficient on xsq is 0: the effect of x is "
+                    "the same at every value of x."
+                },
+            }
+            combined = native(frame, "y", ["x", "xsq"], "HC1").t_test("x + xsq = 0")
+            assert marginal["estimate"] == pytest.approx(-a, abs=1e-12)
+            assert marginal["se"] == pytest.approx(float(np.squeeze(combined.sd)), rel=1e-9)
+            assert ("hc3" in marginal) == small_sample
 
 
 def test_a_square_that_isnt_the_terms_square_is_refused(wage1):

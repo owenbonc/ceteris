@@ -269,7 +269,7 @@ describe('the engine in Pyodide', () => {
       const states = Object.fromEntries(view.coefs.map((c) => [c.term, c.state]));
       expect(states).toMatchObject({ exper: 'hidden', expersq: 'hidden', tenure: 'shown', tenursq: 'shown', experbin: 'shown' });
       const expersq = view.coefs.find((c) => c.term === 'expersq');
-      for (const field of ['estimate', 't', 'p', 'ci', 'conclusion']) expect(expersq).not.toHaveProperty(field);
+      for (const field of ['estimate', 't', 'p', 'ci', 'ownSignificant', 'conclusion']) expect(expersq).not.toHaveProperty(field);
       expect(view.fit.state).toBe('hidden');
       expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['expersq'] })).state).toBe('withheld');
       expect((await bridge.helper(project, 'A', { kind: 'quadratic', term: 'exper', square: 'expersq' })).state).toBe('withheld');
@@ -427,7 +427,7 @@ describe('the engine in Pyodide', () => {
       const { project, bridge, view, states } = await estimated(csv, 'educ', 'lwage', ['educ', 'nonwhite', 'educ_nonwhite', 'exper']);
       expect(states).toEqual({ const: 'shown', educ: 'hidden', nonwhite: 'shown', educ_nonwhite: 'hidden', exper: 'shown' });
       const coef = view.coefs.find((c) => c.term === 'educ_nonwhite');
-      for (const field of ['estimate', 't', 'p', 'ci', 'conclusion']) expect(coef).not.toHaveProperty(field);
+      for (const field of ['estimate', 't', 'p', 'ci', 'ownSignificant', 'conclusion']) expect(coef).not.toHaveProperty(field);
       expect(view.fit.state).toBe('hidden');
       expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['educ_nonwhite'] })).state).toBe('withheld');
       expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['nonwhite'] })).state).toBe('shown');
@@ -653,6 +653,36 @@ describe('the engine in Pyodide', () => {
     expect(logs).toMatchObject({ effect: { ...why('HC1'), hc3: why('HC3') }, exact: { ...why('HC1'), hc3: why('HC3') } });
     const zero = { kind: 'linear' as const, combination: [{ term: 'south', weight: 1 }], value: 0 };
     await expect(engineClient.request('runTest', { ...asked('HC1'), test: zero })).rejects.toThrow('There is no HC1 SE');
+  });
+
+  it('says nothing before the look of a square whose coefficient is 0, then gives its marginal effect and why there is no turning point (rule 5, 5.5)', async () => {
+    const engineClient = client(noRestore);
+    const at = '2026-12-13T00:00:00.000Z';
+    // 40 rows at each x, with 25, 50 and 75 percent ones: a straight line of slope 0.25.
+    const lines = Array.from({ length: 120 }, (_, i) => `${String(Math.floor(i / 3) < 10 * ((i % 3) + 1) ? 1 : 0)},${String(i % 3)}`);
+    const meta = await engineClient.request('loadDataset', { name: 'shares.csv', format: 'csv', bytes: new TextEncoder().encode(['y,x', ...lines].join('\n')) });
+    const terms: TermRecipe[] = [{ id: 'r1', name: 'xsq', kind: 'power', inputs: ['x'], params: { power: 2 } }];
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms });
+    let project = createProject({ id: 'p', name: 'Shares', track: 'data-first', now: at });
+    project = addDataset(project, { dataset: { meta, clean: [], terms, overlap: [], recipeHistory: [] }, now: at }).project;
+    project = newEstimand(project, { threadId: 't', text: 'Does x raise y?', dataset: meta.hash, now: at }).project;
+    project = editEstimand(project, { threadId: 't', estimand: { text: 'Does x raise y?', outcome: { column: 'y' }, focus: { column: 'x' }, unit: 'person', reading: 'causal', expected: null }, now: at }).project;
+    const run = { id: 'A', threadId: 't', createdAt: at, spec: { outcome: 'y', regressors: ['x', 'xsq'], se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
+    project = recordRun(project, { run, clean: [], terms, n: 120, now: at }).project;
+    const appendLook = vi.fn(() => Promise.resolve());
+    const bridge = new Bridge({ engine: engineClient, appendLook, record: () => Promise.resolve() });
+    const square = { kind: 'quadratic', term: 'x', square: 'xsq' } as const;
+    expect(await bridge.helper(project, 'A', square)).toStrictEqual({ state: 'withheld', kind: 'quadratic', terms: ['x', 'xsq'] });
+    expect(appendLook).not.toHaveBeenCalled();
+    await bridge.reveal('A');
+    expect(await bridge.helper(project, 'A', square)).toEqual({
+      state: 'shown',
+      kind: 'quadratic',
+      form: 'level',
+      at: 1,
+      marginal: { estimate: expect.closeTo(0.25, 10) as unknown, se: expect.any(Number) as unknown, ci: expect.any(Array) as unknown, hc3: expect.any(Object) as unknown },
+      turningPoint: { unavailable: 'There is no turning point, because the coefficient on xsq is 0: the effect of x is the same at every value of x.' },
+    });
   });
 
   describe('a recorded test the data can’t give under the small-sample rule (section 8, rule 10)', () => {

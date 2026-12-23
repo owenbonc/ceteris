@@ -117,7 +117,7 @@ function Reported({ data, estimand }: { data: ReportData; estimand: EstimandData
 const runSe = (data: RunData) => (data.run.spec.se === 'cluster' ? seChoiceLabel(data.run.spec) : data.run.spec.se);
 
 function Result({ data, estimand, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
-  const { thread, runs, helpers, binary, level } = estimand;
+  const { thread, runs, helpers, refused, binary, level } = estimand;
   const locked = runs.find((r) => r.run.id === thread.lockedRunId);
   if (!locked) return null;
   const focus = focusName(data.project, thread, locked.run);
@@ -137,6 +137,11 @@ function Result({ data, estimand, precision }: { data: ReportData; estimand: Est
       <div className="rep-table">
         <ResultsTable runs={[locked.view]} focus={[focus]} precision={precision} footer={<Helpers helpers={helpers} binary={binary} level={level} precision={precision} />} />
       </div>
+      {refused.map(({ term, why }, i) => (
+        <p key={i} className="small muted">
+          Couldn’t give a reading of {term}: {why}
+        </p>
+      ))}
       {locked.tests.length > 0 && (
         <>
           <h4>Tests on this model</h4>

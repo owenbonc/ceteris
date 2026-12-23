@@ -2,7 +2,7 @@
 // effect at a chosen value, each a row with its SE and interval. A withheld helper (it uses the variable of interest before the
 // look) shows nothing, not a placeholder (rule 5).
 import { Collapsible } from '@base-ui/react/collapsible';
-import type { HelperRequest, HelperView } from '@ceteris/contracts';
+import type { HelperRequest, HelperView, NoSe } from '@ceteris/contracts';
 import { useState, type ReactNode } from 'react';
 import { Teach } from '../../../ui/explain';
 import { TextField } from '../../../ui/fields';
@@ -56,8 +56,8 @@ function readAt(request: AtRequest, at: number | undefined): AtRequest {
   return { kind: 'interaction', term: request.term, by: request.by, interaction: request.interaction, ...(at !== undefined && { at: [at] }) };
 }
 
-/** A reading's row: its words, the figure with its SE and intervals, and a field to read it elsewhere. */
-type Reading = { key: string; name: ReactNode; x: WithCi; percent?: boolean; at?: ReactNode };
+/** A reading's row: its words, the figure with its SE and intervals or why there is none, and a field to read it elsewhere. */
+type Reading = { key: string; name: ReactNode; x: WithCi | NoSe; percent?: boolean; at?: ReactNode };
 
 export function Helpers({ helpers, binary, level, precision = 'display', onAt }: HelpersProps) {
   const f = formats(precision);
@@ -77,7 +77,8 @@ export function Helpers({ helpers, binary, level, precision = 'display', onAt }:
           key: `${key}:turn`,
           name: (
             <>
-              Turning point of {request.term} <span className="muted">· {formatPercent(view.sharePast)} of rows past it</span>
+              Turning point of {request.term}
+              {'sharePast' in view && <span className="muted"> · {formatPercent(view.sharePast)} of rows past it</span>}
             </>
           ),
           x: view.turningPoint,
@@ -101,7 +102,7 @@ export function Helpers({ helpers, binary, level, precision = 'display', onAt }:
         text: (
           <>
             With a square, the effect of {request.term} changes with {request.term}: it is β<sub>{request.term}</sub> + 2β<sub>{request.square}</sub> ×{' '}
-            {request.term}. Past the turning point the effect changes sign.
+            {request.term}.{'sharePast' in view && ' Past the turning point the effect changes sign.'}
           </>
         ),
       });
@@ -165,8 +166,9 @@ export function Helpers({ helpers, binary, level, precision = 'display', onAt }:
     }
   }
   if (readings.length === 0) return null;
-  const hc3 = readings.some((r) => r.x.hc3);
-  const reasons = new Set(readings.flatMap(({ x }) => [x, ...(x.hc3 ? [x.hc3] : [])]).flatMap((x) => ('unavailable' in x ? [x.unavailable] : [])));
+  const hc3Of = (x: Reading['x']) => ('estimate' in x ? x.hc3 : undefined);
+  const hc3 = readings.some((r) => hc3Of(r.x));
+  const reasons = new Set(readings.flatMap(({ x }) => [x, hc3Of(x) ?? []].flat()).flatMap((x) => ('unavailable' in x ? [x.unavailable] : [])));
   const table = (
     <>
       <Table className="readings">
@@ -192,25 +194,26 @@ export function Helpers({ helpers, binary, level, precision = 'display', onAt }:
         <tbody>
           {readings.map((r) => {
             const n = r.percent ? f.percent : f.value;
+            const small = hc3Of(r.x);
             return (
             <tr key={r.key}>
               <th scope="row">
                 {r.name}
                 {r.at}
               </th>
-              <Td num>{n(r.x.estimate)}</Td>
-              <Td num>{seCell(seIn(r.x), n)}</Td>
+              <Td num>{'estimate' in r.x ? n(r.x.estimate) : <NoSeMark />}</Td>
+              <Td num>{'estimate' in r.x && seCell(seIn(r.x), n)}</Td>
               <Td num>{!('unavailable' in r.x) && n(r.x.ci[0])}</Td>
               <Td num>{!('unavailable' in r.x) && n(r.x.ci[1])}</Td>
               {hc3 &&
-                (r.x.hc3 && 'unavailable' in r.x.hc3 ? (
+                (small && 'unavailable' in small ? (
                   <Td colSpan={2} num>
                     <NoSeMark />
                   </Td>
                 ) : (
                   <>
-                    <Td num>{r.x.hc3 && n(r.x.hc3.ci[0])}</Td>
-                    <Td num>{r.x.hc3 && n(r.x.hc3.ci[1])}</Td>
+                    <Td num>{small && n(small.ci[0])}</Td>
+                    <Td num>{small && n(small.ci[1])}</Td>
                   </>
                 ))}
             </tr>
