@@ -89,7 +89,7 @@ def _reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: str, hc3: bo
 
 
 def _reset(s: Sample, se: str, hc3: bool) -> dict:
-    exog, refused = with_powers(s.classical)
+    exog, refused = with_powers(s.classical._replace(se=se, groups=s.groups))
     if refused:
         raise EngineError("no-test", refused)
     powers = np.eye(2, exog.shape[1], k=exog.shape[1] - 2)

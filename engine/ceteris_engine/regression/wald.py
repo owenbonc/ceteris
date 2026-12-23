@@ -193,6 +193,11 @@ def with_powers(fit: Ols) -> tuple[np.ndarray, str | None]:
     n, k = fit.x.shape
     if n <= k + 2:
         return fit.x, f"RESET adds two terms to the model, so it needs more than {k + 2} rows, and the model has {n}."
+    if fit.se == "cluster" and fit.df < 2:
+        return fit.x, (
+            "RESET tests the two terms it adds to the model together, which clustered SEs can do only with more than 2 "
+            f"clusters, and the model has {fit.df + 1}."
+        )
     # RESET's F moves by about rounding / share, so above this cut it is within 1e-5 of the exact one.
     powers, new = powers_of_fitted(fit, [2, 3], fit.basis, 5e5)
     if all(new):

@@ -324,7 +324,7 @@ def estimate(run, focus, unit, held, product=()):
 
 def reset(run):
     """RESET: do the squares and cubes of the fitted values help predict the outcome?"""
-    x, refused = with_powers(run.classical)
+    x, refused = with_powers(run.model)
     if refused:
         raise NoTest(refused)
     powers = np.eye(2, x.shape[1], k=x.shape[1] - 2)

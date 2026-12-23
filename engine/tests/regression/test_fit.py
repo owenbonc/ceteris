@@ -335,17 +335,17 @@ def whites(judged) -> list[White]:
     return cases
 
 
-def answer(name: str, test: str, design: Design, script: dict) -> tuple[dict | None, str]:
-    """RESET's or White's result under classical SEs from the engine or the script, or None and why there is none."""
+def answer(name: str, test: str, design: Design, script: dict, se: str = "classical") -> tuple[dict | None, str]:
+    """RESET's or White's result from the engine or the script, or None and why there is none."""
     frame, regressors = framed(design)
     if name == "engine":
         try:
-            return diagnostic_test(frame, spec(regressors, "classical"), test, small_sample=False), ""
+            return diagnostic_test(frame, spec(regressors, se), test, small_sample=False), ""
         except EngineError as refused:
             assert refused.kind == "no-test"
             return None, refused.message
     try:
-        return script[test](script["fit"](frame, "y", regressors, "classical")), ""
+        return script[test](script["fit"](frame, "y", regressors, se, cluster="firm" if se == "cluster" else None)), ""
     except script["NoTest"] as refused:
         return None, str(refused)
 
@@ -416,6 +416,26 @@ def test_every_reset_given_is_the_exact_one_and_a_refusal_says_truly_what_the_po
             wrong.append((case.design.family, found and found["statistic"], why, adds, exact, case.difficulty))
     assert min(seen.values()) > 4, seen
     assert not wrong, (len(wrong), wrong[:3])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_reset_under_the_ses_of_two_clusters_is_refused_for_their_number_and_given_with_three(script, name):
+    """The scores of G clusters sum to zero, so their covariance has rank G - 1 at most."""
+    rng = np.random.default_rng(1)
+    x = rng.normal(size=(60, 1))
+    y = x[:, 0] + rng.normal(size=60)
+
+    def reset(clusters: int) -> tuple[dict | None, str]:
+        groups = np.arange(60) % clusters
+        design = Design("few clusters", y, x, groups, np.eye(1, 2, k=1), np.zeros(1), 1.0)
+        return answer(name, "reset", design, script, se="cluster")
+
+    assert reset(2) == (
+        None,
+        "RESET tests the two terms it adds to the model together, which clustered SEs can do only with more than 2 "
+        "clusters, and the model has 2.",
+    )
+    assert reset(3)[0]["df"] == [2, 2]
 
 
 ALMOST = "as when some regressors are almost an exact combination of others, or the fitted values barely vary or take "
