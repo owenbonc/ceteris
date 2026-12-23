@@ -122,6 +122,16 @@ describe('Result', () => {
     expect(page()).not.toContain('borderline');
   });
 
+  test('P2.1: a percentage too large for a number reads in log points, and names the rescale that fixes it', async () => {
+    state.percentTooLarge = true;
+    const { threadId } = await locked();
+    showResult(threadId);
+    // The log-point reading alone also shows while the helpers load; the hint is theirs.
+    await waitFor(() => {
+      expect(page()).toContain('+0.432 lwage per one more educ · p = 0.032. Rescale educ (for example per 100) to read this as a percentage.');
+    });
+  });
+
   test('5.7: a 0/1 variable of interest reads as its two groups compared, other things equal; before the lock none of it shows', async () => {
     state.focus = 'female';
     const threadId = await ready(kit);
@@ -268,6 +278,18 @@ describe('Result', () => {
       const table = document.querySelector('.result-table') as HTMLElement;
       expect(within(table).getAllByText(`educ: ${why}`)).toHaveLength(1);
       expect(page()).not.toMatch(/undefined|NaN/);
+    });
+
+    test('a percentage too large for a number still names its rescale beside a result the data can’t test', async () => {
+      state.percentTooLarge = true;
+      state.noSe = () => ({ own: why });
+      const { threadId } = await locked();
+      showResult(threadId);
+      await waitFor(() => {
+        expect(card().querySelector('.result-headline')?.textContent).toBe(
+          '+0.432 lwage per one more educ · the data can’t test it. Rescale educ (for example per 100) to read this as a percentage.',
+        );
+      });
     });
 
     test('HC3’s alone not given leaves HC1’s p in the table and still draws no conclusion from it', async () => {

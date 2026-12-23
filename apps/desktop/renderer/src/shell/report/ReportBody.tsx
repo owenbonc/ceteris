@@ -27,7 +27,7 @@ export function Context({ data }: { data: ReportData }) {
       <p>
         <b>{countLine(log)}</b> <InfoLink entry="lockrule" />
       </p>
-      <Teach>An estimand started after another estimand&rsquo;s result was seen is exploratory: the result may have prompted it.</Teach>
+      <Teach>An estimand whose question, outcome or variable of interest was set after another estimand&rsquo;s result was seen is exploratory: the result may have prompted it.</Teach>
       <ul className="rep-list small">
         {project.datasets.map((d) => (
           <li key={d.meta.hash}>
@@ -154,10 +154,13 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
   const rows = (thread.robustness[locked.run.id] ?? []).flatMap(({ runId }) => runs.filter((r) => r.run.id === runId));
   const coefOf = (row: RunData) => row.view.coefs.find((c): c is ShownCoef => c.state === 'shown' && c.term === focusName(data.project, thread, row.run));
   const main = coefOf(locked);
-  const coefs = rows.flatMap((row) => coefOf(row) ?? []);
-  const summary = main && coefs.length === rows.length ? robustnessSummary(main, coefs) : null;
+  const judged = rows.flatMap((row) => {
+    const coef = coefOf(row);
+    return coef ? [{ coef, se: row.run.spec.se }] : [];
+  });
+  const summary = main && judged.length === rows.length ? robustnessSummary({ coef: main, se: locked.run.spec.se }, judged) : null;
   const f = formats(precision);
-  // The row's own SE type, whose name the SE column gives; HC3 decides only the conclusion (rule 10).
+  // The row's own SE type, whose name the SE column gives (5.8).
   const cells = (coef: ShownCoef | undefined) => {
     if (!coef) return ['', '', '', '', ''];
     const value = (x: number) => <Num x={x} format={f.value} />;

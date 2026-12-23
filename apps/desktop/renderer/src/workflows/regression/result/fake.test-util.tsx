@@ -25,7 +25,7 @@ export function educOf(spec: ModelSpec): { estimate: number; p: number; hc3p: nu
   if (spec.se === 'HC0') return { estimate: 0.4321, p: 0.01717, hc3p: 0.01818, rejects: [true, true] };
   if (spec.se === 'classical') return { estimate: 0.4321, p: 0.02929, hc3p: state.mainHc3P, rejects: [true, state.mainRejects[1]] };
   if (spec.se === 'HC3') return { estimate: 0.4321, p: state.mainHc3P, hc3p: state.mainHc3P, rejects: [state.mainRejects[1], state.mainRejects[1]] };
-  if (spec.se === 'HC2') return { estimate: 0.4321, p: 0.03131, hc3p: state.mainHc3P, rejects: [true, state.mainRejects[1]] };
+  if (spec.se === 'HC2') return { estimate: 0.4321, p: state.hc2P, hc3p: state.mainHc3P, rejects: [state.hc2Rejects, state.mainRejects[1]] };
   return { estimate: 0.4321, p: state.mainP, hc3p: state.mainHc3P, rejects: state.mainRejects };
 }
 
@@ -41,7 +41,7 @@ const ERRORS: Record<ModelSpec['se'], { se: number; ci: [number, number] }> = {
 };
 
 const concluded = (small: boolean, [model, hc3]: [boolean, boolean]) =>
-  small ? { significant: hc3, borderline: model !== hc3 } : { significant: model, borderline: false };
+  small ? { significant: hc3, borderline: model !== hc3, ownSignificant: model } : { significant: model, borderline: false, ownSignificant: model };
 
 // The hidden numbers as they show (section 10): estimate, p, interval, R², adjusted R², F and the exact percent change.
 export const secrets = ['0.432', '0.032', '0.312', '0.512', '0.6543', '0.6432', '65.43', '54.05'];
@@ -69,6 +69,8 @@ export const state = {
   mainP: 0.03217,
   mainHc3P: 0.03321,
   mainRejects: [true, true] as [boolean, boolean],
+  hc2P: 0.03131,
+  hc2Rejects: true,
   explanations: 'concise' as 'concise' | 'detailed',
   written: undefined as Project | undefined,
   /** Every entry appended to log.jsonl. */
@@ -78,6 +80,8 @@ export const state = {
   influential: [7, 9] as number[] | null,
   /** Holds each look's append to the log until it settles, as a slow disk would. */
   looking: Promise.resolve() as Promise<unknown>,
+  /** Whether the exact percentage change is beyond what a number holds. */
+  percentTooLarge: false,
   /** A model the engine refuses to estimate. */
   refuses: (_spec: ModelSpec) => false,
   /** Why the data can't give educ's SEs under a model, column by column (section 8). */
@@ -188,7 +192,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         kind: 'logs',
         form: 'log-level',
         effect: { estimate: 43.21, se: 0.74, ci: [31.23, 51.23] },
-        exact: { estimate: 54.05, se: 1.1, ci: [36.6, 66.9] },
+        ...(state.percentTooLarge ? { percentTooLarge: true } : { exact: { estimate: 54.05, se: 1.1, ci: [36.6, 66.9] } }),
       };
     case 'diagnose': {
       if (state.influential === null) throw new Error('The engine couldn’t read the influential points.');
@@ -281,12 +285,15 @@ export async function setUp(): Promise<Kit> {
     mainP: 0.03217,
     mainHc3P: 0.03321,
     mainRejects: [true, true],
+    hc2P: 0.03131,
+    hc2Rejects: true,
     explanations: 'concise',
     written: undefined,
     log: [],
     asked: [],
     influential: [7, 9],
     looking: Promise.resolve(),
+    percentTooLarge: false,
     refuses: () => false,
     noSe: () => ({}),
     noTest: null,

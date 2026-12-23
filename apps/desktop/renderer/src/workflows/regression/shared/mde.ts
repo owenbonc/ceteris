@@ -3,7 +3,7 @@
 import type { ColumnRecipe, ModelSpec, NoSe, RunView, TermRecipe } from '@ceteris/contracts';
 import { recipeIn } from './helperRequests';
 import { listed } from './hypothesis';
-import { perStep } from './helpers';
+import { gapBetween, perStep, stepOf } from './helpers';
 import { formats, type Precision } from './ResultsTable';
 
 export type MdeNames = {
@@ -14,6 +14,8 @@ export type MdeNames = {
   focusLevel: string;
   /** The run's 0/1 regressors, as the engine found them (RunView.binary). */
   dummies: string[];
+  /** The focus as an extra gap, when the engine found it to be one (RunView.gap). */
+  gap?: RunView['gap'];
 };
 
 /** A name's variable before its log, by its recipe built in Model or loaded; the name itself when it isn't a log. */
@@ -23,16 +25,19 @@ export function levelOf(name: string, recipes: TermRecipe[], loaded: Record<stri
 }
 
 /** The names mdeReading needs for a run, from the model's recipes, the loaded columns' and the run's 0/1 regressors. */
-export function mdeNames(spec: Pick<ModelSpec, 'outcome'>, focus: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>, dummies: string[]): MdeNames {
-  return { outcome: spec.outcome, focus, outcomeLevel: levelOf(spec.outcome, recipes, loaded), focusLevel: levelOf(focus, recipes, loaded), dummies };
+export function mdeNames(spec: Pick<ModelSpec, 'outcome'>, focus: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>, dummies: string[], gap?: RunView['gap']): MdeNames {
+  return { outcome: spec.outcome, focus, outcomeLevel: levelOf(spec.outcome, recipes, loaded), focusLevel: levelOf(focus, recipes, loaded), dummies, gap };
 }
+
+/** What a reading adds where the percentage is too large for a number (5.7). */
+export const rescaleHint = (focus: string) => `Rescale ${focus} (for example per 100) to read this as a percentage.`;
 
 /** "about 2.07% of wage per one more educ, at the average exper (17.02)": at the means the engine read it at. */
 export function mdeReading(mde: Exclude<RunView['mde'], NoSe>, names: MdeNames, precision: Precision): string {
   const f = formats(precision);
   const v = f.value(mde.value);
-  const { outcome, focus, outcomeLevel, focusLevel, dummies } = names;
-  const per = perStep(focus, dummies.includes(focus));
+  const { outcome, focus, outcomeLevel, focusLevel, dummies, gap } = names;
+  const per = gap ? `in the gap ${gapBetween(gap.of)}, at ${stepOf(gap.at, true)}` : perStep(focus, dummies.includes(focus));
   const reading = {
     level: `${v} of ${outcome} ${per}`,
     percent: `about ${f.percent(mde.value)}% of ${outcomeLevel} ${per}`,
@@ -41,5 +46,6 @@ export function mdeReading(mde: Exclude<RunView['mde'], NoSe>, names: MdeNames, 
   }[mde.unit];
   // A dummy's mean is the share of rows where it is 1.
   const at = Object.entries(mde.at ?? {}).map(([name, mean]) => `${dummies.includes(name) ? 'the share of' : 'the average'} ${name} (${f.value(mean)})`);
-  return at.length === 0 ? reading : `${reading}, at ${listed(at)}`;
+  const whole = at.length === 0 ? reading : `${reading}, at ${listed(at)}`;
+  return mde.percentTooLarge ? `${whole}. ${rescaleHint(focus)}` : whole;
 }

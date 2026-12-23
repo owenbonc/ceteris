@@ -19,7 +19,7 @@ const whyHc3 = { unavailable: 'One row decides this one alone.' };
 const own = { se: 0.01, t: 1001, p: 1002, ci: [1003, 1004] as [number, number] };
 const hc3 = { se: 0.03, t: 1005, p: 1006, ci: [1007, 1008] as [number, number] };
 const kept = { term: 'd1', estimate: 1000, classicalSe: 0.02 };
-const conclusion = { significant: true, borderline: false };
+const conclusion = { significant: true, borderline: false, ownSignificant: true };
 
 const view = (coef: Coef, state: 'hidden' | 'estimate' | 'revealed', mde: EstimateResult['mde'] = why) =>
   runView(

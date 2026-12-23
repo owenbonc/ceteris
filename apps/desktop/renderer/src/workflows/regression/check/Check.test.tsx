@@ -79,9 +79,9 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
               classicalSe: noSe.classical ? { unavailable: noSe.classical } : 0.0072,
               ...(noSe.own ? { unavailable: noSe.own } : { se: 0.0074, t: SECRET.educT, p: SECRET.educP, ci: SECRET.ci }),
               ...(payload.smallSample && noSe.hc3 ? { hc3: { unavailable: noSe.hc3 } } : hc3(0.0074)),
-              ...(!noSe.own && !(payload.smallSample && noSe.hc3) && { conclusion: { significant: true, borderline: false } }),
+              ...(!noSe.own && !(payload.smallSample && noSe.hc3) && { conclusion: { significant: true, borderline: false, ownSignificant: true } }),
             }
-          : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037], ...hc3(0.0052), conclusion: { significant: true, borderline: false } },
+          : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037], ...hc3(0.0052), conclusion: { significant: true, borderline: false, ownSignificant: true } },
       );
       return {
         n,
@@ -487,7 +487,7 @@ describe('Check', () => {
     expect(within(card).queryByRole('heading', { name: /^Tests?$/ })).toBeNull();
   });
 
-  test("5.6: MLR.6 looks fine on a Jarque-Bera rejection only when normality isn't needed; the card still leads with the rejection", async () => {
+  test('5.6: MLR.6 looks fine on a Jarque-Bera rejection; the card still leads with the rejection', async () => {
     p = { jarqueBera: { p: 0.0001, rejects: true } };
     const threadId = await ready();
     const lock = vi.spyOn(store.actions, 'lock');
@@ -515,13 +515,15 @@ describe('Check', () => {
     expect(lock.mock.calls[0]?.[2]).toEqual(['mlr2', 'mlr4']);
     robust.unmount();
 
-    // Classical SEs with no HC3 column: normality is needed, so the status follows the test.
+    // P2.1: classical SEs with no HC3 column mean 250 rows or more, so the tests rest on large-sample results.
     await store.actions.unlock(threadId);
     await store.actions.estimate(threadId, { ...model(['educ', 'exper']), se: 'classical' });
     show(threadId);
     await settled();
-    expect(statusOf('MLR.6 Normality')).toBe('Violated');
-    expect(row('MLR.6 Normality').textContent).toContain('Matters for classical SEs in small samples');
+    expect(statusOf('MLR.6 Normality')).toBe('Looks fine');
+    expect(row('MLR.6 Normality').textContent).toContain('Not needed: 526 rows');
+    await user.click(row('MLR.6 Normality'));
+    expect((await screen.findByRole('dialog')).querySelector('.read')?.textContent).toBe('Jarque-Bera rejects normal residuals. Not needed: with 526 rows the tests rest on large-sample results.');
   });
 
   test('5.6: classical SEs in a small-sample estimand: the conclusion follows HC3, so normality is not needed, and the row and card name HC3', async () => {

@@ -23,6 +23,7 @@ __pycache__/
 # tools
 .claude/worktrees/
 .claude/settings.local.json
+.claude/resume-note
 .DS_Store
 
 # fetched at build time (pnpm fetch-pyodide), never committed

@@ -10,7 +10,7 @@ from statsmodels.regression.linear_model import RegressionResultsWrapper
 
 from .. import EngineError
 from ..contracts import ColumnRecipe, HelperRequest, HelperResult, ModelSpec, TermRecipe, TestRequest, TestResult
-from .estimate import Conclusion, Fit, conclusion, fit, inference_df, listed, sample, wald
+from .estimate import Conclusion, Fit, conclusion, extra_gap, fit, inference_df, listed, sample, wald
 
 
 class Weighted(TypedDict):
@@ -241,8 +241,8 @@ def _exact_percent(weights: dict[str, float]) -> Measure:
 
 
 def _exact(f: Fit, weights: dict[str, float]) -> dict:
-    """{"exact": the combination's exact percentage change}, or nothing when a number of it is beyond what a float
-    holds: no answer carries an infinite number (section 8)."""
+    """{"exact": the combination's exact percentage change}, or {"percentTooLarge": True} when a number of it is beyond
+    what a float holds: no answer carries an infinite number (section 8)."""
     exact = _with_ci(f, _exact_percent(weights))
     numbers = [
         exact["estimate"],
@@ -250,7 +250,7 @@ def _exact(f: Fit, weights: dict[str, float]) -> dict:
         *exact["ci"],
         *[v for h in [exact.get("hc3")] if h for v in [h["se"], *h["ci"]]],
     ]
-    return {"exact": exact} if np.isfinite(numbers).all() else {}
+    return {"exact": exact} if np.isfinite(numbers).all() else {"percentTooLarge": True}
 
 
 def _turning_point(term: str, square: str) -> Measure:
@@ -286,7 +286,8 @@ def helper(
     """Log readings, a quadratic's marginal effect and turning point (delta method), or an interaction's effect at
     values of by (its sample mean unless values are given), each with its SE and confidence interval under spec's SE
     type; with a logged outcome and term in levels, a square's or an interaction's combination also as its exact
-    percentage change, and with only term logged, per 1 percent of term. A term reads by its recipe, built in Model
+    percentage change, and with only term logged, per 1 percent of term. An extra gap (extra_gap) is term's coefficient
+    in the outcome's own units, never a percentage, at a value of by too. A term reads by its recipe, built in Model
     (recipes) or a loaded column's (columns, by frame name, 5.1)."""
     f = fit(frame, spec, small_sample=small_sample)
     exog = f.sample.exog
@@ -302,14 +303,20 @@ def helper(
 
     logs = {name for name, recipe in built.items() if recipe["kind"] == "log"}
     form = _LOG_FORMS.get((spec["outcome"] in logs, term in logs))
+    gap = extra_gap(exog, term, recipes=recipes, columns=columns)
 
     def reading(weights: dict[str, float]) -> dict:
         """The combination; with a logged outcome and term in levels, also its exact percentage change; with only
         term logged, per 1 percent of term, as its logs reading is (5.5, 5.7)."""
-        exact = _exact(f, weights) if form is not None and form.form == "log-level" else {}
+        exact = _exact(f, weights) if form is not None and form.form == "log-level" and not gap else {}
         if form is not None and form.form == "level-log":
             weights = {name: form.weight * weight for name, weight in weights.items()}
         return {**_with_ci(f, _combination(weights)), **exact}
+
+    if request["kind"] == "gap":
+        if gap is None:
+            raise EngineError("bad-request", f"{term} isn't the product of two 0/1 variables in the model.")
+        return {"kind": "gap", "of": gap["of"], "at": gap["at"], "effect": _with_ci(f, _combination({term: 1.0}))}
 
     if request["kind"] == "logs":
         if form is None:

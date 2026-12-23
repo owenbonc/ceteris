@@ -167,6 +167,8 @@ export type TestRequest = z.infer<typeof testRequest>;
 export const helperRequest = z.discriminatedUnion('kind', [
   // Reads the term in the form its recipes give it: log-level, log-log or level-log.
   z.strictObject({ kind: z.literal('logs'), term: name }),
+  // term is the product of two 0/1 variables in the model: how much one's gap differs between the other's groups.
+  z.strictObject({ kind: z.literal('gap'), term: name }),
   // at: the value of x for the marginal effect; the sample mean when absent.
   z.strictObject({ kind: z.literal('quadratic'), term: name, square: name, at: z.number().optional() }),
   // The effect of term at chosen values of by; at by's sample mean when absent.

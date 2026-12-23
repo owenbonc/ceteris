@@ -129,7 +129,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const main = rowOf(locked, 'Main result (locked)');
   const rows = rowRuns.map((run) => rowOf(run, rowName(project, run, locked)));
   const ready = main.coef !== null && rows.every((row) => row.coef !== null);
-  const summary = main.coef && ready ? robustnessSummary(main.coef, rows.flatMap((row) => (row.coef ? [row.coef] : []))) : null;
+  const summary = main.coef && ready ? robustnessSummary({ coef: main.coef, se: locked.spec.se }, rows.flatMap(({ coef, run }) => (coef ? [{ coef, se: run.spec.se }] : []))) : null;
 
   const reasons = <NoSeReasons rows={[main, ...rows].map(({ label, coef }) => ({ name: label, ses: coef ? [seIn(coef), coef.hc3 && seIn(coef.hc3)] : [] }))} />;
 
@@ -265,7 +265,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
         <Margin>
           <Teach title="The first line">
             It counts the alternatives that keep the main result’s sign and stay significant at 5 percent, or stay not significant, so you see at once whether
-            the result held up or hung on one choice. The standard rows are the same for every model and the others are your own choices, so the line is no
+            the result held up or hung on one choice. A row under another SE type is judged by its own p. The standard rows are the same for every model and the others are your own choices, so the line is no
             search for significance.
           </Teach>
           <Teach title="The main result stays">
