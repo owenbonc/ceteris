@@ -1,10 +1,11 @@
 """The engine's least squares, the rule for when a Wald F can be computed, and what RESET and White's test add.
 export.py writes these definitions' source into the exported script, so the app and the script share one fit and one
-rule: each needs only numpy, NamedTuple and solve_triangular."""
+rule: each needs only numpy, pandas, NamedTuple and solve_triangular."""
 
 from typing import NamedTuple
 
 import numpy as np
+import pandas as pd
 from scipy.linalg import solve_triangular
 
 
@@ -184,7 +185,7 @@ def powers_of_fitted(
     fitted = fit.basis @ fit.effects
     size, rows = np.linalg.norm(fitted), len(fitted)
     # A decimal outcome is no exact double, and its level's rounding can hide or fake a column. So it adds to the doubt,
-    # and only the fit's own, where the level's is under a tenth of it, says that a column adds nothing.
+    # and only the fit's own, where it is the larger of the two, says that a column adds nothing.
     own, level = np.sqrt(rows) * fit.rounding, np.finfo(float).eps * abs(fit.level) * np.sqrt(rows)
     rounding, nothing = fit.rounding + level, 10 * own if level < own else 0
     varies = adds(size / fit.length, rounding / fit.length, nothing / fit.length, enough)
@@ -198,7 +199,7 @@ def powers_of_fitted(
     else:
         powers, new = np.empty((rows, 0)), [varies] * len(exponents)
     if not all(new):
-        room = len(np.unique(fit.x, axis=0)) - basis.shape[1]
+        room = rows - pd.DataFrame(fit.x).duplicated().sum() - basis.shape[1]
         new = [found if i < room else False for i, found in enumerate(new)]
     return powers, new
 
@@ -307,7 +308,7 @@ def no_f(test: str, se: str) -> str:
     elif se != "classical":
         example = f"the outcome is the same for everyone in two of the groups dummies mark, or {example}"
     if se in ("HC2", "HC3"):
-        far = f", or one row lies so far from the others that it alone decides an estimate, which {se} SEs can't weigh"
+        far = f", or one row lies so far from the others that rounding leaves too little of an {se} F to trust"
         example += ", or one row holds a typo or a missing-value code such as 999999"
     if test == "overall":
         return (

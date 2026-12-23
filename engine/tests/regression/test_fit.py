@@ -141,7 +141,6 @@ def test_the_residuals_are_the_exact_ones_beside_three_rows_billions_of_times_fu
     for seed in range(5):
         y = 1e12 * x[:, 0] + np.random.default_rng(seed).integers(-500, 501, len(rows))
         exact = Exact(Design("far", y, x, rows, np.eye(2, 3, k=1), np.zeros(2), 1.0))
-        # A power of two divides out of the whole numbers exact holds y in.
         residuals = np.array([float(Fraction(int(v), exact.det)) for v in exact.residuals]) * (y.max() / max(exact.y))
         found = fit(y, np.column_stack([np.ones(len(rows)), x]), "classical", None)
         assert np.abs(found.residuals - residuals).max() < 5e-6 * residuals.std()
@@ -494,7 +493,7 @@ def test_white_on_exactly_two_fitted_values_has_one_degree_of_freedom(whites, sc
     assert len(two) > EACH and sum(case.difficulty > 10 * ENVELOPE for case in sure) > 5 and len(guesses) > 5
     answers = [answer(name, "white", case.design, script)[0] for case in sure]
     assert [found and found["df"] for found in answers] == [[1]] * len(sure)
-    assert {answer(name, "white", case.design, script) for case in guesses} == {(None, UNSURE["white"])}
+    assert [answer(name, "white", case.design, script) for case in guesses] == [(None, UNSURE["white"])] * len(guesses)
 
 
 # RESET's F under classical SEs is given whenever the first number of Exact.reset_difficulty is below this and the
@@ -588,7 +587,7 @@ def test_the_rounding_of_a_decimal_outcomes_level_is_never_read_as_fitted_values
             good = found["df"] == [adds] and abs(found["statistic"] - statistic) <= TOLERANCE * max(statistic, 1)
         elif why == UNSURE["white"]:
             varied = design.spread * exact.white_spread() * float(exact.r2()) ** 0.5
-            good = distinct > 2 and (adds == 1 and level_hides(design) or varied > LEVEL_ENVELOPE)
+            good = distinct > 2 and ((adds == 1 and level_hides(design)) or varied > LEVEL_ENVELOPE)
         elif why == UNSURE["fitted"]:
             good = design.spread > LEVEL_ENVELOPE if adds else level_hides(design)
         else:
