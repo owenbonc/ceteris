@@ -168,7 +168,7 @@ def _influence(s: Sample) -> _Influence:
         slopes = solve_triangular(without.triangle, without.effects)[1:]
         parts = np.abs(slopes) @ np.linalg.norm(without.triangle[1:, 1:], axis=0) + without.length
         if not np.finfo(float).eps * parts < 1e-6 * np.sqrt(ssr_without_row[i]):
-            exact.append(int(s.exog.index[i]))
+            exact.append(s.exog.index[i])
     if exact:
         where = f"{'any one of ' if len(exact) > 1 else ''}{listed_rows(exact)}"
         raise EngineError(
