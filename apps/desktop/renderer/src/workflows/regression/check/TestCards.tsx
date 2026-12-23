@@ -10,7 +10,7 @@ import { formatCount, formatP, formatStat, formatValue } from '../../../ui/forma
 import { InfoLink } from '../../../ui/help';
 import { Table, Td, Th } from '../../../ui/table';
 import { formats, pText, seName, type Precision } from '../shared';
-import { CARDS, TEST_NAMES, verdictsOf, withoutNumbers, type CardId, type Diagnostic, type Tests } from './cards';
+import { CARDS, DIAGNOSED, TEST_NAMES, verdictsOf, withoutDiagnose, withoutNumbers, type CardId, type Diagnosed, type Diagnostic, type NoNumbers, type Tests } from './cards';
 import { testLead, type Ses } from './notes';
 import { Bar, Scatter } from './plots';
 
@@ -21,7 +21,7 @@ const answered = (test: Tests[Diagnostic]): Answered[] => (test?.state === 'show
 export type Evidence = {
   view: RunView | null;
   tests: Tests;
-  diagnose: DiagnoseResult | null;
+  diagnose: Diagnosed;
   focus: string;
   outcome: string;
   /** Why two terms move together, from the recipes that build one from the other; '' when none does. */
@@ -87,6 +87,18 @@ function Waiting() {
   );
 }
 
+const Said = ({ items }: { items: NoNumbers[] }) =>
+  items.map(({ lead, why }) => (
+    <p key={lead} className="read check-said">
+      <b>{lead}.</b> {why}
+    </p>
+  ));
+
+function WithoutView({ kinds, tests, rest }: { kinds: Diagnostic[]; tests: Tests; rest: NoNumbers[] }) {
+  const failed = withoutNumbers(kinds, tests);
+  return failed.length > 0 ? <Said items={[...failed, ...rest]} /> : <Waiting />;
+}
+
 /**
  * A diagnostic's statistic under the model's SEs, the classical one beside it and HC3 when it applies; for a test with
  * no numbers, why, in the table's place.
@@ -99,11 +111,7 @@ function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Dia
   const shown = kinds.flatMap((kind) => answered(tests[kind]).map((test) => ({ name: TEST_NAMES[kind], ...test })));
   return (
     <section className="check-sec">
-      {withoutNumbers(kinds, tests).map(({ lead, why }) => (
-        <p key={lead} className="read">
-          <b>{lead}.</b> {why}
-        </p>
-      ))}
+      <Said items={withoutNumbers(kinds, tests)} />
       {shown.length + figures.length > 0 && (
         <Table>
           <thead>
@@ -145,8 +153,11 @@ function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Dia
   );
 }
 
-function ResidualPlot({ diagnose, view, label }: { diagnose: DiagnoseResult | null; view: RunView; label: string }) {
+const withoutPlot = (diagnose: Diagnosed) => withoutDiagnose('The residual plot', diagnose);
+
+function ResidualPlot({ diagnose, view, label }: { diagnose: Diagnosed; view: RunView; label: string }) {
   if (!diagnose) return <Skeleton width="100%" height={200} />;
+  if (diagnose.state === 'failed') return <Said items={withoutPlot(diagnose)} />;
   return (
     <section className="check-sec">
       <h3 className="check-lab">Residuals against fitted values</h3>
@@ -157,7 +168,8 @@ function ResidualPlot({ diagnose, view, label }: { diagnose: DiagnoseResult | nu
 }
 
 export function Mlr1({ evidence: { view, tests, diagnose }, precision }: { evidence: Evidence; precision: Precision }) {
-  if (!view || !tests.reset) return <Waiting />;
+  if (!view) return <WithoutView kinds={['reset']} tests={tests} rest={precision === 'display' ? withoutPlot(diagnose) : []} />;
+  if (!tests.reset) return <Waiting />;
   return (
     <>
       <Lead card="mlr1" tests={tests} view={view} />
@@ -169,6 +181,7 @@ export function Mlr1({ evidence: { view, tests, diagnose }, precision }: { evide
 }
 
 export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evidence: Evidence; precision: Precision }) {
+  if (diagnose?.state === 'failed') return <Said items={withoutDiagnose(DIAGNOSED.mlr3, diagnose)} />;
   if (!view || !diagnose) return <Waiting />;
   const f = formats(precision);
   const highest = diagnose.vif.reduce<DiagnoseResult['vif'][number] | null>((top, v) => (top === null || v.value > top.value ? v : top), null);
@@ -261,7 +274,8 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
 }
 
 export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evidence: Evidence; precision: Precision }) {
-  if (!view || !tests.breuschPagan || !tests.white) return <Waiting />;
+  if (!view) return <WithoutView kinds={['breuschPagan', 'white']} tests={tests} rest={precision === 'display' ? withoutPlot(diagnose) : []} />;
+  if (!tests.breuschPagan || !tests.white) return <Waiting />;
   const f = formats(precision);
   const hc3 = view.coefs.some((c) => c.hc3 !== undefined);
   return (
@@ -313,7 +327,9 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
 }
 
 export function Mlr6({ evidence: { view, tests, diagnose }, precision }: { evidence: Evidence; precision: Precision }) {
-  if (!view || !tests.jarqueBera) return <Waiting />;
+  const unread = withoutDiagnose('Skewness, kurtosis and the Q-Q plot', diagnose);
+  if (!view) return <WithoutView kinds={['jarqueBera']} tests={tests} rest={unread} />;
+  if (!tests.jarqueBera) return <Waiting />;
   return (
     <>
       <Lead card="mlr6" tests={tests} view={view} />
@@ -323,9 +339,11 @@ export function Mlr6({ evidence: { view, tests, diagnose }, precision }: { evide
         tests={tests}
         view={view}
         precision={precision}
-        figures={diagnose ? [['Skewness of the residuals', diagnose.skewness], ['Kurtosis of the residuals', diagnose.kurtosis]] : []}
+        figures={diagnose?.state === 'shown' ? [['Skewness of the residuals', diagnose.skewness], ['Kurtosis of the residuals', diagnose.kurtosis]] : []}
       />
+      <Said items={unread} />
       {precision === 'display' &&
+        diagnose?.state !== 'failed' &&
         (diagnose ? (
           <section className="check-sec">
             <h3 className="check-lab">Q-Q plot of the residuals</h3>
@@ -359,6 +377,7 @@ const rowLabel = (diagnose: DiagnoseResult, i: number) => `row ${formatCount((di
 
 export function Influence({ evidence: { diagnose }, precision }: { evidence: Evidence; precision: Precision }) {
   if (!diagnose) return <Waiting />;
+  if (diagnose.state === 'failed') return <Said items={withoutDiagnose(DIAGNOSED.influence, diagnose)} />;
   const f = formats(precision);
   const rows = flagged(diagnose);
   const { cutoff } = diagnose.influential;
