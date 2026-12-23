@@ -221,16 +221,12 @@ def test_a_large_sample_is_never_fitted_again_row_by_row():
     assert time.process_time() - began < 5
 
 
-def test_a_model_inside_the_envelope_takes_no_longer_for_its_near_copies():
+def test_a_fit_whose_rounding_never_shows_is_not_corrected(monkeypatch):
+    """Correcting it takes an exact product for every row and term: seconds on a large model."""
+    monkeypatch.setattr(
+        "ceteris_engine.regression.diagnose._corrected", lambda fit: pytest.fail("the fit was corrected")
+    )
     rng = np.random.default_rng(1)
-    x = rng.normal(size=(3_000, 200))
-    y = x.sum(axis=1) + rng.normal(size=3_000)
-
-    def seconds() -> float:
-        began = time.process_time()
-        assert isinstance(answer(y, x), dict)
-        return time.process_time() - began
-
-    plain = min(seconds(), seconds())
+    x = rng.normal(size=(500, 3))
     x[:, 1] = x[:, 0] + 1e-5 * x[:, 1]
-    assert min(seconds(), seconds()) < 2 * plain
+    assert isinstance(answer(x.sum(axis=1) + rng.normal(size=500), x), dict)
