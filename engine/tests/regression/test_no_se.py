@@ -33,8 +33,8 @@ def units(rng: np.random.Generator, outcome: str) -> pd.DataFrame:
     return frame.assign(unit=unit, y=y)
 
 
-def ask(kind: str, frame: pd.DataFrame, se: str, *, small_sample: bool = False, **payload) -> dict:
-    """The answer to a request on frame, sent as the worker sends it, on the model of y on the groups."""
+def ask(kind: str, frame: pd.DataFrame, se: str, *, regressors=REGIONS, small_sample=False, **payload) -> dict:
+    """The answer to a request on frame, sent as the worker sends it, on the model of y on regressors."""
 
     def send(type_: str, body: dict, data: bytes | None = None) -> dict:
         return json.loads(protocol.respond(json.dumps({"id": "r", "type": type_, "payload": body}), data))
@@ -43,7 +43,7 @@ def ask(kind: str, frame: pd.DataFrame, se: str, *, small_sample: bool = False, 
     dataset = send("loadDataset", {"name": "groups.csv", "format": "csv"}, file)["result"]["hash"]
     built = send("applyPipeline", {"dataset": dataset, "clean": [], "terms": []})["result"]
     key = {"dataset": dataset, "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
-    spec = {"outcome": "y", "regressors": REGIONS, "se": se} | ({"clusterBy": "unit"} if se == "cluster" else {})
+    spec = {"outcome": "y", "regressors": regressors, "se": se} | ({"clusterBy": "unit"} if se == "cluster" else {})
     return send(kind, {"key": key, "spec": spec, "smallSample": small_sample, **payload})
 
 
@@ -78,3 +78,146 @@ def test_a_group_whose_outcome_never_changes_never_gets_a_clustered_model_refuse
         coefs = estimated(units(rng, outcome), "cluster")
         assert {term for term, coef in coefs.items() if "unavailable" in coef} == without
         assert all(("conclusion" in coef) == (term not in without) for term, coef in coefs.items())
+
+
+ROBUST = (
+    "There is no {} SE, because the outcome doesn't vary in the rows that decide the estimate, as when a 0/1 outcome "
+    "is the same for everyone in the base group and in the group a dummy marks, or because a term is almost an exact "
+    "combination of others."
+)
+CLUSTERED = (
+    "There is no clustered SE, because the outcome doesn't vary between the clusters that decide the estimate, as when "
+    "it never changes in the base group, which decides the intercept, or each cluster has its own dummy, or because a "
+    "term is almost an exact combination of others."
+)
+CLASSICAL = "There is no classical SE, because a term is almost an exact combination of others."
+
+
+@pytest.mark.parametrize("se", ["HC0", "HC1", "HC2", "HC3"])
+def test_the_reason_a_robust_se_is_missing_names_the_se_and_its_causes(se):
+    coefs = estimated(never_in_two_groups(np.random.default_rng(3)), se, small_sample=True)
+    assert coefs["d1"]["unavailable"] == ROBUST.format(se)
+    assert coefs["d1"]["hc3"] == {"unavailable": ROBUST.format("HC3")}
+    assert coefs["d2"]["hc3"].keys() == {"se", "t", "p", "ci"}
+
+
+def test_a_model_with_a_dummy_for_each_cluster_has_no_clustered_ses_and_says_why():
+    """Each cluster's residuals sum to zero, so every clustered SE is zero though the outcome varies in each."""
+    unit = np.repeat(np.arange(8), 6)
+    names = [f"d{i}" for i in range(1, 8)]
+    frame = pd.DataFrame({name: (unit == i) * 1 for i, name in enumerate(names, 1)})
+    frame = frame.assign(unit=unit, y=np.random.default_rng(4).normal(size=48))
+    coefs = estimated(frame, "cluster", regressors=names)
+    assert {coef.get("unavailable") for coef in coefs.values()} == {CLUSTERED}
+
+
+@pytest.mark.parametrize(("se", "why"), [("classical", CLASSICAL), ("HC1", ROBUST.format("HC1"))])
+def test_a_term_almost_a_copy_of_another_leaves_out_even_the_classical_se(se, why):
+    rng = np.random.default_rng(1)
+    d1 = rng.normal(size=60)
+    frame = pd.DataFrame({"d1": d1, "d2": d1 + 1e-12 * rng.normal(size=60), "y": d1 + rng.normal(size=60)})
+    coefs = estimated(frame, se, regressors=["d1", "d2"])
+    assert (coefs["d1"]["unavailable"], coefs["d1"]["classicalSe"]) == (why, {"unavailable": CLASSICAL})
+
+
+def test_a_classical_model_whose_hc3_column_is_missing_keeps_its_own_and_draws_no_conclusion():
+    frame = never_in_two_groups(np.random.default_rng(3))
+    coefs = estimated(frame, "classical", small_sample=True)
+    assert coefs["d1"].keys() == {"term", "estimate", "se", "t", "p", "ci", "classicalSe", "hc3"}
+    assert coefs["d1"]["se"] == coefs["d1"]["classicalSe"] > 0.01
+    assert "conclusion" in coefs["d2"]
+
+
+@pytest.mark.parametrize(("se", "small_sample"), [("HC1", False), ("HC1", True), ("classical", True)])
+def test_a_t_test_is_refused_when_any_se_it_shows_cant_be_given(se, small_sample):
+    frame = never_in_two_groups(np.random.default_rng(3))
+    d1, d2 = {"term": "d1", "weight": 1}, {"term": "d2", "weight": 1}
+    for value in (0, 1):
+        test = {"kind": "linear", "combination": [d1], "value": value, "direction": "+"}
+        error = ask("runTest", frame, se, small_sample=small_sample, test=test)["error"]
+        assert error == {"kind": "no-test", "message": ROBUST.format("HC3" if se == "classical" else se)}
+    test = {"kind": "linear", "combination": [d1, d2], "value": 0}
+    assert ask("runTest", frame, se, small_sample=small_sample, test=test)["result"]["statistic"] > 1
+
+
+@pytest.mark.parametrize(
+    ("se", "small_sample", "why"), [("HC1", False, "HC1"), ("HC1", True, "HC3"), ("classical", True, "HC3")]
+)
+def test_the_minimum_detectable_effect_is_left_out_with_the_se_it_is_made_from(se, small_sample, why):
+    frame = never_in_two_groups(np.random.default_rng(3))
+    options = {"small_sample": small_sample, "recipes": {}}
+    assert ask("estimate", frame, se, focus="d1", **options)["result"]["mde"] == {"unavailable": ROBUST.format(why)}
+    assert ask("estimate", frame, se, focus="d2", **options)["result"]["mde"]["value"] > 0
+    # The SE is the focus's own, so a classical model outside a small-sample estimand still has one.
+    assert ask("estimate", frame, "classical", focus="d1", recipes={})["result"]["mde"]["value"] > 0
+
+
+LOG = {"y": {"kind": "log", "inputs": ["wage"], "params": {}}}
+
+
+def cells(values: dict[tuple, float | None], names: list[str]) -> pd.DataFrame:
+    """30 rows with each tuple's values of names: y is its one figure, or varies where that is None."""
+    rng = np.random.default_rng(5)
+    parts = [
+        pd.DataFrame(dict(zip(names, key, strict=True)), index=range(30)).assign(
+            y=rng.normal(1, 0.5, 30) if figure is None else figure
+        )
+        for key, figure in values.items()
+    ]
+    return pd.concat(parts, ignore_index=True)
+
+
+def helped(frame: pd.DataFrame, regressors: list[str], request: dict, recipes: dict) -> dict:
+    answer = ask("helper", frame, "HC1", regressors=regressors, small_sample=True, helper=request, recipes=recipes)
+    assert answer["ok"], answer["error"]
+    return answer["result"]
+
+
+def only(estimate: float) -> dict:
+    """A reading that keeps its estimate alone."""
+    why = {"unavailable": ROBUST.format("HC1"), "hc3": {"unavailable": ROBUST.format("HC3")}}
+    return {"estimate": pytest.approx(estimate, rel=1e-9)} | why
+
+
+def test_a_log_reading_and_its_exact_percentage_keep_their_estimates_without_an_se():
+    frame = cells({(0, 0): 0.7, (1, 0): 1.2, (0, 1): None}, ["d1", "d2"])
+    result = helped(frame, ["d1", "d2"], {"kind": "logs", "term": "d1"}, LOG)
+    assert (result["effect"], result["exact"]) == (only(50), only(100 * np.expm1(0.5)))
+
+
+def test_an_extra_gap_keeps_its_estimate_without_an_se():
+    """The four groups' figures decide the gap, and only a fifth group's outcome varies."""
+    figures = {(0, 0, 0, 0): 1.0, (1, 0, 0, 0): 1.5, (0, 1, 0, 0): 2.0, (1, 1, 1, 0): 2.2, (0, 0, 0, 1): None}
+    names = ["female", "married", "both", "other"]
+    recipes = {"both": {"kind": "interaction", "inputs": ["female", "married"], "params": {}}}
+    result = helped(cells(figures, names), names, {"kind": "gap", "term": "both"}, recipes)
+    assert result["effect"] == only(-0.3)
+
+
+def test_a_quadratics_marginal_effect_and_turning_point_keep_their_estimates_without_an_se():
+    """The parabola through 1, 3 and 4 at x = 0, 1 and 2 is 1 + 2.5 x - 0.5 x^2."""
+    figures = {(0, 0, 0): 1.0, (1, 1, 0): 3.0, (2, 4, 0): 4.0, (0, 0, 1): None}
+    names = ["x", "xsq", "other"]
+    result = helped(cells(figures, names), names, {"kind": "quadratic", "term": "x", "square": "xsq", "at": 1}, {})
+    assert (result["marginal"], result["turningPoint"]) == (only(1.5), only(2.5))
+
+
+def test_an_interactions_effect_is_left_without_an_se_only_at_the_value_whose_groups_never_vary():
+    figures = {(0, 0, 0): 1.0, (1, 0, 0): 1.5, (0, 1, 0): None, (1, 1, 1): None}
+    names = ["female", "married", "both"]
+    request = {"kind": "interaction", "term": "female", "by": "married", "interaction": "both", "at": [0, 1]}
+    never, varies = helped(cells(figures, names), names, request, LOG)["effects"]
+    assert never == only(0.5) | {"at": 0, "exact": only(100 * np.expm1(0.5))}
+    for reading in (varies, varies["exact"]):
+        assert reading["se"] > 0 and reading["hc3"].keys() == {"se", "ci"}
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_a_regressor_too_small_for_its_se_to_be_a_number_is_still_refused_and_rescaling_it_helps():
+    rng = np.random.default_rng(6)
+    x = rng.normal(size=60)
+    tiny = pd.DataFrame({"x": x * 1e-160, "y": x + rng.normal(size=60)})
+    options = {"regressors": ["x"], "focus": "x", "recipes": {}}
+    refused = ask("estimate", tiny, "HC1", **options)["error"]
+    assert refused["kind"] == "bad-request" and "too large or undefined to state for x. Rescale" in refused["message"]
+    assert ask("estimate", tiny.assign(x=x), "HC1", **options)["ok"]
