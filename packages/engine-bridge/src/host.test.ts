@@ -622,7 +622,7 @@ describe('the engine in Pyodide', () => {
     await expect(engineClient.request('runTest', { ...asked('HC1'), test: { kind: 'joint', terms: regions } })).rejects.toThrow('vary too little for HC1 SEs');
   });
 
-  it('estimates a 0/1 outcome that is 0 for everyone in the base region and the south, the south’s robust and clustered SEs left out with the reason', async () => {
+  it('estimates a 0/1 outcome that is 0 for everyone in the base region and the south as a difference of exactly 0, the south’s robust and clustered SEs left out with the reason', async () => {
     const engineClient = client(noRestore);
     const lines = Array.from({ length: 200 }, (_, i) => `${String(i % 4 > 1 && i % 3 === 0 ? 1 : 0)},${[1, 2, 3].map((r) => String(i % 4 === r ? 1 : 0)).join(',')},${String(i % 40)}`);
     const bytes = new TextEncoder().encode(['member,south,east,west,firm', ...lines].join('\n'));
@@ -638,7 +638,7 @@ describe('the engine in Pyodide', () => {
       const { coefs, mde } = await engineClient.request('estimate', { ...asked(se), focus: 'south', recipes: {} });
       expect(coefs.find((c) => c.term === 'east')).toHaveProperty('conclusion');
       const coef = coefs.find((c) => c.term === 'south');
-      expect(coef).toMatchObject({ classicalSe: expect.any(Number) as unknown });
+      expect(coef).toMatchObject({ estimate: 0, classicalSe: expect.any(Number) as unknown });
       expect(coef).not.toHaveProperty('conclusion');
       return { coef, mde };
     };
