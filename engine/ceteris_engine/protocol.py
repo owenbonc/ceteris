@@ -466,6 +466,7 @@ _TESTS: dict[str, dict[str, _Shape]] = {kind: {} for kind in DIAGNOSTICS} | {
 }
 _HELPERS: dict[str, dict[str, _Shape]] = {
     "logs": {"term": _NAME},
+    "gap": {"term": _NAME},
     "quadratic": {"term": _NAME, "square": _NAME, "at?": _NUMBER},
     "interaction": {"term": _NAME, "by": _NAME, "interaction": _NAME, "at?": _Each(_NUMBER)},
 }

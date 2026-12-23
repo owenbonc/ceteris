@@ -30,9 +30,10 @@ async function estimandData(project: Project, thread: Thread): Promise<EstimandD
   if (!locked || !dataset || !focus) return { thread, runs, helpers: [], binary: new Set(), level: (term) => term };
   const clean = project.pipelines[locked.pipelineHash] ?? dataset.clean;
   const recipes = project.recipes[locked.recipeHash] ?? dataset.terms;
-  const binary = new Set(runs.find((r) => r.run.id === locked.id)?.view.binary);
+  const view = runs.find((r) => r.run.id === locked.id)?.view;
+  const binary = new Set(view?.binary);
   const loaded = columnRecipes(dataset.meta.columns, clean);
-  const requests = atDummyValues(helperRequests(locked.spec, recipes, loaded, focus), binary);
+  const requests = atDummyValues(helperRequests(locked.spec, recipes, loaded, focus, view?.gap), binary);
   const helpers = await Promise.all(requests.map(async (request) => ({ request, view: await actions.runHelper(locked.id, request) })));
   return { thread, runs, helpers, binary, level: (term) => levelOf(term, recipes, loaded) };
 }

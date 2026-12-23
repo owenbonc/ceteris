@@ -28,6 +28,7 @@ import {
   isRestrictionTest,
   levelOf,
   pText,
+  rescaleHint,
   seName,
   termsOf,
   useHidden,
@@ -40,7 +41,7 @@ import {
 } from '../shared';
 import '../model/model.css';
 import { LockedBar, NoLockedModel, focusIn, seOf } from './locked';
-import { conclusionOf, foundSign, signWord, sizeOf } from './reading';
+import { conclusionOf, foundSign, percentTooLarge, signWord, sizeOf } from './reading';
 
 export function Result({ threadId }: { threadId: string }) {
   const session = useSession();
@@ -109,7 +110,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   useEffect(() => {
     if (!shown) return;
     let live = true;
-    const requests = atDummyValues(helperRequests(locked.spec, recipes, columnRecipes(dataset.meta.columns, clean), focus), binary);
+    const requests = atDummyValues(helperRequests(locked.spec, recipes, columnRecipes(dataset.meta.columns, clean), focus, shown.gap), binary);
     void Promise.allSettled(
       requests.map(async (request) => ({
         request,
@@ -148,7 +149,8 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
       <Reading
         run={shown}
         coef={coef}
-        size={sizeOf({ coef, helpers, focus, outcome, level: levelName(outcome), focusLevel: levelName(focus), binary: binary.has(focus) })}
+        size={sizeOf({ coef, helpers, focus, outcome, level: levelName(outcome), focusLevel: levelName(focus), binary: binary.has(focus), gap: shown.gap })}
+        rescale={percentTooLarge(helpers, focus)}
         focus={focus}
         se={locked.spec.se}
         expected={direction}
@@ -385,6 +387,7 @@ function Reading({
   run,
   coef,
   size,
+  rescale,
   focus,
   se,
   expected,
@@ -393,6 +396,8 @@ function Reading({
   run: RunView;
   coef: ShownCoef;
   size: string;
+  /** The size's percentage is too large for a number, so the reading names the fix (5.7). */
+  rescale: boolean;
   focus: string;
   se: Run['spec']['se'];
   expected: NonNullable<Thread['estimand']['expected']>['sign'] | undefined;
@@ -407,6 +412,7 @@ function Reading({
     <div className="result-read">
       <p className="result-headline">
         {size} · {significance}
+        {rescale && `. ${rescaleHint(focus)}`}
       </p>
       <div className="result-row small">
         <CoefTable run={run} focus={focus} only precision={precision} />

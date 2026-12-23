@@ -197,7 +197,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     setHelpers([]);
     if (!run || !frame || !shown) return;
     let live = true;
-    const requests = atDummyValues(helperRequests(run.spec, frame.terms, columnRecipes(dataset.meta.columns, frame.clean), runFocus), binary);
+    const requests = atDummyValues(helperRequests(run.spec, frame.terms, columnRecipes(dataset.meta.columns, frame.clean), runFocus, shown.gap), binary);
     void Promise.allSettled(
       requests.map(async (request) => ({
         request,

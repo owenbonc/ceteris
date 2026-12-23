@@ -31,6 +31,7 @@ export { datasetLabel, projectStage, projectSummary } from './summary';
 export {
   appMade,
   chanceLines,
+  copiedFrom,
   countLine,
   estimandMarking,
   locks,
@@ -448,6 +449,13 @@ export function describeColumn(project: Project, { dataset, column, description 
   }));
 }
 
+/** Logs each change of the outcome or the variable of interest, and the question written or emptied, but not its wording (5.4). */
+function defined(threadId: string, before: Estimand, { text, outcome, focus }: Estimand, now: string): LogEntry[] {
+  const question = text !== '';
+  const same = question === (before.text !== '') && sameRef(before.outcome, outcome) && sameRef(before.focus, focus);
+  return same ? [] : [{ type: 'estimandDefined', at: now, threadId, question, outcome, focus }];
+}
+
 export function newEstimand(
   project: Project,
   { threadId, text, dataset, now }: { threadId: string; text: string; dataset: string | null; now: string },
@@ -519,7 +527,7 @@ export function askOnAnotherDataset(
   const next = updateDataset(project, dataset, (d) => ({ ...d, terms }));
   return {
     project: { ...next, threads: [...next.threads, freshThread(threadId, dataset, estimand)] },
-    entries: [{ type: 'estimandCreated', at: now, threadId, dataset, from }],
+    entries: [{ type: 'estimandCreated', at: now, threadId, dataset, from }, ...defined(threadId, blankEstimand, estimand, now)],
   };
 }
 
@@ -552,8 +560,9 @@ export function editEstimand(project: Project, { threadId, estimand, now }: { th
   if (fixed && estimated(project, threadId)) {
     throw new Error('The outcome, variable of interest, reading and expected sign are fixed at the estimand’s first estimate (5.4).');
   }
-  if (sameRef(before.focus, estimand.focus)) return unchanged(updateThread(project, threadId, (t) => ({ ...t, estimand })));
-  return { project: updateThread(project, threadId, (t) => ({ ...t, estimand, released: [] })), entries: cleared(thread, now, 'focus') };
+  const entries = defined(threadId, before, estimand, now);
+  if (sameRef(before.focus, estimand.focus)) return { project: updateThread(project, threadId, (t) => ({ ...t, estimand })), entries };
+  return { project: updateThread(project, threadId, (t) => ({ ...t, estimand, released: [] })), entries: [...entries, ...cleared(thread, now, 'focus')] };
 }
 
 const sortedRows = (spec: ModelSpec) => [...(spec.excludeRows ?? [])].sort((a, b) => a - b);
