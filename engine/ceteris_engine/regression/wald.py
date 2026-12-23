@@ -126,16 +126,19 @@ def sound(fit: Ols, turned: np.ndarray, smallest: float) -> bool:
     # Rounding moves the F by about its share of the smallest SE. Above 1e-6 there is no F, so any F given is within
     # 1e-5 of the exact one, but for restrictions that weigh together regressors whose SDs are twelve orders of
     # magnitude or more apart, which it doesn't count.
-    # An F that exists is always given while the condition number times the ratio of the outcome's SD to the smallest
-    # residual SD is under 1e7.
+    # A classical F that exists is always given while the condition number times the ratio of the outcome's SD to the
+    # residual SD is under 1e7. Under the other SEs that product times the square root of the rows must be under 4e9,
+    # which allows 1e7 on a hundred thousand rows and 4e6 on a million, and its residual SD is the smallest that the SEs
+    # of the tested effects, or of any combination of them, stand for: with a few clusters, that can be far under the
+    # rows' own.
     if not fit.rounding < 1e-6 * smallest:
         return False
     if fit.se not in ("HC2", "HC3"):
         return True
     # These divide a row's residual, and the rounding in it, by what its leverage leaves of 1. An SE of exactly 0 then
-    # comes out at up to about sixty times that rounding over a million rows (measured), so there is no F below a
-    # hundred times it. That leaves out none that exists while the product above, over 1 less the largest leverage, is
-    # under 1e11, and any given is within 1e-4 of the exact one, or within 1e-5 while it is under 1e10.
+    # comes out at many times that rounding, so there is no F below a hundred times it. That leaves out none that
+    # exists while the first product above, over 1 less the largest leverage, is under 1e11, and any given is within
+    # 1e-4 of the exact one, or within 1e-5 while it is under 1e10.
     spare = 1 - fit.leverage
     carried = np.linalg.norm(fit.basis @ turned, axis=1) / (np.sqrt(spare) if fit.se == "HC2" else spare)
     return bool(fit.rounding * carried.max() < 0.01 * smallest)
@@ -161,13 +164,11 @@ def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None)
 def adds(share: float, rounding: float, rows: int) -> bool | None:
     """Whether a column whose new part is this share of its length adds something, or None when rounding, which moves
     that share by about this much, leaves it unsure."""
-    # White's statistic moves by up to about thirty times rounding / share (measured), so above this cut it is within
-    # 1e-5 of the exact one.
+    # White's statistic moves by a multiple of rounding / share. Above this cut it is within 1e-5 of the exact one.
     if share > 5e6 * rounding:
         return True
-    # The share of a column that adds nothing is rounding alone, which grows with the rows its sums run over: up to
-    # about seven times sqrt(rows) * rounding over a million rows (measured). Above a rounding of 1e-6 that is no longer
-    # next to nothing.
+    # The share of a column that adds nothing is rounding alone, which grows with the rows its sums run over. Above a
+    # rounding of 1e-6 that is no longer next to nothing.
     return False if rounding < 1e-6 and share <= 10 * np.sqrt(rows) * rounding else None
 
 

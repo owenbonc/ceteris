@@ -6,7 +6,7 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 import pytest
-from exact import SE_TYPES, Design, Exact, designs, leaning_designs, still_designs
+from exact import SE_TYPES, Design, Exact, designs, few_cluster_designs, leaning_designs, still_designs
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression.estimate import estimate, ols, wald
@@ -15,7 +15,7 @@ from ceteris_engine.regression.wald import combined, wald_f
 # Every F given is this close to the exact one: relative, or absolute for an F below 1.
 TOLERANCE = 1e-5
 # The F is given whenever the exact one exists and the condition number of the regressors (centered and scaled) times
-# the ratio of the outcome's SD to the smallest residual SD is below this.
+# the ratio of the outcome's SD to the smallest residual SD is below this, within ROBUST_ENVELOPE.
 ENVELOPE = 1e7
 # HC2 and HC3 divide by 1 less a row's leverage, and rounding grows with that. Once what ENVELOPE bounds, over 1 less
 # the largest leverage, passes LEANING, an F of theirs is within LEANING_TOLERANCE, not TOLERANCE, and once it passes
@@ -23,6 +23,9 @@ ENVELOPE = 1e7
 LEANING = 1e10
 LEANING_TOLERANCE = 1e-4
 LEANING_ENVELOPE = 1e11
+# Under robust and clustered SEs an F is owed only while Exact.f_difficulty is below this. That grows with the square
+# root of the rows, so ENVELOPE holds on up to 100,000 of them, and where the scores of a few clusters nearly cancel.
+ROBUST_ENVELOPE = 4e9
 EACH = 60  # designs a family
 
 
@@ -99,6 +102,42 @@ def test_a_sound_f_inside_the_envelope_is_never_left_out(answers):
     sound = [(case, f) for case, f in sound if case.se not in ("HC2", "HC3") or case.spare > 1e-8]
     assert len(sound) > len(answers) / 2
     assert not _named([(case, f) for case, f in sound if f is None])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_with_few_clusters_every_f_is_the_exact_one_and_one_inside_the_robust_envelope_is_never_left_out(script, name):
+    given = script if name == "script" else {"ols": ols, "wald_f": wald_f}
+    wrong, beyond = [], []
+    for design in few_cluster_designs(500):
+        exact = Exact(design)
+        f, exact_f = (
+            given["wald_f"](
+                given["ols"](design.y, _exog(design), "cluster", design.groups), design.restrictions, design.values
+            ),
+            exact.f("cluster"),
+        )
+        difficulty = exact.f_difficulty("cluster", design)
+        if f is None:
+            beyond.append(design.difficulty)
+        if difficulty < ROBUST_ENVELOPE if f is None else abs(f - exact_f) > TOLERANCE * max(exact_f, 1):
+            wrong.append((f, exact_f, difficulty, design.difficulty))
+    assert min(beyond) < ENVELOPE  # what ENVELOPE leaves out
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize(("rows", "difficulty"), [(100_000, ENVELOPE), (1_000_000, ROBUST_ENVELOPE / 1000)])
+def test_a_sound_f_of_many_rows_is_given_up_to_a_difficulty_that_falls_with_their_square_root(
+    script, name, rows, difficulty
+):
+    given = script if name == "script" else {"ols": ols, "wald_f": wald_f}
+    rng = np.random.default_rng(1)
+    a, b, y = rng.normal(size=(3, rows))
+    x = np.column_stack([np.ones(rows), a, a + 2.1 / difficulty * b])
+    for se in ("HC1", "HC3", "cluster"):
+        fit = given["ols"](y, x, se, np.arange(rows) // 10)
+        assert 0.9 * difficulty < fit.condition < difficulty
+        assert given["wald_f"](fit, np.eye(3)[1:]) is not None, se
 
 
 def test_no_f_is_ever_infinite_or_undefined(answers):

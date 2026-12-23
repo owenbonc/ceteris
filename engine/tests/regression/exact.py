@@ -194,6 +194,17 @@ class Exact:
             return int(any(_r2(self.y, np.column_stack([self.x, power])) is not None for power in powers)), None
         return 2, float((full - self.r2()) / 2 / ((1 - full) / (self.n - self.k - 2)))
 
+    def f_difficulty(self, se: str, design: Design) -> float:
+        """The condition number times the outcome's length, over the smallest residual SD that the SEs of the tested
+        effects, or of any combination of them, stand for, small-sample corrections aside: what the F rests on. The
+        F must exist, and se be robust or clustered."""
+        clusters = len(np.unique(self.groups))
+        correction = Fraction(clusters * (self.n - 1), (clusters - 1) * (self.n - self.k)) if se == "cluster" else 1
+        covariance = self.covariance("HC0" if se == "HC1" else se) / correction
+        _, shares = _solve(covariance, self.middle * Fraction(1, self.det))
+        # The largest of the inverse variances is at most their sum.
+        return design.condition * self.y.astype(float).std() * (self.n * float(shares.trace())) ** 0.5
+
     def f(self, se: str) -> float | None:
         """None when there is no F: the covariance is singular, or isn't defined."""
         covariance = self.covariance(se)
@@ -519,3 +530,15 @@ def nearly_level_designs(each: int) -> Iterator[tuple[Design, np.ndarray]]:
             Design("nearly level", whole / 10, x, np.tile(np.arange(half), 2), np.eye(1, 2, k=1), np.zeros(1), 1.0),
             whole.astype(float),
         )
+
+
+def few_cluster_designs(each: int) -> Iterator[Design]:
+    """Near copies and three or four clusters, one more than the slopes: a covariance of so few scores is now and then
+    close to singular by chance."""
+    rng = np.random.default_rng(8)
+    for _ in range(each):
+        clusters, n = rng.integers(3, 5), rng.integers(100, 1000)
+        x = rng.normal(size=(n, clusters - 1))
+        x[:, 1] = x[:, 0] + 10.0 ** rng.uniform(-7, -4) * x[:, 1]
+        design = _regress(rng, "few clusters", x, 1, 0)
+        yield design._replace(groups=np.arange(n) % clusters)
