@@ -27,7 +27,7 @@ export function robustnessSummary(main: Judged, rows: Judged[]): RobustnessSumma
   const untested = holds.filter((h) => h === null).length;
   return {
     lead: `Holds in ${String(held)} of ${String(rows.length)} alternative${rows.length === 1 ? '' : 's'}:`,
-    rest: `same sign, ${significant ? '' : 'not '}significant at 5%${untested > 0 ? `; ${String(untested)} can’t be tested` : ''}`,
+    rest: `${main.coef.estimate === 0 ? 'zero too' : 'same sign'}, ${significant ? '' : 'not '}significant at 5%${untested > 0 ? `; ${String(untested)} can’t be tested` : ''}`,
     holds,
   };
 }

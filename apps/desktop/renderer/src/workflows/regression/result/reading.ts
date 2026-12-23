@@ -39,7 +39,7 @@ const SIGN_WORDS: Record<Sign, string> = {
   '?': 'unsure',
 };
 export const signWord = (sign: Sign) => SIGN_WORDS[sign];
-export const foundSign = (estimate: number) => (estimate > 0 ? '+' : estimate < 0 ? '−' : '0');
+export const foundSign = (estimate: number) => (estimate > 0 ? '+' : estimate < 0 ? '−' : 'zero');
 
 export type Size = {
   coef: ShownCoef;
@@ -90,7 +90,8 @@ export function sizeOf({ coef, helpers, focus, outcome, level, focusLevel, binar
   const one = perStep(focus, binary);
   const held = binary ? `${one}, other things equal` : one;
   if (gap) {
-    const extra = (estimate: number) => `${formatValue(Math.abs(estimate))} ${outcome} ${estimate < 0 ? 'lower' : 'higher'} at ${gap.at} = 1 than at ${gap.at} = 0`;
+    const extra = (estimate: number) =>
+      `${estimate === 0 ? 'no different' : `${formatValue(Math.abs(estimate))} ${outcome} ${estimate < 0 ? 'lower' : 'higher'}`} at ${gap.at} = 1 than at ${gap.at} = 0`;
     const sizes =
       helper?.view.kind === 'interaction' && helper.request.kind === 'interaction'
         ? atEach(helper.view.effects, helper.request, (e) => extra(e.estimate))

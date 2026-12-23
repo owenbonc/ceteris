@@ -257,11 +257,11 @@ async function settled() {
 }
 
 const bar = () => document.querySelector('.decision-bar')?.textContent ?? '';
-/** The bar's detectable-effect rows as label and value, each row's tooltip holding both in full. */
-const mdeRows = () =>
+/** The bar's detectable-effect rows as label and value, each row's tooltip holding both in full (reason: what a marked value stands for). */
+const mdeRows = (reason?: string) =>
   [...document.querySelectorAll('.decision-bar .check-mde-row')].map((row) => {
     const pair = [row.querySelector('dt')?.textContent ?? '', row.querySelector('dd')?.textContent ?? ''];
-    expect(row.getAttribute('title')).toBe(pair.join(': '));
+    expect(row.getAttribute('title')).toBe(reason && pair[0] === 'Smallest detectable effect' ? `${pair[0]}: ${reason}` : pair.join(': '));
     return pair;
   });
 const peekTitle = () => screen.getByRole('dialog').querySelector('h2')?.textContent ?? '';
@@ -395,8 +395,9 @@ describe('Check', () => {
     const threadId = await ready();
     show(threadId);
     await settled();
-    expect(mdeRows()).toEqual([
-      ['Smallest detectable effect', why],
+    // The bar never cuts a reason off: it marks the effect and keeps the reason in the tooltip and the expanded view.
+    expect(mdeRows(why)).toEqual([
+      ['Smallest detectable effect', 'can’t be given'],
       ['The SE it needs (HC1)', 'can’t be given'],
     ]);
     expect(screen.getByRole('button', { name: 'Lock and see result' }).getAttribute('aria-disabled')).toBe('false');
@@ -418,6 +419,9 @@ describe('Check', () => {
       const peek = within(await screen.findByRole('dialog'));
       const line = peek.getByText('educ', { selector: 'td' }).closest('tr');
       expect(peek.getAllByText(`educ: ${why}`)).toHaveLength(1);
+      // The intercept is named as the other tables name it.
+      expect(peek.getByText('constant', { selector: 'td' })).toBeTruthy();
+      expect(peek.queryByText('const', { selector: 'td' })).toBeNull();
       for (const secret of secrets) expect(page(), secret).not.toContain(secret);
       cleanup();
       return [...(line?.cells ?? [])].map((c) => c.textContent);

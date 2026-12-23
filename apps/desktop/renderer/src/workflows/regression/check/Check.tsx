@@ -75,11 +75,12 @@ export function Check({ threadId }: { threadId: string }) {
  */
 function MdeRows({ precision, names, digits }: { precision: { mde: RunView['mde']; label: string }; names: MdeNames; digits: Precision }) {
   const { mde } = precision;
-  // [label, what of it may end in an ellipsis, value]: the SE type after a long name always shows.
-  const rows: [string, string, string][] =
+  // [label, what of it may end in an ellipsis, value, the tooltip's value]: the SE type after a long name always shows.
+  const rows: [string, string, string, string?][] =
     'unavailable' in mde
       ? [
-          ['Smallest detectable effect', '', mde.unavailable],
+          // The bar's one line would cut the engine's reason: it shows in the expanded view and the tooltip.
+          ['Smallest detectable effect', '', digits === 'full' ? mde.unavailable : 'can’t be given', mde.unavailable],
           // The SE of the focus's own coefficient may be there: with terms built from it, this one is of their combination.
           ['The SE it needs', ` (${precision.label})`, 'can’t be given'],
         ]
@@ -89,8 +90,8 @@ function MdeRows({ precision, names, digits }: { precision: { mde: RunView['mde'
         ];
   return (
     <dl className="tn check-mde-rows">
-      {rows.map(([label, kept, value]) => (
-        <div key={label} className="check-mde-row" title={`${label}${kept}: ${value}`}>
+      {rows.map(([label, kept, value, full = value]) => (
+        <div key={label} className="check-mde-row" title={`${label}${kept}: ${full}`}>
           <dt className="muted">
             <span>{label}</span>
             {kept}

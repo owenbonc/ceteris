@@ -1,7 +1,7 @@
 import type { HelperRequest, HelperView } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
 import type { ShownCoef } from '../shared';
-import { conclusionOf, percentTooLarge, sizeOf } from './reading';
+import { conclusionOf, foundSign, percentTooLarge, sizeOf } from './reading';
 
 // p and the conclusion as the engine gives them together.
 const coef = (estimate: number, p: number, conclusion: Extract<ShownCoef, { conclusion: unknown }>['conclusion'], hc3p?: number): ShownCoef => ({
@@ -165,10 +165,16 @@ describe('the reading on Result (5.7, rule 10)', () => {
       });
     expect(fm(-0.3006)).toBe('The gap between married = 1 and married = 0 is 0.301 lwage lower at female = 1 than at female = 0, other things equal');
     expect(fm(0.1234)).toBe('The gap between married = 1 and married = 0 is 0.123 lwage higher at female = 1 than at female = 0, other things equal');
+    expect(fm(0)).toBe('The gap between married = 1 and married = 0 is no different at female = 1 than at female = 0, other things equal');
     // In a further interaction the extra gap changes with the third variable, so it reads at its value.
     const request: HelperRequest = { kind: 'interaction', term: 'female_married', by: 'educ', interaction: 'fm_educ' };
     const view: HelperView = { state: 'shown', kind: 'interaction', form: 'log-level', effects: [{ at: 12.5627, estimate: -0.2512, ...ci }] };
     expect(fm(-0.9, [{ request, view }])).toBe('The gap between married = 1 and married = 0 is 0.251 lwage lower at female = 1 than at female = 0 at educ = 12.563 (its mean)');
+  });
+
+  test('an estimate of exactly 0 reads with no sign before it, and is found zero', () => {
+    expect(size([], 0)).toBe('0.000 lwage per one more educ');
+    expect(foundSign(0)).toBe('zero');
   });
 
   test('with a logged outcome a square or an interaction reads the engine’s exact percentage change, never log points (C12)', () => {
