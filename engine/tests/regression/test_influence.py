@@ -213,6 +213,29 @@ def test_near_copies_beside_a_row_of_high_leverage_are_never_said_to_fit_every_o
     assert np.abs(result["studentized"]) == pytest.approx(exact(y, x)[0].influence()[1], abs=TOLERANCE)
 
 
+def test_a_leverage_within_4e_8_of_1_leaves_the_studentized_residual_exact():
+    """Taken as 1 less that leverage, what the row's residual is scaled by would be off by up to 2.7e-5."""
+    rng, wrong, seen = np.random.default_rng(5), [], 0
+    for _ in range(500):
+        n = int(rng.integers(8, 30))
+        a, apart, errors = rng.normal(size=(3, n))
+        others = np.delete(apart, 3)
+        follows, apart[3] = apart.copy(), np.sqrt(((others - others.mean()) ** 2).sum() / rng.uniform(2.2e-8, 4e-8))
+        follows[3] = rng.normal()
+        x = np.column_stack([a, a + 2 * np.sqrt(n) / apart[3] / 10.0 ** rng.uniform(7, 7.6) * apart])
+        y = a + follows + errors
+        fit, _ = exact(y, x)
+        if min(fit.spare) < 2e-8 * fit.det:
+            continue
+        seen += 1
+        result, value = answer(y, x), fit.influence()[1][3]
+        off = np.inf if isinstance(result, str) else abs(abs(result["studentized"][3]) - value) / max(value, 1)
+        if not off <= TOLERANCE:
+            wrong.append((off, value))
+    assert seen > 200
+    assert not wrong, (len(wrong), seen, wrong[:5])
+
+
 def test_a_large_sample_is_never_fitted_again_row_by_row():
     rng = np.random.default_rng(1)
     x = rng.normal(size=(6_000, 5))
