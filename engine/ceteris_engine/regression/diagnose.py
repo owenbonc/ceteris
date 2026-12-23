@@ -4,25 +4,15 @@ from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
+from scipy import stats
+from scipy.linalg import solve_triangular
 from statsmodels.graphics.gofplots import ProbPlot
-from statsmodels.stats.diagnostic import het_breuschpagan
-from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.stats.stattools import jarque_bera
 
 from .. import EngineError
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
-from .estimate import (
-    Conclusion,
-    Sample,
-    collinear_error,
-    conclusion,
-    follows_hc3,
-    inference_df,
-    ols,
-    sample,
-    wald,
-)
-from .wald import with_powers
+from .estimate import Conclusion, Sample, collinear_error, conclusion, follows_hc3, sample, wald
+from .wald import Ols, lm_statistic, ols, white_regressors, with_powers
 
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
 LARGE = 10_000
@@ -95,16 +85,17 @@ def _reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: str, hc3: bo
 
 
 def _reset(s: Sample, se: str, hc3: bool) -> dict:
-    exog, refused = with_powers(s.endog.to_numpy(), s.exog.to_numpy())
+    exog, refused = with_powers(s.classical)
     if refused:
         raise EngineError("no-test", refused)
     powers = np.eye(2, exog.shape[1], k=exog.shape[1] - 2)
-    model = ols(s.endog, exog, se, s.groups)
+    classical = ols(s.endog.to_numpy(), exog, "classical", None)
+    model = classical._replace(se=se, groups=s.groups)
     return {
         **wald(model, powers, test="reset"),
-        "df": [2, inference_df(model)],
-        "classical": wald(ols(s.endog, exog, "classical", None), powers, test="reset"),
-        **({"hc3": wald(ols(s.endog, exog, "HC3", None), powers, test="reset")} if hc3 else {}),
+        "df": [2, model.df],
+        "classical": wald(classical, powers, test="reset"),
+        **({"hc3": wald(classical._replace(se="HC3"), powers, test="reset")} if hc3 else {}),
     }
 
 
@@ -112,21 +103,21 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
     """RESET (powers 2 and 3 of the fitted values, F form, under spec's SE type with the classical F beside it and
     HC3 when follows_hc3), Breusch-Pagan and White's special form (LM, n times the auxiliary R-squared) or
     Jarque-Bera, with a plain-English reading that accounts for sample size and the SEs the conclusion follows. Raises
-    EngineError("no-test") when the data can't give RESET, saying why."""
+    EngineError("no-test") when the data can't give RESET or White's test, saying why."""
     s = sample(frame, spec)
     hc3 = follows_hc3(spec["se"], small_sample)
-    fit = ols(s.endog, s.exog, "classical", None)
-    fitted, resid = fit.fittedvalues, fit.resid
     if kind == "reset":
         result = _reset(s, spec["se"], hc3)
     elif kind == "jarqueBera":
-        statistic, p, _, _ = jarque_bera(resid)
+        statistic, p, _, _ = jarque_bera(s.classical.residuals)
         result = {"statistic": float(statistic), "df": [2], "p": float(p)}
     else:
         # White's special form is Breusch-Pagan's auxiliary regression on the fitted values and their square.
-        regressors = s.exog if kind == "breuschPagan" else np.column_stack([np.ones(len(fitted)), fitted, fitted**2])
-        statistic, p, _, _ = het_breuschpagan(resid, regressors)
-        result = {"statistic": float(statistic), "df": [regressors.shape[1] - 1], "p": float(p)}
+        regressors, refused = white_regressors(s.classical) if kind == "white" else (s.classical.x, None)
+        if refused:
+            raise EngineError("no-test", refused)
+        statistic, df = lm_statistic(s.classical, regressors), regressors.shape[1] - 1
+        result = {"statistic": statistic, "df": [df], "p": float(stats.chi2.sf(statistic, df))}
     verdict = conclusion(result["p"], result.get("hc3"), spec["se"])
     return {
         "test": kind,
@@ -136,24 +127,54 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
     }
 
 
+def _vif(fit: Ols, i: int) -> float:
+    """How many times larger the regressors' correlation makes coefficient i's variance; infinite when the others
+    explain regressor i with an R-squared of 1 in a double."""
+    column = fit.x[:, i]
+    turned = solve_triangular(fit.triangle, np.eye(fit.x.shape[1])[i], trans="T")
+    vif = float(np.linalg.norm(column - column.mean()) * np.linalg.norm(turned)) ** 2
+    return np.inf if 1 - 1 / vif == 1 else vif
+
+
+class _Influence(NamedTuple):
+    internal: np.ndarray  # the residuals studentized with every row
+    external: np.ndarray  # and with every row but their own
+    cooks: np.ndarray
+
+
+def _influence(fit: Ols) -> _Influence:
+    residuals, spare = fit.residuals, 1 - fit.leverage
+    ssr = residuals @ residuals
+    internal = residuals / np.sqrt(ssr / fit.df * spare)
+    # The sum of squared residuals of the model fitted without each row.
+    others = ssr - residuals**2 / spare
+    for i in np.flatnonzero(others < 1e-6 * ssr):
+        # Little is left beside one far-out row, so the difference is rounding: refit without it.
+        without = residuals + fit.basis @ fit.basis[i] * residuals[i] / spare[i]
+        without[i] = 0
+        others[i] = without @ without
+    # With one degree of freedom, a model without the row has none to estimate a variance from.
+    variances = others / (fit.df - 1) if fit.df > 1 else np.full(len(others), np.nan)
+    cooks = internal**2 * fit.leverage / spare / fit.x.shape[1]
+    return _Influence(internal, residuals / np.sqrt(variances * spare), cooks)
+
+
 def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     """Residuals against fitted values with their skewness and kurtosis, Q-Q points of the studentized residuals,
     VIF per term with its square root (how many times wider the SE is), the most correlated pairs of regressors,
     leverage, Cook's distance and the studentized residual (estimated without the row) per row, and the rows whose
     Cook's distance is above 4/n (5.6)."""
     s = sample(frame, spec)
-    fit = ols(s.endog, s.exog, "classical", None)
-    influence = fit.get_influence()
-    qq = ProbPlot(influence.resid_studentized_internal)
-    exog = s.exog.to_numpy()
+    fit, influence = s.classical, _influence(s.classical)
+    qq = ProbPlot(influence.internal)
     rows = s.exog.index.tolist()
-    cooks = influence.cooks_distance[0]
+    cooks = influence.cooks
     cutoff = 4 / len(cooks)
-    _, _, skewness, kurtosis = jarque_bera(fit.resid)
+    _, _, skewness, kurtosis = jarque_bera(fit.residuals)
     terms = [term for term in s.exog.columns if term != "const"]
     correlation = s.exog[terms].corr()
     pairs = [(a, b, float(correlation.loc[a, b])) for i, a in enumerate(terms) for b in terms[i + 1 :]]
-    vifs = {term: float(variance_inflation_factor(exog, i)) for i, term in enumerate(s.exog.columns) if term != "const"}
+    vifs = {term: _vif(fit, i) for i, term in enumerate(s.exog.columns) if term != "const"}
     infinite = [term for term, vif in vifs.items() if not np.isfinite(vif)]
     if infinite:
         # Collinear within rounding though sample's exact check passed; a lone one is named with its nearest partner.
@@ -163,11 +184,11 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
         raise collinear_error([infinite])
     return {
         "rows": rows,
-        "fitted": fit.fittedvalues.tolist(),
-        "residuals": fit.resid.tolist(),
-        "leverage": influence.hat_matrix_diag.tolist(),
+        "fitted": fit.fitted.tolist(),
+        "residuals": fit.residuals.tolist(),
+        "leverage": fit.leverage.tolist(),
         "cooks": cooks.tolist(),
-        "studentized": influence.resid_studentized_external.tolist(),
+        "studentized": influence.external.tolist(),
         "influential": {"cutoff": cutoff, "rows": [row for row, d in zip(rows, cooks, strict=True) if d > cutoff]},
         "qq": {"theoretical": qq.theoretical_quantiles.tolist(), "sample": qq.sample_quantiles.tolist()},
         "skewness": float(skewness),

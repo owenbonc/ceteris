@@ -14,6 +14,7 @@ from statsmodels.stats.stattools import jarque_bera
 from ceteris_engine import EngineError
 from ceteris_engine.regression import diagnose as diagnose_module
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
+from ceteris_engine.regression.wald import ols, white_regressors, with_powers
 
 HPRICE = ["lotsize", "sqrft", "bdrms"]
 
@@ -259,6 +260,54 @@ def test_whites_special_form_matches_its_auxiliary_regression_and_wooldridge_exa
     printed(result["p"], ".178")
 
 
+def test_white_on_one_dummy_is_breusch_pagan_with_one_degree_of_freedom(wage1):
+    """The fitted values take two values, so their square adds nothing to them."""
+    model = {"outcome": "wage", "regressors": ["female"], "se": "HC1"}
+    white, pagan = (diagnostic_test(wage1, model, kind, small_sample=False) for kind in ("white", "breuschPagan"))
+    assert white["df"] == pagan["df"] == [1]
+    close([white["statistic"], white["p"]], [pagan["statistic"], pagan["p"]])
+    fit = native(wage1, "wage", ["female"], "classical")
+    lm, p, _, _ = het_breuschpagan(fit.resid, fit.model.exog)
+    close([white["statistic"], white["p"]], [lm, p])
+
+
+def test_white_on_three_fitted_values_keeps_two_degrees_of_freedom():
+    frame = region_dummies()
+    frame = frame[frame.d3 == 0]
+    model = {"outcome": "y", "regressors": ["d1", "d2"], "se": "HC1"}
+    result = diagnostic_test(frame, model, "white", small_sample=False)
+    # Three groups' fitted values and their square span what the groups' dummies do.
+    pagan = diagnostic_test(frame, model, "breuschPagan", small_sample=False)
+    assert result["df"] == [2]
+    close([result["statistic"], result["p"]], [pagan["statistic"], pagan["p"]])
+
+
+def test_white_is_refused_when_the_fitted_values_are_all_the_same():
+    frame = pd.DataFrame({"x": np.tile([0.0, 0.0, 1.0, 1.0], 20), "y": np.tile([0.1, 0.7, 0.2, 0.6], 20)})
+    with pytest.raises(EngineError) as raised:
+        diagnostic_test(frame, {"outcome": "y", "regressors": ["x"], "se": "HC1"}, "white", small_sample=False)
+    assert raised.value.kind == "no-test"
+    assert raised.value.message == (
+        "White's test asks whether the squared residuals change with the fitted values. Here the fitted values are all "
+        "the same, within rounding, so there is nothing to compare. That isn't a fault in the model."
+    )
+
+
+def test_fitted_values_that_never_vary_even_by_rounding_leave_white_and_reset_nothing_to_add():
+    x = np.column_stack([np.ones(40), np.arange(40.0)])
+    fit = ols(np.tile([0.1, 0.7], 20), x, "classical", None)._replace(effects=np.zeros(2))
+    assert white_regressors(fit)[1] and with_powers(fit)[1] == NEITHER
+
+
+def test_breusch_pagan_finds_nothing_in_squared_residuals_that_never_vary():
+    """Every residual is 0.3 or -0.3, so what varies in their squares is rounding."""
+    frame = pd.DataFrame({"x": np.repeat(np.arange(40.0), 2), "y": np.tile([0.1, 0.7], 40)})
+    result = diagnostic_test(
+        frame, {"outcome": "y", "regressors": ["x"], "se": "HC1"}, "breuschPagan", small_sample=False
+    )
+    assert (result["statistic"], result["p"]) == (0, 1)
+
+
 def test_jarque_bera_matches_native_statsmodels(wage):
     result = diagnostic_test(wage, spec(), "jarqueBera", small_sample=False)
     statistic, p, _, _ = jarque_bera(native(wage, "lwage", EXAMPLE_76, "classical").resid)
@@ -366,6 +415,26 @@ def test_diagnose_gives_check_the_plots_and_vifs_of_native_statsmodels(wage):
     json.dumps(result, allow_nan=False)
 
 
+@pytest.mark.parametrize("typo", [1e2, 1e6, 1e8])
+def test_a_far_out_rows_studentized_residual_is_the_t_of_a_dummy_for_it(typo):
+    """Beside a row this far out the other rows' residuals are lost in a difference of two sums of squares."""
+    rng = np.random.default_rng(3)
+    frame = pd.DataFrame({"x": rng.normal(size=60), "only": 0.0})
+    frame["y"] = frame.x + rng.normal(size=60)
+    frame.loc[7, ["y", "only"]] = [typo, 1.0]
+    result = diagnose(frame, {"outcome": "y", "regressors": ["x"], "se": "HC1"})
+    t = native(frame, "y", ["x", "only"], "classical").tvalues["only"]
+    assert result["studentized"][7] == pytest.approx(t, rel=1e-6)
+
+
+def test_with_one_degree_of_freedom_no_residual_is_studentized_without_its_row():
+    """The model fits any other rows exactly, and the app refuses an undefined number (section 8)."""
+    rng = np.random.default_rng(3)
+    frame = pd.DataFrame(rng.normal(size=(4, 3)), columns=["y", "a", "b"])
+    result = diagnose(frame, {"outcome": "y", "regressors": ["a", "b"], "se": "classical"})
+    assert np.isnan(result["studentized"]).all()
+
+
 @pytest.mark.parametrize("check", ["diagnose", "reset", "breuschPagan", "white", "jarqueBera"])
 def test_check_refuses_a_term_one_row_alone_identifies_as_estimate_does(wage, check):
     frame = wage.assign(only=0.0)
@@ -398,7 +467,7 @@ def test_a_lone_infinite_vif_is_named_with_the_first_of_its_tied_nearest_partner
     rng = np.random.default_rng(9)
     frame = pd.DataFrame({name: rng.normal(size=60) for name in [*names, "y"]})
     vifs = {1: 5.0, 2: np.inf, 3: 1.0, 4: 5.0}
-    monkeypatch.setattr(diagnose_module, "variance_inflation_factor", lambda exog, i: vifs[i])
+    monkeypatch.setattr(diagnose_module, "_vif", lambda fit, i: vifs[i])
     with pytest.raises(EngineError) as raised:
         diagnose(frame, {"outcome": "y", "regressors": names, "se": "HC1"})
     assert raised.value.fields["terms"] == names[:2]
