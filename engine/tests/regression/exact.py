@@ -426,3 +426,15 @@ def nearly_flat_designs(each: int) -> Iterator[Design]:
         errors = np.round(errors * 2.0**45) / 2.0**45
         y, x = np.concatenate([x[:, 0] + errors, x[:, 0] - errors]), np.vstack([x, x])
         yield Design("nearly flat", y, x, np.arange(2 * n) // 2, np.eye(3, 4, k=1), np.zeros(3), 3.0)
+
+
+def leaning_designs(each: int) -> Iterator[Design]:
+    """Two regressors that are near copies of each other but for one row, whose leverage is then within 1e-2 to 1e-8
+    of 1: the hardest designs for HC2 and HC3, which divide by what is left."""
+    rng = np.random.default_rng(4)
+    for _ in range(each):
+        n, k = rng.integers(12, 61), rng.integers(2, 5)
+        x, apart = rng.normal(size=(n, k)), rng.normal(size=n)
+        apart[3] = 10.0 ** rng.uniform(1, 4)
+        x[:, 1] = x[:, 0] + 10.0 ** rng.uniform(-7, 0) / apart[3] * apart
+        yield _regress(rng, "leaning", x, 10.0 ** rng.uniform(-2, 1), 0)

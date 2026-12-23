@@ -1,21 +1,26 @@
 """When a Wald F can be computed: the engine's rule and the exported script's, judged against exact rational arithmetic
-on seeded designs (exact.py). Two numbers state the rule's promise: TOLERANCE and ENVELOPE."""
+on seeded designs (exact.py). TOLERANCE and ENVELOPE state the rule's promise, and LEANING its one exception."""
 
 from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
 import pytest
-from exact import SE_TYPES, Design, Exact, designs
+from exact import SE_TYPES, Design, Exact, designs, leaning_designs
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression.estimate import estimate, ols, wald
+from ceteris_engine.regression.wald import combined, wald_f
 
 # Every F given is this close to the exact one: relative, or absolute for an F below 1.
 TOLERANCE = 1e-5
 # The F is given whenever the exact one exists and the condition number of the regressors (centered and scaled) times
 # the ratio of the outcome's SD to the smallest residual SD is below this.
 ENVELOPE = 1e7
+# HC2 and HC3 divide by 1 less a row's leverage, and rounding grows with that. Once what ENVELOPE bounds, over 1 less
+# the largest leverage, passes this, their F and SEs are within LEANING_TOLERANCE inside the envelope, not TOLERANCE.
+LEANING = 1e10
+LEANING_TOLERANCE = 1e-4
 EACH = 60  # designs a family
 
 
@@ -96,6 +101,46 @@ def test_a_sound_f_inside_the_envelope_is_never_left_out(answers):
 
 def test_no_f_is_ever_infinite_or_undefined(answers):
     assert not _named([(case, f) for case, f in answers if f is not None and not np.isfinite(f)])
+
+
+class Leaning(NamedTuple):
+    design: Design
+    se: str
+    f: float
+    ses: np.ndarray
+    tolerance: float
+
+
+@pytest.fixture(scope="module")
+def leaning() -> list[Leaning]:
+    cases = []
+    for design in leaning_designs(150):
+        exact = Exact(design)
+        spare = min(int(v) / exact.det for v in exact.spare)
+        if design.difficulty >= ENVELOPE or spare < 2e-8:
+            continue
+        for se in SE_TYPES:
+            leans = se in ("HC2", "HC3") and design.difficulty / spare > LEANING
+            ses = np.sqrt(exact.variances(se).astype(float))
+            cases.append(Leaning(design, se, exact.f(se), ses, LEANING_TOLERANCE if leans else TOLERANCE))
+    return cases
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_beside_a_row_of_leverage_near_1_every_f_and_se_inside_the_envelope_is_given_within_its_tolerance(
+    leaning, script, name
+):
+    given = script if name == "script" else {"ols": ols, "wald_f": wald_f, "combined": combined}
+    wrong = []
+    for design, se, exact_f, exact_ses, tolerance in leaning:
+        fit = given["ols"](design.y, _exog(design), se, design.groups)
+        f = given["wald_f"](fit, design.restrictions, design.values)
+        _, ses = given["combined"](fit, design.restrictions)
+        off = np.abs(ses / exact_ses - 1).max()
+        if f is None or abs(f - exact_f) > tolerance * max(exact_f, 1) or off > tolerance:
+            wrong.append((se, f, exact_f, off, design.difficulty))
+    assert {case.tolerance for case in leaning} == {TOLERANCE, LEANING_TOLERANCE}
+    assert not wrong, (len(wrong), wrong[:3])
 
 
 @pytest.mark.parametrize("se", SE_TYPES)

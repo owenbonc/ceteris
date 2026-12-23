@@ -12,8 +12,6 @@ from .. import EngineError
 from ..contracts import ColumnRecipe, EstimateResult, ModelSpec, TermRecipe
 from .wald import Ols, combined, no_f, ols, wald_f
 
-# A row with leverage this close to 1 alone identifies a term, so robust SEs for that term mean nothing.
-SELF_FIT = 1 - 1e-8
 # A residual sum of squares this small a share of the total is a perfect fit, within rounding.
 EXACT_FIT = 1e-12
 
@@ -99,7 +97,7 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             f"has {exog.shape[1] - 1}. Cluster by a column with more groups or pick another SE type.",
         )
     classical = ols(endog.to_numpy(), exog.to_numpy(), "classical", None)
-    exact = classical.leverage >= SELF_FIT
+    exact = classical.exact
     if exact.any():
         positions = exog.index[exact].astype(str).tolist()
         where = f"row {positions[0]}" if len(positions) == 1 else f"rows {listed(positions)}"

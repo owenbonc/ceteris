@@ -47,6 +47,12 @@ class Ols(NamedTuple):
         return self.level + self.basis @ self.effects
 
     @property
+    def exact(self) -> np.ndarray:
+        """Whether the model fits each row exactly (leverage 1, within rounding): one row alone then decides a term, and
+        HC2 and HC3 have no residual to scale up."""
+        return self.leverage >= 1 - 1e-8
+
+    @property
     def rounding(self) -> float:
         """About how far rounding moves a length taken from this fit: a double's precision, times the regressors'
         condition number, times the outcome's length."""
@@ -115,10 +121,8 @@ def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None)
     """The Wald F that restrictions @ coefficients equal values (zeros when None) under fit's SEs, or None when the
     data can't give it."""
     q = len(restrictions)
-    # A row the model fits exactly (leverage 1) has no residual to scale up, so these SEs aren't defined.
-    if fit.se in ("HC2", "HC3") and 1 - fit.leverage.max() <= 1e-8:
+    if fit.se in ("HC2", "HC3") and fit.exact.any():
         return None
-    # The F is the same for any restrictions that say the same thing, so it is taken on orthonormal ones.
     turned, mix = np.linalg.qr(solve_triangular(fit.triangle, restrictions.T, trans="T"))
     target = (np.zeros(q) if values is None else values) - restrictions[:, 0] * fit.level
     gap = turned.T @ fit.effects - solve_triangular(mix, target, trans="T")
@@ -129,7 +133,8 @@ def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None)
     # 1e-5 of the exact one, but for restrictions that weigh together regressors whose SDs are twelve orders of
     # magnitude or more apart, which it doesn't count.
     # An F that exists is always given while the condition number times the ratio of the outcome's SD to the smallest
-    # residual SD is under 1e7.
+    # residual SD is under 1e7. HC2 and HC3 divide by 1 less a row's leverage: once that product, over 1 less the
+    # largest leverage, passes 1e10, their F and SEs are within 1e-4, not 1e-5.
     if not fit.rounding < 1e-6 * smallest:
         return None
     return float((solve_triangular(root, gap, trans="T") ** 2).sum() / correction / q)
@@ -143,7 +148,8 @@ def adds(share: float, rounding: float, rows: int) -> bool | None:
     if share > 5e6 * rounding:
         return True
     # The share of a column that adds nothing is rounding alone, which grows with the rows its sums run over: up to
-    # about twice sqrt(rows) * rounding (measured).
+    # about seven times sqrt(rows) * rounding over a million rows (measured). Above a rounding of 1e-6 that is no longer
+    # next to nothing.
     return False if rounding < 1e-6 and share <= 10 * np.sqrt(rows) * rounding else None
 
 
@@ -155,7 +161,6 @@ def powers_of_fitted(fit: Ols, exponents: list[int], basis: np.ndarray) -> tuple
     varies = adds(size / fit.length, fit.rounding / fit.length, rows)
     if not varies:
         return np.empty((rows, 0)), [varies] * len(exponents)
-    # Standardized, the powers span the same columns with far less collinearity.
     z = fitted / fitted.std()
     powers = np.column_stack([z**exponent for exponent in exponents])
     new = powers / np.linalg.norm(powers, axis=0)

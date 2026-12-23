@@ -294,9 +294,9 @@ def test_every_white_statistic_given_is_the_exact_one_on_the_exact_degrees_of_fr
 
 @pytest.mark.parametrize("name", ["engine", "script"])
 def test_white_on_exactly_two_fitted_values_has_one_degree_of_freedom(whites, script, name):
-    """However many regressors make them."""
-    two = [case for case in whites if case.exact.white()[0] == 1 and case.difficulty < ENVELOPE]
-    assert len(two) > EACH
+    """However many regressors make them, and beyond the envelope for as long as they surely vary."""
+    two = [case for case in whites if case.exact.white()[0] == 1 and case.difficulty < 50 * ENVELOPE]
+    assert len(two) > EACH and sum(case.difficulty > 10 * ENVELOPE for case in two) > 5
     answers = [answer(name, "white", case.design, script)[0] for case in two]
     assert [found and found["df"] for found in answers] == [[1]] * len(two)
 
@@ -368,6 +368,17 @@ def test_a_regressor_beside_its_near_copy_is_never_said_to_leave_the_fitted_valu
     x = np.column_stack([x, x + 1e-10 * rng.normal(size=200)])
     y = x[:, 0] + 0.01 * rng.normal(size=200)
     design = Design("copy", y, x, np.arange(200), np.eye(2, 3, k=1), np.zeros(2), 1.0)
+    assert answer(name, test, design, script) == (None, UNSURE[test])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("test", ["white", "reset"])
+def test_fitted_values_that_barely_vary_beside_a_near_copy_are_never_said_to_be_all_the_same(script, test, name):
+    rng = np.random.default_rng(5)
+    x = np.repeat(rng.normal(size=10_000), 2)
+    y = 0.003 * x + rng.integers(1, 8, 10_000).repeat(2) * np.tile([0.25, -0.25], 10_000)
+    x = np.column_stack([x, x + 1e-10 * rng.normal(size=10_000).repeat(2)])
+    design = Design("copy", y, x, np.arange(20_000), np.eye(2, 3, k=1), np.zeros(2), 1.0)
     assert answer(name, test, design, script) == (None, UNSURE[test])
 
 
