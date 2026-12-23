@@ -281,8 +281,10 @@ def test_white_on_three_fitted_values_keeps_two_degrees_of_freedom():
     close([result["statistic"], result["p"]], [pagan["statistic"], pagan["p"]])
 
 
-def test_white_is_refused_when_the_fitted_values_are_all_the_same():
-    frame = pd.DataFrame({"x": np.tile([0.0, 0.0, 1.0, 1.0], 20), "y": np.tile([0.1, 0.7, 0.2, 0.6], 20)})
+# In the second the engine's fitted values are one double exactly, with no rounding between them.
+@pytest.mark.parametrize("outcome", [[0.1, 0.7, 0.2, 0.6], [0.0, 2.0, -1.0, 3.0]])
+def test_white_is_refused_when_the_fitted_values_are_all_the_same(outcome):
+    frame = pd.DataFrame({"x": np.tile([0.0, 0.0, 1.0, 1.0], 20), "y": np.tile(outcome, 20)})
     with pytest.raises(EngineError) as raised:
         diagnostic_test(frame, {"outcome": "y", "regressors": ["x"], "se": "HC1"}, "white", small_sample=False)
     assert raised.value.kind == "no-test"

@@ -47,6 +47,16 @@ def test_a_joint_test_is_a_wald_f_under_the_models_se_type_with_the_classical_f_
     json.dumps(result, allow_nan=False)
 
 
+def test_a_joint_test_can_hold_the_intercept_to_a_value(wage):
+    restrictions = [
+        {"combination": combination(("const", 1)), "value": 0.5},
+        {"combination": combination(("const", 1), ("educ", 12)), "value": 1.2},
+    ]
+    result = restriction_test(wage, spec(), {"kind": "restrictions", "restrictions": restrictions}, small_sample=False)
+    reference = native(wage, "lwage", EXAMPLE_76, "HC1").f_test("Intercept = 0.5, Intercept + 12 * educ = 1.2")
+    close([result["statistic"], result["p"]], [float(np.squeeze(reference.fvalue)), float(reference.pvalue)])
+
+
 def pay(unit: float) -> pd.DataFrame:
     """500 people in 50 firms, their salary, in thousands times unit, about 60 thousand."""
     rng = np.random.default_rng(1)
