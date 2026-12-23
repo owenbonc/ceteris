@@ -151,21 +151,20 @@ class _Without(NamedTuple):
     gap: float  # the row's outcome less what the fit gives it
     spare: float  # 1 less the row's leverage in the fit to every row
     ssr: float
-    exact: bool  # the fit leaves no residuals, within rounding
-    unsure: bool  # rounding moves the residuals too much for the numbers above to be trusted
+    rounding: float  # about how far rounding moves the residuals' length
 
 
 def _without(x: np.ndarray, y: np.ndarray, row: int) -> _Without:
     others = np.delete(x, row, axis=0)
     fit = ols(np.delete(y, row), others, "classical", None)
     # A row that nearly alone tells two regressors apart leaves them near copies without it, and rounding turns the
-    # basis by up to 1e4 times what it does with every row. Taking that turn out leaves about its square.
+    # basis by up to 1e4 times what it does with every row. With that turn taken out, what is left is about a double's
+    # precision, whatever the condition number.
     turn = solve_triangular(fit.triangle, _missed(others, fit.basis, fit.triangle).T, trans="T").T
     basis, rest = np.linalg.qr(fit.basis + turn)
     outcome = np.delete(y, row) - fit.level
     effects = basis.T @ outcome
-    left = np.linalg.norm(outcome - basis @ effects)
-    precision = np.finfo(float).eps
+    residuals = outcome - basis @ effects
     # The row on the basis, its own rounding taken out the same way.
     own = solve_triangular(fit.triangle, x[row], trans="T")
     own += solve_triangular(fit.triangle, _missed(x[[row]], own[None], fit.triangle)[0], trans="T")
@@ -173,10 +172,8 @@ def _without(x: np.ndarray, y: np.ndarray, row: int) -> _Without:
     return _Without(
         gap=y[row] - fit.level - own @ effects,
         spare=1 / (1 + own @ own),
-        ssr=left**2,
-        # An exact fit leaves up to about 1.4 times sqrt(rows) times a double's precision of the outcome's length.
-        exact=left <= 10 * np.sqrt(len(others)) * precision * fit.length,
-        unsure=not (precision + np.linalg.norm(turn) ** 2) * fit.length < 1e-6 * left,
+        ssr=residuals @ residuals,
+        rounding=np.finfo(float).eps * fit.length,
     )
 
 
@@ -205,8 +202,13 @@ def _influence(s: Sample) -> _Influence:
     for i in np.flatnonzero(np.minimum(ssr_without_row / ssr, spare) < REFIT):
         without = _without(fit.x, y, i)
         gaps[i], spare[i], ssr_without_row[i] = without.gap, without.spare, without.ssr
-        if without.exact or without.unsure:
-            (exact if without.exact else unsure).append(s.exog.index[i])
+        length = np.sqrt(without.ssr)
+        # An exact fit still leaves about sqrt(n) times the rounding. Below 1e6 times it the studentized residual can be
+        # off by more than 1e-5.
+        if length <= 10 * np.sqrt(n) * without.rounding:
+            exact.append(s.exog.index[i])
+        elif length <= 1e6 * without.rounding:
+            unsure.append(s.exog.index[i])
     if exact or unsure:
         rows = exact or unsure
         where = f"Without {'any one of ' if len(rows) > 1 else ''}{listed_rows(rows)}"
