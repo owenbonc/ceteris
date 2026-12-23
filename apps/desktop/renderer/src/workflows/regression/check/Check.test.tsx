@@ -943,6 +943,19 @@ describe('Check', () => {
     expect(lock.mock.calls[0]?.[2]).toEqual(['mlr2', 'mlr4']);
   });
 
+  test("5.6: another model's plots and tables are asked for, never answered with the last model's", async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await settled();
+    first.unmount();
+    vif = VIFS.map((v) => ({ ...v, value: v.value * 2 }));
+    await store.actions.estimate(threadId, model([focus, 'exper']));
+    show(threadId);
+    await waitFor(() => {
+      expect(row('MLR.3 No perfect').querySelector('.check-found')?.textContent).toBe('No exact combination · highest VIF 28.42');
+    });
+  });
+
   test("5.6: plots and tables that failed are asked for again on coming back to Check", async () => {
     diagnoseRefusal = { kind: 'internal', message: 'The engine stopped.' };
     const threadId = await ready();
