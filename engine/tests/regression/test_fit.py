@@ -256,10 +256,10 @@ def test_regressors_any_distance_apart_in_scale_keep_their_t_and_degrees_of_free
     rng = np.random.default_rng(4)
     a, b = rng.normal(size=(2, 300))
     frame = pd.DataFrame({"x0": a, "x1": b, "y": a + 0.2 * b + rng.normal(size=300), "firm": np.arange(300) // 5})
-    near_, far = (
+    alike, far = (
         estimate(data, spec(["x0", "x1"], se), focus="x1", small_sample=False, recipes=[], columns={})
         for data in (frame, frame.assign(x1=frame.x1 * apart))
     )
-    assert near_["df"] == far["df"] == (59 if se == "cluster" else 297)
-    for one, other in zip(near_["coefs"], far["coefs"], strict=True):
+    assert alike["df"] == far["df"] == (59 if se == "cluster" else 297)
+    for one, other in zip(alike["coefs"], far["coefs"], strict=True):
         assert [other["t"], other["p"]] == pytest.approx([one["t"], one["p"]], rel=1e-9)
