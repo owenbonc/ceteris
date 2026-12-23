@@ -1,5 +1,5 @@
-"""The Wald F in exact rational arithmetic, and the designs it judges the engine's by. A float is an exact rational, so
-the reference sees the very numbers the engine does and has no rounding of its own."""
+"""Least squares and its tests in exact rational arithmetic, and the designs they judge the engine's by. A float is an
+exact rational, so the reference sees the very numbers the engine does and has no rounding of its own."""
 
 from collections.abc import Iterator
 from fractions import Fraction
@@ -18,6 +18,12 @@ class Design(NamedTuple):
     restrictions: np.ndarray  # on the constant's coefficient, then each regressor's
     values: np.ndarray
     spread: float  # the outcome's SD over the smallest residual SD a tested effect rests on
+
+    @property
+    def difficulty(self) -> float:
+        """The condition number of the regressors, centered and scaled, times spread."""
+        centered = self.x - self.x.mean(axis=0)
+        return np.linalg.cond(centered / np.linalg.norm(centered, axis=0)) * self.spread
 
 
 def _integers(columns: np.ndarray) -> tuple[np.ndarray, list[int]]:
@@ -46,8 +52,15 @@ def _solve(a: np.ndarray, b: np.ndarray) -> tuple[Fraction, np.ndarray | None]:
     return determinant, np.array([row[k:] for row in m], dtype=object)
 
 
+def _r2(y: np.ndarray, x: np.ndarray) -> Fraction | None:
+    """R-squared of whole numbers y on x, the constant first; None when y never varies."""
+    total = Fraction(int(y @ y)) - Fraction(int(y.sum()) ** 2, len(y))
+    _, b = _solve(x.T @ x, (x.T @ y)[:, None])
+    return 1 - (int(y @ y) - b[:, 0] @ (x.T @ y)) / total if total else None
+
+
 class Exact:
-    """A design's exact fit, whose Wald F under each SE type f gives."""
+    """A design's exact fit, whose Wald F under each SE type f gives; estimates and variances give each restriction's own."""
 
     def __init__(self, design: Design) -> None:
         # Whole numbers throughout: the constant's column and every power of two divide out of the F.
@@ -57,13 +70,15 @@ class Exact:
             [*(Fraction(float(v)) * s for v, s in zip(row, scales, strict=True)), Fraction(float(value)) * unit]
             for row, value in zip(design.restrictions, design.values, strict=True)
         ]
-        rows = np.array([[int(v * max(w.denominator for w in row)) for v in row] for row in rows], dtype=object)
+        whole = [max(v.denominator for v in row) for row in rows]
+        rows = np.array([[int(v * scale) for v in row] for row, scale in zip(rows, whole, strict=True)], dtype=object)
         r, target = rows[:, :-1], rows[:, -1]
         determinant, inverse = _solve(x.T @ x, np.eye(x.shape[1], dtype=object))
         self.det = int(determinant)
         assert self.det, "the design is exactly collinear"
         adjugate = np.array([[int(v * self.det) for v in row] for row in inverse], dtype=object)
-        self.groups = design.groups
+        self.groups, self.x, self.y, self.inverse = design.groups, x, y[:, 0], inverse
+        self.units = np.array([Fraction(unit * scale) for scale in whole], dtype=object)
         self.n, self.k, self.q = *x.shape, len(r)
         b = adjugate @ (x.T @ y)
         # Each below is its value times det.
@@ -92,6 +107,47 @@ class Exact:
             shares = np.array([Fraction(det, int(spare)) ** power for spare in self.spare], dtype=object)
             return scores.T @ (scores * shares[:, None]) * scale
         return scores.T @ scores * scale
+
+    def estimates(self) -> np.ndarray:
+        """Each restriction's combination of the coefficients less its value."""
+        return self.gap * Fraction(1, self.det) / self.units
+
+    def variances(self, se: str) -> np.ndarray | None:
+        covariance = self.covariance(se)
+        return None if covariance is None else covariance.diagonal() / self.units**2
+
+    def r2(self) -> Fraction:
+        return _r2(self.y, self.x)
+
+    def leverage(self) -> np.ndarray:
+        return 1 - self.spare * Fraction(1, self.det)
+
+    def vifs(self) -> np.ndarray:
+        """Each regressor's."""
+        squares = np.array([Fraction(int(c @ c)) - Fraction(int(c.sum()) ** 2, self.n) for c in self.x.T], dtype=object)
+        return (squares * self.inverse.diagonal())[1:]
+
+    def influence(self) -> tuple[np.ndarray, np.ndarray]:
+        """Cook's distance and the square of the studentized residual estimated without the row, for each row; no
+        leverage may be 1."""
+        spare, df = self.spare * Fraction(1, self.det), self.n - self.k
+        squares = self.residuals**2 * Fraction(1, self.det**2)
+        ssr, scaled = squares.sum(), squares / spare
+        others = (ssr - scaled) / (df - 1)
+        return scaled * (1 - spare) / spare / (self.k * ssr / df), scaled / others
+
+    def breusch_pagan(self) -> Fraction | None:
+        """n times the R-squared of the squared residuals on the regressors; None when they never vary."""
+        r2 = _r2(self.residuals**2, self.x)
+        return None if r2 is None else self.n * r2
+
+    def white(self) -> tuple[int, Fraction | None]:
+        """How many of the fitted values and their square add something beyond the constant, and n times the R-squared
+        of the squared residuals on those; None when there is none or the squared residuals never vary."""
+        fitted = self.y * self.det - self.residuals
+        adds = min(len(set(fitted)) - 1, 2)
+        r2 = _r2(self.residuals**2, np.column_stack([fitted**power for power in range(adds + 1)])) if adds else None
+        return adds, None if r2 is None else self.n * r2
 
     def f(self, se: str) -> float | None:
         """None when there is no F: the covariance is singular, or isn't defined."""

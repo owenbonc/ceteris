@@ -259,6 +259,39 @@ def test_whites_special_form_matches_its_auxiliary_regression_and_wooldridge_exa
     printed(result["p"], ".178")
 
 
+def test_white_on_one_dummy_is_breusch_pagan_with_one_degree_of_freedom(wage1):
+    """The fitted values take two values, so their square adds nothing to them."""
+    model = {"outcome": "wage", "regressors": ["female"], "se": "HC1"}
+    white, pagan = (diagnostic_test(wage1, model, kind, small_sample=False) for kind in ("white", "breuschPagan"))
+    assert white["df"] == pagan["df"] == [1]
+    close([white["statistic"], white["p"]], [pagan["statistic"], pagan["p"]])
+    fit = native(wage1, "wage", ["female"], "classical")
+    lm, p, _, _ = het_breuschpagan(fit.resid, fit.model.exog)
+    close([white["statistic"], white["p"]], [lm, p])
+
+
+def test_white_on_three_fitted_values_keeps_two_degrees_of_freedom():
+    frame = region_dummies()
+    frame = frame[frame.d3 == 0]
+    model = {"outcome": "y", "regressors": ["d1", "d2"], "se": "HC1"}
+    result = diagnostic_test(frame, model, "white", small_sample=False)
+    # Three groups' fitted values and their square span what the groups' dummies do.
+    pagan = diagnostic_test(frame, model, "breuschPagan", small_sample=False)
+    assert result["df"] == [2]
+    close([result["statistic"], result["p"]], [pagan["statistic"], pagan["p"]])
+
+
+def test_white_is_refused_when_the_fitted_values_are_all_the_same():
+    frame = pd.DataFrame({"x": np.tile([0.0, 0.0, 1.0, 1.0], 20), "y": np.tile([0.1, 0.7, 0.2, 0.6], 20)})
+    with pytest.raises(EngineError) as raised:
+        diagnostic_test(frame, {"outcome": "y", "regressors": ["x"], "se": "HC1"}, "white", small_sample=False)
+    assert raised.value.kind == "no-test"
+    assert raised.value.message == (
+        "White's test asks whether the squared residuals change with the fitted values. Here the fitted values are all "
+        "the same, so there is nothing to compare. That isn't a fault in the model."
+    )
+
+
 def test_jarque_bera_matches_native_statsmodels(wage):
     result = diagnostic_test(wage, spec(), "jarqueBera", small_sample=False)
     statistic, p, _, _ = jarque_bera(native(wage, "lwage", EXAMPLE_76, "classical").resid)

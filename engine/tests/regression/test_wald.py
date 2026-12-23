@@ -9,7 +9,6 @@ import pytest
 from exact import SE_TYPES, Design, Exact, designs
 
 from ceteris_engine import EngineError
-from ceteris_engine.export import export_python
 from ceteris_engine.regression.estimate import estimate, ols, wald
 
 # Every F given is this close to the exact one: relative, or absolute for an F below 1.
@@ -33,10 +32,8 @@ def judged() -> list[Judged]:
     cases = []
     for design in designs(EACH):
         exact = Exact(design)
-        centered = design.x - design.x.mean(axis=0)
-        difficulty = np.linalg.cond(centered / np.linalg.norm(centered, axis=0)) * design.spread
         spare = min(int(v) / exact.det for v in exact.spare)
-        cases += [Judged(design, se, exact.f(se), difficulty, spare) for se in SE_TYPES]
+        cases += [Judged(design, se, exact.f(se), design.difficulty, spare) for se in SE_TYPES]
     return cases
 
 
@@ -53,15 +50,6 @@ def engine_f(case: Judged) -> float | None:
 
 def _exog(design: Design) -> np.ndarray:
     return np.column_stack([np.ones(len(design.y)), design.x])
-
-
-@pytest.fixture(scope="module")
-def script() -> dict:
-    """The names an exported script defines before its first run."""
-    empty = {"name": "p", "datasets": [], "threads": [], "runs": [], "pipelines": {}, "recipes": {}}
-    names = {"__file__": __file__, "__name__": "analysis"}
-    exec(compile(export_python(empty), "analysis.py", "exec"), names)
-    return names
 
 
 @pytest.fixture(scope="module", params=["engine", "script"])
