@@ -140,6 +140,19 @@ def test_a_t_test_is_refused_when_any_se_it_shows_cant_be_given(se, small_sample
     assert ask("runTest", frame, se, small_sample=small_sample, test=test)["result"]["statistic"] > 1
 
 
+def test_a_t_test_of_two_groups_with_the_same_fixed_outcome_is_refused_like_the_joint_test_of_it():
+    """75 people in three groups, a 0/1 outcome that is 1 for everyone in the base group and in d1's."""
+    rng = np.random.default_rng(7)
+    group = np.repeat(np.arange(3), 25)
+    for _ in range(SAMPLES):
+        frame = pd.DataFrame({"d1": (group == 1) * 1, "d2": (group == 2) * 1})
+        frame["y"] = ((group < 2) | (rng.random(75) < 0.4)) * 1
+        linear = {"kind": "linear", "combination": [{"term": "d1", "weight": 1}], "value": 0}
+        for test in (linear, {"kind": "joint", "terms": ["d1"]}):
+            answer = ask("runTest", frame, "HC1", regressors=["d1", "d2"], test=test)
+            assert not answer["ok"] and answer["error"]["kind"] == "no-test", answer
+
+
 @pytest.mark.parametrize(
     ("se", "small_sample", "why"), [("HC1", False, "HC1"), ("HC1", True, "HC3"), ("classical", True, "HC3")]
 )
