@@ -18,8 +18,8 @@ import type {
 } from '@ceteris/contracts';
 import type { EstimateResult, HelperResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
 import { columnName, columnRecipes, datasetColumns, datasetOf, hiddenFrom, sameValue, variableName, type BuiltColumn } from '@ceteris/project';
-import { EngineError, type EngineClient } from './client';
-import { helperTerms, helperView, runView, testTerms, testView, visibility } from './mask';
+import { EngineError, type EngineClient, type EngineFailure } from './client';
+import { helperTerms, helperView, runView, testTerms, testView, visibility, withholds } from './mask';
 
 /** Requests whose results rule 5 can hide go through estimate, test and helper instead. */
 export type OpenRequest = Exclude<RequestType, 'estimate' | 'runTest' | 'helper'>;
@@ -150,7 +150,7 @@ export class Bridge {
         result = await this.#runTest(held.context, test, listed);
       } catch (error) {
         // Why a hidden test was refused can depend on the outcome, so until the look it reads as withheld (rule 5).
-        if (!refusedAs(error, 'bad-request')) throw error;
+        if (!isRefusal(error)) throw error;
         const view = masked({ test: test.kind, unavailable: error.message });
         if (view.state === 'shown') throw error;
         this.#refused.add(view);
@@ -176,16 +176,23 @@ export class Bridge {
     const session = this.#session;
     const context = contextOf(project, runId);
     const held = await this.#hold(context, session);
+    const hidden = await this.#hidden(context, session);
+    const terms = helperTerms(helper);
     const recipes = context.recipesNow;
     const key = JSON.stringify([helper, recipes]);
     let result = held.helpers.get(key);
     if (!result) {
-      result = await this.#options.engine.request('helper', { ...keyed(held.context), helper, recipes });
+      try {
+        result = await this.#options.engine.request('helper', { ...keyed(held.context), helper, recipes });
+      } catch (error) {
+        // As with a test: why a hidden helper was refused can state its numbers (rule 5).
+        if (isRefusal(error) && withholds(terms, this.#visibility(context), hidden)) return { state: 'withheld', kind: helper.kind, terms };
+        throw error;
+      }
       this.#live(session);
       held.helpers.set(key, result);
     }
-    const hidden = await this.#hidden(context, session);
-    return helperView(helperTerms(helper), this.#visibility(context), result, hidden);
+    return helperView(terms, this.#visibility(context), result, hidden);
   }
 
   /** Rule 5's hidden set for the run, the one its views mask, which no picker or control list outside Result offers. */
@@ -298,4 +305,7 @@ function keyed({ run, key, smallSample }: RunContext) {
   return { key, spec: run.spec, smallSample };
 }
 
+// Failures of the engine itself, which show whatever is hidden: every other kind refuses the question asked, and says why.
+const faults: ReadonlySet<EngineFailure['kind']> = new Set(['internal', 'cancelled', 'missing-dataset', 'missing-pipeline']);
+const isRefusal = (error: unknown): error is EngineError => error instanceof EngineError && !faults.has(error.failure.kind);
 const refusedAs = (error: unknown, kind: 'no-test' | 'bad-request'): error is EngineError => error instanceof EngineError && error.failure.kind === kind;

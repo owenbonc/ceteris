@@ -86,14 +86,15 @@ export function helperTerms(helper: HelperRequest): string[] {
   }
 }
 
-const involves = (terms: string[], hidden: Set<string>) => terms.some((term) => hidden.has(term));
+/** Whether rule 5 keeps back everything about these terms, a refusal's reason included. */
+export const withholds = (terms: string[], state: Visibility, hidden: Set<string>) => state !== 'revealed' && terms.some((term) => hidden.has(term));
 
 export function testView(terms: string[], state: Visibility, result: TestResult, hidden: Set<string>): TestView {
-  if (state === 'revealed' || !involves(terms, hidden)) return { state: 'shown', ...result, ...('unavailable' in result && { terms }) };
-  return { state: 'withheld', test: result.test, terms };
+  if (withholds(terms, state, hidden)) return { state: 'withheld', test: result.test, terms };
+  return { state: 'shown', ...result, ...('unavailable' in result && { terms }) };
 }
 
 export function helperView(terms: string[], state: Visibility, result: HelperResult, hidden: Set<string>): HelperView {
-  if (state === 'revealed' || !involves(terms, hidden)) return { state: 'shown', ...result };
-  return { state: 'withheld', kind: result.kind, terms };
+  if (withholds(terms, state, hidden)) return { state: 'withheld', kind: result.kind, terms };
+  return { state: 'shown', ...result };
 }
