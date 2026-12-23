@@ -15,10 +15,11 @@ from ceteris_engine.regression.wald import combined, wald_f
 # Every F given is this close to the exact one: relative, or absolute for an F below 1.
 TOLERANCE = 1e-5
 # The F is given whenever the exact one exists and the condition number of the regressors (centered and scaled) times
-# the ratio of the outcome's SD to the smallest residual SD is below this, on any number of rows.
+# the ratio of the outcome's SD to the smallest residual SD is below this, on any number of rows, unless the scores of a
+# few clusters nearly cancel.
 ENVELOPE = 1e7
-# And whenever Exact.f_difficulty is below this, which counts that the scores of a few clusters can nearly cancel: an SE
-# then stands for a residual SD far below the rows' own.
+# With those too, it is given whenever Exact.f_difficulty is below this: that counts that an SE then stands for a
+# residual SD far below the rows' own.
 FULL_ENVELOPE = 8e8
 # HC2 and HC3 divide by 1 less a row's leverage, and rounding grows with that. Once what ENVELOPE bounds, over 1 less
 # the largest leverage, passes LEANING, an F of theirs is within LEANING_TOLERANCE, not TOLERANCE, and once it passes
