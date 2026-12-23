@@ -186,6 +186,33 @@ def slopes_and_level(name: str, script: dict, y: np.ndarray, *regressors: np.nda
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
+def test_two_rows_mean_of_exactly_zero_is_given_as_zero_beside_a_large_group_far_from_them(script, name):
+    """The hardest exact zeros found on 3,000 rows: up to 23 times the measure of rounding, against a cut of 100."""
+    second = np.repeat([0.0, 1.0], [2, 2998])
+    for seed in range(100):
+        rng = np.random.default_rng(seed)
+        errors = rng.integers(1, 8, 1500).repeat(2) * np.tile([0.25, -0.25], 1500)
+        assert slopes_and_level(name, script, rng.integers(3, 2000) * second + errors, second)[0] == 0
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_groups_whose_outcome_is_one_figure_differ_by_exactly_zero_beside_a_group_a_million_away(script, name):
+    """Their rounding reaches three millionths of the classical SE, and an estimate is given as 0 below ten."""
+    for seed in range(100):
+        group = np.repeat(np.arange(4), np.random.default_rng(seed).integers(100, 500, 4).tolist())
+        y = np.where(group == 2, np.where(np.arange(len(group)) % 2, 1, -1), 0) + (group == 3) * 1e6
+        assert slopes_and_level(name, script, y, *((group == g) * 1.0 for g in (1, 2, 3)))[:2].tolist() == [0, 0]
+
+
+def slope(name: str, script: dict, y: np.ndarray, *regressors: np.ndarray) -> tuple[float, float | None]:
+    """The first regressor's estimate and its HC1 SE, None when the data can't give one."""
+    given = script if name == "script" else {"ols": ols, "combined": combined}
+    x = np.column_stack([np.ones(len(y)), *regressors])
+    (estimate,), (se,), (told,) = given["combined"](given["ols"](y, x, "HC1", None), np.eye(1, x.shape[1], k=1))
+    return float(estimate), float(se) if told else None
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
 def test_a_difference_a_double_can_hold_is_given_and_one_under_its_rounding_is_zero(script, name):
     """Two groups of 100, each row as far above its group's mean as the next is below."""
     second = np.repeat([0.0, 1.0], 100)
@@ -210,6 +237,62 @@ def test_an_estimate_of_exactly_zero_is_given_as_zero_on_200_000_rows_and_beside
         y = x + rng.integers(1, 8, 100).repeat(2) * np.tile([0.25, -0.25], 100)
         level, slope, other = slopes_and_level(name, script, y, x, copy)
         assert (level, other) == (0, 0) and slope == pytest.approx(1, abs=1e-3)  # its SE is about 1e5
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("ses", [3, 0.0005])
+def test_an_estimate_its_se_tells_from_zero_is_never_given_as_zero_however_far_another_group_spreads(script, ses, name):
+    """A million rows in three groups with SDs of 1, 1 and 3e8, each row as far above its group's mean as the next is
+    below."""
+    each = 333_334
+    group, sign = np.repeat(np.arange(3), each), np.tile([1.0, -1.0], 3 * each // 2)
+    se = (2 / each * 3 * each / (3 * each - 3)) ** 0.5
+    y = np.where(group == 2, 3e8, 1) * sign + np.where(group == 1, ses * se, 0)
+    estimate, given = slope(name, script, y, (group == 1) * 1.0, (group == 2) * 1.0)
+    assert (estimate, given) == (pytest.approx(ses * se, abs=TOLERANCE * se), pytest.approx(se, rel=TOLERANCE))
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_near_copys_real_estimates_are_never_given_as_zero(script, name):
+    rng = np.random.default_rng(5)
+    x = rng.normal(size=200)
+    x = np.column_stack([x, x + 1e-10 * rng.normal(size=200)])
+    y = x[:, 0] + 0.001 * rng.normal(size=200)
+    exact = Exact(Design("copy", y, x, np.arange(200), np.eye(2, 3, k=1), np.zeros(2), 1.0))
+    found, ses = slopes_and_level(name, script, y, *x.T)[1:], np.sqrt(exact.variances("classical").astype(float))
+    assert np.abs(found).min() > 1e5
+    assert found == pytest.approx(exact.estimates().astype(float), abs=TOLERANCE * ses.min())
+
+
+def t_test(name: str, script: dict, frame: pd.DataFrame, term: str, weight: float, value: float) -> dict:
+    """The t test under HC1, with HC3's beside it, that weight times term's coefficient equals value."""
+    if name == "engine":
+        test = {"kind": "linear", "combination": [{"term": term, "weight": weight}], "value": value}
+        return restriction_test(frame, spec(["x0", "x1"], "HC1"), test, small_sample=True)
+    return script["linear"](script["fit"](frame, "y", ["x0", "x1"], "HC1", small_sample=True), [(term, weight)], value)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("level", [0, 1000])
+def test_a_combination_that_equals_the_value_it_is_tested_against_has_a_t_of_exactly_zero(script, name, level):
+    """Three groups whose means are typed to a decimal, each row as far above its group's as the next is below."""
+    wrong = []
+    for seed in range(40):
+        rng = np.random.default_rng(seed)
+        base, first, second = rng.integers(1, 100, 3) / 10
+        group, errors = np.repeat(np.arange(3), 40), rng.integers(1, 8, 60).repeat(2) * np.tile([0.25, -0.25], 60)
+        x0, x1 = (group == 1) * 1.0, (group == 2) * 1.0
+        frame = pd.DataFrame({"x0": x0, "x1": x1, "y": level + base + first * x0 + second * x1 + errors})
+        for term, value in (("const", level + base), ("x0", first)):
+            for weight in (1, -1):
+                result = t_test(name, script, frame, term, weight, weight * value)
+                for column in (result, result["hc3"], result["classical"]):
+                    if (str(column["statistic"]), column["p"]) != ("0.0", 1):
+                        wrong.append((seed, term, value, weight, column))
+                se = 1 / abs(t_test(name, script, frame, term, weight, weight * value + 1)["statistic"])
+                near = t_test(name, script, frame, term, weight, weight * value - se / 1000)["statistic"]
+                assert near == pytest.approx(0.001, rel=1e-4)
+    assert not wrong, (len(wrong), wrong[:3])
 
 
 def test_a_sound_se_inside_the_envelope_is_never_left_out(answers):

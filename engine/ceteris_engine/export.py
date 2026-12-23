@@ -45,7 +45,6 @@ from .regression.wald import (
 )
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
-# The engine's fit and its rules, which the script carries as they stand.
 _RULE = [orthonormal, Ols, ols, scored, sound, combined, wald_f, adds, powers_of_fitted, with_powers, white_regressors]
 _RULE += [lm_statistic, no_f, no_se]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
@@ -415,10 +414,10 @@ def linear(run, combination, value, direction=None):
     rows, values = matrix(run, [(combination, value)])
 
     def t(fit, one_sided):
-        (estimate,), (se,), (given,) = combined(fit, rows)
+        (gap,), (se,), (given,) = combined(fit, rows, values)
         if not given:
             raise NoTest(no_se(fit.se))
-        statistic = (estimate - values[0]) / se
+        statistic = gap / se
         result = {"statistic": float(statistic), "p": float(two_sided(statistic, fit.df))}
         if one_sided and direction is not None:
             tail = stats.t.sf if direction == "+" else stats.t.cdf

@@ -139,9 +139,11 @@ def sound(fit: Ols, turned: np.ndarray, smallest: float) -> bool:
     return bool(fit.rounding * carried.max() < 0.01 * smallest)
 
 
-def combined(fit: Ols, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Each row of weights @ coefficients, exactly 0 when it is smaller than its own rounding, its SE under fit's SEs,
-    and whether the data can give that SE."""
+def combined(
+    fit: Ols, weights: np.ndarray, values: np.ndarray | None = None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Each row of weights @ coefficients less its value (zeros when None), exactly 0 when that is smaller than its own
+    rounding and next to nothing beside its SE, its SE under fit's SEs, and whether the data can give that SE."""
     # An infinite weight gives an undefined number, which no answer carries (section 8), rather than an exception.
     turned = solve_triangular(fit.triangle, weights.T, trans="T", check_finite=False)
     lengths = np.linalg.norm(turned, axis=0)
@@ -151,20 +153,22 @@ def combined(fit: Ols, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.
     ses = np.sqrt(correction) * smallest * lengths
     # An SE too large for a number isn't one the data can't give: the answer is refused for it, with its own advice.
     given = np.array([sound(fit, unit[:, [i]], least) for i, least in enumerate(smallest)]) | ~np.isfinite(ses)
-    estimates = turned.T @ fit.effects + weights[:, 0] * fit.level
-    # An estimate that is exactly zero is computed as rounding, whose sign means nothing: up to about eight times this
-    # measure over two thousand rows and fifty times over a million (measured in Pyodide). Below a hundred times it, an
-    # estimate is given as 0. The smallest real one seen inside sound's envelope was over a thousand times that cut, but
-    # for effects built to be next to nothing; far outside the envelope a near copy's can be given as 0.
+    estimates = turned.T @ fit.effects + weights[:, 0] * fit.level - (0 if values is None else values)
+    # An estimate that is exactly zero is computed as rounding, whose sign means nothing. In Pyodide that reaches a
+    # quarter of the cut, a hundred times this measure, over two thousand rows and all of it over a hundred thousand,
+    # and now and then passes it from two hundred thousand. A real one can be that small beside a long outcome, so to be
+    # given as 0 it must also be under a hundred-thousandth of its SE, or of the classical one where the data can't give
+    # its own: that moves no p by 1e-5.
     rounding = np.finfo(float).eps * (fit.condition + np.sqrt(len(fit.x))) * fit.length * lengths
-    return np.where(np.abs(estimates) < 100 * rounding, 0, estimates), ses, given
+    classical = np.linalg.norm(fit.residuals) / np.sqrt(np.subtract(*fit.x.shape)) * lengths
+    least = np.minimum(100 * rounding, 1e-5 * np.where(given, ses, classical))
+    return np.where(np.abs(estimates) < least, 0, estimates), ses, given
 
 
 def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None) -> float | None:
     """The Wald F that restrictions @ coefficients equal values (zeros when None) under fit's SEs, or None when the
     data can't give it."""
     q = len(restrictions)
-    # The F is the same for any restrictions that say the same thing, so it is taken on orthonormal ones.
     turned, mix = np.linalg.qr(solve_triangular(fit.triangle, restrictions.T, trans="T"))
     target = (np.zeros(q) if values is None else values) - restrictions[:, 0] * fit.level
     gap = turned.T @ fit.effects - solve_triangular(mix, target, trans="T")
@@ -321,5 +325,5 @@ def no_se(se: str) -> str:
     return (
         f"There is no {se} SE, because the outcome doesn't vary in the rows that decide the estimate, as when a 0/1 "
         "outcome is the same for everyone in the base group and in the group a dummy marks, or because "
-        f"{others}."
+        f"{others}{' or one row alone decides the estimate' if se in ('HC2', 'HC3') else ''}."
     )

@@ -106,10 +106,10 @@ def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None) ->
     hypothesis = _written(restriction)
 
     def t(fit: Ols, *, one_sided: bool) -> dict:
-        (estimate,), (se,), (given,) = combined(fit, matrix)
+        (gap,), (se,), (given,) = combined(fit, matrix, values)
         if not given:
             raise EngineError("no-test", no_se(fit.se))
-        statistic = (estimate - values[0]) / se
+        statistic = gap / se
         result = {"statistic": float(statistic), "p": float(two_sided(statistic, fit.df))}
         if one_sided and direction is not None:
             tail = stats.t.sf if direction == "+" else stats.t.cdf
