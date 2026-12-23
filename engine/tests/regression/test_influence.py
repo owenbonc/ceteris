@@ -15,7 +15,7 @@ from statsmodels.stats.stattools import jarque_bera
 from test_wald import ENVELOPE, TOLERANCE
 
 from ceteris_engine import EngineError
-from ceteris_engine.regression.diagnose import _missed, _without, diagnose
+from ceteris_engine.regression.diagnose import _missed, _without, diagnose, diagnostic_test
 
 EXACT = "the model fits every other row exactly, within rounding"
 UNSURE = "rounding leaves it unsure how far the model is from fitting every other row exactly"
@@ -302,6 +302,19 @@ def test_the_plotted_residuals_agree_with_cooks_distance_however_near_the_copies
     assert len(y) == 13 and np.abs(x[:, 1] - x[:, 0]).max() < 1.5e-11
     assert max(plotted_off(result, fit, y).values()) < 1e-9
     assert result["cooks"] == pytest.approx(fit.influence()[0], abs=1e-9)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_jarque_bera_agrees_with_the_skewness_and_kurtosis_beside_it_however_near_the_copies(script, name):
+    y, x = thirteen_rows()
+    frame, model = pd.DataFrame(x, columns=["x0", "x1"]).assign(y=y), {"outcome": "y", "regressors": ["x0", "x1"]}
+    if name == "script":
+        result = script["normality"](script["fit"](frame, **model, se="classical"))
+    else:
+        result = diagnostic_test(frame, model | {"se": "classical"}, "jarqueBera", small_sample=False)
+    statistic, p, _, _ = jarque_bera(misfit(exact(y, x)[0], y))
+    assert statistic == pytest.approx(7.914776, abs=1e-6)
+    assert (result["statistic"], result["p"]) == pytest.approx((statistic, p), rel=1e-9)
 
 
 @pytest.mark.parametrize(("far", "size"), [((0, 1.4), (-10, -7)), ((2.5, 3.9), (-8, -6))])

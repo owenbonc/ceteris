@@ -118,7 +118,8 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
     if kind == "reset":
         result = _reset(s, spec["se"], hc3)
     elif kind == "jarqueBera":
-        statistic, p, _, _ = jarque_bera(s.classical.residuals)
+        corrected, _ = _corrected(s.classical, s.endog.to_numpy(), np.linalg.norm(s.classical.residuals))
+        statistic, p, _, _ = jarque_bera(corrected.residuals)
         result = {"statistic": float(statistic), "df": [2], "p": float(p)}
     else:
         regressors, refused = white_regressors(s.classical) if kind == "white" else (s.classical.x, None)
@@ -144,6 +145,7 @@ def _vifs(x: np.ndarray) -> np.ndarray:
     return ((triangle[1:] ** 2).sum(axis=0) * (inverse**2).sum(axis=1))[1:]
 
 
+# export.py writes _missed and _corrected into the exported script, whose Jarque-Bera test takes the same residuals.
 def _missed(x: np.ndarray, basis: np.ndarray, triangle: np.ndarray) -> np.ndarray:
     """x less basis @ triangle, rounded only once."""
     rows = np.column_stack([x, -basis]).tolist()
