@@ -19,7 +19,7 @@ from exact import (
     nearly_level_designs,
 )
 from scipy import stats
-from test_wald import EACH, ENVELOPE, TOLERANCE
+from test_wald import EACH, ENVELOPE, FULL_ENVELOPE, TOLERANCE
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
@@ -383,6 +383,11 @@ def test_white_on_exactly_two_fitted_values_has_one_degree_of_freedom(whites, sc
     assert [found and found["df"] for found in answers] == [[1]] * len(two)
 
 
+# RESET's F under classical SEs is given whenever the first number of Exact.reset_difficulty is below this and the
+# second is inside FULL_ENVELOPE.
+RESET_ENVELOPE = 8e9
+
+
 @pytest.mark.parametrize("name", ["engine", "script"])
 def test_every_reset_given_is_the_exact_one_and_a_refusal_says_truly_what_the_powers_add(whites, script, name):
     wrong, seen = [], {"given": 0, "neither": 0, "only one": 0, "unsure": 0}
@@ -395,6 +400,8 @@ def test_every_reset_given_is_the_exact_one_and_a_refusal_says_truly_what_the_po
         if found is not None:
             seen["given"] += 1
             good = adds == 2 and abs(found["statistic"] - exact) <= TOLERANCE * max(exact, 1)
+        elif adds == 2 and np.less(case.exact.reset_difficulty(case.design), (RESET_ENVELOPE, FULL_ENVELOPE)).all():
+            good = False
         else:
             said = next((words for words in ("neither", "only one", "unsure") if words in why), None)
             if said:

@@ -195,15 +195,32 @@ class Exact:
         return 2, float((full - self.r2()) / 2 / ((1 - full) / (self.n - self.k - 2)))
 
     def f_difficulty(self, se: str, design: Design) -> float:
-        """The condition number times the outcome's length, over the smallest residual SD that the SEs of the tested
-        effects, or of any combination of them, stand for, small-sample corrections aside: what the F rests on. The
-        F must exist, and se be robust or clustered."""
-        clusters = len(np.unique(self.groups))
-        correction = Fraction(clusters * (self.n - 1), (clusters - 1) * (self.n - self.k)) if se == "cluster" else 1
-        covariance = self.covariance("HC0" if se == "HC1" else se) / correction
-        _, shares = _solve(covariance, self.middle * Fraction(1, self.det))
+        """The condition number times the ratio of the outcome's SD to the smallest residual SD that the SEs of the
+        tested effects, or of any combination of them, stand for, small-sample corrections aside: what the F rests on.
+        The F must exist."""
+        n, k, clusters = self.n, self.k, len(np.unique(self.groups))
+        correction = Fraction(n, n - k) if se in ("classical", "HC1") else 1
+        if se == "cluster":
+            correction = Fraction(clusters * (n - 1), (clusters - 1) * (n - k))
+        _, shares = _solve(self.covariance(se) / correction, self.middle * Fraction(1, self.det))
         # The largest of the inverse variances is at most their sum.
-        return design.condition * self.y.astype(float).std() * (self.n * float(shares.trace())) ** 0.5
+        return design.condition * self.y.astype(float).std() * float(shares.trace()) ** 0.5
+
+    def reset_difficulty(self, design: Design) -> tuple[float, float]:
+        """What RESET's classical F rests on when the fitted values' square and cube both add something. The condition
+        number times the outcome's SD over the fitted values', over the share of their length that the two, or any
+        combination of them, add to the model. And f_difficulty once they are in it."""
+        fitted = self.n * self.fitted() - int(self.fitted().sum())
+        powers = np.column_stack([fitted**2, fitted**3])
+        cross, whole = self.x.T @ powers, powers.T @ powers
+        _, shares = _solve(whole - cross.T @ self.inverse @ cross, np.diag(whole.diagonal()))
+        # The largest of the inverse squared shares is at most their sum.
+        own = design.condition * (float(shares.trace()) / float(self.r2())) ** 0.5
+        largest = max(abs(fitted))
+        z = np.array([v / largest for v in fitted])
+        fuller = design._replace(x=np.column_stack([design.x, z**2, z**3]))
+        left = 1 - _r2(self.y, np.column_stack([self.x, *(self.fitted() ** power for power in (2, 3))]))
+        return own, fuller.condition * float(left) ** -0.5
 
     def f(self, se: str) -> float | None:
         """None when there is no F: the covariance is singular, or isn't defined."""
@@ -539,6 +556,6 @@ def few_cluster_designs(each: int) -> Iterator[Design]:
     for _ in range(each):
         clusters, n = rng.integers(3, 5), rng.integers(100, 1000)
         x = rng.normal(size=(n, clusters - 1))
-        x[:, 1] = x[:, 0] + 10.0 ** rng.uniform(-7, -4) * x[:, 1]
+        x[:, 1] = x[:, 0] + 10.0 ** rng.uniform(-10, -6) * x[:, 1]
         design = _regress(rng, "few clusters", x, 1, 0)
         yield design._replace(groups=np.arange(n) % clusters)

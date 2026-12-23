@@ -15,17 +15,17 @@ from ceteris_engine.regression.wald import combined, wald_f
 # Every F given is this close to the exact one: relative, or absolute for an F below 1.
 TOLERANCE = 1e-5
 # The F is given whenever the exact one exists and the condition number of the regressors (centered and scaled) times
-# the ratio of the outcome's SD to the smallest residual SD is below this, within ROBUST_ENVELOPE.
+# the ratio of the outcome's SD to the smallest residual SD is below this, on any number of rows.
 ENVELOPE = 1e7
+# And whenever Exact.f_difficulty is below this, which counts that the scores of a few clusters can nearly cancel: an SE
+# then stands for a residual SD far below the rows' own.
+FULL_ENVELOPE = 8e8
 # HC2 and HC3 divide by 1 less a row's leverage, and rounding grows with that. Once what ENVELOPE bounds, over 1 less
 # the largest leverage, passes LEANING, an F of theirs is within LEANING_TOLERANCE, not TOLERANCE, and once it passes
 # LEANING_ENVELOPE one that exists may be left out.
 LEANING = 1e10
 LEANING_TOLERANCE = 1e-4
 LEANING_ENVELOPE = 1e11
-# Under robust and clustered SEs an F is owed only while Exact.f_difficulty is below this. That grows with the square
-# root of the rows, so ENVELOPE holds on up to 100,000 of them, and where the scores of a few clusters nearly cancel.
-ROBUST_ENVELOPE = 4e9
 EACH = 60  # designs a family
 
 
@@ -105,9 +105,9 @@ def test_a_sound_f_inside_the_envelope_is_never_left_out(answers):
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_with_few_clusters_every_f_is_the_exact_one_and_one_inside_the_robust_envelope_is_never_left_out(script, name):
+def test_with_few_clusters_every_f_is_the_exact_one_and_one_inside_the_full_envelope_is_never_left_out(script, name):
     given = script if name == "script" else {"ols": ols, "wald_f": wald_f}
-    wrong, beyond = [], []
+    wrong, refused = [], 0
     for design in few_cluster_designs(500):
         exact = Exact(design)
         f, exact_f = (
@@ -117,27 +117,39 @@ def test_with_few_clusters_every_f_is_the_exact_one_and_one_inside_the_robust_en
             exact.f("cluster"),
         )
         difficulty = exact.f_difficulty("cluster", design)
-        if f is None:
-            beyond.append(design.difficulty)
-        if difficulty < ROBUST_ENVELOPE if f is None else abs(f - exact_f) > TOLERANCE * max(exact_f, 1):
+        refused += f is None
+        if difficulty < FULL_ENVELOPE if f is None else abs(f - exact_f) > TOLERANCE * max(exact_f, 1):
             wrong.append((f, exact_f, difficulty, design.difficulty))
-    assert min(beyond) < ENVELOPE  # what ENVELOPE leaves out
+    assert 20 < refused < 480
     assert not wrong, (len(wrong), wrong[:3])
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-@pytest.mark.parametrize(("rows", "difficulty"), [(100_000, ENVELOPE), (1_000_000, ROBUST_ENVELOPE / 1000)])
-def test_a_sound_f_of_many_rows_is_given_up_to_a_difficulty_that_falls_with_their_square_root(
-    script, name, rows, difficulty
-):
+def test_a_sound_f_of_a_million_rows_is_given_up_to_the_envelope(script, name):
     given = script if name == "script" else {"ols": ols, "wald_f": wald_f}
     rng = np.random.default_rng(1)
-    a, b, y = rng.normal(size=(3, rows))
-    x = np.column_stack([np.ones(rows), a, a + 2.1 / difficulty * b])
-    for se in ("HC1", "HC3", "cluster"):
-        fit = given["ols"](y, x, se, np.arange(rows) // 10)
-        assert 0.9 * difficulty < fit.condition < difficulty
+    a, b, y = rng.normal(size=(3, 1_000_000))
+    x = np.column_stack([np.ones(len(y)), a, a + 2.1 / ENVELOPE * b])
+    for se in ("classical", "HC1", "HC3", "cluster"):
+        fit = given["ols"](y, x, se, np.arange(len(y)) // 10)
+        assert 0.9 * ENVELOPE < fit.condition < ENVELOPE
         assert given["wald_f"](fit, np.eye(3)[1:]) is not None, se
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("se", ["classical", "HC1"])
+def test_rounding_never_grows_with_the_rows_of_a_raw_year_and_its_powers(script, name, se):
+    """200,000 rows over the six years from 1980: their square and cube are nearly collinear, and the same model on the
+    centered year is not."""
+    given = script if name == "script" else {"ols": ols, "wald_f": wald_f}
+    year = np.sort(1980.0 + np.arange(200_000) % 6)
+    y = np.random.default_rng(13).normal(size=len(year))
+
+    def f(year: np.ndarray) -> float:
+        fit = given["ols"](y, np.column_stack([year**power for power in range(4)]), se, None)
+        return given["wald_f"](fit, np.eye(4)[3:])
+
+    assert f(year) == pytest.approx(f(year - 1982.5), rel=1e-6)
 
 
 def test_no_f_is_ever_infinite_or_undefined(answers):

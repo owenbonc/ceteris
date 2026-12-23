@@ -35,7 +35,7 @@ PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
 # something and up to where it adds nothing, up to where squared residuals vary by rounding alone and how small a share
 # of them that must be, and the 4 significant figures it prints.
 GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05", "0.01"}
-GENERATOR |= {"1e-8", "1e-6", "1e-5", "1e-4", "1e-3", "30", "4e6", "5e6", "1e7", "4e9", "1e10", "1e11"}
+GENERATOR |= {"1e-8", "1e-6", "1e-5", "1e-4", "1e-3", "50", "2e-7", "5e5", "5e6", "8e8", "1024", "1e10", "1e11"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 
