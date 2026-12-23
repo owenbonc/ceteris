@@ -31,14 +31,14 @@ PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
 # The numbers the generator writes itself, beyond the project's, the pinned versions and its counters: the small-sample
 # rule and its citation, the encodings, datetime64, the powers RESET adds, the MDE's factor, power, size and percent,
 # the conclusion's 5 percent level, the leverage that is 1 within rounding, the rows to a block of its QR, the rounding
-# that Jarque-Bera's residuals are corrected from, the most an F may carry (HC2 and HC3 have their own), how close that
-# keeps it, up to how much of it and on how many rows, the envelopes it is always given in, how far above rounding a
-# power adds something and up to where it adds nothing, up to where squared residuals vary by rounding alone, how small
-# a share of them that must be and the level it is refused from, a missing-value code, and the 4 significant figures it
-# prints.
+# that Jarque-Bera's residuals are corrected from and the leverage that counts in it, the most an F may carry (HC2 and
+# HC3 have their own), how close that keeps it, up to how much of it and on how many rows, the envelopes it is always
+# given in, how far above rounding a power adds something and up to where it adds nothing, up to where squared residuals
+# vary by rounding alone, how small a share of them that must be and the level it is refused from, a missing-value code,
+# and the 4 significant figures it prints.
 GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05"}
 GENERATOR |= {"1e-8", "1e-08", "1e-6", "1e-5", "50", "2e-7", "2e-6", "5e5", "5e6", "8e8", "9e7", "9e9"}
-GENERATOR |= {"2.2e-9", "1e7", "1e5", "2e-5", "1.4e-3", "999999"}
+GENERATOR |= {"2.2e-9", "1e7", "1e5", "2e-5", "1.4e-3", "999999", "0.001"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 

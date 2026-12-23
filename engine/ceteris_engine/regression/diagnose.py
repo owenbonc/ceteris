@@ -118,8 +118,7 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
     if kind == "reset":
         result = _reset(s, spec["se"], hc3)
     elif kind == "jarqueBera":
-        corrected, _ = _corrected(s.classical, s.endog.to_numpy(), np.linalg.norm(s.classical.residuals))
-        statistic, p, _, _ = jarque_bera(corrected.residuals)
+        statistic, p, _, _ = jarque_bera(_plotted(s.classical, s.endog.to_numpy()).residuals)
         result = {"statistic": float(statistic), "df": [2], "p": float(p)}
     else:
         regressors, refused = white_regressors(s.classical) if kind == "white" else (s.classical.x, None)
@@ -145,7 +144,8 @@ def _vifs(x: np.ndarray) -> np.ndarray:
     return ((triangle[1:] ** 2).sum(axis=0) * (inverse**2).sum(axis=1))[1:]
 
 
-# export.py writes _missed and _corrected into the exported script, whose Jarque-Bera test takes the same residuals.
+# export.py writes _missed, _corrected and _plotted into the exported script, whose Jarque-Bera test takes the same
+# residuals.
 def _missed(x: np.ndarray, basis: np.ndarray, triangle: np.ndarray) -> np.ndarray:
     """x less basis @ triangle, rounded only once."""
     rows = np.column_stack([x, -basis]).tolist()
@@ -170,6 +170,13 @@ def _corrected(fit: Ols, y: np.ndarray, smallest: float) -> tuple[Ols, np.ndarra
         leverage=(basis**2).sum(axis=1),
     )
     return corrected, turn
+
+
+def _plotted(fit: Ols, y: np.ndarray) -> Ols:
+    """fit of y as Check reads it: with the rounding that would show in a row's influence numbers taken out."""
+    # Cook's distance divides a residual's rounding by what the row's leverage leaves of 1, but for rows fitted without.
+    least = (1 - fit.leverage).min(initial=1, where=1 - fit.leverage >= REFIT)
+    return _corrected(fit, y, least * np.linalg.norm(fit.residuals))[0]
 
 
 class _Without(NamedTuple):
@@ -203,7 +210,7 @@ def _without(x: np.ndarray, y: np.ndarray, row: int) -> _Without:
 
 
 class _Influence(NamedTuple):
-    fit: Ols  # the model's, as _corrected leaves it: what the numbers below are made from
+    fit: Ols  # as _plotted leaves it
     studentized_with_row: np.ndarray
     studentized_without_row: np.ndarray
     cooks: np.ndarray
@@ -221,9 +228,7 @@ def _influence(s: Sample) -> _Influence:
             f"{needs}The model has {k} coefficients and {n} rows, so without any one row it fits the others exactly, "
             "and there is no such standard deviation.",
         )
-    # Cook's distance divides a residual's rounding by what the row's leverage leaves of 1, but for rows fitted without.
-    least = (1 - fit.leverage).min(initial=1, where=1 - fit.leverage >= REFIT)
-    corrected, _ = _corrected(fit, y, least * np.linalg.norm(fit.residuals))
+    corrected = _plotted(fit, y)
     residuals, spare = corrected.residuals, 1 - corrected.leverage
     ssr = residuals @ residuals
     gaps = residuals / spare  # each row's outcome less what the model fitted without the row gives it

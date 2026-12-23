@@ -15,7 +15,9 @@ from statsmodels.stats.stattools import jarque_bera
 from test_wald import ENVELOPE, TOLERANCE
 
 from ceteris_engine import EngineError
-from ceteris_engine.regression.diagnose import _missed, _without, diagnose, diagnostic_test
+from ceteris_engine.regression.diagnose import _corrected, _missed, _without, diagnose, diagnostic_test
+from ceteris_engine.regression.estimate import sample
+from ceteris_engine.regression.wald import combined
 
 EXACT = "the model fits every other row exactly, within rounding"
 UNSURE = "rounding leaves it unsure how far the model is from fitting every other row exactly"
@@ -316,6 +318,34 @@ def test_jarque_bera_agrees_with_the_skewness_and_kurtosis_beside_it_however_nea
     statistic, p, _, _ = jarque_bera(misfit(exact(y, x)[0], y))
     assert statistic == pytest.approx(7.914776, abs=1e-6)
     assert (result["statistic"], result["p"]) == pytest.approx((statistic, p), rel=1e-9)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_jarque_bera_takes_the_residuals_check_plots_beside_a_leverage_of_99_percent(script, name):
+    """Near copies three times past the cut that the leverage sets: corrected for Cook's distance, so for this too."""
+    rng = np.random.default_rng(1)
+    x = rng.normal(size=(500, 4))
+    x[:, 1] = x[:, 0] + 3e-6 * x[:, 1]
+    x[3, 3] = 222
+    regressors = [f"x{i}" for i in range(4)]
+    frame = pd.DataFrame(x, columns=regressors).assign(y=x[:, :3].sum(axis=1) + rng.normal(size=500))
+    model = {"outcome": "y", "regressors": regressors}
+    if name == "script":
+        result = script["normality"](script["fit"](frame, **model, se="classical"))
+    else:
+        result = diagnostic_test(frame, model | {"se": "classical"}, "jarqueBera", small_sample=False)
+    plotted = np.array(diagnose(frame, model | {"se": "classical"})["residuals"])
+    assert result["statistic"] == jarque_bera(plotted)[0]
+
+
+def test_a_corrected_fits_coefficient_is_the_exact_one_beside_a_copy_a_hundred_billionth_apart():
+    """The fit's own is a hundred-thousandth off: what turns the basis has to turn the triangle too."""
+    y, x = thirteen_rows()
+    frame = pd.DataFrame(x, columns=["x0", "x1"]).assign(y=y)
+    fit = sample(frame, {"outcome": "y", "regressors": ["x0", "x1"], "se": "classical"}).classical
+    corrected, _ = _corrected(fit, y, 0)
+    estimate = combined(corrected, np.eye(1, 3, k=1))[0][0]
+    assert estimate == pytest.approx(float(exact(y, x)[0].estimates()[0]), rel=1e-9)
 
 
 @pytest.mark.parametrize(("far", "size"), [((0, 1.4), (-10, -7)), ((2.5, 3.9), (-8, -6))])
