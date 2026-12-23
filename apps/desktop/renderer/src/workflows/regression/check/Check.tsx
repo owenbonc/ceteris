@@ -415,7 +415,7 @@ function CheckStep({
                 />
               </span>
             ) : (
-              <Skeleton width={420} />
+              !viewFailed && <Skeleton width={420} />
             )
           }
         >

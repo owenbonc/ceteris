@@ -1016,7 +1016,8 @@ describe('Check', () => {
     });
     for (const [name, said] of Object.entries(found)) expect(row(name).querySelector('.check-found')?.textContent, name).toBe(said);
     for (const name of ['MLR.1 Linear', 'MLR.3 No perfect', 'MLR.5 Homoskedasticity', 'MLR.6 Normality']) expect(statusOf(name), name).toBe('Not checked');
-    expect(document.querySelector('.check-list')?.querySelector('[aria-busy], .skeleton')).toBeNull();
+    expect(document.querySelector('[aria-busy], .skeleton')).toBeNull();
+    expect(document.querySelector('.decision-note')).toBeNull();
     expect(fail).toHaveBeenCalledWith(expect.objectContaining({ message: why }));
     await cardsSay({
       'MLR.1 Linear': [`RESET didn't finish. ${why}`, `The residual plot didn't finish. ${why}`],
