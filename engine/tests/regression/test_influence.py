@@ -460,7 +460,7 @@ def corrected(monkeypatch) -> list[int]:
     return rows
 
 
-@pytest.mark.parametrize(("far", "size"), [(0, 1e-5), (1, 1e-5), (3, 1e-3)])
+@pytest.mark.parametrize(("far", "size"), [(0, 1e-5), (1, 1e-5), (3, 1e-3), (3, 1e-5)])
 def test_a_fit_whose_rounding_never_shows_is_not_corrected(corrected, far, size):
     """Correcting it takes an exact product for every row and term: seconds on a large model, and again for each row far
     out. The far-out row's own product is one row's. size: how far apart two near copies are."""
