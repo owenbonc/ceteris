@@ -1102,9 +1102,8 @@ describe('a test the engine refuses', () => {
   it('is held and recorded with its reason when the data can’t give it, and asked once', async () => {
     const { bridge, engine, records } = setup({ refuse: () => noTest });
     const project = makeProject([makeRun('A')]);
-    const view = await bridge.test(project, 'A', controls);
-    expect(view).toEqual({ state: 'shown', test: 'joint', unavailable: why, terms: ['exper', 'female'] });
-    expect(bridge.refused(view)).toBe(false);
+    const view = { state: 'shown', test: 'joint', unavailable: why, terms: ['exper', 'female'] };
+    await expect(bridge.test(project, 'A', controls)).resolves.toEqual(view);
     expect(records.at(-1)?.[1].tests).toEqual([{ request: controls, result: { test: 'joint', unavailable: why } }]);
     expect(await bridge.test(project, 'A', controls)).toEqual(view);
     expect(engine.calls.filter((type) => type === 'runTest')).toHaveLength(1);
@@ -1156,18 +1155,18 @@ describe('a test the engine refuses', () => {
     expect(answered).toEqual({ state: 'withheld', test: 'nested', terms: ['educsq100'] });
 
     const cannot = setup({ refuse: () => noTest });
-    const cannotView = await cannot.bridge.test(project, 'A', test);
-    expect(cannotView).toStrictEqual(answered);
+    const cannotView = cannot.bridge.test(project, 'A', test);
+    await expect(cannotView).resolves.toStrictEqual(answered);
     expect(cannot.records.at(-1)?.[1].tests).toEqual([{ request: test, result: { test: 'nested', unavailable: why } }]);
     await cannot.bridge.reveal('A');
     expect(await cannot.bridge.test(project, 'A', test)).toEqual({ state: 'shown', test: 'nested', unavailable: why, terms: ['educsq100'] });
 
     const refused = setup({ refuse: () => badRequest });
-    const refusedView = await refused.bridge.test(project, 'A', test);
-    expect(refusedView).toStrictEqual(answered);
+    const refusedView = refused.bridge.test(project, 'A', test);
+    await expect(refusedView).resolves.toStrictEqual(answered);
     // Not recorded, and only the store, which lists a run's tests, can ask whether it was refused.
     expect(refused.records.flatMap(([, { tests }]) => tests)).toEqual([]);
-    expect([refused.bridge.refused(refusedView), cannot.bridge.refused(cannotView)]).toEqual([true, false]);
+    expect([refused.bridge.refused(await refusedView), cannot.bridge.refused(await cannotView)]).toEqual([true, false]);
     await refused.bridge.reveal('A');
     await expect(refused.bridge.test(project, 'A', test)).rejects.toThrow(why);
   });
