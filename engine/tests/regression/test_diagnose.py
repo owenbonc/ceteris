@@ -14,6 +14,7 @@ from statsmodels.stats.stattools import jarque_bera
 from ceteris_engine import EngineError
 from ceteris_engine.regression import diagnose as diagnose_module
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
+from ceteris_engine.regression.wald import ols, white_regressors, with_powers
 
 HPRICE = ["lotsize", "sqrft", "bdrms"]
 
@@ -281,10 +282,8 @@ def test_white_on_three_fitted_values_keeps_two_degrees_of_freedom():
     close([result["statistic"], result["p"]], [pagan["statistic"], pagan["p"]])
 
 
-# In the second the engine's fitted values are one double exactly, with no rounding between them.
-@pytest.mark.parametrize("outcome", [[0.1, 0.7, 0.2, 0.6], [0.0, 2.0, -1.0, 3.0]])
-def test_white_is_refused_when_the_fitted_values_are_all_the_same(outcome):
-    frame = pd.DataFrame({"x": np.tile([0.0, 0.0, 1.0, 1.0], 20), "y": np.tile(outcome, 20)})
+def test_white_is_refused_when_the_fitted_values_are_all_the_same():
+    frame = pd.DataFrame({"x": np.tile([0.0, 0.0, 1.0, 1.0], 20), "y": np.tile([0.1, 0.7, 0.2, 0.6], 20)})
     with pytest.raises(EngineError) as raised:
         diagnostic_test(frame, {"outcome": "y", "regressors": ["x"], "se": "HC1"}, "white", small_sample=False)
     assert raised.value.kind == "no-test"
@@ -292,6 +291,12 @@ def test_white_is_refused_when_the_fitted_values_are_all_the_same(outcome):
         "White's test asks whether the squared residuals change with the fitted values. Here the fitted values are all "
         "the same, within rounding, so there is nothing to compare. That isn't a fault in the model."
     )
+
+
+def test_fitted_values_that_never_vary_even_by_rounding_leave_white_and_reset_nothing_to_add():
+    x = np.column_stack([np.ones(40), np.arange(40.0)])
+    fit = ols(np.tile([0.1, 0.7], 20), x, "classical", None)._replace(effects=np.zeros(2))
+    assert white_regressors(fit)[1] and with_powers(fit)[1] == NEITHER
 
 
 def test_breusch_pagan_finds_nothing_in_squared_residuals_that_never_vary():
