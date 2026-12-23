@@ -1,6 +1,6 @@
 // Check's assumption cards (5.6) as plain data and rules: the catalogue, each card's status, the cards a lock leaves open
 // and what a lock would say (4.3). Statistics and every test's verdict come from the engine.
-import type { CardState, LogEntry, TestKind, TestView } from '@ceteris/contracts';
+import type { CardState, DiagnoseResult, LogEntry, TestKind, TestView } from '@ceteris/contracts';
 import { modelLabel, threadLog, type ModelLabel } from '@ceteris/project';
 import type { Status } from '../../../ui/status';
 
@@ -54,8 +54,13 @@ export type Diagnostic = 'reset' | 'breuschPagan' | 'white' | 'jarqueBera';
 /** Every diagnostic Check runs on the current run. */
 export const DIAGNOSTICS: Diagnostic[] = ['reset', 'breuschPagan', 'white', 'jarqueBera'];
 
+type Failed = { state: 'failed'; message: string };
+
 /** The diagnostics that have answered: each test's view, or what went wrong running it. */
-export type Tests = Partial<Record<TestKind, TestView | { state: 'failed'; message: string }>>;
+export type Tests = Partial<Record<TestKind, TestView | Failed>>;
+
+/** The engine's diagnose result, or what went wrong running it; null until it answers. */
+export type Diagnosed = ({ state: 'shown' } & DiagnoseResult) | Failed | null;
 
 /** Whether each test rejects at 5 percent, or that the data can't give it; a test with neither has no verdict. */
 export type Verdicts = Partial<Record<TestKind, boolean | 'cant-test'>>;
@@ -72,14 +77,30 @@ export function verdictsOf(tests: Tests): Verdicts {
 
 export const TEST_NAMES: Record<Diagnostic, string> = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White (special form)', jarqueBera: 'Jarque-Bera' };
 
+/** What the user reads in the place of numbers that can't be shown. */
+export type NoNumbers = { lead: string; why: string };
+
+const unfinished = (name: string, { message }: Failed): NoNumbers => ({ lead: `${name} didn't finish`, why: message });
+
+/** What reads in the place of name, a part of the diagnose result, once that has failed. */
+export const undiagnosed = (name: string, diagnose: Diagnosed): NoNumbers[] => (diagnose?.state === 'failed' ? [unfinished(name, diagnose)] : []);
+
 /** The tests among these that answered without numbers, each with what the user reads in their place. */
-export function withoutNumbers(kinds: Diagnostic[], tests: Tests): { lead: string; why: string }[] {
+export function withoutNumbers(kinds: Diagnostic[], tests: Tests): NoNumbers[] {
   return kinds.flatMap((kind) => {
     const test = tests[kind];
-    if (test?.state === 'failed') return [{ lead: `${TEST_NAMES[kind]} didn't finish`, why: test.message }];
+    if (test?.state === 'failed') return [unfinished(TEST_NAMES[kind], test)];
     if (test?.state === 'shown' && 'unavailable' in test) return [{ lead: `${TEST_NAMES[kind]} can't be run on this model`, why: test.unavailable }];
     return [];
   });
+}
+
+/** What the diagnose result gives a card whose finding rests on it. */
+export const DIAGNOSED = { mlr3: 'VIF', influence: "Cook's distance" };
+
+/** What a card's row and the lock dialog read when a check the card rests on answered without numbers. */
+export function cardWithoutNumbers(card: CardId, tests: Tests, diagnose: Diagnosed): NoNumbers | undefined {
+  return (card === 'mlr3' || card === 'influence' ? undiagnosed(DIAGNOSED[card], diagnose) : withoutNumbers(CARDS[card].tests, tests))[0];
 }
 
 const stored = (cards: CardState[], id: string) => cards.find((c) => c.card === id);
@@ -94,16 +115,16 @@ export function reasonedStatus(cards: CardState[], id: string): 'reasoned' | 'ca
  * state can make them look fine (rule 7). Testable cards follow their tests: looks fine when none rejects, violated
  * when one does, not checked until every one has answered, can't be tested when the data can't give one. MLR.6 looks fine
  * on a rejection when normality isn't needed: robust: the model's SEs are robust or its conclusion follows HC3 (rule 10).
- * MLR.3 is checked by the estimate itself. Influence has none.
+ * MLR.3 is checked by the estimate itself, unless its VIFs didn't finish: then it is not checked. Influence has none.
  */
 export function cardStatus(
   card: CardId,
-  { cards, verdicts, estimated, robust }: { cards: CardState[]; verdicts: Verdicts; estimated: boolean; robust: boolean },
+  { cards, verdicts, diagnose, estimated, robust }: { cards: CardState[]; verdicts: Verdicts; diagnose: Diagnosed; estimated: boolean; robust: boolean },
 ): Status | null {
   if (card === 'influence') return null;
   if (card === 'mlr2') return reasonedStatus(cards, card);
   if (card === 'mlr4') return REASONING.every((r) => reasonedStatus(cards, r.id) === 'reasoned') ? 'reasoned' : 'cant-test';
-  if (!estimated) return 'not-checked';
+  if (!estimated || (card === 'mlr3' && diagnose?.state === 'failed')) return 'not-checked';
   const found = CARDS[card].tests.map((kind) => verdicts[kind]);
   if (found.includes(true)) return card === 'mlr6' && robust ? 'looks-fine' : 'violated';
   if (found.includes(undefined)) return 'not-checked';

@@ -32,6 +32,8 @@ let n = 526;
 let written: Project | undefined;
 // Tests the engine refuses or fails on, by kind, each with the error it answers.
 let refused: Record<string, EngineFailure> = {};
+// The engine's refusal of diagnose, when it refuses.
+let undiagnosed: EngineFailure | null = null;
 // The minimum detectable effect the engine answers, and the loaded columns' recipes each estimate request sent.
 let mde: RunView['mde'] | null = null;
 let sentRecipes: unknown[] = [];
@@ -98,6 +100,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
       return { test: test.kind, statistic: 1.56, df: [2, 515], p: value, reading: READINGS[test.kind] ?? `${test.kind} reading`, conclusion: { significant: rejects, borderline: false } };
     }
     case 'diagnose':
+      if (undiagnosed) throw new (await import('@ceteris/engine-bridge')).EngineError(undiagnosed);
       return {
         rows: [10, 11, 12, 13],
         fitted: [1, 2, 3, 4],
@@ -171,6 +174,7 @@ let ui: { TipProvider: typeof import('../../../ui/buttons').TipProvider; PlaceCo
 beforeEach(async () => {
   p = {};
   refused = {};
+  undiagnosed = null;
   inferred = [];
   focus = 'educ';
   zeroOne = ['female'];
@@ -919,6 +923,46 @@ describe('Check', () => {
     await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog.textContent).toContain("MLR.1 Linear in parameters · RESET didn't finish");
+    expect(dialog.textContent).not.toContain('still checking');
+  });
+
+  test('when diagnose fails, no card that reads it keeps loading or looks fine: each says what went wrong, and the tests still answer', async () => {
+    const why = "Perfectly collinear: exper and tenure. One is an exact combination of the others, so their separate effects can't be estimated (MLR.3). Leave one of them out.";
+    undiagnosed = { kind: 'collinear', message: why, terms: ['exper', 'tenure'] };
+    const threadId = await ready();
+    const fail = vi.spyOn(store.actions, 'fail');
+    show(threadId);
+    await settled();
+    await waitFor(() => {
+      expect(row('MLR.3 No perfect').querySelector('.check-found')?.textContent).toBe("VIF didn't finish");
+    });
+    expect(statusOf('MLR.3 No perfect')).toBe('Not checked');
+    expect(row('Influential points').querySelector('.check-found')?.textContent).toBe("Cook's distance didn't finish");
+    expect(statusOf('MLR.1 Linear')).toBe('Looks fine');
+    // The cards carry the failure, as a failed test's does, so no app-level error doubles it.
+    expect(fail).not.toHaveBeenCalledWith(expect.objectContaining({ message: why }));
+    const user = userEvent.setup();
+    const says = {
+      'MLR.1 Linear': `The residual plot didn't finish. ${why}`,
+      'MLR.3 No perfect': `VIF didn't finish. ${why}`,
+      'MLR.5 Homoskedasticity': `The residual plot didn't finish. ${why}`,
+      'MLR.6 Normality': `Skewness, kurtosis and the Q-Q plot didn't finish. ${why}`,
+      'Influential points': `Cook's distance didn't finish. ${why}`,
+    };
+    for (const [name, said] of Object.entries(says)) {
+      await user.click(row(name));
+      const card = await screen.findByRole('dialog');
+      expect([...card.querySelectorAll('.read')].map((read) => read.textContent), name).toContain(said);
+      expect(card.querySelector('[aria-busy], .skeleton'), name).toBeNull();
+      expect(card.querySelector('svg.plot'), name).toBeNull();
+      await user.keyboard('{Escape}');
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+    }
+    await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain("MLR.3 No perfect collinearity · VIF didn't finish");
     expect(dialog.textContent).not.toContain('still checking');
   });
 
