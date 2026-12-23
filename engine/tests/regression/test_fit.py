@@ -7,7 +7,7 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 import pytest
-from exact import SE_TYPES, Design, Exact, designs, fitted_designs
+from exact import SE_TYPES, Design, Exact, designs, fitted_designs, flat_designs, nearly_flat_designs
 from scipy import stats
 from test_wald import EACH, ENVELOPE, TOLERANCE
 
@@ -199,6 +199,40 @@ def test_breusch_pagan_and_white_inside_the_envelope_are_the_exact_ones(judged, 
             if not (good and found["p"] == pytest.approx(stats.chi2.sf(float(exact), df), rel=1e-3)):
                 wrong.append((case.design.family, found, float(exact), df, case.design.difficulty))
     assert min(seen.values()) > 10
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+def lm_statistics(name: str, design: Design, script: dict) -> list[float]:
+    """Breusch-Pagan's statistic, and White's where there is one."""
+    found, _ = answer(name, "white", design, script)
+    pagan, _ = answer(name, "breuschPagan" if name == "engine" else "breusch_pagan", design, script)
+    return [pagan["statistic"], *([found["statistic"]] if found else [])]
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_squared_residuals_that_never_vary_give_a_statistic_of_zero_at_any_level_of_the_outcome(script, name):
+    """An outcome of 16.6 is no exact double, so its level adds rounding of its own to residuals of 0.5."""
+    wrong, whites = [], 0
+    for design, whole in flat_designs(300):
+        assert Exact(design._replace(y=whole)).breusch_pagan() is None
+        found = lm_statistics(name, design, script)
+        whites += len(found) - 1
+        if any(found):
+            wrong.append((design.y.mean(), len(design.y), found))
+    assert whites > 200
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_squared_residuals_that_vary_by_a_millionth_of_a_percent_give_the_exact_statistic(script, name):
+    wrong = []
+    for design in nearly_flat_designs(100):
+        exact = Exact(design)
+        for found, statistic in zip(
+            lm_statistics(name, design, script), (exact.breusch_pagan(), exact.white()[1]), strict=False
+        ):
+            if not (found and abs(found - statistic) <= TOLERANCE * max(statistic, 1)):
+                wrong.append((found, float(statistic), len(design.y)))
     assert not wrong, (len(wrong), wrong[:3])
 
 

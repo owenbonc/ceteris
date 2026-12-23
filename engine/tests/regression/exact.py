@@ -396,3 +396,33 @@ def fitted_designs(each: int) -> Iterator[Design]:
         rng = np.random.default_rng([1, number])
         for _ in range(each):
             yield family(rng)
+
+
+def flat_designs(each: int) -> Iterator[tuple[Design, np.ndarray]]:
+    """Groups whose outcomes, typed to one to three decimals, all lie the same distance from their group's mean, so
+    that every residual is that distance: each design, and its outcome in whole units of its last decimal, which no
+    double rounds."""
+    rng = np.random.default_rng(2)
+    for _ in range(each):
+        cells, unit = rng.integers(2, 6), 10 ** rng.integers(1, 4)
+        group = np.repeat(np.concatenate([np.arange(cells), rng.integers(0, cells, _large(rng) // 20)]), 2)
+        x = (group[:, None] == np.arange(1, cells)) * 1.0
+        if rng.random() < 0.5:
+            x = np.column_stack([x, np.repeat(rng.normal(size=len(group) // 2), 2)])
+        means = rng.choice([0, 15, 500, 50_000, 1_000_000]) * unit + rng.integers(-10 * unit, 10 * unit, cells)
+        whole = means[group] + rng.integers(1, 5 * unit) * np.tile([1, -1], len(group) // 2)
+        k = x.shape[1]
+        yield Design("flat", whole / unit, x, group, np.eye(k, k + 1, k=1), np.zeros(k), 1.0), whole.astype(float)
+
+
+def nearly_flat_designs(each: int) -> Iterator[Design]:
+    """Residuals whose size varies by 1e-8 to 1e-4 of itself."""
+    rng = np.random.default_rng(3)
+    for _ in range(each):
+        n = _large(rng) // 20
+        x = np.column_stack([np.arange(n) % 3 == 1, np.arange(n) % 3 == 2, rng.normal(size=n)]) * 1.0
+        errors = 0.25 * (1 + 10.0 ** rng.uniform(-8, -4) * rng.random(n) * (x[:, 2] > 0))
+        # In multiples a double adds to a whole number exactly, so that the fitted values are exactly the groups'.
+        errors = np.round(errors * 2.0**45) / 2.0**45
+        y, x = np.concatenate([x[:, 0] + errors, x[:, 0] - errors]), np.vstack([x, x])
+        yield Design("nearly flat", y, x, np.arange(2 * n) // 2, np.eye(3, 4, k=1), np.zeros(3), 3.0)

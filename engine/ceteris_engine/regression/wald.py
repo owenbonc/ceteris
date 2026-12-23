@@ -213,11 +213,15 @@ def white_regressors(fit: Ols) -> tuple[np.ndarray, str | None]:
 
 def lm_statistic(fit: Ols, x: np.ndarray) -> float:
     """n times the R-squared of fit's squared residuals on x: Koenker's form of the Breusch-Pagan test."""
+    n = len(x)
     auxiliary = ols(fit.residuals**2, x, "classical", None)
-    # Squares that are all the same, within the rounding the residuals carry, leave nothing to explain.
-    if auxiliary.length <= 2 * np.abs(fit.residuals).max() * fit.rounding:
+    # A residual carries the fit's rounding and, as a decimal outcome is no exact double, that of the outcome's level.
+    rounding = fit.rounding + np.finfo(float).eps * abs(fit.level) * np.sqrt(n)
+    # That gives equal squares a length of up to about twenty times sqrt(n) times the rounding of one (measured), so
+    # squares that vary by less than this are all the same, and there is nothing to explain.
+    if auxiliary.length <= 100 * np.sqrt(n) * 2 * np.abs(fit.residuals).max() * rounding:
         return 0
-    return len(x) * auxiliary.r2
+    return n * auxiliary.r2
 
 
 def no_f(test: str, se: str) -> str:
