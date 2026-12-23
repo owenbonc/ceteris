@@ -164,32 +164,40 @@ def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None)
 
 def adds(share: float, rounding: float, nothing: float, enough: float) -> bool | None:
     """Whether a column whose new part is this share of its length adds something: it does when that is enough times
-    rounding, which moves the share by about this much, and doesn't when it is no more than nothing, the most that
-    rounding alone leaves, and rounding is under 1e-6. None when rounding leaves it unsure."""
+    rounding, which moves the share by about this much, and doesn't when it is below nothing, the most that rounding
+    alone leaves, and rounding is under 1e-6. None when rounding leaves it unsure."""
     if share > enough * rounding:
         return True
-    return False if rounding < 1e-6 and share <= nothing else None
+    return False if rounding < 1e-6 and share < nothing else None
 
 
 def powers_of_fitted(
     fit: Ols, exponents: list[int], basis: np.ndarray, enough: float
 ) -> tuple[np.ndarray, list[bool | None]]:
     """The standardized fitted values raised to each exponent, and whether a first, a second and so on of these columns
-    adds something to basis, as adds says: when the fitted values never vary, none does."""
+    adds something to basis, as adds says: when the fitted values never vary, none does. The fitted values take at most
+    one value per distinct row of x, so once basis has as many columns as there are such rows less one, at most one
+    more adds something, and with as many as the rows none does, exactly and whatever rounding makes of them."""
     fitted = fit.basis @ fit.effects
     size, rows = np.linalg.norm(fitted), len(fitted)
-    # A decimal outcome is no exact double, so its level's rounding lines up with the regressors where rows share both.
-    level = np.finfo(float).eps * abs(fit.level) * np.sqrt(rows)
-    rounding, nothing = fit.rounding + level, 10 * (np.sqrt(rows) * fit.rounding + level)
+    # A decimal outcome is no exact double, and its level's rounding can hide or fake a column. So it adds to the doubt,
+    # and only the fit's own, where the level's is under a tenth of it, says that a column adds nothing.
+    own, level = np.sqrt(rows) * fit.rounding, np.finfo(float).eps * abs(fit.level) * np.sqrt(rows)
+    rounding, nothing = fit.rounding + level, 10 * own if level < own else 0
     varies = adds(size / fit.length, rounding / fit.length, nothing / fit.length, enough)
-    if not varies:
-        return np.empty((rows, 0)), [varies] * len(exponents)
-    z = fitted / fitted.std()
-    powers = np.column_stack([z**exponent for exponent in exponents])
-    new = powers / np.linalg.norm(powers, axis=0)
-    new = new - basis @ (basis.T @ new)
-    shares = np.linalg.svd(new, compute_uv=False)
-    return powers, [adds(share, rounding / size, nothing / size, enough) for share in shares]
+    if varies:
+        z = fitted / fitted.std()
+        powers = np.column_stack([z**exponent for exponent in exponents])
+        new = powers / np.linalg.norm(powers, axis=0)
+        new = new - basis @ (basis.T @ new)
+        shares = np.linalg.svd(new, compute_uv=False)
+        new = [adds(share, rounding / size, nothing / size, enough) for share in shares]
+    else:
+        powers, new = np.empty((rows, 0)), [varies] * len(exponents)
+    if not all(new):
+        room = len(np.unique(fit.x, axis=0)) - basis.shape[1]
+        new = [found if i < room else False for i, found in enumerate(new)]
+    return powers, new
 
 
 def with_powers(fit: Ols) -> tuple[np.ndarray, str | None]:
@@ -237,7 +245,7 @@ def white_regressors(fit: Ols) -> tuple[np.ndarray, str | None]:
             "White's test asks whether the squared residuals change with the fitted values. Here the fitted values are "
             "all the same, within rounding, so there is nothing to compare. That isn't a fault in the model."
         )
-    if square is None:
+    if None in (varies, square):
         return constant, (
             "White's test asks whether the squared residuals change with the fitted values and their square. Here "
             "rounding leaves it unsure whether the square adds anything, as when some regressors are almost an exact "
