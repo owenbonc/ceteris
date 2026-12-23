@@ -1,5 +1,6 @@
 """Check (5.6): the diagnostic tests and the plots and tables behind the assumption cards."""
 
+from math import sumprod
 from typing import NamedTuple
 
 import numpy as np
@@ -137,6 +138,48 @@ def _vifs(x: np.ndarray) -> np.ndarray:
     return ((triangle[1:] ** 2).sum(axis=0) * (inverse**2).sum(axis=1))[1:]
 
 
+def _missed(x: np.ndarray, basis: np.ndarray, triangle: np.ndarray) -> np.ndarray:
+    """x less basis @ triangle, rounded only once."""
+    rows = np.column_stack([x, -basis]).tolist()
+    columns = np.vstack([np.eye(x.shape[1]), triangle]).T.tolist()
+    return np.array([[sumprod(row, column) for column in columns] for row in rows])
+
+
+class _Without(NamedTuple):
+    """What a fit to every row but one says of that row."""
+
+    gap: float  # the row's outcome less what the fit gives it
+    spare: float  # 1 less the row's leverage in the fit to every row
+    ssr: float
+    exact: bool  # the fit leaves no residuals, within rounding
+    unsure: bool  # rounding moves the residuals too much for the numbers above to be trusted
+
+
+def _without(x: np.ndarray, y: np.ndarray, row: int) -> _Without:
+    others = np.delete(x, row, axis=0)
+    fit = ols(np.delete(y, row), others, "classical", None)
+    # A row that nearly alone tells two regressors apart leaves them near copies without it, and rounding turns the
+    # basis by up to 1e4 times what it does with every row. Taking that turn out leaves about its square.
+    turn = solve_triangular(fit.triangle, _missed(others, fit.basis, fit.triangle).T, trans="T").T
+    basis, rest = np.linalg.qr(fit.basis + turn)
+    outcome = np.delete(y, row) - fit.level
+    effects = basis.T @ outcome
+    left = np.linalg.norm(outcome - basis @ effects)
+    precision = np.finfo(float).eps
+    # The row on the basis, its own rounding taken out the same way.
+    own = solve_triangular(fit.triangle, x[row], trans="T")
+    own += solve_triangular(fit.triangle, _missed(x[[row]], own[None], fit.triangle)[0], trans="T")
+    own = solve_triangular(rest, own, trans="T")
+    return _Without(
+        gap=y[row] - fit.level - own @ effects,
+        spare=1 / (1 + own @ own),
+        ssr=left**2,
+        # An exact fit leaves up to about 1.4 times sqrt(rows) times a double's precision of the outcome's length.
+        exact=left <= 10 * np.sqrt(len(others)) * precision * fit.length,
+        unsure=not (precision + np.linalg.norm(turn) ** 2) * fit.length < 1e-6 * left,
+    )
+
+
 class _Influence(NamedTuple):
     studentized_with_row: np.ndarray
     studentized_without_row: np.ndarray
@@ -144,7 +187,8 @@ class _Influence(NamedTuple):
 
 
 def _influence(s: Sample) -> _Influence:
-    """Raises EngineError("no-test") when the model fits every row but one exactly, within rounding."""
+    """Raises EngineError("no-test") when the model fits every row but one exactly, within rounding, or rounding leaves
+    that unsure."""
     fit, y = s.classical, s.endog.to_numpy()
     n, k = fit.x.shape
     needs = "Check's plots and tables need each row's residual in standard deviations estimated without that row. "
@@ -157,24 +201,22 @@ def _influence(s: Sample) -> _Influence:
     spare, ssr = 1 - fit.leverage, fit.residuals @ fit.residuals
     gaps = fit.residuals / spare  # each row's outcome less what the model fitted without the row gives it
     ssr_without_row = ssr - gaps * fit.residuals
-    exact = []
+    exact, unsure = [], []
     for i in np.flatnonzero(np.minimum(ssr_without_row / ssr, spare) < REFIT):
-        without = ols(np.delete(y, i), np.delete(fit.x, i, axis=0), "classical", None)
-        turned = solve_triangular(without.triangle, fit.x[i], trans="T")
-        gaps[i] = y[i] - without.level - turned @ without.effects
-        spare[i] = 1 / (1 + turned @ turned)
-        ssr_without_row[i] = without.residuals @ without.residuals
-        # Rounding moves the residuals by about a double's precision times what the terms add up from.
-        slopes = solve_triangular(without.triangle, without.effects)[1:]
-        parts = np.abs(slopes) @ np.linalg.norm(without.triangle[1:, 1:], axis=0) + without.length
-        if not np.finfo(float).eps * parts < 1e-6 * np.sqrt(ssr_without_row[i]):
-            exact.append(s.exog.index[i])
-    if exact:
-        where = f"{'any one of ' if len(exact) > 1 else ''}{listed_rows(exact)}"
+        without = _without(fit.x, y, i)
+        gaps[i], spare[i], ssr_without_row[i] = without.gap, without.spare, without.ssr
+        if without.exact or without.unsure:
+            (exact if without.exact else unsure).append(s.exog.index[i])
+    if exact or unsure:
+        rows = exact or unsure
+        where = f"Without {'any one of ' if len(rows) > 1 else ''}{listed_rows(rows)}"
         raise EngineError(
             "no-test",
-            f"{needs}Without {where} the model fits every other row exactly, within rounding, so there is no such "
-            "standard deviation.",
+            f"{needs}{where} the model fits every other row exactly, within rounding, so there is no such standard "
+            "deviation."
+            if exact
+            else f"{needs}{where}, rounding leaves it unsure how far the model is from fitting every other row "
+            "exactly, so that standard deviation would be a guess.",
         )
     residuals = gaps * np.sqrt(spare)
     with_row = residuals / np.sqrt(ssr / fit.df)
