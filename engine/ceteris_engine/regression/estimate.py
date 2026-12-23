@@ -5,25 +5,18 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 import statsmodels.api as sm
-from scipy.linalg import solve_triangular
+from scipy import stats
 from scipy.sparse.csgraph import connected_components
 from statsmodels.regression.linear_model import RegressionResultsWrapper
 
 from .. import EngineError
 from ..contracts import ColumnRecipe, EstimateResult, ModelSpec, TermRecipe
+from .wald import no_f, orthonormal, wald_f
 
 # A row with leverage this close to 1 alone identifies a term, so robust SEs for that term mean nothing.
 SELF_FIT = 1 - 1e-8
 # A residual sum of squares this small a share of the total is a perfect fit, within rounding.
 EXACT_FIT = 1e-12
-# On an orthonormal basis, an SE this small a share of the outcome's length times the design's condition number is zero,
-# within rounding.
-_NO_SE = 5e-15
-# Why an overall F is left out, under the SEs named.
-NO_OVERALL_F = (
-    "There is no overall F under {se} SEs: the outcome or some regressors don't vary enough to test all the slopes "
-    "together, as when the outcome is the same for everyone in two of the groups dummies mark."
-)
 
 
 class Sample(NamedTuple):
@@ -105,8 +98,8 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             f"Cluster-robust SEs need more clusters than slopes: {cluster} has {groups.max() + 1} here and the model "
             f"has {exog.shape[1] - 1}. Cluster by a column with more groups or pick another SE type.",
         )
-    q = np.linalg.qr(exog.to_numpy())[0]
-    exact = (q**2).sum(axis=1) >= SELF_FIT
+    basis, _, _ = orthonormal(exog.to_numpy())
+    exact = (basis**2).sum(axis=1) >= SELF_FIT
     if exact.any():
         positions = exog.index[exact].astype(str).tolist()
         where = f"row {positions[0]}" if len(positions) == 1 else f"rows {listed(positions)}"
@@ -119,9 +112,9 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             "robust standard errors mean nothing there, as when a dummy is 1 for one row only. Combine the category "
             "with another, leave the term out, or filter the row out.",
         )
-    y = endog.to_numpy()
-    residuals = y - q @ (q.T @ y)
-    if residuals @ residuals <= EXACT_FIT * ((y - y.mean()) ** 2).sum():
+    y = endog.to_numpy() - endog.mean()
+    residuals = y - basis @ (basis.T @ y)
+    if residuals @ residuals <= EXACT_FIT * (y @ y):
         raise EngineError(
             "bad-request",
             f"The regressors fit {outcome} exactly, with no residual left to estimate standard errors from, as when "
@@ -170,13 +163,13 @@ def _collinear(exog: pd.DataFrame) -> list[list[str]]:
 
 def ols(endog: pd.Series, exog: pd.DataFrame | np.ndarray, se: str, groups: np.ndarray | None):
     """OLS under one SE type, with t and F reference distributions for every type, as Stata and Wooldridge use.
-    refit: the same model on other columns that span exog's space, as wald needs of any results it tests."""
+    Its se and groups stay on the results, for wald."""
     results = sm.OLS(endog, exog).fit(
         cov_type="nonrobust" if se == "classical" else se,
         cov_kwds={"groups": groups} if se == "cluster" else None,
         use_t=True,
     )
-    results.refit = lambda columns: ols(endog, columns, se, groups)
+    results.se, results.groups = se, groups
     return results
 
 
@@ -216,58 +209,37 @@ def conclusion(p: float, hc3: dict | None, se: str) -> Conclusion:
     )
 
 
-def orthonormal(exog: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """exog as basis @ triangle, the basis orthonormal: a model fitted on it loses no precision to a regressor's scale
-    or its correlation with the others."""
-    sizes = np.linalg.norm(exog, axis=0)
-    basis, triangle = np.linalg.qr(exog / sizes)
-    return basis, triangle * sizes
-
-
 def _wald(results: RegressionResultsWrapper, restrictions: np.ndarray, values: np.ndarray | None = None) -> dict | None:
-    """The Wald F that restrictions @ coefficients equal values (zeros when None), under results' SEs, or None when
-    their covariance has too low a rank for that many restrictions."""
-    # statsmodels inverts the restrictions' covariance by a pseudo-inverse, which drops a restriction where regressors
-    # differ widely in scale or are nearly collinear, or the outcome varies far more in some rows than in others. So the
-    # same model is fitted again on an orthonormal basis, then with it turned until the tested coefficients are
-    # uncorrelated, and each is tested in units of its own SE.
-    regressors, triangle = orthonormal(results.model.exog)
-    basis, mix = np.linalg.qr(solve_triangular(triangle, restrictions.T, trans="T"))
-    _, axes = np.linalg.eigh(basis.T @ np.asarray(results.refit(regressors).cov_params()) @ basis)
-    turned, signs = np.linalg.qr(basis @ axes, mode="complete")
-    fitted = results.refit(regressors @ turned)
-    ses = np.asarray(fitted.bse)[: len(mix)]
-    condition = np.linalg.cond(triangle / np.linalg.norm(triangle, axis=0))
-    if ses.min() <= _NO_SE * condition * np.linalg.norm(results.model.endog):
-        return None
-    target = (
-        np.zeros(len(mix)) if values is None else signs.diagonal() * (axes.T @ solve_triangular(mix, values, trans="T"))
-    )
-    test = fitted.f_test((np.eye(*signs.T.shape) / ses[:, None], target / ses))
-    return {"statistic": float(np.squeeze(test.fvalue)), "p": float(test.pvalue)}
+    """The Wald F that restrictions @ coefficients equal values (zeros when None), under results' SEs, or None when the
+    data can't give it."""
+    model = results.model
+    f = wald_f(model.endog, model.exog, results.se, results.groups, restrictions, values)
+    return None if f is None else {"statistic": f, "p": float(stats.f.sf(f, len(restrictions), inference_df(results)))}
 
 
-def wald(results: RegressionResultsWrapper, restrictions: np.ndarray, values: np.ndarray | None = None) -> dict:
+def wald(
+    results: RegressionResultsWrapper,
+    restrictions: np.ndarray,
+    values: np.ndarray | None = None,
+    *,
+    test: str = "joint",
+) -> dict:
     """The Wald F of a test the user asks for, as _wald gives it. Raises EngineError("no-test") when there is none."""
-    test = _wald(results, restrictions, values)
-    if test is None:
-        raise EngineError(
-            "no-test",
-            f"The outcome or these terms vary too little for {results.cov_type} SEs to test them together, as when the "
-            "outcome is the same for everyone in two of the groups dummies mark, or several dummies are 1 for the same "
-            "two clusters only. Test fewer of them together, leave some out, or pick another SE type.",
-        )
-    return test
+    f = _wald(results, restrictions, values)
+    if f is None:
+        raise EngineError("no-test", no_f(test, results.se))
+    return f
 
 
 def _overall_f(f: Fit, se: str, slopes: np.ndarray) -> dict:
     """The Wald F of every slope under the model's SEs, with the classical and HC3 ones beside it. In place of any the
     data can't give, why; without the model's own there is no other."""
 
-    def under(results: RegressionResultsWrapper, se: str) -> dict:
-        return _wald(results, slopes) or {"kind": "too-little-variation", "unavailable": NO_OVERALL_F.format(se=se)}
+    def under(results: RegressionResultsWrapper) -> dict:
+        reason = {"kind": "too-little-variation", "unavailable": no_f("overall", results.se)}
+        return _wald(results, slopes) or reason
 
-    overall = under(f.model, se)
+    overall = under(f.model)
     if "unavailable" in overall:
         return overall
     return {
@@ -275,8 +247,8 @@ def _overall_f(f: Fit, se: str, slopes: np.ndarray) -> dict:
         "p": overall["p"],
         "df": [len(slopes), inference_df(f.model)],
         "robust": se != "classical",
-        "classical": under(f.classical, "classical"),
-        **({"hc3": under(f.hc3, "HC3")} if f.hc3 is not None else {}),
+        "classical": under(f.classical),
+        **({"hc3": under(f.hc3)} if f.hc3 is not None else {}),
     }
 
 

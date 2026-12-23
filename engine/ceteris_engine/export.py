@@ -9,6 +9,7 @@ checked against the engine's own: the script is run and shared, and its names, l
 users.
 """
 
+import inspect
 import json
 import platform
 import unicodedata
@@ -25,7 +26,8 @@ import statsmodels
 from . import EngineError
 from .clean import _OPS
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
-from .regression.estimate import NO_OVERALL_F, Held, mde_form
+from .regression.estimate import Held, mde_form
+from .regression.wald import no_f, orthonormal, wald_f, with_powers
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
@@ -154,8 +156,8 @@ def ols(y, x, se, groups):
         cov_kwds={"groups": groups} if se == "cluster" else None,
         use_t=True,
     )
-    # The same model on other columns that span x's space, for wald.
-    results.refit = lambda columns: ols(y, columns, se, groups)
+    # For wald, which tests under the same SEs.
+    results.se, results.groups = se, groups
     return results
 
 
@@ -190,42 +192,25 @@ def df(results):
     return int(getattr(results, "df_resid_inference", results.df_resid))
 
 
-def orthonormal(x):
-    """x as basis @ triangle, the basis orthonormal: a model fitted on it loses no precision to a regressor's scale or
-    its correlation with the others."""
-    sizes = np.linalg.norm(x, axis=0)
-    basis, triangle = np.linalg.qr(x / sizes)
-    return basis, triangle * sizes
+$rule
+
+
+class NoTest(Exception):
+    """A test the data can't give, saying why."""
 
 
 def wald_if_any(results, matrix, values=None):
     """The Wald F that matrix @ coefficients equal values (zeros when None), under results' SEs, or None when the data
-    vary too little to test them together. The model is fitted again on an orthonormal basis of its regressors, then
-    with the basis turned until the tested coefficients are uncorrelated, because statsmodels' pseudo-inverse of their
-    covariance drops a restriction where regressors differ widely in scale or are nearly collinear, or the outcome
-    varies far more in some rows than in others."""
-    regressors, triangle = orthonormal(results.model.exog)
-    basis, mix = np.linalg.qr(solve_triangular(triangle, matrix.T, trans="T"))
-    _, axes = np.linalg.eigh(basis.T @ np.asarray(results.refit(regressors).cov_params()) @ basis)
-    turned, signs = np.linalg.qr(basis @ axes, mode="complete")
-    fitted = results.refit(regressors @ turned)
-    ses = np.asarray(fitted.bse)[: len(mix)]
-    condition = np.linalg.cond(triangle / np.linalg.norm(triangle, axis=0))
-    # An SE this small is zero within rounding.
-    if ses.min() <= 5e-15 * condition * np.linalg.norm(results.model.endog):
-        return None
-    target = np.zeros(len(mix))
-    if values is not None:
-        target = signs.diagonal() * (axes.T @ solve_triangular(mix, values, trans="T"))
-    test = fitted.f_test((np.eye(*signs.T.shape) / ses[:, None], target / ses))
-    return {"statistic": float(np.squeeze(test.fvalue)), "p": float(test.pvalue)}
+    can't give it."""
+    f = wald_f(results.model.endog, results.model.exog, results.se, results.groups, matrix, values)
+    return None if f is None else {"statistic": f, "p": float(stats.f.sf(f, len(matrix), df(results)))}
 
 
-def wald(results, matrix, values=None):
-    test = wald_if_any(results, matrix, values)
-    if test is None:
-        raise ValueError("The outcome or the tested terms vary too little for these SEs to test them together.")
-    return test
+def wald(results, matrix, values=None, test="joint"):
+    f = wald_if_any(results, matrix, values)
+    if f is None:
+        raise NoTest(no_f(test, results.se))
+    return f
 
 
 def overall_f(run):
@@ -233,18 +218,18 @@ def overall_f(run):
     none."""
     slopes = np.eye(run.x.shape[1])[1:]
 
-    def under(results, se):
-        reason = {"kind": "too-little-variation", "unavailable": $no_overall_f.format(se=se)}
+    def under(results):
+        reason = {"kind": "too-little-variation", "unavailable": no_f("overall", results.se)}
         return wald_if_any(results, slopes) or reason
 
-    overall = under(run.model, run.se)
+    overall = under(run.model)
     if "unavailable" in overall:
         return overall
     f = {"stat": overall["statistic"], "p": overall["p"], "df": [len(slopes), df(run.model)]}
     f["robust"] = run.se != "classical"
-    f["classical"] = under(run.classical, "classical")
+    f["classical"] = under(run.classical)
     if run.hc3 is not None:
-        f["hc3"] = under(run.hc3, "HC3")
+        f["hc3"] = under(run.hc3)
     return f
 
 
@@ -263,9 +248,13 @@ def conclusion(result):
     return {"significant": significant, "borderline": "hc3" in result and (result["p"] < 0.05) != significant}
 
 
-def concluded(test):
-    """A test's result with its conclusion, as for a coefficient."""
-    return {**test, "conclusion": conclusion(test)}
+def tested(name, test, *arguments, **options):
+    """A test's result with its conclusion, as for a coefficient, or why the data can't give the test."""
+    try:
+        result = test(*arguments, **options)
+    except NoTest as reason:
+        return {"test": name, "unavailable": str(reason)}
+    return {**result, "conclusion": conclusion(result)}
 
 
 def mde(run, focus, unit, held):
@@ -313,17 +302,15 @@ def estimate(run, focus, unit, held):
 
 def reset(run):
     """RESET: do the squares and cubes of the fitted values help predict the outcome?"""
-    basis, _ = orthonormal(run.x.to_numpy())
-    fitted = basis @ (basis.T @ run.y.to_numpy())
-    # Standardized, the powers span the same columns with far less collinearity.
-    z = (fitted - fitted.mean()) / fitted.std()
-    x = np.column_stack([run.x, z**2, z**3])
+    x, refused = with_powers(run.y.to_numpy(), run.x.to_numpy())
+    if refused:
+        raise NoTest(refused)
     powers = np.eye(2, x.shape[1], k=x.shape[1] - 2)
     model = ols(run.y, x, run.se, run.groups)
-    result = {"test": "reset", **wald(model, powers), "df": [2, df(model)]}
-    result["classical"] = wald(ols(run.y, x, "classical", None), powers)
+    result = {"test": "reset", **wald(model, powers, test="reset"), "df": [2, df(model)]}
+    result["classical"] = wald(ols(run.y, x, "classical", None), powers, test="reset")
     if run.hc3 is not None:
-        result["hc3"] = wald(ols(run.y, x, "HC3", None), powers)
+        result["hc3"] = wald(ols(run.y, x, "HC3", None), powers, test="reset")
     return result
 
 
@@ -361,9 +348,9 @@ def f_test(run, test, restrictions):
     """A Wald F test of the restrictions together, under the model's SEs, with the classical and HC3 versions."""
     rows, values = matrix(run, restrictions)
     result = {"test": test, **wald(run.model, rows, values), "df": [len(restrictions), df(run.model)]}
-    result["classical"] = wald(run.classical, rows, values)
     if run.hc3 is not None:
         result["hc3"] = wald(run.hc3, rows, values)
+    result["classical"] = wald(run.classical, rows, values)
     return result
 
 
@@ -417,7 +404,8 @@ def show(name, record):
     )
     print(table.to_string(float_format=lambda value: f"{value:.4g}"))
     for test in record["tests"]:
-        print(f"{test['test']}: statistic {test['statistic']:.4g}, p = {test['p']:.4g}")
+        numbers = "" if "unavailable" in test else f"statistic {test['statistic']:.4g}, p = {test['p']:.4g}"
+        print(f"{test['test']}: {test.get('unavailable', numbers)}")
 ''')
 
 
@@ -434,7 +422,7 @@ def export_python(project: Project) -> str:
             python=versions["python"],
             pins=pins,
             versions=json.dumps(versions, indent=4),
-            no_overall_f=_literal(NO_OVERALL_F),
+            rule="\n\n".join(map(inspect.getsource, (orthonormal, wald_f, with_powers, no_f))).strip(),
         )
     ]
     loaded: dict[str, str] = {}
@@ -629,7 +617,7 @@ def _run(
     if spec.get("excludeRows"):
         arguments.append(f"exclude={_literal(spec['excludeRows'])}")
     arguments.append(f"small_sample={_literal(small_sample)}")
-    tests = [f"concluded({_test(test, spec)})" for test in run["tests"]]
+    tests = [f"tested({_literal(test['kind'])}, {_test(test, spec)})" for test in run["tests"]]
     held = f"results[{_literal(run['id'])}]"
     lines = [
         "\n" + _comment(title),
@@ -648,20 +636,21 @@ def _pairs(combination: list[dict[str, Any]]) -> str:
 
 
 def _test(test: dict[str, Any], spec: dict[str, Any]) -> str:
+    """The script's function for the test and its arguments, as the script's tested takes them."""
     kind = test["kind"]
     if kind in _DIAGNOSTICS:
-        return f"{_DIAGNOSTICS[kind]}(run)"
+        return f"{_DIAGNOSTICS[kind]}, run"
     if kind == "joint":
-        return f"joint(run, {_literal(test['terms'])})"
+        return f"joint, run, {_literal(test['terms'])}"
     if kind == "linear":
         direction = f", direction={_literal(test['direction'])}" if "direction" in test else ""
-        return f"linear(run, {_pairs(test['combination'])}, {_literal(test['value'])}{direction})"
+        return f"linear, run, {_pairs(test['combination'])}, {_literal(test['value'])}{direction}"
     if kind == "restrictions":
         restrictions = ", ".join(f"({_pairs(r['combination'])}, {_literal(r['value'])})" for r in test["restrictions"])
-        return f'f_test(run, "restrictions", [{restrictions}])'
+        return f'f_test, run, "restrictions", [{restrictions}]'
     against = test["against"]
     extra = [term for term in spec["regressors"] if term not in against["spec"]["regressors"]]
-    return f"nested(run, {_literal(extra)}, against={_literal(against['runId'])})"
+    return f"nested, run, {_literal(extra)}, against={_literal(against['runId'])}"
 
 
 _DIAGNOSTICS = {"reset": "reset", "breuschPagan": "breusch_pagan", "white": "white", "jarqueBera": "normality"}
