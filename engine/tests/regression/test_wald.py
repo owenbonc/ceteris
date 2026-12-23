@@ -106,17 +106,18 @@ def test_no_f_is_ever_infinite_or_undefined(answers):
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_no_f_of_a_slope_whose_robust_se_is_exactly_zero_is_given_beside_a_row_of_leverage_near_1(script, name):
-    given, seen = script if name == "script" else {"ols": ols, "wald_f": wald_f}, []
+def test_a_slope_whose_robust_se_is_exactly_zero_has_no_se_t_or_f_beside_a_row_of_leverage_near_1(script, name):
+    given, seen = script if name == "script" else {"ols": ols, "wald_f": wald_f, "combined": combined}, []
     for design in still_designs(200):
         exact = Exact(design)
         spare = min(int(v) / exact.det for v in exact.spare)
         for se in ("HC0", "HC1", "HC2", "HC3"):
             assert exact.f(se) is None
-            f = given["wald_f"](given["ols"](design.y, _exog(design), se, None), design.restrictions)
-            seen.append((spare, se, f))
-    assert sum(1e-8 < spare < 1e-6 for spare, _, _ in seen) > len(seen) / 2
-    assert not [case for case in seen if case[2] is not None]
+            fit = given["ols"](design.y, _exog(design), se, None)
+            _, _, (told, *_) = given["combined"](fit, design.restrictions)
+            seen.append((spare, se, given["wald_f"](fit, design.restrictions), told))
+    assert sum(1e-8 < spare < 1e-6 for spare, _, _, _ in seen) > len(seen) / 2
+    assert not [case for case in seen if case[2] is not None or case[3]]
 
 
 class Leaning(NamedTuple):
