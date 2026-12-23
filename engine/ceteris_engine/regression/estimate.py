@@ -55,6 +55,12 @@ def listed(names: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
+def listed_rows(positions: list[int]) -> str:
+    """Rows by their positions in the original file, counted from 1 as the app does."""
+    numbers = [f"{position + 1:,}" for position in positions]
+    return f"row {numbers[0]}" if len(numbers) == 1 else f"rows {listed(numbers)}"
+
+
 def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     """The rows OLS uses: spec's excludeRows left out, then every row missing a model variable. Refuses what OLS
     can't estimate: absent or text variables, too few rows, a constant outcome, perfect collinearity (MLR.3), no more
@@ -74,12 +80,11 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     lost = {name: int(kept[name].isna().sum()) for name in names}
     rows = kept.dropna()
     for name in [outcome, *regressors]:
-        infinite = rows.index[np.isinf(rows[name].to_numpy(dtype=float))].astype(str).tolist()
+        infinite = rows.index[np.isinf(rows[name].to_numpy(dtype=float))].tolist()
         if infinite:
-            where = f"row {infinite[0]}" if len(infinite) == 1 else f"rows {listed(infinite)}"
             raise EngineError(
                 "bad-request",
-                f"{name} is infinite in {where}, which OLS can't use. Filter those rows out in Clean, or mark the "
+                f"{name} is infinite in {listed_rows(infinite)}, which OLS can't use. Filter those rows out in Clean, or mark the "
                 "value as missing.",
             )
     endog = rows[outcome].astype(float)
@@ -108,16 +113,14 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     classical = ols(endog.to_numpy(), exog.to_numpy(), "classical", None)
     exact = classical.leverage >= SELF_FIT
     if exact.any():
-        positions = exog.index[exact].astype(str).tolist()
-        where = f"row {positions[0]}" if len(positions) == 1 else f"rows {listed(positions)}"
         identified = {term for terms in _collinear(exog[~exact]) for term in terms}
         # Without such a term the rows sit so far out on a regressor that they fix its slope alone, within rounding.
         terms = [term for term in exog.columns[1:] if term in identified] or [_farthest(exog, exact)]
         raise EngineError(
             "bad-request",
-            f"The model fits {where} exactly (leverage 1): {listed(terms)} can't be estimated from the other rows, so "
-            "robust standard errors mean nothing there, as when a dummy is 1 for one row only. Combine the category "
-            "with another, leave the term out, or filter the row out.",
+            f"The model fits {listed_rows(exog.index[exact].tolist())} exactly (leverage 1): {listed(terms)} can't be "
+            "estimated from the other rows, so robust standard errors mean nothing there, as when a dummy is 1 for one "
+            "row only. Combine the category with another, leave the term out, or filter the row out.",
         )
     if classical.residuals @ classical.residuals <= EXACT_FIT * classical.length**2:
         raise EngineError(
@@ -167,7 +170,9 @@ def standardized(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.
 
 
 def _collinear(exog: pd.DataFrame) -> list[list[str]]:
-    """Each independent set of terms in a linear relation. A set of one is a constant, so the intercept joins it."""
+    """Each independent set of terms in a linear relation. A set of one is a constant, so the intercept joins it. A
+    term whose share of the relation is under COLLINEAR times the condition number the columns have but for the relation
+    can go unnamed, because rounding alone could give it that share, but the relation is found all the same."""
     x = exog.to_numpy()
     triangle, means, sizes, lengths = standardized(x)
 

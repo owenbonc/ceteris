@@ -213,6 +213,20 @@ def test_exactly_dependent_columns_are_always_refused_and_named_as_the_exact_rel
     assert not wrong, (len(wrong), seen, wrong[:5])
 
 
+@pytest.mark.parametrize(("moved", "named"), [(2.0**-36, True), (2.0**-46, False)])
+def test_a_term_or_intercept_goes_unnamed_only_where_rounding_could_give_it_its_share_of_the_relation(moved, named):
+    """The columns are whole numbers over a power of two, so the relation is exact, and the model is always refused."""
+    a, b, c = np.random.default_rng(1).integers(-4, 5, (3, 200)) * 1.0
+    for x, small, others in (
+        (np.column_stack([a, b, c, a + b + moved * c]), "x2", ["x0", "x1", "x3"]),
+        (np.column_stack([a, a + moved]), "const", ["x0", "x1"]),
+    ):
+        assert exact_relations(x) == [sorted([small, *others])]
+        for check in (False, True):
+            terms = refusal(x, check=check).fields["terms"]
+            assert sorted(terms) == (sorted([small, *others]) if named else others)
+
+
 @pytest.mark.parametrize("level", [1, 1e2, 1e4, 1e6, 1e9])
 def test_a_combination_stored_to_its_last_digits_is_collinear_at_any_level(level):
     """Decimals round when a combination of them is stored, so it is no longer an exact one."""

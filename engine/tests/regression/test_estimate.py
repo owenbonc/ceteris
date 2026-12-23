@@ -324,19 +324,19 @@ def test_a_term_one_row_alone_identifies_is_refused_naming_the_term_and_the_row(
         estimate(frame, spec(se, ["educ", "only"]), focus="educ", small_sample=small_sample)
     assert raised.value.kind == "bad-request"
     assert raised.value.message.startswith(
-        "The model fits row 5 exactly (leverage 1): only can't be estimated from the other rows"
+        "The model fits row 6 exactly (leverage 1): only can't be estimated from the other rows"
     )
     assert "Combine the category with another, leave the term out, or filter the row out." in raised.value.message
 
 
-def test_rows_that_alone_identify_terms_are_named_by_their_positions_in_the_original_file(wage):
+def test_rows_that_alone_identify_terms_are_named_by_the_numbers_the_app_gives_them(wage):
     frame = wage.assign(first=0.0, last=1.0)
     frame.loc[5, "first"] = 1.0
     frame.loc[9, "last"] = 0.0
     with pytest.raises(EngineError) as raised:
         estimate(frame.drop(index=[0, 1]), spec("HC1", ["educ", "first", "last"]), focus="educ", small_sample=False)
     assert raised.value.message.startswith(
-        "The model fits rows 5 and 9 exactly (leverage 1): first and last can't be estimated from the other rows"
+        "The model fits rows 6 and 10 exactly (leverage 1): first and last can't be estimated from the other rows"
     )
 
 
@@ -701,7 +701,7 @@ def test_a_row_far_out_on_a_regressor_that_alone_fixes_its_slope_is_refused_nami
         estimate(frame, {"outcome": "y", "regressors": ["income"], "se": "HC1"}, focus="income", small_sample=False)
     assert isinstance(raised.value, EngineError) and raised.value.kind == "bad-request", raised.value
     assert raised.value.message.startswith(
-        "The model fits row 7 exactly (leverage 1): income can't be estimated from the other rows"
+        "The model fits row 8 exactly (leverage 1): income can't be estimated from the other rows"
     )
 
 
@@ -713,7 +713,7 @@ def test_an_infinite_value_in_a_model_variable_is_refused_naming_the_column_and_
     with pytest.raises(Exception) as raised:
         estimate(frame, spec("HC1", ["educ", "exper"]), focus="educ", small_sample=False)
     assert isinstance(raised.value, EngineError) and raised.value.kind == "bad-request", raised.value
-    assert raised.value.message.startswith("exper is infinite in rows 3 and 8")
+    assert raised.value.message.startswith("exper is infinite in rows 4 and 9")
 
 
 def grouped(outcome: str) -> tuple[pd.DataFrame, list[str]]:

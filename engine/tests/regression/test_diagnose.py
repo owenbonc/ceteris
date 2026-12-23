@@ -431,7 +431,7 @@ def test_check_refuses_a_term_one_row_alone_identifies_as_estimate_does(wage, ch
     frame = wage.assign(only=0.0)
     frame.loc[5, "only"] = 1.0
     model = {"outcome": "lwage", "regressors": ["educ", "only"], "se": "HC1"}
-    with pytest.raises(EngineError, match=r"The model fits row 5 exactly \(leverage 1\): only can't be estimated"):
+    with pytest.raises(EngineError, match=r"The model fits row 6 exactly \(leverage 1\): only can't be estimated"):
         diagnose(frame, model) if check == "diagnose" else diagnostic_test(frame, model, check, small_sample=False)
 
 

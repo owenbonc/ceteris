@@ -11,7 +11,7 @@ from statsmodels.stats.stattools import jarque_bera
 
 from .. import EngineError
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
-from .estimate import Conclusion, Sample, conclusion, follows_hc3, listed, sample, standardized, wald
+from .estimate import Conclusion, Sample, conclusion, follows_hc3, listed_rows, sample, standardized, wald
 from .wald import lm_statistic, ols, white_regressors, with_powers
 
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
@@ -167,9 +167,9 @@ def _influence(s: Sample) -> _Influence:
         slopes = solve_triangular(without.triangle, without.effects)[1:]
         parts = np.abs(slopes) @ np.linalg.norm(without.triangle[1:, 1:], axis=0) + without.length
         if not np.finfo(float).eps * parts < 1e-6 * np.sqrt(ssr_without_row[i]):
-            exact.append(f"{s.exog.index[i] + 1:,}")
+            exact.append(int(s.exog.index[i]))
     if exact:
-        where = f"row {exact[0]}" if len(exact) == 1 else f"any one of rows {listed(exact)}"
+        where = f"{'any one of ' if len(exact) > 1 else ''}{listed_rows(exact)}"
         raise EngineError(
             "no-test",
             f"{needs}Without {where} the model fits every other row exactly, within rounding, so there is no such "
