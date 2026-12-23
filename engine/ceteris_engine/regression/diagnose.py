@@ -1,6 +1,5 @@
 """Check (5.6): the diagnostic tests and the plots and tables behind the assumption cards."""
 
-from math import sumprod
 from typing import NamedTuple
 
 import numpy as np
@@ -13,21 +12,13 @@ from statsmodels.stats.stattools import jarque_bera
 from .. import EngineError
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
 from .estimate import Conclusion, Sample, conclusion, follows_hc3, listed_rows, sample, standardized, wald
-from .wald import Ols, lm_statistic, ols, refined, white_regressors, with_powers
+from .wald import REFIT, corrected, lm_statistic, missed, ols, white_regressors, with_powers
 
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
 LARGE = 10_000
 FEW = 100
 # How many of the most correlated pairs of regressors the MLR.3 card lists (5.6).
 CLOSEST_PAIRS = 3
-# Below this share of the SSR left without a row, or of a row's leverage left under 1, a difference of near equals
-# loses too much of the row's influence numbers to rounding, so the model is fitted again without the row. Lower, their
-# rounding passes 1e-5 (at 1e-6 it does); at 1, every row of a large sample is a fit of its own.
-REFIT = 1e-3
-# From this share of the lengths they rest on, a fit's rounding shows in the rows' influence numbers and can hide a row
-# without which the model fits exactly, so it is taken out: an exact product for every row and term, seconds on a large
-# model and again for each fit without a row.
-CORRECT = 1e-8
 
 
 class _Says(NamedTuple):
@@ -118,7 +109,7 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
     if kind == "reset":
         result = _reset(s, spec["se"], hc3)
     elif kind == "jarqueBera":
-        statistic, p, _, _ = jarque_bera(_plotted(s.classical, s.endog.to_numpy()).residuals)
+        statistic, p, _, _ = jarque_bera(s.classical.residuals)
         result = {"statistic": float(statistic), "df": [2], "p": float(p)}
     else:
         regressors, refused = white_regressors(s.classical) if kind == "white" else (s.classical.x, None)
@@ -144,41 +135,6 @@ def _vifs(x: np.ndarray) -> np.ndarray:
     return ((triangle[1:] ** 2).sum(axis=0) * (inverse**2).sum(axis=1))[1:]
 
 
-# export.py writes _missed, _corrected and _plotted into the exported script, whose Jarque-Bera test takes the same
-# residuals.
-def _missed(x: np.ndarray, basis: np.ndarray, triangle: np.ndarray) -> np.ndarray:
-    """x less basis @ triangle, rounded only once."""
-    rows = np.column_stack([x, -basis]).tolist()
-    columns = np.vstack([np.eye(x.shape[1]), triangle]).T.tolist()
-    return np.array([[sumprod(row, column) for column in columns] for row in rows])
-
-
-def _corrected(fit: Ols, y: np.ndarray, smallest: float) -> tuple[Ols, np.ndarray]:
-    """fit of y with what rounding turned its basis by taken out, where that shows in smallest, the smallest length the
-    numbers rest on. And fit's own basis, but for that, as the new one @ turn."""
-    if fit.rounding < CORRECT * smallest:
-        return fit, np.eye(len(fit.triangle))
-    columns = fit.basis + solve_triangular(fit.triangle, _missed(fit.x, fit.basis, fit.triangle).T, trans="T").T
-    basis, turn = np.linalg.qr(columns)
-    # On these columns, which span the regressors: near copies among those would bring the rounding back.
-    effects, residuals = refined(y - fit.level, basis, columns, turn)
-    corrected = fit._replace(
-        basis=basis,
-        triangle=turn @ fit.triangle,
-        effects=effects,
-        residuals=residuals,
-        leverage=(basis**2).sum(axis=1),
-    )
-    return corrected, turn
-
-
-def _plotted(fit: Ols, y: np.ndarray) -> Ols:
-    """fit of y as Check reads it: with the rounding that would show in a row's influence numbers taken out."""
-    # Cook's distance divides a residual's rounding by what the row's leverage leaves of 1, but for rows fitted without.
-    least = (1 - fit.leverage).min(initial=1, where=1 - fit.leverage >= REFIT)
-    return _corrected(fit, y, least * np.linalg.norm(fit.residuals))[0]
-
-
 class _Without(NamedTuple):
     """What a fit to every row but one says of that row."""
 
@@ -193,24 +149,23 @@ def _without(x: np.ndarray, y: np.ndarray, row: int) -> _Without:
     others = np.delete(y, row)
     fit = ols(others, np.delete(x, row, axis=0), "classical", None)
     own = solve_triangular(fit.triangle, x[row], trans="T")
-    own += solve_triangular(fit.triangle, _missed(x[[row]], own[None], fit.triangle)[0], trans="T")
+    own += solve_triangular(fit.triangle, missed(x[[row]], own[None], fit.triangle)[0], trans="T")
     # Cook's distance divides by what the row's leverage leaves of 1, so it can be large while this is next to nothing.
     scaled = (y[row] - fit.level - own @ fit.effects) / np.sqrt(1 + own @ own)
     # A row that nearly alone tells two regressors apart leaves them near copies without it, so rounding turns the
     # basis by up to 1e4 times what it does with every row.
-    corrected, turn = _corrected(fit, others, min(abs(scaled), np.linalg.norm(fit.residuals)))
+    fit, turn = corrected(fit, others, min(abs(scaled), np.linalg.norm(fit.residuals)))
     own = solve_triangular(turn, own, trans="T")
     return _Without(
-        gap=y[row] - fit.level - own @ corrected.effects,
+        gap=y[row] - fit.level - own @ fit.effects,
         spare=1 / (1 + own @ own),
-        ssr=corrected.residuals @ corrected.residuals,
+        ssr=fit.residuals @ fit.residuals,
         rounding=np.finfo(float).eps * fit.length,
         level_rounding=np.finfo(float).eps * abs(fit.level) * np.sqrt(len(others)),
     )
 
 
 class _Influence(NamedTuple):
-    fit: Ols  # as _plotted leaves it
     studentized_with_row: np.ndarray
     studentized_without_row: np.ndarray
     cooks: np.ndarray
@@ -228,8 +183,7 @@ def _influence(s: Sample) -> _Influence:
             f"{needs}The model has {k} coefficients and {n} rows, so without any one row it fits the others exactly, "
             "and there is no such standard deviation.",
         )
-    corrected = _plotted(fit, y)
-    residuals, spare = corrected.residuals, 1 - corrected.leverage
+    residuals, spare = fit.residuals, 1 - fit.leverage
     ssr = residuals @ residuals
     gaps = residuals / spare  # each row's outcome less what the model fitted without the row gives it
     ssr_without_row = ssr - gaps * residuals
@@ -257,7 +211,7 @@ def _influence(s: Sample) -> _Influence:
     scaled = gaps * np.sqrt(spare)
     with_row = scaled / np.sqrt(ssr / fit.df)
     without_row = scaled / np.sqrt(ssr_without_row / (fit.df - 1))
-    return _Influence(corrected, with_row, without_row, with_row**2 * (1 - spare) / spare / k)
+    return _Influence(with_row, without_row, with_row**2 * (1 - spare) / spare / k)
 
 
 def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
@@ -266,8 +220,7 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     leverage, Cook's distance and the studentized residual (estimated without the row) per row, and the rows whose
     Cook's distance is above 4/n (5.6)."""
     s = sample(frame, spec)
-    influence = _influence(s)
-    fit = influence.fit
+    influence, fit = _influence(s), s.classical
     qq = ProbPlot(influence.studentized_with_row)
     rows = s.exog.index.tolist()
     cooks = influence.cooks

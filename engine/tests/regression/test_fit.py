@@ -25,6 +25,7 @@ from exact import (
     nearly_level_designs,
 )
 from scipy import stats
+from test_influence import thirteen_rows
 from test_wald import EACH, ENVELOPE, FULL_ENVELOPE, TOLERANCE
 
 from ceteris_engine import EngineError
@@ -414,15 +415,43 @@ def test_no_answer_holds_an_infinite_or_undefined_number(answers):
             pytest.fail(f"{case.design.family} under {se}: {result} {linear}")
 
 
-def test_r_squared_inside_the_envelope_is_the_exact_one(answers):
-    wrong = []
+def test_r_squared_and_every_estimate_are_the_exact_ones_however_near_the_copies(answers):
+    """Past the envelope too, where no SE is given. R-squared is judged by the smaller of the share of the outcome's
+    variation it gives and the share it leaves, an estimate by its exact classical SE. The intercept is the outcome's
+    mean less each slope times its regressor's mean, and beside slopes in the hundreds of millions it also carries the
+    rounding of those products."""
+    wrong, past = [], 0
     for case, _, result, _ in answers:
-        if case.design.difficulty >= ENVELOPE:
-            continue
-        r2, spare = float(case.exact.r2()), (case.exact.n - 1) / (case.exact.n - case.exact.k)
-        if abs(result["r2"] - r2) > TOLERANCE * r2 or abs(result["adjR2"] - (1 - (1 - r2) * spare)) > TOLERANCE:
-            wrong.append((case.design.family, r2, result["r2"], result["adjR2"], case.design.difficulty))
+        r2, spare = case.exact.r2(), (case.exact.n - 1) / (case.exact.n - case.exact.k)
+        past += case.design.difficulty >= ENVELOPE
+        off = abs(Fraction(result["r2"]) - r2) > TOLERANCE * min(r2, 1 - r2)
+        off |= abs(result["adjR2"] - (1 - float(1 - r2) * spare)) > TOLERANCE * float(1 - r2) * spare
+        found = np.array([coef["estimate"] for coef in result["coefs"]])
+        estimates = case.exact.estimates()[: len(found)].astype(float)
+        slack = TOLERANCE * case.exact.variances("classical")[: len(found)].astype(float) ** 0.5
+        slack[0] += 2 * np.finfo(float).eps * np.abs(estimates[1:] * case.design.x.mean(axis=0)).sum()
+        if off or result["r2"] > 1 or (np.abs(found - estimates) > slack).any():
+            wrong.append((case.design.family, float(r2), result["r2"], result["adjR2"], case.design.difficulty))
+    assert past > 400
     assert not wrong, (len(wrong), wrong[:3])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_r_squared_and_the_slopes_are_the_exact_ones_beside_a_copy_a_hundred_billionth_apart(script, name):
+    """On the fit as rounding leaves it, R-squared reads 1.0000353 and the slopes are four millionths off."""
+    y, x = thirteen_rows()
+    design = Design("", y, x, np.arange(13), np.eye(3), np.zeros(3), 1.0)
+    frame, regressors = framed(design)
+    if name == "script":
+        result = script["estimate"](script["fit"](frame, "y", regressors, "classical"), "x0", "level", [])
+    else:
+        result = estimate(frame, spec(regressors, "classical"), focus="x0", small_sample=False, recipes=[], columns={})
+    exact = Exact(design)
+    left = float(1 - exact.r2())
+    assert left == pytest.approx(1.59e-6, rel=1e-2)
+    assert (1 - result["r2"], 1 - result["adjR2"]) == pytest.approx((left, left * 12 / 10), rel=1e-6)
+    slopes = [coef["estimate"] for coef in result["coefs"][1:]]
+    assert slopes == pytest.approx(exact.estimates()[1:].astype(float), rel=1e-9)
 
 
 def test_checks_numbers_inside_the_envelope_are_the_exact_ones(judged):

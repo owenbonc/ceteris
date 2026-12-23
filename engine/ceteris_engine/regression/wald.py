@@ -1,7 +1,8 @@
 """The engine's least squares, the rule for when an SE or a Wald F can be given, and what RESET and White's test add.
 export.py writes these definitions' source into the exported script, so the app and the script share one fit and one
-rule: each needs only numpy, pandas, NamedTuple, solve_triangular and BLOCK_ROWS."""
+rule: each needs only numpy, pandas, NamedTuple, sumprod, solve_triangular and the constants below."""
 
+from math import sumprod
 from typing import NamedTuple
 
 import numpy as np
@@ -11,6 +12,14 @@ from scipy.linalg import solve_triangular
 # In Pyodide, against blocks of 1,024 rows, the worst F found is at least 5 times nearer the exact one, and a fit of
 # 100,000 rows on 20 regressors takes 0.11 s in place of 0.07.
 BLOCK_ROWS = 64
+# Below this share of the SSR left without a row, or of a row's leverage left under 1, a difference of near equals
+# loses too much of the row's influence numbers to rounding, so Check fits the model again without the row. Lower, their
+# rounding passes 1e-5 (at 1e-6 it does); at 1, every row of a large sample is a fit of its own.
+REFIT = 1e-3
+# From this share of the lengths they rest on, a fit's rounding shows in its numbers and can hide a row without which
+# the model fits exactly, so it is taken out: an exact product for every row and term, seconds on a large model and
+# again for each fit without a row.
+CORRECT = 1e-8
 
 
 def in_blocks(rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -118,6 +127,39 @@ def ols(y: np.ndarray, x: np.ndarray, se: str, groups: np.ndarray | None) -> Ols
         residuals=residuals,
         leverage=(basis**2).sum(axis=1),
     )
+
+
+def missed(x: np.ndarray, basis: np.ndarray, triangle: np.ndarray) -> np.ndarray:
+    """x less basis @ triangle, rounded only once."""
+    rows = np.column_stack([x, -basis]).tolist()
+    columns = np.vstack([np.eye(x.shape[1]), triangle]).T.tolist()
+    return np.array([[sumprod(row, column) for column in columns] for row in rows])
+
+
+def corrected(fit: Ols, y: np.ndarray, smallest: float) -> tuple[Ols, np.ndarray]:
+    """fit of y with what rounding turned its basis by taken out, where that shows in smallest, the smallest length the
+    numbers rest on. And fit's own basis, but for that, as the new one @ turn."""
+    if fit.rounding < CORRECT * smallest:
+        return fit, np.eye(len(fit.triangle))
+    columns = fit.basis + solve_triangular(fit.triangle, missed(fit.x, fit.basis, fit.triangle).T, trans="T").T
+    basis, turn = np.linalg.qr(columns)
+    # On these columns, which span the regressors: near copies among those would bring the rounding back.
+    effects, residuals = refined(y - fit.level, basis, columns, turn)
+    return fit._replace(
+        basis=basis,
+        triangle=turn @ fit.triangle,
+        effects=effects,
+        residuals=residuals,
+        leverage=(basis**2).sum(axis=1),
+    ), turn
+
+
+def settled(fit: Ols, y: np.ndarray) -> Ols:
+    """fit of y as every answer reads it: with the rounding that would show in its numbers taken out. Beside near
+    copies that rounding puts R-squared above 1 and moves the slopes."""
+    # Cook's distance divides a residual's rounding by what the row's leverage leaves of 1, but for rows fitted without.
+    least = (1 - fit.leverage).min(initial=1, where=1 - fit.leverage >= REFIT)
+    return corrected(fit, y, least * np.linalg.norm(fit.residuals))[0]
 
 
 def scored(fit: Ols, turned: np.ndarray) -> tuple[np.ndarray, float]:

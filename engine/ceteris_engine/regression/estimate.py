@@ -10,7 +10,7 @@ from scipy.sparse.csgraph import connected_components
 
 from .. import EngineError
 from ..contracts import ColumnRecipe, EstimateResult, ModelSpec, TermRecipe
-from .wald import Ols, combined, no_f, no_se, ols, wald_f
+from .wald import Ols, combined, no_f, no_se, ols, settled, wald_f
 
 # A residual sum of squares this small a share of the total is a perfect fit, within rounding.
 EXACT_FIT = 1e-12
@@ -30,7 +30,7 @@ class Sample(NamedTuple):
     exog: pd.DataFrame  # "const" first, then the regressors
     groups: np.ndarray | None
     lost: dict[str, int]  # rows each variable's missing values cost
-    classical: Ols
+    classical: Ols  # as settled leaves it
 
 
 class Fit(NamedTuple):
@@ -126,7 +126,7 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             f"The regressors fit {outcome} exactly, with no residual left to estimate standard errors from, as when "
             f"{outcome} or a rescale of it is among them. Leave out the regressor that restates {outcome}.",
         )
-    return Sample(endog, exog, groups, lost, classical)
+    return Sample(endog, exog, groups, lost, settled(classical, endog.to_numpy()))
 
 
 def collinear_error(sets: list[list[str]]) -> EngineError:

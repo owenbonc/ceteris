@@ -15,9 +15,9 @@ from statsmodels.stats.stattools import jarque_bera
 from test_wald import ENVELOPE, TOLERANCE
 
 from ceteris_engine import EngineError
-from ceteris_engine.regression.diagnose import _corrected, _missed, _without, diagnose, diagnostic_test
-from ceteris_engine.regression.estimate import sample
-from ceteris_engine.regression.wald import combined
+from ceteris_engine.regression import wald
+from ceteris_engine.regression.diagnose import _without, diagnose, diagnostic_test
+from ceteris_engine.regression.wald import combined, ols
 
 EXACT = "the model fits every other row exactly, within rounding"
 UNSURE = "rounding leaves it unsure how far the model is from fitting every other row exactly"
@@ -341,9 +341,8 @@ def test_jarque_bera_takes_the_residuals_check_plots_beside_a_leverage_of_99_per
 def test_a_corrected_fits_coefficient_is_the_exact_one_beside_a_copy_a_hundred_billionth_apart():
     """The fit's own is a hundred-thousandth off: what turns the basis has to turn the triangle too."""
     y, x = thirteen_rows()
-    frame = pd.DataFrame(x, columns=["x0", "x1"]).assign(y=y)
-    fit = sample(frame, {"outcome": "y", "regressors": ["x0", "x1"], "se": "classical"}).classical
-    corrected, _ = _corrected(fit, y, 0)
+    fit = ols(y, np.column_stack([np.ones(13), x]), "classical", None)
+    corrected, _ = wald.corrected(fit, y, 0)
     estimate = combined(corrected, np.eye(1, 3, k=1))[0][0]
     assert estimate == pytest.approx(float(exact(y, x)[0].estimates()[0]), rel=1e-9)
 
@@ -484,9 +483,11 @@ def corrected(monkeypatch) -> list[int]:
 
     def missed(x, *rest):
         rows.append(len(x))
-        return _missed(x, *rest)
+        return product(x, *rest)
 
-    monkeypatch.setattr("ceteris_engine.regression.diagnose._missed", missed)
+    product = wald.missed
+    monkeypatch.setattr("ceteris_engine.regression.wald.missed", missed)
+    monkeypatch.setattr("ceteris_engine.regression.diagnose.missed", missed)
     return rows
 
 
