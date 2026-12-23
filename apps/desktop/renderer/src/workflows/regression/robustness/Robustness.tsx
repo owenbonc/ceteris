@@ -305,7 +305,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
           </p>
         )}
         <RowsTable main={main} rows={rows} holds={summary?.holds} adding={false} precision="full" />
-          {reasons}
+        {reasons}
       </ExpandView>
     </>
   );

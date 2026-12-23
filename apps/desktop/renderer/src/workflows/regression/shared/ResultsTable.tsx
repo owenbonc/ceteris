@@ -1,8 +1,8 @@
 // The regression table (5.5) for one to four runs, from their masked views: a hidden number has no field, so its cell
 // stays empty, with no placeholder (rule 5, section 10); after an SE-type-only change the estimate and R² show while t,
 // p, the interval and F wait (rule 10). A standard error the data can't give is marked in its cell, with its t, p and
-// interval empty and the reason under the table (section 8). Stata's layout: the interval as two columns, the fit as a labelled block, several
-// runs as etable's estimate over its SE. No stars.
+// interval empty and the reason under the rows (section 8). Stata's layout: the interval as two columns, the fit as a
+// labelled block, several runs as etable's estimate over its SE. No stars.
 import type { CoefView, RunView } from '@ceteris/contracts';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../../ui/explain';
@@ -267,9 +267,9 @@ function OneRun({ run, focus: [focus = null], classical = false, precision, cont
       <Sample run={run} controls={controls} />
       <div className="res-scroll">
         <CoefTable run={run} focus={focus} classical={classical} precision={precision} />
+        <CoefReasons run={run} classical={classical} />
       </div>
       <div className="res-foot small">
-        <CoefReasons run={run} classical={classical} />
         <Fit run={run} precision={precision} />
         {footer}
       </div>

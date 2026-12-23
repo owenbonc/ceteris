@@ -285,6 +285,10 @@
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
 }
+/* A standard error's marker wraps, so its column stays about as wide as a number's. */
+.check-mlr5 .res-waits {
+  white-space: normal;
+}
 .check-mlr5 > .shrink {
   min-height: 0;
   max-height: 100%;

@@ -403,7 +403,14 @@ function Reading({
   const p = (x: number) => `p ${pText(f.p(x))}`;
   const hc3 = verdict.followsHc3 ? ' (HC3)' : '';
   // Without a conclusion the result is neither significant nor not (section 8).
-  const significance = 'unavailable' in verdict ? 'the data can’t test it' : verdict.borderline ? 'borderline' : verdict.significant ? `${p(verdict.p)}${hc3}` : `not significant at 5% (${p(verdict.p)}${hc3})`;
+  const significance =
+    'unavailable' in verdict
+      ? 'the data can’t test it'
+      : verdict.borderline
+        ? 'borderline'
+        : verdict.significant
+          ? `${p(verdict.p)}${hc3}`
+          : `not significant at 5% (${p(verdict.p)}${hc3})`;
   return (
     <div className="result-read">
       <p className="result-headline">
