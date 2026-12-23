@@ -625,6 +625,20 @@ describe('the engine in Pyodide', () => {
     expect(worst).toBeLessThan(1e-6);
   });
 
+  it('gives Check everything but the studentized residual of a row without which the model fits exactly, with the reason', async () => {
+    const engineClient = client(noRestore);
+    const lines = Array.from({ length: 12 }, (_, x) => `${String(2 + 3 * x + (x === 7 ? 5 : 0))},${String(x)}`);
+    const meta = await engineClient.request('loadDataset', { name: 'typo.csv', format: 'csv', bytes: new TextEncoder().encode(['y,x', ...lines].join('\n')) });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    const spec = { outcome: 'y', regressors: ['x'], se: 'classical' as const };
+    const result = await engineClient.request('diagnose', { key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash }, spec });
+    expect(result.studentized.map((value) => value === null)).toEqual(lines.map((_, x) => x === 7));
+    expect(result.noStudentized).toContain('Without row 8 the model fits every other row exactly, within rounding');
+    expect(result.vif).toEqual([{ term: 'x', value: 1, seFactor: 1 }]);
+    expect(result.influential.rows).toContain(7);
+    expect(result.cooks.every(Number.isFinite)).toBe(true);
+  });
+
   it('estimates a 0/1 outcome that never varies in two of four regions, its overall F left out with the reason, and refuses their joint test', async () => {
     const engineClient = client(noRestore);
     const lines = Array.from({ length: 200 }, (_, i) => `${String(i % 4 < 2 && i % 3 === 0 ? 1 : 0)},${[1, 2, 3].map((r) => String(i % 4 === r ? 1 : 0)).join(',')}`);

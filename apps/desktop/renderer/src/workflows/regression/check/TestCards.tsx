@@ -380,6 +380,7 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
   if (diagnose.state === 'failed') return <Said items={withoutDiagnose(DIAGNOSED.influence, diagnose)} />;
   const f = formats(precision);
   const rows = flagged(diagnose);
+  const shown = rows.slice(0, MOST_FLAGGED);
   const { cutoff } = diagnose.influential;
   return (
     <>
@@ -418,17 +419,18 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
                 </tr>
               </thead>
               <tbody>
-                {rows.slice(0, MOST_FLAGGED).map((i) => (
+                {shown.map((i) => (
                   <tr key={i}>
                     <Td>{rowLabel(diagnose, i)}</Td>
                     <Td num>{f.value(diagnose.leverage[i] ?? NaN)}</Td>
                     <Td num>{f.value(diagnose.cooks[i] ?? NaN)}</Td>
-                    <Td num>{f.value(diagnose.studentized[i] ?? NaN)}</Td>
+                    <Td num>{diagnose.studentized[i] !== null && f.value(diagnose.studentized[i] ?? NaN)}</Td>
                   </tr>
                 ))}
               </tbody>
             </Table>
           </RowScroll>
+          {shown.some((i) => diagnose.studentized[i] === null) && <p className="small muted">{diagnose.noStudentized}</p>}
         </section>
       )}
       <p className="small muted">Once the model is locked, Robustness can show the estimate without these points beside the main result. They stay in the main model.</p>

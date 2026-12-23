@@ -2,7 +2,8 @@
 regressor or on the outcome. Inside the envelope test_wald.py states, with the smallest residual SD taken without the
 row, each residual, fitted value, leverage, Cook's distance and studentized residual of these designs is given and is
 the exact one within TOLERANCE, and beside near copies far outside it too. A studentized residual the model leaves
-infinite, because it fits every other row exactly, is never given."""
+infinite, because it fits every other row exactly, is never given, and Check's other numbers are the exact ones beside
+it."""
 
 import time
 from fractions import Fraction
@@ -14,7 +15,6 @@ from exact import Design, Exact
 from statsmodels.stats.stattools import jarque_bera
 from test_wald import ENVELOPE, TOLERANCE
 
-from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import _corrected, _missed, _without, diagnose, diagnostic_test
 from ceteris_engine.regression.estimate import sample
 from ceteris_engine.regression.wald import combined
@@ -23,15 +23,16 @@ EXACT = "the model fits every other row exactly, within rounding"
 UNSURE = "rounding leaves it unsure how far the model is from fitting every other row exactly"
 
 
-def answer(y: np.ndarray, x: np.ndarray) -> dict | str:
-    """The reason when Check is refused."""
+def checked(y: np.ndarray, x: np.ndarray) -> dict:
     regressors = [f"x{i}" for i in range(x.shape[1])]
     frame = pd.DataFrame(x, columns=regressors).assign(y=y)
-    try:
-        return diagnose(frame, {"outcome": "y", "regressors": regressors, "se": "classical"})
-    except EngineError as error:
-        assert error.kind == "no-test", error.message
-        return error.message
+    return diagnose(frame, {"outcome": "y", "regressors": regressors, "se": "classical"})
+
+
+def answer(y: np.ndarray, x: np.ndarray) -> dict | str:
+    """The reason when some row is given no studentized residual."""
+    result = checked(y, x)
+    return result.get("noStudentized", result)
 
 
 def exact(y: np.ndarray, x: np.ndarray) -> tuple[Exact, float]:
@@ -214,15 +215,16 @@ def test_a_typo_beside_an_outcome_of_eight_figures(rows, misfit, refused):
     tenths = 123_456_780 + x
     whole = np.round((tenths + misfit * tenths.std() * np.random.default_rng(1).normal(size=rows)) * 100_000)
     whole[5] += 3_000_000
-    result, (cooks, studentized) = answer(whole / 1e6, x[:, None]), exact(whole, x[:, None])[0].influence()
+    result, (cooks, studentized) = checked(whole / 1e6, x[:, None]), exact(whole, x[:, None])[0].influence()
     assert np.isinf(studentized[5]) == refused
+    assert result["cooks"] == pytest.approx(cooks, rel=TOLERANCE)
     if refused:
-        assert isinstance(result, str)
-        assert f"Without row 6 {EXACT}" in result
-    else:
-        assert isinstance(result, dict), result
-        assert np.abs(result["studentized"]) == pytest.approx(studentized, rel=TOLERANCE)
-        assert result["cooks"] == pytest.approx(cooks, rel=TOLERANCE)
+        assert f"Without row 6 {EXACT}" in result["noStudentized"]
+        assert result["studentized"][5] is None
+        result["studentized"][5] = studentized[5]
+    # Typed to one decimal, an outcome of eight figures is rounded by more than the other rows miss it by.
+    close = {"rel": TOLERANCE, "abs": TOLERANCE if refused else None}
+    assert np.abs(result["studentized"]) == pytest.approx(studentized, **close)
 
 
 def test_a_studentized_residual_that_is_infinite_is_never_given():
@@ -407,6 +409,25 @@ def test_the_other_rows_misfit_must_stand_clear_of_rounding(noise, refusal):
     else:
         assert isinstance(result, dict), result
         assert np.abs(result["studentized"]) == pytest.approx(exact(y, x)[0].influence()[1], rel=TOLERANCE)
+
+
+@pytest.mark.parametrize(("noise", "reason"), [(1e-11, UNSURE), (1e-13, UNSURE), (1e-15, EXACT)])
+def test_a_row_given_no_studentized_residual_costs_check_no_other_number(noise, reason):
+    rng = np.random.default_rng(1)
+    x = rng.normal(size=(60, 2))
+    y = x @ [1, 2] + noise * rng.normal(size=60)
+    y[5] += 10
+    result, (fit, _) = checked(y, x), exact(y, x)
+    cooks, studentized = fit.influence()
+    assert reason in result["noStudentized"]
+    assert [value is None for value in result["studentized"]] == [row == 5 for row in range(60)]
+    result["studentized"][5] = studentized[5]
+    assert np.abs(result["studentized"]) == pytest.approx(studentized, rel=TOLERANCE, abs=TOLERANCE)
+    assert result["cooks"] == pytest.approx(cooks, rel=TOLERANCE, abs=TOLERANCE)
+    assert result["leverage"] == pytest.approx(fit.leverage().astype(float), rel=TOLERANCE)
+    assert [v["value"] for v in result["vif"]] == pytest.approx(fit.vifs().astype(float), rel=TOLERANCE)
+    assert result["influential"]["rows"] == [5]
+    assert not [name for name, off in plotted_off(result, fit, y).items() if not off <= TOLERANCE]
 
 
 @pytest.mark.parametrize(("apart", "separate"), [(3e-9, False), (1e-10, True)])

@@ -113,8 +113,10 @@ export const diagnoseResult = z.strictObject({
   residuals: z.array(z.number()),
   leverage: z.array(z.number()),
   cooks: z.array(z.number()),
-  // Each row's residual in standard deviations, estimated without that row.
-  studentized: z.array(z.number()),
+  // Each row's residual in standard deviations, estimated without that row; null where that can't be stated (section 8).
+  studentized: z.array(z.number().nullable()),
+  // Why some rows have none.
+  noStudentized: z.string().optional(),
   // The rows whose Cook's distance is above the cut-off, 4/n (5.6).
   influential: z.strictObject({ cutoff: z.number(), rows: z.array(count) }),
   qq: z.strictObject({ theoretical: z.array(z.number()), sample: z.array(z.number()) }),

@@ -443,47 +443,61 @@ def exact_but_for(*rows: int, n: int = 12) -> tuple[pd.DataFrame, dict]:
     return pd.DataFrame({"y": y, "x": x}), {"outcome": "y", "regressors": ["x"], "se": "HC1"}
 
 
-NEEDS = "Check's plots and tables need each row's residual in standard deviations estimated without that row. "
+NEEDS = "A studentized residual is the row's residual in standard deviations estimated without that row. "
 
 
-def no_influence(frame: pd.DataFrame, model: dict) -> str:
-    with pytest.raises(EngineError) as raised:
-        diagnose(frame, model)
-    assert raised.value.kind == "no-test"
-    return raised.value.message
+def no_studentized(frame: pd.DataFrame, model: dict) -> tuple[str, list[int]]:
+    """Why some rows are given no studentized residual, and which. Check's other numbers are native statsmodels'."""
+    result = diagnose(frame, model)
+    fit = native(frame, model["outcome"], model["regressors"], "classical")
+    influence = fit.get_influence()
+    close(result["leverage"], influence.hat_matrix_diag.tolist())
+    # Native statsmodels leaves rounding where a row is fitted exactly.
+    assert result["cooks"] == pytest.approx(influence.cooks_distance[0].tolist(), rel=1e-8, abs=1e-12)
+    assert result["influential"]["rows"] == frame.index[influence.cooks_distance[0] > 4 / len(frame)].tolist()
+    exog = fit.model.exog
+    close([v["value"] for v in result["vif"]], [variance_inflation_factor(exog, i) for i in range(1, exog.shape[1])])
+    assert len(result["qq"]["sample"]) == len(frame)
+    none = [row for row, value in zip(result["rows"], result["studentized"], strict=True) if value is None]
+    return result["noStudentized"], none
 
 
-def test_a_row_without_which_the_model_fits_exactly_is_refused_by_the_number_the_app_gives_it():
+def test_a_row_without_which_the_model_fits_exactly_has_no_studentized_residual_and_check_keeps_the_rest():
     frame, model = exact_but_for(7)
     reason = (
         f"{NEEDS}Without {{}} the model fits every other row exactly, within rounding, so there is no such standard "
         "deviation."
     )
-    assert no_influence(frame, model) == reason.format("row 8")
+    assert no_studentized(frame, model) == (reason.format("row 8"), [7])
     # A row keeps its number in the original file.
     frame.index = [*range(7), *range(1499, 1504)]
-    assert no_influence(frame, model) == reason.format("row 1,500")
+    assert no_studentized(frame, model) == (reason.format("row 1,500"), [1499])
     pair = frame.assign(pair=0.0)
     pair.iloc[[7, 9], 2] = 1.0
-    both = no_influence(pair, model | {"regressors": ["x", "pair"]})
-    assert both == reason.format("any one of rows 1,500 and 1,502")
+    both = no_studentized(pair, model | {"regressors": ["x", "pair"]})
+    assert both == (reason.format("any one of rows 1,500 and 1,502"), [1499, 1501])
 
 
 def test_a_row_without_which_rounding_hides_the_misfit_is_never_said_to_leave_an_exact_fit():
     frame, model = exact_but_for(7)
     frame["y"] += 1e-10 * np.random.default_rng(1).normal(size=len(frame))
-    assert no_influence(frame, model) == (
+    result = diagnose(frame, model)
+    assert result["noStudentized"] == (
         f"{NEEDS}Without row 8, rounding leaves it unsure how far the model is from fitting every other row exactly, "
         "so that standard deviation would be a guess."
     )
+    assert [value is None for value in result["studentized"]] == [row == 7 for row in range(12)]
 
 
-def test_with_one_degree_of_freedom_the_model_fits_exactly_without_any_row():
+def test_with_one_degree_of_freedom_no_row_has_a_studentized_residual_and_check_keeps_the_rest():
     rng = np.random.default_rng(3)
     frame = pd.DataFrame(rng.normal(size=(5, 3)), columns=["y", "a", "b"])
     model = {"outcome": "y", "regressors": ["a", "b"], "se": "classical"}
-    assert no_influence(frame[:4], model) == (
+    assert no_studentized(frame[:4], model) == (
         f"{NEEDS}The model has 3 coefficients and 4 rows, so without any one row it fits the others exactly, and there "
-        "is no such standard deviation."
+        "is no such standard deviation.",
+        [0, 1, 2, 3],
     )
-    assert np.isfinite(diagnose(frame, model)["studentized"]).all()
+    whole = diagnose(frame, model)
+    assert "noStudentized" not in whole
+    assert np.isfinite(whole["studentized"]).all()

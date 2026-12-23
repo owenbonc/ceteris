@@ -33,6 +33,8 @@ let written: Project | undefined;
 // Tests the engine refuses or fails on, by kind, each with the error it answers.
 let refused: Record<string, EngineFailure> = {};
 let diagnoseRefusal: EngineFailure | null = null;
+// Why the last row has no studentized residual, when the engine leaves it out.
+let noStudentized: string | null = null;
 // The minimum detectable effect the engine answers, and the loaded columns' recipes each estimate request sent.
 let mde: RunView['mde'] | null = null;
 let sentRecipes: unknown[] = [];
@@ -106,7 +108,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
         residuals: [0.1, -0.2, 0.15, -0.05],
         leverage: [0.1, 0.2, 0.3, 0.9],
         cooks: [0.01, 0.6, 0.03, 2.5],
-        studentized: [0.5, -1.2, 0.8, 3.141],
+        studentized: [0.5, -1.2, 0.8, noStudentized === null ? 3.141 : null],
         // The engine's cut-off and rows, which 4/n here (1) would not give: Check reads them, never works them out.
         influential: { cutoff: 0.5, rows: [11, 13] },
         qq: { theoretical: [-1, 0, 1, 2], sample: [-1.1, 0, 0.9, 2.2] },
@@ -118,6 +120,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
           { term: 'exper', value: 14.21, seFactor: 3.77 },
         ],
         pairs,
+        ...(noStudentized !== null && { noStudentized }),
       };
     default:
       throw new Error(`not implemented: ${type}`);
@@ -174,6 +177,7 @@ beforeEach(async () => {
   p = {};
   refused = {};
   diagnoseRefusal = null;
+  noStudentized = null;
   inferred = [];
   focus = 'educ';
   zeroOne = ['female'];
@@ -926,6 +930,25 @@ describe('Check', () => {
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog.textContent).toContain("MLR.1 Linear in parameters · RESET didn't finish");
     expect(dialog.textContent).not.toContain('still checking');
+  });
+
+  test('a row whose studentized residual the engine leaves out has an empty cell with the reason under the table, and the VIFs and plots still show (5.6)', async () => {
+    noStudentized = 'A studentized residual is the row’s residual in standard deviations estimated without that row. Without row 14 the model fits every other row exactly, within rounding, so there is no such standard deviation.';
+    const threadId = await ready();
+    show(threadId);
+    await settled();
+    await waitFor(() => {
+      expect(row('MLR.3 No perfect').querySelector('.check-found')?.textContent).toMatch(/highest VIF 14\.21$/i);
+    });
+    expect(statusOf('MLR.3 No perfect')).toBe('Looks fine');
+    expect(row('Influential points').textContent).toContain('2 above the cut-off');
+    const user = userEvent.setup();
+    await user.click(row('Influential points'));
+    const influence = await screen.findByRole('dialog');
+    expect(within(influence).getByRole('row', { name: 'row 14 0.900 2.500' })).toBeTruthy();
+    expect(within(influence).getByRole('row', { name: /^row 12 0.200 0.600 .1.200$/ })).toBeTruthy();
+    expect(within(influence).getByText(noStudentized)).toBeTruthy();
+    expect(within(influence).getByRole('img', { name: /2 rows lie above it/ })).toBeTruthy();
   });
 
   test('when diagnose fails, no card that reads it keeps loading or looks fine: each says what went wrong, and the tests still answer', async () => {
