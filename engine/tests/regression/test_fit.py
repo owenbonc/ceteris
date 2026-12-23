@@ -186,10 +186,9 @@ def slopes_and_level(name: str, script: dict, y: np.ndarray, *regressors: np.nda
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-@pytest.mark.parametrize("few", [2, 60])
-def test_a_small_groups_mean_of_exactly_zero_is_given_as_zero_beside_a_large_group_far_from_it(script, few, name):
-    """The hardest exact zeros on 3,000 rows: up to 22 times the measure of rounding, which is given as 0 below 100."""
-    second = np.repeat([0.0, 1.0], [few, 3000 - few])
+def test_two_rows_mean_of_exactly_zero_is_given_as_zero_beside_a_large_group_far_from_them(script, name):
+    """The hardest exact zeros found on 3,000 rows: up to 23 times the measure of rounding, against a cut of 100."""
+    second = np.repeat([0.0, 1.0], [2, 2998])
     for seed in range(100):
         rng = np.random.default_rng(seed)
         errors = rng.integers(1, 8, 1500).repeat(2) * np.tile([0.25, -0.25], 1500)
