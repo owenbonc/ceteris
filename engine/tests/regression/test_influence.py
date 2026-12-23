@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from exact import Design, Exact
+from statsmodels.stats.stattools import jarque_bera
 from test_wald import ENVELOPE, TOLERANCE
 
 from ceteris_engine import EngineError
@@ -42,6 +43,24 @@ def exact(y: np.ndarray, x: np.ndarray) -> tuple[Exact, float]:
     total = fit.y @ fit.y - Fraction(int(fit.y.sum()) ** 2, fit.n)
     spread = float(total / smallest) ** 0.5 if smallest else np.inf
     return fit, design._replace(spread=spread).difficulty
+
+
+def misfit(fit: Exact, y: np.ndarray) -> np.ndarray:
+    """The exact residuals, in y's units."""
+    return (fit.residuals * Fraction(float(y.max())) / (int(fit.y.max()) * fit.det)).astype(float)
+
+
+def plotted_off(result: dict, fit: Exact, y: np.ndarray) -> dict[str, float]:
+    """How far Check's other numbers are from the exact ones, the residuals and fitted values in residual SDs."""
+    residuals = misfit(fit, y)
+    _, _, skewness, kurtosis = jarque_bera(residuals)
+    return {
+        "residuals": np.abs(result["residuals"] - residuals).max() / residuals.std(),
+        "fitted": np.abs(result["fitted"] - (y - residuals)).max() / residuals.std(),
+        "leverage": np.abs(result["leverage"] - fit.leverage().astype(float)).max(),
+        "skewness": abs(result["skewness"] - skewness),
+        "kurtosis": abs(result["kurtosis"] - kurtosis) / kurtosis,
+    }
 
 
 def far_out(rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
@@ -260,8 +279,24 @@ def test_however_near_the_copies_every_rows_numbers_are_the_exact_ones():
             off = np.abs(np.abs(result[name]) - value) / np.maximum(value, 1)
             if not off.max() <= TOLERANCE:
                 wrong.append((name, off.max(), size))
+        wrong += [(name, off, size) for name, off in plotted_off(result, fit, y).items() if not off <= TOLERANCE]
     assert seen > 500
     assert not wrong, (len(wrong), seen, wrong[:5])
+
+
+def test_the_plotted_residuals_agree_with_cooks_distance_beside_copies_1e_11_apart():
+    """13 rows whose outcome rests on what sets the copy apart."""
+    rng = np.random.default_rng([31, 1])
+    for _ in range(579):
+        a, b, errors = rng.normal(size=(3, int(rng.integers(10, 80))))
+        y = a + rng.choice([0, 1]) * b * 10 ** rng.uniform(-3, 3) + errors
+        x = np.column_stack([a, a + 10 ** rng.uniform(-12, -3) * b])
+    fit, _ = exact(y, x)
+    result = answer(y, x)
+    assert isinstance(result, dict), result
+    assert len(y) == 13 and np.abs(x[:, 1] - x[:, 0]).max() < 1.5e-11
+    assert max(plotted_off(result, fit, y).values()) < 1e-9
+    assert result["cooks"] == pytest.approx(fit.influence()[0], abs=1e-9)
 
 
 @pytest.mark.parametrize(("far", "size"), [((0, 1.4), (-10, -7)), ((2.5, 3.9), (-8, -6))])
