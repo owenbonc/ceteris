@@ -19,6 +19,7 @@ from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
 from ceteris_engine.regression.estimate import estimate, fit, wald
 from ceteris_engine.regression.refine import helper, restriction_test
+from ceteris_engine.regression.wald import combined, ols
 
 
 class Judged(NamedTuple):
@@ -153,6 +154,52 @@ def test_a_column_whose_exact_se_is_zero_keeps_only_the_exact_estimate(answers):
         if numbers or "unavailable" not in column.found or abs(kept - column.estimate) > TOLERANCE * classical:
             wrong.append(column.named())
     assert not wrong, (len(wrong), len(zero), wrong[:3])
+
+
+def test_an_estimate_is_given_as_zero_whenever_the_exact_one_is_and_inside_the_envelope_only_then(answers):
+    wrong, zeros = [], 0
+    for case, se, result, _ in answers:
+        for coef, exact in zip(result["coefs"], case.exact.estimates(), strict=False):
+            zeros += exact == 0
+            given = str(coef["estimate"])
+            if given != "0.0" if exact == 0 else given == "0.0" and case.design.difficulty < ENVELOPE:
+                wrong.append((case.design.family, se, coef, float(exact), case.design.difficulty))
+    assert zeros > 100
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+def slopes_and_level(name: str, script: dict, y: np.ndarray, *regressors: np.ndarray) -> np.ndarray:
+    """The estimates of the constant and of each regressor's coefficient, from the engine or the script."""
+    given = script if name == "script" else {"ols": ols, "combined": combined}
+    x = np.column_stack([np.ones(len(y)), *regressors])
+    return given["combined"](given["ols"](y, x, "HC1", None), np.eye(x.shape[1]))[0]
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_difference_a_double_can_hold_is_given_and_one_under_its_rounding_is_zero(script, name):
+    """Two groups of 100, each row as far above its group's mean as the next is below."""
+    second = np.repeat([0.0, 1.0], 100)
+    errors = np.random.default_rng(1).integers(1, 8, 100).repeat(2) * np.tile([0.25, -0.25], 100)
+    for sign in (1, -1):
+        assert slopes_and_level(name, script, errors + sign * 2.0**-45 * second, second).tolist() == [0, 0]
+        level, difference = slopes_and_level(name, script, errors + sign * 2.0**-35 * second, second)
+        assert level == 0 and difference == pytest.approx(sign * 2.0**-35, rel=1e-3)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_an_estimate_of_exactly_zero_is_given_as_zero_on_200_000_rows_and_beside_a_near_copy(script, name):
+    rng = np.random.default_rng(1)
+    for _ in range(5):
+        group = np.sort(rng.choice(4, 100_000, p=[0.4, 0.3, 0.2, 0.1])).repeat(2)
+        dummies = [(group == g) * 1.0 for g in (1, 2, 3)]
+        y = (group == 3) + np.tile([0.25, -0.25], 100_000)
+        assert slopes_and_level(name, script, y, *dummies)[:3].tolist() == [0, 0, 0]
+    for _ in range(50):
+        x = rng.integers(-64, 65, 100).repeat(2) / 16.0
+        copy = x + 1e-6 * rng.normal(size=100).repeat(2)
+        y = x + rng.integers(1, 8, 100).repeat(2) * np.tile([0.25, -0.25], 100)
+        level, slope, other = slopes_and_level(name, script, y, x, copy)
+        assert (level, other) == (0, 0) and slope == pytest.approx(1, abs=1e-3)  # its SE is about 1e5
 
 
 def test_a_sound_se_inside_the_envelope_is_never_left_out(answers):

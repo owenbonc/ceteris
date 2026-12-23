@@ -135,7 +135,8 @@ def sound(fit: Ols, turned: np.ndarray, smallest: float) -> bool:
 
 
 def combined(fit: Ols, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Each row of weights @ coefficients, its SE under fit's SEs, and whether the data can give that SE."""
+    """Each row of weights @ coefficients, exactly 0 when it is smaller than its own rounding, its SE under fit's SEs,
+    and whether the data can give that SE."""
     # An infinite weight gives an undefined number, which no answer carries (section 8), rather than an exception.
     turned = solve_triangular(fit.triangle, weights.T, trans="T", check_finite=False)
     lengths = np.linalg.norm(turned, axis=0)
@@ -145,7 +146,13 @@ def combined(fit: Ols, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.
     ses = np.sqrt(correction) * smallest * lengths
     # An SE too large for a number isn't one the data can't give: the answer is refused for it, with its own advice.
     given = np.array([sound(fit, unit[:, [i]], least) for i, least in enumerate(smallest)]) | ~np.isfinite(ses)
-    return turned.T @ fit.effects + weights[:, 0] * fit.level, ses, given
+    estimates = turned.T @ fit.effects + weights[:, 0] * fit.level
+    # An estimate that is exactly zero is computed as rounding, whose sign means nothing: up to about eight times this
+    # measure over two thousand rows and fifty times over a million (measured in Pyodide). Below a hundred times it, an
+    # estimate is given as 0. The smallest real one seen inside sound's envelope was over a thousand times that cut, but
+    # for effects built to be next to nothing; far outside the envelope a near copy's can be given as 0.
+    rounding = np.finfo(float).eps * (fit.condition + np.sqrt(len(fit.x))) * fit.length * lengths
+    return np.where(np.abs(estimates) < 100 * rounding, 0, estimates), ses, given
 
 
 def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None) -> float | None:
