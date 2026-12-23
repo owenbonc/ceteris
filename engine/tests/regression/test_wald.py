@@ -298,7 +298,7 @@ def test_two_groups_of_one_outcome_each_give_no_f_beside_groups_whose_sds_differ
 
 
 DUMMIES = "the outcome is the same for everyone in two of the groups dummies mark, or "
-FAR = ", or one row lies so far from the others that it alone decides an estimate, which {} SEs can't weigh"
+FAR = ", or one row lies so far from the others that rounding leaves too little of an {} F to trust"
 CODE = ", or one row holds a typo or a missing-value code such as 999999"
 
 
@@ -336,9 +336,7 @@ def _no_f_of_every_slope(name: str, script: dict, fit: Ols) -> list[str]:
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_a_missing_hc3_f_names_a_row_that_alone_decides_an_estimate_and_groups_that_never_vary(
-    wooldridge_data, script, name
-):
+def test_a_missing_hc3_f_names_a_row_too_far_out_and_groups_that_never_vary(wooldridge_data, script, name):
     columns = ["cototinc", "lines", "cosign", "price", "typur"]
     loans = wooldridge_data("loanapp")[columns].dropna().to_numpy(dtype=float)
     assert np.sort(loans[:, 1])[-2:] == pytest.approx([55, 999_999.4], abs=0.1)

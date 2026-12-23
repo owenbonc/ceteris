@@ -1,10 +1,11 @@
 """The engine's least squares, the rule for when a Wald F can be computed, and what RESET and White's test add.
 export.py writes these definitions' source into the exported script, so the app and the script share one fit and one
-rule: each needs only numpy, NamedTuple, solve_triangular and BLOCK_ROWS."""
+rule: each needs only numpy, pandas, NamedTuple, solve_triangular and BLOCK_ROWS."""
 
 from typing import NamedTuple
 
 import numpy as np
+import pandas as pd
 from scipy.linalg import solve_triangular
 
 # In Pyodide, against blocks of 1,024 rows, the worst F found is at least 5 times nearer the exact one, and a fit of
@@ -199,7 +200,7 @@ def powers_of_fitted(
     fitted = fit.basis @ fit.effects
     size, rows = np.linalg.norm(fitted), len(fitted)
     # A decimal outcome is no exact double, and its level's rounding can hide or fake a column. So it adds to the doubt,
-    # and only the fit's own, where the level's is under a tenth of it, says that a column adds nothing.
+    # and only the fit's own, where it is the larger of the two, says that a column adds nothing.
     own, level = np.sqrt(rows) * fit.rounding, np.finfo(float).eps * abs(fit.level) * np.sqrt(rows)
     rounding, nothing = fit.rounding + level, 10 * own if level < own else 0
     varies = adds(size / fit.length, rounding / fit.length, nothing / fit.length, enough)
@@ -213,7 +214,7 @@ def powers_of_fitted(
     else:
         powers, new = np.empty((rows, 0)), [varies] * len(exponents)
     if not all(new):
-        room = len(np.unique(fit.x, axis=0)) - basis.shape[1]
+        room = rows - pd.DataFrame(fit.x).duplicated().sum() - basis.shape[1]
         new = [found if i < room else False for i, found in enumerate(new)]
     return powers, new
 
@@ -263,7 +264,14 @@ def white_regressors(fit: Ols) -> tuple[np.ndarray, str | None]:
             "White's test asks whether the squared residuals change with the fitted values. Here the fitted values are "
             "all the same, within rounding, so there is nothing to compare. That isn't a fault in the model."
         )
-    if None in (varies, square):
+    if varies is None:
+        return constant, (
+            "White's test asks whether the squared residuals change with the fitted values and their square. Here "
+            "rounding leaves it unsure how much the fitted values vary, if at all, as when they barely vary, the "
+            "outcome's level is many orders of magnitude above its spread, or some regressors are almost an exact "
+            "combination of others. The statistic would be a guess."
+        )
+    if square is None:
         return constant, (
             "White's test asks whether the squared residuals change with the fitted values and their square. Here "
             "rounding leaves it unsure whether the square adds anything, as when some regressors are almost an exact "
@@ -315,7 +323,7 @@ def no_f(test: str, se: str) -> str:
     elif se != "classical":
         example = f"the outcome is the same for everyone in two of the groups dummies mark, or {example}"
     if se in ("HC2", "HC3"):
-        far = f", or one row lies so far from the others that it alone decides an estimate, which {se} SEs can't weigh"
+        far = f", or one row lies so far from the others that rounding leaves too little of an {se} F to trust"
         example += ", or one row holds a typo or a missing-value code such as 999999"
     if test == "overall":
         return (

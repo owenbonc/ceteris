@@ -601,6 +601,31 @@ describe('the engine in Pyodide', () => {
     expect(result.mde.value).toBeCloseTo(2.8 * result.mde.se, 6);
   });
 
+  it('gives Check’s studentized residuals exactly in 200,000 rows beside three huge ones', async () => {
+    const engineClient = client(noRestore);
+    let state = 1;
+    const rows = Array.from({ length: 200_000 }, (_, i) => {
+      state = (state * 48271) % 2147483647;
+      return { huge: i < 3 ? 1 : 0, y: (i < 3 ? 4.5e10 : 0) + (state % 1001) - 500 };
+    });
+    const bytes = new TextEncoder().encode(['y,huge', ...rows.map(({ y, huge }) => `${String(y)},${String(huge)}`)].join('\n'));
+    const meta = await engineClient.request('loadDataset', { name: 'huge.csv', format: 'csv', bytes });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    const spec = { outcome: 'y', regressors: ['huge'], se: 'classical' as const };
+    const { studentized } = await engineClient.request('diagnose', { key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash }, spec });
+
+    // The fit on one dummy is its two groups' means, and their sums are whole numbers a double holds.
+    const groups = [rows.slice(3), rows.slice(0, 3)].map((group) => ({ size: group.length, mean: group.reduce((sum, { y }) => sum + y, 0) / group.length }));
+    const misses = rows.map(({ y, huge }) => ({ residual: y - (groups[huge]?.mean ?? NaN), spare: 1 - 1 / (groups[huge]?.size ?? NaN) }));
+    const ssr = misses.reduce((sum, { residual }) => sum + residual ** 2, 0);
+    const worst = misses.reduce((most, { residual, spare }, i) => {
+      const exact = residual / Math.sqrt((spare * (ssr - residual ** 2 / spare)) / (rows.length - 3));
+      return Math.max(most, Math.abs((studentized[i] ?? NaN) - exact));
+    }, 0);
+    // Residuals rebuilt from the basis leave one 1.5e-5 off in Pyodide, and all right natively.
+    expect(worst).toBeLessThan(1e-6);
+  });
+
   it('estimates a 0/1 outcome that never varies in two of four regions, its overall F left out with the reason, and refuses their joint test', async () => {
     const engineClient = client(noRestore);
     const lines = Array.from({ length: 200 }, (_, i) => `${String(i % 4 < 2 && i % 3 === 0 ? 1 : 0)},${[1, 2, 3].map((r) => String(i % 4 === r ? 1 : 0)).join(',')}`);
