@@ -479,6 +479,18 @@ def leaning_designs(each: int) -> Iterator[Design]:
         yield _regress(rng, "leaning", x, 10.0 ** rng.uniform(-2, 1), 0)
 
 
+def far_designs(each: int) -> Iterator[Design]:
+    """One regressor on 12 to 600 rows, one of them so far out that its leverage is within 1e-4 to 1e-8 of 1. A double
+    holds few of each number's digits, so that exact arithmetic on many rows is quick."""
+    rng = np.random.default_rng(11)
+    for _ in range(each):
+        x = rng.normal(size=(int(10 ** rng.uniform(1.1, 2.8)), 1))
+        x[3] = 10.0 ** rng.uniform(2, 4) * len(x) ** 0.5
+        design = _regress(rng, "far", np.round(x * 2**10) / 2**10, 10.0 ** rng.uniform(-5, 0), 0)
+        y = design.y * 10.0 ** rng.uniform(0, 3)
+        yield design._replace(y=np.round(y * 2**20) / 2**20, restrictions=np.eye(1, 2, k=1), values=np.zeros(1))
+
+
 def still_designs(each: int) -> Iterator[Design]:
     """A group whose outcome never varies, and a regressor that varies in it alone, with one row so far out that its
     leverage is within 1e-6 to 1e-8 of 1: that regressor's slope is exactly 0, and so is its SE under robust SEs."""
