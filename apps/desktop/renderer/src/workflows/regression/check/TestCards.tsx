@@ -94,7 +94,6 @@ const Said = ({ items }: { items: NoNumbers[] }) =>
     </p>
   ));
 
-/** A card with no view to draw its tests from: what went wrong in their place, then in the rest's, or its loading state. */
 function WithoutView({ kinds, tests, rest }: { kinds: Diagnostic[]; tests: Tests; rest: NoNumbers[] }) {
   const failed = withoutNumbers(kinds, tests);
   return failed.length > 0 ? <Said items={[...failed, ...rest]} /> : <Waiting />;

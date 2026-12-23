@@ -120,7 +120,6 @@ function CheckStep({
   const [viewFailed, setViewFailed] = useState<Failed | null>(null);
   const [answers, setAnswers] = useState<Tests>({});
   const [diagnosed, setDiagnosed] = useState<Diagnosed>(null);
-  // No card can show its numbers without the run's view, so its failure stands for every check's, whatever has answered.
   const tests: Tests = viewFailed ? Object.fromEntries(DIAGNOSTICS.map((kind) => [kind, viewFailed])) : answers;
   const diagnose = viewFailed ?? diagnosed;
   const [cleaned, setCleaned] = useState<number | null>(null);

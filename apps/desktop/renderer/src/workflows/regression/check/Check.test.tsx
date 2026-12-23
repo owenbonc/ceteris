@@ -975,7 +975,6 @@ describe('Check', () => {
     expect(dialog.textContent).not.toContain('still checking');
   });
 
-  /** Opens each card, and its expanded view, checking which messages it leads with and that nothing in it is loading. */
   async function cardsSay(says: Record<string, string[]>) {
     const user = userEvent.setup();
     const messages = (card: HTMLElement | null) => [...(card?.querySelectorAll('.read') ?? [])].map((read) => read.textContent);
@@ -1091,6 +1090,22 @@ describe('Check', () => {
       expect(found()?.querySelector('.skeleton')).toBeNull();
     });
     expect(found()?.textContent).toBe('');
+  });
+
+  test("MLR.1, MLR.5 and MLR.6 show their loading state while the run's view is still to come", async () => {
+    const threadId = await ready();
+    vi.spyOn(store.actions, 'runView').mockReturnValue(new Promise(() => undefined));
+    show(threadId);
+    const user = userEvent.setup();
+    for (const name of ['MLR.1 Linear', 'MLR.5 Homoskedasticity', 'MLR.6 Normality']) {
+      await user.click(row(name));
+      const card = await screen.findByRole('dialog');
+      expect(card.querySelector('[aria-busy]'), name).not.toBeNull();
+      await user.click(within(card).getByRole('button', { name: 'Done' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+    }
   });
 
   test('5.6: a drawn diagram says it is an illustration; a plot of the run’s residuals does not', async () => {
