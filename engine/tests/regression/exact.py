@@ -3,6 +3,7 @@ exact rational, so the reference sees the very numbers the engine does and has n
 
 from collections.abc import Iterator
 from fractions import Fraction
+from functools import cache
 from typing import NamedTuple
 
 import numpy as np
@@ -60,7 +61,8 @@ def _r2(y: np.ndarray, x: np.ndarray) -> Fraction | None:
 
 
 class Exact:
-    """A design's exact fit, whose Wald F under each SE type f gives; estimates and variances give each restriction's own."""
+    """A design's exact fit, whose Wald F under each SE type f gives, and estimates and variances each restriction's
+    own."""
 
     def __init__(self, design: Design) -> None:
         # Whole numbers throughout: the constant's column and every power of two divide out of the F.
@@ -112,6 +114,7 @@ class Exact:
         """Each restriction's combination of the coefficients less its value."""
         return self.gap * Fraction(1, self.det) / self.units
 
+    @cache  # noqa: B019 (an Exact lives as long as its tests)
     def variances(self, se: str) -> np.ndarray | None:
         covariance = self.covariance(se)
         return None if covariance is None else covariance.diagonal() / self.units**2
@@ -128,13 +131,15 @@ class Exact:
         return (squares * self.inverse.diagonal())[1:]
 
     def influence(self) -> tuple[np.ndarray, np.ndarray]:
-        """Cook's distance and the square of the studentized residual estimated without the row, for each row; no
-        leverage may be 1."""
+        """Cook's distance and the size of the studentized residual estimated without the row, for each row: infinite
+        where the model fits the other rows exactly. No leverage may be 1."""
         spare, df = self.spare * Fraction(1, self.det), self.n - self.k
         squares = self.residuals**2 * Fraction(1, self.det**2)
         ssr, scaled = squares.sum(), squares / spare
+        cooks = scaled * (1 - spare) / spare / (self.k * ssr / df)
         others = (ssr - scaled) / (df - 1)
-        return scaled * (1 - spare) / spare / (self.k * ssr / df), scaled / others
+        studentized = [float(s / v) ** 0.5 if v else np.inf for s, v in zip(scaled, others, strict=True)]
+        return cooks.astype(float), np.array(studentized)
 
     def breusch_pagan(self) -> Fraction | None:
         """n times the R-squared of the squared residuals on the regressors; None when they never vary."""

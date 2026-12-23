@@ -11,7 +11,6 @@ from exact import SE_TYPES, Design, Exact, designs
 from scipy import stats
 from test_wald import EACH, ENVELOPE, TOLERANCE
 
-from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
 from ceteris_engine.regression.estimate import estimate
 from ceteris_engine.regression.refine import helper, restriction_test
@@ -147,11 +146,13 @@ def test_checks_numbers_inside_the_envelope_are_the_exact_ones(judged):
             continue
         frame, regressors = framed(case.design)
         result = diagnose(frame, spec(regressors, "classical"))
-        cooks, squares = (exact.astype(float) for exact in case.exact.influence())
+        cooks, studentized = case.exact.influence()
+        # A residual studentized by rows the model fits exactly is infinite.
+        some = np.isfinite(studentized)
         found = {
             "leverage": (np.array(result["leverage"]), case.exact.leverage().astype(float)),
             "cooks": (np.array(result["cooks"]), cooks),
-            "studentized": (np.abs(result["studentized"]), np.sqrt(squares)),
+            "studentized": (np.abs(result["studentized"])[some], studentized[some]),
             "vif": (np.array([v["value"] for v in result["vif"]]), case.exact.vifs().astype(float)),
         }
         for name, (value, exact) in found.items():

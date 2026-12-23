@@ -7,11 +7,10 @@ import pandas as pd
 import statsmodels.api as sm
 from scipy import stats
 from scipy.sparse.csgraph import connected_components
-from statsmodels.regression.linear_model import RegressionResultsWrapper
 
 from .. import EngineError
 from ..contracts import ColumnRecipe, EstimateResult, ModelSpec, TermRecipe
-from .wald import no_f, orthonormal, wald_f
+from .wald import Ols, combined, no_f, ols, wald_f
 
 # A row with leverage this close to 1 alone identifies a term, so robust SEs for that term mean nothing.
 SELF_FIT = 1 - 1e-8
@@ -26,13 +25,14 @@ class Sample(NamedTuple):
     exog: pd.DataFrame  # "const" first, then the regressors
     groups: np.ndarray | None
     lost: dict[str, int]  # rows each variable's missing values cost
+    classical: Ols
 
 
 class Fit(NamedTuple):
     sample: Sample
-    model: RegressionResultsWrapper
-    classical: RegressionResultsWrapper
-    hc3: RegressionResultsWrapper | None  # the small-sample column (rule 10)
+    model: Ols
+    classical: Ols
+    hc3: Ols | None  # the small-sample column (rule 10)
 
 
 class Conclusion(NamedTuple):
@@ -98,8 +98,8 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             f"Cluster-robust SEs need more clusters than slopes: {cluster} has {groups.max() + 1} here and the model "
             f"has {exog.shape[1] - 1}. Cluster by a column with more groups or pick another SE type.",
         )
-    basis, _, _ = orthonormal(exog.to_numpy())
-    exact = (basis**2).sum(axis=1) >= SELF_FIT
+    classical = ols(endog.to_numpy(), exog.to_numpy(), "classical", None)
+    exact = classical.leverage >= SELF_FIT
     if exact.any():
         positions = exog.index[exact].astype(str).tolist()
         where = f"row {positions[0]}" if len(positions) == 1 else f"rows {listed(positions)}"
@@ -112,15 +112,13 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             "robust standard errors mean nothing there, as when a dummy is 1 for one row only. Combine the category "
             "with another, leave the term out, or filter the row out.",
         )
-    y = endog.to_numpy() - endog.mean()
-    residuals = y - basis @ (basis.T @ y)
-    if residuals @ residuals <= EXACT_FIT * (y @ y):
+    if classical.residuals @ classical.residuals <= EXACT_FIT * classical.length**2:
         raise EngineError(
             "bad-request",
             f"The regressors fit {outcome} exactly, with no residual left to estimate standard errors from, as when "
             f"{outcome} or a rescale of it is among them. Leave out the regressor that restates {outcome}.",
         )
-    return Sample(endog, exog, groups, lost)
+    return Sample(endog, exog, groups, lost, classical)
 
 
 def collinear_error(sets: list[list[str]]) -> EngineError:
@@ -161,25 +159,12 @@ def _collinear(exog: pd.DataFrame) -> list[list[str]]:
     return [["const", *terms] if len(terms) == 1 else terms for terms in sets]
 
 
-def ols(endog: pd.Series, exog: pd.DataFrame | np.ndarray, se: str, groups: np.ndarray | None):
-    """OLS under one SE type, with t and F reference distributions for every type, as Stata and Wooldridge use.
-    Its se and groups stay on the results, for wald."""
-    results = sm.OLS(endog, exog).fit(
-        cov_type="nonrobust" if se == "classical" else se,
-        cov_kwds={"groups": groups} if se == "cluster" else None,
-        use_t=True,
-    )
-    results.se, results.groups = se, groups
-    return results
-
-
 def fit(frame: pd.DataFrame, spec: ModelSpec, *, small_sample: bool) -> Fit:
     s = sample(frame, spec)
     se = spec["se"]
-    model = ols(s.endog, s.exog, se, s.groups)
-    classical = model if se == "classical" else ols(s.endog, s.exog, "classical", None)
-    hc3 = ols(s.endog, s.exog, "HC3", None) if follows_hc3(se, small_sample) else None
-    return Fit(s, model, classical, hc3)
+    model = s.classical._replace(se=se, groups=s.groups)
+    hc3 = s.classical._replace(se="HC3") if follows_hc3(se, small_sample) else None
+    return Fit(s, model, s.classical, hc3)
 
 
 def follows_hc3(se: str, small_sample: bool) -> bool:
@@ -187,11 +172,6 @@ def follows_hc3(se: str, small_sample: bool) -> bool:
     its conclusion follows HC3. A clustered model's conclusion follows its cluster-robust SE, since HC3 ignores the
     grouping. A model's own row count never decides it: a robustness row never switches the rule on (5.8)."""
     return se != "cluster" and small_sample
-
-
-def inference_df(results: RegressionResultsWrapper) -> int:
-    """The t and F tests' denominator degrees of freedom: the number of clusters less one under cluster SEs."""
-    return int(getattr(results, "df_resid_inference", results.df_resid))
 
 
 def conclusion(p: float, hc3: dict | None, se: str) -> Conclusion:
@@ -209,25 +189,18 @@ def conclusion(p: float, hc3: dict | None, se: str) -> Conclusion:
     )
 
 
-def _wald(results: RegressionResultsWrapper, restrictions: np.ndarray, values: np.ndarray | None = None) -> dict | None:
-    """The Wald F that restrictions @ coefficients equal values (zeros when None), under results' SEs, or None when the
+def _wald(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None) -> dict | None:
+    """The Wald F that restrictions @ coefficients equal values (zeros when None), under fit's SEs, or None when the
     data can't give it."""
-    model = results.model
-    f = wald_f(model.endog, model.exog, results.se, results.groups, restrictions, values)
-    return None if f is None else {"statistic": f, "p": float(stats.f.sf(f, len(restrictions), inference_df(results)))}
+    f = wald_f(fit, restrictions, values)
+    return None if f is None else {"statistic": f, "p": float(stats.f.sf(f, len(restrictions), fit.df))}
 
 
-def wald(
-    results: RegressionResultsWrapper,
-    restrictions: np.ndarray,
-    values: np.ndarray | None = None,
-    *,
-    test: str = "joint",
-) -> dict:
+def wald(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None, *, test: str = "joint") -> dict:
     """The Wald F of a test the user asks for, as _wald gives it. Raises EngineError("no-test") when there is none."""
-    f = _wald(results, restrictions, values)
+    f = _wald(fit, restrictions, values)
     if f is None:
-        raise EngineError("no-test", no_f(test, results.se))
+        raise EngineError("no-test", no_f(test, fit.se))
     return f
 
 
@@ -235,9 +208,8 @@ def _overall_f(f: Fit, se: str, slopes: np.ndarray) -> dict:
     """The Wald F of every slope under the model's SEs, with the classical and HC3 ones beside it. In place of any the
     data can't give, why; without the model's own there is no other."""
 
-    def under(results: RegressionResultsWrapper) -> dict:
-        reason = {"kind": "too-little-variation", "unavailable": no_f("overall", results.se)}
-        return _wald(results, slopes) or reason
+    def under(fit: Ols) -> dict:
+        return _wald(fit, slopes) or {"kind": "too-little-variation", "unavailable": no_f("overall", fit.se)}
 
     overall = under(f.model)
     if "unavailable" in overall:
@@ -245,20 +217,29 @@ def _overall_f(f: Fit, se: str, slopes: np.ndarray) -> dict:
     return {
         "stat": overall["statistic"],
         "p": overall["p"],
-        "df": [len(slopes), inference_df(f.model)],
+        "df": [len(slopes), f.model.df],
         "robust": se != "classical",
         "classical": under(f.classical),
         **({"hc3": under(f.hc3)} if f.hc3 is not None else {}),
     }
 
 
-def _column(results: RegressionResultsWrapper, term: str) -> dict:
-    return {
-        "se": float(results.bse[term]),
-        "t": float(results.tvalues[term]),
-        "p": float(results.pvalues[term]),
-        "ci": results.conf_int().loc[term].tolist(),
-    }
+def two_sided(t: np.ndarray, df: int) -> np.ndarray:
+    return 2 * stats.t.sf(np.abs(t), df)
+
+
+def interval(estimates: np.ndarray, ses: np.ndarray, df: int) -> np.ndarray:
+    """Each estimate's 95 percent confidence interval, as a row."""
+    half = stats.t.isf(0.05 / 2, df) * ses
+    return np.column_stack([estimates - half, estimates + half])
+
+
+def _columns(fit: Ols) -> list[dict]:
+    """Each coefficient's SE, t, p and confidence interval under fit's SEs."""
+    estimates, ses = combined(fit, np.eye(fit.x.shape[1]))
+    t = estimates / ses
+    rows = zip(ses, t, two_sided(t, fit.df), interval(estimates, ses, fit.df), strict=True)
+    return [{"se": float(se), "t": float(t), "p": float(p), "ci": ci.tolist()} for se, t, p, ci in rows]
 
 
 # The largest x whose 100(e^x - 1) a float holds.
@@ -309,10 +290,10 @@ def mde_form(
     return _UNITS[(spec["outcome"] in logged, focus in logged)], held
 
 
-def mde(results: RegressionResultsWrapper, rows: pd.DataFrame, focus: str, unit: str, held: list[Held]) -> dict:
+def mde(fit: Ols, terms: list[str], rows: pd.DataFrame, focus: str, unit: str, held: list[Held]) -> dict:
     """2.8 times the SE of focus's marginal effect at the means over the estimation sample's rows of the held
-    variables (the coefficient itself when nothing is held), in unit (5.5): it reads results' covariance alone, never
-    a coefficient. se: that SE; at: each held variable's mean, when any is held."""
+    variables (the coefficient itself when nothing is held), in unit (5.5): it reads the SEs alone, never a
+    coefficient. terms: fit's, in order; se: that SE; at: each held variable's mean, when any is held."""
     for h in held:
         absent = [v for v in h.powers if v not in rows.columns]
         if absent:
@@ -320,17 +301,17 @@ def mde(results: RegressionResultsWrapper, rows: pd.DataFrame, focus: str, unit:
                 "bad-request", f"The recipe of {h.term} names {listed(absent)}, which the data has no variable called."
             )
     means = {v: float(rows[v].mean()) for h in held for v in h.powers}
-    weights = dict.fromkeys(results.model.exog_names, 0.0) | {focus: 1.0}
+    weights = dict.fromkeys(terms, 0.0) | {focus: 1.0}
     for h in held:
         weights[h.term] += h.factor * np.prod([means[v] ** k for v, k in h.powers.items()])
-    se = float(np.squeeze(results.t_test(np.array([list(weights.values())])).sd))
+    _, (se,) = combined(fit, np.array([list(weights.values())]))
     detectable = 2.8 * se
     if unit == "percent" and detectable > _LARGEST_EXPONENT:
         unit = "level"
     value = (
         100 * np.expm1(detectable) if unit == "percent" else detectable / 100 if unit == "perPercent" else detectable
     )
-    return {"value": float(value), "unit": unit, "se": se, **({"at": means} if means else {})}
+    return {"value": float(value), "unit": unit, "se": float(se), **({"at": means} if means else {})}
 
 
 def estimate(
@@ -356,27 +337,29 @@ def estimate(
     f = fit(frame, spec, small_sample=small_sample)
     terms = list(f.sample.exog.columns)
     slopes = np.eye(len(terms))[1:]
+    estimates, _ = combined(f.model, np.eye(len(terms)))
+    classical, hc3 = _columns(f.classical), _columns(f.hc3) if f.hc3 is not None else None
     coefs = []
-    for term in terms:
-        coef = {"term": term, "estimate": float(f.model.params[term]), **_column(f.model, term)}
-        coef["classicalSe"] = float(f.classical.bse[term])
-        if f.hc3 is not None:
-            coef["hc3"] = _column(f.hc3, term)
+    for i, (term, column) in enumerate(zip(terms, _columns(f.model), strict=True)):
+        coef = {"term": term, "estimate": float(estimates[i]), **column, "classicalSe": classical[i]["se"]}
+        if hc3 is not None:
+            coef["hc3"] = hc3[i]
         coef["conclusion"] = conclusion(coef["p"], coef.get("hc3"), spec["se"]).verdict()
         coefs.append(coef)
     return {
-        "n": int(f.model.nobs),
-        "df": inference_df(f.model),
+        "n": len(f.sample.endog),
+        "df": f.model.df,
         "rowsLost": f.sample.lost,
         "coefs": coefs,
         "binary": [t for t in terms if set(f.sample.exog[t].unique()) == {0, 1}],
-        "r2": float(f.model.rsquared),
-        "adjR2": float(f.model.rsquared_adj),
+        "r2": f.model.r2,
+        "adjR2": f.model.adjusted_r2,
         "f": _overall_f(f, spec["se"], slopes),
         "seType": spec["se"],
         **({"clusterBy": spec["clusterBy"]} if "clusterBy" in spec else {}),
         "mde": mde(
             f.hc3 if f.hc3 is not None else f.model,
+            terms,
             frame.loc[f.sample.exog.index],
             focus,
             *mde_form(spec, focus, recipes=recipes, columns=columns),

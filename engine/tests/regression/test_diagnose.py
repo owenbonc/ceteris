@@ -431,7 +431,7 @@ def test_a_lone_infinite_vif_is_named_with_the_first_of_its_tied_nearest_partner
     rng = np.random.default_rng(9)
     frame = pd.DataFrame({name: rng.normal(size=60) for name in [*names, "y"]})
     vifs = {1: 5.0, 2: np.inf, 3: 1.0, 4: 5.0}
-    monkeypatch.setattr(diagnose_module, "variance_inflation_factor", lambda exog, i: vifs[i])
+    monkeypatch.setattr(diagnose_module, "_vif", lambda fit, i: vifs[i])
     with pytest.raises(EngineError) as raised:
         diagnose(frame, {"outcome": "y", "regressors": names, "se": "HC1"})
     assert raised.value.fields["terms"] == names[:2]

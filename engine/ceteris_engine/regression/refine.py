@@ -6,11 +6,11 @@ from typing import NamedTuple, TypedDict
 import numpy as np
 import pandas as pd
 from scipy import stats
-from statsmodels.regression.linear_model import RegressionResultsWrapper
 
 from .. import EngineError
 from ..contracts import ColumnRecipe, HelperRequest, HelperResult, ModelSpec, TermRecipe, TestRequest, TestResult
-from .estimate import Conclusion, Fit, conclusion, fit, inference_df, listed, sample, wald
+from .estimate import Conclusion, Fit, conclusion, fit, interval, listed, sample, two_sided, wald
+from .wald import Ols, combined
 
 
 class Weighted(TypedDict):
@@ -33,7 +33,7 @@ class _LogForm(NamedTuple):
     weight: float
 
 
-type Measure = Callable[[RegressionResultsWrapper], tuple[float, float, list[float]]]
+type Measure = Callable[[Ols], tuple[float, float, list[float]]]
 
 _CONFOUNDER = " For a causal question, a confounder belongs in the model whatever its significance."
 
@@ -90,7 +90,7 @@ def _f_test(f: Fit, se: str, restrictions: list[Restriction], says: _Says) -> di
     verdict = conclusion(model["p"], hc3, se)
     return {
         **model,
-        "df": [len(restrictions), inference_df(f.model)],
+        "df": [len(restrictions), f.model.df],
         "reading": _reading(verdict, says, restrictions),
         "conclusion": verdict.verdict(),
         "terms": _terms(restrictions),
@@ -104,12 +104,13 @@ def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None) ->
     matrix, values = _matrix(f, [restriction])
     hypothesis = _written(restriction)
 
-    def t(results: RegressionResultsWrapper, *, one_sided: bool) -> dict:
-        test = results.t_test((matrix, values))
-        result = {"statistic": float(np.squeeze(test.tvalue)), "p": float(test.pvalue)}
+    def t(fit: Ols, *, one_sided: bool) -> dict:
+        (estimate,), (se,) = combined(fit, matrix)
+        statistic = (estimate - values[0]) / se
+        result = {"statistic": float(statistic), "p": float(two_sided(statistic, fit.df))}
         if one_sided and direction is not None:
             tail = stats.t.sf if direction == "+" else stats.t.cdf
-            result["oneSidedP"] = float(tail(result["statistic"], inference_df(results)))
+            result["oneSidedP"] = float(tail(statistic, fit.df))
         return result
 
     model, hc3 = t(f.model, one_sided=True), t(f.hc3, one_sided=True) if f.hc3 is not None else None
@@ -121,7 +122,7 @@ def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None) ->
     return {
         "test": "linear",
         **model,
-        "df": [inference_df(f.model)],
+        "df": [f.model.df],
         "reading": _reading(verdict, says, [restriction]),
         "conclusion": verdict.verdict(),
         "terms": _terms([restriction]),
@@ -219,21 +220,23 @@ def _with_ci(f: Fit, measure: Measure) -> dict:
     return result
 
 
-def _combination(weights: dict[str, float]) -> Measure:
-    def measure(results: RegressionResultsWrapper) -> tuple[float, float, list[float]]:
-        test = results.t_test(np.array([[weights.get(name, 0.0) for name in results.model.exog_names]]))
-        return float(np.squeeze(test.effect)), float(np.squeeze(test.sd)), np.squeeze(test.conf_int()).tolist()
+def _combination(f: Fit, weights: dict[str, float]) -> Measure:
+    row = np.array([[weights.get(name, 0.0) for name in f.sample.exog.columns]])
+
+    def measure(fit: Ols) -> tuple[float, float, list[float]]:
+        estimate, se = combined(fit, row)
+        return float(estimate[0]), float(se[0]), interval(estimate, se, fit.df)[0].tolist()
 
     return measure
 
 
-def _exact_percent(weights: dict[str, float]) -> Measure:
+def _exact_percent(f: Fit, weights: dict[str, float]) -> Measure:
     """100(e^c - 1) of the combination c: its SE by the delta method, its CI the transformed ends of c's, which keeps
     their coverage."""
-    combination = _combination(weights)
+    combination = _combination(f, weights)
 
-    def measure(results: RegressionResultsWrapper) -> tuple[float, float, list[float]]:
-        c, se, ci = combination(results)
+    def measure(fit: Ols) -> tuple[float, float, list[float]]:
+        c, se, ci = combination(fit)
         with np.errstate(over="ignore"):
             return float(100 * np.expm1(c)), float(100 * np.exp(c) * se), (100 * np.expm1(ci)).tolist()
 
@@ -243,7 +246,7 @@ def _exact_percent(weights: dict[str, float]) -> Measure:
 def _exact(f: Fit, weights: dict[str, float]) -> dict:
     """{"exact": the combination's exact percentage change}, or nothing when a number of it is beyond what a float
     holds: no answer carries an infinite number (section 8)."""
-    exact = _with_ci(f, _exact_percent(weights))
+    exact = _with_ci(f, _exact_percent(f, weights))
     numbers = [
         exact["estimate"],
         exact["se"],
@@ -253,16 +256,16 @@ def _exact(f: Fit, weights: dict[str, float]) -> dict:
     return {"exact": exact} if np.isfinite(numbers).all() else {}
 
 
-def _turning_point(term: str, square: str) -> Measure:
-    """-b1 / (2 b2), its SE by the delta method."""
+def _turning_point(f: Fit, term: str, square: str) -> Measure:
+    """-b1 / (2 b2), its SE by the delta method: that of the combination its gradient weighs."""
+    terms = f.sample.exog.columns
+    (b1, b2), _ = combined(f.model, np.array([terms == term, terms == square], dtype=float))
+    point = float(-b1 / (2 * b2))
+    gradient = _combination(f, {term: -1 / (2 * b2), square: b1 / (2 * b2**2)})
 
-    def measure(results: RegressionResultsWrapper) -> tuple[float, float, list[float]]:
-        b1, b2 = results.params[term], results.params[square]
-        point = -b1 / (2 * b2)
-        gradient = np.array([-1 / (2 * b2), b1 / (2 * b2**2)])
-        se = float(np.sqrt(gradient @ results.cov_params().loc[[term, square], [term, square]].to_numpy() @ gradient))
-        half = stats.t.ppf(0.975, inference_df(results)) * se
-        return float(point), se, [float(point - half), float(point + half)]
+    def measure(fit: Ols) -> tuple[float, float, list[float]]:
+        _, se, _ = gradient(fit)
+        return point, se, interval(point, se, fit.df)[0].tolist()
 
     return measure
 
@@ -309,12 +312,12 @@ def helper(
         exact = _exact(f, weights) if form is not None and form.form == "log-level" else {}
         if form is not None and form.form == "level-log":
             weights = {name: form.weight * weight for name, weight in weights.items()}
-        return {**_with_ci(f, _combination(weights)), **exact}
+        return {**_with_ci(f, _combination(f, weights)), **exact}
 
     if request["kind"] == "logs":
         if form is None:
             raise EngineError("bad-request", f"Neither {term} nor the outcome is a log, so there is no log reading.")
-        result = {"kind": "logs", "form": form.form, "effect": _with_ci(f, _combination({term: form.weight}))}
+        result = {"kind": "logs", "form": form.form, "effect": _with_ci(f, _combination(f, {term: form.weight}))}
         return result | (_exact(f, {term: 1.0}) if form.form == "log-level" else {})
     shape = form.form if form is not None else "level"
 
@@ -324,7 +327,7 @@ def helper(
         if not said and not np.allclose(exog[square], x**2):
             raise EngineError("bad-request", f"{square} isn't the square of {term}, so there is no quadratic reading.")
         at = float(request.get("at", x.mean()))
-        turning = _with_ci(f, _turning_point(term, square))
+        turning = _with_ci(f, _turning_point(f, term, square))
         return {
             "kind": "quadratic",
             "form": shape,
