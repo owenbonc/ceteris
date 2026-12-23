@@ -185,6 +185,17 @@ def slopes_and_level(name: str, script: dict, y: np.ndarray, *regressors: np.nda
     return given["combined"](given["ols"](y, x, "HC1", None), np.eye(x.shape[1]))[0]
 
 
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("few", [2, 60])
+def test_a_small_groups_mean_of_exactly_zero_is_given_as_zero_beside_a_large_group_far_from_it(script, few, name):
+    """The hardest exact zeros on 3,000 rows: up to 22 times the measure of rounding, which is given as 0 below 100."""
+    second = np.repeat([0.0, 1.0], [few, 3000 - few])
+    for seed in range(100):
+        rng = np.random.default_rng(seed)
+        errors = rng.integers(1, 8, 1500).repeat(2) * np.tile([0.25, -0.25], 1500)
+        assert slopes_and_level(name, script, rng.integers(3, 2000) * second + errors, second)[0] == 0
+
+
 def slope(name: str, script: dict, y: np.ndarray, *regressors: np.ndarray) -> tuple[float, float | None]:
     """The first regressor's estimate and its HC1 SE, None when the data can't give one."""
     given = script if name == "script" else {"ols": ols, "combined": combined}
@@ -221,15 +232,16 @@ def test_an_estimate_of_exactly_zero_is_given_as_zero_on_200_000_rows_and_beside
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_an_estimate_three_ses_from_zero_is_never_given_as_zero_however_far_another_group_spreads(script, name):
+@pytest.mark.parametrize("ses", [3, 0.0005])
+def test_an_estimate_its_se_tells_from_zero_is_never_given_as_zero_however_far_another_group_spreads(script, ses, name):
     """A million rows in three groups with SDs of 1, 1 and 3e8, each row as far above its group's mean as the next is
     below."""
     each = 333_334
     group, sign = np.repeat(np.arange(3), each), np.tile([1.0, -1.0], 3 * each // 2)
     se = (2 / each * 3 * each / (3 * each - 3)) ** 0.5
-    y = np.where(group == 2, 3e8, 1) * sign + np.where(group == 1, 3 * se, 0)
+    y = np.where(group == 2, 3e8, 1) * sign + np.where(group == 1, ses * se, 0)
     estimate, given = slope(name, script, y, (group == 1) * 1.0, (group == 2) * 1.0)
-    assert (estimate, given) == (pytest.approx(3 * se, abs=TOLERANCE * se), pytest.approx(se, rel=TOLERANCE))
+    assert (estimate, given) == (pytest.approx(ses * se, abs=TOLERANCE * se), pytest.approx(se, rel=TOLERANCE))
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])

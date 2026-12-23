@@ -83,10 +83,11 @@ def test_a_group_whose_outcome_never_changes_never_gets_a_clustered_model_refuse
 
 def robust(se: str) -> str:
     """Why there is no se. Only HC2 and HC3 divide by what a row's leverage leaves of 1."""
+    lone = " or one row alone decides the estimate" if se in ("HC2", "HC3") else ""
     return (
         f"There is no {se} SE, because the outcome doesn't vary in the rows that decide the estimate, as when a 0/1 "
         "outcome is the same for everyone in the base group and in the group a dummy marks, or because a term is "
-        f"almost an exact combination of others{' or one row alone decides the estimate' if se in ('HC2', 'HC3') else ''}."
+        f"almost an exact combination of others{lone}."
     )
 
 
@@ -132,6 +133,31 @@ def test_a_term_almost_a_copy_of_another_leaves_out_even_the_classical_se(se, wh
     frame = pd.DataFrame({"d1": d1, "d2": d1 + 1e-12 * rng.normal(size=60), "y": d1 + rng.normal(size=60)})
     coefs = estimated(frame, se, regressors=["d1", "d2"])
     assert (coefs["d1"]["unavailable"], coefs["d1"]["classicalSe"]) == (why, {"unavailable": CLASSICAL})
+
+
+def near_copies(rows: int, gap: float, apart: np.ndarray, spread: np.ndarray) -> pd.DataFrame:
+    """d2 is d1 but for gap times apart, and the errors' SD in each row is spread."""
+    rng = np.random.default_rng(1)
+    d1, by = rng.normal(size=rows), rng.normal(size=rows) * apart
+    return pd.DataFrame({"d1": d1, "d2": d1 + gap * by, "y": d1 + rng.normal(size=rows) * spread})
+
+
+def test_a_coefficient_with_no_se_of_its_own_keeps_hc3s_and_draws_no_conclusion():
+    """Two near copies apart in one row above all, whose residual HC3 alone scales back up."""
+    frame = near_copies(40, 1.2e-9, np.where(np.arange(40) == 3, 60, 1), np.ones(40))
+    for coef in list(estimated(frame, "HC1", regressors=["d1", "d2"], small_sample=True).values())[1:]:
+        assert coef.keys() == {"term", "estimate", "unavailable", "classicalSe", "hc3"}, coef
+        assert coef["unavailable"] == robust("HC1") and coef["hc3"].keys() == {"se", "t", "p", "ci"}
+
+
+def test_a_t_test_without_the_classical_se_beside_it_is_refused_though_its_own_and_hc3s_can_be_given():
+    """Two near copies apart in the rows where the outcome varies most, so only the robust SEs see how much."""
+    spread = np.where(np.arange(200) % 10 == 0, 10, 0.1)
+    frame, both = near_copies(200, 4e-10, spread, spread), {"regressors": ["d1", "d2"], "small_sample": True}
+    coef = estimated(frame, "HC1", **both)["d2"]
+    assert coef["se"] > 0 and coef["hc3"]["se"] > 0 and coef["classicalSe"] == {"unavailable": CLASSICAL}
+    test = {"kind": "linear", "combination": [{"term": "d2", "weight": 1}], "value": 0}
+    assert ask("runTest", frame, "HC1", **both, test=test)["error"] == {"kind": "no-test", "message": CLASSICAL}
 
 
 def test_a_classical_model_whose_hc3_column_is_missing_keeps_its_own_and_draws_no_conclusion():
@@ -210,6 +236,17 @@ def test_a_log_reading_and_its_exact_percentage_keep_their_estimates_without_an_
     frame = cells({(0, 0): 0.7, (1, 0): 1.2, (0, 1): None}, ["d1", "d2"])
     result = helped(frame, ["d1", "d2"], {"kind": "logs", "term": "d1"}, LOG)
     assert (result["effect"], result["exact"]) == (only(50), only(100 * np.expm1(0.5)))
+
+
+def test_an_exact_percentage_whose_hc3_interval_alone_is_too_large_for_a_number_is_left_out():
+    """One row far out on the regressor and off the others' line, so that HC3's SE is many times HC1's: e^709 is about
+    the largest a number holds."""
+    rng = np.random.default_rng(1)
+    x, errors = np.append(rng.normal(size=39), 30), np.append(rng.normal(size=39), 900)
+    frame = pd.DataFrame({"d1": x, "y": 650 * x + errors})
+    alone = helped(frame, ["d1"], {"kind": "logs", "term": "d1"}, LOG)
+    assert alone["effect"]["ci"][1] < 100 * 700 < 100 * 710 < alone["effect"]["hc3"]["ci"][1]
+    assert alone["percentTooLarge"] is True and "exact" not in alone
 
 
 def test_an_extra_gap_keeps_its_estimate_without_an_se():
