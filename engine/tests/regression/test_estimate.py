@@ -358,6 +358,32 @@ def test_a_regressor_that_restates_the_outcome_is_refused(wage, restated):
     assert raised.value.kind == "bad-request"
 
 
+def test_an_outcome_restated_in_single_precision_is_refused_and_one_nearly_explained_is_estimated(wage):
+    """A Stata float keeps about 7 digits, so the restated outcome leaves about 1e-13 of the variation unexplained."""
+    dollars = wage.wage + 50
+    restated = wage.assign(cents=(dollars * 100).astype("float32"), dollars=dollars.astype("float32"))
+    model = {"outcome": "dollars", "regressors": ["cents", "educ"], "se": "HC1"}
+    with pytest.raises(EngineError, match="The regressors fit dollars exactly"):
+        estimate(restated, model, focus="educ", small_sample=False)
+    noise = np.random.default_rng(1).normal(size=len(wage))
+    near = wage.assign(near=wage.wage + 5e-6 * noise)
+    result = estimate(near, model | {"outcome": "near", "regressors": ["wage"]}, focus="wage", small_sample=False)
+    assert 1e-12 < 1 - result["r2"] < 1e-10
+    # What wage leaves unexplained is the noise.
+    reference = native(wage.assign(noise=5e-6 * noise), "noise", ["wage"], "HC1")
+    assert coefs(result)["wage"]["se"] == pytest.approx(reference.bse["wage"], rel=1e-6)
+
+
+def test_a_row_of_leverage_just_under_1_leaves_its_slope_estimated():
+    rng = np.random.default_rng(1)
+    frame = pd.DataFrame({"x": np.append(3e3, rng.normal(size=39)), "y": rng.normal(size=40)})
+    model = {"outcome": "y", "regressors": ["x"], "se": "HC3"}
+    fitted = native(frame, "y", ["x"], "HC3")
+    assert 1e-6 < 1 - fitted.get_influence().hat_matrix_diag.max() < 1e-5
+    result = coefs(estimate(frame, model, focus="x", small_sample=False))["x"]
+    assert [result["estimate"], result["se"]] == pytest.approx([fitted.params["x"], fitted.bse["x"]], rel=1e-6)
+
+
 def test_a_constant_outcome_is_refused(wage):
     model = {"outcome": "one", "regressors": ["educ"], "se": "HC1"}
     with pytest.raises(EngineError, match="The outcome, one, takes one value in every row the model uses") as raised:

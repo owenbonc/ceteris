@@ -426,14 +426,6 @@ def test_a_far_out_rows_studentized_residual_is_the_t_of_a_dummy_for_it(typo):
     assert result["studentized"][7] == pytest.approx(t, rel=1e-6)
 
 
-def test_with_one_degree_of_freedom_no_residual_is_studentized_without_its_row():
-    """The model fits any other rows exactly, and the app refuses an undefined number (section 8)."""
-    rng = np.random.default_rng(3)
-    frame = pd.DataFrame(rng.normal(size=(4, 3)), columns=["y", "a", "b"])
-    result = diagnose(frame, {"outcome": "y", "regressors": ["a", "b"], "se": "classical"})
-    assert np.isnan(result["studentized"]).all()
-
-
 @pytest.mark.parametrize("check", ["diagnose", "reset", "breuschPagan", "white", "jarqueBera"])
 def test_check_refuses_a_term_one_row_alone_identifies_as_estimate_does(wage, check):
     frame = wage.assign(only=0.0)
@@ -441,3 +433,48 @@ def test_check_refuses_a_term_one_row_alone_identifies_as_estimate_does(wage, ch
     model = {"outcome": "lwage", "regressors": ["educ", "only"], "se": "HC1"}
     with pytest.raises(EngineError, match=r"The model fits row 5 exactly \(leverage 1\): only can't be estimated"):
         diagnose(frame, model) if check == "diagnose" else diagnostic_test(frame, model, check, small_sample=False)
+
+
+def exact_but_for(*rows: int, n: int = 12) -> tuple[pd.DataFrame, dict]:
+    """An outcome that is 2 + 3x everywhere but in rows, on whole numbers, so no value is rounded."""
+    x = np.arange(n) * 1.0
+    y = 2 + 3 * x
+    y[list(rows)] += 5
+    return pd.DataFrame({"y": y, "x": x}), {"outcome": "y", "regressors": ["x"], "se": "HC1"}
+
+
+NEEDS = "Check's plots and tables need each row's residual in standard deviations estimated without that row. "
+
+
+def no_influence(frame: pd.DataFrame, model: dict) -> str:
+    with pytest.raises(EngineError) as raised:
+        diagnose(frame, model)
+    assert raised.value.kind == "no-test"
+    return raised.value.message
+
+
+def test_a_row_without_which_the_model_fits_exactly_is_refused_by_the_number_the_app_gives_it():
+    frame, model = exact_but_for(7)
+    reason = (
+        f"{NEEDS}Without {{}} the model fits every other row exactly, within rounding, so there is no such standard "
+        "deviation."
+    )
+    assert no_influence(frame, model) == reason.format("row 8")
+    # A row keeps its number in the original file.
+    frame.index = [*range(7), *range(1499, 1504)]
+    assert no_influence(frame, model) == reason.format("row 1,500")
+    pair = frame.assign(pair=0.0)
+    pair.iloc[[7, 9], 2] = 1.0
+    both = no_influence(pair, model | {"regressors": ["x", "pair"]})
+    assert both == reason.format("any one of rows 1,500 and 1,502")
+
+
+def test_with_one_degree_of_freedom_the_model_fits_exactly_without_any_row():
+    rng = np.random.default_rng(3)
+    frame = pd.DataFrame(rng.normal(size=(5, 3)), columns=["y", "a", "b"])
+    model = {"outcome": "y", "regressors": ["a", "b"], "se": "classical"}
+    assert no_influence(frame[:4], model) == (
+        f"{NEEDS}The model has 3 coefficients and 4 rows, so without any one row it fits the others exactly, and there "
+        "is no such standard deviation."
+    )
+    assert np.isfinite(diagnose(frame, model)["studentized"]).all()

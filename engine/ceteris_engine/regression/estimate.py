@@ -177,6 +177,7 @@ def _collinear(exog: pd.DataFrame) -> list[list[str]]:
 
     if independent([*range(x.shape[1])]):
         return []
+    # shortcut: an SVD a term, so refusing 300 terms takes 2 s; find the relations from one QR if models grow past that.
     linked, basis = np.zeros((x.shape[1], x.shape[1]), dtype=bool), [0]
     for column in range(1, x.shape[1]):
         if independent([*basis, column]):

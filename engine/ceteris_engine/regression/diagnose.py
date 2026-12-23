@@ -11,14 +11,17 @@ from statsmodels.stats.stattools import jarque_bera
 
 from .. import EngineError
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
-from .estimate import Conclusion, Sample, conclusion, follows_hc3, sample, standardized, wald
-from .wald import Ols, lm_statistic, ols, white_regressors, with_powers
+from .estimate import Conclusion, Sample, conclusion, follows_hc3, listed, sample, standardized, wald
+from .wald import lm_statistic, ols, white_regressors, with_powers
 
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
 LARGE = 10_000
 FEW = 100
 # How many of the most correlated pairs of regressors the MLR.3 card lists (5.6).
 CLOSEST_PAIRS = 3
+# Below this share of the SSR left without a row, or of a row's leverage left under 1, a difference of near equals
+# loses too much of the row's influence numbers to rounding, so the model is fitted again without the row.
+REFIT = 1e-2
 
 
 class _Says(NamedTuple):
@@ -112,7 +115,6 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
         statistic, p, _, _ = jarque_bera(s.classical.residuals)
         result = {"statistic": float(statistic), "df": [2], "p": float(p)}
     else:
-        # White's special form is Breusch-Pagan's auxiliary regression on the fitted values and their square.
         regressors, refused = white_regressors(s.classical) if kind == "white" else (s.classical.x, None)
         if refused:
             raise EngineError("no-test", refused)
@@ -135,26 +137,49 @@ def _vifs(x: np.ndarray) -> np.ndarray:
 
 
 class _Influence(NamedTuple):
-    internal: np.ndarray  # the residuals studentized with every row
-    external: np.ndarray  # and with every row but their own
+    studentized_with_row: np.ndarray
+    studentized_without_row: np.ndarray
     cooks: np.ndarray
 
 
-def _influence(fit: Ols) -> _Influence:
-    residuals, spare = fit.residuals, 1 - fit.leverage
-    ssr = residuals @ residuals
-    internal = residuals / np.sqrt(ssr / fit.df * spare)
-    # The sum of squared residuals of the model fitted without each row.
-    others = ssr - residuals**2 / spare
-    for i in np.flatnonzero(others < 1e-6 * ssr):
-        # Little is left beside one far-out row, so the difference is rounding: refit without it.
-        without = residuals + fit.basis @ fit.basis[i] * residuals[i] / spare[i]
-        without[i] = 0
-        others[i] = without @ without
-    # With one degree of freedom, a model without the row has none to estimate a variance from.
-    variances = others / (fit.df - 1) if fit.df > 1 else np.full(len(others), np.nan)
-    cooks = internal**2 * fit.leverage / spare / fit.x.shape[1]
-    return _Influence(internal, residuals / np.sqrt(variances * spare), cooks)
+def _influence(s: Sample) -> _Influence:
+    """Raises EngineError("no-test") when the model fits every row but one exactly, within rounding."""
+    fit, y = s.classical, s.endog.to_numpy()
+    n, k = fit.x.shape
+    needs = "Check's plots and tables need each row's residual in standard deviations estimated without that row. "
+    if fit.df == 1:
+        raise EngineError(
+            "no-test",
+            f"{needs}The model has {k} coefficients and {n} rows, so without any one row it fits the others exactly, "
+            "and there is no such standard deviation.",
+        )
+    spare, ssr = 1 - fit.leverage, fit.residuals @ fit.residuals
+    gaps = fit.residuals / spare  # each row's outcome less what the model fitted without the row gives it
+    ssr_without_row = ssr - gaps * fit.residuals
+    exact = []
+    for i in np.flatnonzero(np.minimum(ssr_without_row / ssr, spare) < REFIT):
+        without = ols(np.delete(y, i), np.delete(fit.x, i, axis=0), "classical", None)
+        turned = solve_triangular(without.triangle, fit.x[i], trans="T")
+        gaps[i] = y[i] - without.level - turned @ without.effects
+        spare[i] = 1 / (1 + turned @ turned)
+        ssr_without_row[i] = without.residuals @ without.residuals
+        # Rounding moves the residuals by about a double's precision times what the terms add up from.
+        slopes = solve_triangular(without.triangle, without.effects)[1:]
+        parts = np.abs(slopes) @ np.linalg.norm(without.triangle[1:, 1:], axis=0) + without.length
+        if not np.finfo(float).eps * parts < 1e-6 * np.sqrt(ssr_without_row[i]):
+            exact.append(f"{s.exog.index[i] + 1:,}")
+    if exact:
+        where = f"row {exact[0]}" if len(exact) == 1 else f"any one of rows {listed(exact)}"
+        raise EngineError(
+            "no-test",
+            f"{needs}Without {where} the model fits every other row exactly, within rounding, so there is no such "
+            "standard deviation.",
+        )
+    residuals = gaps * np.sqrt(spare)
+    with_row = residuals / np.sqrt(ssr / fit.df)
+    return _Influence(
+        with_row, residuals / np.sqrt(ssr_without_row / (fit.df - 1)), with_row**2 * (1 - spare) / spare / k
+    )
 
 
 def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
@@ -163,8 +188,8 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     leverage, Cook's distance and the studentized residual (estimated without the row) per row, and the rows whose
     Cook's distance is above 4/n (5.6)."""
     s = sample(frame, spec)
-    fit, influence = s.classical, _influence(s.classical)
-    qq = ProbPlot(influence.internal)
+    fit, influence = s.classical, _influence(s)
+    qq = ProbPlot(influence.studentized_with_row)
     rows = s.exog.index.tolist()
     cooks = influence.cooks
     cutoff = 4 / len(cooks)
@@ -179,7 +204,7 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
         "residuals": fit.residuals.tolist(),
         "leverage": fit.leverage.tolist(),
         "cooks": cooks.tolist(),
-        "studentized": influence.external.tolist(),
+        "studentized": influence.studentized_without_row.tolist(),
         "influential": {"cutoff": cutoff, "rows": [row for row, d in zip(rows, cooks, strict=True) if d > cutoff]},
         "qq": {"theoretical": qq.theoretical_quantiles.tolist(), "sample": qq.sample_quantiles.tolist()},
         "skewness": float(skewness),
