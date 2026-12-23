@@ -139,12 +139,12 @@ export type NoSe = z.infer<typeof noSe>;
 const column = z.strictObject({ se: z.number(), t: z.number(), p: z.number(), ci: interval });
 const estimated = { term: name, estimate: z.number(), classicalSe: z.union([z.number(), noSe]) };
 
-// se, t, p, ci: the model's SE column. A coefficient carries its conclusion exactly when that column and, where the
-// estimand shows one, the HC3 column can both be given. ownSignificant: its own p's verdict under the model's SE type,
-// which judges a robustness row under another SE type (5.8).
+// se, t, p, ci: the model's SE column. ownSignificant: its own p's verdict, which judges a robustness row under another
+// SE type (5.8), given exactly when that column is. A coefficient carries its conclusion exactly when that column and,
+// where the estimand shows one, the HC3 column can both be given.
 export const coef = z.union([
-  z.strictObject({ ...estimated, ...column.shape, hc3: column.optional(), conclusion: conclusion.extend({ ownSignificant: z.boolean() }) }),
-  z.strictObject({ ...estimated, ...column.shape, hc3: noSe }),
+  z.strictObject({ ...estimated, ...column.shape, ownSignificant: z.boolean(), hc3: column.optional(), conclusion }),
+  z.strictObject({ ...estimated, ...column.shape, ownSignificant: z.boolean(), hc3: noSe }),
   z.strictObject({ ...estimated, ...noSe.shape, hc3: z.union([column, noSe]).optional() }),
 ]);
 export type Coef = z.infer<typeof coef>;
@@ -218,8 +218,11 @@ const logForm = z.enum(['log-level', 'log-log', 'level-log']);
 // exact: 100(e^c - 1) of the combination c, the outcome's change in percent; log-level only (5.5).
 const exact = { exact: withCi.optional(), percentTooLarge };
 const combination = reading(exact);
+// form: which of the outcome and the term are logged, so the combination reads in percent, as an elasticity, per 1 percent of the term (level-log, its weights scaled by 1/100) or in levels.
+const effectForm = z.enum(['level', ...logForm.options]);
+const quadratic = { kind: z.literal('quadratic'), form: effectForm, at: z.number(), marginal: combination };
 
-export const helperResult = z.discriminatedUnion('kind', [
+export const helperResult = z.union([
   // effect: 100b percent (log-level), an elasticity (log-log) or b/100 per 1 percent (level-log); exact: 100(e^b - 1), log-level only.
   z.strictObject({
     kind: z.literal('logs'),
@@ -230,16 +233,10 @@ export const helperResult = z.discriminatedUnion('kind', [
   }),
   // effect: the product's coefficient, in the outcome's own units.
   z.strictObject({ kind: z.literal('gap'), of: name, at: name, effect: withCi }),
-  // form: which of the outcome and the term are logged, so the combination reads in percent, as an elasticity, per 1 percent of the term (level-log, its weights scaled by 1/100) or in levels.
-  z.strictObject({
-    kind: z.literal('quadratic'),
-    form: z.enum(['level', ...logForm.options]),
-    at: z.number(),
-    marginal: combination,
-    turningPoint: withCi,
-    sharePast: z.number().min(0).max(1),
-  }),
-  z.strictObject({ kind: z.literal('interaction'), form: z.enum(['level', ...logForm.options]), effects: z.array(reading({ ...exact, at: z.number() })) }),
+  z.strictObject({ ...quadratic, turningPoint: withCi, sharePast: z.number().min(0).max(1) }),
+  // With a square's coefficient of 0 there is no turning point, and why stands in its place (5.5).
+  z.strictObject({ ...quadratic, turningPoint: noSe }),
+  z.strictObject({ kind: z.literal('interaction'), form: effectForm, effects: z.array(reading({ ...exact, at: z.number() })) }),
 ]);
 export type HelperResult = z.infer<typeof helperResult>;
 
