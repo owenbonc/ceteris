@@ -10,7 +10,7 @@ import { InfoLink } from '../../../ui/help';
 import { formatCount, formatExact, formatFull, formatP, formatPercentageValue, formatR2, formatStat, formatValue } from '../../../ui/format';
 import { Table, Td, Th } from '../../../ui/table';
 import { seName } from './hypothesis';
-import { NoSeReasons, seCell, seIn } from './noSe';
+import { NoSeReasons, seCell, seIn, termLabel } from './noSe';
 import './shared.css';
 
 /** On screen, the expanded view, or the exported report's Full precision. */
@@ -54,7 +54,6 @@ export type ResultsTableProps = {
 
 /** Whether the run carries the small-sample HC3 column beside its own SEs: never beside a clustered or an HC3 run (rule 10). */
 const hc3Column = (run: RunView) => run.seType !== 'HC3' && run.coefs.some((c) => c.hc3 !== undefined);
-const label = (term: string) => (term === 'const' ? 'constant' : term);
 const seHead = (run: RunView) => `SE (${seName(run.seType)})`;
 
 /** Why the run has its SE type and columns, in a few words (rule 10). */
@@ -219,8 +218,8 @@ export function CoefTable({ run, focus, only = false, classical = false, precisi
     ];
     return (
       <tr key={coef.term} className={isFocus ? 'res-focus' : undefined} aria-describedby={shown ? undefined : waitsId}>
-        <th scope="row" className="nm" title={label(coef.term)}>
-          {isFocus ? <FocusName name={label(coef.term)} /> : label(coef.term)}
+        <th scope="row" className="nm" title={termLabel(coef.term)}>
+          {isFocus ? <FocusName name={termLabel(coef.term)} /> : termLabel(coef.term)}
         </th>
         {cells.map((cell, i) => (
           <Td key={i} num>
@@ -258,7 +257,7 @@ export function CoefTable({ run, focus, only = false, classical = false, precisi
 
 /** Why each standard error CoefTable marks can't be given. */
 function CoefReasons({ run, classical }: { run: RunView; classical: boolean }) {
-  return <NoSeReasons rows={run.coefs.map((c) => ({ name: label(c.term), ses: [seIn(c), c.hc3 && seIn(c.hc3), classical ? c.classicalSe : undefined] }))} />;
+  return <NoSeReasons rows={run.coefs.map((c) => ({ name: termLabel(c.term), ses: [seIn(c), c.hc3 && seIn(c.hc3), classical ? c.classicalSe : undefined] }))} />;
 }
 
 function OneRun({ run, focus: [focus = null], classical = false, precision, controls, footer }: ResultsTableProps & { run: RunView }) {
@@ -350,7 +349,7 @@ function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
           </thead>
           <tbody>
             {others.map((term) =>
-              termRow(term, label(term), label(term), (run, i) => (term === focus[i] ? undefined : run.coefs.find((c) => c.term === term))),
+              termRow(term, termLabel(term), termLabel(term), (run, i) => (term === focus[i] ? undefined : run.coefs.find((c) => c.term === term))),
             )}
           </tbody>
           <tfoot>

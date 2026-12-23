@@ -274,16 +274,23 @@
   grid-template-columns: minmax(0, 1fr);
 }
 /* MLR.5: tests beside the standard errors, whose table gives way and scrolls; stacked in Detailed's narrower column. */
+/* It gives way no further than a short table's whole height, or a long one's first rows. */
 .peek-main > .check-mlr5,
 .check-x-body > .check-mlr5 {
   flex: 0 1 auto;
-  min-height: 0;
+  min-height: calc-size(max-content, min(size, 18rem));
   grid-template-rows: minmax(0, 1fr);
 }
+/* Stacked, the floor holds the tests too. */
 .peek-cols .check-mlr5,
 .check-x .check-mlr5 {
+  min-height: calc-size(max-content, min(size, 32rem));
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
+}
+/* "constant" stays whole beside the markers; a longer name still breaks. */
+.check-mlr5 td:first-child {
+  min-width: 9ch;
 }
 /* A standard error's marker wraps, so its column stays about as wide as a number's. */
 .check-mlr5 .res-waits {
