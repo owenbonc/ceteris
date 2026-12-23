@@ -14,6 +14,13 @@ from .wald import Ols, combined, no_f, ols, wald_f
 
 # A residual sum of squares this small a share of the total is a perfect fit, within rounding.
 EXACT_FIT = 1e-12
+# How far rounding moves a stored value in its last digits, as a share of it.
+LAST_DIGITS = 4 * np.finfo(float).eps
+# Regressors are collinear when the smallest singular value of the centered and scaled columns is this small a share of
+# the largest. Combinations of one another but for their last digits stay under a fifth of it, and a year beside its
+# square and cube stays 100 times above it. A column's spread counts as at least LAST_DIGITS / COLLINEAR of its level,
+# or a copy at a high level would pass for a regressor of its own by its last digits.
+COLLINEAR = 256 * LAST_DIGITS
 
 
 class Sample(NamedTuple):
@@ -46,6 +53,12 @@ def listed(names: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
+def listed_rows(positions: list[int]) -> str:
+    """Rows by their positions in the original file, counted from 1 as the app does."""
+    numbers = [f"{position + 1:,}" for position in positions]
+    return f"row {numbers[0]}" if len(numbers) == 1 else f"rows {listed(numbers)}"
+
+
 def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     """The rows OLS uses: spec's excludeRows left out, then every row missing a model variable. Refuses what OLS
     can't estimate: absent or text variables, too few rows, a constant outcome, perfect collinearity (MLR.3), no more
@@ -65,13 +78,12 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     lost = {name: int(kept[name].isna().sum()) for name in names}
     rows = kept.dropna()
     for name in [outcome, *regressors]:
-        infinite = rows.index[np.isinf(rows[name].to_numpy(dtype=float))].astype(str).tolist()
+        infinite = rows.index[np.isinf(rows[name].to_numpy(dtype=float))].tolist()
         if infinite:
-            where = f"row {infinite[0]}" if len(infinite) == 1 else f"rows {listed(infinite)}"
             raise EngineError(
                 "bad-request",
-                f"{name} is infinite in {where}, which OLS can't use. Filter those rows out in Clean, or mark the "
-                "value as missing.",
+                f"{name} is infinite in {listed_rows(infinite)}, which OLS can't use. Filter those rows out in Clean, "
+                "or mark the value as missing.",
             )
     endog = rows[outcome].astype(float)
     exog = sm.add_constant(rows[regressors].astype(float), has_constant="add")
@@ -99,16 +111,14 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     classical = ols(endog.to_numpy(), exog.to_numpy(), "classical", None)
     exact = classical.exact
     if exact.any():
-        positions = exog.index[exact].astype(str).tolist()
-        where = f"row {positions[0]}" if len(positions) == 1 else f"rows {listed(positions)}"
         identified = {term for terms in _collinear(exog[~exact]) for term in terms}
         # Without such a term the rows sit so far out on a regressor that they fix its slope alone, within rounding.
         terms = [term for term in exog.columns[1:] if term in identified] or [_farthest(exog, exact)]
         raise EngineError(
             "bad-request",
-            f"The model fits {where} exactly (leverage 1): {listed(terms)} can't be estimated from the other rows, so "
-            "robust standard errors mean nothing there, as when a dummy is 1 for one row only. Combine the category "
-            "with another, leave the term out, or filter the row out.",
+            f"The model fits {listed_rows(exog.index[exact].tolist())} exactly (leverage 1): {listed(terms)} can't be "
+            "estimated from the other rows, so robust standard errors mean nothing there, as when a dummy is 1 for one "
+            "row only. Combine the category with another, leave the term out, or filter the row out.",
         )
     if classical.residuals @ classical.residuals <= EXACT_FIT * classical.length**2:
         raise EngineError(
@@ -142,15 +152,52 @@ def _named(terms: list[str]) -> str:
     return listed(["the intercept" if term == "const" else term for term in terms])
 
 
+def standardized(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The triangle of x, the constant first, once centered and scaled, with each column's mean, scale and length. It
+    is built from blocks of rows, because over many rows at once its rounding grows with their number."""
+    lengths = np.linalg.norm(x, axis=0)
+    lengths[lengths == 0] = 1
+    means = x.mean(axis=0)
+    means[0] = 0
+    rows, block = x - means, max(1024, 2 * x.shape[1])
+    while len(rows) >= 2 * block:
+        parts = np.array_split(rows, len(rows) // block)
+        rows = np.vstack([np.linalg.qr(part, mode="r") for part in parts])
+    triangle = np.linalg.qr(rows, mode="r")
+    # The triangle's columns are as long as the centered ones.
+    sizes = np.maximum(np.linalg.norm(triangle, axis=0), lengths * LAST_DIGITS / COLLINEAR)
+    return triangle / sizes, means, sizes, lengths
+
+
 def _collinear(exog: pd.DataFrame) -> list[list[str]]:
-    """Each independent set of terms in an exact linear relation: a connected part of the null space of the
-    column-scaled design. A set of one is a column of zeros, a constant, so the intercept joins it."""
+    """Each independent set of terms in a linear relation. A set of one is a constant, so the intercept joins it. A
+    term whose share of the relation is under COLLINEAR times the condition number the columns have but for the relation
+    can go unnamed, because rounding alone could give it that share, but the relation is found all the same."""
     x = exog.to_numpy()
-    norms = np.linalg.norm(x, axis=0)
-    # QR first, so the SVD gives every null vector even when x has fewer rows than columns.
-    _, singular, vt = np.linalg.svd(np.linalg.qr(x / np.where(norms == 0, 1, norms), mode="r"))
-    rank = int((singular > singular[0] * max(x.shape) * np.finfo(float).eps).sum())
-    linked = np.abs(vt[rank:].T @ vt[rank:]) > 1e-8
+    triangle, means, sizes, lengths = standardized(x)
+
+    def independent(columns: list[int]) -> bool:
+        singular = np.linalg.svd(triangle[:, columns], compute_uv=False)
+        return len(singular) == len(columns) and singular[-1] > COLLINEAR * singular[0]
+
+    if independent([*range(x.shape[1])]):
+        return []
+    # shortcut: an SVD a term, so refusing 300 terms takes 2 s; find the relations from one QR if models grow past that.
+    linked, basis = np.zeros((x.shape[1], x.shape[1]), dtype=bool), [0]
+    for column in range(1, x.shape[1]):
+        if independent([*basis, column]):
+            basis.append(column)
+            continue
+        # The relation holds the terms without which the rest are independent.
+        others = [term for term in basis[1:] if independent([*(kept for kept in basis if kept != term), column])]
+        terms = [0, *others, column]
+        _, singular, vt = np.linalg.svd(triangle[:, terms])
+        weights = vt[-1] / sizes[terms]
+        # Centering takes the intercept out, so it is in the relation when the terms' means don't cancel.
+        level = abs(weights[0] - weights[1:] @ means[terms[1:]]) * lengths[0]
+        rounding = COLLINEAR * singular[0] / singular[len(others)] * (np.abs(weights[1:]) @ lengths[terms[1:]])
+        related = terms if level > rounding else terms[1:]
+        linked[np.ix_(related, related)] = True
     _, labels = connected_components(linked, directed=False)
     involved = linked.diagonal()
     sets = [list(exog.columns[involved & (labels == label)]) for label in dict.fromkeys(labels[involved])]
