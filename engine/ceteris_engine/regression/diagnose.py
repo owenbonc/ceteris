@@ -20,8 +20,9 @@ FEW = 100
 # How many of the most correlated pairs of regressors the MLR.3 card lists (5.6).
 CLOSEST_PAIRS = 3
 # Below this share of the SSR left without a row, or of a row's leverage left under 1, a difference of near equals
-# loses too much of the row's influence numbers to rounding, so the model is fitted again without the row.
-REFIT = 1e-2
+# loses too much of the row's influence numbers to rounding, so the model is fitted again without the row. Lower, their
+# rounding passes 1e-5 (at 1e-6 it does); at 1, every row of a large sample is a fit of its own.
+REFIT = 1e-3
 
 
 class _Says(NamedTuple):

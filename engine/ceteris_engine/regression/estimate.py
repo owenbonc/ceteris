@@ -84,8 +84,8 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
         if infinite:
             raise EngineError(
                 "bad-request",
-                f"{name} is infinite in {listed_rows(infinite)}, which OLS can't use. Filter those rows out in Clean, or mark the "
-                "value as missing.",
+                f"{name} is infinite in {listed_rows(infinite)}, which OLS can't use. Filter those rows out in Clean, "
+                "or mark the value as missing.",
             )
     endog = rows[outcome].astype(float)
     exog = sm.add_constant(rows[regressors].astype(float), has_constant="add")

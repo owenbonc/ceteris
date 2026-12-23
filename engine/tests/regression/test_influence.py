@@ -105,7 +105,9 @@ def test_a_studentized_residual_that_is_infinite_is_never_given():
     assert not given, (len(given), seen, given[:3])
 
 
-@pytest.mark.parametrize(("noise", "given"), [(1e-7, True), (1e-8, True), (1e-13, False), (1e-15, False)])
+@pytest.mark.parametrize(
+    ("noise", "given"), [(1e-7, True), (1e-8, True), (1e-11, False), (1e-13, False), (1e-15, False)]
+)
 def test_the_other_rows_misfit_must_stand_clear_of_rounding(noise, given):
     """At 1e-13 of the outcome's SD, the exact studentized residual is off by 1e-3 in the engine."""
     rng = np.random.default_rng(1)
@@ -118,20 +120,23 @@ def test_the_other_rows_misfit_must_stand_clear_of_rounding(noise, given):
         assert np.abs(result["studentized"]) == pytest.approx(exact(y, x)[0].influence()[1], rel=TOLERANCE)
 
 
-def test_near_copies_beside_a_row_of_high_leverage_are_never_said_to_fit_every_other_row():
+@pytest.mark.parametrize(("apart", "separate"), [(3e-9, False), (1e-10, True)])
+def test_near_copies_beside_a_row_of_high_leverage_are_never_said_to_fit_every_other_row(apart, separate):
+    """separate: the row is far out on a regressor of its own, so the copies stay near copies without it."""
     rng = np.random.default_rng(1)
-    a, noise, errors = rng.normal(size=(3, 80))
-    a[3] = 200
-    x = np.column_stack([a, a + 3e-9 * noise])
+    a, noise, errors, other = rng.normal(size=(4, 80))
+    (other if separate else a)[3] = 200
+    x = np.column_stack([a, a + apart * noise, other])
     y = a + errors
     result = answer(y, x)
+    assert result is not None
     assert max(result["leverage"]) > 0.99
     assert np.abs(result["studentized"]) == pytest.approx(exact(y, x)[0].influence()[1], abs=TOLERANCE)
 
 
 def test_a_large_sample_is_never_fitted_again_row_by_row():
     rng = np.random.default_rng(1)
-    x = rng.normal(size=(20_000, 5))
+    x = rng.normal(size=(60_000, 5))
     began = time.process_time()
-    assert answer(x.sum(axis=1) + rng.normal(size=20_000), x)
+    assert answer(x.sum(axis=1) + rng.normal(size=60_000), x)
     assert time.process_time() - began < 5
