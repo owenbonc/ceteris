@@ -538,7 +538,7 @@ def test_a_small_sample_robustness_row_carries_its_own_ps_verdict(tmp_path, wool
     for run_id, own in ((main, True), (row, False)):
         same(rerun[run_id], f.expected[run_id])
         roe = next(c for c in rerun[run_id]["result"]["coefs"] if c["term"] == "roe")
-        assert roe["conclusion"]["significant"] is True and roe["conclusion"]["ownSignificant"] is own
+        assert roe["conclusion"]["significant"] is True and roe["ownSignificant"] is own
 
 
 def test_only_a_project_with_an_excel_dataset_pins_python_calamine(tmp_path):

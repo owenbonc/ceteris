@@ -310,9 +310,11 @@ def estimate(run, focus, unit, held, product=()):
         coef = {"term": term, "estimate": float(estimates[i]), **column, "classicalSe": beside}
         if hc3 is not None:
             coef["hc3"] = hc3[i]
-        if "p" in coef and "p" in coef.get("hc3", coef):
+        if "p" in coef:
             # A robustness row under another SE type is judged by its own p, not by the HC3 the conclusion follows.
-            coef["conclusion"] = {**conclusion(coef), "ownSignificant": coef["p"] < 0.05}
+            coef["ownSignificant"] = coef["p"] < 0.05
+            if "p" in coef.get("hc3", coef):
+                coef["conclusion"] = conclusion(coef)
         coefs.append(coef)
     binary = [t for t in run.x.columns if set(run.x[t].unique()) == {0, 1}]
     gap = {"term": focus, "of": product[1], "at": product[0]} if product and set(product) <= set(binary) else None

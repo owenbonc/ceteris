@@ -178,7 +178,8 @@ def test_a_model_under_250_rows_in_an_estimand_that_isnt_small_sample_reads_unde
     for name, coef in coefs(result).items():
         assert "hc3" not in coef
         rejects = bool(classical.pvalues[term(name)] < 0.05)
-        assert coef["conclusion"] == {"significant": rejects, "borderline": False, "ownSignificant": rejects}
+        assert coef["conclusion"] == {"significant": rejects, "borderline": False}
+        assert coef["ownSignificant"] == rejects
     detects(result, 2.8 * classical.bse["PC"], "level")
 
 
@@ -222,7 +223,8 @@ def test_each_coefficient_carries_its_conclusion_from_its_own_p_in_a_large_estim
     reference = native(wage, "lwage", EXAMPLE_76, "HC1")
     for name, coef in coefs(result).items():
         rejects = bool(reference.pvalues[term(name)] < 0.05)
-        assert coef["conclusion"] == {"significant": rejects, "borderline": False, "ownSignificant": rejects}
+        assert coef["conclusion"] == {"significant": rejects, "borderline": False}
+        assert coef["ownSignificant"] == rejects
 
 
 def test_in_a_small_sample_estimand_each_conclusion_follows_hc3_and_is_borderline_where_ses_disagree(wooldridge_data):
@@ -233,15 +235,13 @@ def test_in_a_small_sample_estimand_each_conclusion_follows_hc3_and_is_borderlin
     )
     classical, hc3 = (native(gpa, "colGPA", regressors, se) for se in ("classical", "HC3"))
     # PC: p .046 under classical SEs and .059 under HC3, so it is borderline and not significant.
-    assert coefs(result)["PC"]["conclusion"] == {"significant": False, "borderline": True, "ownSignificant": True}
+    assert coefs(result)["PC"]["conclusion"] == {"significant": False, "borderline": True}
+    assert coefs(result)["PC"]["ownSignificant"] is True
     for name, coef in coefs(result).items():
         significant = bool(hc3.pvalues[term(name)] < 0.05)
         borderline = bool(classical.pvalues[term(name)] < 0.05) != significant
-        assert coef["conclusion"] == {
-            "significant": significant,
-            "borderline": borderline,
-            "ownSignificant": bool(classical.pvalues[term(name)] < 0.05),
-        }
+        assert coef["conclusion"] == {"significant": significant, "borderline": borderline}
+        assert coef["ownSignificant"] == bool(classical.pvalues[term(name)] < 0.05)
 
 
 def test_in_a_small_sample_estimand_each_se_type_also_carries_the_verdict_of_its_own_p(wooldridge_data):
@@ -254,8 +254,24 @@ def test_in_a_small_sample_estimand_each_se_type_also_carries_the_verdict_of_its
         roe = coefs(estimate(ceos, model, focus="roe", small_sample=True))["roe"]
         close(roe["p"], native(ceos, "salary", ["sales", "roe"], se).pvalues[term("roe")])
         assert roe["conclusion"]["significant"] is True
-        found[se] = roe["conclusion"]["ownSignificant"]
+        found[se] = roe["ownSignificant"]
     assert found == {"classical": False, "HC0": True, "HC1": True, "HC2": True, "HC3": True}
+
+
+def test_a_coefficient_carries_its_own_ps_verdict_exactly_when_its_own_column_is_given():
+    """y is 0 for everyone in the base region and the south, so the south has a classical SE and no robust one; the
+    east differs from the base under both."""
+    rows = np.arange(200)
+    frame = pd.DataFrame({name: (rows % 4 == i).astype(float) for i, name in ((1, "south"), (2, "east"), (3, "west"))})
+    frame["y"] = ((rows % 4 > 1) & (rows % 3 == 0)).astype(float)
+    model = {"outcome": "y", "regressors": ["south", "east", "west"]}
+    classical = coefs(estimate(frame, model | {"se": "classical"}, focus="east", small_sample=True))
+    south, east = classical["south"], classical["east"]
+    assert south["p"] > 0.05 and south["ownSignificant"] is False
+    assert south["hc3"].keys() == {"unavailable"} and "conclusion" not in south
+    assert east["p"] < 0.05 and east["ownSignificant"] is True and "conclusion" in east
+    robust = coefs(estimate(frame, model | {"se": "HC1"}, focus="east", small_sample=True))["south"]
+    assert "unavailable" in robust and not robust.keys() & {"p", "ownSignificant", "conclusion"}
 
 
 def test_a_clustered_conclusion_follows_its_cluster_p_even_in_a_small_sample_estimand(wooldridge_data):
@@ -264,14 +280,12 @@ def test_a_clustered_conclusion_follows_its_cluster_p_even_in_a_small_sample_est
     result = estimate(panel, model, focus="educ", small_sample=True)
     reference = native(panel, "lwage", PANEL, "cluster", groups=panel["nr"].to_numpy())
     # educ: HC3 would reject (p .009), the cluster-robust SE doesn't (p .183).
-    assert coefs(result)["educ"]["conclusion"] == {
-        "significant": False,
-        "borderline": False,
-        "ownSignificant": False,
-    }
+    assert coefs(result)["educ"]["conclusion"] == {"significant": False, "borderline": False}
+    assert coefs(result)["educ"]["ownSignificant"] is False
     for name, coef in coefs(result).items():
         rejects = bool(reference.pvalues[term(name)] < 0.05)
-        assert coef["conclusion"] == {"significant": rejects, "borderline": False, "ownSignificant": rejects}
+        assert coef["conclusion"] == {"significant": rejects, "borderline": False}
+        assert coef["ownSignificant"] == rejects
 
 
 def test_rows_missing_a_variable_are_counted_and_left_out_and_excluded_rows_are_not_counted(wage):

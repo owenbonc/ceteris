@@ -4,7 +4,7 @@ import { robustnessSummary, type Judged } from './robustness';
 // p and the conclusion as the engine gives them together: the summary reads only the conclusion and the sign.
 const coef = (estimate: number, p: number, significant: boolean, ownSignificant = significant, se: Judged['se'] = 'HC1'): Judged => ({
   se,
-  coef: { state: 'shown', term: 'educ', estimate, se: 0.01, classicalSe: 0.01, t: 2, p, ci: [0, 1], conclusion: { significant, borderline: significant !== ownSignificant, ownSignificant } },
+  coef: { state: 'shown', term: 'educ', estimate, se: 0.01, classicalSe: 0.01, t: 2, p, ci: [0, 1], ownSignificant, conclusion: { significant, borderline: significant !== ownSignificant } },
 });
 
 describe('the robustness summary (criterion 14)', () => {
@@ -45,9 +45,9 @@ describe('the robustness summary (criterion 14)', () => {
 
   const why = 'The outcome doesn’t vary where d1 is 1.';
   const untested = (estimate: number, se: Judged['se'] = 'HC1'): Judged => ({ se, coef: { state: 'shown', term: 'educ', estimate, unavailable: why, classicalSe: 0.01 } });
-  const noHc3 = (estimate: number, se: Judged['se'] = 'HC1'): Judged => ({
+  const noHc3 = (estimate: number, se: Judged['se'] = 'HC1', ownSignificant = true): Judged => ({
     se,
-    coef: { state: 'shown', term: 'educ', estimate, se: 0.01, classicalSe: 0.01, t: 9, p: 0.0001, ci: [0, 1], hc3: { unavailable: why } },
+    coef: { state: 'shown', term: 'educ', estimate, se: 0.01, classicalSe: 0.01, t: 9, p: 0.0001, ci: [0, 1], ownSignificant, hc3: { unavailable: why } },
   });
 
   test('a row whose significance the data can’t give doesn’t hold, whatever its sign and its other p, and is counted in words (section 8)', () => {
@@ -62,8 +62,16 @@ describe('the robustness summary (criterion 14)', () => {
       rest: 'same sign, not significant at 5%; 2 can’t be tested',
       holds: [null, null],
     });
-    // Under another SE type too: with no conclusion the engine gives no verdict on the row's own p either (5.8).
-    expect(robustnessSummary(main, [untested(0.08, 'classical'), noHc3(0.08, 'HC0')])?.holds).toEqual([null, null]);
+  });
+
+  test('a row under another SE type is judged by its own p though the data can’t give HC3’s, and can’t be tested only without its own (5.8)', () => {
+    const main = coef(0.079, 0.0001, true);
+    const rows = [noHc3(0.08, 'classical'), noHc3(0.08, 'classical', false), noHc3(-0.08, 'HC0'), untested(0.08, 'classical')];
+    expect(robustnessSummary(main, rows)).toEqual({
+      lead: 'Holds in 1 of 4 alternatives:',
+      rest: 'same sign, significant at 5%; 1 can’t be tested',
+      holds: [true, false, false, null],
+    });
   });
 
   test('with the main result’s own significance not given there is no count, and the line says so', () => {

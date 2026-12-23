@@ -77,11 +77,11 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
               term,
               estimate: SECRET.educ,
               classicalSe: noSe.classical ? { unavailable: noSe.classical } : 0.0072,
-              ...(noSe.own ? { unavailable: noSe.own } : { se: 0.0074, t: SECRET.educT, p: SECRET.educP, ci: SECRET.ci }),
+              ...(noSe.own ? { unavailable: noSe.own } : { se: 0.0074, t: SECRET.educT, p: SECRET.educP, ci: SECRET.ci, ownSignificant: true }),
               ...(payload.smallSample && noSe.hc3 ? { hc3: { unavailable: noSe.hc3 } } : hc3(0.0074)),
-              ...(!noSe.own && !(payload.smallSample && noSe.hc3) && { conclusion: { significant: true, borderline: false, ownSignificant: true } }),
+              ...(!noSe.own && !(payload.smallSample && noSe.hc3) && { conclusion: { significant: true, borderline: false } }),
             }
-          : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037], ...hc3(0.0052), conclusion: { significant: true, borderline: false, ownSignificant: true } },
+          : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037], ...hc3(0.0052), ownSignificant: true, conclusion: { significant: true, borderline: false } },
       );
       return {
         n,

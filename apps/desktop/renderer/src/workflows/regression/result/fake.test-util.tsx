@@ -41,19 +41,19 @@ const ERRORS: Record<ModelSpec['se'], { se: number; ci: [number, number] }> = {
 };
 
 const concluded = (small: boolean, [model, hc3]: [boolean, boolean]) =>
-  small ? { significant: hc3, borderline: model !== hc3, ownSignificant: model } : { significant: model, borderline: false, ownSignificant: model };
+  ({ ownSignificant: model, conclusion: small ? { significant: hc3, borderline: model !== hc3 } : { significant: model, borderline: false } });
 
 // The hidden numbers as they show (section 10): estimate, p, interval, R², adjusted R², F and the exact percent change.
 export const secrets = ['0.432', '0.032', '0.312', '0.512', '0.6543', '0.6432', '65.43', '54.05'];
 
 type NoSes = { own?: string; hc3?: string; classical?: string };
 type Column = { se: number; t: number; p: number; ci: number[] };
-type Full = Column & { term: string; estimate: number; classicalSe: number; conclusion: object; hc3?: Column };
+type Full = Column & { term: string; estimate: number; classicalSe: number; ownSignificant: boolean; conclusion: object; hc3?: Column };
 /** A coefficient as the engine sends it when some of its SEs can't be given. */
-function without({ se, t, p, ci, conclusion, classicalSe, hc3, ...kept }: Full, none: NoSes) {
+function without({ se, t, p, ci, ownSignificant, conclusion, classicalSe, hc3, ...kept }: Full, none: NoSes) {
   return {
     ...kept,
-    ...(none.own ? { unavailable: none.own } : { se, t, p, ci }),
+    ...(none.own ? { unavailable: none.own } : { se, t, p, ci, ownSignificant }),
     classicalSe: none.classical ? { unavailable: none.classical } : classicalSe,
     ...(hc3 && { hc3: none.hc3 ? { unavailable: none.hc3 } : hc3 }),
     ...(!none.own && !(hc3 && none.hc3) && { conclusion }),
@@ -134,7 +134,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
               t: 2.151,
               p: educ.p,
               ci: ERRORS[spec.se].ci,
-              conclusion: concluded(small, educ.rejects),
+              ...concluded(small, educ.rejects),
               ...(small && {
                 hc3: { se: 0.0081, t: 1.9, p: educ.hc3p, ci: [0.3013, 0.5233] },
               }),
@@ -147,7 +147,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
               t: 5.154,
               p: 0.0001,
               ci: [0.0166, 0.037],
-              conclusion: concluded(small, [true, true]),
+              ...concluded(small, [true, true]),
               ...(small && {
                 hc3: { se: 0.0055, t: 4.9, p: 0.0001, ci: [0.016, 0.038] },
               }),

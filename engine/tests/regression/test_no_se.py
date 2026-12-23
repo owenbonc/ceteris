@@ -124,7 +124,7 @@ def test_a_term_almost_a_copy_of_another_leaves_out_even_the_classical_se(se, wh
 def test_a_classical_model_whose_hc3_column_is_missing_keeps_its_own_and_draws_no_conclusion():
     frame = never_in_two_groups(np.random.default_rng(3))
     coefs = estimated(frame, "classical", small_sample=True)
-    assert coefs["d1"].keys() == {"term", "estimate", "se", "t", "p", "ci", "classicalSe", "hc3"}
+    assert coefs["d1"].keys() == {"term", "estimate", "se", "t", "p", "ci", "ownSignificant", "classicalSe", "hc3"}
     assert coefs["d1"]["se"] == coefs["d1"]["classicalSe"] > 0.01
     assert "conclusion" in coefs["d2"]
 
@@ -242,7 +242,7 @@ def test_two_groups_with_the_same_mean_differ_by_zero_with_a_t_of_zero_and_a_p_o
         assert (column["t"], column["p"]) == (0, 1) and column["se"] > 0.1
         assert column["ci"][0] == -column["ci"][1] < 0
     assert coef["estimate"] == 0
-    assert coef["conclusion"] == {"significant": False, "borderline": False, "ownSignificant": False}
+    assert (coef["conclusion"], coef["ownSignificant"]) == ({"significant": False, "borderline": False}, False)
     test = {"kind": "linear", "combination": [{"term": "d1", "weight": -1}], "value": 0, "direction": "+"}
     result = ask("runTest", frame, se, regressors=["d1", "d2"], test=test)["result"]
     assert (result["statistic"], result["p"], result["oneSidedP"]) == (0, 1, 0.5)

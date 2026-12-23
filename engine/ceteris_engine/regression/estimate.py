@@ -408,13 +408,13 @@ def estimate(
     excludeRows (original row positions, the frame's index).
 
     Every number under spec's SE type, classical SEs beside it, and the hc3 column when follows_hc3, each saying why
-    in its place where the data can't give it (section 8). Each coefficient's conclusion, when both the model's column
-    and any hc3 one are given: significant at 5 percent and borderline under rule 10, and ownSignificant, the verdict of
-    its own p under spec's SE type, which judges a robustness row under another SE type (5.8). binary: the regressors
-    whose values in the estimation sample are exactly 0 and 1, read as two groups compared (5.7). mde: under the SE the
-    conclusion follows, in the unit and at the means mde_form reads from recipes (Model's) and columns (the loaded
-    columns', by frame name). gap: the focus's extra_gap, when it is one; the difference between two percentage gaps is
-    no one percentage, so its mde stays in the outcome's units.
+    in its place where the data can't give it (section 8). Each coefficient's ownSignificant, when the model's column is
+    given: the verdict at 5 percent of its own p, which judges a robustness row under another SE type (5.8); and its
+    conclusion, when any hc3 one is given too: significant at 5 percent and borderline under rule 10. binary: the
+    regressors whose values in the estimation sample are exactly 0 and 1, read as two groups compared (5.7). mde: under
+    the SE the conclusion follows, in the unit and at the means mde_form reads from recipes (Model's) and columns (the
+    loaded columns', by frame name). gap: the focus's extra_gap, when it is one; the difference between two percentage
+    gaps is no one percentage, so its mde stays in the outcome's units.
     Raises EngineError("collinear", terms=[...]) on perfect collinearity (MLR.3).
     """
     if focus not in spec["regressors"]:
@@ -430,9 +430,10 @@ def estimate(
         coef = {"term": term, "estimate": float(estimates[i]), **column, "classicalSe": beside}
         if hc3 is not None:
             coef["hc3"] = hc3[i]
-        if "p" in coef and "p" in coef.get("hc3", coef):
-            coef["conclusion"] = conclusion(coef["p"], coef.get("hc3"), spec["se"]).verdict()
-            coef["conclusion"]["ownSignificant"] = coef["p"] < 0.05
+        if "p" in coef:
+            coef["ownSignificant"] = coef["p"] < 0.05
+            if "p" in coef.get("hc3", coef):
+                coef["conclusion"] = conclusion(coef["p"], coef.get("hc3"), spec["se"]).verdict()
         coefs.append(coef)
     gap = extra_gap(f.sample.exog, focus, recipes=recipes, columns=columns)
     unit, held = mde_form(spec, focus, recipes=recipes, columns=columns)
