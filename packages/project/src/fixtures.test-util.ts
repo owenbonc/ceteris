@@ -1,6 +1,6 @@
 // Builders for the domain tests: a WAGE1-like project whose operations go through the package's own functions.
-import type { Dataset, LogEntry, ModelSpec, Project, Run } from '@ceteris/contracts';
-import { addDataset, addRun, claimRun, createProject, lock, newEstimand, promote, recordRun, unlock, type Change } from './index';
+import type { Dataset, Estimand, LogEntry, ModelSpec, Project, Run } from '@ceteris/contracts';
+import { addDataset, addRun, claimRun, createProject, editEstimand, lock, newEstimand, promote, recordRun, threadOf, unlock, type Change } from './index';
 
 export const hash = (c: string) => c.repeat(64);
 export const at = (minute: number) => `2026-12-12T14:${String(minute).padStart(2, '0')}:00.000Z`;
@@ -34,8 +34,16 @@ export class Story {
   dataset(dataset: Dataset = wage1, minute = 1): this {
     return this.apply(addDataset(this.project, { dataset, now: at(minute) }));
   }
-  estimand(threadId: string, minute: number, dataset: string | null = hash('a')): this {
-    return this.apply(newEstimand(this.project, { threadId, text: 'What is the effect of education on wages?', dataset, now: at(minute) }));
+  /** An estimand with its question, outcome and variable of interest set at once. */
+  estimand(threadId: string, minute: number, dataset: string = hash('a')): this {
+    return this.blank(threadId, minute, dataset).set(threadId, minute, { text: 'What is the effect of education on wages?', outcome: { column: 'lwage' }, focus: { column: 'educ' } });
+  }
+  blank(threadId: string, minute: number, dataset: string | null = hash('a')): this {
+    return this.apply(newEstimand(this.project, { threadId, text: '', dataset, now: at(minute) }));
+  }
+  /** An edit on the estimand's page. */
+  set(threadId: string, minute: number, change: Partial<Estimand>): this {
+    return this.apply(editEstimand(this.project, { threadId, estimand: { ...threadOf(this.project, threadId).estimand, ...change }, now: at(minute) }));
   }
   run(threadId: string, runId: string, regressors: string[], minute: number, n = 526, se: Exclude<ModelSpec['se'], 'cluster'> = 'HC1'): this {
     const spec: ModelSpec = { outcome: 'lwage', regressors, se };

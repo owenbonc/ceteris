@@ -26,7 +26,7 @@ import statsmodels
 from . import EngineError
 from .clean import _OPS
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
-from .regression.estimate import Held, mde_form
+from .regression.estimate import mde_form, product_of
 from .regression.wald import (
     Ols,
     combined,
@@ -260,7 +260,8 @@ def tested(name, test, *arguments, **options):
 def mde(run, focus, unit, held):
     """2.8 times the SE, under the SEs the conclusion follows, of the variable of interest's effect: its coefficient
     plus each held term's times factor * prod(mean(v) ** k), the means over the run's rows. The effect the model
-    has an 80 percent chance to detect at 5 percent, in the units of the result's reading."""
+    has an 80 percent chance to detect at 5 percent, in the units of the result's reading: log points of the outcome
+    when its percentage is too large for a number."""
     means = {v: float(run.frame.loc[run.x.index, v].mean()) for _, _, powers in held for v in powers}
     weights = pd.Series(0, index=run.x.columns, dtype=float)
     weights[focus] = 1
@@ -269,12 +270,25 @@ def mde(run, focus, unit, held):
     _, (se,) = combined(run.model if run.hc3 is None else run.hc3, weights.to_numpy()[None, :])
     se = float(se)
     detectable = 2.8 * se
-    value = {"percent": 100 * np.expm1(detectable), "perPercent": detectable / 100}.get(unit, detectable)
-    return {"value": float(value), "unit": unit, "se": se, **({"at": means} if means else {})}
+    too_large = unit == "percent" and detectable > np.log(np.finfo(float).max / 100)
+    if too_large:
+        unit = "level"
+    value = detectable / 100 if unit == "perPercent" else detectable
+    if unit == "percent":
+        value = 100 * np.expm1(detectable)
+    return {
+        "value": float(value),
+        "unit": unit,
+        "se": se,
+        **({"at": means} if means else {}),
+        **({"percentTooLarge": True} if too_large else {}),
+    }
 
 
-def estimate(run, focus, unit, held):
-    """The coefficient table, the 0/1 regressors, R-squared, the overall F and the minimum detectable effect."""
+def estimate(run, focus, unit, held, product=()):
+    """The coefficient table, the 0/1 regressors, R-squared, the overall F and the minimum detectable effect. product:
+    the two variables the variable of interest is the product of. When both are 0/1 and in the model, its coefficient
+    is the extra gap: how much one's gap differs between the other's groups, in the outcome's units."""
     estimates, _ = combined(run.model, np.eye(run.x.shape[1]))
     classical, hc3 = columns(run.classical), None if run.hc3 is None else columns(run.hc3)
     coefs = []
@@ -282,20 +296,26 @@ def estimate(run, focus, unit, held):
         coef = {"term": term, "estimate": float(estimates[i]), **column, "classicalSe": classical[i]["se"]}
         if hc3 is not None:
             coef["hc3"] = hc3[i]
-        coef["conclusion"] = conclusion(coef)
+        # A robustness row under another SE type is judged by its own p, not by the HC3 the conclusion follows.
+        coef["conclusion"] = {**conclusion(coef), "ownSignificant": coef["p"] < 0.05}
         coefs.append(coef)
+    binary = [t for t in run.x.columns if set(run.x[t].unique()) == {0, 1}]
+    gap = {"term": focus, "of": product[1], "at": product[0]} if product and set(product) <= set(binary) else None
     result = {
         "n": len(run.y),
         "df": run.model.df,
         "rowsLost": run.lost,
         "coefs": coefs,
-        "binary": [t for t in run.x.columns if set(run.x[t].unique()) == {0, 1}],
+        "binary": binary,
         "r2": run.model.r2,
         "adjR2": run.model.adjusted_r2,
         "f": overall_f(run),
         "seType": run.se,
-        "mde": mde(run, focus, unit, held),
+        # The difference between two percentage gaps is no one percentage.
+        "mde": mde(run, focus, "level" if gap and unit == "percent" else unit, held),
     }
+    if gap:
+        result["gap"] = gap
     if run.cluster:
         result["clusterBy"] = run.cluster
     return result
@@ -411,6 +431,10 @@ def show(name, record):
         index=[c["term"] for c in result["coefs"]],
     )
     print(table.to_string(float_format=lambda value: f"{value:.4g}"))
+    if "gap" in result:
+        term, of, at = (result["gap"][key] for key in ("term", "of", "at"))
+        gap = f"{of} = 1 against {of} = 0, at {at} = 1 against {at} = 0"
+        print(f"{term} is the extra gap: {gap}, in the outcome's units")
     for test in record["tests"]:
         numbers = "" if "unavailable" in test else f"statistic {test['statistic']:.4g}, p = {test['p']:.4g}"
         print(f"{test['test']}: {test.get('unavailable', numbers)}")
@@ -463,8 +487,12 @@ def export_python(project: Project) -> str:
                 built[key] = f"frame_{len(built) + 1}"
                 parts.append(_frame(built[key], loaded[meta["hash"]], clean, recipes))
             focus = _focus(thread, clean, recipes)
-            unit, held = mde_form(run["spec"], focus, recipes=recipes, columns=_column_recipes(meta, clean))
-            parts.append(_run(index, run, built[key], focus, unit, held, thread["smallSample"]))
+            known = {"recipes": recipes, "columns": _column_recipes(meta, clean)}
+            unit, held = mde_form(run["spec"], focus, **known)
+            reading = [focus, unit, [tuple(h) for h in held]]
+            if product := product_of(focus, **known):
+                reading.append(product)
+            parts.append(_run(index, run, built[key], reading, thread["smallSample"]))
     return "\n".join(parts) + "\n"
 
 
@@ -608,9 +636,8 @@ def _focus(thread: dict[str, Any], clean: list[CleanBlock], recipes: list[TermRe
     raise EngineError("bad-request", f"A run of the estimand {text!r} lacks its variable of interest.")
 
 
-def _run(
-    index: int, run: dict[str, Any], frame: str, focus: str, unit: str, marginal: list[Held], small_sample: bool
-) -> str:
+def _run(index: int, run: dict[str, Any], frame: str, reading: list[Any], small_sample: bool) -> str:
+    """reading: estimate's arguments after the run, how the variable of interest reads."""
     spec = run["spec"]
     title = f"Run {index}: {spec['outcome']} on {', '.join(spec['regressors'])}, {spec['se']} SEs"
     if spec["se"] == "cluster":
@@ -631,7 +658,7 @@ def _run(
         "\n" + _comment(title),
         f"run = fit({', '.join(arguments)})",
         f"{held} = {{",
-        f'    "result": estimate(run, {", ".join(map(_literal, (focus, unit, [tuple(h) for h in marginal])))}),',
+        f'    "result": estimate(run, {", ".join(map(_literal, reading))}),',
         '    "tests": [' + "".join(f"\n        {test}," for test in tests) + ("\n    ]," if tests else "],"),
         "}",
         f"show({_literal(title)}, {held})",

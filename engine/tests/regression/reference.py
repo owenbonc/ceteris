@@ -20,6 +20,17 @@ def example76(wage1: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+# Wooldridge 6e, (7.14): Example 7.6's model with female, married and their product in place of its three dummies.
+MODEL_714 = ["female_married", "female", "married", "educ", "exper", "expersq", "tenure", "tenursq"]
+FEMALE_MARRIED = {
+    "id": "r-fm",
+    "name": "female_married",
+    "kind": "interaction",
+    "inputs": ["female", "married"],
+    "params": {},
+}
+
+
 def workers(wooldridge_data) -> pd.DataFrame:
     """WAGEPAN's first 30 workers over its 8 years: 240 rows, so a small-sample estimand (rule 10). On PANEL, HC3
     rejects educ = 0 (p .009) and the cluster-robust SE by nr doesn't (p .183)."""

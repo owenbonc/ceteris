@@ -93,19 +93,19 @@ export function reasonedStatus(cards: CardState[], id: string): 'reasoned' | 'ca
  * A card's status on the current run (5.6). Untestable cards read only whether they were reasoned through, so no stored
  * state can make them look fine (rule 7). Testable cards follow their tests: looks fine when none rejects, violated
  * when one does, not checked until every one has answered, can't be tested when the data can't give one. MLR.6 looks fine
- * on a rejection when normality isn't needed: robust: the model's SEs are robust or its conclusion follows HC3 (rule 10).
+ * on a rejection too, since no conclusion rests on normality: SEs are robust, HC3 leads (rule 10), or the sample is large.
  * MLR.3 is checked by the estimate itself. Influence has none.
  */
 export function cardStatus(
   card: CardId,
-  { cards, verdicts, estimated, robust }: { cards: CardState[]; verdicts: Verdicts; estimated: boolean; robust: boolean },
+  { cards, verdicts, estimated }: { cards: CardState[]; verdicts: Verdicts; estimated: boolean },
 ): Status | null {
   if (card === 'influence') return null;
   if (card === 'mlr2') return reasonedStatus(cards, card);
   if (card === 'mlr4') return REASONING.every((r) => reasonedStatus(cards, r.id) === 'reasoned') ? 'reasoned' : 'cant-test';
   if (!estimated) return 'not-checked';
   const found = CARDS[card].tests.map((kind) => verdicts[kind]);
-  if (found.includes(true)) return card === 'mlr6' && robust ? 'looks-fine' : 'violated';
+  if (found.includes(true)) return card === 'mlr6' ? 'looks-fine' : 'violated';
   if (found.includes(undefined)) return 'not-checked';
   return found.includes('cant-test') ? 'cant-test' : 'looks-fine';
 }

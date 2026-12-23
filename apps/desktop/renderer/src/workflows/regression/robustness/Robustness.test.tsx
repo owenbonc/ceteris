@@ -185,6 +185,15 @@ describe('Robustness', () => {
     expect(page()).not.toContain('0.301');
   });
 
+  test('P2.1: in a small-sample estimand a row under another SE type fails by its own p while the main result, led by HC3, holds', async () => {
+    Object.assign(state, { n: 187, hc2P: 0.0612, hc2Rejects: false });
+    await filled((await locked()).threadId, 4);
+    expect(cell(/^SE: HC2/, 'HC3 p')).toBe('0.033');
+    expect(rowText(/^SE: HC2/)).toContain('Doesn’t hold');
+    for (const name of [/^SE: classical/, /^SE: HC0/]) expect(rowText(name)).not.toContain('Doesn’t hold');
+    expect(screen.getByText('Holds in 2 of 4 alternatives:')).toBeTruthy();
+  });
+
   test('the plot is headed in words, with its axis’ minimum and maximum as tick labels at its ends', async () => {
     state.n = 187;
     await filled((await locked()).threadId, 4);

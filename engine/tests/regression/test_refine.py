@@ -3,12 +3,13 @@ import json
 import numpy as np
 import pandas as pd
 import pytest
-from reference import EXAMPLE_76, PANEL, close, example76, native, printed, workers
+from reference import EXAMPLE_76, FEMALE_MARRIED, MODEL_714, PANEL, close, example76, native, printed, workers
 from scipy import stats
 
 from ceteris_engine import EngineError, protocol
 from ceteris_engine.regression.estimate import estimate
 from ceteris_engine.regression.refine import helper, nested_test, restriction_test
+from ceteris_engine.terms import build_terms
 
 
 @pytest.fixture
@@ -818,9 +819,35 @@ def test_an_exact_percentage_too_large_for_a_number_is_left_out_beside_its_log_p
     fit = native(frame, "lwage", ["rate", "z", "rate_z"], "HC1")
     assert np.abs(fit.conf_int().loc["rate"]).max() > np.log(np.finfo(float).max)
     result = helper(frame, model, {"kind": "logs", "term": "rate"}, **logs, small_sample=False)
-    assert "exact" not in result
+    assert "exact" not in result and result.get("percentTooLarge") is True
     close(result["effect"]["estimate"], 100 * fit.params["rate"])
+    assert "percentTooLarge" not in helper(frame, model, {"kind": "logs", "term": "z"}, **logs, small_sample=False)
     request = {"kind": "interaction", "term": "rate", "by": "z", "interaction": "rate_z", "at": [0.0]}
     [effect] = helper(frame, model, request, **logs, small_sample=False)["effects"]
-    assert "exact" not in effect
+    assert "exact" not in effect and effect.get("percentTooLarge") is True
     close(effect["estimate"], fit.params["rate"])
+
+
+@pytest.mark.parametrize("small_sample", [False, True])
+def test_the_extra_gap_is_the_products_coefficient_in_the_outcomes_own_units(wage1, small_sample):
+    """Wooldridge (7.14): -.301 log points on female·married, never a percentage."""
+    frame, _ = build_terms(wage1, [FEMALE_MARRIED])
+    known = {"recipes": [FEMALE_MARRIED], "columns": loaded(lwage="wage"), "small_sample": small_sample}
+    result = helper(frame, spec("HC1", MODEL_714), {"kind": "gap", "term": "female_married"}, **known)
+    fit = native(frame, "lwage", MODEL_714, "HC1")
+    assert (result["kind"], result["of"], result["at"]) == ("gap", "married", "female")
+    printed(result["effect"]["estimate"], "-.301")
+    close(result["effect"]["se"], fit.bse["female_married"])
+    close(result["effect"]["ci"], fit.conf_int().loc["female_married"].tolist())
+    assert ("hc3" in result["effect"]) == small_sample
+    with pytest.raises(EngineError, match="educ isn't the product of two 0/1 variables in the model"):
+        helper(frame, spec("HC1", MODEL_714), {"kind": "gap", "term": "educ"}, **known)
+
+
+def test_an_extra_gap_read_at_a_third_variable_has_no_percentage_either(wage1):
+    crossed = FEMALE_MARRIED | {"id": "r-fme", "name": "fm_educ", "inputs": ["female_married", "educ"]}
+    frame, _ = build_terms(wage1, [FEMALE_MARRIED, crossed])
+    known = {"recipes": [FEMALE_MARRIED, crossed], "columns": loaded(lwage="wage"), "small_sample": False}
+    request = {"kind": "interaction", "term": "female_married", "by": "educ", "interaction": "fm_educ"}
+    [effect] = helper(frame, spec("HC1", [*MODEL_714, "fm_educ"]), request, **known)["effects"]
+    assert not {"exact", "percentTooLarge"} & set(effect)

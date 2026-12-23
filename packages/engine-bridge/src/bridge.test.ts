@@ -120,7 +120,7 @@ const coef = (term: string, i: number): Coef => {
     p: n(),
     ci: [n(), n()],
     hc3: { se: 0.03 * (i + 1), t: n(), p: n(), ci: [n(), n()] },
-    conclusion: { significant: true, borderline: false },
+    conclusion: { significant: true, borderline: false, ownSignificant: true },
   };
 };
 const testResult = (test: TestResult['test'], terms?: string[]): Result<'runTest'> => ({
@@ -167,6 +167,7 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
         rowsLost: { educ: 3 },
         coefs: ['const', ...spec.regressors].map(coef),
         binary: [],
+        ...(focus === 'educ_female' && { gap: { term: 'educ_female', of: 'female', at: 'educ' } }),
         r2: secret(),
         adjR2: secret(),
         f: noF ?? { stat: secret(), p: secret(), df: [2, 520], robust: true, classical: { statistic: secret(), p: secret() }, hc3: { statistic: secret(), p: secret() } },
@@ -184,6 +185,8 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
     },
     helper: (payload) => {
       helperRecipes.push(payload.recipes);
+      if (payload.helper.kind === 'gap') return { kind: 'gap', of: 'female', at: 'educ', effect: { estimate: secret(), se: 0.5, ci: [secret(), secret()] } };
+      if (payload.helper.kind === 'logs') return { kind: 'logs', form: 'log-level', effect: { estimate: secret(), se: 0.5, ci: [secret(), secret()] }, percentTooLarge: true };
       if (payload.helper.kind === 'interaction') {
         const effect = (at: number) => ({ at, estimate: secret(), se: 0.5, ci: [secret(), secret()] as [number, number], exact: { estimate: secret(), se: secret(), ci: [secret(), secret()] as [number, number] } });
         return { kind: 'interaction', form: 'log-level', effects: [effect(0), effect(1)] };
@@ -303,6 +306,18 @@ describe('the bridge before a run is revealed', () => {
     expect(await bridge.test(project, 'A', joint(['expersq', 'educ_female']))).toEqual({ state: 'withheld', test: 'joint', terms: ['expersq', 'educ_female'] });
     expect((await bridge.helper(project, 'A', { kind: 'quadratic', term: 'exper', square: 'expersq' })).state).toBe('shown');
     expect((await bridge.helper(project, 'A', { kind: 'logs', term: 'leduc' })).state).toBe('withheld');
+  });
+
+  it('says before the look that the focus reads as an extra gap, and withholds the gap itself (P2.1)', async () => {
+    const { bridge } = setup();
+    const project = makeProject([makeRun('A')], { focus: { term: '4' } });
+    expect((await bridge.estimate(project, 'A')).gap).toEqual({ term: 'educ_female', of: 'female', at: 'educ' });
+    expect(await bridge.helper(project, 'A', { kind: 'gap', term: 'educ_female' })).toEqual({ state: 'withheld', kind: 'gap', terms: ['educ_female'] });
+  });
+
+  it('withholds that a log reading’s percentage is too large, which would say the hidden result is huge (P2.1)', async () => {
+    const { bridge } = setup();
+    expect(await bridge.helper(makeProject([makeRun('A')]), 'A', { kind: 'logs', term: 'leduc' })).toEqual({ state: 'withheld', kind: 'logs', terms: ['leduc'] });
   });
 
   it('withholds a nested test whose runs differ by a term built from the focus, whichever run it is asked on', async () => {
