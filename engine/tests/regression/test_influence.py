@@ -361,10 +361,10 @@ def test_a_large_sample_is_never_fitted_again_row_by_row():
     assert time.process_time() - began < 5
 
 
-@pytest.mark.parametrize("far", [0, 1, 3])
-def test_a_fit_whose_rounding_never_shows_is_not_corrected(monkeypatch, far):
+@pytest.mark.parametrize(("far", "size"), [(0, 1e-5), (1, 1e-5), (3, 1e-3)])
+def test_a_fit_whose_rounding_never_shows_is_not_corrected(monkeypatch, far, size):
     """Correcting it takes an exact product for every row and term: seconds on a large model, and again for each row far
-    out. The far-out row's own product is one row's."""
+    out. The far-out row's own product is one row's. size: how far apart two near copies are."""
     corrected = []
 
     def missed(x, *rest):
@@ -374,7 +374,7 @@ def test_a_fit_whose_rounding_never_shows_is_not_corrected(monkeypatch, far):
     monkeypatch.setattr("ceteris_engine.regression.diagnose._missed", missed)
     rng = np.random.default_rng(1)
     x = rng.normal(size=(500, 4))
-    x[:, 1] = x[:, 0] + 1e-3 * x[:, 1]
+    x[:, 1] = x[:, 0] + size * x[:, 1]
     x[np.arange(1, far), np.arange(1, far) + 1] += 2_000
     y = x.sum(axis=1) + rng.normal(size=500)
     y[0] += 1e6 * (far > 0)
