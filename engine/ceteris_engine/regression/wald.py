@@ -160,14 +160,13 @@ def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None)
     return float((solve_triangular(root, gap, trans="T") ** 2).sum() / correction / q)
 
 
-def adds(share: float, rounding: float, rows: int, enough: float) -> bool | None:
+def adds(share: float, rounding: float, nothing: float, enough: float) -> bool | None:
     """Whether a column whose new part is this share of its length adds something: it does when that is enough times
-    rounding, which moves the share by about this much. None when rounding leaves it unsure."""
+    rounding, which moves the share by about this much, and doesn't when it is no more than nothing, the most that
+    rounding alone leaves, and rounding is under 1e-6. None when rounding leaves it unsure."""
     if share > enough * rounding:
         return True
-    # The share of a column that adds nothing is rounding alone, which grows with the rows its sums run over. Above a
-    # rounding of 1e-6 that is no longer next to nothing.
-    return False if rounding < 1e-6 and share <= 10 * np.sqrt(rows) * rounding else None
+    return False if rounding < 1e-6 and share <= nothing else None
 
 
 def powers_of_fitted(
@@ -177,14 +176,18 @@ def powers_of_fitted(
     adds something to basis, as adds says: when the fitted values never vary, none does."""
     fitted = fit.basis @ fit.effects
     size, rows = np.linalg.norm(fitted), len(fitted)
-    varies = adds(size / fit.length, fit.rounding / fit.length, rows, enough)
+    # A decimal outcome is no exact double, so its level's rounding lines up with the regressors where rows share both.
+    level = np.finfo(float).eps * abs(fit.level) * np.sqrt(rows)
+    rounding, nothing = fit.rounding + level, 10 * (np.sqrt(rows) * fit.rounding + level)
+    varies = adds(size / fit.length, rounding / fit.length, nothing / fit.length, enough)
     if not varies:
         return np.empty((rows, 0)), [varies] * len(exponents)
     z = fitted / fitted.std()
     powers = np.column_stack([z**exponent for exponent in exponents])
     new = powers / np.linalg.norm(powers, axis=0)
     new = new - basis @ (basis.T @ new)
-    return powers, [adds(share, fit.rounding / size, rows, enough) for share in np.linalg.svd(new, compute_uv=False)]
+    shares = np.linalg.svd(new, compute_uv=False)
+    return powers, [adds(share, rounding / size, nothing / size, enough) for share in shares]
 
 
 def with_powers(fit: Ols) -> tuple[np.ndarray, str | None]:

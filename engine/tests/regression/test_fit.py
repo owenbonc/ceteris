@@ -15,6 +15,7 @@ from exact import (
     fitted_designs,
     flat_designs,
     leveled_designs,
+    leveled_fits,
     nearly_flat_designs,
     nearly_level_designs,
 )
@@ -271,7 +272,7 @@ class Leveled(NamedTuple):
 @pytest.fixture(scope="module")
 def leveled() -> list[Leveled]:
     cases = []
-    for design, whole in leveled_designs(400):
+    for design, whole in leveled_designs(500):
         exact = Exact(design._replace(y=whole))
         statistics = [exact.breusch_pagan(), exact.white()[1]]
         if statistics[0] is not None and exact.r2() < 1 - Fraction(2, 10**12):
@@ -348,7 +349,7 @@ def test_a_level_far_above_the_residuals_never_hides_a_variance_that_changes(scr
     x = rng.integers(0, 2, 100_000)
     y = level + sd * x + sd * (1 + 2 * x) * rng.normal(size=len(x))
     design = Design("level", y, x[:, None] * 1.0, x, np.eye(1, 2, k=1), np.zeros(1), 1.0)
-    assert lm_statistics(name, design, script) == [None, None]
+    assert set(lm_statistics(name, design, script)) == {None}
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
@@ -492,6 +493,37 @@ UNSURE = {
     "reset": "RESET adds the square and cube of the fitted values to the model and tests the two together. Here "
     f"rounding leaves it unsure whether both add anything new, {ALMOST}almost too few different values.",
 }
+
+
+# Beside any level, White's test keeps its degrees of freedom while the level over the fitted values' SD, over the
+# share of their length their square adds, is below this.
+LEVEL_ENVELOPE = 8e8
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_the_rounding_of_a_decimal_outcomes_level_is_never_read_as_fitted_values_that_vary(script, name):
+    """Nor as a square that adds something to two of them, or as powers that add something to RESET's dummies."""
+    wrong, seen = [], {"given": 0, "all the same": 0, "unsure": 0}
+    for design, whole in leveled_fits(400):
+        exact = Exact(design._replace(y=whole))
+        adds, statistic = exact.white()
+        found, why = answer(name, "white", design, script)
+        said = "given" if found else next((words for words in seen if words in why), None)
+        assert said, why
+        seen[said] += 1
+        if found:
+            good = found["df"] == [adds] and abs(found["statistic"] - statistic) <= TOLERANCE * max(statistic, 1)
+        elif adds:
+            varied = design.spread * exact.white_spread() * float(exact.r2()) ** 0.5
+            good = why == UNSURE_SQUARES or (why == UNSURE["white"] and varied > LEVEL_ENVELOPE)
+        else:
+            good = said == ("all the same" if design.spread < 4.5e9 else "unsure")
+        reset, why = answer(name, "reset", design, script)
+        good &= reset is None and ("neither" in why or (why == UNSURE["reset"] and design.spread > LEVEL_ENVELOPE))
+        if not good:
+            wrong.append((design.family, len(whole), found, why, adds, statistic, design.spread))
+    assert min(seen.values()) > 20, seen
+    assert not wrong, (len(wrong), wrong[:3])
 
 
 def few_years(slope: float) -> Design:

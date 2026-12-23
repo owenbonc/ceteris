@@ -549,6 +549,39 @@ def nearly_level_designs(each: int) -> Iterator[tuple[Design, np.ndarray]]:
         )
 
 
+def leveled_fits(each: int) -> Iterator[tuple[Design, np.ndarray]]:
+    """Decimal outcomes at a level of 1 to 1e14, whose fitted values are all the same, take exactly two values or
+    three to five, on dummies or regressors that explain nothing. Each design, and its outcome as flat_designs gives
+    it. spread is the outcome's level over the SD of its fitted values, or of the outcome where those never vary."""
+    rng = np.random.default_rng(9)
+    for number in range(each):
+        cells, unit, half = rng.integers(3, 6), 10 ** rng.integers(1, 4), _large(rng) // 4
+        group = np.concatenate([np.arange(cells), rng.integers(0, cells, half)])
+        x = (group[:, None] == np.arange(1, cells)) * 1.0
+        size = 10 ** rng.integers(1, 5)
+        level = round(10.0 ** rng.uniform(0, 14) * unit) if number % 4 else 0
+        means = size * np.array([np.zeros(cells), np.arange(cells) % 2, rng.permutation(cells)][number % 3])
+        if number % 6 == 0:
+            x = rng.normal(size=(len(group), 2))
+        errors = rng.integers(1, 8 * 10 ** rng.integers(0, 4), len(group))
+        whole = np.concatenate([level + means[group] + errors, level + means[group] - errors]).astype(float)
+        if np.abs(whole).max() > 2**53:
+            continue
+        fitted = np.tile(means[group], 2)
+        spread = float(abs(whole.mean()) / (fitted.std() or whole.std()))
+        k = x.shape[1]
+        design = Design(
+            ["one", "two", "more"][number % 3],
+            whole / unit,
+            np.vstack([x, x]),
+            np.tile(group, 2),
+            np.eye(k, k + 1, k=1),
+            np.zeros(k),
+            spread,
+        )
+        yield design, whole
+
+
 def few_cluster_designs(each: int) -> Iterator[Design]:
     """Near copies and three or four clusters, one more than the slopes: a covariance of so few scores is now and then
     close to singular by chance."""
