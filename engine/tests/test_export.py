@@ -30,10 +30,11 @@ TOUCH = "__import__('pathlib').Path('pwned').touch()"
 PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
 # The numbers the generator writes itself, beyond the project's, the pinned versions and its counters: the small-sample
 # rule and its citation, the encodings, datetime64, the powers RESET adds, the MDE's factor, power, size and percent,
-# the conclusion's 5 percent level, the leverage that is 1 within rounding, the most rounding an F may carry, how close
-# that keeps it and the envelope it is always given in, and the 4 significant figures it prints.
-GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05"}
-GENERATOR |= {"1e-8", "1e-6", "1e-5", "1e7"}
+# the conclusion's 5 percent level, the leverage that is 1 within rounding, the most rounding an F may carry (HC2 and
+# HC3 have their own), how close that keeps it, the envelopes it is always given in, how far above rounding a power adds
+# something and up to where it adds nothing, and the 4 significant figures it prints.
+GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05", "0.01"}
+GENERATOR |= {"1e-8", "1e-6", "1e-5", "1e-4", "5e6", "1e7", "1e10", "1e11"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 

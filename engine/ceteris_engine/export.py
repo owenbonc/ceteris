@@ -1,8 +1,8 @@
 """The runnable Python script every project exports (5.10): analysis.py in the project file (5.11).
 
 The script carries the engine's own least squares (regression/wald.py) and repeats the rest of its semantics in plain
-pandas and scipy, without importing ceteris_engine, so it runs without the app. It holds the project's recipes and
-specs, never a fitted number: it reaches the file through the renderer, where rule 5 forbids hidden numbers.
+pandas, scipy and statsmodels, without importing ceteris_engine, so it runs without the app. It holds the project's
+recipes and specs, never a fitted number: it reaches the file through the renderer, where rule 5 forbids hidden numbers.
 
 Every value from the project reaches the script's text through _literal or _comment, except a filter's comparison,
 checked against the engine's own: the script is run and shared, and its names, labels and notes come from datasets and
@@ -29,6 +29,7 @@ from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
 from .regression.estimate import mde_form, product_of
 from .regression.wald import (
     Ols,
+    adds,
     combined,
     lm_statistic,
     no_f,
@@ -45,7 +46,7 @@ from .regression.wald import (
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
 # The engine's fit and its rules, which the script carries as they stand.
-_RULE = [orthonormal, Ols, ols, scored, sound, combined, wald_f, powers_of_fitted, with_powers, white_regressors]
+_RULE = [orthonormal, Ols, ols, scored, sound, combined, wald_f, adds, powers_of_fitted, with_powers, white_regressors]
 _RULE += [lm_statistic, no_f, no_se]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
