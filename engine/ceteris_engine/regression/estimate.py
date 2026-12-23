@@ -16,6 +16,13 @@ from .wald import Ols, combined, no_f, ols, wald_f
 SELF_FIT = 1 - 1e-8
 # A residual sum of squares this small a share of the total is a perfect fit, within rounding.
 EXACT_FIT = 1e-12
+# How far rounding moves a stored value in its last digits, as a share of it.
+LAST_DIGITS = 4 * np.finfo(float).eps
+# Regressors are collinear when the smallest singular value of the centered and scaled columns is this small a share of
+# the largest. Combinations of one another but for their last digits stay under a fifth of it, and a year beside its
+# square and cube stays 100 times above it. A column's spread counts as at least LAST_DIGITS / COLLINEAR of its level,
+# or a copy at a high level would pass for a regressor of its own by its last digits.
+COLLINEAR = 256 * LAST_DIGITS
 
 
 class Sample(NamedTuple):
@@ -144,15 +151,47 @@ def _named(terms: list[str]) -> str:
     return listed(["the intercept" if term == "const" else term for term in terms])
 
 
+def standardized(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The triangle of x, the constant first, once centered and scaled, with each column's mean, scale and length. It
+    is built from blocks of rows, because over many rows at once its rounding grows with their number."""
+    lengths = np.linalg.norm(x, axis=0)
+    lengths[lengths == 0] = 1
+    means = x.mean(axis=0)
+    means[0] = 0
+    sizes = np.maximum(np.linalg.norm(x - means, axis=0), lengths * LAST_DIGITS / COLLINEAR)
+    rows, block = (x - means) / sizes, max(256, 2 * x.shape[1])
+    while len(rows) >= 2 * block:
+        parts = np.array_split(rows, len(rows) // block)
+        rows = np.vstack([np.linalg.qr(part, mode="r") for part in parts])
+    return np.linalg.qr(rows, mode="r"), means, sizes, lengths
+
+
 def _collinear(exog: pd.DataFrame) -> list[list[str]]:
-    """Each independent set of terms in an exact linear relation: a connected part of the null space of the
-    column-scaled design. A set of one is a column of zeros, a constant, so the intercept joins it."""
+    """Each independent set of terms in a linear relation. A set of one is a constant, so the intercept joins it."""
     x = exog.to_numpy()
-    norms = np.linalg.norm(x, axis=0)
-    # QR first, so the SVD gives every null vector even when x has fewer rows than columns.
-    _, singular, vt = np.linalg.svd(np.linalg.qr(x / np.where(norms == 0, 1, norms), mode="r"))
-    rank = int((singular > singular[0] * max(x.shape) * np.finfo(float).eps).sum())
-    linked = np.abs(vt[rank:].T @ vt[rank:]) > 1e-8
+    triangle, means, sizes, lengths = standardized(x)
+
+    def independent(columns: list[int]) -> bool:
+        singular = np.linalg.svd(triangle[:, columns], compute_uv=False)
+        return len(singular) == len(columns) and singular[-1] > COLLINEAR * singular[0]
+
+    if independent([*range(x.shape[1])]):
+        return []
+    linked, basis = np.zeros((x.shape[1], x.shape[1]), dtype=bool), [0]
+    for column in range(1, x.shape[1]):
+        if independent([*basis, column]):
+            basis.append(column)
+            continue
+        # The relation holds the terms without which the rest are independent.
+        others = [term for term in basis[1:] if independent([*(kept for kept in basis if kept != term), column])]
+        terms = [0, *others, column]
+        _, singular, vt = np.linalg.svd(triangle[:, terms])
+        weights = vt[-1] / sizes[terms]
+        # Centering takes the intercept out, so it is in the relation when the terms' means don't cancel.
+        level = abs(weights[0] - weights[1:] @ means[terms[1:]]) * lengths[0]
+        rounding = COLLINEAR * singular[0] / singular[len(others)] * (np.abs(weights[1:]) @ lengths[terms[1:]])
+        related = terms if level > rounding else terms[1:]
+        linked[np.ix_(related, related)] = True
     _, labels = connected_components(linked, directed=False)
     involved = linked.diagonal()
     sets = [list(exog.columns[involved & (labels == label)]) for label in dict.fromkeys(labels[involved])]

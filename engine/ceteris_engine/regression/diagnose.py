@@ -11,7 +11,7 @@ from statsmodels.stats.stattools import jarque_bera
 
 from .. import EngineError
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
-from .estimate import Conclusion, Sample, collinear_error, conclusion, follows_hc3, sample, wald
+from .estimate import Conclusion, Sample, conclusion, follows_hc3, sample, standardized, wald
 from .wald import Ols, lm_statistic, ols, white_regressors, with_powers
 
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
@@ -127,13 +127,11 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
     }
 
 
-def _vif(fit: Ols, i: int) -> float:
-    """How many times larger the regressors' correlation makes coefficient i's variance; infinite when the others
-    explain regressor i with an R-squared of 1 in a double."""
-    column = fit.x[:, i]
-    turned = solve_triangular(fit.triangle, np.eye(fit.x.shape[1])[i], trans="T")
-    vif = float(np.linalg.norm(column - column.mean()) * np.linalg.norm(turned)) ** 2
-    return np.inf if 1 - 1 / vif == 1 else vif
+def _vifs(x: np.ndarray) -> np.ndarray:
+    """How many times larger the regressors' correlation makes each slope's variance. x: the constant first."""
+    triangle, *_ = standardized(x)
+    inverse = solve_triangular(triangle, np.eye(len(triangle)))
+    return ((triangle[1:] ** 2).sum(axis=0) * (inverse**2).sum(axis=1))[1:]
 
 
 class _Influence(NamedTuple):
@@ -174,14 +172,7 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     terms = [term for term in s.exog.columns if term != "const"]
     correlation = s.exog[terms].corr()
     pairs = [(a, b, float(correlation.loc[a, b])) for i, a in enumerate(terms) for b in terms[i + 1 :]]
-    vifs = {term: _vif(fit, i) for i, term in enumerate(s.exog.columns) if term != "const"}
-    infinite = [term for term, vif in vifs.items() if not np.isfinite(vif)]
-    if infinite:
-        # Collinear within rounding though sample's exact check passed; a lone one is named with its nearest partner.
-        if len(infinite) == 1:
-            nearest = max((term for term in terms if term not in infinite), key=vifs.__getitem__)
-            infinite = sorted([*infinite, nearest], key=terms.index)
-        raise collinear_error([infinite])
+    vifs = dict(zip(terms, _vifs(fit.x).tolist(), strict=True))
     return {
         "rows": rows,
         "fitted": fit.fitted.tolist(),

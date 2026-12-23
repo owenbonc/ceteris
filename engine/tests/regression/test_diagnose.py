@@ -12,7 +12,6 @@ from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.stats.stattools import jarque_bera
 
 from ceteris_engine import EngineError
-from ceteris_engine.regression import diagnose as diagnose_module
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
 from ceteris_engine.regression.wald import ols, white_regressors, with_powers
 
@@ -442,32 +441,3 @@ def test_check_refuses_a_term_one_row_alone_identifies_as_estimate_does(wage, ch
     model = {"outcome": "lwage", "regressors": ["educ", "only"], "se": "HC1"}
     with pytest.raises(EngineError, match=r"The model fits row 5 exactly \(leverage 1\): only can't be estimated"):
         diagnose(frame, model) if check == "diagnose" else diagnostic_test(frame, model, check, small_sample=False)
-
-
-def test_regressors_equal_to_a_relative_1e_9_have_an_infinite_vif_and_are_refused_as_collinear():
-    rng = np.random.default_rng(5)
-    a = rng.normal(size=100)
-    frame = pd.DataFrame(
-        {"a": a, "b": a + 1e-9 * rng.normal(size=100), "c": rng.normal(size=100), "y": rng.normal(size=100)}
-    )
-    model = {"outcome": "y", "regressors": ["c", "a", "b"], "se": "HC1"}
-    exog = np.column_stack([np.ones(100), frame.c, frame.a, frame.b])
-    assert np.isinf([variance_inflation_factor(exog, i) for i in (2, 3)]).all()
-    with pytest.raises(EngineError) as raised:
-        diagnose(frame, model)
-    assert (raised.value.kind, raised.value.fields["terms"]) == ("collinear", ["a", "b"])
-    assert raised.value.message.startswith("Perfectly collinear: a and b.")
-
-
-@pytest.mark.parametrize("names", [["a", "b", "c", "d"], ["d", "c", "b", "a"], ["x1", "x9", "x5", "x3"]])
-def test_a_lone_infinite_vif_is_named_with_the_first_of_its_tied_nearest_partners_in_the_models_order(
-    monkeypatch, names
-):
-    """A VIF infinite for one term alone, beside two tied for the next largest, stands in for rounding's edge cases."""
-    rng = np.random.default_rng(9)
-    frame = pd.DataFrame({name: rng.normal(size=60) for name in [*names, "y"]})
-    vifs = {1: 5.0, 2: np.inf, 3: 1.0, 4: 5.0}
-    monkeypatch.setattr(diagnose_module, "_vif", lambda fit, i: vifs[i])
-    with pytest.raises(EngineError) as raised:
-        diagnose(frame, {"outcome": "y", "regressors": names, "se": "HC1"})
-    assert raised.value.fields["terms"] == names[:2]
