@@ -1,5 +1,5 @@
 // What the UI receives of a run (rule 5): the types have no field for a hidden number until the bridge's reveal(runId).
-import type { Coef, EstimateResult, HelperResult, TestResult } from './engine';
+import type { Coef, EstimateResult, HelperResult, NoSe, TestResult } from './engine';
 
 /**
  * hidden: the focus and every term built from it show only their standard errors; fit and their tests are withheld.
@@ -8,7 +8,8 @@ import type { Coef, EstimateResult, HelperResult, TestResult } from './engine';
  */
 export type Visibility = 'hidden' | 'estimate' | 'revealed';
 
-type StandardErrors = Pick<Coef, 'term' | 'se' | 'classicalSe'> & { hc3?: { se: number } };
+// Each SE column's standard error, or why the data can't give it (section 8): rule 5 shows either before the lock.
+type StandardErrors = Pick<Coef, 'term' | 'classicalSe'> & { se: number | NoSe; hc3?: { se: number } | NoSe };
 
 export type CoefView =
   | ({ state: 'shown' } & Coef)
