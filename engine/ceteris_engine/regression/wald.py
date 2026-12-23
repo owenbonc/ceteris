@@ -154,10 +154,11 @@ def combined(
     # An SE too large for a number isn't one the data can't give: the answer is refused for it, with its own advice.
     given = np.array([sound(fit, unit[:, [i]], least) for i, least in enumerate(smallest)]) | ~np.isfinite(ses)
     estimates = turned.T @ fit.effects + weights[:, 0] * fit.level - (0 if values is None else values)
-    # An estimate that is exactly zero is computed as rounding, whose sign means nothing: in Pyodide up to about 25 times
-    # this measure over two thousand rows and 100 over a hundred thousand, and past the cut now and then from two
-    # hundred thousand. A real one can be that small beside a long outcome, so to be given as 0 it must also be under a
-    # hundred-thousandth of its SE, or of the classical one where the data can't give its own: that moves no p by 1e-5.
+    # An estimate that is exactly zero is computed as rounding, whose sign means nothing: in Pyodide up to a quarter of
+    # a hundred times this measure over two thousand rows, all of that over a hundred thousand, and more now and then
+    # from two hundred thousand. A real one can be that small beside a long outcome, so to be given as 0 it must also be
+    # under a hundred-thousandth of its SE, or of the classical one where the data can't give its own: that moves no p
+    # by 1e-5.
     rounding = np.finfo(float).eps * (fit.condition + np.sqrt(len(fit.x))) * fit.length * lengths
     classical = np.linalg.norm(fit.residuals) / np.sqrt(np.subtract(*fit.x.shape)) * lengths
     least = np.minimum(100 * rounding, 1e-5 * np.where(given, ses, classical))
@@ -325,5 +326,5 @@ def no_se(se: str) -> str:
     return (
         f"There is no {se} SE, because the outcome doesn't vary in the rows that decide the estimate, as when a 0/1 "
         "outcome is the same for everyone in the base group and in the group a dummy marks, or because "
-        f"{others}."
+        f"{others}{' or one row alone decides the estimate' if se in ('HC2', 'HC3') else ''}."
     )

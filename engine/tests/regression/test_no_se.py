@@ -81,11 +81,15 @@ def test_a_group_whose_outcome_never_changes_never_gets_a_clustered_model_refuse
         assert all(("conclusion" in coef) == (term not in without) for term, coef in coefs.items())
 
 
-ROBUST = (
-    "There is no {} SE, because the outcome doesn't vary in the rows that decide the estimate, as when a 0/1 outcome "
-    "is the same for everyone in the base group and in the group a dummy marks, or because a term is almost an exact "
-    "combination of others."
-)
+def robust(se: str) -> str:
+    """Why there is no se. Only HC2 and HC3 divide by what a row's leverage leaves of 1."""
+    return (
+        f"There is no {se} SE, because the outcome doesn't vary in the rows that decide the estimate, as when a 0/1 "
+        "outcome is the same for everyone in the base group and in the group a dummy marks, or because a term is "
+        f"almost an exact combination of others{' or one row alone decides the estimate' if se in ('HC2', 'HC3') else ''}."
+    )
+
+
 CLUSTERED = (
     "There is no clustered SE, because the outcome doesn't vary between the clusters that decide the estimate, as when "
     "it never changes in the base group, which decides the intercept, or each cluster has its own dummy, or because a "
@@ -97,9 +101,18 @@ CLASSICAL = "There is no classical SE, because a term is almost an exact combina
 @pytest.mark.parametrize("se", ["HC0", "HC1", "HC2", "HC3"])
 def test_the_reason_a_robust_se_is_missing_names_the_se_and_its_causes(se):
     coefs = estimated(never_in_two_groups(np.random.default_rng(3)), se, small_sample=True)
-    assert coefs["d1"]["unavailable"] == ROBUST.format(se)
-    assert coefs["d1"]["hc3"] == {"unavailable": ROBUST.format("HC3")}
+    assert coefs["d1"]["unavailable"] == robust(se)
+    assert coefs["d1"]["hc3"] == {"unavailable": robust("HC3")}
     assert coefs["d2"]["hc3"].keys() == {"se", "t", "p", "ci"}
+
+
+def test_an_hc3_se_lost_to_one_row_far_out_on_the_only_regressor_says_that_a_row_can_decide_the_estimate():
+    """40 rows in pairs about a line and one so far out on it that its leverage is 1 - 1.2e-8."""
+    rng = np.random.default_rng(3)
+    x, errors = rng.normal(size=20).repeat(2), rng.normal(size=20).repeat(2) * np.tile([1, -1], 20)
+    x, errors = np.append(x, 7.1e4), np.append(errors, 1)
+    coef = estimated(pd.DataFrame({"d1": x, "y": 30 * x + errors}), "HC1", regressors=["d1"], small_sample=True)["d1"]
+    assert coef["se"] > 0 and coef["hc3"] == {"unavailable": robust("HC3")}
 
 
 def test_a_model_with_a_dummy_for_each_cluster_has_no_clustered_ses_and_says_why():
@@ -112,7 +125,7 @@ def test_a_model_with_a_dummy_for_each_cluster_has_no_clustered_ses_and_says_why
     assert {coef.get("unavailable") for coef in coefs.values()} == {CLUSTERED}
 
 
-@pytest.mark.parametrize(("se", "why"), [("classical", CLASSICAL), ("HC1", ROBUST.format("HC1"))])
+@pytest.mark.parametrize(("se", "why"), [("classical", CLASSICAL), ("HC1", robust("HC1"))])
 def test_a_term_almost_a_copy_of_another_leaves_out_even_the_classical_se(se, why):
     rng = np.random.default_rng(1)
     d1 = rng.normal(size=60)
@@ -136,7 +149,7 @@ def test_a_t_test_is_refused_when_any_se_it_shows_cant_be_given(se, small_sample
     for value in (0, 1):
         test = {"kind": "linear", "combination": [d1], "value": value, "direction": "+"}
         error = ask("runTest", frame, se, small_sample=small_sample, test=test)["error"]
-        assert error == {"kind": "no-test", "message": ROBUST.format("HC3" if se == "classical" else se)}
+        assert error == {"kind": "no-test", "message": robust("HC3" if se == "classical" else se)}
     test = {"kind": "linear", "combination": [d1, d2], "value": 0}
     assert ask("runTest", frame, se, small_sample=small_sample, test=test)["result"]["statistic"] > 1
 
@@ -160,7 +173,7 @@ def test_a_t_test_of_two_groups_with_the_same_fixed_outcome_is_refused_like_the_
 def test_the_minimum_detectable_effect_is_left_out_with_the_se_it_is_made_from(se, small_sample, why):
     frame = never_in_two_groups(np.random.default_rng(3))
     options = {"small_sample": small_sample, "recipes": {}}
-    assert ask("estimate", frame, se, focus="d1", **options)["result"]["mde"] == {"unavailable": ROBUST.format(why)}
+    assert ask("estimate", frame, se, focus="d1", **options)["result"]["mde"] == {"unavailable": robust(why)}
     assert ask("estimate", frame, se, focus="d2", **options)["result"]["mde"]["value"] > 0
     # The SE is the focus's own, so a classical model outside a small-sample estimand still has one.
     assert ask("estimate", frame, "classical", focus="d1", recipes={})["result"]["mde"]["value"] > 0
@@ -189,7 +202,7 @@ def helped(frame: pd.DataFrame, regressors: list[str], request: dict, recipes: d
 
 def only(estimate: float) -> dict:
     """A reading that keeps its estimate alone."""
-    why = {"unavailable": ROBUST.format("HC1"), "hc3": {"unavailable": ROBUST.format("HC3")}}
+    why = {"unavailable": robust("HC1"), "hc3": {"unavailable": robust("HC3")}}
     return {"estimate": pytest.approx(estimate, rel=1e-9)} | why
 
 
