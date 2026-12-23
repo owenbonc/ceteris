@@ -30,9 +30,11 @@ TOUCH = "__import__('pathlib').Path('pwned').touch()"
 PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
 # The numbers the generator writes itself, beyond the project's, the pinned versions and its counters: the small-sample
 # rule and its citation, the encodings, datetime64, the powers RESET adds, the MDE's factor, power, size and percent,
-# the conclusion's 5 percent level, and the 4 significant figures it prints.
+# the conclusion's 5 percent level, the leverage that is 1, the scores that are zero and the columns that are collinear
+# within rounding, the most rounding an F may carry, how close that keeps it and the envelope it is always given in, and
+# the 4 significant figures it prints.
 GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05"}
-GENERATOR |= {"1e-8", "1e-10", "1e-12", "5e-15"}  # what counts as rounding in a panel model, scores and SEs
+GENERATOR |= {"1e-8", "1e-6", "1e-5", "1e7", "1e-10", "1e-12"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 
@@ -41,6 +43,15 @@ def ask(type_: str, payload: dict, data: bytes | None = None) -> dict:
     response = json.loads(protocol.respond(json.dumps({"id": "r", "type": type_, "payload": payload}), data))
     assert response["ok"], response
     return response["result"]
+
+
+def answer(payload: dict) -> dict:
+    """A test's result as the bridge holds it: the engine's answer, or its reason when the data can't give one."""
+    response = json.loads(protocol.respond(json.dumps({"id": "r", "type": "runTest", "payload": payload})))
+    if response["ok"]:
+        return response["result"]
+    assert response["error"]["kind"] == "no-test", response
+    return {"test": payload["test"]["kind"], "unavailable": response["error"]["message"]}
 
 
 class Fixture:
@@ -101,7 +112,7 @@ class Fixture:
         keyed = {"key": key, "spec": spec, "smallSample": small_sample}
         self.expected[run["id"]] = {
             "result": ask("estimate", keyed | {"focus": focus, "recipes": self.recipes(dataset["dataset"], clean)}),
-            "tests": [ask("runTest", keyed | {"test": test}) for test in tests],
+            "tests": [answer(keyed | {"test": test}) for test in tests],
         }
         return run
 
@@ -296,9 +307,9 @@ def test_the_script_prints_the_textbook_hausman_test_beside_the_robust_one(tmp_p
     assert "hausman: statistic 9.955, p = " in out and "hausman, textbook: chi-squared 28.12, p = " in out
 
 
-def test_a_clustered_f_the_units_cannot_give_is_left_out_or_refused_by_the_script_too(tmp_path, wooldridge_data):
-    """Three dummies that are 1 for two workers only: every model runs without its overall F, and their joint test,
-    which the engine refuses, stops the script in words rather than with a number."""
+def test_the_script_says_why_a_clustered_f_the_units_cannot_give_is_missing_too(tmp_path, wooldridge_data):
+    """Three dummies that are 1 for two workers only: every model runs without its overall F, and their joint test has
+    the engine's reason in its place, on every estimator."""
     f = Fixture(tmp_path)
     frame = wooldridge_data("wagepan")
     treated = frame.nr.isin(frame.nr.unique()[:2])
@@ -307,20 +318,20 @@ def test_a_clustered_f_the_units_cannot_give_is_left_out_or_refused_by_the_scrip
     others = {f"other{y}": (~treated & (frame[f"d{y}"] == 1)) * 1 for y in (83, 84, 85)}
     data = f.dataset("events.csv", "csv", frame.assign(**events, **others).to_csv(index=False).encode())
     thread = f.thread(data, {"column": "union"}, small_sample=False)
+    dummies = ["d83", "d84", "d85"]
     for kind in ("ols", "fe", "re"):
-        spec = panel_spec(kind, ["union", "expersq", *events])
-        spec["estimator"] = {"kind": "ols"} if kind == "ols" else spec["estimator"]
-        run = f.run(thread, "union", spec, tests=[{"kind": "joint", "terms": ["union", "event83"]}])
-        assert f.expected[run["id"]]["result"]["f"]["kind"] == "too-few-clusters"
+        for effects, tested in (([*events], [*events]), ([*dummies, *others], dummies)):
+            spec = panel_spec(kind, ["union", "expersq", *effects])
+            spec["estimator"] = {"kind": "ols"} if kind == "ols" else spec["estimator"]
+            tests = [{"kind": "joint", "terms": tested}, {"kind": "joint", "terms": ["union", tested[0]]}]
+            run = f.run(thread, "union", spec, tests=tests)
+            assert f.expected[run["id"]]["result"]["f"]["kind"] == "too-few-clusters"
     check(f)
-    assert "no overall F" in printed(f)
-    for effects, terms in (([*events], [*events]), (["d83", "d84", "d85", *others], ["d83", "d84", "d85"])):
-        run["spec"] = spec | {"regressors": ["union", "expersq", *effects]}
-        run["tests"] = [{"kind": "joint", "terms": terms}]
-        (tmp_path / "analysis.py").write_text(export_python(f.project))
-        done = subprocess.run([sys.executable, "-I", "analysis.py"], cwd=tmp_path, capture_output=True, text=True)
-        assert done.returncode != 0
-        assert "ValueError: The tested terms vary in too few clusters" in done.stderr
+    lines = printed(f).splitlines()
+    few = "vary in too few of the clusters for"
+    assert sum(line.startswith("There is no overall F under clustered SEs: some regressors") for line in lines) == 6
+    assert sum(line.startswith(f"joint: These terms {few} clustered SEs to test them") for line in lines) == 6
+    assert sum(line.startswith("joint: statistic ") for line in lines) == 6
 
 
 def test_the_script_gives_the_joint_f_of_regressors_of_very_different_scale(tmp_path):
@@ -352,8 +363,8 @@ def test_the_script_gives_the_joint_f_of_regressors_of_very_different_scale(tmp_
 
 
 @pytest.mark.parametrize("small_sample", [False, True])
-def test_the_script_says_why_an_overall_f_is_missing_and_refuses_a_joint_f_the_data_cant_give(tmp_path, small_sample):
-    """No one is a union member in south or east, so robust SEs can't test the regions together."""
+def test_the_script_says_why_an_f_is_missing_and_carries_on(tmp_path, small_sample):
+    """No one is a union member in two of four regions, so robust SEs can't test the regions together."""
     f = Fixture(tmp_path)
     rng = np.random.default_rng(3)
     region = np.repeat(np.arange(4), 75)
@@ -364,24 +375,21 @@ def test_the_script_says_why_an_overall_f_is_missing_and_refuses_a_joint_f_the_d
     thread = f.thread(data, {"column": "west"}, small_sample=small_sample)
     regions = ["south", "east", "west"]
     fine = {"kind": "joint", "terms": ["south", "west"]}
+    # The data can't give the first two; the script prints why and carries on to the third.
+    tests = [{"kind": "joint", "terms": regions}, {"kind": "reset"}, fine]
     for se in ({"se": "classical"}, {"se": "cluster", "clusterBy": "firm"}, {"se": "HC1"}):
-        run = f.run(
-            thread,
-            "west",
-            {"outcome": "member", "regressors": regions, "estimator": {"kind": "ols"}, **se},
-            tests=[fine],
-        )
+        model = {"outcome": "member", "regressors": regions, "estimator": {"kind": "ols"}, **se}
+        f.run(thread, "west", model, tests=tests)
     check(f)
     lines = printed(f).splitlines()
-    for se in ("cluster", "HC1"):
+    for se in ("clustered", "HC1"):
         assert sum(line.startswith(f"There is no overall F under {se} SEs: ") for line in lines) == 1
     assert sum(line.startswith("There is no overall F under HC3 SEs: ") for line in lines) == small_sample
     assert sum(", F = " in line for line in lines) == 1
-    run["tests"] = [{"kind": "joint", "terms": regions}]
-    (tmp_path / "analysis.py").write_text(export_python(f.project))
-    done = subprocess.run([sys.executable, "-I", "analysis.py"], cwd=tmp_path, capture_output=True, text=True)
-    assert done.returncode != 0
-    assert "ValueError: The outcome or the tested terms vary too little for these SEs" in done.stderr
+    missing = [line for line in lines if line.startswith("joint: The outcome or these terms vary too little for ")]
+    assert len(missing) == 2 + small_sample
+    assert sum(line.startswith("reset: RESET adds the square and cube of the fitted values") for line in lines) == 3
+    assert sum(line.startswith("joint: statistic ") for line in lines) == 4 - small_sample
 
 
 def synthetic(rows: int = 230) -> pd.DataFrame:

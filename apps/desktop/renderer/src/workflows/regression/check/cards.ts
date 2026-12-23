@@ -13,7 +13,7 @@ type Card = {
   /** A quiet line under the name, where the textbook's name hides what the card tests. */
   subtitle?: string;
   /** The diagnostics a testable card's status follows. */
-  tests: TestKind[];
+  tests: Diagnostic[];
   /** What breaks if the assumption fails, in one line (5.6). */
   fails: string;
 };
@@ -54,18 +54,47 @@ export type Diagnostic = 'reset' | 'breuschPagan' | 'white' | 'jarqueBera';
 /** Every diagnostic Check runs on the current run. */
 export const DIAGNOSTICS: Diagnostic[] = ['reset', 'breuschPagan', 'white', 'jarqueBera'];
 
-/** A test's verdict at 5 percent, as the engine concludes it under rule 10; null when it is withheld. */
-export function rejects(view: TestView): boolean | null {
-  return view.state === 'withheld' ? null : view.conclusion.significant;
+/** The diagnostics that have answered: each test's view, or what went wrong running it. */
+export type Tests = Partial<Record<TestKind, TestView | { state: 'failed'; message: string }>>;
+
+/** Whether a test rejects at 5 percent, or that the data can't give it. */
+type Verdict = boolean | 'cant-test';
+/** A test that hasn't answered with either has no verdict. */
+export type Verdicts = Partial<Record<TestKind, Verdict>>;
+
+/** A test's verdict, as the engine concludes it under rule 10; undefined when it is withheld or failed. */
+function verdictOf(test: NonNullable<Tests[TestKind]>): Verdict | undefined {
+  if (test.state !== 'shown') return undefined;
+  return 'unavailable' in test ? 'cant-test' : test.conclusion.significant;
+}
+
+/** The verdicts of the tests that have one. */
+export function verdictsOf(tests: Tests): Verdicts {
+  const verdicts: Verdicts = {};
+  for (const kind of DIAGNOSTICS) {
+    const verdict = tests[kind] && verdictOf(tests[kind]);
+    if (verdict !== undefined) verdicts[kind] = verdict;
+  }
+  return verdicts;
 }
 
 /** The Hausman card's reading of its answer; undefined, so not checked, on any refusal but having nothing to compare. */
 export function hausmanVerdict(answer: TestView | EngineErrorBody | { kind: 'cancelled'; message: string }): PanelContext['hausman'] {
   if ('kind' in answer) return answer.kind === 'nothing-to-compare' ? answer.kind : undefined;
-  return rejects(answer) ?? undefined;
+  return verdictOf(answer);
 }
 
-export type Verdicts = Partial<Record<TestKind, boolean>>;
+export const TEST_NAMES: Record<Diagnostic, string> = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White (special form)', jarqueBera: 'Jarque-Bera' };
+
+/** The tests among these that answered without numbers, each with what the user reads in their place. */
+export function withoutNumbers(kinds: Diagnostic[], tests: Tests): { lead: string; why: string }[] {
+  return kinds.flatMap((kind) => {
+    const test = tests[kind];
+    if (test?.state === 'failed') return [{ lead: `${TEST_NAMES[kind]} didn't finish`, why: test.message }];
+    if (test?.state === 'shown' && 'unavailable' in test) return [{ lead: `${TEST_NAMES[kind]} can't be run on this model`, why: test.unavailable }];
+    return [];
+  });
+}
 
 const stored = (cards: CardState[], id: string) => cards.find((c) => c.card === id);
 
@@ -77,9 +106,9 @@ export function reasonedStatus(cards: CardState[], id: string): 'reasoned' | 'ca
 /**
  * A card's status on the current run (5.6). Untestable cards read only whether they were reasoned through, so no stored
  * state can make them look fine (rule 7). Testable cards follow their tests: looks fine when none rejects, violated
- * when one does, not checked until every one has answered. MLR.6 looks fine on a rejection too, since no conclusion rests
- * on normality: SEs are robust, HC3 leads (rule 10), or the sample is large. MLR.3 is checked by the estimate itself.
- * Influence has none.
+ * when one does, not checked until every one has answered, can't be tested when the data can't give one. MLR.6 looks fine
+ * on a rejection too, since no conclusion rests on normality: SEs are robust, HC3 leads (rule 10), or the sample is large.
+ * MLR.3 is checked by the estimate itself. Influence has none.
  */
 export function cardStatus(
   card: CardId,
@@ -91,13 +120,14 @@ export function cardStatus(
   if (!estimated) return 'not-checked';
   const found = CARDS[card].tests.map((kind) => verdicts[kind]);
   if (found.includes(true)) return card === 'mlr6' ? 'looks-fine' : 'violated';
-  return found.every((v) => v === false) ? 'looks-fine' : 'not-checked';
+  if (found.includes(undefined)) return 'not-checked';
+  return found.includes('cant-test') ? 'cant-test' : 'looks-fine';
 }
 
 export const reasonedLine = (cards: CardState[]) =>
   `${String(REASONING.filter((r) => reasonedStatus(cards, r.id) === 'reasoned').length)} of ${String(REASONING.length)} reasoned`;
 
-/** The cards a lock leaves open: testable ones not checked, untestable ones not reasoned through (5.6). */
+/** The cards a lock leaves open: testable ones without a verdict, untestable ones not reasoned through (5.6). */
 export function openCards(context: Parameters<typeof cardStatus>[1]): CardId[] {
   return ORDER.filter((card) => {
     const status = cardStatus(card, context);
@@ -154,9 +184,9 @@ export type PanelContext = {
   se: SeType;
   n: number;
   estimated: boolean;
-  /** Whether each test rejects, the Hausman one by its robust test; absent until it answers. */
-  jarqueBera?: boolean;
-  hausman?: boolean | 'nothing-to-compare';
+  /** Each test's verdict, the Hausman one's by its robust test; absent until it answers. */
+  jarqueBera?: Verdict;
+  hausman?: Verdict | 'nothing-to-compare';
 };
 
 /** A fixed or random effects card's status (P2.2). FE.1, FE.2, FE.4 and RE.4 read only their reasoning (rule 7). */
@@ -176,10 +206,11 @@ export function panelCardStatus(card: PanelCardId, { estimator, cards, se, n, es
       return estimated && se === 'cluster' ? 'handled' : 'not-checked';
     case 'fe7':
       if (!estimated || jarqueBera === undefined) return 'not-checked';
+      if (jarqueBera === 'cant-test') return 'cant-test';
       return jarqueBera && se === 'classical' && n < 250 ? 'violated' : 'looks-fine';
     case 'hausman':
       if (!estimated || hausman === undefined) return 'not-checked';
-      if (hausman === 'nothing-to-compare') return 'cant-test';
+      if (hausman === 'nothing-to-compare' || hausman === 'cant-test') return 'cant-test';
       // On fixed effects a rejection is consistent with the choice, so only random effects can be violated.
       return hausman && estimator === 're' ? 'violated' : 'looks-fine';
   }
@@ -191,7 +222,7 @@ export function openPanelCards(context: PanelContext): PanelCardId[] {
     .flatMap((g) => g.cards)
     .filter((card) => {
       const status = panelCardStatus(card, context);
-      return status === 'not-checked' || (status === 'cant-test' && card !== 'hausman');
+      return status === 'not-checked' || (status === 'cant-test' && !(card === 'hausman' && context.hausman === 'nothing-to-compare'));
     });
 }
 

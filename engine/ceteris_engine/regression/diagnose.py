@@ -9,6 +9,7 @@ from statsmodels.stats.diagnostic import het_breuschpagan
 from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.stats.stattools import jarque_bera
 
+from .. import EngineError
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
 from .estimate import (
     Conclusion,
@@ -18,10 +19,10 @@ from .estimate import (
     follows_hc3,
     inference_df,
     ols,
-    orthonormal,
     sample,
     wald,
 )
+from .wald import with_powers
 
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
 LARGE = 10_000
@@ -94,25 +95,24 @@ def diagnostic_reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: st
 
 
 def _reset(s: Sample, se: str, hc3: bool) -> dict:
-    basis, _ = orthonormal(s.exog.to_numpy())
-    fitted = basis @ (basis.T @ s.endog.to_numpy())
-    # Standardized, the powers span the same columns with far less collinearity, so every platform gets the same F.
-    z = (fitted - fitted.mean()) / fitted.std()
-    exog = s.exog.assign(**{"the fitted values' square": z**2, "their cube": z**3})
+    exog, refused = with_powers(s.endog.to_numpy(), s.exog.to_numpy())
+    if refused:
+        raise EngineError("no-test", refused)
     powers = np.eye(2, exog.shape[1], k=exog.shape[1] - 2)
     model = ols(s.endog, exog, se, s.groups)
     return {
-        **wald(model, powers, groups=s.groups),
+        **wald(model, powers, test="reset"),
         "df": [2, inference_df(model)],
-        "classical": wald(ols(s.endog, exog, "classical", None), powers),
-        **({"hc3": wald(ols(s.endog, exog, "HC3", None), powers)} if hc3 else {}),
+        "classical": wald(ols(s.endog, exog, "classical", None), powers, test="reset"),
+        **({"hc3": wald(ols(s.endog, exog, "HC3", None), powers, test="reset")} if hc3 else {}),
     }
 
 
 def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, *, small_sample: bool) -> TestResult:
     """RESET (powers 2 and 3 of the fitted values, F form, under spec's SE type with the classical F beside it and
     HC3 when follows_hc3), Breusch-Pagan and White's special form (LM, n times the auxiliary R-squared) or
-    Jarque-Bera, with a plain-English reading that accounts for sample size and the SEs the conclusion follows."""
+    Jarque-Bera, with a plain-English reading that accounts for sample size and the SEs the conclusion follows. Raises
+    EngineError("no-test") when the data can't give RESET, saying why."""
     s = sample(frame, spec)
     hc3 = follows_hc3(spec["se"], small_sample)
     fit = ols(s.endog, s.exog, "classical", None)

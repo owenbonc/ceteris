@@ -54,10 +54,11 @@ const marital: TermRecipe = {
 };
 
 /**
- * A project on WAGE1 with a new estimand, its question asked; switched: its estimand set, run A estimated, locked and
- * looked at, then unlocked, and run B (A plus nonwhite) the latest. Saved to a file and closed, ready to open.
+ * A project on WAGE1 with a new estimand, its question asked. switched: its estimand set, run A estimated, locked and
+ * looked at, then unlocked, and run B (A plus nonwhite) the latest. regions: its estimand set on south, and one run on
+ * the region dummies alone, with RESET on its list. Saved to a file and closed, ready to open.
  */
-async function seed(name: string, switched: boolean): Promise<string> {
+async function seed(name: string, state: 'asked' | 'switched' | 'regions'): Promise<string> {
   const bytes = await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'));
   const hash = createHash('sha256').update(bytes).digest('hex');
   const names = new TextDecoder().decode(bytes).split('\n')[0]?.trim().split(',') ?? [];
@@ -72,7 +73,16 @@ async function seed(name: string, switched: boolean): Promise<string> {
   };
   let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [marital], overlap: [], recipeHistory: [], panel: null }, now: at(1) }));
   project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
-  if (switched) {
+  const atCheck = (to: Project) => reach(reach(setCard(to, { threadId: 't1', card: confirmCard(threadOf(to, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
+  if (state === 'regions') {
+    project = editEstimand(project, {
+      threadId: 't1',
+      estimand: { text: question, outcome: { column: 'lwage' }, focus: { column: 'south' }, unit: 'person', reading: 'causal', expected: { sign: '-', at: at(3) } },
+      now: at(0),
+    }).project;
+    project = atCheck(step(recordRun(project, { run: { ...run('A', ['south', 'northcen', 'west'], 4), tests: [{ kind: 'reset' }] }, clean: [], terms: [], n: 526, now: at(4) })));
+  }
+  if (state === 'switched') {
     project = editEstimand(project, {
       threadId: 't1',
       estimand: { text: question, outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(3) } },
@@ -84,7 +94,7 @@ async function seed(name: string, switched: boolean): Promise<string> {
     project = markLooked(project, { runId: 'A', at: at(5) });
     project = step(unlock(project, { threadId: 't1', now: at(6) }));
     project = step(recordRun(project, { run: { ...run('B', [...MODEL, 'nonwhite'], 7), parentId: 'A' }, clean: [], terms: [], n: 526, now: at(7) }));
-    project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
+    project = atCheck(project);
   }
   await invoke('project:create', { project: created, groupId: null });
   await invoke('project:addData', { projectId: id, hash, name: 'wage1.csv', bytes: new Uint8Array(bytes) });
@@ -146,7 +156,7 @@ const addByKeyboard = async (name: string) => {
 
 test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answered, and a lock with cards open', async () => {
   // The estimand written on its page: the outcome and the variable of interest from their menus, the reading and the sign.
-  const file = await seed('first', false);
+  const file = await seed('first', 'asked');
   await open(file);
   await page.getByRole('button', { name: 'Outcome: choose a variable' }).click({ timeout: 60_000 });
   await support.pickVariable(page, 'lwage');
@@ -279,7 +289,7 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
 });
 
 test('WAGE1: locking a different model after a look asks Why switch, and the answer goes with the lock', async () => {
-  await open(await seed('switched', true));
+  await open(await seed('switched', 'switched'));
   await expect(page.locator('.top-title')).toHaveText('Robustness', { timeout: 60_000 });
   await page.locator('.side').getByText('Check', { exact: true }).click();
   await expect(page.locator('.top-title')).toHaveText('Check');
@@ -373,4 +383,36 @@ test('WAGE1: locking a different model after a look asks Why switch, and the ans
   await expect(page.locator('.res-run')).toContainText('SE: clustered by wage', { timeout: 60_000 });
   await expect(page.getByText(/New model: its result for educ waits for the lock/)).toBeVisible();
   await expect(page.getByText(/Only the SE type differs/)).toHaveCount(0);
+});
+
+test('a model of one category’s dummies: MLR.1 says why RESET can’t be run, the lock doesn’t call it still checking, and the report prints the reason', async () => {
+  await open(await seed('regions', 'regions'));
+  await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
+  const mlr1 = row('MLR.1 Linear');
+  await expect(mlr1.getByRole('img').first()).toHaveAccessibleName("Can't be tested", { timeout: 60_000 });
+  await expect(mlr1.locator('.check-found')).toHaveText("RESET can't be run on this model");
+  await mlr1.click();
+  // The engine's own reason, whatever its words, with the residual plot kept and nothing left loading.
+  const said = peek().locator('.peek-main .read');
+  await expect(said).toHaveText(/^RESET can't be run on this model\. .{30,}/);
+  const reason = (await said.innerText()).replace("RESET can't be run on this model. ", '');
+  await expect(peek().locator('svg.plot')).toBeVisible();
+  await expect(peek().locator('[aria-busy]')).toHaveCount(0);
+  await expect(peek().getByRole('table')).toHaveCount(0);
+  await shoot('no-reset');
+  await peek().getByRole('button', { name: 'Done' }).click();
+  await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
+  await page.getByRole('button', { name: 'Lock and see result' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText("MLR.1 Linear in parameters · RESET can't be run on this model");
+  await expect(dialog).not.toContainText('still checking');
+  await shoot('no-reset-lock');
+  await dialog.getByRole('button', { name: 'Lock anyway' }).click();
+  await expect(page.locator('.top-title')).toHaveText('Result', { timeout: 60_000 });
+  await page.getByRole('button', { name: 'Next: Robustness' }).click();
+  await page.getByRole('button', { name: 'Next: Report' }).click({ timeout: 60_000 });
+  const printed = page.locator('.tl-item').filter({ hasText: '(RESET)' });
+  await expect(printed).toContainText(reason, { timeout: 60_000 });
+  await printed.scrollIntoViewIfNeeded();
+  await shoot('no-reset-report');
 });

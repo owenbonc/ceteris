@@ -639,6 +639,7 @@ def test_every_hypothesis_test_is_a_wald_test_under_the_models_ses(few, kind, se
 
 
 EVENTS = ["event83", "event84", "event85"]
+TOO_FEW = "vary in too few of the clusters"
 
 
 def with_events(frame: pd.DataFrame, units: int) -> pd.DataFrame:
@@ -668,8 +669,8 @@ def test_a_clustered_joint_test_of_terms_only_a_few_units_have_is_refused(wagepa
     frame, joint = with_events(wagepan, units), {"kind": "joint", "terms": EVENTS}
     spec = panel_spec(kind, [*controls, *EVENTS])
     error = refused(answered, kind, frame, spec, joint)
-    assert error.kind == "too-few-clusters"
-    assert "event83, event84 and event85 vary in too few of the groups" in error.message
+    assert error.kind == "no-test"
+    assert error.message.startswith("These terms vary in too few of the clusters for clustered SEs to test them")
     classical = panel_spec(kind, spec["regressors"], "classical")
     assert answered(kind, frame, classical, joint)["statistic"] > 0
     assert answered(kind, frame, spec, {"kind": "joint", "terms": ["union", "event83"]})["statistic"] > 0
@@ -688,7 +689,7 @@ def test_a_simulated_event_study_of_two_treated_units_never_reports_its_joint_f(
         frame = pd.DataFrame({"nr": np.repeat(np.arange(40), 10), "year": np.tile(np.arange(1980, 1990), 40)})
         frame = with_events(frame, 2).assign(union=rng.normal(size=400), lwage=rng.normal(size=400))
         spec = panel_spec(kind, ["union", *EVENTS])
-        assert refused(answered, kind, frame, spec, {"kind": "joint", "terms": EVENTS}).kind == "too-few-clusters"
+        assert TOO_FEW in refused(answered, kind, frame, spec, {"kind": "joint", "terms": EVENTS}).message
 
 
 def two_groups(rng: np.random.Generator, few: int) -> pd.DataFrame:
@@ -725,7 +726,7 @@ def test_a_clustered_joint_test_doesnt_depend_on_which_group_is_the_base(kind, f
                 if gives:
                     answers.append(answered(kind, scaled, spec, test)["statistic"])
                 else:
-                    assert refused(answered, kind, scaled, spec, test).kind == "too-few-clusters"
+                    assert TOO_FEW in refused(answered, kind, scaled, spec, test).message
         for answer in answers:
             assert answer == pytest.approx(answers[0], rel=1e-6)
 
@@ -743,9 +744,9 @@ def test_a_clustered_f_an_outcome_that_never_varies_cant_give_says_so_however_ma
     spec = panel_spec(kind, terms)
     f = (pooled_estimate(frame, spec) if kind == "ols" else estimated(frame, spec))["f"]
     assert f.keys() == {"kind", "unavailable"} and f["kind"] == "too-little-variation"
-    assert f["unavailable"].startswith("There is no overall F under cluster SEs: the outcome or some regressors")
+    assert f["unavailable"].startswith("There is no overall F under clustered SEs: the outcome or some regressors")
     error = refused(answered, kind, frame, spec, {"kind": "joint", "terms": terms})
-    assert error.kind == "bad-request" and "vary too little for cluster SEs" in error.message
+    assert error.kind == "no-test" and "vary too little for clustered SEs" in error.message
     classical = panel_spec(kind, terms, "classical")
     assert answered(kind, frame, classical, {"kind": "joint", "terms": terms})["statistic"] > 0
     # Beside a group whose outcome varies, one where it doesn't is no obstacle, unless each has only itself to compare.
@@ -781,7 +782,7 @@ def test_a_joint_test_mixes_a_term_every_unit_has_with_ones_too_few_have(kind):
     periods, few, others = [f"all_{t}" for t in range(1, 8)], ["few_5", "few_6", "few_7"], ["other_6", "other_7"]
     spec = panel_spec(kind, ["union", "married", *periods, *few, *others])
     for terms in (few, ["union", *few], [*few, *others], few[:2]):
-        assert refused(answered, kind, frame, spec, {"kind": "joint", "terms": terms}).kind == "too-few-clusters"
+        assert TOO_FEW in refused(answered, kind, frame, spec, {"kind": "joint", "terms": terms}).message
     for terms in (["union", "married"], ["union", "few_5"], others, periods):
         assert answered(kind, frame, spec, {"kind": "joint", "terms": terms})["statistic"] > 0
 

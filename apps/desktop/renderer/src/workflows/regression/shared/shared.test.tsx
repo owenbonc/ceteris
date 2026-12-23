@@ -113,12 +113,12 @@ describe('ResultsTable, one run', () => {
     const none = { kind: 'too-little-variation' as const, unavailable: why };
     const run = revealed('r1', 'educ');
     const { unmount } = table({ runs: [{ ...run, fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f: none } }], focus: ['educ'] });
-    expect(screen.getAllByText(why)).toHaveLength(1);
+    expect(screen.queryAllByText(why)).toHaveLength(1);
     expect(Object.keys(fit())).toEqual(['Number of obs', 'Residual df', 'R-squared', 'Adj R-squared']);
     unmount();
     const f = { stat: 70.1, p: 0.00001, df: [2, 522] as [number, number], robust: true, classical: { statistic: 71.3, p: 0.00001 }, hc3: none };
     table({ runs: [{ ...run, fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f } }], focus: ['educ'] });
-    expect(screen.getAllByText(why)).toHaveLength(1);
+    expect(screen.queryAllByText(why)).toHaveLength(1);
     expect(screen.getAllByRole('columnheader').slice(-2).map((h) => h.textContent)).toEqual(['HC1', 'classical']);
   });
 
@@ -325,6 +325,22 @@ describe('TestList', () => {
     expect(items[7]?.textContent).toContain('The smaller run used 526 rows');
     expect(items[7]?.querySelector('.null')?.textContent).toBe('H0: βtenure = 0');
     expect(page()).not.toContain('educsq');
+  });
+
+  test('a test the data can’t give keeps its question and null, naming a nested test’s extra terms, with the reason in place of its numbers', () => {
+    const why = 'These terms vary too little to test them together.';
+    const tests: { request: TestRequest; view: TestView }[] = [
+      { request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: { state: 'shown', test: 'joint', unavailable: why, terms: ['exper', 'tenure'] } },
+      { request: nestedRequest, view: { state: 'shown', test: 'nested', unavailable: why, terms: ['exper', 'tenure'] } },
+      { request: { kind: 'reset' }, view: { state: 'shown', test: 'reset', unavailable: why, terms: [] } },
+    ];
+    render(<TestList tests={tests} seLabel="HC1" binary={new Set()} />);
+    expect(screen.getAllByRole('listitem').map((li) => [...li.children].map((part) => part.textContent))).toEqual([
+      ['Do exper and tenure matter together?', why, 'H0: βexper = βtenure = 0'],
+      ['Test the difference: do exper and tenure matter together?', why, 'H0: βexper = βtenure = 0'],
+      ['Is the functional form right? (RESET)', why, 'H0: βŷ² = βŷ³ = 0'],
+    ]);
+    expect(page()).not.toMatch(/undefined|NaN/);
   });
 
   test('a test’s SE types come in the results table’s order: the model’s own, HC3, then classical', () => {

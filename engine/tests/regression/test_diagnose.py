@@ -108,9 +108,9 @@ def test_reset_under_cluster_ses_is_the_cluster_robust_f_on_the_powers_of_the_fi
 
 def test_a_reset_two_clusters_cannot_give_is_refused(wage):
     model = {"outcome": "lwage", "regressors": ["educ"], "estimator": {"kind": "ols"}, "se": "cluster"}
-    with pytest.raises(EngineError, match="the fitted values' square and their cube vary in too few") as raised:
+    with pytest.raises(EngineError, match="The square and cube of the fitted values vary in too few") as raised:
         diagnostic_test(wage, model | {"clusterBy": "female"}, "reset", small_sample=False)
-    assert raised.value.kind == "too-few-clusters"
+    assert raised.value.kind == "no-test"
 
 
 def test_in_a_small_sample_estimand_a_clustered_reset_follows_its_cluster_f_with_no_hc3_column(wooldridge_data):
@@ -139,6 +139,98 @@ def test_in_a_small_sample_estimand_a_clustered_reset_follows_its_cluster_f_with
     assert "hc3" not in result
     assert result["reading"].startswith("RESET rejects at the 5 percent level")
     assert "HC3" not in result["reading"]
+
+
+def region_dummies(rows: int = 200, seed: int = 0) -> pd.DataFrame:
+    """Three of a four-level category's dummies, a regressor that varies, and an outcome that depends on both."""
+    rng = np.random.default_rng(seed)
+    region = np.arange(rows) % 4
+    frame = pd.DataFrame({f"d{i}": (region == i) * 1.0 for i in (1, 2, 3)} | {"x": rng.normal(size=rows)})
+    return frame.assign(y=0.5 * region + frame.x + rng.normal(size=rows), firm=np.arange(rows) // 5)
+
+
+ADDS = "RESET adds the square and cube of the fitted values to the model and tests the two together. Here "
+NEITHER = (
+    f"{ADDS}neither adds anything new, because the fitted values take too few different values, as in a model of one "
+    "category's dummies. That isn't a fault in the model."
+)
+
+
+def refusal(frame: pd.DataFrame, regressors: list[str], se: str = "HC1", *, small_sample: bool = False) -> str:
+    """The reason RESET gives in place of its F."""
+    model = {"outcome": "y", "regressors": regressors, "se": se} | ({"clusterBy": "firm"} if se == "cluster" else {})
+    with pytest.raises(EngineError) as raised:
+        diagnostic_test(frame, model, "reset", small_sample=small_sample)
+    assert raised.value.kind == "no-test"
+    return raised.value.message
+
+
+@pytest.mark.parametrize("se", [*SE_TYPES, "cluster"])
+@pytest.mark.parametrize("small_sample", [False, True])
+def test_reset_of_one_categorys_dummies_says_its_powers_add_nothing(wage1, se, small_sample):
+    """The fitted values take one value a group, so their square and cube are sums of the dummies."""
+    assert refusal(region_dummies(), ["d1", "d2", "d3"], se, small_sample=small_sample) == NEITHER
+    women = wage1.assign(y=wage1.wage, firm=np.arange(len(wage1)) // 4)
+    assert refusal(women, ["female"], se, small_sample=small_sample) == NEITHER
+
+
+def test_reset_of_a_model_whose_fitted_values_are_all_the_same_says_its_powers_add_nothing():
+    frame = pd.DataFrame({"x": np.tile([0.0, 0.0, 1.0, 1.0], 20), "y": np.tile([0.1, 0.7, 0.1, 0.7], 20)})
+    assert refusal(frame, ["x"]) == NEITHER
+
+
+def test_reset_is_refused_when_only_one_of_its_powers_adds_anything():
+    """x takes three values, so a square of the fitted values fits any curve through them and a cube adds nothing."""
+    rng = np.random.default_rng(1)
+    x = np.arange(90) % 3.0
+    frame = pd.DataFrame({"x": x, "y": x**2 + rng.normal(size=90)})
+    assert refusal(frame, ["x"]) == (
+        f"{ADDS}only one of them adds anything new, because the fitted values take too few different values for both, "
+        "as when the only regressor takes three values. That isn't a fault in the model."
+    )
+
+
+@pytest.mark.parametrize("se", SE_TYPES)
+def test_reset_answers_a_categorys_dummies_beside_a_regressor_that_varies(se):
+    frame = region_dummies()
+    regressors = ["d1", "d2", "d3", "x"]
+    result = diagnostic_test(frame, {"outcome": "y", "regressors": regressors, "se": se}, "reset", small_sample=True)
+    yhat = native(frame, "y", regressors, "classical").fittedvalues
+    augmented = frame.assign(z=(yhat - yhat.mean()) / yhat.std())
+    for found, type_ in ((result, se), (result["classical"], "classical"), (result["hc3"], "HC3")):
+        fit = native(augmented, "y", [*regressors, "I(z**2)", "I(z**3)"], type_)
+        reference = fit.f_test("I(z ** 2) = 0, I(z ** 3) = 0")
+        close([found["statistic"], found["p"]], [float(np.squeeze(reference.fvalue)), float(reference.pvalue)])
+
+
+@pytest.mark.parametrize("se", ["classical", "HC1", "HC3"])
+def test_a_reset_whose_powers_one_row_decides_names_the_hc3_ses_it_lacks(se):
+    """Row 0 is so far out that the powers of its fitted value fit it exactly: HC3 has no residual there to scale up."""
+    rng = np.random.default_rng(2)
+    frame = pd.DataFrame({"x": np.append(300, rng.normal(size=79))})
+    frame["y"] = frame.x + rng.normal(size=80)
+    assert refusal(frame, ["x"], se, small_sample=True) == (
+        "With the square and cube of the fitted values in the model, too little variation is left for HC3 SEs to test "
+        "the two, as when one row alone decides a term or the model then fits the outcome exactly."
+    )
+    if se != "HC3":
+        model = {"outcome": "y", "regressors": ["x"], "se": se}
+        assert np.isfinite(diagnostic_test(frame, model, "reset", small_sample=False)["statistic"])
+
+
+def test_a_reset_whose_powers_fit_the_outcome_exactly_is_refused():
+    x = np.arange(60) / 7
+    message = refusal(pd.DataFrame({"x": x, "y": x**2}), ["x"])
+    assert "or the model then fits the outcome exactly" in message
+
+
+@pytest.mark.parametrize("rows", [4, 5])
+def test_reset_without_rows_for_its_two_terms_is_refused_with_both_counts(rows):
+    rng = np.random.default_rng(3)
+    frame = pd.DataFrame(rng.normal(size=(rows, 3)), columns=["y", "a", "b"])
+    assert refusal(frame, ["a", "b"], "classical") == (
+        f"RESET adds two terms to the model, so it needs more than 5 rows, and the model has {rows}."
+    )
 
 
 @pytest.mark.parametrize(

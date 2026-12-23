@@ -211,6 +211,16 @@ describe('Result', () => {
     expect(screen.getAllByText('The data reject educ = 0.1 at the 5 percent level.')).toHaveLength(1);
   });
 
+  test('5.7: a hypothesis test the data can’t give is listed with its reason in place of its numbers', async () => {
+    const { threadId, runId } = await locked();
+    state.noTest = 'These terms vary too little to test them together.';
+    await kit.store.actions.runTest(runId, { kind: 'joint', terms: ['educ', 'exper'] });
+    showResult(threadId);
+    const item = (await screen.findByText(state.noTest)).closest('li');
+    expect(item?.querySelector('b')?.textContent).toBe('Do educ and exper matter together?');
+    expect(item?.querySelector('table')).toBeNull();
+  });
+
   test('with no tests yet the card says so, the questions under it; its one add control is the + named New test', async () => {
     const { threadId } = await locked();
     showResult(threadId);

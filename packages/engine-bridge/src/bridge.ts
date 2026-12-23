@@ -18,7 +18,7 @@ import type {
 } from '@ceteris/contracts';
 import type { EstimateResult, HelperResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
 import { columnName, columnRecipes, datasetColumns, datasetOf, hiddenFrom, sameValue, variableName, type BuiltColumn } from '@ceteris/project';
-import type { EngineClient } from './client';
+import { EngineError, type EngineClient } from './client';
 import { helperTerms, helperView, runView, testTerms, testView, visibility } from './mask';
 
 /** Requests whose results rule 5 can hide go through estimate, test and helper instead. */
@@ -96,6 +96,8 @@ export class Bridge {
   readonly #holding = new Map<string, Promise<Held>>();
   // By frame key, hidden set and releases: a built frame's content never changes.
   readonly #builtFromFocus = new Map<string, string[]>();
+  // Withheld views that stand for a refused request, kept apart because the views themselves can't say so (rule 5).
+  readonly #refused = new WeakSet<TestView>();
   // Bumped by open: work started under an earlier project is dropped when it finishes.
   #session = 0;
 
@@ -138,10 +140,22 @@ export class Bridge {
     const session = this.#session;
     const context = contextOf(project, runId);
     const held = await this.#hold(context, session);
+    const hidden = await this.#hidden(context, session);
+    const masked = (answer: TestResult) => testView(testTerms(context.run, test), this.#visibility(context), answer, hidden);
     const key = JSON.stringify(test);
     let result = held.tests.get(key)?.result;
     if (!result) {
-      result = await this.#options.engine.request('runTest', { ...keyed(held.context), test });
+      try {
+        const listed = context.run.tests.some((request) => sameValue(request, test));
+        result = await this.#runTest(held.context, test, listed);
+      } catch (error) {
+        // Why a hidden test was refused can depend on the outcome, so until the look it reads as withheld (rule 5).
+        if (!refusedAs(error, 'bad-request')) throw error;
+        const view = masked({ test: test.kind, unavailable: error.message });
+        if (view.state === 'shown') throw error;
+        this.#refused.add(view);
+        return view;
+      }
       this.#live(session);
       // A re-estimate (the estimand turned small-sample) replaced held meanwhile; its record must stand.
       if (this.#held.get(runId) === held) {
@@ -150,8 +164,12 @@ export class Bridge {
         held.tests.set(key, { request: test, result });
       }
     }
-    const hidden = await this.#hidden(context, session);
-    return testView(testTerms(context.run, test), this.#visibility(context), result, hidden);
+    return masked(result);
+  }
+
+  /** Whether a withheld view stands for a refused request, which the project must not list as run; never for the UI (rule 5). */
+  refused(view: TestView): boolean {
+    return this.#refused.has(view);
   }
 
   async helper(project: Project, runId: string, helper: HelperRequest): Promise<HelperView> {
@@ -229,7 +247,7 @@ export class Bridge {
     for (const { request } of held?.tests.values() ?? []) if (!requests.some((r) => sameValue(r, request))) requests.push(request);
     const tests: RunResults['tests'] = [];
     for (const request of requests) {
-      tests.push({ request, result: await this.#options.engine.request('runTest', { ...keyed(context), test: request }) });
+      tests.push({ request, result: await this.#runTest(context, request, true) });
       this.#live(session);
     }
     await this.#options.record(context.run.id, { result, tests });
@@ -237,6 +255,19 @@ export class Bridge {
     const fresh: Held = { context, result, tests: new Map(tests.map((t) => [JSON.stringify(t.request), t])), helpers: new Map() };
     this.#held.set(context.run.id, fresh);
     return fresh;
+  }
+
+  /**
+   * A run's test. One the data can't give answers with the engine's reason, and so does any refusal of one the run lists
+   * already, so no test ever stops its run from estimating, opening or being reported (section 8).
+   */
+  async #runTest(context: RunContext, test: TestRequest, listed: boolean): Promise<TestResult> {
+    try {
+      return await this.#options.engine.request('runTest', { ...keyed(context), test });
+    } catch (error) {
+      if (refusedAs(error, 'no-test', ...(listed ? (['bad-request', 'nothing-to-compare'] as const) : []))) return { test: test.kind, unavailable: error.message };
+      throw error;
+    }
   }
 
   #live(session: number): void {
@@ -266,3 +297,5 @@ export class Bridge {
 function keyed({ run, key, smallSample }: RunContext) {
   return { key, spec: run.spec, smallSample };
 }
+
+const refusedAs = (error: unknown, ...kinds: EngineError['failure']['kind'][]): error is EngineError => error instanceof EngineError && kinds.includes(error.failure.kind);

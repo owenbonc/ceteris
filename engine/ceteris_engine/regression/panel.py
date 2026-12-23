@@ -44,6 +44,7 @@ from .estimate import (
     zero_one,
 )
 from .refine import nested_test_of, reading_of, test_of
+from .wald import within_units
 
 # The textbook Hausman variance difference, in units of fixed effects' variances, is rounding below this.
 POSITIVE = 1e-10
@@ -260,19 +261,22 @@ def _unit_variance(s: Sample, row_variance: float, unit: str) -> float:
     return max(0.0, between.ssr / left - row_variance * float(np.mean(1 / np.bincount(s.groups))))
 
 
-def _partly_demeaned(s: Sample, exog: pd.DataFrame, row_variance: float, unit_variance: float):
-    """The outcome and exog less theta times their unit averages, which makes GLS of random effects OLS."""
-    theta = 1 - np.sqrt(row_variance / (row_variance + np.bincount(s.groups) * unit_variance))[s.groups]
-    return s.endog - theta * _averages(s.endog, s.groups), exog - _averages(exog, s.groups).mul(theta, axis=0)
+def _keep(units: np.ndarray, row_variance: float, unit_variance: float) -> np.ndarray:
+    """The share of its unit's average each row keeps, 1 less theta, which makes GLS of random effects OLS."""
+    return np.sqrt(row_variance / (row_variance + np.bincount(units) * unit_variance))[units]
 
 
-def _results(
-    endog: pd.Series, exog: pd.DataFrame, units: np.ndarray, se: str, *, left: int, df: int
-) -> RegressionResultsWrapper:
-    """OLS on transformed data. Classical SEs take the error variance over left degrees of freedom. Clustered SEs take
-    Stata's small-sample factor, units / (units - 1) * (n - 1) / (n - slopes - 1), which doesn't count the unit
-    effects fixed effects absorbs. t and F tests have df degrees of freedom. refit and se: as estimate.ols gives
-    them."""
+def _transformed(columns: pd.DataFrame, units: np.ndarray, keep: np.ndarray) -> pd.DataFrame:
+    return pd.DataFrame(within_units(columns.to_numpy(), units, keep), columns.index, columns.columns)
+
+
+def _results(s: Sample, keep: np.ndarray, se: str, *, left: int, df: int) -> RegressionResultsWrapper:
+    """OLS on s transformed as within_units does with keep. Classical SEs take the error variance over left degrees of
+    freedom. Clustered SEs take Stata's small-sample factor, units / (units - 1) * (n - 1) / (n - slopes - 1), which
+    doesn't count the unit effects fixed effects absorbs. t and F tests have df degrees of freedom. data, se, groups,
+    left and keep: as estimate.ols gives them, the data as they are before the transform."""
+    endog, units = _transformed(s.endog.to_frame(), s.groups, keep).iloc[:, 0], s.groups
+    exog = _transformed(s.exog, units, keep)
     ols = sm.OLS(endog, exog).fit()
     bread = np.asarray(ols.normalized_cov_params)
     if se == "classical":
@@ -284,8 +288,8 @@ def _results(
         covariance = factor * (bread @ scores.T @ scores @ bread)
     inference = {"cov_params_default": covariance, "df_resid": left, "df_resid_inference": df}
     results = RegressionResultsWrapper(OLSResults(ols.model, ols.params.to_numpy(), bread, use_t=True, **inference))
-    results.refit = lambda columns: _results(endog, columns, units, se, left=left, df=df)
-    results.se = se
+    results.data = s.endog.to_numpy(), s.exog.to_numpy()
+    results.se, results.groups, results.left, results.keep = se, units, left, keep
     return results
 
 
@@ -319,22 +323,22 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
     row_variance = _row_variance(s, spec)
     n, units, slopes = len(s.endog), int(s.groups.max() + 1), len(spec["regressors"])
     if spec["estimator"]["kind"] == "fe":
-        endog, exog = s.endog - _averages(s.endog, s.groups), s.exog - _averages(s.exog, s.groups)
+        keep = np.zeros(n)
         left = classical_df = n - units - slopes
     else:
         unit_variance = _unit_variance(s, row_variance, unit)
-        endog, exog = _partly_demeaned(s, s.exog, row_variance, unit_variance)
+        keep = _keep(s.groups, row_variance, unit_variance)
         left, classical_df = n - slopes - 1, units - 1
     if spec["se"] == "cluster":
-        for code, terms in _lone_units(s.groups, exog, _sizes(s.exog)):
+        for code, terms in _lone_units(s.groups, _transformed(s.exog, s.groups, keep), _sizes(s.exog)):
             raise _alone(frame, s, code, terms, unit)
-    classical = _results(endog, exog, s.groups, "classical", left=left, df=classical_df)
+    classical = _results(s, keep, "classical", left=left, df=classical_df)
     if spec["estimator"]["kind"] == "fe":
         effects = (s.endog - s.exog @ classical.params).groupby(s.groups).mean()
         unit_variance = float(effects.var())
     model = classical
     if spec["se"] == "cluster":
-        model = _results(endog, exog, s.groups, "cluster", left=left, df=units - 1)
+        model = _results(s, keep, "cluster", left=left, df=units - 1)
     return _Model(Fit(s, model, classical, None), row_variance, unit_variance)
 
 
@@ -473,13 +477,12 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
             f"The Hausman test adds {q} unit averages to the model, which makes {slopes} slopes, and SEs clustered by "
             f"{unit} need more units than that: {unit} has {units} here.",
         )
-    sizes = _sizes(exog)
-    endog, exog = _partly_demeaned(s, exog, model.row_variance, model.unit_variance)
-    for code, terms in _lone_units(s.groups, exog, sizes):
+    keep = _keep(s.groups, model.row_variance, model.unit_variance)
+    for code, terms in _lone_units(s.groups, _transformed(exog, s.groups, keep), _sizes(exog)):
         lone = [term for term in compared if f"{term} average" in terms]
         if lone:
             raise _alone(frame, s, code, lone, unit)
-    robust = _results(endog, exog, s.groups, "cluster", left=len(endog) - slopes - 1, df=units - 1)
+    robust = _results(s._replace(exog=exog), keep, "cluster", left=len(exog) - slopes - 1, df=units - 1)
     test = wald(robust, np.eye(slopes + 1)[-q:])
     verdict = conclusion(test["p"], None, "cluster")
     within = classical | {"regressors": fixed, "estimator": {"kind": "fe", "unit": unit}}

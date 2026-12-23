@@ -19,20 +19,21 @@ import {
   PANEL_TESTS,
   panelCardStatus,
   REASONING,
-  rejects,
+  verdictsOf,
   type CardId,
   type PanelCardId,
   type PanelContext,
   type PanelKind,
+  type Tests,
   type Verdicts,
 } from './cards';
 
 const STATES: CardState['status'][] = ['not-checked', 'looks-fine', 'violated', 'cant-test', 'reasoned'];
 const UNTESTABLE: CardId[] = ['mlr2', 'mlr4'];
 
-/** Every combination of verdicts the four diagnostics can give: rejects, passes or not answered. */
+/** Every combination of verdicts the four diagnostics can give: rejects, passes, can't be given or not answered. */
 function* allVerdicts(): Generator<Verdicts> {
-  const options = [true, false, undefined];
+  const options = [true, false, 'cant-test' as const, undefined];
   for (const reset of options)
     for (const breuschPagan of options)
       for (const white of options)
@@ -72,18 +73,21 @@ describe('criterion 12: an untestable card never shows looks fine', () => {
 
 describe("criterion 10: a testable card's status follows its tests at 5 percent", () => {
   test("a test's verdict is the engine's conclusion, borderline or not, and a withheld test gives none", () => {
-    expect(rejects(shown(true))).toBe(true);
-    expect(rejects(shown(false))).toBe(false);
-    expect(rejects(shown(true, true))).toBe(true);
-    expect(rejects(shown(false, true))).toBe(false);
-    expect(rejects({ state: 'withheld', test: 'joint', terms: ['educ'] })).toBeNull();
+    const verdict = (reset: Tests['reset']) => verdictsOf({ reset }).reset;
+    expect(verdict(shown(true))).toBe(true);
+    expect(verdict(shown(false))).toBe(false);
+    expect(verdict(shown(true, true))).toBe(true);
+    expect(verdict(shown(false, true))).toBe(false);
+    expect(verdict({ state: 'withheld', test: 'reset', terms: ['educ'] })).toBeUndefined();
+    expect(verdict({ state: 'shown', test: 'reset', unavailable: 'RESET adds nothing new here.' })).toBe('cant-test');
+    expect(verdict({ state: 'failed', message: 'The engine stopped.' })).toBeUndefined();
   });
 
-  test('looks fine when none rejects, violated when one does, not checked until all answer or before an estimate', () => {
+  test("looks fine when none rejects, violated when one does, can't be tested when the data can't give one, not checked until all answer or before an estimate", () => {
     for (const verdicts of allVerdicts())
-      for (const card of ['mlr1', 'mlr5'] as const) {
+      for (const card of ['mlr1', 'mlr5', 'mlr6'] as const) {
         const found = CARDS[card].tests.map((kind) => verdicts[kind]);
-        const want = found.includes(true) ? 'violated' : found.includes(undefined) ? 'not-checked' : 'looks-fine';
+        const want = found.includes(true) ? (card === 'mlr6' ? 'looks-fine' : 'violated') : found.includes(undefined) ? 'not-checked' : found.includes('cant-test') ? 'cant-test' : 'looks-fine';
         expect(cardStatus(card, { cards: [], verdicts, estimated: true })).toBe(want);
         expect(cardStatus(card, { cards: [], verdicts, estimated: false })).toBe('not-checked');
       }
@@ -132,8 +136,8 @@ function* everyContext(): Generator<PanelContext> {
     for (const se of ['classical', 'cluster'] as const)
       for (const n of [100, 249, 250, 4360])
         for (const estimated of [true, false])
-          for (const jarqueBera of [true, false, undefined])
-            for (const hausman of [true, false, 'nothing-to-compare', undefined] as const)
+          for (const jarqueBera of [true, false, 'cant-test', undefined] as const)
+            for (const hausman of [true, false, 'cant-test', 'nothing-to-compare', undefined] as const)
               for (const status of STATES) yield { estimator, se, n, estimated, jarqueBera, hausman, cards: ids.map((card) => ({ card, status, answers: {} })) };
 }
 
@@ -205,6 +209,7 @@ describe('the cards the estimate and the SE type decide', () => {
     expect(status({ se: 'classical', n: 250, jarqueBera: true })).toBe('looks-fine');
     expect(status({ se: 'classical', n: 249, jarqueBera: true })).toBe('violated');
     expect(status({ se: 'classical', n: 249, jarqueBera: false })).toBe('looks-fine');
+    expect(status({ n: 100, jarqueBera: 'cant-test' })).toBe('cant-test');
     // Still waiting for the test, as on MLR.6.
     expect(status({ n: 100 })).toBe('not-checked');
   });
@@ -231,8 +236,18 @@ describe('the Hausman card follows the robust test (P2-7)', () => {
   test('a refused test is told apart by the engine’s kind, never by its words', () => {
     const words = 'There is nothing to compare: too few clusters.';
     expect(hausmanVerdict({ kind: 'nothing-to-compare', message: words })).toBe('nothing-to-compare');
-    expect(hausmanVerdict({ kind: 'too-few-clusters', message: words })).toBeUndefined();
+    expect(hausmanVerdict({ kind: 'internal', message: words })).toBeUndefined();
     expect(hausmanVerdict({ kind: 'bad-request', message: words })).toBeUndefined();
+  });
+
+  test('one the data can’t give can’t be tested, and the lock lists it as open', () => {
+    const view: TestView = { state: 'shown', test: 'hausman', unavailable: 'These terms vary in too few clusters.', terms: [] };
+    expect(hausmanVerdict(view)).toBe('cant-test');
+    for (const estimator of KINDS) {
+      const context = panelContext({ estimator, jarqueBera: false, hausman: hausmanVerdict(view) });
+      expect(panelCardStatus('hausman', context)).toBe('cant-test');
+      expect(openPanelCards(context)).toContain('hausman');
+    }
   });
 
   test('the verdict is the robust test’s, whatever the textbook statistic beside it says', () => {

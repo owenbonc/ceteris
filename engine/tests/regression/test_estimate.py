@@ -782,7 +782,11 @@ def test_an_overall_f_the_clusters_cant_give_is_left_out_and_the_model_still_est
     events = {f"two{year}": (two & (panel.year == year)).astype(int) for year in (1985, 1986, 1987)}
     model = spec("cluster", [*events], clusterBy="nr")
     result = estimate(panel.assign(**events), model, focus="two1985", small_sample=False)
-    assert result["f"].keys() == {"kind", "unavailable"} and result["f"]["kind"] == "too-few-clusters"
+    assert result["f"] == {
+        "kind": "too-few-clusters",
+        "unavailable": "There is no overall F under clustered SEs: some regressors vary in too few of the clusters for "
+        "all the slopes to be tested together, as when several dummies are 1 for the same few clusters only.",
+    }
     reference = native(panel.assign(**events), "lwage", [*events], "cluster", groups=panel.nr.to_numpy())
     for name, coef in coefs(result).items():
         close([coef["estimate"], coef["se"]], [reference.params[term(name)], reference.bse[term(name)]])

@@ -1,6 +1,6 @@
 // The engine inside real Pyodide, in Node: the worker's request loop and the client, without Electron.
-import type { CleanBlock, DatasetMeta, Estimand, Project, RunView, TermRecipe } from '@ceteris/contracts';
-import { requestEnvelope } from '@ceteris/contracts/engine';
+import type { CleanBlock, DatasetMeta, Estimand, Project, RunView, TermRecipe, TestRequest } from '@ceteris/contracts';
+import { requestEnvelope, type RunResults } from '@ceteris/contracts/engine';
 import { addDataset, changeClean, changeTerms, createProject, editEstimand, newEstimand, pickDataset, recordRun, setColumnRecipe, setColumnType, setPanel, threadOf } from '@ceteris/project';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -678,7 +678,7 @@ describe('the engine in Pyodide', () => {
     await expect(engineClient.request('runTest', { key, ...nothing })).rejects.toMatchObject({ failure: { kind: 'nothing-to-compare' } });
     await expect(engineClient.request('panelShape', { key, panel: { unit: 'nr', time: 'lwage' } })).rejects.toMatchObject({ failure: { kind: 'not-a-time', column: 'lwage' } });
     const reset = { spec: { outcome: 'lwage', regressors: ['exper'], estimator: { kind: 'ols' as const }, ...byUnit }, smallSample: false, test: { kind: 'reset' as const } };
-    await expect(engineClient.request('runTest', { key: await keyOf([two]), ...reset })).rejects.toMatchObject({ failure: { kind: 'too-few-clusters' } });
+    await expect(engineClient.request('runTest', { key: await keyOf([two]), ...reset })).rejects.toMatchObject({ failure: { kind: 'no-test', message: expect.stringContaining('too few of the clusters') as string } });
   });
 
   it('starts WAGEPAN’s fixed effects run hidden after a look at pooled OLS on the same equation, until its own reveal (rule 5, P2-3)', async () => {
@@ -757,6 +757,59 @@ describe('the engine in Pyodide', () => {
     const classical = await engineClient.request('estimate', { ...asked('classical'), focus: 'west', recipes: {} });
     expect(classical.f).toMatchObject({ df: [3, 196], hc3: { kind: 'too-little-variation', unavailable: expect.stringContaining('no overall F under HC3 SEs') as unknown } });
     await expect(engineClient.request('runTest', { ...asked('HC1'), test: { kind: 'joint', terms: regions } })).rejects.toThrow('vary too little for HC1 SEs');
+  });
+
+  describe('a recorded test the data can’t give under the small-sample rule (section 8, rule 10)', () => {
+    const at = '2026-12-13T00:00:00.000Z';
+    const regions = ['south', 'east', 'west'];
+
+    /** One estimand on west with run A, the outcome on three of four regions' dummies; small: another model under 250 rows switched the rule on. */
+    async function regionsProject(engineClient: EngineClient, rows: number, outcome: (i: number) => number, tests: TestRequest[]) {
+      const lines = Array.from({ length: rows }, (_, i) => `${String(outcome(i))},${[1, 2, 3].map((r) => String(i % 4 === r ? 1 : 0)).join(',')}`);
+      const bytes = new TextEncoder().encode([`y,${regions.join(',')}`, ...lines].join('\n'));
+      const meta = await engineClient.request('loadDataset', { name: 'regions.csv', format: 'csv', bytes });
+      const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+      let project = createProject({ id: 'p', name: 'Regions', track: 'data-first', now: at });
+      project = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at }).project;
+      project = newEstimand(project, { threadId: 't', text: 'Does the west differ?', dataset: meta.hash, now: at }).project;
+      project = editEstimand(project, { threadId: 't', estimand: { text: 'Does the west differ?', outcome: { column: 'y' }, focus: { column: 'west' }, unit: 'person', reading: 'causal', expected: null }, now: at }).project;
+      const add = (to: Project, id: string, regressors: string[], n: number, tests: TestRequest[]) =>
+        recordRun(to, { run: { id, threadId: 't', createdAt: at, spec: { outcome: 'y', regressors, estimator: { kind: 'ols' }, se: 'classical' }, pipelineHash, recipeHash, tests }, clean: [], terms: [], n, now: at }).project;
+      const large = add(project, 'A', regions, rows, []);
+      const small = add(add(project, 'A', regions, rows, tests), 'B', ['west'], 200, []);
+      expect([threadOf(large, 't').smallSample, threadOf(small, 't').smallSample]).toEqual([rows < 250, true]);
+      const records: RunResults[] = [];
+      const bridge = new Bridge({
+        engine: engineClient,
+        appendLook: () => Promise.resolve(),
+        record: (_, results) => {
+          records.push(results);
+          return Promise.resolve();
+        },
+      });
+      return { large, small, bridge, records };
+    }
+    const reason = expect.stringMatching(/\w/) as unknown;
+
+    it('lets a run open whose joint test HC3 can’t give: 300 rows, a 0/1 outcome that is 0 for everyone in two of four regions', async () => {
+      const joint: TestRequest = { kind: 'joint', terms: regions };
+      const { large, small, bridge, records } = await regionsProject(client(noRestore), 300, (i) => (i % 4 < 2 && i % 3 === 0 ? 1 : 0), [joint]);
+      await bridge.estimate(large, 'A');
+      await bridge.reveal('A');
+      expect(await bridge.test(large, 'A', joint)).toMatchObject({ state: 'shown', test: 'joint', statistic: expect.any(Number) as unknown });
+      expect(await bridge.estimate(small, 'A')).toMatchObject({ runId: 'A', n: 300 });
+      expect(records.at(-1)?.tests).toEqual([{ request: joint, result: { test: 'joint', unavailable: reason } }]);
+      expect(await bridge.test(small, 'A', joint)).toEqual({ state: 'shown', test: 'joint', unavailable: reason, terms: regions });
+    });
+
+    it('lets a saved run open whose RESET one category’s dummies can’t give', async () => {
+      const reset: TestRequest = { kind: 'reset' };
+      const { small, bridge, records } = await regionsProject(client(noRestore), 200, (i) => Math.sin(i * 12.9898) + (i % 4), [reset]);
+      bridge.open(small, []);
+      expect(await bridge.estimate(small, 'A')).toMatchObject({ runId: 'A', n: 200 });
+      expect(records.at(-1)?.tests).toEqual([{ request: reset, result: { test: 'reset', unavailable: reason } }]);
+      expect(await bridge.test(small, 'A', reset)).toEqual({ state: 'shown', test: 'reset', unavailable: reason, terms: [] });
+    });
   });
 
   it('answers a request the engine can’t take with a typed error', async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diagnoseResult, estimateResult, requests, responseEnvelope, testResult } from './engine';
+import { diagnoseResult, estimateResult, requests, responseEnvelope, runResults, testResult } from './engine';
 import { channels, columnMeta, dataset, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
 
 const hash = (c: string) => c.repeat(64);
@@ -425,6 +425,18 @@ describe('engine messages', () => {
     expect(testResult.safeParse({ ...reset, conclusion: undefined }).success).toBe(false);
   });
 
+  it('takes a test’s numbers, or why the data can’t give it, never both; the engine itself answers only with numbers', () => {
+    const numbers = { test: 'reset', statistic: 1.56, p: 0.21, reading: 'RESET doesn’t reject.', conclusion: { significant: false, borderline: false } };
+    const none = { test: 'reset', unavailable: 'RESET adds nothing new here.' };
+    expect(testResult.parse(none)).toEqual(none);
+    expect(testResult.safeParse({ ...numbers, ...none }).success).toBe(false);
+    expect(testResult.safeParse({ ...none, p: 0.21 }).success).toBe(false);
+    expect(testResult.safeParse({ ...none, unavailable: '' }).success).toBe(false);
+    expect(runResults.parse({ result, tests: [{ request: { kind: 'reset' }, result: none }] }).tests[0]?.result).toEqual(none);
+    expect(requests.runTest.result.safeParse(numbers).success).toBe(true);
+    expect(requests.runTest.result.safeParse(none).success).toBe(false);
+  });
+
   it('carries a typed error with a plain-English message', () => {
     const collinear = { id: '7', ok: false, error: { kind: 'collinear', message: 'educ and educ2 move together exactly.', terms: ['educ', 'educ2'] } };
     expect(responseEnvelope.parse(collinear)).toEqual(collinear);
@@ -447,11 +459,12 @@ describe('the refusals the app branches on', () => {
     expect(parses({ kind: 'collinear', terms: ['exper'] })).toBe(false);
   });
 
-  it('tells a Hausman test with nothing to compare, and a test the clusters can’t give, from any other refusal', () => {
-    for (const kind of ['nothing-to-compare', 'too-few-clusters']) {
+  it('tells a Hausman test with nothing to compare, and a test the data can’t give, from any other refusal', () => {
+    for (const kind of ['nothing-to-compare', 'no-test']) {
       expect(parses({ kind })).toBe(true);
       expect(parses({ kind, terms: ['educ'] })).toBe(false);
     }
+    expect(parses({ kind: 'too-few-clusters' })).toBe(false);
   });
 
   it('names the column that can’t be a panel’s time', () => {

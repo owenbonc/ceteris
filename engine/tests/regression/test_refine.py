@@ -7,7 +7,7 @@ from reference import EXAMPLE_76, FEMALE_MARRIED, MODEL_714, PANEL, close, examp
 from scipy import stats
 
 from ceteris_engine import EngineError, protocol
-from ceteris_engine.regression.estimate import estimate, fit, wald
+from ceteris_engine.regression.estimate import estimate
 from ceteris_engine.regression.refine import helper, nested_test, restriction_test
 from ceteris_engine.terms import build_terms
 
@@ -85,15 +85,6 @@ def test_a_joint_f_of_the_year_and_its_square_is_the_one_of_the_centred_year(woo
     assert result["statistic"] == pytest.approx(float(np.squeeze(reference.fvalue)), rel=1e-6)
 
 
-def test_a_covariance_too_short_for_the_test_is_refused_whatever_the_caller_knows_of_its_clusters():
-    frame = pay(1).assign(two=lambda f: f.firm < 2)
-    events = {f"event{i}": (frame.two & (frame.index % 10 == i)).astype(int) for i in range(3)}
-    model = spec("cluster", [*events], "score") | {"clusterBy": "firm"}
-    fitted = fit(frame.assign(**events), model, small_sample=False).model
-    with pytest.raises(EngineError, match="vary too little for cluster SEs"):
-        wald(fitted, np.eye(4)[-3:])
-
-
 def test_a_joint_f_the_clusters_cannot_give_is_refused_rather_than_shortened(wooldridge_data):
     """Three dummies that are 1 for the same two workers have two workers' scores between them."""
     panel = wooldridge_data("wagepan")
@@ -101,7 +92,7 @@ def test_a_joint_f_the_clusters_cannot_give_is_refused_rather_than_shortened(woo
     events = {f"two{year}": (two & (panel.year == year)).astype(int) for year in (1985, 1986, 1987)}
     model = spec("cluster", ["union", *events]) | {"clusterBy": "nr"}
     test = {"kind": "joint", "terms": list(events)}
-    with pytest.raises(EngineError, match="too few of the groups"):
+    with pytest.raises(EngineError, match="These terms vary in too few of the clusters for clustered SEs"):
         restriction_test(panel.assign(**events), model, test, small_sample=False)
 
 
@@ -114,7 +105,9 @@ def test_a_joint_f_the_outcome_cannot_give_is_refused_by_its_cause(se, small_sam
     test = {"kind": "joint", "terms": ["r1", "r2", "r3"]}
     with pytest.raises(EngineError, match=r"The outcome or these terms vary too little for HC[13] SEs") as raised:
         restriction_test(frame, spec(se, test["terms"], "union"), test, small_sample=small_sample)
-    assert raised.value.kind == "bad-request"
+    assert raised.value.kind == "no-test"
+    # No SE type beside HC3's column can help a classical model here, so the reason suggests none.
+    assert "pick another" not in raised.value.message
     two = {"kind": "joint", "terms": ["r1", "r2"]}
     assert restriction_test(frame, spec(se, test["terms"], "union"), two, small_sample=small_sample)["statistic"] > 0
 

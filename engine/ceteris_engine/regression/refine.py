@@ -85,7 +85,7 @@ def _reading(verdict: Conclusion, says: _Says, restrictions: list[Restriction]) 
 
 def _f_test(f: Fit, se: str, restrictions: list[Restriction], says: _Says) -> dict:
     matrix, values = _matrix(f, restrictions)
-    model = wald(f.model, matrix, values, groups=f.sample.groups if se == "cluster" else None)
+    model = wald(f.model, matrix, values)
     hc3 = wald(f.hc3, matrix, values) if f.hc3 is not None else None
     verdict = conclusion(model["p"], hc3, se)
     return {

@@ -30,6 +30,7 @@ export type RunView = Pick<EstimateResult, 'estimator' | 'n' | 'df' | 'rowsLost'
   panel?: Pick<PanelResult, 'units' | 'rowsPerUnit' | 'singletons' | 'absorbed'>;
 };
 
-export type TestView = ({ state: 'shown' } & TestResult) | { state: 'withheld'; test: TestResult['test']; terms: string[] };
+/** terms: what the test is about, so one the data can't give still names it. */
+export type TestView = ({ state: 'shown'; terms?: string[] } & TestResult) | { state: 'withheld'; test: TestResult['test']; terms: string[] };
 
 export type HelperView = ({ state: 'shown' } & HelperResult) | { state: 'withheld'; kind: HelperResult['kind']; terms: string[] };

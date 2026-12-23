@@ -5,29 +5,18 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 import statsmodels.api as sm
-from scipy.linalg import solve_triangular
+from scipy import stats
 from scipy.sparse.csgraph import connected_components
 from statsmodels.regression.linear_model import RegressionResultsWrapper
 
 from .. import EngineError
 from ..contracts import ColumnRecipe, EstimateResult, ModelSpec, TermRecipe
+from .wald import no_f, orthonormal, wald_f
 
 # A row with leverage this close to 1 alone identifies a term, so robust SEs for that term mean nothing.
 SELF_FIT = 1 - 1e-8
 # A residual sum of squares this small a share of the total is a perfect fit, within rounding.
 EXACT_FIT = 1e-12
-# Scores that sum to this small a share of themselves over every cluster are zero, within rounding.
-_NO_SCORE = 1e-8
-# On an orthonormal basis, an SE this small a share of the outcome's length times the design's condition number is zero,
-# within rounding.
-_NO_SE = 5e-15
-# Why an overall F is left out, by kind, under the SEs named.
-NO_OVERALL_F = {
-    "too-few-clusters": "There is no overall F: some regressors vary in too few of the groups the SEs are clustered by "
-    "for all the slopes to be tested together.",
-    "too-little-variation": "There is no overall F under {se} SEs: the outcome or some regressors don't vary enough to "
-    "test all the slopes together, as when the outcome is the same for everyone in two of the groups dummies mark.",
-}
 
 
 class Sample(NamedTuple):
@@ -118,8 +107,8 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             f"Cluster-robust SEs need more clusters than slopes: {cluster} has {groups.max() + 1} here and the model "
             f"has {exog.shape[1] - 1}. Cluster by a column with more groups or pick another SE type.",
         )
-    q = np.linalg.qr(exog.to_numpy())[0]
-    exact = (q**2).sum(axis=1) >= SELF_FIT
+    basis, _, _ = orthonormal(exog.to_numpy())
+    exact = (basis**2).sum(axis=1) >= SELF_FIT
     if exact.any():
         positions = exog.index[exact].astype(str).tolist()
         where = f"row {positions[0]}" if len(positions) == 1 else f"rows {listed(positions)}"
@@ -132,9 +121,9 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             "robust standard errors mean nothing there, as when a dummy is 1 for one row only. Combine the category "
             "with another, leave the term out, or filter the row out.",
         )
-    y = endog.to_numpy()
-    residuals = y - q @ (q.T @ y)
-    if residuals @ residuals <= EXACT_FIT * ((y - y.mean()) ** 2).sum():
+    y = endog.to_numpy() - endog.mean()
+    residuals = y - basis @ (basis.T @ y)
+    if residuals @ residuals <= EXACT_FIT * (y @ y):
         raise EngineError(
             "bad-request",
             f"The regressors fit {outcome} exactly, with no residual left to estimate standard errors from, as when "
@@ -186,15 +175,17 @@ def collinear_sets(exog: pd.DataFrame, sizes: np.ndarray | None = None) -> list[
 
 def ols(endog: pd.Series, exog: pd.DataFrame | np.ndarray, se: str, groups: np.ndarray | None):
     """OLS under one SE type, with t and F reference distributions for every type, as Stata and Wooldridge use.
-    refit: the same model on other columns that span exog's space, and se: its SE type, as wald needs of any results it
-    tests."""
+    data, se, groups, left and keep, which only a panel model has, stay on the results for wald, as wald_f takes
+    them."""
     results = sm.OLS(endog, exog).fit(
         cov_type="nonrobust" if se == "classical" else se,
         cov_kwds={"groups": groups} if se == "cluster" else None,
         use_t=True,
     )
-    results.refit = lambda columns: ols(endog, columns, se, groups)
-    results.se = se
+    results.data = results.model.endog, results.model.exog
+    # Not statsmodels' df_resid, whose rank misses a regressor on a scale far from the others'.
+    results.left = len(endog) - np.shape(exog)[1]
+    results.se, results.groups, results.keep = se, groups, None
     return results
 
 
@@ -234,78 +225,15 @@ def conclusion(p: float, hc3: dict | None, se: str) -> Conclusion:
     )
 
 
-def orthonormal(exog: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """exog as basis @ triangle, the basis orthonormal: a model fitted on it loses no precision to a regressor's scale
-    or its correlation with the others."""
-    sizes = np.linalg.norm(exog, axis=0)
-    basis, triangle = np.linalg.qr(exog / sizes)
-    return basis, triangle * sizes
-
-
-class _Tested(NamedTuple):
-    """Restrictions on a model fitted on orthonormal's basis: basis' coefficients equal mix'^-1 values."""
-
-    regressors: np.ndarray
-    triangle: np.ndarray
-    basis: np.ndarray
-    mix: np.ndarray
-
-
-def _tested(exog: np.ndarray, restrictions: np.ndarray) -> _Tested:
-    regressors, triangle = orthonormal(exog)
-    return _Tested(regressors, triangle, *np.linalg.qr(solve_triangular(triangle, restrictions.T, trans="T")))
-
-
-def too_few_clusters(exog: np.ndarray, restrictions: np.ndarray, groups: np.ndarray | None) -> bool:
-    """Whether the regressors vary in too few clusters for restrictions to be tested together. groups: each row's
-    cluster, None unless the SEs are clustered.
-
-    Three effects that only two units' rows identify leave those two units' scores to measure them, which span one
-    direction, so their F is huge whatever the data. The full covariance's rank can't tell, since the other
-    coefficients' variance fills what is missing with next to nothing. So the clusters whose scores leave some direction
-    of the model unmeasured are found, and the restrictions only their rows identify are judged on the directions only
-    their rows identify. All of it is in the space the regressors span, so no choice of base group or units counts."""
-    if groups is None or len(restrictions) < 2:
-        return False
-    q, _, basis, _ = _tested(exog, restrictions)
-    # The scores of a drawn outcome: the actual one may never vary in some clusters, however many they are.
-    drawn = np.random.default_rng(0).normal(size=len(q))
-    scores = q * (drawn - q @ (q.T @ drawn))[:, None]
-    summed = pd.DataFrame(scores).groupby(groups).sum().to_numpy() / np.linalg.norm(scores, 2)
-    _, spread, directions = np.linalg.svd(np.linalg.qr(summed, mode="r"))
-    unmeasured = directions[(spread > _NO_SCORE).sum() :]
-    within = np.linalg.norm(q @ unmeasured.T, axis=1) > _NO_SCORE
-    own = q[np.isin(groups, groups[within])]
-    share, directions = np.linalg.eigh(own.T @ own)
-    alone = directions[:, share >= SELF_FIT]
-    tested = alone @ alone.T @ basis
-    return bool(np.linalg.matrix_rank(summed @ tested, tol=_NO_SCORE) < np.linalg.matrix_rank(tested, tol=_NO_SCORE))
-
-
-def _wald(results: RegressionResultsWrapper, restrictions: np.ndarray, values: np.ndarray | None = None) -> dict | None:
-    """The Wald F that restrictions @ coefficients equal values (zeros when None), under results' SEs, or None when
-    their covariance has too low a rank for that many restrictions."""
-    # statsmodels inverts the restrictions' covariance by a pseudo-inverse, which drops a restriction where regressors
-    # differ widely in scale or are nearly collinear, or the outcome varies far more in some rows than in others. So the
-    # same model is fitted again on an orthonormal basis, then with it turned until the tested coefficients are
-    # uncorrelated, and each is tested in units of its own SE.
-    regressors, triangle, basis, mix = _tested(results.model.exog, restrictions)
-
-    def refit(columns: np.ndarray) -> RegressionResultsWrapper:
-        return results.refit(pd.DataFrame(columns, results.resid.index, results.model.exog_names))
-
-    _, axes = np.linalg.eigh(basis.T @ refit(regressors).cov_params().to_numpy() @ basis)
-    turned, signs = np.linalg.qr(basis @ axes, mode="complete")
-    fitted = refit(regressors @ turned)
-    ses = fitted.bse.to_numpy()[: len(mix)]
-    condition = np.linalg.cond(triangle / np.linalg.norm(triangle, axis=0))
-    if ses.min() <= _NO_SE * condition * np.linalg.norm(results.model.endog):
-        return None
-    target = (
-        np.zeros(len(mix)) if values is None else signs.diagonal() * (axes.T @ solve_triangular(mix, values, trans="T"))
-    )
-    test = fitted.f_test((np.eye(*signs.T.shape) / ses[:, None], target / ses))
-    return {"statistic": float(np.squeeze(test.fvalue)), "p": float(test.pvalue)}
+def _wald(
+    results: RegressionResultsWrapper, restrictions: np.ndarray, values: np.ndarray | None = None, test: str = "joint"
+) -> dict:
+    """The Wald F that restrictions @ coefficients equal values (zeros when None), under results' SEs, or why the data
+    can't give it. results: as ols or a panel estimator gives them."""
+    f = wald_f(*results.data, results.se, results.groups, results.left, restrictions, values, results.keep)
+    if isinstance(f, str):
+        return {"kind": f, "unavailable": no_f(test, results.se, f)}
+    return {"statistic": f, "p": float(stats.f.sf(f, len(restrictions), inference_df(results)))}
 
 
 def wald(
@@ -313,28 +241,29 @@ def wald(
     restrictions: np.ndarray,
     values: np.ndarray | None = None,
     *,
-    groups: np.ndarray | None = None,
+    test: str = "joint",
 ) -> dict:
-    """The Wald F of a test the user asks for, as _wald gives it. groups: as too_few_clusters takes them.
-    Raises EngineError("too-few-clusters") where they are, and "bad-request" when there is no F for any other
-    reason."""
-    if too_few_clusters(results.model.exog, restrictions, groups):
-        names = [results.model.exog_names[i] for i in np.flatnonzero(restrictions.any(axis=0))]
-        raise EngineError(
-            "too-few-clusters",
-            f"{listed(names)} vary in too few of the groups the SEs are clustered by to be tested together, as when "
-            "several dummies are 1 for the same two units only, so the F statistic would mean nothing. Test fewer of "
-            "them together, or use classical SEs.",
-        )
-    test = _wald(results, restrictions, values)
-    if test is None:
-        raise EngineError(
-            "bad-request",
-            f"The outcome or these terms vary too little for {results.se} SEs to test them together, as when the "
-            "outcome is the same for everyone in two of the groups dummies mark. Test fewer of them together, leave "
-            "some out, or pick another SE type.",
-        )
-    return test
+    """The Wald F of a test the user asks for, as _wald gives it. Raises EngineError("no-test") when there is none."""
+    f = _wald(results, restrictions, values, test)
+    if "unavailable" in f:
+        raise EngineError("no-test", f["unavailable"])
+    return f
+
+
+def _overall_f(f: Fit, se: str, slopes: np.ndarray) -> dict:
+    """The Wald F of every slope under the model's SEs, with the classical and HC3 ones beside it. In place of any the
+    data can't give, why; without the model's own there is no other."""
+    overall = _wald(f.model, slopes, test="overall")
+    if "unavailable" in overall:
+        return overall
+    return {
+        "stat": overall["statistic"],
+        "p": overall["p"],
+        "df": [len(slopes), inference_df(f.model)],
+        "robust": se != "classical",
+        "classical": _wald(f.classical, slopes, test="overall"),
+        **({"hc3": _wald(f.hc3, slopes, test="overall")} if f.hc3 is not None else {}),
+    }
 
 
 def _column(results: RegressionResultsWrapper, term: str) -> dict:
@@ -489,31 +418,6 @@ def estimate(
         **results_table(f, frame, spec, focus=focus, recipes=recipes, columns=columns),
         "r2": float(f.model.rsquared),
         "adjR2": float(f.model.rsquared_adj),
-    }
-
-
-def _overall_f(f: Fit, se: str, slopes: np.ndarray) -> dict:
-    """The Wald F of every slope under the model's SEs, with the classical and HC3 ones beside it. In place of any the
-    data can't give, why; without the model's own there is no other."""
-
-    def none(kind: str, se: str) -> dict:
-        return {"kind": kind, "unavailable": NO_OVERALL_F[kind].format(se=se)}
-
-    def under(results: RegressionResultsWrapper) -> dict:
-        return _wald(results, slopes) or none("too-little-variation", results.se)
-
-    if too_few_clusters(f.model.model.exog, slopes, f.sample.groups if se == "cluster" else None):
-        return none("too-few-clusters", se)
-    overall = under(f.model)
-    if "unavailable" in overall:
-        return overall
-    return {
-        "stat": overall["statistic"],
-        "p": overall["p"],
-        "df": [len(slopes), inference_df(f.model)],
-        "robust": se != "classical",
-        "classical": under(f.classical),
-        **({"hc3": under(f.hc3)} if f.hc3 is not None else {}),
     }
 
 

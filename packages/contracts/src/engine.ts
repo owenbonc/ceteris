@@ -189,11 +189,9 @@ const extraGap = z.strictObject({ term: name, of: name, at: name });
 // The exact percentage change is beyond what a number holds, so the effect is in log points of the outcome (5.7).
 const percentTooLarge = z.literal(true).optional();
 
-// A clustered F of terms that vary in too few clusters to be tested together: no number the engine can stand behind.
-const tooFewClusters = z.literal('too-few-clusters');
 // In place of an overall F the engine can't stand behind, why: too few clusters, or an outcome or regressors that don't
 // vary enough for the SEs it is made with to test every slope together.
-const noF = z.strictObject({ kind: z.union([tooFewClusters, z.literal('too-little-variation')]), unavailable: name });
+const noF = z.strictObject({ kind: z.enum(['too-few-clusters', 'too-little-variation']), unavailable: name });
 const besideF = z.union([statP, noF]).optional();
 
 export const estimateResult = z.strictObject({
@@ -242,7 +240,7 @@ export const estimateResult = z.strictObject({
   .refine((r) => r.estimator !== 'ols' || r.r2 !== undefined, 'r2 comes with every OLS result');
 export type EstimateResult = z.infer<typeof estimateResult>;
 
-export const testResult = z.strictObject({
+const answeredTest = z.strictObject({
   test: testKind,
   statistic: z.number(),
   df: z.array(z.number()).optional(),
@@ -263,6 +261,8 @@ export const testResult = z.strictObject({
   // significant: the test rejects its null at 5 percent.
   conclusion,
 }).refine((t) => (t.test === 'hausman') === (t.textbook !== undefined), 'textbook comes with the hausman test, and only it');
+// unavailable: why the data can't give the test (section 8), which the bridge holds from the engine's no-test refusal.
+export const testResult = z.union([answeredTest, z.strictObject({ test: testKind, unavailable: name })]);
 export type TestResult = z.infer<typeof testResult>;
 
 const withCi = z.strictObject({
@@ -362,7 +362,7 @@ export const requests = {
   },
   // recipes: the minimum detectable effect reads a loaded column by its recipe, like the helpers.
   estimate: { payload: z.strictObject({ ...keyed, focus: name, recipes }), result: estimateResult },
-  runTest: { payload: z.strictObject({ ...keyed, test: testRequest }), result: testResult },
+  runTest: { payload: z.strictObject({ ...keyed, test: testRequest }), result: answeredTest },
   // recipes: the helpers read a loaded column by its recipe, like the same recipe built in Model (5.5).
   helper: { payload: z.strictObject({ ...keyed, helper: helperRequest, recipes }), result: helperResult },
   diagnose: { payload: z.strictObject({ key: frameKey, spec: modelSpec }), result: diagnoseResult },
@@ -377,6 +377,8 @@ export type Result<T extends RequestType> = z.infer<Requests[T]['result']>;
 /** What the engine answers instead of a result: a kind the caller can branch on and a plain-English message. */
 export const engineError = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('bad-request'), message: name }),
+  // The data can't give the test asked for under these SEs; the message says why. The bridge holds it as the test's result.
+  z.strictObject({ kind: z.literal('no-test'), message: name }),
   // The engine no longer holds the dataset or pipeline a request names; the client re-sends it and retries once.
   z.strictObject({ kind: z.literal('missing-dataset'), message: name }),
   z.strictObject({ kind: z.literal('missing-pipeline'), message: name }),
@@ -387,7 +389,6 @@ export const engineError = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('never-changes'), message: name, terms: z.array(name).min(1) }),
   // The Hausman test has no coefficient that both estimators estimate.
   z.strictObject({ kind: z.literal('nothing-to-compare'), message: name }),
-  z.strictObject({ kind: tooFewClusters, message: name }),
   // A panel's time column holds something other than whole numbers or dates.
   z.strictObject({ kind: z.literal('not-a-time'), message: name, column: name }),
   z.strictObject({ kind: z.literal('log-nonpositive'), message: name, column: name, rows: z.int().positive() }),
