@@ -258,8 +258,9 @@ export class Bridge {
   }
 
   /**
-   * A run's test. One the data can't give answers with the engine's reason, and so does a bad request among those the
-   * run lists already, so neither stops its run from estimating, opening or being reported (section 8).
+   * A run's test. One the data can't give answers with the engine's reason, and so does a bad request or a Hausman test
+   * with nothing to compare among those the run lists already, so none stops its run from estimating, opening or being
+   * reported (section 8).
    */
   async #runTest(context: RunContext, test: TestRequest, listed: boolean): Promise<TestResult> {
     try {
