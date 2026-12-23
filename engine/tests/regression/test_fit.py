@@ -185,6 +185,14 @@ def slopes_and_level(name: str, script: dict, y: np.ndarray, *regressors: np.nda
     return given["combined"](given["ols"](y, x, "HC1", None), np.eye(x.shape[1]))[0]
 
 
+def slope(name: str, script: dict, y: np.ndarray, *regressors: np.ndarray) -> tuple[float, float | None]:
+    """The first regressor's estimate and its HC1 SE, None when the data can't give one."""
+    given = script if name == "script" else {"ols": ols, "combined": combined}
+    x = np.column_stack([np.ones(len(y)), *regressors])
+    (estimate,), (se,), (told,) = given["combined"](given["ols"](y, x, "HC1", None), np.eye(1, x.shape[1], k=1))
+    return float(estimate), float(se) if told else None
+
+
 @pytest.mark.parametrize("name", ["engine", "script"])
 def test_a_difference_a_double_can_hold_is_given_and_one_under_its_rounding_is_zero(script, name):
     """Two groups of 100, each row as far above its group's mean as the next is below."""
@@ -210,6 +218,30 @@ def test_an_estimate_of_exactly_zero_is_given_as_zero_on_200_000_rows_and_beside
         y = x + rng.integers(1, 8, 100).repeat(2) * np.tile([0.25, -0.25], 100)
         level, slope, other = slopes_and_level(name, script, y, x, copy)
         assert (level, other) == (0, 0) and slope == pytest.approx(1, abs=1e-3)  # its SE is about 1e5
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_an_estimate_three_ses_from_zero_is_never_given_as_zero_however_far_another_group_spreads(script, name):
+    """A million rows in three groups with SDs of 1, 1 and 3e8, each row as far above its group's mean as the next is
+    below."""
+    each = 333_334
+    group, sign = np.repeat(np.arange(3), each), np.tile([1.0, -1.0], 3 * each // 2)
+    se = (2 / each * 3 * each / (3 * each - 3)) ** 0.5
+    y = np.where(group == 2, 3e8, 1) * sign + np.where(group == 1, 3 * se, 0)
+    estimate, given = slope(name, script, y, (group == 1) * 1.0, (group == 2) * 1.0)
+    assert (estimate, given) == (pytest.approx(3 * se, abs=TOLERANCE * se), pytest.approx(se, rel=TOLERANCE))
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_near_copys_real_estimates_are_never_given_as_zero(script, name):
+    rng = np.random.default_rng(5)
+    x = rng.normal(size=200)
+    x = np.column_stack([x, x + 1e-10 * rng.normal(size=200)])
+    y = x[:, 0] + 0.001 * rng.normal(size=200)
+    exact = Exact(Design("copy", y, x, np.arange(200), np.eye(2, 3, k=1), np.zeros(2), 1.0))
+    found, ses = slopes_and_level(name, script, y, *x.T)[1:], np.sqrt(exact.variances("classical").astype(float))
+    assert np.abs(found).min() > 1e5
+    assert found == pytest.approx(exact.estimates().astype(float), abs=TOLERANCE * ses.min())
 
 
 def test_a_sound_se_inside_the_envelope_is_never_left_out(answers):

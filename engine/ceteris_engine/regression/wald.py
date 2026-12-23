@@ -153,11 +153,13 @@ def combined(fit: Ols, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.
     given = np.array([sound(fit, unit[:, [i]], least) for i, least in enumerate(smallest)]) | ~np.isfinite(ses)
     estimates = turned.T @ fit.effects + weights[:, 0] * fit.level
     # An estimate that is exactly zero is computed as rounding, whose sign means nothing: up to about eight times this
-    # measure over two thousand rows and fifty times over a million (measured in Pyodide). Below a hundred times it, an
-    # estimate is given as 0. The smallest real one seen inside sound's envelope was over a thousand times that cut, but
-    # for effects built to be next to nothing; far outside the envelope a near copy's can be given as 0.
+    # measure over two thousand rows and fifty times over a million (measured in Pyodide). A real one can be as small
+    # beside an outcome this long, but not beside its SE too, or the classical one where the data can't give its own:
+    # below a hundred-thousandth of that it moves no p by more than 1e-5.
     rounding = np.finfo(float).eps * (fit.condition + np.sqrt(len(fit.x))) * fit.length * lengths
-    return np.where(np.abs(estimates) < 100 * rounding, 0, estimates), ses, given
+    classical = np.linalg.norm(fit.residuals) / np.sqrt(np.subtract(*fit.x.shape)) * lengths
+    least = np.minimum(100 * rounding, 1e-5 * np.where(given, ses, classical))
+    return np.where(np.abs(estimates) < least, 0, estimates), ses, given
 
 
 def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None) -> float | None:
