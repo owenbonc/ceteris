@@ -212,7 +212,8 @@ function CheckStep({
       }
       case 'mlr2': {
         if (status('mlr2') === 'reasoned') return 'Reasoned through';
-        const lost = Object.entries(view?.rowsLost ?? {}).filter(([, n]) => n > 0);
+        if (!view) return '';
+        const lost = Object.entries(view.rowsLost).filter(([, n]) => n > 0);
         return lost.length === 0 ? 'No rows lost to missing values' : `Rows lost to missing ${lost.map(([v]) => v).join(', ')}`;
       }
       case 'mlr4':

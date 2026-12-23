@@ -1073,6 +1073,27 @@ describe('Check', () => {
     });
   });
 
+  test("MLR.2's row says nothing about rows lost before the run's view arrives, or after it fails", async () => {
+    const threadId = await ready();
+    let failView: () => void = () => undefined;
+    vi.spyOn(store.actions, 'runView').mockReturnValue(
+      new Promise((_, reject) => {
+        failView = () => {
+          reject(new Error('The engine stopped.'));
+        };
+      }),
+    );
+    show(threadId);
+    const found = () => row('MLR.2 Random').querySelector('.check-found');
+    expect(found()?.textContent).toBe('');
+    expect(found()?.querySelector('.skeleton')).not.toBeNull();
+    act(failView);
+    await waitFor(() => {
+      expect(found()?.querySelector('.skeleton')).toBeNull();
+    });
+    expect(found()?.textContent).toBe('');
+  });
+
   test('5.6: a drawn diagram says it is an illustration; a plot of the run’s residuals does not', async () => {
     show(await ready());
     await settled();
