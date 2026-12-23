@@ -58,8 +58,9 @@ def wald_f(
     root = np.linalg.qr(scores, mode="r")
     smallest = np.linalg.svd(root, compute_uv=False)[-1]
     # Rounding moves the F by about this share: a double's precision, times the regressors' condition number, times the
-    # outcome's length over the smallest SE. Above 1e-6 there is no F. It is always there while the condition number
-    # times the ratio of the outcome's SD to the smallest residual SD is under 1e7.
+    # outcome's length over the smallest SE. Above 1e-6 there is no F, so any F given is within 1e-5 of the exact one.
+    # An F that exists is always given while the condition number times the ratio of the outcome's SD to the smallest
+    # residual SD is under 1e7.
     rounding = np.finfo(float).eps * condition * np.linalg.norm(y)
     if not rounding < 1e-6 * smallest:
         return None
@@ -106,11 +107,11 @@ def no_f(test: str, se: str) -> str:
             f"With the square and cube of the fitted values in the model, too little variation is left for {name} SEs "
             "to test the two, as when one row alone decides a term or the model then fits the outcome exactly."
         )
-    examples = {
-        "classical": "one term is almost an exact combination of others",
-        "cluster": "several dummies are 1 for the same few clusters only",
-    }
-    example = examples.get(se, "the outcome is the same for everyone in two of the groups dummies mark")
+    example = "one term is almost an exact combination of others"
+    if se == "cluster":
+        example = f"several dummies are 1 for the same few clusters only, or {example}"
+    elif se != "classical":
+        example = f"the outcome is the same for everyone in two of the groups dummies mark, or {example}"
     if test == "overall":
         return (
             f"There is no overall F under {name} SEs: the outcome or some regressors don't vary enough to test all the "

@@ -47,6 +47,8 @@ def engine_f(case: Judged) -> float | None:
     except EngineError as refused:
         assert refused.kind == "no-test"
         return None
+    except np.linalg.LinAlgError:
+        return np.nan  # a rule that breaks on infinite scores gave an undefined F
 
 
 def _exog(design: Design) -> np.ndarray:
@@ -70,7 +72,10 @@ def answers(request, judged) -> list[tuple[Judged, float | None]]:
 
     def script_f(case: Judged) -> float | None:
         d = case.design
-        result = script["wald_if_any"](script["ols"](d.y, _exog(d), case.se, d.groups), d.restrictions, d.values)
+        try:
+            result = script["wald_if_any"](script["ols"](d.y, _exog(d), case.se, d.groups), d.restrictions, d.values)
+        except np.linalg.LinAlgError:
+            return np.nan
         return result and result["statistic"]
 
     return [(case, script_f(case)) for case in judged]
@@ -157,9 +162,9 @@ def test_two_groups_of_one_outcome_each_give_no_f_beside_groups_whose_sds_differ
 @pytest.mark.parametrize(
     ("se", "name", "example"),
     [
-        ("classical", "classical", "one term is almost an exact combination of others"),
-        ("cluster", "clustered", "several dummies are 1 for the same few clusters only"),
-        ("HC3", "HC3", "the outcome is the same for everyone in two of the groups dummies mark"),
+        ("classical", "classical", ""),
+        ("cluster", "clustered", "several dummies are 1 for the same few clusters only, or "),
+        ("HC3", "HC3", "the outcome is the same for everyone in two of the groups dummies mark, or "),
     ],
 )
 def test_the_reason_names_the_ses_as_the_app_does_and_suggests_nothing(se, name, example):
@@ -171,5 +176,6 @@ def test_the_reason_names_the_ses_as_the_app_does_and_suggests_nothing(se, name,
         wald(ols(a + rng.normal(size=60), x, se, np.arange(60) // 3), np.eye(3)[1:])
     assert raised.value.kind == "no-test"
     assert raised.value.message == (
-        f"The outcome or these terms vary too little for {name} SEs to test them, as when {example}."
+        f"The outcome or these terms vary too little for {name} SEs to test them, as when {example}one term is almost "
+        "an exact combination of others."
     )
