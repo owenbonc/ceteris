@@ -358,6 +358,14 @@ def test_a_regressor_that_restates_the_outcome_is_refused(wage, restated):
     assert raised.value.kind == "bad-request"
 
 
+def refusal(frame: pd.DataFrame, model: dict, focus: str) -> str | None:
+    try:
+        estimate(frame, model, focus=focus, small_sample=False)
+    except EngineError as error:
+        return error.message
+    return None
+
+
 def test_an_outcome_restated_in_single_precision_is_refused_and_one_nearly_explained_is_estimated(wage):
     """A Stata float keeps about 7 digits, so the restated outcome leaves about 1e-13 of the variation unexplained."""
     dollars = wage.wage + 50
@@ -367,7 +375,9 @@ def test_an_outcome_restated_in_single_precision_is_refused_and_one_nearly_expla
         estimate(restated, model, focus="educ", small_sample=False)
     noise = np.random.default_rng(1).normal(size=len(wage))
     near = wage.assign(near=wage.wage + 5e-6 * noise)
-    result = estimate(near, model | {"outcome": "near", "regressors": ["wage"]}, focus="wage", small_sample=False)
+    nearly = model | {"outcome": "near", "regressors": ["wage"]}
+    assert refusal(near, nearly, "wage") is None
+    result = estimate(near, nearly, focus="wage", small_sample=False)
     assert 1e-12 < 1 - result["r2"] < 1e-10
     # What wage leaves unexplained is the noise.
     reference = native(wage.assign(noise=5e-6 * noise), "noise", ["wage"], "HC1")
@@ -380,6 +390,7 @@ def test_a_row_of_leverage_just_under_1_leaves_its_slope_estimated():
     model = {"outcome": "y", "regressors": ["x"], "se": "HC3"}
     fitted = native(frame, "y", ["x"], "HC3")
     assert 1e-6 < 1 - fitted.get_influence().hat_matrix_diag.max() < 1e-5
+    assert refusal(frame, model, "x") is None
     result = coefs(estimate(frame, model, focus="x", small_sample=False))["x"]
     assert [result["estimate"], result["se"]] == pytest.approx([fitted.params["x"], fitted.bse["x"]], rel=1e-6)
 
