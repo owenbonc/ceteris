@@ -469,6 +469,15 @@ def test_a_row_without_which_the_model_fits_exactly_is_refused_by_the_number_the
     assert both == reason.format("any one of rows 1,500 and 1,502")
 
 
+def test_a_row_without_which_rounding_hides_the_misfit_is_never_said_to_leave_an_exact_fit():
+    frame, model = exact_but_for(7)
+    frame["y"] += 1e-10 * np.random.default_rng(1).normal(size=len(frame))
+    assert no_influence(frame, model) == (
+        f"{NEEDS}Without row 8, rounding leaves it unsure how far the model is from fitting every other row exactly, "
+        "so that standard deviation would be a guess."
+    )
+
+
 def test_with_one_degree_of_freedom_the_model_fits_exactly_without_any_row():
     rng = np.random.default_rng(3)
     frame = pd.DataFrame(rng.normal(size=(5, 3)), columns=["y", "a", "b"])
