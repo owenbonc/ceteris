@@ -21,6 +21,8 @@ ENVELOPE = 1e7
 # With those too, it is given whenever Exact.f_difficulty is below this: that counts that an SE then stands for a
 # residual SD far below the rows' own.
 FULL_ENVELOPE = 8e8
+# And from here it is left out, as rounding could move it by more than TOLERANCE.
+REFUSED_FROM = 2e9
 # HC2 and HC3 divide by 1 less a row's leverage, and rounding grows with that. Inside ENVELOPE one of theirs that exists
 # may be left out once Leaning.leans passes this.
 LEANING_ENVELOPE = 9e9
@@ -103,7 +105,9 @@ def test_a_sound_f_inside_the_envelope_is_never_left_out(answers):
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_with_few_clusters_every_f_is_the_exact_one_and_one_inside_the_full_envelope_is_never_left_out(script, name):
+def test_with_few_clusters_every_f_is_the_exact_one_and_given_inside_the_full_envelope_and_not_far_past_it(
+    script, name
+):
     given = script if name == "script" else {"ols": ols, "wald_f": wald_f}
     wrong, refused = [], 0
     for design in few_cluster_designs(500):
@@ -112,7 +116,8 @@ def test_with_few_clusters_every_f_is_the_exact_one_and_one_inside_the_full_enve
         f, exact_f = given["wald_f"](fit, design.restrictions, design.values), exact.f("cluster")
         difficulty = exact.f_difficulty("cluster", design)
         refused += f is None
-        if difficulty < FULL_ENVELOPE if f is None else abs(f - exact_f) > TOLERANCE * max(exact_f, 1):
+        off = f is not None and abs(f - exact_f) > TOLERANCE * max(exact_f, 1)
+        if off or (difficulty < FULL_ENVELOPE if f is None else difficulty > REFUSED_FROM):
             wrong.append((f, exact_f, difficulty, design.difficulty))
     assert 20 < refused < 480
     assert not wrong, (len(wrong), wrong[:3])

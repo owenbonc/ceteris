@@ -351,7 +351,6 @@ def test_a_model_with_nearly_as_many_terms_as_rows_is_not_fitted_again_for_each(
 
 
 def test_a_large_sample_is_never_fitted_again_row_by_row():
-    """A typo in one row's outcome is one more fit."""
     rng = np.random.default_rng(1)
     x = rng.normal(size=(60_000, 5))
     y = x.sum(axis=1) + rng.normal(size=60_000)
