@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { robustnessSummary, type Judged } from './robustness';
 
-// p and the conclusion as the engine gives them together: the summary reads only the conclusion and the sign.
 const coef = (estimate: number, p: number, significant: boolean, ownSignificant = significant, se: Judged['se'] = 'HC1'): Judged => ({
   se,
   coef: { state: 'shown', term: 'educ', estimate, se: 0.01, classicalSe: 0.01, t: 2, p, ci: [0, 1], ownSignificant, conclusion: { significant, borderline: significant !== ownSignificant } },

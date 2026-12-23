@@ -308,7 +308,6 @@ describe('engine messages', () => {
     expect(takes({ ...kept, ...none, conclusion: decided })).toBe(false);
     expect(takes({ ...kept, ...own, hc3: none, conclusion: decided })).toBe(false);
     expect(takes({ ...educ, ...none })).toBe(false);
-    // Each number made from the SE goes with it.
     for (const number of [{ se }, { t }, { p }, { ci }, { ownSignificant }]) expect(takes({ ...kept, ...none, ...number })).toBe(false);
     expect(takes({ ...kept, unavailable: '' })).toBe(false);
     expect(takes({ ...kept })).toBe(false);

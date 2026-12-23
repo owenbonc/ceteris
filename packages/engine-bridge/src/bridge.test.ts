@@ -1232,10 +1232,16 @@ describe('a helper the engine refuses', () => {
     await expect(bridge.helper(makeProject([makeRun('A')]), 'A', { kind: 'quadratic', term: 'exper', square: 'expersq' })).rejects.toThrow(why);
   });
 
-  it('still fails when the engine itself failed or was cancelled', async () => {
-    for (const kind of ['internal', 'cancelled'] as const) {
-      const { bridge } = setup({ refuse: () => ({ kind, message: 'The engine stopped.' }) });
-      await expect(bridge.helper(makeProject([makeRun('A')]), 'A', square)).rejects.toThrow('The engine stopped.');
-    }
+  it.each([
+    { kind: 'internal', message: 'The engine stopped.' },
+    { kind: 'cancelled', message: 'The engine stopped.' },
+    { kind: 'missing-dataset', message: 'The engine stopped.' },
+    { kind: 'missing-pipeline', message: 'The engine stopped.' },
+  ] as const)('rule 5 hides no failure of the engine itself ($kind): a hidden helper and a hidden test still fail', async (failure) => {
+    const { bridge } = setup({ refuse: () => failure });
+    const smaller = makeRun('S', { spec: { regressors: [...builtFromEduc.filter((t) => t !== 'educsq100'), ...others] } });
+    const project = makeProject([makeRun('A'), smaller]);
+    await expect(bridge.helper(project, 'A', square)).rejects.toThrow('The engine stopped.');
+    await expect(bridge.test(project, 'A', nested(smaller))).rejects.toThrow('The engine stopped.');
   });
 });

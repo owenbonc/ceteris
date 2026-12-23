@@ -49,7 +49,6 @@ async function estimandData(project: Project, thread: Thread): Promise<EstimandD
       try {
         return [{ request, view: await actions.runHelper(locked.id, request) }];
       } catch (error) {
-        // A reading the engine refuses is left out with its reason; a failure of the engine itself still stops the report.
         if (!(error instanceof EngineError) || error.failure.kind !== 'bad-request') throw error;
         refused.push({ term: request.term, why: error.message });
         return [];

@@ -841,6 +841,17 @@ describe('Report', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Export HTML' }).disabled).toBe(false);
   });
 
+  test('a reading that fails in the engine itself still stops the report, and says so', async () => {
+    square = { kind: 'internal', message: 'The engine stopped.' };
+    const threadId = await ready();
+    await store.actions.lock(threadId, await run(threadId, ['educ', 'educsq']), []);
+    const Failure = () => <p>{store.useFailure()}</p>;
+    render(wrap(threadId, [<views.Report key="report" threadId={threadId} />, <Failure key="failure" />]));
+    await screen.findByText(/The engine stopped\./);
+    expect(screen.queryByRole('heading', { name: 'Every model estimated' })).toBeNull();
+    expect(screen.getByText('The engine stopped.')).toBeTruthy();
+  });
+
   test('an estimand created after a look reads exploratory, naming the result seen', async () => {
     const threadId = await ready();
     await store.actions.lock(threadId, await run(threadId, ['educ', 'exper']), []);
