@@ -223,7 +223,9 @@ def _influence(s: Sample) -> _Influence:
             f"{needs}The model has {k} coefficients and {n} rows, so without any one row it fits the others exactly, "
             "and there is no such standard deviation.",
         )
-    corrected, _ = _corrected(fit, y, np.linalg.norm(fit.residuals))
+    # Cook's distance divides a residual's rounding by what the row's leverage leaves of 1, but for rows fitted without.
+    least = (1 - fit.leverage).min(initial=1, where=1 - fit.leverage >= REFIT)
+    corrected, _ = _corrected(fit, y, least * np.linalg.norm(fit.residuals))
     residuals, spare = corrected.residuals, 1 - corrected.leverage
     ssr = residuals @ residuals
     gaps = residuals / spare  # each row's outcome less what the model fitted without the row gives it

@@ -284,13 +284,18 @@ def test_however_near_the_copies_every_rows_numbers_are_the_exact_ones():
     assert not wrong, (len(wrong), seen, wrong[:5])
 
 
-def test_the_plotted_residuals_agree_with_cooks_distance_beside_copies_1e_11_apart():
-    """13 rows whose outcome rests on what sets the copy apart."""
+def thirteen_rows() -> tuple[np.ndarray, np.ndarray]:
+    """An outcome that rests on what sets a copy apart from the other regressor, by 1.4e-11 at most."""
     rng = np.random.default_rng([31, 1])
     for _ in range(579):
         a, b, errors = rng.normal(size=(3, int(rng.integers(10, 80))))
         y = a + rng.choice([0, 1]) * b * 10 ** rng.uniform(-3, 3) + errors
         x = np.column_stack([a, a + 10 ** rng.uniform(-12, -3) * b])
+    return y, x
+
+
+def test_the_plotted_residuals_agree_with_cooks_distance_however_near_the_copies():
+    y, x = thirteen_rows()
     fit, _ = exact(y, x)
     result = answer(y, x)
     assert isinstance(result, dict), result
@@ -324,6 +329,22 @@ def test_a_cooks_distance_is_the_exact_one_however_small_the_rows_residual(far, 
             wrong.append((seed, off.max()))
     assert seen > 500
     assert not wrong, (len(wrong), seen, wrong[:5])
+
+
+def test_a_cooks_distance_is_the_exact_one_beside_a_leverage_just_short_of_a_refit():
+    """Row 5 tells two near copies apart, whose rounding is just under CORRECT times the residuals' length. Cook's
+    distance divides that by what the leverage leaves of 1."""
+    rng = np.random.default_rng([77, 5171, 3])
+    n = int(rng.integers(10, 80))
+    (a, b, errors), others = rng.normal(size=(3, n)), np.arange(n) != 4
+    b[4] = np.sqrt((b[others] ** 2).sum() / 10 ** rng.uniform(-3, -2))
+    y, known = a + errors, np.column_stack([np.ones(n), a, b])
+    y[4] = known[4] @ np.linalg.lstsq(known[others], y[others])[0] + rng.uniform(0.5, 5)
+    x = np.column_stack([a, a + b / np.linalg.norm(b) * np.sqrt(n) / 10 ** rng.uniform(6.8, 7.8)])
+    result, (cooks, _) = answer(y, x), exact(y, x)[0].influence()
+    assert isinstance(result, dict), result
+    assert result["leverage"][4] == pytest.approx(0.998572, abs=1e-6)
+    assert np.abs(result["cooks"] - cooks).max() <= TOLERANCE
 
 
 @pytest.mark.parametrize(
@@ -412,17 +433,23 @@ def test_a_large_sample_is_never_fitted_again_row_by_row():
     assert time.process_time() - began < 5
 
 
-@pytest.mark.parametrize(("far", "size"), [(0, 1e-5), (1, 1e-5), (3, 1e-3)])
-def test_a_fit_whose_rounding_never_shows_is_not_corrected(monkeypatch, far, size):
-    """Correcting it takes an exact product for every row and term: seconds on a large model, and again for each row far
-    out. The far-out row's own product is one row's. size: how far apart two near copies are."""
-    corrected = []
+@pytest.fixture
+def corrected(monkeypatch) -> list[int]:
+    """How many rows each exact product so far was taken for."""
+    rows = []
 
     def missed(x, *rest):
-        corrected.append(len(x))
+        rows.append(len(x))
         return _missed(x, *rest)
 
     monkeypatch.setattr("ceteris_engine.regression.diagnose._missed", missed)
+    return rows
+
+
+@pytest.mark.parametrize(("far", "size"), [(0, 1e-5), (1, 1e-5), (3, 1e-3)])
+def test_a_fit_whose_rounding_never_shows_is_not_corrected(corrected, far, size):
+    """Correcting it takes an exact product for every row and term: seconds on a large model, and again for each row far
+    out. The far-out row's own product is one row's. size: how far apart two near copies are."""
     rng = np.random.default_rng(1)
     x = rng.normal(size=(500, 4))
     x[:, 1] = x[:, 0] + size * x[:, 1]
@@ -431,3 +458,16 @@ def test_a_fit_whose_rounding_never_shows_is_not_corrected(monkeypatch, far, siz
     y[0] += 1e6 * (far > 0)
     assert isinstance(answer(y, x), dict)
     assert corrected == [1] * far
+
+
+@pytest.mark.parametrize(("size", "rows"), [(3e-5, []), (3e-6, [500])])
+def test_beside_a_leverage_of_99_percent_a_fit_is_corrected_from_a_hundredth_of_the_rounding(corrected, size, rows):
+    """A third of the cut, and three times it."""
+    rng = np.random.default_rng(1)
+    x = rng.normal(size=(500, 4))
+    x[:, 1] = x[:, 0] + size * x[:, 1]
+    x[3, 3] = 222
+    result = answer(x[:, :3].sum(axis=1) + rng.normal(size=500), x)
+    assert isinstance(result, dict), result
+    assert max(result["leverage"]) == pytest.approx(0.99, abs=1e-3)
+    assert corrected == rows
