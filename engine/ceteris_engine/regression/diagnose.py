@@ -167,6 +167,7 @@ class _Without(NamedTuple):
     spare: float  # 1 less the row's leverage in the fit to every row
     ssr: float
     rounding: float  # about how far rounding moves the residuals' length
+    typed: float  # the same of the outcome as typed, which at its level is no exact double
 
 
 def _without(x: np.ndarray, y: np.ndarray, row: int) -> _Without:
@@ -187,6 +188,7 @@ def _without(x: np.ndarray, y: np.ndarray, row: int) -> _Without:
         spare=1 / (1 + own @ own),
         ssr=residuals @ residuals,
         rounding=np.finfo(float).eps * fit.length,
+        typed=np.finfo(float).eps * abs(fit.level) * np.sqrt(len(outcome)),
     )
 
 
@@ -219,11 +221,11 @@ def _influence(s: Sample) -> _Influence:
         without = _without(fit.x, y, i)
         gaps[i], spare[i], ssr_without_row[i] = without.gap, without.spare, without.ssr
         length = np.sqrt(without.ssr)
-        # An exact fit still leaves about sqrt(n) times the rounding. Below 1e6 times it the studentized residual can be
-        # off by more than 1e-5.
-        if length <= 10 * np.sqrt(n) * without.rounding:
+        # An exact fit still leaves about sqrt(n) times the rounding, and up to half of typed. Below 1e6 times the
+        # rounding, or 5e4 times typed, the studentized residual can be off by more than 1e-5.
+        if length <= 10 * (np.sqrt(n) * without.rounding + without.typed):
             exact.append(s.exog.index[i])
-        elif length <= 1e6 * without.rounding:
+        elif length <= 1e6 * without.rounding + 1e5 * without.typed:
             unsure.append(s.exog.index[i])
     if exact or unsure:
         rows = exact or unsure

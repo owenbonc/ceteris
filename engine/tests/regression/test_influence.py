@@ -122,6 +122,70 @@ def all_but_one(rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
     return y, x
 
 
+def leveled(rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """An outcome typed to at most three decimals, at a level of 0 to 1e12, that the model fits exactly or misses by one
+    to 1e4 units of the last decimal, but for a typo in row 6. Last, the outcome in those units, which no double
+    rounds."""
+    n, k, unit = int(10 ** rng.uniform(0.9, 2.8)), int(rng.integers(1, 4)), 10 ** rng.integers(0, 4)
+    x = rng.integers(-2_000, 2_000, (n, k)) / 64
+    misfit = rng.choice([0, 10.0 ** rng.uniform(0, 4)], p=[0.3, 0.7])
+    whole = np.round(rng.choice([0, 1], p=[0.1, 0.9]) * 10.0 ** rng.uniform(0, 12) * unit)
+    whole = whole + x @ (rng.integers(-9, 10, k) * 64) + np.round(misfit * rng.normal(size=n))
+    whole[5] += np.round(max(misfit, 1) * np.sqrt(n) * 10.0 ** rng.uniform(2, 4))
+    return whole / unit, x, whole
+
+
+def test_a_decimal_outcomes_level_never_passes_its_rounding_off_as_a_misfit():
+    """Judged by the decimals as typed. Rounding leaves the other rows' misfit unsure only from a level over 4e10 times
+    its SD, and hides it only from 4e14 times."""
+    rng, wrong, seen = np.random.default_rng(6), [], {"infinite": 0, "given": 0, "unsure": 0}
+    for _ in range(1_000):
+        y, x, whole = leveled(rng)
+        fit, difficulty = exact(whole, x)
+        assert difficulty < ENVELOPE or difficulty == np.inf
+        result, (cooks, studentized) = answer(y, x), fit.influence()
+        if np.isinf(studentized[5]):
+            seen["infinite"] += 1
+            if isinstance(result, dict) or EXACT not in result:
+                wrong.append(("infinite", len(y), abs(y).max(), result if isinstance(result, str) else "given"))
+            continue
+        if isinstance(result, dict):
+            seen["given"] += 1
+            off = max(
+                (np.abs(np.abs(result[name]) - value) / np.maximum(value, 1)).max()
+                for name, value in (("cooks", cooks), ("studentized", studentized))
+            )
+            if not off <= TOLERANCE:
+                wrong.append(("given", len(y), off))
+            continue
+        seen["unsure"] += 1
+        known, others = np.delete(np.column_stack([np.ones(len(y)), x]), 5, axis=0), np.delete(whole, 5)
+        sd = (others - known @ np.linalg.lstsq(known, others)[0]).std()
+        if others.mean() < (4e14 if EXACT in result else 4e10) * sd:
+            wrong.append((result, len(y), others.mean() / sd))
+    assert min(seen.values()) > 20, seen
+    assert not wrong, (len(wrong), seen, wrong[:5])
+
+
+@pytest.mark.parametrize(("rows", "misfit", "refused"), [(40, 0, True), (20_000, 0, True), (40, 1e-3, False)])
+def test_a_typo_beside_an_outcome_of_eight_figures(rows, misfit, refused):
+    """misfit: by how much of the outcome's SD the other rows miss 12,345,678 + 0.1 x, typed to one decimal or, with
+    a misfit, to six."""
+    x = np.arange(1.0, rows + 1)
+    tenths = 123_456_780 + x
+    whole = np.round((tenths + misfit * tenths.std() * np.random.default_rng(1).normal(size=rows)) * 100_000)
+    whole[5] += 3_000_000
+    result, (cooks, studentized) = answer(whole / 1e6, x[:, None]), exact(whole, x[:, None])[0].influence()
+    assert np.isinf(studentized[5]) == refused
+    if refused:
+        assert isinstance(result, str)
+        assert f"Without row 6 {EXACT}" in result
+    else:
+        assert isinstance(result, dict), result
+        assert np.abs(result["studentized"]) == pytest.approx(studentized, rel=TOLERANCE)
+        assert result["cooks"] == pytest.approx(cooks, rel=TOLERANCE)
+
+
 def test_a_studentized_residual_that_is_infinite_is_never_given():
     rng, given, seen = np.random.default_rng(2), [], 0
     for _ in range(300):
