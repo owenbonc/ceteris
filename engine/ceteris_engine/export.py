@@ -45,7 +45,6 @@ from .regression.wald import (
 )
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
-# The engine's fit and its rules, which the script carries as they stand.
 _RULE = [orthonormal, Ols, ols, scored, sound, combined, wald_f, adds, powers_of_fitted, with_powers, white_regressors]
 _RULE += [lm_statistic, no_f, no_se]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.

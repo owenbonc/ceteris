@@ -169,7 +169,6 @@ def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None)
     """The Wald F that restrictions @ coefficients equal values (zeros when None) under fit's SEs, or None when the
     data can't give it."""
     q = len(restrictions)
-    # The F is the same for any restrictions that say the same thing, so it is taken on orthonormal ones.
     turned, mix = np.linalg.qr(solve_triangular(fit.triangle, restrictions.T, trans="T"))
     target = (np.zeros(q) if values is None else values) - restrictions[:, 0] * fit.level
     gap = turned.T @ fit.effects - solve_triangular(mix, target, trans="T")
