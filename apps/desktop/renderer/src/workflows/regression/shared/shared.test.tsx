@@ -324,6 +324,22 @@ describe('TestList', () => {
     expect(page()).not.toContain('educsq');
   });
 
+  test('a test the data can’t give keeps its question and null, naming a nested test’s extra terms, with the reason in place of its numbers', () => {
+    const why = 'These terms vary too little to test them together.';
+    const tests: { request: TestRequest; view: TestView }[] = [
+      { request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: { state: 'shown', test: 'joint', unavailable: why, terms: ['exper', 'tenure'] } },
+      { request: nestedRequest, view: { state: 'shown', test: 'nested', unavailable: why, terms: ['exper', 'tenure'] } },
+      { request: { kind: 'reset' }, view: { state: 'shown', test: 'reset', unavailable: why, terms: [] } },
+    ];
+    render(<TestList tests={tests} seLabel="HC1" binary={new Set()} />);
+    expect(screen.getAllByRole('listitem').map((li) => [...li.children].map((part) => part.textContent))).toEqual([
+      ['Do exper and tenure matter together?', why, 'H0: βexper = βtenure = 0'],
+      ['Test the difference: do exper and tenure matter together?', why, 'H0: βexper = βtenure = 0'],
+      ['Is the functional form right? (RESET)', why, 'H0: βŷ² = βŷ³ = 0'],
+    ]);
+    expect(page()).not.toMatch(/undefined|NaN/);
+  });
+
   test('a test’s SE types come in the results table’s order: the model’s own, HC3, then classical', () => {
     const small = result('joint', { classical: { statistic: 4.1, p: 0.02 }, hc3: { statistic: 3.9, p: 0.021 } });
     render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel="HC1" binary={new Set()} />);

@@ -2,7 +2,7 @@
 // diagnostics and the engine's diagnose result. Each leads with a short line in words; numbers follow, in section 10's
 // formats or to 8 significant digits in the expanded view. A long table scrolls inside itself under its pinned headings,
 // in whole rows.
-import type { DiagnoseResult, RunView, TestKind, TestView } from '@ceteris/contracts';
+import type { DiagnoseResult, RunView, TestView } from '@ceteris/contracts';
 import { Fragment, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Skeleton } from '../../../ui/card';
 import { Teach } from '../../../ui/explain';
@@ -10,11 +10,14 @@ import { formatCount, formatP, formatStat, formatValue } from '../../../ui/forma
 import { InfoLink } from '../../../ui/help';
 import { Table, Td, Th } from '../../../ui/table';
 import { formats, pText, seName, type Precision } from '../shared';
-import { CARDS, rejects, type CardId, type Verdicts } from './cards';
+import { CARDS, TEST_NAMES, verdictsOf, withoutNumbers, type CardId, type Diagnostic, type Tests } from './cards';
 import { testLead, type Ses } from './notes';
 import { Bar, Scatter } from './plots';
 
-export type Tests = Partial<Record<TestKind, TestView>>;
+type Answered = Extract<TestView, { statistic: number }>;
+/** A test's view when it holds numbers. */
+const answered = (test: Tests[Diagnostic]): Answered[] => (test?.state === 'shown' && !('unavailable' in test) ? [test] : []);
+
 export type Evidence = {
   view: RunView | null;
   tests: Tests;
@@ -30,24 +33,15 @@ export const sesOf = (view: RunView): Ses => (view.seType !== 'classical' ? 'rob
 
 /** The engine's full sentences for a card's tests: teaching text, so Detailed only. */
 export function readings(card: CardId, tests: Tests): string[] {
-  return CARDS[card].tests.flatMap((kind) => {
-    const test = tests[kind];
-    return test?.state === 'shown' ? [test.reading] : [];
-  });
+  return CARDS[card].tests.flatMap((kind) => answered(tests[kind]).map((test) => test.reading));
 }
 
 /** A testable card's short lead in words, bold, with the consequence after it. */
 function Lead({ card, tests, view }: { card: 'mlr1' | 'mlr5' | 'mlr6'; tests: Tests; view: RunView }) {
-  const verdicts: Verdicts = {};
-  for (const kind of CARDS[card].tests) {
-    const test = tests[kind];
-    const verdict = test ? rejects(test) : null;
-    if (verdict !== null) verdicts[kind] = verdict;
-  }
-  const reset = tests.reset;
+  const [reset] = answered(tests.reset);
   // Non-breaking spaces, so "p < 0.001" and "n = 517" never part across lines.
-  const strength = reset?.state === 'shown' ? `p ${pText(formatP(reset.p))}, n = ${formatCount(view.n)}`.replace(/ (?=[<=\d])|(?<=[<=]) /g, '\u00a0') : '';
-  const lead = testLead(card, verdicts, sesOf(view), strength);
+  const strength = reset ? `p ${pText(formatP(reset.p))}, n = ${formatCount(view.n)}`.replace(/ (?=[<=\d])|(?<=[<=]) /g, '\u00a0') : '';
+  const lead = testLead(card, verdictsOf(tests), sesOf(view), strength);
   if (!lead) return null;
   return (
     <p className="read">
@@ -68,10 +62,8 @@ function ExpandedReadings({ card, tests }: { card: CardId; tests: Tests }) {
   );
 }
 
-const NAMES: Partial<Record<TestKind, string>> = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White (special form)', jarqueBera: 'Jarque-Bera' };
-
 /** The statistic as it is written: F with its degrees of freedom for RESET, chi-squared for the LM tests and Jarque-Bera. */
-function written(view: Extract<TestView, { state: 'shown' }>, statistic: number, value: (x: number) => string): string {
+function written(view: Answered, statistic: number, value: (x: number) => string): string {
   const df = (view.df ?? []).map((d) => formatCount(d)).join(', ');
   const name = view.test === 'reset' ? 'F' : 'χ²';
   return `${name}${df ? `(${df})` : ''} = ${value(statistic)}`;
@@ -96,54 +88,59 @@ function Waiting() {
 }
 
 /**
- * A diagnostic's statistic under the model's SEs, the classical one beside it and HC3 when it applies.
+ * A diagnostic's statistic under the model's SEs, the classical one beside it and HC3 when it applies; for a test with
+ * no numbers, why, in the table's place.
  * figures: numbers the test is built from, each a row of its own under it.
  */
-function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: TestKind[]; tests: Tests; view: RunView; precision: Precision; figures?: [name: string, value: number][] }) {
+function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Diagnostic[]; tests: Tests; view: RunView; precision: Precision; figures?: [name: string, value: number][] }) {
   const f = formats(precision);
   // Only RESET depends on the SE type; the LM tests and Jarque-Bera need no SEs column.
   const variants = kinds.includes('reset');
-  const shown = kinds.flatMap((kind) => {
-    const test = tests[kind];
-    return test?.state === 'shown' ? [test] : [];
-  });
+  const shown = kinds.flatMap((kind) => answered(tests[kind]).map((test) => ({ name: TEST_NAMES[kind], ...test })));
   return (
     <section className="check-sec">
-      <Table>
-        <thead>
-          <tr>
-            <Th>Test</Th>
-            {variants && <Th>SEs</Th>}
-            <Th num>Statistic</Th>
-            <Th num>p</Th>
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map((t) => {
-            const rows = [
-              { ses: t.test === 'reset' ? seName(view.seType) : '', statistic: t.statistic, p: t.p },
-              ...(t.classical ? [{ ses: 'classical', ...t.classical }] : []),
-              ...(t.hc3 ? [{ ses: 'HC3', ...t.hc3 }] : []),
-            ];
-            return rows.map((v, i) => (
-              <tr key={`${t.test}-${v.ses}`}>
-                <Td>{i === 0 ? NAMES[t.test] : ''}</Td>
-                {variants && <Td>{v.ses}</Td>}
-                <Td num>{written(t, v.statistic, f.stat)}</Td>
-                <Td num>{f.p(v.p)}</Td>
-              </tr>
-            ));
-          })}
-          {figures.map(([name, value]) => (
-            <tr key={name}>
-              <Td>{name}</Td>
-              {variants && <Td />}
-              <Td num>{f.stat(value)}</Td>
-              <Td num />
+      {withoutNumbers(kinds, tests).map(({ lead, why }) => (
+        <p key={lead} className="read">
+          <b>{lead}.</b> {why}
+        </p>
+      ))}
+      {shown.length + figures.length > 0 && (
+        <Table>
+          <thead>
+            <tr>
+              <Th>Test</Th>
+              {variants && <Th>SEs</Th>}
+              <Th num>Statistic</Th>
+              <Th num>p</Th>
             </tr>
-          ))}
-        </tbody>
-      </Table>
+          </thead>
+          <tbody>
+            {shown.map((t) => {
+              const rows = [
+                { ses: t.test === 'reset' ? seName(view.seType) : '', statistic: t.statistic, p: t.p },
+                ...(t.classical ? [{ ses: 'classical', ...t.classical }] : []),
+                ...(t.hc3 ? [{ ses: 'HC3', ...t.hc3 }] : []),
+              ];
+              return rows.map((v, i) => (
+                <tr key={`${t.test}-${v.ses}`}>
+                  <Td>{i === 0 ? t.name : ''}</Td>
+                  {variants && <Td>{v.ses}</Td>}
+                  <Td num>{written(t, v.statistic, f.stat)}</Td>
+                  <Td num>{f.p(v.p)}</Td>
+                </tr>
+              ));
+            })}
+            {figures.map(([name, value]) => (
+              <tr key={name}>
+                <Td>{name}</Td>
+                {variants && <Td />}
+                <Td num>{f.stat(value)}</Td>
+                <Td num />
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
     </section>
   );
 }

@@ -84,7 +84,7 @@ export function helperTerms(helper: HelperRequest): string[] {
 const involves = (terms: string[], hidden: Set<string>) => terms.some((term) => hidden.has(term));
 
 export function testView(terms: string[], state: Visibility, result: TestResult, hidden: Set<string>): TestView {
-  if (state === 'revealed' || !involves(terms, hidden)) return { state: 'shown', ...result };
+  if (state === 'revealed' || !involves(terms, hidden)) return { state: 'shown', ...result, ...('unavailable' in result && { terms }) };
   return { state: 'withheld', test: result.test, terms };
 }
 

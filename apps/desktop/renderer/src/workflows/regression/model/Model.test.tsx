@@ -50,6 +50,8 @@ let focus = 'educ';
 let zeroOne = ['female'];
 // The columns the engine finds are built from the variable of interest row by row, with no recipe recorded (5.1).
 let inferred: string[] = [];
+// While set, why the data can't give any test asked for.
+let noTest: string | null = null;
 const FAILS = { kind: 'bad-request' as const, message: 'Cluster-robust SEs need more clusters than slopes.' };
 const REFUSED = { kind: 'bad-request' as const, message: 'female is the same for every row left.' };
 function engine(type: string, payload: Record<string, unknown>): unknown {
@@ -161,6 +163,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
     case 'builtFromFocus':
       return { built: inferred.filter((name) => !(payload.released as string[]).includes(name)), releasable: [] };
     case 'runTest': {
+      if (noTest) return { failure: { kind: 'no-test', message: noTest } };
       const test = payload.test as TestRequest;
       return {
         test: test.kind,
@@ -265,6 +268,7 @@ beforeEach(async () => {
   writes = 0;
   asked = [];
   held = null;
+  noTest = null;
   vi.stubGlobal('ceteris', fakeMain());
   vi.stubGlobal(
     'ResizeObserver',
@@ -945,6 +949,24 @@ describe('Model', () => {
     gate.resolve(undefined);
     await screen.findByText(/tenure and tenursq matter together/);
     expect(asked.slice(from).filter((a) => a.type === 'runTest')).toHaveLength(1);
+  });
+
+  test('5.5: a specification test the data can’t give is listed with its reason in place of its numbers, and the builder closes', async () => {
+    const threadId = await ready();
+    show(threadId);
+    await add('exper');
+    await add('tenure');
+    await estimate();
+    noTest = 'These terms vary too little to test them together.';
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /Do several terms matter together/ }));
+    const builder = screen.getByRole('dialog', { name: 'New test' });
+    for (const term of ['exper', 'tenure']) await user.click(within(builder).getByRole('button', { name: term }));
+    await user.click(within(builder).getByRole('button', { name: /Run test/ }));
+    const item = (await screen.findByText(noTest)).closest('li');
+    expect(item?.querySelector('b')?.textContent).toBe('Do exper and tenure matter together?');
+    expect(item?.querySelector('table')).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'New test' })).toBeNull();
   });
 
   test('the SE type chip waits while a change is estimated; a failed change leaves the chip and the card on the run shown', async () => {
