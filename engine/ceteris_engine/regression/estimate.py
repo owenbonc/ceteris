@@ -248,12 +248,11 @@ def _wald(results: RegressionResultsWrapper, restrictions: np.ndarray, values: n
 
 
 def wald(results: RegressionResultsWrapper, restrictions: np.ndarray, values: np.ndarray | None = None) -> dict:
-    """The Wald F of a test the user asks for, as _wald gives it. Raises EngineError("bad-request") when there is
-    none."""
+    """The Wald F of a test the user asks for, as _wald gives it. Raises EngineError("no-test") when there is none."""
     test = _wald(results, restrictions, values)
     if test is None:
         raise EngineError(
-            "bad-request",
+            "no-test",
             f"The outcome or these terms vary too little for {results.cov_type} SEs to test them together, as when the "
             "outcome is the same for everyone in two of the groups dummies mark, or several dummies are 1 for the same "
             "two clusters only. Test fewer of them together, leave some out, or pick another SE type.",

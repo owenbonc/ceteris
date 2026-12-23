@@ -284,6 +284,8 @@ export type Result<T extends RequestType> = z.infer<Requests[T]['result']>;
 /** What the engine answers instead of a result: a kind the caller can branch on and a plain-English message. */
 export const engineError = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('bad-request'), message: name }),
+  // The data can't give the test asked for under these SEs; the message says why. The bridge holds it as the test's result.
+  z.strictObject({ kind: z.literal('no-test'), message: name }),
   // The engine no longer holds the dataset or pipeline a request names; the client re-sends it and retries once.
   z.strictObject({ kind: z.literal('missing-dataset'), message: name }),
   z.strictObject({ kind: z.literal('missing-pipeline'), message: name }),

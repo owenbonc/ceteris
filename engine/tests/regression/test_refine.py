@@ -104,7 +104,7 @@ def test_a_joint_f_the_outcome_cannot_give_is_refused_by_its_cause(se, small_sam
     test = {"kind": "joint", "terms": ["r1", "r2", "r3"]}
     with pytest.raises(EngineError, match=r"The outcome or these terms vary too little for HC[13] SEs") as raised:
         restriction_test(frame, spec(se, test["terms"], "union"), test, small_sample=small_sample)
-    assert raised.value.kind == "bad-request"
+    assert raised.value.kind == "no-test"
     two = {"kind": "joint", "terms": ["r1", "r2"]}
     assert restriction_test(frame, spec(se, test["terms"], "union"), two, small_sample=small_sample)["statistic"] > 0
 
