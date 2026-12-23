@@ -360,7 +360,7 @@ function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
 
 /**
  * A ref for the row holding the results table and the tests beside it: the tests go under the table while its columns
- * don't fit beside them (5.7), and its card keeps the height it has beside them (5.5).
+ * don't fit beside them, and its card keeps the height it would have beside them (5.7).
  */
 export function testsUnderWideTable(row: HTMLElement | null) {
   if (!row) return;
@@ -380,8 +380,8 @@ export function testsUnderWideTable(row: HTMLElement | null) {
   fit();
   const resized = new ResizeObserver(fit);
   resized.observe(row);
-  // Under the table the row is as tall as its cards, so only the step says the window's height changed.
-  if (step) resized.observe(step);
+  // Under the table the row is as tall as its cards, so only the step and the cards above say the room changed.
+  if (step) for (const sized of [step, ...step.children]) resized.observe(sized);
   const changed = new MutationObserver(fit);
   changed.observe(row, { childList: true, subtree: true, characterData: true });
   return () => {

@@ -118,7 +118,20 @@ test('a table too wide to sit beside the tests gets the row to itself at 1280, o
     return body.scrollTop;
   });
   expect.soft(scrolled).toBeGreaterThan(0);
-  expect.soft(await page.locator('.step-body').evaluate((body: { scrollTop: number }) => body.scrollTop)).toBe(scrolled);
+  const scrollTop = () => page.locator('.step-body').evaluate((body: { scrollTop: number }) => body.scrollTop);
+  expect.soft(await scrollTop()).toBe(scrolled);
+  // Coming back keeps the place (section 10), though the tests go under the table only once it shows.
+  await step('Check').click();
+  await expect(page.getByRole('button', { name: 'Lock and see result' })).toBeVisible({ timeout: 60_000 });
+  await step('Model').click();
+  await expect(page.locator('.res-card thead').first()).toContainText('[95% conf. interval, HC3]', { timeout: 60_000 });
+  await page.waitForTimeout(300);
+  expect.soft(await scrollTop(), 'the scroll on coming back').toBe(scrolled);
+  // A taller window alone: the table takes the height it would have beside the tests there.
+  const tableHeight = () => page.locator('.res-card').evaluate((card: El) => card.getBoundingClientRect().bottom - card.getBoundingClientRect().top);
+  const before = await tableHeight();
+  await size(1280, 950);
+  expect.soft((await tableHeight()) - before, 'the table in a window 150 taller').toBeCloseTo(150, 0);
   await size(1900, 1000);
   expect.soft(await layout('.res-card'), 'Model at 1900').toEqual({ cutOff: false, tests: 'beside' });
 

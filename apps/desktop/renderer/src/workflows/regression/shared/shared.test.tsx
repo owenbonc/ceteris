@@ -577,19 +577,46 @@ describe('Helpers', () => {
 
 describe('testsUnderWideTable', () => {
   test('5.7: the tests go under the table while its columns don’t fit beside them, and back beside once they do, with no resize', async () => {
-    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-    const row = document.createElement('div');
-    row.innerHTML = '<div><div class="res-scroll"></div></div><div class="model-side"></div>';
-    document.body.append(row);
+    // What each element's change of size sets off.
+    const resized = new Map<Element, () => void>();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly changed: () => void) {}
+        observe(element: Element) {
+          resized.set(element, this.changed);
+        }
+        disconnect() {}
+      },
+    );
+    const step = document.createElement('div');
+    step.className = 'step-body';
+    step.innerHTML = '<div class="above"></div><div class="row"><div><div class="res-scroll"></div></div><div class="model-side"></div></div>';
+    document.body.append(step);
+    const row = step.querySelector('.row') as HTMLElement;
     const scroll = row.querySelector('.res-scroll') as HTMLElement;
     let needs = 900;
+    let beside = 515;
     Object.defineProperty(scroll, 'scrollWidth', { get: () => needs });
     Object.defineProperty(scroll, 'clientWidth', { get: () => 800 });
-    Object.defineProperty(row, 'offsetHeight', { get: () => 515 });
+    Object.defineProperty(row, 'offsetHeight', { get: () => beside });
     const stop = testsUnderWideTable(row);
     expect(row.dataset.stacked).toBe('');
-    // Beside the tests the card has the row's height: under them it keeps it (5.5).
+    // Beside the tests the card has the row's height: under them it keeps it (5.7).
     expect(row.style.getPropertyValue('--beside')).toBe('515px');
+    // Under the table the row's own size says nothing of the room: the window's height and the cards above do.
+    for (const [changed, room] of [[step, 600], [step.querySelector('.above'), 640]] as const) {
+      beside = room;
+      resized.get(changed as Element)?.();
+      expect(row.style.getPropertyValue('--beside')).toBe(`${String(room)}px`);
+    }
+    // A narrow workbench stacks the row by itself, and the table then has the row's width whatever its columns need.
+    row.style.flexDirection = 'column';
+    resized.get(row)?.();
+    expect(row.dataset.stacked).toBeUndefined();
+    row.style.flexDirection = '';
+    resized.get(row)?.();
+    expect(row.dataset.stacked).toBe('');
     needs = 800;
     scroll.append('a column fewer');
     await waitFor(() => {
@@ -600,8 +627,7 @@ describe('testsUnderWideTable', () => {
     scroll.append('a column more');
     await new Promise((done) => setTimeout(done));
     expect(row.dataset.stacked).toBeUndefined();
-    row.remove();
+    step.remove();
     vi.unstubAllGlobals();
   });
 });
-
