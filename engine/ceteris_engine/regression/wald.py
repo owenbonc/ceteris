@@ -130,13 +130,15 @@ def sound(fit: Ols, turned: np.ndarray, smallest: float) -> bool:
         return False
     if fit.se not in ("HC2", "HC3"):
         return True
-    # These divide a row's residual, and the rounding in it, by what its leverage leaves of 1. An SE of exactly 0 then
-    # comes out at many times that rounding, so there is none below a hundred times it. That leaves out none that
-    # exists while the first product above, over 1 less the largest leverage, is under 1e11, and any given is within
-    # 1e-4 of the exact one, or within 1e-5 while it is under 1e10.
-    spare = 1 - fit.leverage
+    # These divide a row's residual by what its leverage leaves of 1, and with it the residual's rounding, which grows
+    # with the rows that a row far out is summed with. The F moves by up to four times the product below over smallest,
+    # and an SE of exactly 0 comes out about as large as that product. From 2e-6 there is no F and no SE, so any given
+    # is within 1e-5 of the exact one. One that exists is given while the condition number plus the root of the number
+    # of rows, times that root and the ratio of SDs above, over 1 less the largest leverage, is under 9e9.
+    n, spare = len(fit.x), 1 - fit.leverage
     carried = np.linalg.norm(fit.basis @ turned, axis=1) / (np.sqrt(spare) if fit.se == "HC2" else spare)
-    return bool(fit.rounding * carried.max() < 0.01 * smallest)
+    rounding = np.finfo(float).eps * (fit.condition + np.sqrt(n)) * fit.length
+    return bool(rounding * carried.max() < 2e-6 * smallest)
 
 
 def combined(
@@ -180,14 +182,13 @@ def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None)
     return float((solve_triangular(root, gap, trans="T") ** 2).sum() / correction / q)
 
 
-def adds(share: float, rounding: float, rows: int, enough: float) -> bool | None:
+def adds(share: float, rounding: float, nothing: float, enough: float) -> bool | None:
     """Whether a column whose new part is this share of its length adds something: it does when that is enough times
-    rounding, which moves the share by about this much. None when rounding leaves it unsure."""
+    rounding, which moves the share by about this much, and doesn't when it is no more than nothing, the most that
+    rounding alone leaves, and rounding is under 1e-6. None when rounding leaves it unsure."""
     if share > enough * rounding:
         return True
-    # The share of a column that adds nothing is rounding alone, which grows with the rows its sums run over. Above a
-    # rounding of 1e-6 that is no longer next to nothing.
-    return False if rounding < 1e-6 and share <= 10 * np.sqrt(rows) * rounding else None
+    return False if rounding < 1e-6 and share <= nothing else None
 
 
 def powers_of_fitted(
@@ -197,14 +198,18 @@ def powers_of_fitted(
     adds something to basis, as adds says: when the fitted values never vary, none does."""
     fitted = fit.basis @ fit.effects
     size, rows = np.linalg.norm(fitted), len(fitted)
-    varies = adds(size / fit.length, fit.rounding / fit.length, rows, enough)
+    # A decimal outcome is no exact double, so its level's rounding lines up with the regressors where rows share both.
+    level = np.finfo(float).eps * abs(fit.level) * np.sqrt(rows)
+    rounding, nothing = fit.rounding + level, 10 * (np.sqrt(rows) * fit.rounding + level)
+    varies = adds(size / fit.length, rounding / fit.length, nothing / fit.length, enough)
     if not varies:
         return np.empty((rows, 0)), [varies] * len(exponents)
     z = fitted / fitted.std()
     powers = np.column_stack([z**exponent for exponent in exponents])
     new = powers / np.linalg.norm(powers, axis=0)
     new = new - basis @ (basis.T @ new)
-    return powers, [adds(share, fit.rounding / size, rows, enough) for share in np.linalg.svd(new, compute_uv=False)]
+    shares = np.linalg.svd(new, compute_uv=False)
+    return powers, [adds(share, rounding / size, nothing / size, enough) for share in shares]
 
 
 def with_powers(fit: Ols) -> tuple[np.ndarray, str | None]:
@@ -271,11 +276,11 @@ def lm_statistic(fit: Ols, x: np.ndarray) -> tuple[float | None, str | None]:
     # is no exact double, and the fit's own.
     level = np.linalg.norm(fit.residuals) * np.finfo(float).eps * abs(fit.level)
     own = np.abs(fit.residuals).max() * fit.rounding
-    # Equal squares come out varying by up to this much, as the fit's rounding grows with the rows its sums run over.
-    # Up to a thousandth of the squares themselves, that is next to nothing.
-    least = 50 * (level + np.sqrt(n) * own)
-    if auxiliary.length <= least:
-        if least < 1e-3 * np.linalg.norm(squares):
+    hidden = 50 * (level + np.sqrt(n) * own)
+    if auxiliary.length <= hidden:
+        # Past a millionth of the squares, rounding could hide that they vary. Equal ones pass it once the outcome's
+        # level, or the condition number times its length, is 9e7 times the residuals' size.
+        if hidden < 1e-6 * np.linalg.norm(squares):
             return 0, None
     else:
         statistic, moved = n * auxiliary.r2, (level + own / 2) / auxiliary.length

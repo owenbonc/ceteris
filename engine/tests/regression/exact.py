@@ -489,6 +489,18 @@ def leaning_designs(each: int) -> Iterator[Design]:
         yield _regress(rng, "leaning", x, 10.0 ** rng.uniform(-2, 1), 0)
 
 
+def far_designs(each: int) -> Iterator[Design]:
+    """One regressor on 12 to 600 rows, one of them so far out that its leverage is within 1e-4 to 1e-8 of 1. A double
+    holds few of each number's digits, so that exact arithmetic on many rows is quick."""
+    rng = np.random.default_rng(11)
+    for _ in range(each):
+        x = rng.normal(size=(int(10 ** rng.uniform(1.1, 2.8)), 1))
+        x[3] = 10.0 ** rng.uniform(2, 4) * len(x) ** 0.5
+        design = _regress(rng, "far", np.round(x * 2**10) / 2**10, 10.0 ** rng.uniform(-5, 0), 0)
+        y = design.y * 10.0 ** rng.uniform(0, 3)
+        yield design._replace(y=np.round(y * 2**20) / 2**20, restrictions=np.eye(1, 2, k=1), values=np.zeros(1))
+
+
 def still_designs(each: int) -> Iterator[Design]:
     """A group whose outcome never varies, and a regressor that varies in it alone, with one row so far out that its
     leverage is within 1e-6 to 1e-8 of 1: that regressor's slope is exactly 0, and so is its SE under robust SEs."""
@@ -557,6 +569,53 @@ def nearly_level_designs(each: int) -> Iterator[tuple[Design, np.ndarray]]:
             Design("nearly level", whole / 10, x, np.tile(np.arange(half), 2), np.eye(1, 2, k=1), np.zeros(1), 1.0),
             whole.astype(float),
         )
+
+
+def copied_designs(each: int, difficulty: float) -> Iterator[Design]:
+    """Near copies whose Exact.squares_difficulty is about difficulty, nearly all of it the fit's own."""
+    rng = np.random.default_rng(10)
+    for _ in range(each):
+        a, b, errors = rng.normal(size=(3, _large(rng) // 10))
+        spread = float((a + errors).std() / errors.std())
+        design = Design("copies", a + errors, a[:, None], np.arange(len(a)), np.eye(2, 3, k=1), np.zeros(2), spread)
+        apart = 1e-6
+        for _ in range(2):
+            design = design._replace(x=np.column_stack([a, a + apart * b]))
+            apart *= Exact(design).squares_difficulty(design) / difficulty
+        yield design
+
+
+def leveled_fits(each: int) -> Iterator[tuple[Design, np.ndarray]]:
+    """Decimal outcomes at a level of 1 to 1e14, whose fitted values are all the same, take exactly two values or
+    three to five, on dummies or regressors that explain nothing. Each design, and its outcome as flat_designs gives
+    it. spread is the outcome's level over the SD of its fitted values, or of the outcome where those never vary."""
+    rng = np.random.default_rng(9)
+    for number in range(each):
+        cells, unit, half = rng.integers(3, 6), 10 ** rng.integers(1, 4), _large(rng) // 4
+        group = np.concatenate([np.arange(cells), rng.integers(0, cells, half)])
+        x = (group[:, None] == np.arange(1, cells)) * 1.0
+        size = 10 ** rng.integers(1, 5)
+        level = round(10.0 ** rng.uniform(0, 14) * unit) if number % 4 else 0
+        means = size * np.array([np.zeros(cells), np.arange(cells) % 2, rng.permutation(cells)][number % 3])
+        if number % 6 == 0:
+            x = rng.normal(size=(len(group), 2))
+        errors = rng.integers(1, 8 * 10 ** rng.integers(0, 4), len(group))
+        whole = np.concatenate([level + means[group] + errors, level + means[group] - errors]).astype(float)
+        if np.abs(whole).max() > 2**53:
+            continue
+        fitted = np.tile(means[group], 2)
+        spread = float(abs(whole.mean()) / (fitted.std() or whole.std()))
+        k = x.shape[1]
+        design = Design(
+            ["one", "two", "more"][number % 3],
+            whole / unit,
+            np.vstack([x, x]),
+            np.tile(group, 2),
+            np.eye(k, k + 1, k=1),
+            np.zeros(k),
+            spread,
+        )
+        yield design, whole
 
 
 def few_cluster_designs(each: int) -> Iterator[Design]:

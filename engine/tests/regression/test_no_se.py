@@ -143,8 +143,10 @@ def near_copies(rows: int, gap: float, apart: np.ndarray, spread: np.ndarray) ->
 
 
 def test_a_coefficient_with_no_se_of_its_own_keeps_hc3s_and_draws_no_conclusion():
-    """Two near copies apart in one row above all, whose residual HC3 alone scales back up."""
-    frame = near_copies(40, 1.2e-9, np.where(np.arange(40) == 3, 60, 1), np.ones(40))
+    """Two near copies apart in two rows above all, where the errors are largest: HC3 alone scales their residuals back
+    up."""
+    far = np.arange(40) < 2
+    frame = near_copies(40, 1.25e-9, np.where(far, 6, 1), np.where(far, 5, 1))
     for coef in list(estimated(frame, "HC1", regressors=["d1", "d2"], small_sample=True).values())[1:]:
         assert coef.keys() == {"term", "estimate", "unavailable", "classicalSe", "hc3"}, coef
         assert coef["unavailable"] == robust("HC1") and coef["hc3"].keys() == {"se", "t", "p", "ci"}
