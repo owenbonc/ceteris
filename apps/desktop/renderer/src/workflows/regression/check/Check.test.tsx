@@ -977,19 +977,100 @@ describe('Check', () => {
     expect(dialog.textContent).not.toContain('still checking');
   });
 
-  test("when the run's view fails with diagnose, MLR.3's card says VIF didn't finish, as its row does", async () => {
+  /** Opens each card, and its expanded view, checking which messages it leads with and that nothing in it is loading. */
+  async function cardsSay(says: Record<string, string[]>) {
+    const user = userEvent.setup();
+    const messages = (card: HTMLElement | null) => [...(card?.querySelectorAll('.read') ?? [])].map((read) => read.textContent);
+    for (const [name, said] of Object.entries(says)) {
+      await user.click(row(name));
+      const card = await screen.findByRole('dialog');
+      expect(messages(card), name).toEqual(said);
+      expect(card.querySelector('[aria-busy], .skeleton, table, svg.plot'), name).toBeNull();
+      await user.click(within(card).getByRole('button', { name: 'Expand' }));
+      await waitFor(() => {
+        expect(messages(expanded())[0], name).toBe(said[0]);
+      });
+      expect(expanded()?.querySelector('[aria-busy], .skeleton, table'), name).toBeNull();
+      await closeExpanded(user);
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Done' }));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+    }
+  }
+
+  test("5.6: when the run's view and diagnose both fail, every data check says it didn't finish, in its row, its card and the lock dialog", async () => {
     const why = 'The engine stopped.';
     diagnoseRefusal = { kind: 'internal', message: why };
     const threadId = await ready();
+    const fail = vi.spyOn(store.actions, 'fail');
     vi.spyOn(store.actions, 'runView').mockRejectedValue(new Error(why));
     show(threadId);
+    const found = {
+      'MLR.1 Linear': "RESET didn't finish",
+      'MLR.3 No perfect': "VIF didn't finish",
+      'MLR.5 Homoskedasticity': "Breusch-Pagan didn't finish",
+      'MLR.6 Normality': "Jarque-Bera didn't finish",
+      'Influential points': "Cook's distance didn't finish",
+    };
     await waitFor(() => {
       expect(row('MLR.3 No perfect').querySelector('.check-found')?.textContent).toBe("VIF didn't finish");
     });
-    await userEvent.setup().click(row('MLR.3 No perfect'));
-    const card = await screen.findByRole('dialog');
-    expect(card.querySelector('.peek-main .read')?.textContent).toBe(`VIF didn't finish. ${why}`);
-    expect(card.querySelector('[aria-busy]')).toBeNull();
+    for (const [name, said] of Object.entries(found)) expect(row(name).querySelector('.check-found')?.textContent, name).toBe(said);
+    for (const name of ['MLR.1 Linear', 'MLR.3 No perfect', 'MLR.5 Homoskedasticity', 'MLR.6 Normality']) expect(statusOf(name), name).toBe('Not checked');
+    expect(document.querySelector('.check-list')?.querySelector('[aria-busy], .skeleton')).toBeNull();
+    expect(fail).toHaveBeenCalledWith(expect.objectContaining({ message: why }));
+    await cardsSay({
+      'MLR.1 Linear': [`RESET didn't finish. ${why}`, `The residual plot didn't finish. ${why}`],
+      'MLR.3 No perfect': [`VIF didn't finish. ${why}`],
+      'MLR.5 Homoskedasticity': [`Breusch-Pagan didn't finish. ${why}`, `White (special form) didn't finish. ${why}`, `The residual plot didn't finish. ${why}`],
+      'MLR.6 Normality': [`Jarque-Bera didn't finish. ${why}`, `Skewness, kurtosis and the Q-Q plot didn't finish. ${why}`],
+      'Influential points': [`Cook's distance didn't finish. ${why}`],
+    });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const dialog = await screen.findByRole('alertdialog');
+    for (const line of ["MLR.1 Linear in parameters · RESET didn't finish", "MLR.3 No perfect collinearity · VIF didn't finish", "MLR.5 Homoskedasticity · Breusch-Pagan didn't finish", "MLR.6 Normality · Jarque-Bera didn't finish"])
+      expect(dialog.textContent).toContain(line);
+    expect(dialog.textContent).not.toContain('still checking');
+  });
+
+  test.each(['before', 'after'])("5.6: when the run's view fails %s diagnose answers, MLR.3's row and card agree VIF didn't finish and none of diagnose's numbers show", async (order) => {
+    const why = 'The engine stopped.';
+    const threadId = await ready();
+    let answer: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    if (order === 'before') checking = held;
+    let failView: () => void = () => undefined;
+    vi.spyOn(store.actions, 'runView').mockReturnValue(
+      new Promise((_, reject) => {
+        failView = () => {
+          reject(new Error(why));
+        };
+      }),
+    );
+    show(threadId);
+    const found = () => row('MLR.3 No perfect').querySelector('.check-found')?.textContent;
+    if (order === 'after')
+      await waitFor(() => {
+        expect(found()).toBe('Highest VIF 14.21');
+      });
+    act(failView);
+    await waitFor(() => {
+      expect(found()).toBe("VIF didn't finish");
+    });
+    answer();
+    // Lets a held diagnose answer land, so what follows reads the step after both.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(found()).toBe("VIF didn't finish");
+    expect(row('Influential points').querySelector('.check-found')?.textContent).toBe("Cook's distance didn't finish");
+    expect(statusOf('MLR.3 No perfect')).toBe('Not checked');
+    await cardsSay({
+      'MLR.3 No perfect': [`VIF didn't finish. ${why}`],
+      'MLR.6 Normality': [`Jarque-Bera didn't finish. ${why}`, `Skewness, kurtosis and the Q-Q plot didn't finish. ${why}`],
+      'Influential points': [`Cook's distance didn't finish. ${why}`],
+    });
   });
 
   test('5.6: a drawn diagram says it is an illustration; a plot of the run’s residuals does not', async () => {

@@ -16,7 +16,7 @@ import { ExpandView, SidePeek } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { STATUS, StatusLegend, StatusSymbol, type Status } from '../../../ui/status';
 import { DataChanged, formats, mdeNames, mdeReading, pText, seName, useHidden, type MdeNames, type Precision } from '../shared';
-import { asksWhySwitch, CARDS, cardStatus, cardWithoutNumbers, DIAGNOSTICS, firstLook, GROUPS, labelIfLocked, openCards, ORDER, REASONING, reasonedLine, verdictsOf, type CardId, type Diagnosed, type ReasoningId, type Tests } from './cards';
+import { asksWhySwitch, CARDS, cardStatus, cardWithoutNumbers, DIAGNOSTICS, firstLook, GROUPS, labelIfLocked, openCards, ORDER, REASONING, reasonedLine, verdictsOf, type CardId, type Diagnosed, type Failed, type ReasoningId, type Tests } from './cards';
 import { controlRows, pairReason, type ControlRow } from './controls';
 import { LockDialog, type OpenCard } from './LockDialog';
 import { cardNotes, LIST_NOTES } from './notes';
@@ -117,8 +117,12 @@ function CheckStep({
 }) {
   const outcome = run.spec.outcome;
   const [view, setView] = useState<RunView | null>(null);
-  const [tests, setTests] = useState<Tests>({});
-  const [diagnose, setDiagnose] = useState<Diagnosed>(null);
+  const [viewFailed, setViewFailed] = useState<Failed | null>(null);
+  const [answers, setAnswers] = useState<Tests>({});
+  const [diagnosed, setDiagnosed] = useState<Diagnosed>(null);
+  // No card can show its numbers without the run's view, so its failure stands for every check's, whatever has answered.
+  const tests: Tests = viewFailed ? Object.fromEntries(DIAGNOSTICS.map((kind) => [kind, viewFailed])) : answers;
+  const diagnose = viewFailed ?? diagnosed;
   const [cleaned, setCleaned] = useState<number | null>(null);
   const [open, setOpen] = useState<CardId | null>(null);
   const [tab, setTab] = useDraft<ReasoningId>(usePlaceKey(), 'mlr4-tab', 'mlr4-omitted');
@@ -149,17 +153,20 @@ function CheckStep({
         await Promise.all(
           DIAGNOSTICS.map(async (kind) => {
             const test = await actions.runTest(run.id, { kind }).catch((error: unknown) => ({ state: 'failed' as const, message: plainMessage(error) }));
-            if (live) setTests((done) => ({ ...done, [kind]: test }));
+            if (live) setAnswers((done) => ({ ...done, [kind]: test }));
           }),
         );
       })
-      .catch(actions.fail);
+      .catch((error: unknown) => {
+        if (live) setViewFailed({ state: 'failed', message: plainMessage(error) });
+        actions.fail(error);
+      });
     engine.request('diagnose', { key, spec: run.spec }).then(
       (next) => {
-        if (live) setDiagnose({ state: 'shown', ...next });
+        if (live) setDiagnosed({ state: 'shown', ...next });
       },
       (error: unknown) => {
-        if (live) setDiagnose({ state: 'failed', message: plainMessage(error) });
+        if (live) setDiagnosed({ state: 'failed', message: plainMessage(error) });
       },
     );
     engine.request('applyPipeline', { dataset: dataset.meta.hash, clean, terms: recipes }).then((next) => {
@@ -346,7 +353,7 @@ function CheckStep({
                         {CARDS[card].name}
                         {CARDS[card].subtitle && <span className="check-sub">{CARDS[card].subtitle}</span>}
                       </span>
-                      <span className="check-found tn">{found || (view ? '' : <Skeleton width={120} />)}</span>
+                      <span className="check-found tn">{found || (view ?? viewFailed ? '' : <Skeleton width={120} />)}</span>
                       <Icon name="chev" small />
                     </button>
                   );

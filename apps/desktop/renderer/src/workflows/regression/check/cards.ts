@@ -54,7 +54,7 @@ export type Diagnostic = 'reset' | 'breuschPagan' | 'white' | 'jarqueBera';
 /** Every diagnostic Check runs on the current run. */
 export const DIAGNOSTICS: Diagnostic[] = ['reset', 'breuschPagan', 'white', 'jarqueBera'];
 
-type Failed = { state: 'failed'; message: string };
+export type Failed = { state: 'failed'; message: string };
 
 /** The diagnostics that have answered: each test's view, or what went wrong running it. */
 export type Tests = Partial<Record<TestKind, TestView | Failed>>;

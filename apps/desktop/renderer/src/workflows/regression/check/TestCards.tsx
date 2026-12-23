@@ -94,6 +94,12 @@ const Said = ({ items }: { items: NoNumbers[] }) =>
     </p>
   ));
 
+/** A card with no view to draw its tests from: what went wrong in their place, then in the rest's, or its loading state. */
+function WithoutView({ kinds, tests, rest }: { kinds: Diagnostic[]; tests: Tests; rest: NoNumbers[] }) {
+  const failed = withoutNumbers(kinds, tests);
+  return failed.length > 0 ? <Said items={[...failed, ...rest]} /> : <Waiting />;
+}
+
 /**
  * A diagnostic's statistic under the model's SEs, the classical one beside it and HC3 when it applies; for a test with
  * no numbers, why, in the table's place.
@@ -148,9 +154,11 @@ function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Dia
   );
 }
 
+const withoutPlot = (diagnose: Diagnosed) => withoutDiagnose('The residual plot', diagnose);
+
 function ResidualPlot({ diagnose, view, label }: { diagnose: Diagnosed; view: RunView; label: string }) {
   if (!diagnose) return <Skeleton width="100%" height={200} />;
-  if (diagnose.state === 'failed') return <Said items={withoutDiagnose('The residual plot', diagnose)} />;
+  if (diagnose.state === 'failed') return <Said items={withoutPlot(diagnose)} />;
   return (
     <section className="check-sec">
       <h3 className="check-lab">Residuals against fitted values</h3>
@@ -161,7 +169,8 @@ function ResidualPlot({ diagnose, view, label }: { diagnose: Diagnosed; view: Ru
 }
 
 export function Mlr1({ evidence: { view, tests, diagnose }, precision }: { evidence: Evidence; precision: Precision }) {
-  if (!view || !tests.reset) return <Waiting />;
+  if (!view) return <WithoutView kinds={['reset']} tests={tests} rest={precision === 'display' ? withoutPlot(diagnose) : []} />;
+  if (!tests.reset) return <Waiting />;
   return (
     <>
       <Lead card="mlr1" tests={tests} view={view} />
@@ -266,7 +275,8 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
 }
 
 export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evidence: Evidence; precision: Precision }) {
-  if (!view || !tests.breuschPagan || !tests.white) return <Waiting />;
+  if (!view) return <WithoutView kinds={['breuschPagan', 'white']} tests={tests} rest={precision === 'display' ? withoutPlot(diagnose) : []} />;
+  if (!tests.breuschPagan || !tests.white) return <Waiting />;
   const f = formats(precision);
   const hc3 = view.coefs.some((c) => c.hc3 !== undefined);
   return (
@@ -318,7 +328,9 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
 }
 
 export function Mlr6({ evidence: { view, tests, diagnose }, precision }: { evidence: Evidence; precision: Precision }) {
-  if (!view || !tests.jarqueBera) return <Waiting />;
+  const unread = withoutDiagnose('Skewness, kurtosis and the Q-Q plot', diagnose);
+  if (!view) return <WithoutView kinds={['jarqueBera']} tests={tests} rest={unread} />;
+  if (!tests.jarqueBera) return <Waiting />;
   return (
     <>
       <Lead card="mlr6" tests={tests} view={view} />
@@ -330,7 +342,7 @@ export function Mlr6({ evidence: { view, tests, diagnose }, precision }: { evide
         precision={precision}
         figures={diagnose?.state === 'shown' ? [['Skewness of the residuals', diagnose.skewness], ['Kurtosis of the residuals', diagnose.kurtosis]] : []}
       />
-      <Said items={withoutDiagnose('Skewness, kurtosis and the Q-Q plot', diagnose)} />
+      <Said items={unread} />
       {precision === 'display' &&
         diagnose?.state !== 'failed' &&
         (diagnose ? (
