@@ -367,14 +367,17 @@ def no_se(se: str) -> str:
     others = "a term is almost an exact combination of others"
     if se == "classical":
         return f"There is no classical SE, because {others}."
+    typo = "a few rows hold a typo many orders of magnitude out"
     if se == "cluster":
         return (
             "There is no clustered SE, because the outcome doesn't vary between the clusters that decide the estimate, "
-            "as when it never changes in the base group, which decides the intercept, or each cluster has its own "
-            f"dummy, or because {others}."
+            "or varies so much less between them than between others that rounding hides it, as when it never changes "
+            "in the base group, which decides the intercept, or each cluster has its own dummy, or "
+            f"{typo}, or because {others}."
         )
     return (
-        f"There is no {se} SE, because the outcome doesn't vary in the rows that decide the estimate, as when a 0/1 "
-        "outcome is the same for everyone in the base group and in the group a dummy marks, or because "
+        f"There is no {se} SE, because the outcome doesn't vary in the rows that decide the estimate, or varies so "
+        "much less there than in other rows that rounding hides it, as when a 0/1 outcome is the same for everyone in "
+        f"the base group and in the group a dummy marks, or {typo}, or because "
         f"{others}{' or one row alone decides the estimate' if se in ('HC2', 'HC3') else ''}."
     )

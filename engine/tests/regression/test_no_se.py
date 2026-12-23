@@ -85,16 +85,18 @@ def robust(se: str) -> str:
     """Why there is no se. Only HC2 and HC3 divide by what a row's leverage leaves of 1."""
     lone = " or one row alone decides the estimate" if se in ("HC2", "HC3") else ""
     return (
-        f"There is no {se} SE, because the outcome doesn't vary in the rows that decide the estimate, as when a 0/1 "
-        "outcome is the same for everyone in the base group and in the group a dummy marks, or because a term is "
-        f"almost an exact combination of others{lone}."
+        f"There is no {se} SE, because the outcome doesn't vary in the rows that decide the estimate, or varies so "
+        "much less there than in other rows that rounding hides it, as when a 0/1 outcome is the same for everyone in "
+        "the base group and in the group a dummy marks, or a few rows hold a typo many orders of magnitude out, or "
+        f"because a term is almost an exact combination of others{lone}."
     )
 
 
 CLUSTERED = (
-    "There is no clustered SE, because the outcome doesn't vary between the clusters that decide the estimate, as when "
-    "it never changes in the base group, which decides the intercept, or each cluster has its own dummy, or because a "
-    "term is almost an exact combination of others."
+    "There is no clustered SE, because the outcome doesn't vary between the clusters that decide the estimate, or "
+    "varies so much less between them than between others that rounding hides it, as when it never changes in the base "
+    "group, which decides the intercept, or each cluster has its own dummy, or a few rows hold a typo many orders of "
+    "magnitude out, or because a term is almost an exact combination of others."
 )
 CLASSICAL = "There is no classical SE, because a term is almost an exact combination of others."
 
@@ -105,6 +107,19 @@ def test_the_reason_a_robust_se_is_missing_names_the_se_and_its_causes(se):
     assert coefs["d1"]["unavailable"] == robust(se)
     assert coefs["d1"]["hc3"] == {"unavailable": robust("HC3")}
     assert coefs["d2"]["hc3"].keys() == {"se", "t", "p", "ci"}
+
+
+def test_an_se_that_a_typo_in_another_group_hides_is_left_out_for_a_reason_true_of_it():
+    """Three groups of 200 whose outcome varies by a few units, but for five rows of the third that hold 1e11: the
+    exact HC1 SEs of the base group's mean and of d1 are about .3, and rounding leaves nothing of them."""
+    group = np.repeat(np.arange(3), 200)
+    y = np.random.default_rng(0).integers(-7, 8, 600) * 1.0
+    y[400:405] = 1e11
+    frame = pd.DataFrame({"d1": (group == 1) * 1, "d2": (group == 2) * 1, "y": y})
+    coefs = estimated(frame, "HC1", regressors=["d1", "d2"])
+    assert coefs["d1"]["unavailable"] == robust("HC1") and coefs["d2"]["se"] > 0
+    assert "or varies so much less there than in other rows that rounding hides it" in robust("HC1")
+    assert "or a few rows hold a typo many orders of magnitude out" in robust("HC1")
 
 
 def test_an_hc3_se_lost_to_one_row_far_out_on_the_only_regressor_says_that_a_row_can_decide_the_estimate():
