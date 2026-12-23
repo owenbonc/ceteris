@@ -44,7 +44,7 @@ async function reported(project: Project): Promise<ReportedResult[]> {
       const focus = run && focusName(project, thread, run);
       if (!run || !focus) return [];
       const coef = (await actions.runView(run.id)).coefs.find((c) => c.term === focus);
-      return coef?.state === 'shown' ? [{ threadId: thread.id, outcome: run.spec.outcome, focus, significant: coef.conclusion.significant }] : [];
+      return coef?.state === 'shown' ? [{ threadId: thread.id, outcome: run.spec.outcome, focus, significant: 'conclusion' in coef ? coef.conclusion.significant : null }] : [];
     }),
   );
   return results.flat();

@@ -218,6 +218,71 @@ describe('ResultsTable, one run', () => {
   });
 });
 
+describe('a standard error the data can’t give (section 8)', () => {
+  const why = 'The outcome doesn’t vary in the rows that decide it.';
+  const mark = 'can’t be given';
+  const none = { unavailable: why };
+  const small = { se: 0.0099, t: 1.5, p: 0.04, ci: [0.01, 0.02] as [number, number] };
+  const noSe = (term: string, change: Partial<Extract<CoefView, { state: 'shown'; unavailable: string }>> = {}): CoefView => ({ state: 'shown', term, estimate: 0.0268, classicalSe: 0.0051, ...none, ...change });
+  const with3 = (coef: CoefView, hc3: typeof small | typeof none = small) => ({ ...coef, hc3 }) as CoefView;
+  const run = (coefs: CoefView[], change: Partial<RunView> = {}): RunView => ({ ...revealed('r1', 'educ'), coefs, ...change });
+  const cellsOf = (term: string) => within(screen.getByRole('row', { name: new RegExp(`^${term} `) })).getAllByRole('cell').map((c) => c.textContent);
+
+  test('the model’s column: the estimate stays, the SE is marked, t, p and the interval are empty, and the reason names its terms once', () => {
+    table({ runs: [run([shownCoef('educ', 0.4321), noSe('d1'), noSe('const')])], focus: ['educ'] });
+    expect(cellsOf('d1')).toEqual(['0.027', mark, '', '', '', '']);
+    expect(cellsOf('educ')).toEqual(['0.432', '0.005', '5.15', '< 0.001', '0.017', '0.037']);
+    expect(screen.getAllByText(`d1 and constant: ${why}`)).toHaveLength(1);
+    // A copy carries the estimate alone at every digit.
+    expect([...screen.getByRole('row', { name: /^d1 / }).querySelectorAll('[data-exact]')].map((el) => el.getAttribute('data-exact'))).toEqual(['0.0268']);
+  });
+
+  test('each column on its own: HC3’s, the model’s beside HC3’s, and the classical one', () => {
+    const hc3None: CoefView = { state: 'shown', term: 'exper', estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037], hc3: none };
+    const coefs = [with3(shownCoef('educ', 0.4321)), hc3None, with3(noSe('d1')), { ...with3(shownCoef('d2', 0.0268)), classicalSe: none } as CoefView];
+    table({ runs: [run(coefs)], focus: ['educ'], classical: true });
+    // Estimate, SE (HC1), SE (HC3), SE (classical), p (HC1), p (HC3), the HC3 interval.
+    expect(cellsOf('exper')).toEqual(['0.027', '0.005', mark, '0.005', '< 0.001', '', '', '']);
+    expect(cellsOf('d1')).toEqual(['0.027', mark, '0.010', '0.005', '', '0.040', '0.010', '0.020']);
+    expect(cellsOf('d2')).toEqual(['0.027', '0.005', '0.010', mark, '< 0.001', '0.040', '0.010', '0.020']);
+    expect(screen.getAllByText(new RegExp(why)).map((p) => p.textContent)).toEqual([`exper, d1 and d2: ${why}`]);
+    cleanup();
+    // The classical column hidden, its reason goes with it.
+    table({ runs: [run([{ ...shownCoef('educ', 0.4321), classicalSe: none }])], focus: ['educ'] });
+    expect(page()).not.toContain(why);
+  });
+
+  test('before the lock the variable of interest’s SE cell is marked and its reason shows, with nothing else of its result', () => {
+    const coefs: CoefView[] = [{ state: 'hidden', term: 'educ', ...none, classicalSe: 0.0072 }, shownCoef('exper', 0.0271)];
+    table({ runs: [{ ...hidden('r1'), coefs }], focus: ['educ'] });
+    expect(cellsOf('educ')).toEqual(['shows at the lock', mark, '', '', '', '']);
+    expect(screen.getAllByText(`educ: ${why}`)).toHaveLength(1);
+    expect(screen.getByRole('row', { name: /^educ / }).querySelector('[data-exact]')).toBeNull();
+  });
+
+  test('in Compare a cell shows the estimate alone, and before the look only that its SE can’t be given', () => {
+    const before: CoefView = { state: 'hidden', term: 'educ', ...none, classicalSe: 0.0072 };
+    table({ runs: [run([noSe('educ')]), { ...hidden('r2'), coefs: [before] }], focus: ['educ', 'educ'] });
+    expect(within(screen.getByRole('row', { name: /^educ/ })).getAllByRole('cell').map((c) => c.textContent)).toEqual(['0.027', `(${mark})`]);
+  });
+
+  test('worst case: 40 terms with no SE in any column share one very long reason, printed once with the first names and a count', () => {
+    const long = `${'The outcome doesn’t vary in the rows that decide this coefficient, '.repeat(20)}so there is no standard error.`;
+    const all = Array.from({ length: 40 }, (_, i) => noSe(`x${String(i + 1)}`, { unavailable: long, classicalSe: { unavailable: long }, hc3: { unavailable: long } }));
+    table({ runs: [run(all, { mde: { unavailable: long } })], focus: ['x1'], classical: true });
+    expect(screen.getAllByText(new RegExp('so there is no standard error')).map((p) => p.textContent)).toEqual([`x1, x2, x3 and 37 more: ${long}`]);
+    expect(screen.getAllByText(mark)).toHaveLength(120);
+    for (const x of ['x1', 'x40']) expect(cellsOf(x)).toEqual(['0.027', mark, mark, mark, '', '', '', '']);
+    expect(page()).not.toMatch(/undefined|NaN/);
+  });
+
+  test('two reasons print two lines, each with its own terms', () => {
+    const other = 'This term is almost an exact combination of the others.';
+    table({ runs: [run([noSe('d1'), noSe('d2', { unavailable: other }), noSe('d3')])], focus: [null] });
+    expect([...document.querySelectorAll('.no-se > p')].map((p) => p.textContent)).toEqual([`d1 and d3: ${why}`, `d2: ${other}`]);
+  });
+});
+
 describe('ResultsTable, several runs', () => {
   const cells = (row: RegExp) => within(screen.getByRole('row', { name: row })).getAllByRole('cell').map((c) => c.textContent);
 
@@ -381,6 +446,18 @@ describe('Helpers', () => {
     const [, turn, marginal] = rowsOf(document.body);
     expect(turn?.slice(1)).toEqual(['24.400', '0.500', '1.000', '3.000', '', '']);
     expect(marginal?.slice(1)).toEqual(['0.012', '0.500', '1.000', '3.000', '0.800', '3.200']);
+  });
+
+  test('a reading whose SE the data can’t give keeps its estimate, each column marked on its own, the reason once (section 8)', () => {
+    const why = 'The data can’t give this combination’s SE.';
+    const none = { unavailable: why };
+    const small = { se: 0.6, ci: [0.8, 3.2] as [number, number] };
+    const view: HelperItem['view'] = { state: 'shown', kind: 'quadratic', form: 'level', at: 17.02, marginal: { estimate: 0.012, ...none, hc3: small }, turningPoint: { estimate: 24.4, ...ci, hc3: none }, sharePast: 0.4 };
+    shownHelpers([{ ...quadratic, view }]);
+    const [, turn, marginal] = rowsOf(document.body);
+    expect(turn?.slice(1)).toEqual(['24.400', '0.500', '1.000', '3.000', 'can’t be given']);
+    expect(marginal?.slice(1)).toEqual(['0.012', 'can’t be given', '', '', '0.800', '3.200']);
+    expect(screen.getAllByText(why)).toHaveLength(1);
   });
 
   test('more than two readings wait behind a closed disclosure that opens to the list; the expanded view shows them all', async () => {

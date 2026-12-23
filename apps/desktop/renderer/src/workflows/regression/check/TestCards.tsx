@@ -9,7 +9,7 @@ import { Teach } from '../../../ui/explain';
 import { formatCount, formatP, formatStat, formatValue } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Table, Td, Th } from '../../../ui/table';
-import { formats, pText, seName, type Precision } from '../shared';
+import { NoSeReasons, formats, pText, seCell, seIn, seName, type Precision } from '../shared';
 import { CARDS, TEST_NAMES, verdictsOf, withoutNumbers, type CardId, type Diagnostic, type Tests } from './cards';
 import { testLead, type Ses } from './notes';
 import { Bar, Scatter } from './plots';
@@ -291,14 +291,15 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
                 {view.coefs.map((c) => (
                   <tr key={c.term}>
                     <Td>{c.term}</Td>
-                    <Td num>{f.value(c.classicalSe)}</Td>
-                    <Td num>{f.value(c.se)}</Td>
-                    {hc3 && <Td num>{c.hc3 ? f.value(c.hc3.se) : ''}</Td>}
+                    <Td num>{seCell(c.classicalSe, f.value)}</Td>
+                    <Td num>{seCell(seIn(c), f.value)}</Td>
+                    {hc3 && <Td num>{c.hc3 && seCell(seIn(c.hc3), f.value)}</Td>}
                   </tr>
                 ))}
               </tbody>
             </Table>
           </RowScroll>
+          <NoSeReasons rows={view.coefs.map((c) => ({ name: c.term, ses: [c.classicalSe, seIn(c), c.hc3 && seIn(c.hc3)] }))} />
         </section>
       </div>
       {precision === 'display' && (

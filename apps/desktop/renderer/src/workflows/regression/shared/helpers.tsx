@@ -9,6 +9,7 @@ import { TextField } from '../../../ui/fields';
 import { formatCount, formatPercent, formatValue } from '../../../ui/format';
 import { Icon } from '../../../ui/icons';
 import { Table, Td, Th } from '../../../ui/table';
+import { NoSeMark, seCell, seIn } from './noSe';
 import { formats, type Precision } from './ResultsTable';
 import './shared.css';
 
@@ -29,12 +30,7 @@ export type HelpersProps = {
   onAt?: (request: AtRequest, next: AtRequest) => void;
 };
 
-type WithCi = {
-  estimate: number;
-  se: number;
-  ci: [number, number];
-  hc3?: { se: number; ci: [number, number] };
-};
+type WithCi = Extract<HelperView, { state: 'shown'; kind: 'logs' }>['effect'];
 
 // More readings than this wait behind a closed disclosure, so the table keeps its rows.
 const INLINE = 2;
@@ -160,6 +156,7 @@ export function Helpers({ helpers, binary, level, precision = 'display', onAt }:
   }
   if (readings.length === 0) return null;
   const hc3 = readings.some((r) => r.x.hc3);
+  const reasons = new Set(readings.flatMap(({ x }) => [x, ...(x.hc3 ? [x.hc3] : [])]).flatMap((x) => ('unavailable' in x ? [x.unavailable] : [])));
   const table = (
     <>
       <Table className="readings">
@@ -192,16 +189,30 @@ export function Helpers({ helpers, binary, level, precision = 'display', onAt }:
                 {r.at}
               </th>
               <Td num>{n(r.x.estimate)}</Td>
-              <Td num>{n(r.x.se)}</Td>
-              <Td num>{n(r.x.ci[0])}</Td>
-              <Td num>{n(r.x.ci[1])}</Td>
-              {hc3 && <Td num>{r.x.hc3 && n(r.x.hc3.ci[0])}</Td>}
-              {hc3 && <Td num>{r.x.hc3 && n(r.x.hc3.ci[1])}</Td>}
+              <Td num>{seCell(seIn(r.x), n)}</Td>
+              <Td num>{!('unavailable' in r.x) && n(r.x.ci[0])}</Td>
+              <Td num>{!('unavailable' in r.x) && n(r.x.ci[1])}</Td>
+              {hc3 &&
+                (r.x.hc3 && 'unavailable' in r.x.hc3 ? (
+                  <Td colSpan={2} num>
+                    <NoSeMark />
+                  </Td>
+                ) : (
+                  <>
+                    <Td num>{r.x.hc3 && n(r.x.hc3.ci[0])}</Td>
+                    <Td num>{r.x.hc3 && n(r.x.hc3.ci[1])}</Td>
+                  </>
+                ))}
             </tr>
             );
           })}
         </tbody>
       </Table>
+      {[...reasons].map((why) => (
+        <p key={why} className="small muted">
+          {why}
+        </p>
+      ))}
       {teach.map((t) => (
         <Teach key={t.key}>{t.text}</Teach>
       ))}

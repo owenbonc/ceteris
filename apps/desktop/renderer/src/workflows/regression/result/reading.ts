@@ -1,6 +1,7 @@
 // The one-line reading of the result on the variable of interest (5.7), from what a revealed view carries: the size
-// comes from the engine's helper for it, or its estimate; the significance is the engine's conclusion.
-import type { Estimand, HelperRequest, HelperView } from '@ceteris/contracts';
+// comes from the engine's helper for it, or its estimate; the significance is the engine's conclusion, or why the data
+// can't give one.
+import type { Estimand, HelperRequest, HelperView, NoSe } from '@ceteris/contracts';
 import { formatPercentage, formatValue } from '../../../ui/format';
 import { atText, perPercent, perStep, type ShownCoef } from '../shared';
 
@@ -8,16 +9,23 @@ type Sign = NonNullable<Estimand['expected']>['sign'];
 type ShownHelper = Extract<HelperView, { state: 'shown' }>;
 type Combination = { estimate: number; exact?: { estimate: number } };
 
-export type Conclusion = ShownCoef['conclusion'] & {
-  sign: number;
-  /** The p the conclusion follows: HC3's when the run carries the small-sample column, else the model's own. */
-  p: number;
-  followsHc3: boolean;
-};
+type Concluded = Extract<ShownCoef, { conclusion: unknown }>;
+export type Conclusion = { sign: number; followsHc3: boolean } & (
+  | (Concluded['conclusion'] & {
+      /** The p the conclusion follows: HC3's when the run carries the small-sample column, else the model's own. */
+      p: number;
+    })
+  | NoSe
+);
 
 /** Rule 10: a run carries the HC3 column exactly when its conclusion follows HC3 (never a clustered one). */
 export function conclusionOf(coef: ShownCoef): Conclusion {
-  return { sign: Math.sign(coef.estimate), ...coef.conclusion, p: coef.hc3?.p ?? coef.p, followsHc3: coef.hc3 !== undefined };
+  const { hc3 } = coef;
+  const base = { sign: Math.sign(coef.estimate), followsHc3: hc3 !== undefined };
+  if ('conclusion' in coef) return { ...base, ...coef.conclusion, p: (coef.hc3 ?? coef).p };
+  if (!('unavailable' in coef)) return { ...base, unavailable: coef.hc3.unavailable };
+  // Neither column may be given: the reason is that of the one the conclusion would follow.
+  return { ...base, unavailable: hc3 && 'unavailable' in hc3 ? hc3.unavailable : coef.unavailable };
 }
 
 const signed = (x: number, format = formatValue) => (x > 0 ? `+${format(x)}` : format(x));

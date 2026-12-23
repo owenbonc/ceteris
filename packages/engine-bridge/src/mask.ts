@@ -1,6 +1,6 @@
 // Rule 5's withholding, as pure functions from full results to the views the UI receives.
 import type { CoefView, FitView, HelperRequest, HelperView, Project, Run, RunView, TestRequest, TestView, Visibility } from '@ceteris/contracts';
-import type { EstimateResult, HelperResult, TestResult } from '@ceteris/contracts/engine';
+import type { EstimateResult, HelperResult, NoSe, TestResult } from '@ceteris/contracts/engine';
 import { sameModel } from '@ceteris/project';
 
 export function visibility(project: Project, run: Run, revealed: Iterable<Run>): Visibility {
@@ -12,10 +12,13 @@ export function visibility(project: Project, run: Run, revealed: Iterable<Run>):
   return estimate ? 'estimate' : 'hidden';
 }
 
+/** All a column may show before the lock: its standard error, or why the data can't give it. */
+const seOnly = (column: { se: number } | NoSe) => ('unavailable' in column ? { unavailable: column.unavailable } : { se: column.se });
+
 export function runView(run: Run, state: Visibility, result: EstimateResult, hidden: Set<string>): RunView {
   const coefs = result.coefs.map((coef): CoefView => {
     if (state === 'revealed' || !hidden.has(coef.term)) return { state: 'shown', ...coef };
-    const errors = { term: coef.term, se: coef.se, classicalSe: coef.classicalSe, ...(coef.hc3 && { hc3: { se: coef.hc3.se } }) };
+    const errors = { term: coef.term, ...seOnly(coef), classicalSe: coef.classicalSe, ...(coef.hc3 && { hc3: seOnly(coef.hc3) }) };
     return state === 'estimate' ? { state: 'estimate', ...errors, estimate: coef.estimate } : { state: 'hidden', ...errors };
   });
   const fit: FitView =

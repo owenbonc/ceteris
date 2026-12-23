@@ -4,7 +4,7 @@ import type { ShownCoef } from '../shared';
 import { conclusionOf, sizeOf } from './reading';
 
 // p and the conclusion as the engine gives them together.
-const coef = (estimate: number, p: number, conclusion: ShownCoef['conclusion'], hc3p?: number): ShownCoef => ({
+const coef = (estimate: number, p: number, conclusion: { significant: boolean; borderline: boolean }, hc3p?: number): ShownCoef => ({
   state: 'shown',
   term: 'educ',
   estimate,
@@ -50,6 +50,18 @@ describe('the reading on Result (5.7, rule 10)', () => {
       p: 0.0585,
       followsHc3: true,
     });
+  });
+
+  test('with an SE the conclusion follows not given, there is no conclusion and no p, only why (section 8)', () => {
+    const own = 'The outcome doesn’t vary where d1 is 1.';
+    const small = 'One row decides this one alone.';
+    const kept = { state: 'shown' as const, term: 'educ', estimate: -0.03, classicalSe: 0.0072 };
+    const column = { se: 0.0081, t: 9, p: 0.0001, ci: [-0.05, -0.01] as [number, number] };
+    expect(conclusionOf({ ...kept, unavailable: own })).toEqual({ sign: -1, followsHc3: false, unavailable: own });
+    expect(conclusionOf({ ...kept, unavailable: own, hc3: column })).toEqual({ sign: -1, followsHc3: true, unavailable: own });
+    expect(conclusionOf({ ...kept, ...column, hc3: { unavailable: small } })).toEqual({ sign: -1, followsHc3: true, unavailable: small });
+    // Neither column given: the conclusion would follow HC3, so its reason is the one that counts (rule 10).
+    expect(conclusionOf({ ...kept, unavailable: own, hc3: { unavailable: small } })).toEqual({ sign: -1, followsHc3: true, unavailable: small });
   });
 
   test('leads with the size from the helper about the variable of interest, in plain units', () => {

@@ -15,7 +15,7 @@ import { Icon } from '../../../ui/icons';
 import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
-import { formats, listed, robustnessSummary, rowName, type Precision, type ShownCoef } from '../shared';
+import { NoSeReasons, formats, listed, robustnessSummary, seCell, seIn, rowName, type Precision, type RobustnessSummary, type ShownCoef } from '../shared';
 import { LockedBar, NoLockedModel, focusIn, seOf } from '../result/locked';
 import { automaticRows, leftOut, type Alternative } from './alternatives';
 import { debatableControls, groupingColumn } from '../check';
@@ -131,6 +131,8 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const ready = main.coef !== null && rows.every((row) => row.coef !== null);
   const summary = main.coef && ready ? robustnessSummary(main.coef, rows.flatMap((row) => (row.coef ? [row.coef] : []))) : null;
 
+  const reasons = <NoSeReasons rows={[main, ...rows].map(({ label, coef }) => ({ name: label, ses: coef ? [seIn(coef), coef.hc3 && seIn(coef.hc3)] : [] }))} />;
+
   const focus = focusIn(project, thread, dataset, locked) ?? '';
   const { clean, terms: recipes } = frameOf(project, dataset, locked);
   const built = datasetColumns(dataset, clean);
@@ -220,6 +222,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
             )}
             <div className="rob-scroll">
               <RowsTable main={main} rows={rows} holds={summary?.holds} adding={pending > 0} />
+              {reasons}
             </div>
             {influence.state === 'failed' && (
               <Notice
@@ -302,6 +305,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
           </p>
         )}
         <RowsTable main={main} rows={rows} holds={summary?.holds} adding={false} precision="full" />
+          {reasons}
       </ExpandView>
     </>
   );
@@ -311,15 +315,20 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
  * The main result first, then each row: what differs, its SE type, then the estimate, SE, p and interval under that
  * type, and HC3's SE and p in their own columns wherever rule 10 puts them.
  */
-function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: Row[]; holds: boolean[] | undefined; adding: boolean; precision?: Precision }) {
+function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: Row[]; holds: RobustnessSummary['holds']; adding: boolean; precision?: Precision }) {
   const f = formats(precision);
   const coefs = [main, ...rows].flatMap((row) => (row.coef ? [row.coef] : []));
-  const domain: [number, number] = [Math.min(...coefs.map((c) => c.ci[0])), Math.max(...coefs.map((c) => c.ci[1]))];
+  const intervals = coefs.flatMap((c) => ('unavailable' in c ? [] : [c.ci]));
+  // The main estimate's line is drawn even when its own interval can't be given.
+  const ends = [...intervals.flat(), ...(main.coef ? [main.coef.estimate] : [])];
+  const domain: [number, number] = [Math.min(...ends), Math.max(...ends)];
   const hc3 = coefs.some((c) => c.hc3 !== undefined);
   const columns = hc3 ? 12 : 10;
-  const line = (row: Row, kept: boolean | undefined) => {
+  const line = (row: Row, kept: boolean | null | undefined) => {
     const isMain = row === main;
     const { coef, view } = row;
+    const own = coef && !('unavailable' in coef) ? coef : null;
+    const small = coef?.hc3 && !('unavailable' in coef.hc3) ? coef.hc3 : null;
     return (
       <tr key={row.run.id} className={isMain ? 'rob-main' : undefined}>
         <th scope="row">
@@ -332,26 +341,27 @@ function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: 
         </th>
         <Td>{seOf(row.run.spec)}</Td>
         <Td num>{coef && f.value(coef.estimate)}</Td>
-        <Td num>{coef && f.value(coef.se)}</Td>
-        <Td num>{coef && f.p(coef.p)}</Td>
-        <Td num>{coef && f.value(coef.ci[0])}</Td>
-        <Td num>{coef && f.value(coef.ci[1])}</Td>
+        <Td num>{coef && seCell(seIn(coef), f.value)}</Td>
+        <Td num>{own && f.p(own.p)}</Td>
+        <Td num>{own && f.value(own.ci[0])}</Td>
+        <Td num>{own && f.value(own.ci[1])}</Td>
         {hc3 && (
           <>
-            <Td num>{coef?.hc3 && f.value(coef.hc3.se)}</Td>
-            <Td num>{coef?.hc3 && f.p(coef.hc3.p)}</Td>
+            <Td num>{coef?.hc3 && seCell(seIn(coef.hc3), f.value)}</Td>
+            <Td num>{small && f.p(small.p)}</Td>
           </>
         )}
         <Td num>{view && coef && formatCount(view.n)}</Td>
         <Td className="rob-holds">
-          {kept !== undefined && (
+          {kept === null && <span className="res-waits muted">can’t be tested</span>}
+          {typeof kept === 'boolean' && (
             <span className={kept ? 'rob-yes' : 'rob-no'}>
               <Icon name={kept ? 'check' : 'x'} small />
               <span className="rob-sr">{kept ? 'Holds' : 'Doesn’t hold'}</span>
             </span>
           )}
         </Td>
-        <Td className="rob-plot">{coef && main.coef && <Interval coef={coef} main={main.coef} domain={domain} />}</Td>
+        <Td className="rob-plot">{own && main.coef && <Interval estimate={own.estimate} ci={own.ci} main={main.coef.estimate} domain={domain} />}</Td>
       </tr>
     );
   };
@@ -389,7 +399,7 @@ function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: 
           <Th scope="col">Holds</Th>
           <Th scope="col" className="rob-plot">
             Estimate and 95% interval
-            {coefs.length > 0 && (
+            {intervals.length > 0 && (
               <span className="rob-ticks tn">
                 <span>{f.value(domain[0])}</span>
                 <span>{f.value(domain[1])}</span>
@@ -421,15 +431,14 @@ function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: 
 }
 
 /** Each row's interval against the main estimate's dashed line, on one scale; the numbers are in the row's cells. */
-function Interval({ coef, main, domain }: { coef: ShownCoef; main: ShownCoef; domain: [number, number] }) {
+function Interval({ estimate, ci, main, domain }: { estimate: number; ci: [number, number]; main: number; domain: [number, number] }) {
   const [lo, hi] = domain;
-  const { ci } = coef;
   const x = (v: number) => 4 + ((v - lo) / (hi - lo || 1)) * 112;
   return (
     <svg className="rob-interval" viewBox="0 0 120 16" aria-hidden="true">
-      <line className="rob-ref" x1={x(main.estimate)} x2={x(main.estimate)} y1={1} y2={15} />
+      <line className="rob-ref" x1={x(main)} x2={x(main)} y1={1} y2={15} />
       <line className="rob-ci" x1={x(ci[0])} x2={x(ci[1])} y1={8} y2={8} />
-      <circle className="rob-dot" cx={x(coef.estimate)} cy={8} r={3} />
+      <circle className="rob-dot" cx={x(estimate)} cy={8} r={3} />
     </svg>
   );
 }

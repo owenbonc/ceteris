@@ -257,6 +257,16 @@ describe('the report’s lines (5.10)', () => {
     ]);
   });
 
+  it('leaves a result whose significance the data can’t give out of both numbers, and says nothing with fewer than two left', () => {
+    const story = new Story().dataset().estimand('t0', 2).run('t0', 'A', educ, 3).lock('t0', 'A', 4);
+    const ids = ['s0', 's1', 's2'];
+    ids.forEach((id, i) => story.estimand(id, 5 + i));
+    const lines = (verdicts: (boolean | null)[]) =>
+      chanceLines(story.log, verdicts.map((significant, i) => ({ threadId: ids[i] ?? '', outcome: 'lwage', focus: 'educ', significant }))).map((c) => c.line);
+    expect(lines([true, false, null])).toEqual(['1 of 2 significant; about 0.1 expected by chance']);
+    expect(lines([true, null, null])).toEqual([]);
+  });
+
   it('lists the Clean changes on the estimand’s dataset made after its first look', () => {
     const dropMissing = { id: 'b1', enabled: true, kind: 'dropMissing' as const, params: { columns: ['educ'] } };
     const filter = { id: 'b2', enabled: true, kind: 'filter' as const, params: { column: 'exper', op: '<' as const, value: 40 } };

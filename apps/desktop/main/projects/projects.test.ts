@@ -529,6 +529,36 @@ describe('results.json', () => {
   });
 });
 
+describe('a run holding a coefficient whose SE the data can’t give (section 8)', () => {
+  it('saves, reopens with no warning, and saves again with the same results', async () => {
+    const { project, entries } = await started();
+    const none = { unavailable: 'The outcome doesn’t vary where d1 is 1.' };
+    const kept = { estimate: 0.1, classicalSe: 0.02 };
+    const column = { se: 0.01, t: 10, p: 0.0001, ci: [0.08, 0.12] as [number, number] };
+    const unavailable: RunResults = {
+      result: {
+        ...results.result,
+        coefs: [
+          { term: 'educ', ...kept, ...none, hc3: column },
+          { term: 'exper', ...kept, ...column, hc3: none },
+          { term: 'const', ...kept, ...none, classicalSe: none, hc3: none },
+        ],
+        mde: none,
+      },
+      tests: [{ request: { kind: 'linear', combination: [{ term: 'educ', weight: 1 }], value: 0 }, result: { test: 'linear', ...none } }],
+    };
+    await invoke('project:recordResults', { projectId: 'p1', runId: 'A', results: unavailable });
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    main = handlers();
+    expect(await invoke('project:open', { path: file, groupId: null, versions })).toEqual({ project, path: file, log: entries, warnings: [], place: null });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    expect(JSON.parse(text((await unzipped(file))['results.json']))).toEqual({ A: unavailable });
+  });
+});
+
 describe('opening a project', () => {
   async function saved(edit?: (files: Record<string, Uint8Array>) => Record<string, Uint8Array>) {
     await started();

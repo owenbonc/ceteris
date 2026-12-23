@@ -5,16 +5,20 @@ import { runName } from '@ceteris/project';
 
 export type ShownCoef = Extract<CoefView, { state: 'shown' }>;
 
-export type RobustnessSummary = { lead: string; rest: string; holds: boolean[] };
+/** holds: each row's answer, null where the data can't give its significance; absent when they can't give the main result's. */
+export type RobustnessSummary = { lead: string; rest: string; holds?: (boolean | null)[] };
 
 /** The summary of the main result's variable of interest against each row's, or null with no rows yet. */
 export function robustnessSummary(main: ShownCoef, rows: ShownCoef[]): RobustnessSummary | null {
   if (rows.length === 0) return null;
-  const holds = rows.map((row) => Math.sign(row.estimate) === Math.sign(main.estimate) && row.conclusion.significant === main.conclusion.significant);
+  if (!('conclusion' in main)) return { lead: 'The main result can’t be tested,', rest: 'so there is no count of the alternatives it holds in' };
+  const { significant } = main.conclusion;
+  const holds = rows.map((row) => ('conclusion' in row ? Math.sign(row.estimate) === Math.sign(main.estimate) && row.conclusion.significant === significant : null));
   const held = holds.filter(Boolean).length;
+  const untested = holds.filter((h) => h === null).length;
   return {
     lead: `Holds in ${String(held)} of ${String(rows.length)} alternative${rows.length === 1 ? '' : 's'}:`,
-    rest: `same sign, ${main.conclusion.significant ? '' : 'not '}significant at 5%`,
+    rest: `same sign, ${significant ? '' : 'not '}significant at 5%${untested > 0 ? `; ${String(untested)} can’t be tested` : ''}`,
     holds,
   };
 }

@@ -1,6 +1,6 @@
 // The minimum detectable effect's one-line reading (5.5), in the units of the result's own reading: the engine gives
 // the number, its unit and the mean it is read at; this only names the variables.
-import type { ColumnRecipe, ModelSpec, RunView, TermRecipe } from '@ceteris/contracts';
+import type { ColumnRecipe, ModelSpec, NoSe, RunView, TermRecipe } from '@ceteris/contracts';
 import { recipeIn } from './helperRequests';
 import { listed } from './hypothesis';
 import { perStep } from './helpers';
@@ -28,7 +28,7 @@ export function mdeNames(spec: Pick<ModelSpec, 'outcome'>, focus: string, recipe
 }
 
 /** "about 2.07% of wage per one more educ, at the average exper (17.02)": at the means the engine read it at. */
-export function mdeReading(mde: RunView['mde'], names: MdeNames, precision: Precision): string {
+export function mdeReading(mde: Exclude<RunView['mde'], NoSe>, names: MdeNames, precision: Precision): string {
   const f = formats(precision);
   const v = f.value(mde.value);
   const { outcome, focus, outcomeLevel, focusLevel, dummies } = names;

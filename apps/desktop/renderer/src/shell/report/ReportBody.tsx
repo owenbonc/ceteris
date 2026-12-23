@@ -11,7 +11,7 @@ import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { Table, Td, Th } from '../../ui/table';
 import { CARDS, type CardId } from '../../workflows/regression/check';
-import { Helpers, Num, ResultsTable, TestList, formats, robustnessSummary, rowName, seChoiceLabel, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
+import { Helpers, NoSeReasons, Num, ResultsTable, TestList, formats, robustnessSummary, rowName, seCell, seChoiceLabel, seIn, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
 import { CopyTableButton } from './copy';
 import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
@@ -158,17 +158,14 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
   const summary = main && coefs.length === rows.length ? robustnessSummary(main, coefs) : null;
   const f = formats(precision);
   // The row's own SE type, whose name the SE column gives; HC3 decides only the conclusion (rule 10).
-  const cells = (coef: ShownCoef | undefined) =>
-    coef
-      ? ([
-          [coef.estimate, f.value],
-          [coef.se, f.value],
-          [coef.p, f.p],
-          [coef.ci[0], f.value],
-          [coef.ci[1], f.value],
-        ] as const).map(([x, format]) => <Num x={x} format={format} />)
-      : ['', '', '', '', ''];
-  const line = (row: RunData, label: string, holds: boolean | undefined) => (
+  const cells = (coef: ShownCoef | undefined) => {
+    if (!coef) return ['', '', '', '', ''];
+    const value = (x: number) => <Num x={x} format={f.value} />;
+    const rest = 'unavailable' in coef ? ['', '', ''] : [<Num x={coef.p} format={f.p} />, ...coef.ci.map(value)];
+    return [value(coef.estimate), seCell(seIn(coef), value), ...rest];
+  };
+  const labelled = [{ row: locked, label: 'Main result (locked)' }, ...rows.map((row) => ({ row, label: `Run ${String(row.number)}: ${rowName(data.project, row.run, locked.run)}` }))];
+  const line = (row: RunData, label: string, holds: boolean | null | undefined) => (
     <tr key={row.run.id}>
       <th scope="row">{label}</th>
       <Td>{runSe(row)}</Td>
@@ -178,7 +175,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
         </Td>
       ))}
       <Td num>{formatCount(row.view.n)}</Td>
-      <Td>{holds === undefined ? '' : holds ? 'Holds' : 'Doesn’t hold'}</Td>
+      <Td>{holds === undefined ? '' : holds === null ? 'Can’t be tested' : holds ? 'Holds' : 'Doesn’t hold'}</Td>
     </tr>
   );
   return (
@@ -221,11 +218,16 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
                 </tr>
               </thead>
               <tbody>
-                {line(locked, 'Main result (locked)', undefined)}
-                {rows.map((row, i) => line(row, `Run ${String(row.number)}: ${rowName(data.project, row.run, locked.run)}`, summary?.holds[i]))}
+                {labelled.map(({ row, label }, i) => line(row, label, i === 0 ? undefined : summary?.holds?.[i - 1]))}
               </tbody>
             </Table>
           </div>
+          <NoSeReasons
+            rows={labelled.map(({ row, label }) => {
+              const coef = coefOf(row);
+              return { name: label, ses: coef ? [seIn(coef), coef.hc3 && seIn(coef.hc3)] : [] };
+            })}
+          />
         </>
       )}
     </section>

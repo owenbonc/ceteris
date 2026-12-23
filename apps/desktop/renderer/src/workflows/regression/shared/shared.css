@@ -140,6 +140,12 @@
   border-top: 1px solid var(--line);
   flex: none;
 }
+/* A long reason scrolls inside itself, never past the footer. */
+.no-se {
+  min-height: 1lh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
 .res-stats {
   display: flex;
   flex-wrap: wrap;

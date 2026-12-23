@@ -402,17 +402,19 @@ function Reading({
   const verdict = conclusionOf(coef);
   const p = (x: number) => `p ${pText(f.p(x))}`;
   const hc3 = verdict.followsHc3 ? ' (HC3)' : '';
-  const significance = verdict.borderline ? 'borderline' : verdict.significant ? `${p(verdict.p)}${hc3}` : `not significant at 5% (${p(verdict.p)}${hc3})`;
+  // Without a conclusion the result is neither significant nor not (section 8).
+  const significance = 'unavailable' in verdict ? 'the data can’t test it' : verdict.borderline ? 'borderline' : verdict.significant ? `${p(verdict.p)}${hc3}` : `not significant at 5% (${p(verdict.p)}${hc3})`;
   return (
     <div className="result-read">
       <p className="result-headline">
         {size} · {significance}
       </p>
+      {'unavailable' in verdict && <p className="small muted">{verdict.unavailable}</p>}
       <div className="result-row small">
         <CoefTable run={run} focus={focus} only precision={precision} />
       </div>
       <p className="result-flags small">
-        {verdict.borderline && (
+        {'borderline' in verdict && verdict.borderline && (
           <span className="result-flag result-warn">
             <Icon name="alert" small /> Borderline: {seName(se)} and HC3 disagree <InfoLink entry="se" />
           </span>
@@ -429,11 +431,13 @@ function Reading({
         )}
       </p>
       <Teach>
-        {verdict.borderline
-          ? `${seName(se)} and HC3 disagree at the 5 percent level, so the result is borderline: the conclusion follows HC3, the more cautious one, as decided before you looked.`
-          : verdict.significant
-            ? `The data reject that ${focus} has no effect at the 5 percent level; the interval gives the range of effects the data are consistent with.`
-            : `The data can’t tell this effect from zero at the 5 percent level; the interval shows how large it could still be.`}
+        {'unavailable' in verdict
+          ? 'The data give the size of this effect, but not the standard error its test needs, so nothing here says whether it differs from zero.'
+          : verdict.borderline
+            ? `${seName(se)} and HC3 disagree at the 5 percent level, so the result is borderline: the conclusion follows HC3, the more cautious one, as decided before you looked.`
+            : verdict.significant
+              ? `The data reject that ${focus} has no effect at the 5 percent level; the interval gives the range of effects the data are consistent with.`
+              : `The data can’t tell this effect from zero at the 5 percent level; the interval shows how large it could still be.`}
       </Teach>
     </div>
   );

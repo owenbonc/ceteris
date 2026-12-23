@@ -118,17 +118,21 @@ export function countLine(log: LogEntry[]): string {
   return `${String(threads.size)} estimand${threads.size === 1 ? '' : 's'}: ${String(threads.size - exploratory)} planned, ${String(exploratory)} exploratory`;
 }
 
-/** One reported result: its outcome and variable of interest by name, and whether it is significant at 5 percent. */
-export type ReportedResult = { threadId: string; outcome: string; focus: string; significant: boolean };
+/**
+ * One reported result: its outcome and variable of interest by name, and whether it is significant at 5 percent, null
+ * when the data can't say (section 8).
+ */
+export type ReportedResult = { threadId: string; outcome: string; focus: string; significant: boolean | null };
 
 /**
  * 5.10's chance line, for each outcome and variable of interest that several exploratory estimands test: how many were
  * significant beside how many chance alone would give, for example "1 of 12 significant; about 0.6 expected by chance".
+ * A result whose significance the data can't give is in neither number.
  */
 export function chanceLines(log: LogEntry[], results: ReportedResult[]): { outcome: string; focus: string; line: string }[] {
   const groups = new Map<string, { outcome: string; focus: string; significant: number; of: number }>();
   for (const { threadId, outcome, focus, significant } of results) {
-    if (estimandMarking(log, threadId).kind !== 'exploratory') continue;
+    if (significant === null || estimandMarking(log, threadId).kind !== 'exploratory') continue;
     const key = JSON.stringify([outcome, focus]);
     const group = groups.get(key) ?? { outcome, focus, significant: 0, of: 0 };
     groups.set(key, { ...group, significant: group.significant + (significant ? 1 : 0), of: group.of + 1 });

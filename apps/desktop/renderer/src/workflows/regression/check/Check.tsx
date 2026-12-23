@@ -76,10 +76,17 @@ export function Check({ threadId }: { threadId: string }) {
 function MdeRows({ precision, names, digits }: { precision: { mde: RunView['mde']; label: string }; names: MdeNames; digits: Precision }) {
   const { mde } = precision;
   // [label, what of it may end in an ellipsis, value]: the SE type after a long name always shows.
-  const rows: [string, string, string][] = [
-    ['Smallest detectable effect', '', mdeReading(mde, names, digits)],
-    [`SE of ${names.focus}${mde.at ? '’s effect' : ''}`, ` (${precision.label})`, formats(digits).value(mde.se)],
-  ];
+  const rows: [string, string, string][] =
+    'unavailable' in mde
+      ? [
+          ['Smallest detectable effect', '', mde.unavailable],
+          // The SE of the focus's own coefficient may be there: with terms built from it, this one is of their combination.
+          ['The SE it needs', ` (${precision.label})`, 'can’t be given'],
+        ]
+      : [
+          ['Smallest detectable effect', '', mdeReading(mde, names, digits)],
+          [`SE of ${names.focus}${mde.at ? '’s effect' : ''}`, ` (${precision.label})`, formats(digits).value(mde.se)],
+        ];
   return (
     <dl className="tn check-mde-rows">
       {rows.map(([label, kept, value]) => (

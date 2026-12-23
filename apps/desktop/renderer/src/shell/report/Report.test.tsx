@@ -47,6 +47,8 @@ let tested: unknown[] = [];
 let held: Promise<undefined> | null = null;
 // While set, the engine refuses every test with it.
 let refused: EngineFailure | null = null;
+// Why the data can't give educ's SE under an SE type (section 8).
+let noSe: Partial<Record<string, string>> = {};
 
 function engine(type: string, payload: Record<string, unknown>): unknown {
   switch (type) {
@@ -71,7 +73,8 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       const k = spec.regressors.length;
       const s = secretsOf(k);
       const own = SE_ROWS[spec.se];
-      const coefs = [...spec.regressors, 'const'].map((term) => ({
+      const none = noSe[spec.se];
+      const coefs = [...spec.regressors, 'const'].map((term) => term === 'educ' && none ? { term, estimate: s.estimate, classicalSe: 0.0072, unavailable: none } : ({
         ...(term === 'educ'
           ? { term, estimate: s.estimate, se: own?.se ?? 0.0074, classicalSe: 0.0072, t: s.t, p: own?.p ?? s.p, ci: own?.ci ?? s.ci }
           : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037] }),
@@ -174,6 +177,7 @@ beforeEach(async () => {
   tested = [];
   held = null;
   refused = null;
+  noSe = {};
   vi.stubGlobal('ceteris', fakeMain());
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -678,6 +682,33 @@ describe('Report', () => {
     expect(screen.getByText(/^Exploratory estimands of educ on lwage:/).textContent).toBe(
       'Exploratory estimands of educ on lwage: 1 of 2 significant; about 0.1 expected by chance',
     );
+  });
+
+  test('a result the data can’t test is in neither number of the chance line, and doesn’t hold in the robustness table (section 8)', async () => {
+    const why = 'The outcome doesn’t vary in the rows that decide it.';
+    noSe = { classical: why };
+    const first = await ready();
+    const asked = project().threads[0]?.estimand;
+    if (!asked) throw new Error('No estimand.');
+    const main = await run(first, ['educ']);
+    await store.actions.lock(first, main, []);
+    for (const se of ['classical', 'HC0', 'HC2'] as const) {
+      await store.actions.newEstimand(`Does schooling raise wages under ${se}?`, hash);
+      const threadId = project().threads.at(-1)?.id ?? '';
+      await store.actions.editEstimand(threadId, { ...asked, text: `Does schooling raise wages under ${se}?` });
+      await store.actions.lock(threadId, await run(threadId, ['educ', 'exper'], undefined, se), []);
+    }
+    for (const se of ['HC0', 'classical'] as const) await store.actions.promote(first, main, await run(first, ['educ'], main, se));
+    await report(first);
+    expect(screen.getByText(/^Exploratory estimands of educ on lwage:/).textContent).toBe(
+      'Exploratory estimands of educ on lwage: 1 of 2 significant; about 0.1 expected by chance',
+    );
+    expect(screen.getByText('Holds in 1 of 2 alternatives:').parentElement?.textContent).toBe('Holds in 1 of 2 alternatives: same sign, significant at 5%; 1 can’t be tested');
+    const section = screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement;
+    const row = within(section).getByRole('row', { name: /SE: classical/ });
+    expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual(['classical', '0.111', 'can’t be given', '', '', '', '525', 'Can’t be tested']);
+    expect(within(section).getAllByText(new RegExp(why)).map((p) => p.textContent)).toEqual([`Run 3: SE: classical: ${why}`]);
+    expect(page()).not.toMatch(/undefined|NaN/);
   });
 
   test('rule 5: Copy table carries no hidden number of a run not looked at in either clipboard form, and a looked-at run’s', async () => {

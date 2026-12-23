@@ -595,6 +595,7 @@ describe('the engine in Pyodide', () => {
       focus: 'rate',
       recipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} } },
     });
+    if ('unavailable' in result.mde) throw new Error(result.mde.unavailable);
     expect(result.mde.unit).toBe('level');
     expect(Number.isFinite(Math.expm1(result.mde.value))).toBe(false);
     expect(result.mde.value).toBeCloseTo(2.8 * result.mde.se, 6);

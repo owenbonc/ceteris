@@ -242,4 +242,56 @@ describe('Result', () => {
     expect(screen.getByText('The data reject educ = 0.1 at the 5 percent level.')).toBeTruthy();
     expect(state.written?.runs.find((r) => r.id === runId)?.tests).toEqual([{ kind: 'joint', terms: ['educ', 'exper'] }]);
   });
+
+  describe('with an SE the data can’t give (section 8, rule 10)', () => {
+    const why = 'The outcome doesn’t vary in the rows that decide it.';
+    const card = () => document.querySelector('.result-reading') as HTMLElement;
+    const cells = () =>
+      within(within(card()).getByRole('row', { name: /^educ/ }))
+        .getAllByRole('cell')
+        .map((c) => c.textContent);
+
+    test.each(['concise', 'detailed'] as const)('the reading leads with the size, then says the data can’t test it and why, never a verdict (%s)', async (explanations) => {
+      state.explanations = explanations;
+      state.noSe = () => ({ own: why });
+      const { threadId } = await locked();
+      showResult(threadId);
+      await waitFor(() => {
+        expect(card().querySelector('.result-headline')?.textContent).toBe('+54.05% wage per one more educ · the data can’t test it');
+      });
+      expect(within(card()).getAllByText(why)).toHaveLength(1);
+      expect(within(card()).getByText(/Expected \+, found \+/)).toBeTruthy();
+      expect(cells()).toEqual(['0.432', 'can’t be given', '', '', '', '']);
+      expect(card().textContent).not.toMatch(/significant|borderline|reject|p =|p </i);
+      expect(card().textContent.includes('nothing here says whether it differs from zero')).toBe(explanations === 'detailed');
+      // The full table gives the reason once, naming the term.
+      const table = document.querySelector('.result-table') as HTMLElement;
+      expect(within(table).getAllByText(`educ: ${why}`)).toHaveLength(1);
+      expect(page()).not.toMatch(/undefined|NaN/);
+    });
+
+    test('HC3’s alone not given leaves HC1’s p in the table and still draws no conclusion from it', async () => {
+      state.n = 187;
+      state.noSe = () => ({ hc3: why });
+      const { threadId } = await locked();
+      showResult(threadId);
+      await waitFor(() => {
+        expect(card().querySelector('.result-headline')?.textContent).toBe('+54.05% wage per one more educ · the data can’t test it');
+      });
+      expect(cells()).toEqual(['0.432', '0.007', 'can’t be given', '0.032', '', '', '']);
+      expect(card().textContent).not.toMatch(/significant|borderline|reject/i);
+    });
+
+    test('the classical SE alone not given changes nothing in the reading', async () => {
+      state.noSe = () => ({ classical: why });
+      const { threadId } = await locked();
+      showResult(threadId);
+      await waitFor(() => {
+        expect(page()).toContain('+54.05% wage per one more educ · p = 0.032');
+      });
+      expect(page()).not.toContain(why);
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Show classical SEs for comparison' }));
+      expect(screen.getAllByText(`educ: ${why}`)).toHaveLength(1);
+    });
+  });
 });
