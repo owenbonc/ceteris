@@ -339,7 +339,9 @@ def reset(run):
 
 def variance_test(run, test, regressors):
     """Do these regressors explain the squared residuals? The LM form, n times the auxiliary R-squared."""
-    statistic, df = lm_statistic(run.classical, regressors), regressors.shape[1] - 1
+    (statistic, refused), df = lm_statistic(run.classical, regressors), regressors.shape[1] - 1
+    if refused:
+        raise NoTest(refused)
     return {"test": test, "statistic": statistic, "df": [df], "p": float(stats.chi2.sf(statistic, df))}
 
 

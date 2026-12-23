@@ -75,6 +75,9 @@ def ols(y: np.ndarray, x: np.ndarray, se: str, groups: np.ndarray | None) -> Ols
     level = y.mean()
     y = y - level
     effects = basis.T @ y
+    # Over many rows the first pass's sums lose digits in proportion to the outcome's length, the second's to the
+    # residuals'.
+    effects = effects + basis.T @ (y - basis @ effects)
     return Ols(
         se=se,
         groups=groups,
@@ -231,17 +234,32 @@ def white_regressors(fit: Ols) -> tuple[np.ndarray, str | None]:
     return np.column_stack([constant, powers[:, : 1 + square]]), None
 
 
-def lm_statistic(fit: Ols, x: np.ndarray) -> float:
-    """n times the R-squared of fit's squared residuals on x: Koenker's form of the Breusch-Pagan test."""
-    n = len(x)
-    auxiliary = ols(fit.residuals**2, x, "classical", None)
-    # A residual carries the fit's rounding and, as a decimal outcome is no exact double, that of the outcome's level.
-    rounding = fit.rounding + np.finfo(float).eps * abs(fit.level) * np.sqrt(n)
-    # That gives equal squares a length of up to about twenty times sqrt(n) times the rounding of one (measured), so
-    # squares that vary by less than this are all the same, and there is nothing to explain.
-    if auxiliary.length <= 100 * np.sqrt(n) * 2 * np.abs(fit.residuals).max() * rounding:
-        return 0
-    return n * auxiliary.r2
+def lm_statistic(fit: Ols, x: np.ndarray) -> tuple[float | None, str | None]:
+    """n times the R-squared of fit's squared residuals on x, Koenker's form of the Breusch-Pagan test: 0 when they
+    never vary, within rounding. And why there is no statistic, if there is none."""
+    n, squares = len(x), fit.residuals**2
+    auxiliary = ols(squares, x, "classical", None)
+    # How far rounding moves the squares' length. A residual carries that of the outcome's level, as a decimal outcome
+    # is no exact double, and the fit's own.
+    level = np.linalg.norm(fit.residuals) * np.finfo(float).eps * abs(fit.level)
+    own = np.abs(fit.residuals).max() * fit.rounding
+    # Equal squares come out varying by up to this much, as the fit's rounding grows with the rows its sums run over.
+    # Up to a thousandth of the squares themselves, that is next to nothing.
+    least = 30 * (level + np.sqrt(n) * own)
+    if auxiliary.length <= least:
+        if least < 1e-3 * np.linalg.norm(squares):
+            return 0, None
+    else:
+        statistic, moved = n * auxiliary.r2, (level + own / 2) / auxiliary.length
+        # About the most the statistic is off by, which it is when the rounding lines up with x.
+        if np.sqrt(n * statistic) * moved + n * moved**2 <= 1e-5 * max(statistic, 1):
+            return statistic, None
+    return None, (
+        "This test asks whether the squared residuals are larger in some rows than in others in step with the model. "
+        "Here rounding leaves it unsure how much they vary, if at all, as when the outcome's level is many orders of "
+        "magnitude above the size of the residuals, some regressors are almost an exact combination of others, or the "
+        "residuals are almost all the same size. The statistic would be a guess."
+    )
 
 
 def no_f(test: str, se: str) -> str:

@@ -107,7 +107,7 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
     """RESET (powers 2 and 3 of the fitted values, F form, under spec's SE type with the classical F beside it and
     HC3 when follows_hc3), Breusch-Pagan and White's special form (LM, n times the auxiliary R-squared) or
     Jarque-Bera, with a plain-English reading that accounts for sample size and the SEs the conclusion follows. Raises
-    EngineError("no-test") when the data can't give RESET or White's test, saying why."""
+    EngineError("no-test") when the data can't give RESET, Breusch-Pagan or White's test, saying why."""
     s = sample(frame, spec)
     hc3 = follows_hc3(spec["se"], small_sample)
     if kind == "reset":
@@ -119,7 +119,9 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
         regressors, refused = white_regressors(s.classical) if kind == "white" else (s.classical.x, None)
         if refused:
             raise EngineError("no-test", refused)
-        statistic, df = lm_statistic(s.classical, regressors), regressors.shape[1] - 1
+        (statistic, refused), df = lm_statistic(s.classical, regressors), regressors.shape[1] - 1
+        if refused:
+            raise EngineError("no-test", refused)
         result = {"statistic": statistic, "df": [df], "p": float(stats.chi2.sf(statistic, df))}
     verdict = conclusion(result["p"], result.get("hc3"), spec["se"])
     return {

@@ -7,7 +7,17 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 import pytest
-from exact import SE_TYPES, Design, Exact, designs, fitted_designs, flat_designs, nearly_flat_designs
+from exact import (
+    SE_TYPES,
+    Design,
+    Exact,
+    designs,
+    fitted_designs,
+    flat_designs,
+    leveled_designs,
+    nearly_flat_designs,
+    nearly_level_designs,
+)
 from scipy import stats
 from test_wald import EACH, ENVELOPE, TOLERANCE
 
@@ -205,25 +215,94 @@ def test_breusch_pagan_and_white_inside_the_envelope_are_the_exact_ones(judged, 
     assert not wrong, (len(wrong), wrong[:3])
 
 
-def lm_statistics(name: str, design: Design, script: dict) -> list[float]:
-    """Breusch-Pagan's statistic, and White's where there is one."""
-    found, _ = answer(name, "white", design, script)
-    pagan, _ = answer(name, "breuschPagan" if name == "engine" else "breusch_pagan", design, script)
-    return [pagan["statistic"], *([found["statistic"]] if found else [])]
+# Breusch-Pagan's and White's statistics are given whenever Exact.squares_difficulty is below this: with normal errors,
+# whenever the outcome's level is under 1e8 residual SDs on 100,000 rows, or 1e9 on 1,000.
+SQUARES_ENVELOPE = 4e10
+UNSURE_SQUARES = (
+    "This test asks whether the squared residuals are larger in some rows than in others in step with the model. Here "
+    "rounding leaves it unsure how much they vary, if at all, as when the outcome's level is many orders of magnitude "
+    "above the size of the residuals, some regressors are almost an exact combination of others, or the residuals are "
+    "almost all the same size. The statistic would be a guess."
+)
+
+
+def lm_statistics(name: str, design: Design, script: dict) -> list[float | None]:
+    """Breusch-Pagan's statistic, and White's where its degrees of freedom are sure: None for one that is refused
+    because of the squared residuals."""
+    pagan, why = answer(name, "breuschPagan" if name == "engine" else "breusch_pagan", design, script)
+    assert pagan or why == UNSURE_SQUARES
+    found, why = answer(name, "white", design, script)
+    return [
+        result and result["statistic"] for result in ([pagan, found] if found or why == UNSURE_SQUARES else [pagan])
+    ]
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
 def test_squared_residuals_that_never_vary_give_a_statistic_of_zero_at_any_level_of_the_outcome(script, name):
-    """An outcome of 16.6 is no exact double, so its level adds rounding of its own to residuals of 0.5."""
-    wrong, whites = [], 0
-    for design, whole in flat_designs(300):
+    """An outcome of 16.6 is no exact double, so its level adds rounding of its own to residuals of 0.5. From a level
+    1e11 times the residuals' size, that is no longer next to nothing beside them, and the test may be refused."""
+    wrong, whites, high = [], 0, 0
+    for design, whole in flat_designs(400):
         assert Exact(design._replace(y=whole)).breusch_pagan() is None
         found = lm_statistics(name, design, script)
         whites += len(found) - 1
-        if any(found):
-            wrong.append((design.y.mean(), len(design.y), found))
-    assert whites > 200
+        high += 1e9 < design.spread < 1e11
+        if any(found) or (None in found and design.spread < 1e11):
+            wrong.append((design.spread, len(design.y), found))
+    assert whites > 200 and high > 10
     assert not wrong, (len(wrong), wrong[:3])
+
+
+class Leveled(NamedTuple):
+    design: Design
+    difficulty: float  # what SQUARES_ENVELOPE bounds
+    exact: list[float]  # Breusch-Pagan's statistic and White's
+
+
+@pytest.fixture(scope="module")
+def leveled() -> list[Leveled]:
+    cases = []
+    for design, whole in leveled_designs(400):
+        exact = Exact(design._replace(y=whole))
+        statistics = [exact.breusch_pagan(), exact.white()[1]]
+        if statistics[0] is not None and exact.r2() < 1 - Fraction(2, 10**12):
+            cases.append(Leveled(design, exact.squares_difficulty(design), [float(v) for v in statistics]))
+    return cases
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_beside_any_level_breusch_pagan_and_white_are_the_exact_ones_or_refused_and_given_in_their_envelope(
+    leveled, script, name
+):
+    wrong, given, refused = [], 0, 0
+    for design, difficulty, exact in leveled:
+        for found, statistic in zip(lm_statistics(name, design, script), exact, strict=False):
+            given, refused = given + (found is not None), refused + (found is None)
+            if (
+                difficulty < SQUARES_ENVELOPE
+                if found is None
+                else abs(found - statistic) > TOLERANCE * max(statistic, 1)
+            ):
+                wrong.append((design.family, len(design.y), found, statistic, difficulty))
+    assert min(given, refused) > 50, (given, refused)
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_squared_residuals_that_vary_by_little_more_than_rounding_are_never_said_not_to(script, name):
+    for design, whole in nearly_level_designs(50):
+        assert Exact(design._replace(y=whole)).breusch_pagan() > 1
+        assert set(lm_statistics(name, design, script)) == {None}
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize(("level", "sd"), [(1e11, 1.0), (1e7, 1e-4), (1e12, 0.01)])
+def test_a_level_far_above_the_residuals_never_hides_a_variance_that_changes(script, name, level, sd):
+    rng = np.random.default_rng(1)
+    x = rng.integers(0, 2, 100_000)
+    y = level + sd * x + sd * (1 + 2 * x) * rng.normal(size=len(x))
+    design = Design("level", y, x[:, None] * 1.0, x, np.eye(1, 2, k=1), np.zeros(1), 1.0)
+    assert lm_statistics(name, design, script) == [None, None]
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])

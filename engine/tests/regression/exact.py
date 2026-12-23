@@ -152,6 +152,15 @@ class Exact:
         r2 = _r2(self.residuals**2, self.x)
         return None if r2 is None else self.n * r2
 
+    def squares_difficulty(self, design: Design) -> float:
+        """How hard rounding makes the squared residuals to explain: the square root of the number of rows times the
+        level, and the condition number times the outcome's SD and the largest residual over the residual SD, each over
+        the residual SD, all over the squares' SD in units of the residual variance."""
+        residuals = np.array([int(v) / self.det for v in self.residuals])
+        residuals, outcome = residuals / residuals.std(), self.y.astype(float) / residuals.std()
+        carried = abs(outcome.mean()) + design.condition * outcome.std() * np.abs(residuals).max()
+        return self.n**0.5 * carried / (residuals**2).std()
+
     def white(self) -> tuple[int, Fraction | None]:
         """How many of the fitted values and their square add something beyond the constant, and n times the R-squared
         of the squared residuals on those; None when there is none or the squared residuals never vary."""
@@ -401,7 +410,7 @@ def fitted_designs(each: int) -> Iterator[Design]:
 def flat_designs(each: int) -> Iterator[tuple[Design, np.ndarray]]:
     """Groups whose outcomes, typed to one to three decimals, all lie the same distance from their group's mean, so
     that every residual is that distance: each design, and its outcome in whole units of its last decimal, which no
-    double rounds."""
+    double rounds. spread is the outcome's level over that distance."""
     rng = np.random.default_rng(2)
     for _ in range(each):
         cells, unit = rng.integers(2, 6), 10 ** rng.integers(1, 4)
@@ -409,10 +418,12 @@ def flat_designs(each: int) -> Iterator[tuple[Design, np.ndarray]]:
         x = (group[:, None] == np.arange(1, cells)) * 1.0
         if rng.random() < 0.5:
             x = np.column_stack([x, np.repeat(rng.normal(size=len(group) // 2), 2)])
-        means = rng.choice([0, 15, 500, 50_000, 1_000_000]) * unit + rng.integers(-10 * unit, 10 * unit, cells)
-        whole = means[group] + rng.integers(1, 5 * unit) * np.tile([1, -1], len(group) // 2)
-        k = x.shape[1]
-        yield Design("flat", whole / unit, x, group, np.eye(k, k + 1, k=1), np.zeros(k), 1.0), whole.astype(float)
+        level = rng.choice([0, 15, 500, 50_000, 1_000_000, 10**9, 10**12])
+        means = level * unit + rng.integers(-10 * unit, 10 * unit, cells)
+        far = rng.integers(1, 5 * unit)
+        whole = means[group] + far * np.tile([1, -1], len(group) // 2)
+        k, spread = x.shape[1], float(level * unit / far)
+        yield Design("flat", whole / unit, x, group, np.eye(k, k + 1, k=1), np.zeros(k), spread), whole.astype(float)
 
 
 def nearly_flat_designs(each: int) -> Iterator[Design]:
@@ -455,3 +466,56 @@ def still_designs(each: int) -> Iterator[Design]:
         # The slope alone, or beside the difference between the groups.
         tested = np.eye(k, k + 1, k=1)[: rng.integers(1, 3)]
         yield Design("still", y, x, np.arange(len(y)) // 2, tested, np.zeros(len(tested)), 1.0)
+
+
+def leveled_designs(each: int) -> Iterator[tuple[Design, np.ndarray]]:
+    """Outcomes at a level of 0 to 1e12 with residuals of 1e-4 to 1e3 on 20 to 100,000 rows, as doubles, as decimals or
+    0/1, or with residuals of two sizes, so that the outcome takes few values and the level's rounding lines up with
+    the regressors. Each design, and its outcome as flat_designs gives it."""
+    rng = np.random.default_rng(6)
+    for number in range(each):
+        n, sd = int(10 ** rng.uniform(1.3, 5 if number % 10 == 0 else 3.5)), 10.0 ** rng.uniform(-4, 3)
+        level = rng.choice([0, 1]) * 10.0 ** rng.uniform(0, 12)
+        cells = rng.integers(2, 5)
+        group = np.concatenate([np.arange(2 * cells) % cells, rng.integers(0, cells, n)])
+        x = (group[:, None] == np.arange(1, cells)) * 1.0
+        if number % 2:
+            x = rng.normal(size=(len(group), rng.integers(1, 4)))
+        errors = sd * rng.normal(size=len(group)) * (1 + rng.choice([0, 0.1, 1]) * (x[:, 0] > 0))
+        whole = level + x @ (sd * 10.0 ** rng.uniform(-1, 2) * rng.normal(size=x.shape[1])) + errors
+        # As many decimals as a double holds at this level, up to three past the residuals' own size.
+        held = np.floor(15 - np.log10(np.abs(whole).max()))
+        unit = 10.0 ** max(0, min(held, np.ceil(-np.log10(sd)) + rng.integers(1, 4)))
+        kind = rng.choice(["double", "decimal", "two sizes", "0/1"])
+        if kind == "0/1":
+            whole, unit = (rng.random(len(group)) < 0.2 + 0.5 * (x[:, 0] > 0)) * 1.0, 1
+        elif kind == "decimal":
+            whole = np.round(whole * unit)
+        elif kind == "two sizes" and number % 2 == 0:
+            size = np.ceil(10 * sd * unit)
+            sizes = size + np.ceil(size * rng.choice([0.03, 0.3])) * rng.integers(0, 2, len(group))
+            means = np.round(level * unit) + np.round(rng.integers(0, 20, cells) * sd * unit)
+            whole = means[group] + sizes * rng.choice([-1, 1], len(group))
+        else:
+            unit = 1
+        if len(set(whole)) < 2:
+            continue
+        k = x.shape[1]
+        yield Design(str(kind), whole / unit, x, group, np.eye(k, k + 1, k=1), np.zeros(k), 1.0), whole
+
+
+def nearly_level_designs(each: int) -> Iterator[tuple[Design, np.ndarray]]:
+    """Residuals whose size varies by 1e-6 to 1e-4 of itself, in step with a dummy, beside a level whose rounding moves
+    their squares by 1e-4 to 1e-3 of what they vary by. Each design, and its outcome as flat_designs gives it."""
+    rng = np.random.default_rng(7)
+    for _ in range(each):
+        size, apart, half = 10 ** rng.integers(5, 7), rng.integers(1, 10), _large(rng) // 2
+        group, larger = rng.integers(0, 2, (2, half))
+        level = round(apart * 10.0 ** rng.uniform(-4, -3) / np.finfo(float).eps)
+        errors = size + apart * (larger | group)
+        whole = level + 3 * size * np.tile(group, 2) + np.concatenate([errors, -errors])
+        x = np.tile(group, 2)[:, None] * 1.0
+        yield (
+            Design("nearly level", whole / 10, x, np.tile(np.arange(half), 2), np.eye(1, 2, k=1), np.zeros(1), 1.0),
+            whole.astype(float),
+        )
