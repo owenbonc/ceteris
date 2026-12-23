@@ -17,7 +17,7 @@ from test_wald import EACH, ENVELOPE, TOLERANCE
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
-from ceteris_engine.regression.estimate import estimate, ols, wald
+from ceteris_engine.regression.estimate import estimate, fit, wald
 from ceteris_engine.regression.refine import helper, restriction_test
 
 
@@ -143,7 +143,7 @@ def test_every_se_t_p_and_interval_given_is_the_exact_one(answers):
 def test_a_column_whose_exact_se_is_zero_keeps_only_the_exact_estimate(answers):
     zero = [column for column in columns(answers) if not column.variance]
     assert {(c.case.design.family, c.se) for c in zero} >= {
-        (family, se) for family in ("fixed groups", "0/1 outcome") for se in SE_TYPES if se != "classical"
+        (family, se) for family in ("fixed groups", "fixed base group") for se in SE_TYPES if se != "classical"
     }
     wrong = []
     for column in zero:
@@ -181,14 +181,17 @@ def test_a_coefficients_t_is_given_exactly_when_the_joint_test_of_it_alone_is_an
     wrong, seen = [], {True: 0, False: 0}
     for case, se, result, _ in answers:
         d = case.design
-        fit = ols(d.y, np.column_stack([np.ones(len(d.y)), d.x]), se, d.groups)
+        frame, regressors = framed(d)
+        model = fit(frame, spec(regressors, se), small_sample=False).model
         for coef, restriction in zip(result["coefs"], np.eye(case.exact.k), strict=True):
             try:
-                f = wald(fit, restriction[None, :])["statistic"]
+                f = wald(model, restriction[None, :])["statistic"]
             except EngineError:
                 f = None
             seen["t" in coef] += 1
-            if ("t" in coef) != (f is not None) or (f is not None and coef["t"] ** 2 != pytest.approx(f, rel=1e-9)):
+            # Outside the envelope the two are as close as each is to the exact one.
+            near = 1e-9 if d.difficulty < ENVELOPE else 3 * TOLERANCE
+            if ("t" in coef) != (f is not None) or (f is not None and abs(coef["t"] ** 2 - f) > near * max(f, 1)):
                 wrong.append((d.family, se, coef, f, d.difficulty))
     assert min(seen.values()) > 500
     assert not wrong, (len(wrong), wrong[:3])

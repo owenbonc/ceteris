@@ -31,10 +31,15 @@ type BlockEffect = dict[str, Any]  # {block, dropped, changed, kept}
 type HealthReport = dict[str, Any]
 type RowsResult = dict[str, Any]
 type SummaryResult = dict[str, Any]
-# binary: [regressor]; gap?: {term, of, at} (5.7); mde: {value, unit, se, at?: {variable: mean}, percentTooLarge?} (5.5)
+# coefs: [{term, estimate, se, t, p, ci, classicalSe, hc3?: {se, t, p, ci}, conclusion}]. Where the data can't give an
+# SE (section 8), {unavailable} replaces classicalSe or hc3, and unavailable replaces the model's own se, t, p and ci;
+# without the model's or a present hc3's there is no conclusion ({significant, borderline, ownSignificant}, rule 10)
+# binary: [regressor]; gap?: {term, of, at} (5.7)
+# mde: {value, unit, se, at?: {variable: mean}, percentTooLarge?} or {unavailable} (5.5)
 # f: {stat, p, df, robust, classical?, hc3?} or {kind, unavailable}, as may be its classical and hc3
 type EstimateResult = dict[str, Any]
 type TestResult = dict[str, Any]  # conclusion: {significant, borderline}, the verdict at 5 percent (rule 10)
+# Every reading: {estimate, se, ci, hc3?: {se, ci}}, with unavailable in place of an se and ci the data can't give
 type HelperResult = dict[str, Any]
 type DiagnoseResult = dict[str, Any]
 

@@ -249,6 +249,16 @@ def _zero_one(rng: np.random.Generator) -> Design:
     return _dummies(rng, "0/1 outcome", group, y)
 
 
+def _base_fixed(rng: np.random.Generator) -> Design:
+    """A 0/1 outcome that is the same for everyone in the base group and, as often as not, in others."""
+    group = _groups(rng)
+    share = rng.choice([0, 0.4, 1], group.max() + 1)
+    share[0] = rng.integers(0, 2)
+    y = (rng.random(len(group)) < share[group]) * 1.0
+    y[-2], y[-1] = 0, 1
+    return _dummies(rng, "fixed base group", group, y)
+
+
 def _spreads(rng: np.random.Generator) -> Design:
     group = _groups(rng)
     sds = 10.0 ** rng.uniform(0, rng.uniform(0, 10), group.max() + 1)
@@ -293,7 +303,7 @@ def _leverage(rng: np.random.Generator) -> Design:
     return _regress(rng, "leverage", x, 1, 0)
 
 
-FAMILIES = [_scales, _collinear, _years, _fixed, _zero_one, _spreads, _both, _events, _leverage]
+FAMILIES = [_scales, _collinear, _years, _fixed, _zero_one, _spreads, _both, _events, _leverage, _base_fixed]
 
 
 def designs(each: int) -> Iterator[Design]:

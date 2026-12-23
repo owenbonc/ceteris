@@ -1,4 +1,4 @@
-"""The engine's least squares, the rule for when a Wald F can be computed, and what RESET and White's test add.
+"""The engine's least squares, the rule for when an SE or a Wald F can be given, and what RESET and White's test add.
 export.py writes these definitions' source into the exported script, so the app and the script share one fit and one
 rule: each needs only numpy, NamedTuple and solve_triangular."""
 
@@ -86,7 +86,8 @@ def ols(y: np.ndarray, x: np.ndarray, se: str, groups: np.ndarray | None) -> Ols
 
 def scored(fit: Ols, turned: np.ndarray) -> tuple[np.ndarray, float]:
     """Rows whose cross product is the covariance of turned.T @ fit.effects under fit's SEs, but for the correction
-    beside them. Their cross product is never formed, because that loses the small variances beside large ones."""
+    beside them. Their cross product is never formed, because that loses the small variances beside large ones. All
+    zero where the SEs aren't defined, so that sound gives nothing made from them."""
     n, k = fit.x.shape
     if fit.se == "classical":
         return turned * np.linalg.norm(fit.residuals), 1 / (n - k)
@@ -95,6 +96,9 @@ def scored(fit: Ols, turned: np.ndarray) -> tuple[np.ndarray, float]:
         return scores, n / (n - k)
     if fit.se in ("HC2", "HC3"):
         spare = 1 - fit.leverage
+        # A row the model fits exactly (leverage 1) has no residual to scale up.
+        if spare.min() <= 1e-8:
+            return np.zeros_like(scores), 1.0
         return scores / (np.sqrt(spare) if fit.se == "HC2" else spare)[:, None], 1.0
     if fit.se == "cluster":
         scores = np.column_stack([np.bincount(fit.groups, column) for column in scores.T])
@@ -103,34 +107,42 @@ def scored(fit: Ols, turned: np.ndarray) -> tuple[np.ndarray, float]:
     return scores, 1.0
 
 
-def combined(fit: Ols, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Each row of weights @ coefficients, and its SE under fit's SEs."""
+def sound(fit: Ols, smallest: np.ndarray) -> np.ndarray:
+    """Whether the data can give what is made from smallest: the least of the uncorrected SEs, as scored's columns give
+    them, of the combinations it tests, each with weights of length 1 on the basis. Exactly zero in the data, it is
+    computed as rounding.
+
+    Rounding moves an SE, a t or an F by about its share of smallest. Above 1e-6 there is none, so any given is within
+    1e-5 of the exact one, but for restrictions that weigh together regressors whose SDs are twelve orders of magnitude
+    or more apart, which it doesn't count. One that exists is always given while the condition number times the ratio
+    of the outcome's SD to the smallest residual SD is under 1e7."""
+    return fit.rounding < 1e-6 * smallest
+
+
+def combined(fit: Ols, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Each row of weights @ coefficients, its SE under fit's SEs, and whether the data can give that SE."""
     # An infinite weight gives an undefined number, which no answer carries (section 8), rather than an exception.
     turned = solve_triangular(fit.triangle, weights.T, trans="T", check_finite=False)
-    scores, correction = scored(fit, turned)
-    return turned.T @ fit.effects + weights[:, 0] * fit.level, np.sqrt(correction) * np.linalg.norm(scores, axis=0)
+    lengths = np.linalg.norm(turned, axis=0)
+    scores, correction = scored(fit, turned / lengths)
+    smallest = np.linalg.norm(scores, axis=0)
+    ses = np.sqrt(correction) * smallest * lengths
+    # An SE too large for a number isn't one the data can't give: the answer is refused for it, with its own advice.
+    given = sound(fit, smallest) | ~np.isfinite(ses)
+    return turned.T @ fit.effects + weights[:, 0] * fit.level, ses, given
 
 
 def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None) -> float | None:
     """The Wald F that restrictions @ coefficients equal values (zeros when None) under fit's SEs, or None when the
     data can't give it."""
     q = len(restrictions)
-    # A row the model fits exactly (leverage 1) has no residual to scale up, so these SEs aren't defined.
-    if fit.se in ("HC2", "HC3") and 1 - fit.leverage.max() <= 1e-8:
-        return None
     # The F is the same for any restrictions that say the same thing, so it is taken on orthonormal ones.
     turned, mix = np.linalg.qr(solve_triangular(fit.triangle, restrictions.T, trans="T"))
     target = (np.zeros(q) if values is None else values) - restrictions[:, 0] * fit.level
     gap = turned.T @ fit.effects - solve_triangular(mix, target, trans="T")
     scores, correction = scored(fit, turned)
     root = np.linalg.qr(scores, mode="r")
-    smallest = np.linalg.svd(root, compute_uv=False)[-1]
-    # Rounding moves the F by about its share of the smallest SE. Above 1e-6 there is no F, so any F given is within
-    # 1e-5 of the exact one, but for restrictions that weigh together regressors whose SDs are twelve orders of
-    # magnitude or more apart, which it doesn't count.
-    # An F that exists is always given while the condition number times the ratio of the outcome's SD to the smallest
-    # residual SD is under 1e7.
-    if not fit.rounding < 1e-6 * smallest:
+    if not sound(fit, np.linalg.svd(root, compute_uv=False)[-1]):
         return None
     return float((solve_triangular(root, gap, trans="T") ** 2).sum() / correction / q)
 
@@ -213,3 +225,21 @@ def no_f(test: str, se: str) -> str:
             f"slopes together, as when {example}."
         )
     return f"The outcome or these terms vary too little for {name} SEs to test them, as when {example}."
+
+
+def no_se(se: str) -> str:
+    """Why an estimate has no SE under these SEs, nor the t, p and interval made from it, for the user."""
+    others = "a term is almost an exact combination of others"
+    if se == "classical":
+        return f"There is no classical SE, because {others}."
+    if se == "cluster":
+        return (
+            "There is no clustered SE, because the outcome doesn't vary between the clusters that decide the estimate, "
+            "as when it never changes in the base group, which decides the intercept, or each cluster has its own "
+            f"dummy, or because {others}."
+        )
+    return (
+        f"There is no {se} SE, because the outcome doesn't vary in the rows that decide the estimate, as when a 0/1 "
+        "outcome is the same for everyone in the base group and in the group a dummy marks, or because "
+        f"{others}."
+    )
