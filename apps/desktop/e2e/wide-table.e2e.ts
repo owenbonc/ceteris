@@ -1,7 +1,7 @@
 // The results table when its columns can't fit beside the tests (5.7's layout): nine-digit estimates under 250 rows, so
-// the HC3 layout's nine columns are each a dozen characters wide. At 1280 the tests card moves under the table and no
-// column is cut off, on Model and on Result; in a window wide enough for both, the tests stay beside it. Seeded with the
-// domain's own functions on a synthetic file and opened as a double-click on its file would.
+// the HC3 layout's estimate, SEs and interval are each a dozen characters wide. At 1280 the tests card moves under the
+// table and no column is cut off, on Model and on Result; in a window wide enough for both, the tests stay beside it.
+// Seeded with the domain's own functions on a synthetic file and opened as a double-click on its file would.
 import type { Channel, ChannelInput, LogEntry, ModelSpec, Project, Run } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -109,6 +109,16 @@ test('a table too wide to sit beside the tests gets the row to itself at 1280, o
   await size(1280, 800);
   await page.screenshot({ path: path.join(shots, 'wide-table-model-1280.png') });
   expect.soft(await layout('.res-card'), 'Model at 1280').toEqual({ cutOff: false, tests: 'under' });
+  // Scrolled down to the tests, a change in the row measures the layout again and leaves the step where it was.
+  const scrolled = await page.evaluate(() => {
+    const root = (globalThis as unknown as { document: El & { createComment(text: string): unknown } }).document;
+    const body = root.querySelector('.step-body') as El & { scrollTop: number; scrollHeight: number };
+    body.scrollTop = body.scrollHeight;
+    (root.querySelector('.model-results') as El & { append(node: unknown): void }).append(root.createComment(''));
+    return body.scrollTop;
+  });
+  expect.soft(scrolled).toBeGreaterThan(0);
+  expect.soft(await page.locator('.step-body').evaluate((body: { scrollTop: number }) => body.scrollTop)).toBe(scrolled);
   await size(1900, 1000);
   expect.soft(await layout('.res-card'), 'Model at 1900').toEqual({ cutOff: false, tests: 'beside' });
 

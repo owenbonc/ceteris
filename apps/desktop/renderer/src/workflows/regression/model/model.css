@@ -393,7 +393,12 @@
   }
 }
 .model-results[data-stacked] {
+  flex: none;
   flex-direction: column;
+}
+.model-results[data-stacked] > :first-child {
+  flex: none;
+  height: var(--beside);
 }
 .model-results[data-stacked] > .model-side {
   width: auto;

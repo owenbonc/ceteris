@@ -2,15 +2,15 @@
 // diagnostics and the engine's diagnose result. Each leads with a short line in words; numbers follow, in section 10's
 // formats or to 8 significant digits in the expanded view. A long table scrolls inside itself under its pinned headings,
 // in whole rows.
-import type { DiagnoseResult, RunView, TestView } from '@ceteris/contracts';
+import type { CoefView, DiagnoseResult, RunView, TestView } from '@ceteris/contracts';
 import { Fragment, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Skeleton } from '../../../ui/card';
 import { Teach } from '../../../ui/explain';
 import { formatCount, formatP, formatStat, formatValue } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Table, Td, Th } from '../../../ui/table';
-import { formats, hc3Column, oncePerSe, pText, seName, type Precision } from '../shared';
-import { CARDS, DIAGNOSED, TEST_NAMES, decidingP, verdictsOf, withoutDiagnose, withoutNumbers, type CardId, type Diagnosed, type Diagnostic, type NoNumbers, type Tests } from './cards';
+import { decidingP, formats, oncePerSe, pText, seName, type Precision } from '../shared';
+import { CARDS, DIAGNOSED, TEST_NAMES, verdictsOf, withoutDiagnose, withoutNumbers, type CardId, type Diagnosed, type Diagnostic, type NoNumbers, type Tests } from './cards';
 import { testLead, type Ses } from './notes';
 import { Bar, Scatter } from './plots';
 
@@ -126,8 +126,8 @@ function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Dia
             {shown.map((t) => {
               const rows = oncePerSe([
                 { se: t.test === 'reset' ? seName(view.seType) : '', statistic: t.statistic, p: t.p },
-                ...(t.classical ? [{ se: 'classical', ...t.classical }] : []),
                 ...(t.hc3 ? [{ se: 'HC3', ...t.hc3 }] : []),
+                ...(t.classical ? [{ se: 'classical', ...t.classical }] : []),
               ]);
               return rows.map((v, i) => (
                 <tr key={`${t.test}-${v.se}`}>
@@ -277,8 +277,11 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
   if (!view) return <WithoutView kinds={['breuschPagan', 'white']} tests={tests} rest={precision === 'display' ? withoutPlot(diagnose) : []} />;
   if (!tests.breuschPagan || !tests.white) return <Waiting />;
   const f = formats(precision);
-  const own = view.seType !== 'classical';
-  const hc3 = hc3Column(view);
+  const columns = oncePerSe([
+    { se: seName(view.seType), of: (c: CoefView) => c.se },
+    ...(view.coefs.some((c) => c.hc3) ? [{ se: 'HC3', of: (c: CoefView) => c.hc3?.se }] : []),
+    { se: 'classical', of: (c: CoefView) => c.classicalSe },
+  ]);
   return (
     <>
       <Lead card="mlr5" tests={tests} view={view} />
@@ -297,18 +300,25 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
               <thead>
                 <tr>
                   <Th>Term</Th>
-                  <Th num>Classical</Th>
-                  {own && <Th num>{seName(view.seType)}</Th>}
-                  {hc3 && <Th num>HC3</Th>}
+                  {columns.map(({ se }) => (
+                    <Th key={se} num>
+                      {se === 'classical' ? 'Classical' : se}
+                    </Th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
                 {view.coefs.map((c) => (
                   <tr key={c.term}>
                     <Td>{c.term}</Td>
-                    <Td num>{f.value(c.classicalSe)}</Td>
-                    {own && <Td num>{f.value(c.se)}</Td>}
-                    {hc3 && <Td num>{c.hc3 ? f.value(c.hc3.se) : ''}</Td>}
+                    {columns.map(({ se, of }) => {
+                      const value = of(c);
+                      return (
+                        <Td key={se} num>
+                          {value !== undefined && f.value(value)}
+                        </Td>
+                      );
+                    })}
                   </tr>
                 ))}
               </tbody>

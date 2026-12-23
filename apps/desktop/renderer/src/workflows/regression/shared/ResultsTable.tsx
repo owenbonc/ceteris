@@ -51,7 +51,7 @@ export type ResultsTableProps = {
 };
 
 /** Whether the run carries the small-sample HC3 column beside its own SEs: never beside a clustered or an HC3 run (rule 10). */
-export const hc3Column = (run: RunView) => run.seType !== 'HC3' && run.coefs.some((c) => c.hc3 !== undefined);
+const hc3Column = (run: RunView) => run.seType !== 'HC3' && run.coefs.some((c) => c.hc3 !== undefined);
 const label = (term: string) => (term === 'const' ? 'constant' : term);
 const seHead = (run: RunView) => `SE (${seName(run.seType)})`;
 
@@ -360,19 +360,28 @@ function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
 
 /**
  * A ref for the row holding the results table and the tests beside it: the tests go under the table while its columns
- * don't fit beside them (5.7).
+ * don't fit beside them (5.7), and its card keeps the height it has beside them (5.5).
  */
 export function testsUnderWideTable(row: HTMLElement | null) {
   if (!row) return;
+  const step = row.closest('.step-body');
   const fit = () => {
+    const scrolled = step?.scrollTop;
     // Measured side by side: under the table the tests free its whole width, which says nothing of the room beside them.
     delete row.dataset.stacked;
     const table = row.querySelector('.res-scroll');
-    if (table && table.scrollWidth > table.clientWidth) row.dataset.stacked = '';
+    if (table && table.scrollWidth > table.clientWidth && getComputedStyle(row).flexDirection !== 'column') {
+      row.style.setProperty('--beside', `${String(row.offsetHeight)}px`);
+      row.dataset.stacked = '';
+    }
+    // The shorter side-by-side layout pulled the step's scroll up while it was measured.
+    if (step && scrolled !== undefined) step.scrollTop = scrolled;
   };
   fit();
   const resized = new ResizeObserver(fit);
   resized.observe(row);
+  // Under the table the row is as tall as its cards, so only the step says the window's height changed.
+  if (step) resized.observe(step);
   const changed = new MutationObserver(fit);
   changed.observe(row, { childList: true, subtree: true, characterData: true });
   return () => {

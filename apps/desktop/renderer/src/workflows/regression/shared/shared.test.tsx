@@ -2,12 +2,12 @@
 // The shared pieces show exactly what a masked view carries (rule 5, rule 10): a withheld number leaves its cell empty,
 // with no placeholder, in one run's table, in several runs side by side, and in the list of tests.
 import type { CoefView, RunView, TestRequest, TestView } from '@ceteris/contracts';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { TipProvider } from '../../../ui/buttons';
 import { Helpers, type HelperItem } from './helpers';
-import { ResultsTable } from './ResultsTable';
+import { ResultsTable, testsUnderWideTable } from './ResultsTable';
 import { TestBuilder, TestList } from './tests';
 
 // The store behind Teach asks the main process for the settings once.
@@ -371,7 +371,7 @@ describe('TestBuilder', () => {
   test.each([
     ['HC1', 'HC1 · classical alongside'],
     ['classical', 'classical'],
-  ])('rule 10: on a %s model the builder names the SE types its test will show, classical once', (seLabel, caption) => {
+  ])('rule 10: on a %s model the builder’s caption names classical once', (seLabel, caption) => {
     render(
       <TipProvider>
         <TestBuilder terms={['exper', 'tenure']} seLabel={seLabel} binary={new Set()} onRun={() => Promise.resolve()} onClose={() => undefined} />
@@ -394,7 +394,7 @@ describe('Helpers', () => {
   const shownHelpers = (items: HelperItem[], props: Partial<Parameters<typeof Helpers>[0]> = {}) =>
     render(
       <TipProvider>
-        <Helpers helpers={items} binary={new Set()} level={(term) => term} {...props} />
+        <Helpers helpers={items} seType="HC1" binary={new Set()} level={(term) => term} {...props} />
       </TipProvider>,
     );
 
@@ -406,6 +406,11 @@ describe('Helpers', () => {
       ['One more exper: exact % change', '2.72', '0.50', '1.00', '3.00'],
     ]);
     expect(screen.queryByRole('button', { name: /Readings/ })).toBeNull();
+  });
+
+  test('rule 10: on an HC3 model the readings give the interval once, with no second HC3 one', () => {
+    shownHelpers([{ ...quadratic, view: { ...quadratic.view, marginal: { estimate: 0.012, ...ci, hc3: { se: 0.5, ci: [1, 3] } } } as HelperItem['view'] }], { seType: 'HC3' });
+    expect(rowsOf(document.body)[0]).toEqual(['Reading', 'Estimate', 'SE', '[95% conf. interval]']);
   });
 
   test('an HC3 interval gets its own two columns, headed with HC3', () => {
@@ -569,3 +574,34 @@ describe('Helpers', () => {
     ]);
   });
 });
+
+describe('testsUnderWideTable', () => {
+  test('5.7: the tests go under the table while its columns don’t fit beside them, and back beside once they do, with no resize', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    const row = document.createElement('div');
+    row.innerHTML = '<div><div class="res-scroll"></div></div><div class="model-side"></div>';
+    document.body.append(row);
+    const scroll = row.querySelector('.res-scroll') as HTMLElement;
+    let needs = 900;
+    Object.defineProperty(scroll, 'scrollWidth', { get: () => needs });
+    Object.defineProperty(scroll, 'clientWidth', { get: () => 800 });
+    Object.defineProperty(row, 'offsetHeight', { get: () => 515 });
+    const stop = testsUnderWideTable(row);
+    expect(row.dataset.stacked).toBe('');
+    // Beside the tests the card has the row's height: under them it keeps it (5.5).
+    expect(row.style.getPropertyValue('--beside')).toBe('515px');
+    needs = 800;
+    scroll.append('a column fewer');
+    await waitFor(() => {
+      expect(row.dataset.stacked).toBeUndefined();
+    });
+    stop?.();
+    needs = 900;
+    scroll.append('a column more');
+    await new Promise((done) => setTimeout(done));
+    expect(row.dataset.stacked).toBeUndefined();
+    row.remove();
+    vi.unstubAllGlobals();
+  });
+});
+

@@ -873,9 +873,10 @@ describe('Check', () => {
   });
 
   test.each([
-    ['classical', ['classical', 'HC3']],
-    ['HC3', ['HC3', 'classical']],
-  ] as const)("rule 10: beside a %s model no SE type shows twice, in RESET's rows or in MLR.5's standard errors", async (se, resetRows) => {
+    ['classical', ['classical', 'HC3'], ['Term', 'Classical', 'HC3']],
+    ['HC3', ['HC3', 'classical'], ['Term', 'HC3', 'Classical']],
+    ['HC1', ['HC1', 'HC3', 'classical'], ['Term', 'HC1', 'HC3', 'Classical']],
+  ] as const)("rule 10: beside a %s model no SE type shows twice, in RESET's rows or in MLR.5's standard errors, the model's own first, then HC3, then classical", async (se, resetRows, seColumns) => {
     n = 120;
     beside = { reset: { classical: { statistic: 0.6, p: 0.554 }, hc3: { statistic: 0.47, p: 0.627 } } };
     const threadId = await ready();
@@ -892,7 +893,7 @@ describe('Check', () => {
       expect(peekTitle()).toContain('MLR.5 Homoskedasticity');
     });
     const [, ses] = within(screen.getByRole('dialog')).getAllByRole('table');
-    expect(cells(ses as HTMLElement)[0]).toEqual(['Term', 'Classical', 'HC3']);
+    expect(cells(ses as HTMLElement)[0]).toEqual(seColumns);
   });
 
   test("rule 10: MLR.1's lead gives the p its verdict follows, HC3's in a small-sample estimand, as its row in the list does", async () => {
@@ -927,7 +928,7 @@ describe('Check', () => {
     const first = show(threadId);
     await settled();
     first.unmount();
-    // Any request the engine got now would never answer.
+    // A test or diagnose asked of the engine now would never answer.
     checking = new Promise(() => undefined);
     show(threadId);
     await settled();
@@ -940,6 +941,20 @@ describe('Check', () => {
       expect(lock).toHaveBeenCalledTimes(1);
     });
     expect(lock.mock.calls[0]?.[2]).toEqual(['mlr2', 'mlr4']);
+  });
+
+  test("5.6: plots and tables that failed are asked for again on coming back to Check", async () => {
+    diagnoseRefusal = { kind: 'internal', message: 'The engine stopped.' };
+    const threadId = await ready();
+    const first = show(threadId);
+    await settled();
+    expect(row('MLR.3 No perfect').querySelector('.check-found')?.textContent).toBe("VIF didn't finish");
+    first.unmount();
+    diagnoseRefusal = null;
+    show(threadId);
+    await waitFor(() => {
+      expect(row('MLR.3 No perfect').querySelector('.check-found')?.textContent).toBe('No exact combination · highest VIF 14.21');
+    });
   });
 
   /** Opens MLR.1 from its row, then its expanded view, checking each says lead and why, with no table, dash or loading state. */
