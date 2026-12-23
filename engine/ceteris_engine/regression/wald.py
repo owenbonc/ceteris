@@ -139,9 +139,11 @@ def sound(fit: Ols, turned: np.ndarray, smallest: float) -> bool:
     return bool(fit.rounding * carried.max() < 0.01 * smallest)
 
 
-def combined(fit: Ols, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Each row of weights @ coefficients, exactly 0 when it is smaller than its own rounding, its SE under fit's SEs,
-    and whether the data can give that SE."""
+def combined(
+    fit: Ols, weights: np.ndarray, values: np.ndarray | None = None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Each row of weights @ coefficients less its value (zeros when None), exactly 0 when that is smaller than its own
+    rounding and next to nothing beside its SE, its SE under fit's SEs, and whether the data can give that SE."""
     # An infinite weight gives an undefined number, which no answer carries (section 8), rather than an exception.
     turned = solve_triangular(fit.triangle, weights.T, trans="T", check_finite=False)
     lengths = np.linalg.norm(turned, axis=0)
@@ -151,11 +153,11 @@ def combined(fit: Ols, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.
     ses = np.sqrt(correction) * smallest * lengths
     # An SE too large for a number isn't one the data can't give: the answer is refused for it, with its own advice.
     given = np.array([sound(fit, unit[:, [i]], least) for i, least in enumerate(smallest)]) | ~np.isfinite(ses)
-    estimates = turned.T @ fit.effects + weights[:, 0] * fit.level
-    # An estimate that is exactly zero is computed as rounding, whose sign means nothing: up to about eight times this
-    # measure over two thousand rows and fifty times over a million (measured in Pyodide). A real one can be as small
-    # beside an outcome this long, but not beside its SE too, or the classical one where the data can't give its own:
-    # below a hundred-thousandth of that it moves no p by more than 1e-5.
+    estimates = turned.T @ fit.effects + weights[:, 0] * fit.level - (0 if values is None else values)
+    # An estimate that is exactly zero is computed as rounding, whose sign means nothing: in Pyodide up to about 25 times
+    # this measure over two thousand rows and 100 over a hundred thousand, and past the cut now and then from two
+    # hundred thousand. A real one can be that small beside a long outcome, so to be given as 0 it must also be under a
+    # hundred-thousandth of its SE, or of the classical one where the data can't give its own: that moves no p by 1e-5.
     rounding = np.finfo(float).eps * (fit.condition + np.sqrt(len(fit.x))) * fit.length * lengths
     classical = np.linalg.norm(fit.residuals) / np.sqrt(np.subtract(*fit.x.shape)) * lengths
     least = np.minimum(100 * rounding, 1e-5 * np.where(given, ses, classical))

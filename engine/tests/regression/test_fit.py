@@ -244,6 +244,37 @@ def test_a_near_copys_real_estimates_are_never_given_as_zero(script, name):
     assert found == pytest.approx(exact.estimates().astype(float), abs=TOLERANCE * ses.min())
 
 
+def t_test(name: str, script: dict, frame: pd.DataFrame, term: str, weight: float, value: float) -> dict:
+    """The t test under HC1, with HC3's beside it, that weight times term's coefficient equals value."""
+    if name == "engine":
+        test = {"kind": "linear", "combination": [{"term": term, "weight": weight}], "value": value}
+        return restriction_test(frame, spec(["x0", "x1"], "HC1"), test, small_sample=True)
+    return script["linear"](script["fit"](frame, "y", ["x0", "x1"], "HC1", small_sample=True), [(term, weight)], value)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("level", [0, 1000])
+def test_a_combination_that_equals_the_value_it_is_tested_against_has_a_t_of_exactly_zero(script, name, level):
+    """Three groups whose means are typed to a decimal, each row as far above its group's as the next is below."""
+    wrong = []
+    for seed in range(40):
+        rng = np.random.default_rng(seed)
+        base, first, second = rng.integers(1, 100, 3) / 10
+        group, errors = np.repeat(np.arange(3), 40), rng.integers(1, 8, 60).repeat(2) * np.tile([0.25, -0.25], 60)
+        x0, x1 = (group == 1) * 1.0, (group == 2) * 1.0
+        frame = pd.DataFrame({"x0": x0, "x1": x1, "y": level + base + first * x0 + second * x1 + errors})
+        for term, value in (("const", level + base), ("x0", first)):
+            for weight in (1, -1):
+                result = t_test(name, script, frame, term, weight, weight * value)
+                for column in (result, result["hc3"], result["classical"]):
+                    if (str(column["statistic"]), column["p"]) != ("0.0", 1):
+                        wrong.append((seed, term, value, weight, column))
+                se = 1 / abs(t_test(name, script, frame, term, weight, weight * value + 1)["statistic"])
+                near = t_test(name, script, frame, term, weight, weight * value - se / 1000)["statistic"]
+                assert near == pytest.approx(0.001, rel=1e-4)
+    assert not wrong, (len(wrong), wrong[:3])
+
+
 def test_a_sound_se_inside_the_envelope_is_never_left_out(answers):
     sound = [c for c in columns(answers) if c.variance and c.case.design.difficulty < ENVELOPE]
     assert len(sound) > 10_000
