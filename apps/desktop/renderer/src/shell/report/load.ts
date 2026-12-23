@@ -9,10 +9,18 @@ import { focusName } from '../history/runs';
 
 export type RunData = { run: Run; number: number; view: RunView; tests: TestItem[] };
 /**
- * helpers: the reported model's interpretation helpers; refused: those the engine refused, with why; binary: its 0/1 regressors, as the engine found them, which they
- * read as groups; level: a term before its log, which a 1 percent reading is of.
+ * helpers: the reported model's interpretation helpers; refused: those the engine refused, with why; binary: its 0/1
+ * regressors, as the engine found them, which they read as groups; level: a term before its log, which a 1 percent
+ * reading is of.
  */
-export type EstimandData = { thread: Thread; runs: RunData[]; helpers: HelperItem[]; refused: { term: string; why: string }[]; binary: ReadonlySet<string>; level: (term: string) => string };
+export type EstimandData = {
+  thread: Thread;
+  runs: RunData[];
+  helpers: HelperItem[];
+  refused: { term: string; why: string }[];
+  binary: ReadonlySet<string>;
+  level: (term: string) => string;
+};
 /** reported: each locked estimand's result, for the chance line (5.10). */
 export type ReportData = { project: Project; log: LogEntry[]; version: string; estimands: EstimandData[]; reported: ReportedResult[] };
 
