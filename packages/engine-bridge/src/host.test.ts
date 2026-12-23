@@ -623,7 +623,6 @@ describe('the engine in Pyodide', () => {
       const exact = residual / Math.sqrt((spare * (ssr - residual ** 2 / spare)) / (rows.length - 3));
       return Math.max(most, Math.abs((studentized[i] ?? NaN) - exact));
     }, 0);
-    // Residuals rebuilt from the basis leave one 1.5e-5 off in Pyodide, and all right natively.
     expect(worst).toBeLessThan(1e-6);
   });
 
@@ -754,8 +753,7 @@ describe('the engine in Pyodide', () => {
     const asked = { key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash }, spec, smallSample: false };
     const { coefs } = await engineClient.request('estimate', { ...asked, focus: 'copy', recipes: {} });
     const joint = async (terms: string[]) => (await engineClient.request('runTest', { ...asked, test: { kind: 'joint', terms } })).statistic;
-    // Exact rational arithmetic on the same numbers (engine/tests/regression/exact.py) gives these. With 1,024 rows to a
-    // block of the fit's QR they are 3e-5 to 6e-5 off in Pyodide, and up to 1.3e-5 natively.
+    // Exact rational arithmetic on the same numbers (engine/tests/regression/exact.py) gives these.
     const copy = coefs.find((c) => c.term === 'copy');
     expect(Math.abs((copy && 't' in copy ? copy.t : NaN) - 0.4304132530009049)).toBeLessThan(1e-5);
     expect(Math.abs((await joint(['copy'])) - 0.18525556835882095)).toBeLessThan(1e-5);

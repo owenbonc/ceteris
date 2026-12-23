@@ -1,7 +1,7 @@
 """The engine's least squares and the exported script's, judged against exact rational arithmetic on seeded designs
-(exact.py). TOLERANCE and ENVELOPE, as test_wald.py states them for the F, state the fit's promise: every SE, t and p
-given is this close to the exact one, and an SE is given whenever the exact one isn't zero and the design is inside the
-envelope."""
+(exact.py). TOLERANCE and ENVELOPE, as test_wald.py states them for the F, say what holds of the fit on these: every SE,
+t and p given is this close to the exact one, and an SE is given whenever the exact one isn't zero and the design is
+inside the envelope."""
 
 import json
 from collections.abc import Iterator

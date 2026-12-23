@@ -1,8 +1,8 @@
 """Check's numbers for each row, judged against exact rational arithmetic (exact.py) on designs with a row far out on a
 regressor or on the outcome. Inside the envelope test_wald.py states, with the smallest residual SD taken without the
-row, each leverage, Cook's distance and studentized residual is given and is the exact one within TOLERANCE, and the
-last two are beside near copies far outside it too. A studentized residual the model leaves infinite, because it fits
-every other row exactly, is never given."""
+row, each residual, fitted value, leverage, Cook's distance and studentized residual of these designs is given and is
+the exact one within TOLERANCE, and beside near copies far outside it too. A studentized residual the model leaves
+infinite, because it fits every other row exactly, is never given."""
 
 import time
 from fractions import Fraction
@@ -11,10 +11,11 @@ import numpy as np
 import pandas as pd
 import pytest
 from exact import Design, Exact
+from statsmodels.stats.stattools import jarque_bera
 from test_wald import ENVELOPE, TOLERANCE
 
 from ceteris_engine import EngineError
-from ceteris_engine.regression.diagnose import _missed, _without, diagnose
+from ceteris_engine.regression.diagnose import _missed, _without, diagnose, diagnostic_test
 
 EXACT = "the model fits every other row exactly, within rounding"
 UNSURE = "rounding leaves it unsure how far the model is from fitting every other row exactly"
@@ -42,6 +43,24 @@ def exact(y: np.ndarray, x: np.ndarray) -> tuple[Exact, float]:
     total = fit.y @ fit.y - Fraction(int(fit.y.sum()) ** 2, fit.n)
     spread = float(total / smallest) ** 0.5 if smallest else np.inf
     return fit, design._replace(spread=spread).difficulty
+
+
+def misfit(fit: Exact, y: np.ndarray) -> np.ndarray:
+    """The exact residuals, in y's units."""
+    return (fit.residuals * Fraction(float(y.max())) / (int(fit.y.max()) * fit.det)).astype(float)
+
+
+def plotted_off(result: dict, fit: Exact, y: np.ndarray) -> dict[str, float]:
+    """How far Check's other numbers are from the exact ones, the residuals and fitted values in residual SDs."""
+    residuals = misfit(fit, y)
+    _, _, skewness, kurtosis = jarque_bera(residuals)
+    return {
+        "residuals": np.abs(result["residuals"] - residuals).max() / residuals.std(),
+        "fitted": np.abs(result["fitted"] - (y - residuals)).max() / residuals.std(),
+        "leverage": np.abs(result["leverage"] - fit.leverage().astype(float)).max(),
+        "skewness": abs(result["skewness"] - skewness),
+        "kurtosis": abs(result["kurtosis"] - kurtosis) / kurtosis,
+    }
 
 
 def far_out(rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray]:
@@ -88,6 +107,7 @@ def test_every_rows_numbers_are_the_exact_ones_beside_a_row_far_out(family):
             off = np.abs(np.abs(result[name]) - value) / np.maximum(value, 1)
             if not off.max() <= TOLERANCE:
                 wrong.append((name, off.max(), difficulty))
+        wrong += [(name, off, difficulty) for name, off in plotted_off(result, fit, y).items() if not off <= TOLERANCE]
     assert seen > 500
     assert not wrong, (len(wrong), seen, wrong[:5])
 
@@ -260,8 +280,42 @@ def test_however_near_the_copies_every_rows_numbers_are_the_exact_ones():
             off = np.abs(np.abs(result[name]) - value) / np.maximum(value, 1)
             if not off.max() <= TOLERANCE:
                 wrong.append((name, off.max(), size))
+        wrong += [(name, off, size) for name, off in plotted_off(result, fit, y).items() if not off <= TOLERANCE]
     assert seen > 500
     assert not wrong, (len(wrong), seen, wrong[:5])
+
+
+def thirteen_rows() -> tuple[np.ndarray, np.ndarray]:
+    """An outcome that rests on what sets a copy apart from the other regressor, by 1.4e-11 at most."""
+    rng = np.random.default_rng([31, 1])
+    for _ in range(579):
+        a, b, errors = rng.normal(size=(3, int(rng.integers(10, 80))))
+        y = a + rng.choice([0, 1]) * b * 10 ** rng.uniform(-3, 3) + errors
+        x = np.column_stack([a, a + 10 ** rng.uniform(-12, -3) * b])
+    return y, x
+
+
+def test_the_plotted_residuals_agree_with_cooks_distance_however_near_the_copies():
+    y, x = thirteen_rows()
+    fit, _ = exact(y, x)
+    result = answer(y, x)
+    assert isinstance(result, dict), result
+    assert len(y) == 13 and np.abs(x[:, 1] - x[:, 0]).max() < 1.5e-11
+    assert max(plotted_off(result, fit, y).values()) < 1e-9
+    assert result["cooks"] == pytest.approx(fit.influence()[0], abs=1e-9)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_jarque_bera_agrees_with_the_skewness_and_kurtosis_beside_it_however_near_the_copies(script, name):
+    y, x = thirteen_rows()
+    frame, model = pd.DataFrame(x, columns=["x0", "x1"]).assign(y=y), {"outcome": "y", "regressors": ["x0", "x1"]}
+    if name == "script":
+        result = script["normality"](script["fit"](frame, **model, se="classical"))
+    else:
+        result = diagnostic_test(frame, model | {"se": "classical"}, "jarqueBera", small_sample=False)
+    statistic, p, _, _ = jarque_bera(misfit(exact(y, x)[0], y))
+    assert statistic == pytest.approx(7.914776, abs=1e-6)
+    assert (result["statistic"], result["p"]) == pytest.approx((statistic, p), rel=1e-9)
 
 
 @pytest.mark.parametrize(("far", "size"), [((0, 1.4), (-10, -7)), ((2.5, 3.9), (-8, -6))])
@@ -289,6 +343,22 @@ def test_a_cooks_distance_is_the_exact_one_however_small_the_rows_residual(far, 
             wrong.append((seed, off.max()))
     assert seen > 500
     assert not wrong, (len(wrong), seen, wrong[:5])
+
+
+def test_a_cooks_distance_is_the_exact_one_beside_a_leverage_just_short_of_a_refit():
+    """Row 5 tells two near copies apart, whose rounding is just under CORRECT times the residuals' length. Cook's
+    distance divides that by what the leverage leaves of 1."""
+    rng = np.random.default_rng([77, 5171, 3])
+    n = int(rng.integers(10, 80))
+    (a, b, errors), others = rng.normal(size=(3, n)), np.arange(n) != 4
+    b[4] = np.sqrt((b[others] ** 2).sum() / 10 ** rng.uniform(-3, -2))
+    y, known = a + errors, np.column_stack([np.ones(n), a, b])
+    y[4] = known[4] @ np.linalg.lstsq(known[others], y[others])[0] + rng.uniform(0.5, 5)
+    x = np.column_stack([a, a + b / np.linalg.norm(b) * np.sqrt(n) / 10 ** rng.uniform(6.8, 7.8)])
+    result, (cooks, _) = answer(y, x), exact(y, x)[0].influence()
+    assert isinstance(result, dict), result
+    assert result["leverage"][4] == pytest.approx(0.998572, abs=1e-6)
+    assert np.abs(result["cooks"] - cooks).max() <= TOLERANCE
 
 
 @pytest.mark.parametrize(
@@ -377,17 +447,23 @@ def test_a_large_sample_is_never_fitted_again_row_by_row():
     assert time.process_time() - began < 5
 
 
-@pytest.mark.parametrize(("far", "size"), [(0, 1e-5), (1, 1e-5), (3, 1e-3)])
-def test_a_fit_whose_rounding_never_shows_is_not_corrected(monkeypatch, far, size):
-    """Correcting it takes an exact product for every row and term: seconds on a large model, and again for each row far
-    out. The far-out row's own product is one row's. size: how far apart two near copies are."""
-    corrected = []
+@pytest.fixture
+def corrected(monkeypatch) -> list[int]:
+    """How many rows each exact product so far was taken for."""
+    rows = []
 
     def missed(x, *rest):
-        corrected.append(len(x))
+        rows.append(len(x))
         return _missed(x, *rest)
 
     monkeypatch.setattr("ceteris_engine.regression.diagnose._missed", missed)
+    return rows
+
+
+@pytest.mark.parametrize(("far", "size"), [(0, 1e-5), (1, 1e-5), (3, 1e-3), (3, 1e-5)])
+def test_a_fit_whose_rounding_never_shows_is_not_corrected(corrected, far, size):
+    """Correcting it takes an exact product for every row and term: seconds on a large model, and again for each row far
+    out. The far-out row's own product is one row's. size: how far apart two near copies are."""
     rng = np.random.default_rng(1)
     x = rng.normal(size=(500, 4))
     x[:, 1] = x[:, 0] + size * x[:, 1]
@@ -396,3 +472,16 @@ def test_a_fit_whose_rounding_never_shows_is_not_corrected(monkeypatch, far, siz
     y[0] += 1e6 * (far > 0)
     assert isinstance(answer(y, x), dict)
     assert corrected == [1] * far
+
+
+@pytest.mark.parametrize(("size", "rows"), [(3e-5, []), (3e-6, [500])])
+def test_beside_a_leverage_of_99_percent_a_fit_is_corrected_from_a_hundredth_of_the_rounding(corrected, size, rows):
+    """A third of the cut, and three times it."""
+    rng = np.random.default_rng(1)
+    x = rng.normal(size=(500, 4))
+    x[:, 1] = x[:, 0] + size * x[:, 1]
+    x[3, 3] = 222
+    result = answer(x[:, :3].sum(axis=1) + rng.normal(size=500), x)
+    assert isinstance(result, dict), result
+    assert max(result["leverage"]) == pytest.approx(0.99, abs=1e-3)
+    assert corrected == rows

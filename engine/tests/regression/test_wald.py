@@ -1,5 +1,6 @@
 """When a Wald F can be computed: the engine's rule and the exported script's, judged against exact rational arithmetic
-on seeded designs (exact.py). TOLERANCE and the envelopes state the rule's promise."""
+on seeded designs (exact.py). TOLERANCE and the envelopes say what holds on those designs, run natively: they are
+measured, not proved."""
 
 from typing import NamedTuple
 
@@ -9,19 +10,20 @@ import pytest
 from exact import SE_TYPES, Design, Exact, designs, far_designs, few_cluster_designs, leaning_designs, still_designs
 
 from ceteris_engine import EngineError
-from ceteris_engine.regression.estimate import estimate, ols, wald
+from ceteris_engine.regression.estimate import estimate, ols, sample, wald
 from ceteris_engine.regression.wald import Ols, combined, no_f, orthonormal, wald_f
 
-# Every F given is this close to the exact one: relative, or absolute for an F below 1.
-TOLERANCE = 1e-5
+# Every F given is this close to the exact one, relative, or absolute for an F below 1, but for those of a few rows that
+# vary far more than the rest beside a near copy, which past ENVELOPE are only this close.
+TOLERANCE, NOISY_TOLERANCE = 1e-5, 2e-3
 # The F is given whenever the exact one exists and the condition number of the regressors (centered and scaled) times
-# the ratio of the outcome's SD to the smallest residual SD is below this, on any number of rows, unless the scores of a
-# few clusters nearly cancel.
+# the ratio of the outcome's SD to the smallest residual SD is below this, on up to a million rows, unless the scores of
+# a few clusters nearly cancel.
 ENVELOPE = 1e7
 # With those too, it is given whenever Exact.f_difficulty is below this: that counts that an SE then stands for a
 # residual SD far below the rows' own.
 FULL_ENVELOPE = 8e8
-# And from here it is left out, as rounding could move it by more than TOLERANCE.
+# And with few clusters it is left out from here.
 REFUSED_FROM = 2e9
 # HC2 and HC3 divide by 1 less a row's leverage, and rounding grows with that. Inside ENVELOPE one of theirs that exists
 # may be left out once Leaning.leans passes this.
@@ -148,6 +150,40 @@ def test_no_f_of_a_near_copy_is_off_however_many_the_rows(script, name):
             for b in (a + apart / 2**35, apart)
         )
         assert near is None or abs(near - exact) <= TOLERANCE * max(exact, 1)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("seed", [1, 27, 61, 78])
+def test_past_the_envelope_an_f_of_a_few_noisy_rows_beside_a_near_copy_is_still_close(script, name, seed):
+    """The worst seeds of 80, fitted from a frame as the app does: how the regressors lie in memory moves the
+    rounding."""
+    rng, rows = np.random.default_rng([14, 10_000, seed]), 10_000
+    shuffled = rng.integers(2)
+    m, q = int(rng.choice([3, 4, 8, 16])), int(rng.choice([8, 20, 40, 200, 2000]))
+    sd, i = np.round(10.0 ** rng.uniform(3, 8)), np.arange(rows)
+    noisy, near = i < m, (i >= m) & (i < m + q)
+    y = rng.integers(-500, 501, rows) * np.where(noisy, sd, 1)
+    difficulty = 10.0 ** rng.uniform(5.7, 9.2)
+    gap = y.std() / rng.integers(-500, 501, 99).std() * np.sqrt(m / q) / difficulty
+    gap = max(1, round(min(1, gap) * 2**40)) / 2**40
+    x = np.column_stack([noisy, noisy + gap * near, (i >= m + q) & (i < m + 3 * q)]) * 1.0
+    if shuffled:
+        order = rng.permutation(rows)
+        x, y = x[order], y[order]
+    frame, regressors = pd.DataFrame(x, columns=["noisy", "copy", "calm"]).assign(y=y), ["noisy", "copy", "calm"]
+    if name == "script":
+        fit, f_of = script["fit"](frame, "y", regressors, "HC1").model, script["wald_f"]
+    else:
+        f_of = wald_f
+        fit = sample(frame, {"outcome": "y", "regressors": regressors, "se": "HC1"}).classical._replace(se="HC1")
+    past = 0
+    for restrictions in (np.eye(4)[1:], *np.eye(4)[1:, None]):
+        design = Design("noisy", y, x, i, restrictions, np.zeros(len(restrictions)), 1.0)
+        exact = Exact(design)
+        f, exact_f, difficulty = f_of(fit, restrictions), exact.f("HC1"), exact.f_difficulty("HC1", design)
+        past += f is not None and difficulty > ENVELOPE
+        assert difficulty > FULL_ENVELOPE if f is None else abs(f - exact_f) <= NOISY_TOLERANCE * max(exact_f, 1)
+    assert past
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
