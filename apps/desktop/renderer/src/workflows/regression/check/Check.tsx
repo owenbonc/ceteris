@@ -266,8 +266,6 @@ function CheckStep({
     actions.navigate({ screen: 'estimand', threadId: thread.id, step: 'model' });
   };
 
-  // The statuses as known now: a testable card whose tests, or MLR.3's VIFs, haven't answered is recorded open, as still
-  // checking, and one whose check has no numbers says so.
   const stillOpen = openCards(context);
   const openList: OpenCard[] = stillOpen.map((card) => {
     const s = status(card) ?? 'not-checked';

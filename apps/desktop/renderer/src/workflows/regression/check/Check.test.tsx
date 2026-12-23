@@ -44,7 +44,6 @@ let focus = 'educ';
 let zeroOne = ['female'];
 // The columns the engine finds are built from the variable of interest row by row, with no recipe recorded (5.1).
 let inferred: string[] = [];
-// Diagnostics and diagnose held until the test lets them answer, to lock before they do.
 let checking: Promise<void> | null = null;
 // Writes of the working copy held, to see the step while a change is half made.
 let writing: Promise<void> | null = null;
@@ -942,7 +941,6 @@ describe('Check', () => {
     expect(statusOf('MLR.3 No perfect')).toBe('Not checked');
     expect(row('Influential points').querySelector('.check-found')?.textContent).toBe("Cook's distance didn't finish");
     expect(statusOf('MLR.1 Linear')).toBe('Looks fine');
-    // The cards carry the failure, as a failed test's does, so no app-level error doubles it.
     expect(fail).not.toHaveBeenCalledWith(expect.objectContaining({ message: why }));
     const user = userEvent.setup();
     const says = {
