@@ -134,12 +134,38 @@ def test_a_sound_f_of_a_million_rows_is_given_up_to_the_envelope(script, name):
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-@pytest.mark.parametrize("se", ["classical", "HC1"])
-def test_rounding_never_grows_with_the_rows_of_a_raw_year_and_its_powers(script, name, se):
-    """200,000 rows over the six years from 1980: their square and cube are nearly collinear, and the same model on the
-    centered year is not."""
+def test_no_f_of_a_near_copy_is_off_however_many_the_rows(script, name):
+    """A copy that is off by a whole number over 2**35 is one exactly, so its F is that of the whole number."""
     given = script if name == "script" else {"ols": ols, "wald_f": wald_f}
-    year = np.sort(1980.0 + np.arange(200_000) % 6)
+    for seed in range(10):
+        rng = np.random.default_rng(seed)
+        a, apart = rng.integers(-8, 9, (2, 200_000)).astype(float)
+        y = a + rng.normal(size=len(a))
+        near, exact = (
+            given["wald_f"](given["ols"](y, np.column_stack([np.ones(len(a)), a, b]), "classical", None), np.eye(3)[2:])
+            for b in (a + apart / 2**35, apart)
+        )
+        assert near is None or abs(near - exact) <= TOLERANCE * max(exact, 1)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_model_of_over_a_thousand_coefficients_fits_whatever_its_number_of_rows(script, name):
+    rng = np.random.default_rng(1)
+    x = np.column_stack([np.ones(3073), rng.normal(size=(3073, 1099))])
+    fit = (script if name == "script" else {"ols": ols})["ols"](rng.normal(size=3073), x, "classical", None)
+    assert np.abs(fit.basis.T @ fit.basis - np.eye(1100)).max() < 1e-12
+    assert np.abs(fit.basis @ fit.triangle - x).max() < 1e-12
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("se", ["classical", "HC1"])
+@pytest.mark.parametrize(("rows", "in_order"), [(20_000, True), (200_000, True), (200_000, False)])
+def test_rounding_never_grows_with_the_rows_of_a_raw_year_and_its_powers(script, name, se, rows, in_order):
+    """Rows over the six years from 1980, in order or not: their square and cube are nearly collinear, and the same
+    model on the centered year is not."""
+    given = script if name == "script" else {"ols": ols, "wald_f": wald_f}
+    year = 1980.0 + np.arange(rows) % 6
+    year = np.sort(year) if in_order else year
     y = np.random.default_rng(13).normal(size=len(year))
 
     def f(year: np.ndarray) -> float:

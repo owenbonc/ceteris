@@ -549,6 +549,20 @@ def nearly_level_designs(each: int) -> Iterator[tuple[Design, np.ndarray]]:
         )
 
 
+def copied_designs(each: int, difficulty: float) -> Iterator[Design]:
+    """Near copies whose Exact.squares_difficulty is about difficulty, nearly all of it the fit's own."""
+    rng = np.random.default_rng(10)
+    for _ in range(each):
+        a, b, errors = rng.normal(size=(3, _large(rng) // 10))
+        spread = float((a + errors).std() / errors.std())
+        design = Design("copies", a + errors, a[:, None], np.arange(len(a)), np.eye(2, 3, k=1), np.zeros(2), spread)
+        apart = 1e-6
+        for _ in range(2):
+            design = design._replace(x=np.column_stack([a, a + apart * b]))
+            apart *= Exact(design).squares_difficulty(design) / difficulty
+        yield design
+
+
 def leveled_fits(each: int) -> Iterator[tuple[Design, np.ndarray]]:
     """Decimal outcomes at a level of 1 to 1e14, whose fitted values are all the same, take exactly two values or
     three to five, on dummies or regressors that explain nothing. Each design, and its outcome as flat_designs gives

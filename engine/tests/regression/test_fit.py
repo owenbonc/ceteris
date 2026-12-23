@@ -11,6 +11,7 @@ from exact import (
     SE_TYPES,
     Design,
     Exact,
+    copied_designs,
     designs,
     fitted_designs,
     flat_designs,
@@ -261,6 +262,40 @@ def test_squared_residuals_that_never_vary_give_a_statistic_of_zero_until_the_ou
             wrong.append((design.spread, len(design.y), found))
     assert whites > 200 and refused > 50
     assert not wrong, (len(wrong), wrong[:3])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_few_rows_far_from_thousands_leave_squared_residuals_that_never_vary_a_statistic_of_zero(script, name):
+    """The fit's rounding then adds up over the rows, and equal squares come out furthest apart."""
+    for seed in range(40):
+        rng = np.random.default_rng(seed)
+        far = rng.random(1500) < 0.001
+        far[:2] = [False, True]
+        far = np.repeat(far, 2)
+        y = (rng.integers(-1000, 1000) + 10_000 * far + np.tile([1, -1], 1500)) / 10
+        design = Design("far", y, far[:, None] * 1.0, far, np.eye(1, 2, k=1), np.zeros(1), 1.0)
+        assert lm_statistics(name, design, script)[0] == 0
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_beside_a_near_copy_breusch_pagan_is_given_up_to_twice_its_envelope(script, name):
+    """The fit's own rounding moves the statistic by half of what the level's does."""
+    for design in copied_designs(40, 1.7 * SQUARES_ENVELOPE):
+        exact, found = Exact(design).breusch_pagan(), lm_statistics(name, design, script)[0]
+        assert found is not None and abs(found - exact) <= TOLERANCE * max(exact, 1)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_statistic_that_rounding_brings_to_zero_is_refused(script, name):
+    """Above 2**52 a double holds no decimals, so residuals 0.3 larger in one group are lost, and with them all that
+    the squares have to do with it."""
+    x = np.arange(200) // 2 % 2
+    sizes = np.where(np.arange(200) // 4 % 2, 11_000, 10_000) + 3 * x
+    tenths = sizes * np.tile([1.0, -1.0], 100)
+    design = Design("lost", 1.5 * 2**52 + tenths / 10, x[:, None] * 1.0, x, np.eye(1, 2, k=1), np.zeros(1), 1.0)
+    assert Exact(design).breusch_pagan() == 0
+    assert Exact(design._replace(y=tenths)).breusch_pagan() > 100 * TOLERANCE
+    assert lm_statistics(name, design, script)[0] is None
 
 
 class Leveled(NamedTuple):
