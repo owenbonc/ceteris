@@ -270,7 +270,14 @@ def _turning_point(f: Fit, term: str, square: str) -> Measure:
     """-b1 / (2 b2), its SE by the delta method: that of the combination its gradient weighs."""
     terms = f.sample.exog.columns
     (b1, b2), _, _ = combined(f.model, np.array([terms == term, terms == square], dtype=float))
-    point = float(-b1 / (2 * b2))
+    if b2 == 0:
+        raise EngineError(
+            "bad-request",
+            f"There is no turning point, because the coefficient on {square} is 0: the effect of {term} is the same at "
+            f"every value of {term}.",
+        )
+    # Taken from 0, so that a b1 of 0 never gives -0.
+    point = float(0 - b1 / (2 * b2))
     gradient = _combination(f, {term: -1 / (2 * b2), square: b1 / (2 * b2**2)})
 
     def measure(fit: Ols) -> dict:

@@ -11,7 +11,7 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 import pytest
-from exact import SE_TYPES, Design, Exact, designs
+from exact import SE_TYPES, Design, Exact, designs, fitted_designs, flat_designs, nearly_flat_designs
 from scipy import stats
 from test_wald import EACH, ENVELOPE, TOLERANCE
 
@@ -19,6 +19,7 @@ from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
 from ceteris_engine.regression.estimate import estimate, fit, wald
 from ceteris_engine.regression.refine import helper, restriction_test
+from ceteris_engine.regression.wald import combined, ols
 
 
 class Judged(NamedTuple):
@@ -155,6 +156,52 @@ def test_a_column_whose_exact_se_is_zero_keeps_only_the_exact_estimate(answers):
     assert not wrong, (len(wrong), len(zero), wrong[:3])
 
 
+def test_an_estimate_is_given_as_zero_whenever_the_exact_one_is_and_inside_the_envelope_only_then(answers):
+    wrong, zeros = [], 0
+    for case, se, result, _ in answers:
+        for coef, exact in zip(result["coefs"], case.exact.estimates(), strict=False):
+            zeros += exact == 0
+            given = str(coef["estimate"])
+            if given != "0.0" if exact == 0 else given == "0.0" and case.design.difficulty < ENVELOPE:
+                wrong.append((case.design.family, se, coef, float(exact), case.design.difficulty))
+    assert zeros > 100
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+def slopes_and_level(name: str, script: dict, y: np.ndarray, *regressors: np.ndarray) -> np.ndarray:
+    """The estimates of the constant and of each regressor's coefficient, from the engine or the script."""
+    given = script if name == "script" else {"ols": ols, "combined": combined}
+    x = np.column_stack([np.ones(len(y)), *regressors])
+    return given["combined"](given["ols"](y, x, "HC1", None), np.eye(x.shape[1]))[0]
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_difference_a_double_can_hold_is_given_and_one_under_its_rounding_is_zero(script, name):
+    """Two groups of 100, each row as far above its group's mean as the next is below."""
+    second = np.repeat([0.0, 1.0], 100)
+    errors = np.random.default_rng(1).integers(1, 8, 100).repeat(2) * np.tile([0.25, -0.25], 100)
+    for sign in (1, -1):
+        assert slopes_and_level(name, script, errors + sign * 2.0**-45 * second, second).tolist() == [0, 0]
+        level, difference = slopes_and_level(name, script, errors + sign * 2.0**-35 * second, second)
+        assert level == 0 and difference == pytest.approx(sign * 2.0**-35, rel=1e-3)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_an_estimate_of_exactly_zero_is_given_as_zero_on_200_000_rows_and_beside_a_near_copy(script, name):
+    rng = np.random.default_rng(1)
+    for _ in range(5):
+        group = np.sort(rng.choice(4, 100_000, p=[0.4, 0.3, 0.2, 0.1])).repeat(2)
+        dummies = [(group == g) * 1.0 for g in (1, 2, 3)]
+        y = (group == 3) + np.tile([0.25, -0.25], 100_000)
+        assert slopes_and_level(name, script, y, *dummies)[:3].tolist() == [0, 0, 0]
+    for _ in range(50):
+        x = rng.integers(-64, 65, 100).repeat(2) / 16.0
+        copy = x + 1e-6 * rng.normal(size=100).repeat(2)
+        y = x + rng.integers(1, 8, 100).repeat(2) * np.tile([0.25, -0.25], 100)
+        level, slope, other = slopes_and_level(name, script, y, x, copy)
+        assert (level, other) == (0, 0) and slope == pytest.approx(1, abs=1e-3)  # its SE is about 1e5
+
+
 def test_a_sound_se_inside_the_envelope_is_never_left_out(answers):
     sound = [c for c in columns(answers) if c.variance and c.case.design.difficulty < ENVELOPE]
     assert len(sound) > 10_000
@@ -236,20 +283,23 @@ def test_r_squared_inside_the_envelope_is_the_exact_one(answers):
 
 
 def test_checks_numbers_inside_the_envelope_are_the_exact_ones(judged):
-    """Leverage, Cook's distance and the studentized residual per row, and each regressor's VIF."""
+    """Leverage, Cook's distance and the studentized residual per row, and each regressor's VIF. A model that fits
+    every row but one exactly has none, since that row's studentized residual is infinite."""
     wrong = []
     for case in judged:
         if case.design.difficulty >= ENVELOPE:
             continue
         frame, regressors = framed(case.design)
-        result = diagnose(frame, spec(regressors, "classical"))
         cooks, studentized = case.exact.influence()
-        # A residual studentized by rows the model fits exactly is infinite.
-        some = np.isfinite(studentized)
+        if np.isinf(studentized).any():
+            with pytest.raises(EngineError, match="the model fits every other row exactly"):
+                diagnose(frame, spec(regressors, "classical"))
+            continue
+        result = diagnose(frame, spec(regressors, "classical"))
         found = {
             "leverage": (np.array(result["leverage"]), case.exact.leverage().astype(float)),
             "cooks": (np.array(result["cooks"]), cooks),
-            "studentized": (np.abs(result["studentized"])[some], studentized[some]),
+            "studentized": (np.abs(result["studentized"]), studentized),
             "vif": (np.array([v["value"] for v in result["vif"]]), case.exact.vifs().astype(float)),
         }
         for name, (value, exact) in found.items():
@@ -285,6 +335,186 @@ def test_breusch_pagan_and_white_inside_the_envelope_are_the_exact_ones(judged, 
                 wrong.append((case.design.family, found, float(exact), df, case.design.difficulty))
     assert min(seen.values()) > 10
     assert not wrong, (len(wrong), wrong[:3])
+
+
+def lm_statistics(name: str, design: Design, script: dict) -> list[float]:
+    """Breusch-Pagan's statistic, and White's where there is one."""
+    found, _ = answer(name, "white", design, script)
+    pagan, _ = answer(name, "breuschPagan" if name == "engine" else "breusch_pagan", design, script)
+    return [pagan["statistic"], *([found["statistic"]] if found else [])]
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_squared_residuals_that_never_vary_give_a_statistic_of_zero_at_any_level_of_the_outcome(script, name):
+    """An outcome of 16.6 is no exact double, so its level adds rounding of its own to residuals of 0.5."""
+    wrong, whites = [], 0
+    for design, whole in flat_designs(300):
+        assert Exact(design._replace(y=whole)).breusch_pagan() is None
+        found = lm_statistics(name, design, script)
+        whites += len(found) - 1
+        if any(found):
+            wrong.append((design.y.mean(), len(design.y), found))
+    assert whites > 200
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_squared_residuals_that_vary_by_a_millionth_of_a_percent_give_the_exact_statistic(script, name):
+    wrong = []
+    for design in nearly_flat_designs(100):
+        exact = Exact(design)
+        for found, statistic in zip(
+            lm_statistics(name, design, script), (exact.breusch_pagan(), exact.white()[1]), strict=False
+        ):
+            if not (found and abs(found - statistic) <= TOLERANCE * max(statistic, 1)):
+                wrong.append((found, float(statistic), len(design.y)))
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+class White(NamedTuple):
+    design: Design
+    exact: Exact
+    difficulty: float  # as Design.difficulty, over all White's test rests on: ENVELOPE bounds it
+    lost: bool  # what the square adds, if anything, is no more than rounding moves the fitted values
+
+
+@pytest.fixture(scope="module")
+def whites(judged) -> list[White]:
+    cases = []
+    for design, exact in [*judged, *(Judged(d, Exact(d)) for d in fitted_designs(EACH))]:
+        condition, spread = design.condition, exact.white_spread()
+        rounding = np.finfo(float).eps * condition * spread * exact.n**0.5
+        cases.append(White(design, exact, condition * max(design.spread, spread), 20 * rounding > 1))
+    return cases
+
+
+def answer(name: str, test: str, design: Design, script: dict) -> tuple[dict | None, str]:
+    """RESET's or White's result under classical SEs from the engine or the script, or None and why there is none."""
+    frame, regressors = framed(design)
+    if name == "engine":
+        try:
+            return diagnostic_test(frame, spec(regressors, "classical"), test, small_sample=False), ""
+        except EngineError as refused:
+            assert refused.kind == "no-test"
+            return None, refused.message
+    try:
+        return script[test](script["fit"](frame, "y", regressors, "classical")), ""
+    except script["NoTest"] as refused:
+        return None, str(refused)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_every_white_statistic_given_is_the_exact_one_on_the_exact_degrees_of_freedom(whites, script, name):
+    """Inside the envelope White's test is always given. Outside it, a square that adds no more than rounding does adds
+    nothing."""
+    wrong, seen = [], {"1 df": 0, "2 df": 0, "refused": 0}
+    for case in whites:
+        found, _ = answer(name, "white", case.design, script)
+        if found is None:
+            seen["refused"] += 1
+            if case.difficulty < ENVELOPE:
+                wrong.append((case.design.family, "refused", case.difficulty))
+            continue
+        adds, exact = case.exact.white()
+        if found["df"] == [1] and adds == 2 and case.lost:
+            adds, exact = 1, case.exact.white_on(1)
+        exact = float(exact or 0)
+        seen[f"{adds} df"] += 1
+        good = found["df"] == [adds] and abs(found["statistic"] - exact) <= TOLERANCE * max(exact, 1)
+        if not (good and found["p"] == pytest.approx(stats.chi2.sf(exact, adds), rel=1e-3)):
+            wrong.append((case.design.family, found["statistic"], found["df"], exact, adds, case.difficulty))
+    assert min(seen.values()) > 20, seen
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_white_on_exactly_two_fitted_values_has_one_degree_of_freedom(whites, script, name):
+    """However many regressors make them, and beyond the envelope for as long as they surely vary."""
+    two = [case for case in whites if case.exact.white()[0] == 1 and case.difficulty < 50 * ENVELOPE]
+    assert len(two) > EACH and sum(case.difficulty > 10 * ENVELOPE for case in two) > 5
+    answers = [answer(name, "white", case.design, script)[0] for case in two]
+    assert [found and found["df"] for found in answers] == [[1]] * len(two)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_every_reset_given_is_the_exact_one_and_a_refusal_says_truly_what_the_powers_add(whites, script, name):
+    wrong, seen = [], {"given": 0, "neither": 0, "only one": 0, "unsure": 0}
+    for case in whites:
+        # Exact arithmetic on the powers of a longer sample takes too long.
+        if case.exact.n > 5000:
+            continue
+        adds, exact = case.exact.reset()
+        found, why = answer(name, "reset", case.design, script)
+        if found is not None:
+            seen["given"] += 1
+            good = adds == 2 and abs(found["statistic"] - exact) <= TOLERANCE * max(exact, 1)
+        else:
+            said = next((words for words in ("neither", "only one", "unsure") if words in why), None)
+            if said:
+                seen[said] += 1
+            # Powers that both add something, one of them no more than rounding does, may read as one. A model whose
+            # powers both do can still leave its F to rounding (test_wald.py).
+            lost = adds == 2 and case.design.family == "nearly two fitted values"
+            good = lost or said in ("unsure", None) or said == {0: "neither", 1: "only one"}.get(adds)
+            if adds < 2 and case.difficulty < ENVELOPE:
+                good = said == ("neither", "only one")[adds]
+        if not good:
+            wrong.append((case.design.family, found and found["statistic"], why, adds, exact, case.difficulty))
+    assert min(seen.values()) > 4, seen
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+ALMOST = "as when some regressors are almost an exact combination of others, or the fitted values barely vary or take "
+UNSURE = {
+    "white": "White's test asks whether the squared residuals change with the fitted values and their square. Here "
+    f"rounding leaves it unsure whether the square adds anything, {ALMOST}almost only two values. The test's degrees "
+    "of freedom would be a guess.",
+    "reset": "RESET adds the square and cube of the fitted values to the model and tests the two together. Here "
+    f"rounding leaves it unsure whether both add anything new, {ALMOST}almost too few different values.",
+}
+
+
+def few_years(slope: float) -> Design:
+    """2,000 rows of the raw years 2010 to 2013 with their square and cube."""
+    rng = np.random.default_rng(1)
+    year = rng.integers(2010, 2014, 2000).astype(float)
+    middle = year - year.mean()
+    y = 5 + slope * middle - slope * middle**2 / 3 + rng.normal(size=2000) * (1 + 0.1 * middle)
+    x = np.column_stack([year, year**2, year**3])
+    return Design("years", y, x, np.arange(2000) // 4, np.eye(3, 4, k=1), np.zeros(3), 1.0)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_white_on_four_raw_years_is_the_exact_one_or_refused_when_they_explain_next_to_nothing(script, name):
+    """Their square adds a second degree of freedom either way: without it the statistic is 18.9, not 43.7."""
+    given, refused = few_years(0.3), few_years(0.02)
+    adds, exact = Exact(given).white()
+    found, _ = answer(name, "white", given, script)
+    assert (found["df"], adds) == ([2], 2) and found["statistic"] == pytest.approx(float(exact), rel=TOLERANCE)
+    assert Exact(refused).white()[0] == 2
+    assert answer(name, "white", refused, script) == (None, UNSURE["white"])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("test", ["white", "reset"])
+def test_a_regressor_beside_its_near_copy_is_never_said_to_leave_the_fitted_values_all_the_same(script, test, name):
+    rng = np.random.default_rng(5)
+    x = rng.normal(size=200)
+    x = np.column_stack([x, x + 1e-10 * rng.normal(size=200)])
+    y = x[:, 0] + 0.01 * rng.normal(size=200)
+    design = Design("copy", y, x, np.arange(200), np.eye(2, 3, k=1), np.zeros(2), 1.0)
+    assert answer(name, test, design, script) == (None, UNSURE[test])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("test", ["white", "reset"])
+def test_fitted_values_that_barely_vary_beside_a_near_copy_are_never_said_to_be_all_the_same(script, test, name):
+    rng = np.random.default_rng(5)
+    x = np.repeat(rng.normal(size=10_000), 2)
+    y = 0.003 * x + rng.integers(1, 8, 10_000).repeat(2) * np.tile([0.25, -0.25], 10_000)
+    x = np.column_stack([x, x + 1e-10 * rng.normal(size=10_000).repeat(2)])
+    design = Design("copy", y, x, np.arange(20_000), np.eye(2, 3, k=1), np.zeros(2), 1.0)
+    assert answer(name, test, design, script) == (None, UNSURE[test])
 
 
 def year_design(first: int, last: int) -> Design:
