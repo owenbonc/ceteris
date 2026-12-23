@@ -110,12 +110,8 @@ def test_with_few_clusters_every_f_is_the_exact_one_and_one_inside_the_full_enve
     wrong, refused = [], 0
     for design in few_cluster_designs(500):
         exact = Exact(design)
-        f, exact_f = (
-            given["wald_f"](
-                given["ols"](design.y, _exog(design), "cluster", design.groups), design.restrictions, design.values
-            ),
-            exact.f("cluster"),
-        )
+        fit = given["ols"](design.y, _exog(design), "cluster", design.groups)
+        f, exact_f = given["wald_f"](fit, design.restrictions, design.values), exact.f("cluster")
         difficulty = exact.f_difficulty("cluster", design)
         refused += f is None
         if difficulty < FULL_ENVELOPE if f is None else abs(f - exact_f) > TOLERANCE * max(exact_f, 1):

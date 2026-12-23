@@ -336,7 +336,7 @@ def whites(judged) -> list[White]:
 
 
 def answer(name: str, test: str, design: Design, script: dict, se: str = "classical") -> tuple[dict | None, str]:
-    """RESET's or White's result from the engine or the script, or None and why there is none."""
+    """RESET's, Breusch-Pagan's or White's result from the engine or the script, or None and why there is none."""
     frame, regressors = framed(design)
     if name == "engine":
         try:

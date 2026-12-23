@@ -124,9 +124,9 @@ def combined(fit: Ols, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 def sound(fit: Ols, turned: np.ndarray, smallest: float) -> bool:
     """Whether rounding is small enough beside smallest, the smallest singular value of scored(fit, turned), for a test
     on turned's orthonormal columns to be trusted."""
-    # Rounding moves the F by about ten times the ratio below, the rounding of the outcome's SD to the smallest residual
-    # SD. Above 2e-7 there is no F, so any F given is within 1e-5 of the exact one, but for restrictions that weigh
-    # together regressors whose SDs are twelve orders of magnitude or more apart, which it doesn't count.
+    # Rounding moves the F in proportion to the rounding of the outcome's SD over the smallest residual SD. From 2e-7
+    # there is no F, so any F given is within 1e-5 of the exact one, but for restrictions that weigh together regressors
+    # whose SDs are twelve orders of magnitude or more apart, which it doesn't count.
     # An F that exists is given while the condition number times the ratio of those SDs is under 8e8, on any number of
     # rows. The smallest residual SD is the one that the SEs of the tested effects, or of any combination of them, stand
     # for: where the scores of a few clusters nearly cancel, that is far below the rows' own.
