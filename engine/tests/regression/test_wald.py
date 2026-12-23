@@ -17,8 +17,7 @@ TOLERANCE = 1e-5
 # The F is given whenever the exact one exists and the condition number of the regressors (centered and scaled) times
 # the ratio of the outcome's SD to the smallest residual SD is below this.
 ENVELOPE = 1e7
-# The script runs the engine's own function, so a share of the designs shows it does.
-EACH, SCRIPT_SHARE = 60, 6
+EACH = 60  # designs a family
 
 
 class Judged(NamedTuple):
@@ -74,9 +73,7 @@ def answers(request, judged) -> list[tuple[Judged, float | None]]:
         result = script["wald_if_any"](script["ols"](d.y, _exog(d), case.se, d.groups), d.restrictions, d.values)
         return result and result["statistic"]
 
-    size = len(SE_TYPES)
-    sample = [case for at in range(0, len(judged), size * SCRIPT_SHARE) for case in judged[at : at + size]]
-    return [(case, script_f(case)) for case in sample]
+    return [(case, script_f(case)) for case in judged]
 
 
 def _named(cases: list[tuple[Judged, float | None]]) -> list[tuple]:
