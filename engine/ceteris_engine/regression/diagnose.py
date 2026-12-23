@@ -221,9 +221,7 @@ def _influence(s: Sample) -> _Influence:
         without = _without(fit.x, y, i)
         gaps[i], spare[i], ssr_without_row[i] = without.gap, without.spare, without.ssr
         length = np.sqrt(without.ssr)
-        # An exact fit still leaves about sqrt(n) times the fit's rounding, and up to half the level's, as a decimal
-        # outcome is no exact double. Below 1e6 times the fit's, or 5e4 times the level's, the studentized residual can
-        # be off by more than 1e-5.
+        # Up to 1e6 times the fit's rounding plus 1e5 times the level's, the studentized residual can be over 1e-5 off.
         if length <= 10 * (np.sqrt(n) * without.rounding + without.level_rounding):
             exact.append(s.exog.index[i])
         elif length <= 1e6 * without.rounding + 1e5 * without.level_rounding:
