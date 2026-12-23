@@ -8,9 +8,10 @@ import numpy as np
 from scipy.linalg import solve_triangular
 
 
-def orthonormal(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
-    """x, the constant first, as basis @ triangle with the basis orthonormal, and the condition number of its columns
-    once centered and scaled: a model fitted on the basis loses no precision to a regressor's level or scale."""
+def orthonormal(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, float, np.ndarray]:
+    """x, the constant first and the others less their means, as basis @ triangle with the basis orthonormal, the
+    condition number of these columns once scaled, and the means: a model fitted on the basis loses no precision to a
+    regressor's level or scale."""
     means = x.mean(axis=0)
     means[0] = 0
     centered = x - means
@@ -20,10 +21,7 @@ def orthonormal(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
     bases, triangles = zip(*map(np.linalg.qr, blocks), strict=True)
     turns, triangle = np.linalg.qr(np.vstack(triangles))
     basis = np.vstack([each @ turn for each, turn in zip(bases, np.split(turns, len(blocks)), strict=True)])
-    condition = np.linalg.cond(triangle)
-    triangle = triangle * sizes
-    triangle[0] += triangle[0, 0] * means
-    return basis, triangle, float(condition)
+    return basis, triangle * sizes, float(np.linalg.cond(triangle)), means
 
 
 class Ols(NamedTuple):
@@ -75,10 +73,16 @@ class Ols(NamedTuple):
 def ols(y: np.ndarray, x: np.ndarray, se: str, groups: np.ndarray | None) -> Ols:
     """Least squares of y on x, the constant first, on an orthonormal basis of x."""
     y, x = np.asarray(y, dtype=float), np.asarray(x, dtype=float)
-    basis, triangle, condition = orthonormal(x)
+    basis, triangle, condition, means = orthonormal(x)
+    centered = x - means
     level = y.mean()
     y = y - level
-    effects = basis.T @ y
+    effects, residuals = np.zeros(x.shape[1]), y
+    # The second pass refines the fit against the regressors themselves, or the first's rounding shows in the residuals.
+    for _ in range(2):
+        effects = effects + basis.T @ residuals
+        residuals = y - centered @ solve_triangular(triangle, effects)
+    triangle[0] += triangle[0, 0] * means
     return Ols(
         se=se,
         groups=groups,
@@ -89,7 +93,7 @@ def ols(y: np.ndarray, x: np.ndarray, se: str, groups: np.ndarray | None) -> Ols
         level=float(level),
         length=float(np.linalg.norm(y)),
         effects=effects,
-        residuals=y - basis @ effects,
+        residuals=residuals,
         leverage=(basis**2).sum(axis=1),
     )
 
