@@ -2,14 +2,14 @@
 // cards (criterion 8) and when Why switch is asked (4.3).
 import type { CardState, LogEntry, TestKind, TestView } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
-import { asksWhySwitch, CARDS, cardStatus, DIAGNOSTICS, firstLook, labelIfLocked, openCards, ORDER, REASONING, rejects, type CardId, type Verdicts } from './cards';
+import { asksWhySwitch, CARDS, cardStatus, DIAGNOSTICS, firstLook, labelIfLocked, openCards, ORDER, REASONING, verdictsOf, type CardId, type Tests, type Verdicts } from './cards';
 
 const STATES: CardState['status'][] = ['not-checked', 'looks-fine', 'violated', 'cant-test', 'reasoned'];
 const UNTESTABLE: CardId[] = ['mlr2', 'mlr4'];
 
-/** Every combination of verdicts the four diagnostics can give: rejects, passes or not answered. */
+/** Every combination of verdicts the four diagnostics can give: rejects, passes, can't be given or not answered. */
 function* allVerdicts(): Generator<Verdicts> {
-  const options = [true, false, undefined];
+  const options = [true, false, 'cant-test' as const, undefined];
   for (const reset of options)
     for (const breuschPagan of options)
       for (const white of options)
@@ -49,18 +49,21 @@ describe('criterion 12: an untestable card never shows looks fine', () => {
 
 describe("criterion 10: a testable card's status follows its tests at 5 percent", () => {
   test("a test's verdict is the engine's conclusion, borderline or not, and a withheld test gives none", () => {
-    expect(rejects(shown(true))).toBe(true);
-    expect(rejects(shown(false))).toBe(false);
-    expect(rejects(shown(true, true))).toBe(true);
-    expect(rejects(shown(false, true))).toBe(false);
-    expect(rejects({ state: 'withheld', test: 'joint', terms: ['educ'] })).toBeNull();
+    const verdict = (reset: Tests['reset']) => verdictsOf({ reset }).reset;
+    expect(verdict(shown(true))).toBe(true);
+    expect(verdict(shown(false))).toBe(false);
+    expect(verdict(shown(true, true))).toBe(true);
+    expect(verdict(shown(false, true))).toBe(false);
+    expect(verdict({ state: 'withheld', test: 'reset', terms: ['educ'] })).toBeUndefined();
+    expect(verdict({ state: 'shown', test: 'reset', unavailable: 'RESET adds nothing new here.' })).toBe('cant-test');
+    expect(verdict({ state: 'failed', message: 'The engine stopped.' })).toBeUndefined();
   });
 
-  test('looks fine when none rejects, violated when one does, not checked until all answer or before an estimate', () => {
+  test("looks fine when none rejects, violated when one does, can't be tested when the data can't give one, not checked until all answer or before an estimate", () => {
     for (const verdicts of allVerdicts())
-      for (const card of ['mlr1', 'mlr5'] as const) {
+      for (const card of ['mlr1', 'mlr5', 'mlr6'] as const) {
         const found = CARDS[card].tests.map((kind) => verdicts[kind]);
-        const want = found.includes(true) ? 'violated' : found.includes(undefined) ? 'not-checked' : 'looks-fine';
+        const want = found.includes(true) ? (card === 'mlr6' ? 'looks-fine' : 'violated') : found.includes(undefined) ? 'not-checked' : found.includes('cant-test') ? 'cant-test' : 'looks-fine';
         expect(cardStatus(card, { cards: [], verdicts, estimated: true })).toBe(want);
         expect(cardStatus(card, { cards: [], verdicts, estimated: false })).toBe('not-checked');
       }

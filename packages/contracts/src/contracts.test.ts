@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { estimateResult, requests, responseEnvelope, testResult } from './engine';
+import { estimateResult, requests, responseEnvelope, runResults, testResult } from './engine';
 import { channels, columnMeta, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
 
 const hash = (c: string) => c.repeat(64);
@@ -265,6 +265,17 @@ describe('engine messages', () => {
     expect(estimateResult.safeParse({ ...result, coefs: [{ ...educ, se: null }] }).success).toBe(false);
   });
 
+  it('takes an overall F, or why the data give none, never both, and the same for the classical and HC3 ones beside it', () => {
+    const none = { kind: 'too-little-variation', unavailable: 'The outcome doesn’t vary enough.' };
+    const takes = (f: unknown) => estimateResult.safeParse({ ...result, f }).success;
+    expect(takes(none)).toBe(true);
+    expect(takes({ ...result.f, classical: { statistic: 61.2, p: 1e-60 }, hc3: none })).toBe(true);
+    expect(takes({ ...result.f, ...none })).toBe(false);
+    expect(takes({ ...none, unavailable: '' })).toBe(false);
+    expect(takes({ ...none, kind: 'other' })).toBe(false);
+    expect(takes({ ...result.f, hc3: { statistic: 61.2, p: 1e-60, ...none } })).toBe(false);
+  });
+
   it('takes the minimum detectable effect in one of its four units, with the means it is read at by variable', () => {
     const at = { ...result, mde: { value: 2.1, se: 0.0074, unit: 'percent', at: { exper: 17.02, female: 0.4791 } } };
     expect(estimateResult.parse(at)).toEqual(at);
@@ -284,6 +295,18 @@ describe('engine messages', () => {
     const reset = { test: 'reset', statistic: 1.56, df: [2, 515], p: 0.21, reading: 'RESET doesn’t reject.', conclusion: { significant: false, borderline: false } };
     expect(testResult.parse(reset)).toEqual(reset);
     expect(testResult.safeParse({ ...reset, conclusion: undefined }).success).toBe(false);
+  });
+
+  it('takes a test’s numbers, or why the data can’t give it, never both; the engine itself answers only with numbers', () => {
+    const numbers = { test: 'reset', statistic: 1.56, p: 0.21, reading: 'RESET doesn’t reject.', conclusion: { significant: false, borderline: false } };
+    const none = { test: 'reset', unavailable: 'RESET adds nothing new here.' };
+    expect(testResult.parse(none)).toEqual(none);
+    expect(testResult.safeParse({ ...numbers, ...none }).success).toBe(false);
+    expect(testResult.safeParse({ ...none, p: 0.21 }).success).toBe(false);
+    expect(testResult.safeParse({ ...none, unavailable: '' }).success).toBe(false);
+    expect(runResults.parse({ result, tests: [{ request: { kind: 'reset' }, result: none }] }).tests[0]?.result).toEqual(none);
+    expect(requests.runTest.result.safeParse(numbers).success).toBe(true);
+    expect(requests.runTest.result.safeParse(none).success).toBe(false);
   });
 
   it('carries a typed error with a plain-English message', () => {

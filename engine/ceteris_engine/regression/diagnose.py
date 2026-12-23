@@ -9,8 +9,20 @@ from statsmodels.stats.diagnostic import het_breuschpagan
 from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.stats.stattools import jarque_bera
 
+from .. import EngineError
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
-from .estimate import Conclusion, Sample, collinear_error, conclusion, follows_hc3, inference_df, ols, sample, wald
+from .estimate import (
+    Conclusion,
+    Sample,
+    collinear_error,
+    conclusion,
+    follows_hc3,
+    inference_df,
+    ols,
+    sample,
+    wald,
+)
+from .wald import with_powers
 
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
 LARGE = 10_000
@@ -82,30 +94,31 @@ def _reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: str, hc3: bo
     return reading
 
 
-def _reset(s: Sample, se: str, fitted: pd.Series, hc3: bool) -> dict:
-    # Standardized, the powers span the same columns with far less collinearity, so every platform gets the same F.
-    z = (fitted - fitted.mean()) / fitted.std()
-    exog = np.column_stack([s.exog, z**2, z**3])
+def _reset(s: Sample, se: str, hc3: bool) -> dict:
+    exog, refused = with_powers(s.endog.to_numpy(), s.exog.to_numpy())
+    if refused:
+        raise EngineError("no-test", refused)
     powers = np.eye(2, exog.shape[1], k=exog.shape[1] - 2)
     model = ols(s.endog, exog, se, s.groups)
     return {
-        **wald(model, powers),
+        **wald(model, powers, test="reset"),
         "df": [2, inference_df(model)],
-        "classical": wald(ols(s.endog, exog, "classical", None), powers),
-        **({"hc3": wald(ols(s.endog, exog, "HC3", None), powers)} if hc3 else {}),
+        "classical": wald(ols(s.endog, exog, "classical", None), powers, test="reset"),
+        **({"hc3": wald(ols(s.endog, exog, "HC3", None), powers, test="reset")} if hc3 else {}),
     }
 
 
 def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, *, small_sample: bool) -> TestResult:
     """RESET (powers 2 and 3 of the fitted values, F form, under spec's SE type with the classical F beside it and
     HC3 when follows_hc3), Breusch-Pagan and White's special form (LM, n times the auxiliary R-squared) or
-    Jarque-Bera, with a plain-English reading that accounts for sample size and the SEs the conclusion follows."""
+    Jarque-Bera, with a plain-English reading that accounts for sample size and the SEs the conclusion follows. Raises
+    EngineError("no-test") when the data can't give RESET, saying why."""
     s = sample(frame, spec)
     hc3 = follows_hc3(spec["se"], small_sample)
     fit = ols(s.endog, s.exog, "classical", None)
     fitted, resid = fit.fittedvalues, fit.resid
     if kind == "reset":
-        result = _reset(s, spec["se"], fitted, hc3)
+        result = _reset(s, spec["se"], hc3)
     elif kind == "jarqueBera":
         statistic, p, _, _ = jarque_bera(resid)
         result = {"statistic": float(statistic), "df": [2], "p": float(p)}

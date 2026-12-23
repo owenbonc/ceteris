@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { EngineFailure } from '@ceteris/engine-bridge';
 import { clock } from '../../../ui/format';
 
 const hash = 'a'.repeat(64);
@@ -29,6 +30,8 @@ const secrets = ['0.432', '43.21', '0.032', '0.312', '0.512', '0.6543', '0.6432'
 let p: Record<string, { p: number; rejects: boolean }> = {};
 let n = 526;
 let written: Project | undefined;
+// Tests the engine refuses or fails on, by kind, each with the error it answers.
+let refused: Record<string, EngineFailure> = {};
 // The minimum detectable effect the engine answers, and the loaded columns' recipes each estimate request sent.
 let mde: RunView['mde'] | null = null;
 let sentRecipes: unknown[] = [];
@@ -89,6 +92,8 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
     case 'runTest': {
       const test = payload.test as TestRequest;
       if (checking) await checking;
+      const failure = refused[test.kind];
+      if (failure) throw new (await import('@ceteris/engine-bridge')).EngineError(failure);
       const { p: value, rejects } = p[test.kind] ?? { p: 0.5, rejects: false };
       return { test: test.kind, statistic: 1.56, df: [2, 515], p: value, reading: READINGS[test.kind] ?? `${test.kind} reading`, conclusion: { significant: rejects, borderline: false } };
     }
@@ -165,6 +170,7 @@ let ui: { TipProvider: typeof import('../../../ui/buttons').TipProvider; PlaceCo
 
 beforeEach(async () => {
   p = {};
+  refused = {};
   inferred = [];
   focus = 'educ';
   zeroOne = ['female'];
@@ -853,6 +859,69 @@ describe('Check', () => {
       expect(lock).toHaveBeenCalledTimes(1);
     });
     expect(lock.mock.calls[0]?.[2]).toEqual(['mlr1', 'mlr2', 'mlr4', 'mlr5', 'mlr6']);
+  });
+
+  /** Opens MLR.1 from its row, then its expanded view, checking each says lead and why, with no table, dash or loading state. */
+  async function mlr1Says(user: ReturnType<typeof userEvent.setup>, lead: string, why: string) {
+    await user.click(row('MLR.1 Linear'));
+    const card = await screen.findByRole('dialog');
+    expect(card.querySelector('.peek-main .read')?.textContent).toBe(`${lead}. ${why}`);
+    expect(card.querySelector('[aria-busy]')).toBeNull();
+    expect(within(card).queryByRole('table')).toBeNull();
+    await waitFor(() => {
+      expect(card.querySelector('svg.plot')).not.toBeNull();
+    });
+    await user.click(within(card).getByRole('button', { name: 'Expand' }));
+    await waitFor(() => {
+      expect(expanded()?.querySelector('.read')?.textContent).toBe(`${lead}. ${why}`);
+    });
+    await closeExpanded(user);
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Done' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+  }
+
+  test("5.6: when the data can't give RESET, MLR.1 can't be tested: its card says why beside the residual plot, and the lock dialog doesn't call it still checking", async () => {
+    const why = 'Its squares and cubes add nothing new to this model.';
+    refused = { reset: { kind: 'no-test', message: why } };
+    const threadId = await ready();
+    const lock = vi.spyOn(store.actions, 'lock');
+    show(threadId);
+    await settled();
+    expect(statusOf('MLR.1 Linear')).toBe("Can't be tested");
+    expect(row('MLR.1 Linear').querySelector('.check-found')?.textContent).toBe("RESET can't be run on this model");
+    const user = userEvent.setup();
+    await mlr1Says(user, "RESET can't be run on this model", why);
+    await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain("MLR.1 Linear in parameters · RESET can't be run on this model");
+    expect(dialog.textContent).not.toContain('still checking');
+    await user.click(within(dialog).getByRole('button', { name: 'Lock anyway' }));
+    await waitFor(() => {
+      expect(lock).toHaveBeenCalledTimes(1);
+    });
+    expect(lock.mock.calls[0]?.[2]).toEqual(['mlr1', 'mlr2', 'mlr4']);
+  });
+
+  test('a test that fails leaves no card loading: the card says what went wrong where its test would be, and the others still answer', async () => {
+    const why = 'The engine hit an unexpected error.';
+    refused = { reset: { kind: 'internal', message: why }, white: { kind: 'internal', message: why } };
+    show(await ready());
+    await settled();
+    expect(statusOf('MLR.1 Linear')).toBe('Not checked');
+    expect(row('MLR.1 Linear').querySelector('.check-found')?.textContent).toBe("RESET didn't finish");
+    const user = userEvent.setup();
+    await mlr1Says(user, "RESET didn't finish", why);
+    await user.click(row('MLR.5 Homoskedasticity'));
+    const card = await screen.findByRole('dialog');
+    expect(card.querySelector('.read')?.textContent).toBe(`White (special form) didn't finish. ${why}`);
+    expect(within(card).getAllByRole('table')[0]?.textContent).toContain('Breusch-Pagan');
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain("MLR.1 Linear in parameters · RESET didn't finish");
+    expect(dialog.textContent).not.toContain('still checking');
   });
 
   test('5.6: a drawn diagram says it is an illustration; a plot of the run’s residuals does not', async () => {

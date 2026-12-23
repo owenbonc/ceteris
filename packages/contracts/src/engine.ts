@@ -153,6 +153,11 @@ const extraGap = z.strictObject({ term: name, of: name, at: name });
 // The exact percentage change is beyond what a number holds, so the effect is in log points of the outcome (5.7).
 const percentTooLarge = z.literal(true).optional();
 
+// In place of an overall F the engine can't stand behind, why: the outcome or some regressors don't vary enough for the
+// SEs it is made with to test every slope together.
+const noF = z.strictObject({ kind: z.literal('too-little-variation'), unavailable: name });
+const besideF = z.union([statP, noF]).optional();
+
 export const estimateResult = z.strictObject({
   n: count,
   df: count,
@@ -164,7 +169,8 @@ export const estimateResult = z.strictObject({
   gap: extraGap.optional(),
   r2: z.number(),
   adjR2: z.number(),
-  f: z.strictObject({ stat: z.number(), p: z.number(), df: z.tuple([count, count]), robust: z.boolean(), classical: statP.optional(), hc3: statP.optional() }),
+  // The overall Wald F of the slopes under the model's SE type, with the classical and HC3 ones beside it.
+  f: z.union([z.strictObject({ stat: z.number(), p: z.number(), df: z.tuple([count, count]), robust: z.boolean(), classical: besideF, hc3: besideF }), noF]),
   seType,
   clusterBy: name.optional(),
   // Minimum detectable effect (5.5): from 2.8 times the SE the conclusion follows, in the unit of the result's reading
@@ -180,7 +186,7 @@ export const estimateResult = z.strictObject({
 });
 export type EstimateResult = z.infer<typeof estimateResult>;
 
-export const testResult = z.strictObject({
+const answeredTest = z.strictObject({
   test: testKind,
   statistic: z.number(),
   df: z.array(z.number()).optional(),
@@ -198,6 +204,8 @@ export const testResult = z.strictObject({
   // significant: the test rejects its null at 5 percent.
   conclusion,
 });
+// unavailable: why the data can't give the test (section 8), which the bridge holds from the engine's no-test refusal.
+export const testResult = z.union([answeredTest, z.strictObject({ test: testKind, unavailable: name })]);
 export type TestResult = z.infer<typeof testResult>;
 
 const withCi = z.strictObject({
@@ -280,7 +288,7 @@ export const requests = {
   },
   // recipes: the minimum detectable effect reads a loaded column by its recipe, like the helpers.
   estimate: { payload: z.strictObject({ ...keyed, focus: name, recipes }), result: estimateResult },
-  runTest: { payload: z.strictObject({ ...keyed, test: testRequest }), result: testResult },
+  runTest: { payload: z.strictObject({ ...keyed, test: testRequest }), result: answeredTest },
   // recipes: the helpers read a loaded column by its recipe, like the same recipe built in Model (5.5).
   helper: { payload: z.strictObject({ ...keyed, helper: helperRequest, recipes }), result: helperResult },
   diagnose: { payload: z.strictObject({ key: frameKey, spec: modelSpec }), result: diagnoseResult },
@@ -295,6 +303,8 @@ export type Result<T extends RequestType> = z.infer<Requests[T]['result']>;
 /** What the engine answers instead of a result: a kind the caller can branch on and a plain-English message. */
 export const engineError = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('bad-request'), message: name }),
+  // The data can't give the test asked for under these SEs; the message says why. The bridge holds it as the test's result.
+  z.strictObject({ kind: z.literal('no-test'), message: name }),
   // The engine no longer holds the dataset or pipeline a request names; the client re-sends it and retries once.
   z.strictObject({ kind: z.literal('missing-dataset'), message: name }),
   z.strictObject({ kind: z.literal('missing-pipeline'), message: name }),

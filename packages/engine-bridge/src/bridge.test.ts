@@ -2,6 +2,7 @@ import { termRecipe, type CleanBlock, type ColumnMeta, type ColumnRecipe, type D
 import type { Coef, EstimateResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
 import { describe, expect, it, vi } from 'vitest';
 import { Bridge } from './bridge';
+import { EngineError, type EngineFailure } from './client';
 
 const hash = (c: string) => c.repeat(64);
 const at = '2026-12-12T14:31:00.000Z';
@@ -122,7 +123,7 @@ const coef = (term: string, i: number): Coef => {
     conclusion: { significant: true, borderline: false, ownSignificant: true },
   };
 };
-const testResult = (test: TestResult['test'], terms?: string[]): TestResult => ({
+const testResult = (test: TestResult['test'], terms?: string[]): Result<'runTest'> => ({
   test,
   statistic: secret(),
   p: secret(),
@@ -139,7 +140,10 @@ const testResult = (test: TestResult['test'], terms?: string[]): TestResult => (
  * there. The fake answers one step from the focus it is sent, so depth comes from the bridge asking again; it calls
  * every one releasable and leaves out those released.
  */
-function fakeEngine(built: Record<string, string[]>) {
+type NoF = Extract<EstimateResult['f'], { unavailable: string }>;
+/** Why the fake refuses a test, or null when it answers it. */
+type Refuse = (payload: Payload<'runTest'>) => EngineFailure | null;
+function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse = () => null) {
   const calls: RequestType[] = [];
   const focuses: string[] = [];
   const hiddenSets: string[][] = [];
@@ -166,13 +170,16 @@ function fakeEngine(built: Record<string, string[]>) {
         ...(focus === 'educ_female' && { gap: { term: 'educ_female', of: 'female', at: 'educ' } }),
         r2: secret(),
         adjR2: secret(),
-        f: { stat: secret(), p: secret(), df: [2, 520], robust: true, classical: { statistic: secret(), p: secret() }, hc3: { statistic: secret(), p: secret() } },
+        f: noF ?? { stat: secret(), p: secret(), df: [2, 520], robust: true, classical: { statistic: secret(), p: secret() }, hc3: { statistic: secret(), p: secret() } },
         seType: spec.se,
         // Marks which small-sample setting the result was estimated under.
         mde: { value: smallSample ? 0.0123 : 0.0456, se: 0.0074, unit: 'percent', at: { educ: 12.56 } },
       };
     },
-    runTest: ({ test, smallSample }) => {
+    runTest: (payload) => {
+      const { test, smallSample } = payload;
+      const refusal = refuse(payload);
+      if (refusal) throw new EngineError(refusal);
       const { hc3, ...result } = testResult(test.kind, test.kind === 'joint' ? test.terms : undefined);
       return smallSample ? { ...result, hc3 } : result;
     },
@@ -225,8 +232,10 @@ function setup({
   appendLook = () => Promise.resolve(),
   record = () => Promise.resolve(),
   built = {},
-}: { appendLook?: (entry: LookEntry) => Promise<void>; record?: () => Promise<void>; built?: Record<string, string[]> } = {}) {
-  const engine = fakeEngine(built);
+  noF,
+  refuse,
+}: { appendLook?: (entry: LookEntry) => Promise<void>; record?: () => Promise<void>; built?: Record<string, string[]>; noF?: NoF; refuse?: Refuse } = {}) {
+  const engine = fakeEngine(built, noF, refuse);
   const looks: LookEntry[] = [];
   const records: [string, RunResults][] = [];
   const bridge = new Bridge({
@@ -889,6 +898,19 @@ describe('a model after a look', () => {
     expect((await bridge.test(project, 'E', joint(['educ']))).state).toBe('withheld');
   });
 
+  it('withholds an F the data can’t give as it does the F it replaces, its reason too, until the look (rule 5)', async () => {
+    const noF: NoF = { kind: 'too-little-variation', unavailable: 'There is no overall F.' };
+    const { bridge } = setup({ noF });
+    const project = makeProject([makeRun('A'), makeRun('E', { spec: { se: 'HC3' } })]);
+    const before = await bridge.estimate(project, 'A');
+    expect(before.fit).toEqual({ state: 'hidden' });
+    expect(await bridge.reveal('A')).toMatchObject({ fit: { state: 'shown', f: noF } });
+    const after = await bridge.estimate(project, 'E');
+    expect(after.visibility).toBe('estimate');
+    expect(after.fit).not.toHaveProperty('f');
+    for (const view of [before, after]) for (const words of [noF.kind, noF.unavailable]) expect(JSON.stringify(view)).not.toContain(words);
+  });
+
   // The run's data as 5.5 compares it, not its snapshots' hashes, decides whether only the SE type differs (5.10).
   const loaded = ['lwage', 'educ', 'female', 'exper', 'smsa', 'wage'].map((name): ColumnMeta => ({ name, kind: 'numeric' }));
   const off: CleanBlock = { id: 'f1', enabled: false, kind: 'filter', params: { column: 'wage', op: '>', value: 2 } };
@@ -1083,5 +1105,90 @@ describe('the project file', () => {
     await late;
     const [, results] = records.at(-1) ?? [];
     expect(results).toMatchObject({ result: { mde: { value: 0.0123, se: 0.0074, unit: 'percent', at: { educ: 12.56 } } }, tests: [] });
+  });
+});
+
+describe('a test the engine refuses', () => {
+  const why = 'These terms vary too little to test them together.';
+  const noTest: EngineFailure = { kind: 'no-test', message: why };
+  const badRequest: EngineFailure = { kind: 'bad-request', message: why };
+  const controls = joint(['exper', 'female']);
+
+  it('is held and recorded with its reason when the data can’t give it, and asked once', async () => {
+    const { bridge, engine, records } = setup({ refuse: () => noTest });
+    const project = makeProject([makeRun('A')]);
+    const view = { state: 'shown', test: 'joint', unavailable: why, terms: ['exper', 'female'] };
+    await expect(bridge.test(project, 'A', controls)).resolves.toEqual(view);
+    expect(records.at(-1)?.[1].tests).toEqual([{ request: controls, result: { test: 'joint', unavailable: why } }]);
+    expect(await bridge.test(project, 'A', controls)).toEqual(view);
+    expect(engine.calls.filter((type) => type === 'runTest')).toHaveLength(1);
+  });
+
+  it('names a nested test’s extra terms beside its reason, which the engine’s refusal doesn’t carry', async () => {
+    const { bridge } = setup({ refuse: () => noTest });
+    const smaller = makeRun('S', { spec: { regressors: [...builtFromEduc, 'female', 'exper', 'expersq'] } });
+    const larger = makeRun('A');
+    const extra = others.filter((term) => !['female', 'exper', 'expersq'].includes(term));
+    expect(await bridge.test(makeProject([larger, smaller]), 'A', nested(smaller))).toEqual({ state: 'shown', test: 'nested', unavailable: why, terms: extra });
+  });
+
+  // No-test: RESET on a model of one category's dummies. Bad-request: a joint test whose HC3 numbers no message can carry.
+  it.each([
+    { refusal: noTest, test: { kind: 'reset' } as const },
+    { refusal: badRequest, test: controls },
+  ])('never stops its run from opening: a recorded $test.kind test refused ($refusal.kind) once the small-sample rule is on takes its reason (rule 10)', async ({ refusal, test }) => {
+    const { bridge, records } = setup({ refuse: ({ smallSample }) => (smallSample ? refusal : null) });
+    const large = makeProject([makeRun('A')], { smallSample: false });
+    expect(await bridge.test(large, 'A', test)).toMatchObject({ state: 'shown', p: expect.any(Number) as unknown });
+    const small = makeProject([makeRun('A', { tests: [test] })]);
+    const held = [{ request: test, result: { test: test.kind, unavailable: why } }];
+    await expect(bridge.estimate(small, 'A')).resolves.toMatchObject({ runId: 'A', n: 200 });
+    expect(records.at(-1)?.[1].tests).toEqual(held);
+
+    bridge.open(small, []);
+    await expect(bridge.estimate(small, 'A')).resolves.toMatchObject({ runId: 'A', n: 200 });
+    expect(records.at(-1)?.[1].tests).toEqual(held);
+    expect(await bridge.test(small, 'A', test)).toMatchObject({ state: 'shown', unavailable: why });
+  });
+
+  it('is read with its reason when the run lists it, so a report never fails on it, in an estimand without the small-sample rule', async () => {
+    const { bridge } = setup({ refuse: () => badRequest });
+    const project = makeProject([makeRun('A', { tests: [controls] })], { smallSample: false });
+    expect(await bridge.test(project, 'A', controls)).toMatchObject({ state: 'shown', unavailable: why });
+  });
+
+  it('still stops the run when the engine itself failed', async () => {
+    const { bridge } = setup({ refuse: () => ({ kind: 'internal', message: 'The engine stopped.' }) });
+    await expect(bridge.estimate(makeProject([makeRun('A', { tests: [controls] })]), 'A')).rejects.toThrow('The engine stopped.');
+  });
+
+  it('says nothing of why while rule 5 hides it: both refusals read as the test withheld, and the reason shows after the look', async () => {
+    const smaller = makeRun('S', { spec: { regressors: [...builtFromEduc.filter((t) => t !== 'educsq100'), ...others] } });
+    const project = makeProject([makeRun('A'), smaller]);
+    const test = nested(smaller);
+    const answered = await setup().bridge.test(project, 'A', test);
+    expect(answered).toEqual({ state: 'withheld', test: 'nested', terms: ['educsq100'] });
+
+    const cannot = setup({ refuse: () => noTest });
+    const cannotView = cannot.bridge.test(project, 'A', test);
+    await expect(cannotView).resolves.toStrictEqual(answered);
+    expect(cannot.records.at(-1)?.[1].tests).toEqual([{ request: test, result: { test: 'nested', unavailable: why } }]);
+    await cannot.bridge.reveal('A');
+    expect(await cannot.bridge.test(project, 'A', test)).toEqual({ state: 'shown', test: 'nested', unavailable: why, terms: ['educsq100'] });
+
+    const refused = setup({ refuse: () => badRequest });
+    const refusedView = refused.bridge.test(project, 'A', test);
+    await expect(refusedView).resolves.toStrictEqual(answered);
+    // Not recorded, and only the store, which lists a run's tests, can ask whether it was refused.
+    expect(refused.records.flatMap(([, { tests }]) => tests)).toEqual([]);
+    expect([refused.bridge.refused(await refusedView), cannot.bridge.refused(await cannotView)]).toEqual([true, false]);
+    await refused.bridge.reveal('A');
+    await expect(refused.bridge.test(project, 'A', test)).rejects.toThrow(why);
+  });
+
+  it('tells the user at once why a test on shown terms was refused', async () => {
+    const { bridge, records } = setup({ refuse: () => badRequest });
+    await expect(bridge.test(makeProject([makeRun('A')]), 'A', controls)).rejects.toThrow(why);
+    expect(records.flatMap(([, { tests }]) => tests)).toEqual([]);
   });
 });
