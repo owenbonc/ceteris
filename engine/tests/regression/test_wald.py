@@ -278,7 +278,9 @@ def test_a_panel_f_is_the_exact_one_beside_levels_1e12_times_the_changes(f_of, s
     units = np.repeat(np.arange(12), np.tile([2, 3, 5], 4))
     x = rng.normal(size=(len(units), 2))
     y = 1e12 + x[:, 0] + rng.normal(size=len(units))
-    design = Design("levels", y, 1e12 + x, units, np.eye(3)[1:], np.zeros(2), 1.0, np.full(len(units), float(share)))
+    # A share that differs by unit, as random effects' does with the rows per unit.
+    keep = share / np.sqrt(np.bincount(units))[units]
+    design = Design("levels", y, 1e12 + x, units, np.eye(3)[1:], np.zeros(2), 1.0, keep)
     exact = Exact(design)
     f = f_of(Judged(design, se, exact.f(se), 1.0, 1.0, exact.left))
     assert f == pytest.approx(exact.f(se), rel=TOLERANCE)
