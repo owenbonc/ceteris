@@ -291,14 +291,17 @@ def no_f(test: str, se: str) -> str:
             f"With the square and cube of the fitted values in the model, too little variation is left for {name} SEs "
             "to test the two, as when one row alone decides a term or the model then fits the outcome exactly."
         )
-    example = "one term is almost an exact combination of others"
+    example, far = "one term is almost an exact combination of others", ""
     if se == "cluster":
         example = f"several dummies are 1 for the same few clusters only, or {example}"
     elif se != "classical":
         example = f"the outcome is the same for everyone in two of the groups dummies mark, or {example}"
+    if se in ("HC2", "HC3"):
+        far = f", or one row lies so far from the others that it alone decides an estimate, which {se} SEs can't weigh"
+        example += ", or one row holds a typo or a missing-value code such as 999999"
     if test == "overall":
         return (
             f"There is no overall F under {name} SEs: the outcome or some regressors don't vary enough to test all the "
-            f"slopes together, as when {example}."
+            f"slopes together{far}, as when {example}."
         )
-    return f"The outcome or these terms vary too little for {name} SEs to test them, as when {example}."
+    return f"The outcome or these terms vary too little for {name} SEs to test them{far}, as when {example}."

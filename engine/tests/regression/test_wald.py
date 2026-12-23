@@ -10,7 +10,7 @@ from exact import SE_TYPES, Design, Exact, designs, far_designs, few_cluster_des
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression.estimate import estimate, ols, wald
-from ceteris_engine.regression.wald import combined, wald_f
+from ceteris_engine.regression.wald import Ols, combined, no_f, wald_f
 
 # Every F given is this close to the exact one: relative, or absolute for an F below 1.
 TOLERANCE = 1e-5
@@ -280,15 +280,22 @@ def test_two_groups_of_one_outcome_each_give_no_f_beside_groups_whose_sds_differ
             wald(ols(y, x, se, None), np.eye(4)[1:])
 
 
+DUMMIES = "the outcome is the same for everyone in two of the groups dummies mark, or "
+FAR = ", or one row lies so far from the others that it alone decides an estimate, which {} SEs can't weigh"
+CODE = ", or one row holds a typo or a missing-value code such as 999999"
+
+
 @pytest.mark.parametrize(
-    ("se", "name", "example"),
+    ("se", "name", "far", "example", "code"),
     [
-        ("classical", "classical", ""),
-        ("cluster", "clustered", "several dummies are 1 for the same few clusters only, or "),
-        ("HC3", "HC3", "the outcome is the same for everyone in two of the groups dummies mark, or "),
+        ("classical", "classical", "", "", ""),
+        ("cluster", "clustered", "", "several dummies are 1 for the same few clusters only, or ", ""),
+        ("HC1", "HC1", "", DUMMIES, ""),
+        ("HC2", "HC2", FAR.format("HC2"), DUMMIES, CODE),
+        ("HC3", "HC3", FAR.format("HC3"), DUMMIES, CODE),
     ],
 )
-def test_the_reason_names_the_ses_as_the_app_does_and_suggests_nothing(se, name, example):
+def test_the_reason_names_the_ses_as_the_app_does_and_suggests_nothing(se, name, far, example, code):
     rng = np.random.default_rng(1)
     a = rng.normal(size=60)
     # Under every SE type an F of near copies this close is rounding.
@@ -297,6 +304,36 @@ def test_the_reason_names_the_ses_as_the_app_does_and_suggests_nothing(se, name,
         wald(ols(a + rng.normal(size=60), x, se, np.arange(60) // 3), np.eye(3)[1:])
     assert raised.value.kind == "no-test"
     assert raised.value.message == (
-        f"The outcome or these terms vary too little for {name} SEs to test them, as when {example}one term is almost "
-        "an exact combination of others."
+        f"The outcome or these terms vary too little for {name} SEs to test them{far}, as when {example}one term is "
+        f"almost an exact combination of others{code}."
     )
+
+
+def _no_f_of_every_slope(name: str, script: dict, fit: Ols) -> list[str]:
+    """Why there is no joint F of every slope, and no overall one."""
+    slopes = np.eye(fit.x.shape[1])[1:]
+    given = script if name == "script" else {"wald": wald, "no_f": no_f}
+    with pytest.raises((EngineError, script["NoTest"])) as raised:
+        given["wald"](fit, slopes)
+    return [str(raised.value), given["no_f"]("overall", fit.se)]
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_missing_hc3_f_names_a_row_that_alone_decides_an_estimate_and_groups_that_never_vary(
+    wooldridge_data, script, name
+):
+    columns = ["cototinc", "lines", "cosign", "price", "typur"]
+    loans = wooldridge_data("loanapp")[columns].dropna().to_numpy(dtype=float)
+    assert np.sort(loans[:, 1])[-2:] == pytest.approx([55, 999_999.4], abs=0.1)
+    group = np.repeat(np.arange(4), 50)
+    dummies = (group[:, None] == [1, 2, 3]) * 1.0
+    outcome = np.select([group == 0, group == 1], [15.1, 18.3], np.random.default_rng(6).normal(size=200))
+    far, still = (
+        (script if name == "script" else {"ols": ols})["ols"](y, np.column_stack([np.ones(len(y)), x]), "HC3", None)
+        for y, x in ((loans[:, 0], loans[:, 1:]), (outcome, dummies))
+    )
+    assert far.condition < 1.1 and far.leverage.max() > 1 - 1e-6 and still.leverage.max() < 0.05
+    for why in _no_f_of_every_slope(name, script, far):
+        assert FAR.format("HC3") in why and CODE in why
+    for why in _no_f_of_every_slope(name, script, still):
+        assert DUMMIES in why
