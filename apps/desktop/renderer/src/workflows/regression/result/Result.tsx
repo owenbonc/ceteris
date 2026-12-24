@@ -1,5 +1,5 @@
 // Result (5.7): the locked model's full result in one view. Its reading first (the size, then the significance, borderline
-// when HC1 and HC3 disagree), the expected sign beside the found one, the hypothesis tests about the estimand, then the
+// when the model's SEs and HC3 disagree), the expected sign beside the found one, the hypothesis tests about the estimand, then the
 // full table. Only the locked run is shown, and only what its masked view carries (rule 5), with Check's line when the
 // data changed since it.
 import type { Dataset, Project, Run, RunView, TestRequest, Thread } from '@ceteris/contracts';
@@ -31,6 +31,7 @@ import {
   rescaleHint,
   seName,
   termsOf,
+  testsUnderWideTable,
   useHidden,
   useRunTests,
   type Ask,
@@ -196,7 +197,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               (reading('display') ?? <p className="result-wait muted">The result on {focus} shows once this model’s look is logged: lock it on Check.</p>)
             )}
           </Card>
-          <div className="result-lower model-results">
+          <div ref={testsUnderWideTable} className="result-lower model-results">
             <Card
               className="result-table"
               title="Full table"
@@ -219,7 +220,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               }
             >
               {shown ? (
-                <ResultsTable runs={[shown]} focus={[focus]} classical={classical} footer={<Helpers helpers={helpers} binary={binary} level={levelName} onAt={readAt} />} />
+                <ResultsTable runs={[shown]} focus={[focus]} classical={classical} footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} level={levelName} onAt={readAt} />} />
               ) : (
                 <div className="result-wait" aria-label="Loading the table">
                   {[70, 90, 80, 60].map((w) => (
@@ -309,8 +310,8 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
           </Teach>
           {coef?.hc3 && (
             <Teach title="HC3 decides">
-              The estimand has a model under 250 rows, so the conclusion follows HC3, the more cautious standard error, decided before you looked. When HC1 and
-              HC3 disagree at 5 percent, the result is borderline. <InfoLink entry="se" />
+              The estimand has a model under 250 rows, so the conclusion follows HC3, the more cautious standard error, decided before you looked.
+              {locked.spec.se !== 'HC3' && ` When ${seLabel} and HC3 disagree at 5 percent, the result is borderline.`} <InfoLink entry="se" />
             </Teach>
           )}
           <Teach title="Hypothesis tests">
@@ -375,7 +376,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
           }}
           title="Full table"
         >
-          <ResultsTable runs={[shown]} focus={[focus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} binary={binary} level={levelName} precision="full" />} />
+          <ResultsTable runs={[shown]} focus={[focus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} level={levelName} precision="full" />} />
         </ExpandView>
       )}
     </>
