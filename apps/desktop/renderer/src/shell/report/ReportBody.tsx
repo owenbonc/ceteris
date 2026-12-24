@@ -135,7 +135,7 @@ function Result({ data, estimand, precision }: { data: ReportData; estimand: Est
         </p>
       )}
       <div className="rep-table">
-        <ResultsTable runs={[locked.view]} focus={[focus]} precision={precision} footer={<Helpers helpers={helpers} binary={binary} level={level} precision={precision} />} />
+        <ResultsTable runs={[locked.view]} focus={[focus]} precision={precision} footer={<Helpers helpers={helpers} seType={locked.view.seType} binary={binary} level={level} precision={precision} />} />
       </div>
       {locked.tests.length > 0 && (
         <>

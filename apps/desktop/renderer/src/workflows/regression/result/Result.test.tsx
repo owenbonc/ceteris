@@ -198,6 +198,34 @@ describe('Result', () => {
     expect(screen.getByText(/Borderline: HC1 and HC3 disagree/)).toBeTruthy();
   });
 
+  test.each([
+    ['classical', 'When classical and HC3 disagree at 5 percent, the result is borderline.'],
+    ['HC0', 'When HC0 and HC3 disagree at 5 percent, the result is borderline.'],
+  ] as const)('rule 10: the HC3 note names the %s model’s own SE type beside HC3, never an HC1 it doesn’t have', async (se, sentence) => {
+    Object.assign(state, { n: 187, explanations: 'detailed' });
+    const threadId = await ready(kit);
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, se });
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('HC3 decides');
+    });
+    expect(page()).toContain(sentence);
+    expect(page()).not.toContain('HC1 and HC3');
+  });
+
+  test('rule 10: on an HC3 model the HC3 note says nothing of two SE types disagreeing', async () => {
+    Object.assign(state, { n: 187, explanations: 'detailed' });
+    const threadId = await ready(kit);
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, se: 'HC3' });
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('HC3 decides');
+    });
+    expect(page()).not.toContain('disagree');
+  });
+
   test('lists only the locked model’s tests about the variable of interest', async () => {
     const { threadId, runId } = await locked();
     await kit.store.actions.runTest(runId, { kind: 'joint', terms: ['exper', 'tenure'] });

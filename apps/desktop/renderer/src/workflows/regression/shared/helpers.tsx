@@ -2,7 +2,7 @@
 // effect at a chosen value, each a row with its SE and interval. A withheld helper (it uses the variable of interest before the
 // look) shows nothing, not a placeholder (rule 5).
 import { Collapsible } from '@base-ui/react/collapsible';
-import type { HelperRequest, HelperView } from '@ceteris/contracts';
+import type { HelperRequest, HelperView, RunView } from '@ceteris/contracts';
 import { useState, type ReactNode } from 'react';
 import { Teach } from '../../../ui/explain';
 import { TextField } from '../../../ui/fields';
@@ -19,6 +19,8 @@ export type AtRequest = Extract<HelperRequest, { kind: 'quadratic' | 'interactio
 
 export type HelpersProps = {
   helpers: HelperItem[];
+  /** The run's SE type: beside an HC3 model its interval is HC3's already, and shows once (rule 10). */
+  seType: RunView['seType'];
   /** The run's 0/1 regressors, as the engine found them (RunView.binary): each reads as its two groups compared, not one more of it. */
   binary: ReadonlySet<string>;
   /** A term before its log (exper for lexper), which a 1 percent change is of; the term itself when it isn't a log. */
@@ -63,7 +65,7 @@ function readAt(request: AtRequest, at: number | undefined): AtRequest {
 /** A reading's row: its words, the figure with its SE and intervals, and a field to read it elsewhere. */
 type Reading = { key: string; name: ReactNode; x: WithCi; percent?: boolean; at?: ReactNode };
 
-export function Helpers({ helpers, binary, level, precision = 'display', onAt }: HelpersProps) {
+export function Helpers({ helpers, seType, binary, level, precision = 'display', onAt }: HelpersProps) {
   const f = formats(precision);
   const readings: Reading[] = [];
   const teach: { key: string; text: ReactNode }[] = [];
@@ -169,7 +171,7 @@ export function Helpers({ helpers, binary, level, precision = 'display', onAt }:
     }
   }
   if (readings.length === 0) return null;
-  const hc3 = readings.some((r) => r.x.hc3);
+  const hc3 = seType !== 'HC3' && readings.some((r) => r.x.hc3);
   const table = (
     <>
       <Table className="readings">

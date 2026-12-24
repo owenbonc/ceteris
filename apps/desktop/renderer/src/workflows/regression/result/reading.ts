@@ -2,7 +2,7 @@
 // comes from the engine's helper for it, or its estimate; the significance is the engine's conclusion.
 import type { Estimand, HelperRequest, HelperView, RunView } from '@ceteris/contracts';
 import { formatPercentage, formatValue } from '../../../ui/format';
-import { atText, gapBetween, perPercent, perStep, type ShownCoef } from '../shared';
+import { atText, decidingP, gapBetween, perPercent, perStep, type ShownCoef } from '../shared';
 
 type Sign = NonNullable<Estimand['expected']>['sign'];
 type ShownHelper = Extract<HelperView, { state: 'shown' }>;
@@ -19,7 +19,7 @@ export type Conclusion = ShownCoef['conclusion'] & {
 
 /** Rule 10: a run carries the HC3 column exactly when its conclusion follows HC3 (never a clustered one). */
 export function conclusionOf(coef: ShownCoef): Conclusion {
-  return { sign: Math.sign(coef.estimate), ...coef.conclusion, p: coef.hc3?.p ?? coef.p, followsHc3: coef.hc3 !== undefined };
+  return { sign: Math.sign(coef.estimate), ...coef.conclusion, p: decidingP(coef), followsHc3: coef.hc3 !== undefined };
 }
 
 const signed = (x: number, format = formatValue) => (x > 0 ? `+${format(x)}` : format(x));
