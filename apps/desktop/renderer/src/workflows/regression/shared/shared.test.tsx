@@ -202,6 +202,14 @@ describe('ResultsTable, one run', () => {
     expect(page()).not.toContain('shows at the lock');
   });
 
+  test.each([
+    ['HC1', ['SE (HC1)', 'SE (classical)']],
+    ['classical', ['SE (classical)']],
+  ] as const)('rule 10: with classical SEs asked for, a %s model shows them once', (seType, heads) => {
+    table({ runs: [{ ...revealed('r1', 'educ'), seType }], focus: ['educ'], classical: true });
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent).filter((head) => head.startsWith('SE'))).toEqual(heads);
+  });
+
   test('with several SE types, F and Prob > F take a column per type; the small-sample interval names HC3', () => {
     const run = revealed('r1', 'educ');
     const small: RunView = {

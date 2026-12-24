@@ -976,6 +976,16 @@ describe('Check', () => {
     expect(cells(ses as HTMLElement)[0]).toEqual(seColumns);
   });
 
+  test('rule 10: from 250 rows MLR.5’s standard errors have no HC3 column', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, model(['educ', 'exper']));
+    show(threadId);
+    await settled();
+    await userEvent.setup().click(row('MLR.5 Homo'));
+    const [, ses] = within(await screen.findByRole('dialog')).getAllByRole('table');
+    expect(within(ses as HTMLElement).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Term', 'HC1', 'Classical']);
+  });
+
   test("rule 10: MLR.1's lead gives the p its verdict follows, HC3's in a small-sample estimand, as its row in the list does", async () => {
     n = 40;
     p = { reset: { p: 0.554, rejects: false } };
