@@ -947,7 +947,11 @@ describe('Check', () => {
     const influence = await screen.findByRole('dialog');
     expect(within(influence).getByRole('row', { name: 'row 14 0.900 2.500' })).toBeTruthy();
     expect(within(influence).getByRole('row', { name: /^row 12 0.200 0.600 .1.200$/ })).toBeTruthy();
-    expect(within(influence).getByText(noStudentized)).toBeTruthy();
+    // A screen reader hears the reason at the empty cell, and not at a cell with its number.
+    const reason = within(influence).getByText(noStudentized).id;
+    const cellSays = (name: string | RegExp) => within(influence).getByRole('row', { name }).lastElementChild?.getAttribute('aria-describedby');
+    expect(cellSays('row 14 0.900 2.500')).toBe(reason);
+    expect(cellSays(/^row 12 /)).toBeNull();
     expect(within(influence).getByRole('img', { name: /2 rows lie above it/ })).toBeTruthy();
   });
 

@@ -3,7 +3,7 @@
 // formats or to 8 significant digits in the expanded view. A long table scrolls inside itself under its pinned headings,
 // in whole rows.
 import type { DiagnoseResult, RunView, TestView } from '@ceteris/contracts';
-import { Fragment, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { Fragment, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Skeleton } from '../../../ui/card';
 import { Teach } from '../../../ui/explain';
 import { formatCount, formatP, formatStat, formatValue } from '../../../ui/format';
@@ -376,6 +376,7 @@ function flagged(diagnose: DiagnoseResult): number[] {
 const rowLabel = (diagnose: DiagnoseResult, i: number) => `row ${formatCount((diagnose.rows[i] ?? 0) + 1)}`;
 
 export function Influence({ evidence: { diagnose }, precision }: { evidence: Evidence; precision: Precision }) {
+  const reason = useId();
   if (!diagnose) return <Waiting />;
   if (diagnose.state === 'failed') return <Said items={withoutDiagnose(DIAGNOSED.influence, diagnose)} />;
   const f = formats(precision);
@@ -424,13 +425,19 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
                     <Td>{rowLabel(diagnose, i)}</Td>
                     <Td num>{f.value(diagnose.leverage[i] ?? NaN)}</Td>
                     <Td num>{f.value(diagnose.cooks[i] ?? NaN)}</Td>
-                    <Td num>{diagnose.studentized[i] !== null && f.value(diagnose.studentized[i] ?? NaN)}</Td>
+                    <Td num aria-describedby={diagnose.studentized[i] === null ? reason : undefined}>
+                      {diagnose.studentized[i] !== null && f.value(diagnose.studentized[i] ?? NaN)}
+                    </Td>
                   </tr>
                 ))}
               </tbody>
             </Table>
           </RowScroll>
-          {shown.some((i) => diagnose.studentized[i] === null) && <p className="small muted">{diagnose.noStudentized}</p>}
+          {shown.some((i) => diagnose.studentized[i] === null) && (
+            <p id={reason} className="small muted">
+              {diagnose.noStudentized}
+            </p>
+          )}
         </section>
       )}
       <p className="small muted">Once the model is locked, Robustness can show the estimate without these points beside the main result. They stay in the main model.</p>
