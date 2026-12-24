@@ -456,45 +456,43 @@ def test_r_squared_and_the_slopes_are_the_exact_ones_beside_a_copy_a_hundred_bil
     assert slopes == pytest.approx(exact.estimates()[1:].astype(float), rel=1e-9)
 
 
-def test_r_squared_never_passes_1_on_a_fit_that_is_exact_behind_near_copies_and_the_first_fit_decides_its_refusal():
+def test_a_fit_that_is_exact_behind_near_copies_is_refused_whatever_residual_rounding_left_it():
     """The outcome is 2**34 times the gap between two regressors, and rounding leaves the fit as first computed a
-    residual. The perfect-fit refusal is judged on that fit, so which models are refused is as it was."""
-    kept = 0
+    residual on most seeds. Its R-squared never passes 1 for it."""
+    hidden = 0
     for seed in range(30):
         a, b = np.round(np.random.default_rng(seed).normal(size=(2, 20)) * 1024) / 1024
         frame = pd.DataFrame({"x0": a, "x1": a + 2.0**-34 * b, "y": b})
         first = ols(b, np.column_stack([np.ones(20), frame[["x0", "x1"]]]), "classical", None)
+        hidden += first.residuals @ first.residuals > EXACT_FIT * first.length**2
         assert settled(first, b).r2 <= 1
-        try:
-            result = estimate(frame, spec(["x0", "x1"], "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
-        except EngineError as refusal:
-            assert "exactly" in refusal.message
-            assert first.residuals @ first.residuals <= EXACT_FIT * first.length**2
-            continue
-        assert first.residuals @ first.residuals > EXACT_FIT * first.length**2
-        assert result["r2"] <= 1 and result["adjR2"] <= 1 and all("unavailable" in coef for coef in result["coefs"])
-        kept += 1
-    assert kept
+        with pytest.raises(EngineError, match="fit y exactly"):
+            estimate(frame, spec(["x0", "x1"], "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+    assert hidden > 10
 
 
-def test_the_first_fit_decides_whether_a_row_fitted_exactly_behind_near_copies_is_refused():
+def test_a_row_fitted_exactly_behind_near_copies_is_refused_whatever_rounding_left_of_its_leverage():
     """Three regressors that span a dummy for the first row, where rounding leaves the fit as first computed a leverage
-    short of 1. A model that is kept gets no SE."""
-    kept = 0
+    short of 1 on most seeds."""
+    hidden = 0
     for seed in range(30):
         a, b, y = np.round(np.random.default_rng(seed).normal(size=(3, 12)) * 1024) / 1024
         frame = pd.DataFrame({"x0": a, "x1": a + 2.0**-24 * b, "x2": b + 2.0**-14 * (np.arange(12) == 0), "y": y})
         regressors = ["x0", "x1", "x2"]
         first = ols(y, np.column_stack([np.ones(12), frame[regressors]]), "classical", None)
-        try:
-            result = estimate(frame, spec(regressors, "HC3"), focus="x0", small_sample=False, recipes=[], columns={})
-        except EngineError as refusal:
-            assert refusal.kind == "collinear" or first.exact.any()
-            continue
-        assert not first.exact.any()
-        assert all("unavailable" in coef for coef in result["coefs"])
-        kept += 1
-    assert kept
+        hidden += not first.exact.any()
+        with pytest.raises(EngineError, match=r"fits row 1 exactly \(leverage 1\)"):
+            estimate(frame, spec(regressors, "HC3"), focus="x0", small_sample=False, recipes=[], columns={})
+    assert hidden > 10
+
+
+def test_a_fit_that_is_perfect_as_first_computed_is_refused_without_the_exact_product(monkeypatch):
+    """A rescale of the outcome among the regressors: on a million rows the product would take a minute to say so."""
+    monkeypatch.setattr("ceteris_engine.regression.wald.missed", None)
+    x, y = np.random.default_rng(0).normal(size=(2, 50))
+    frame = pd.DataFrame({"x0": x, "x1": 3 * y + 1, "y": y})
+    with pytest.raises(EngineError, match="fit y exactly"):
+        estimate(frame, spec(["x0", "x1"], "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
 
 
 def test_a_tiny_r_squared_is_the_exact_one():

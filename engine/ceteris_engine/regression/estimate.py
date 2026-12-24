@@ -59,6 +59,10 @@ def listed_rows(positions: list[int]) -> str:
     return f"row {numbers[0]}" if len(numbers) == 1 else f"rows {listed(numbers)}"
 
 
+def _perfect(fit: Ols) -> bool:
+    return bool(fit.residuals @ fit.residuals <= EXACT_FIT * fit.length**2)
+
+
 def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     """The rows OLS uses: spec's excludeRows left out, then every row missing a model variable. Refuses what OLS
     can't estimate: absent or text variables, too few rows, a constant outcome, perfect collinearity (MLR.3), no more
@@ -108,7 +112,11 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             f"Cluster-robust SEs need more clusters than slopes: {cluster} has {groups.max() + 1} here and the model "
             f"has {exog.shape[1] - 1}. Cluster by a column with more groups or pick another SE type.",
         )
-    classical = ols(endog.to_numpy(), exog.to_numpy(), "classical", None)
+    y = endog.to_numpy()
+    first = ols(y, exog.to_numpy(), "classical", None)
+    # Rounding beside near copies can leave a perfect fit a residual, or a leverage of 1 short of it. A fit that is
+    # perfect already is refused as it is: its exact product would only say so again.
+    classical = first if _perfect(first) else settled(first, y)
     exact = classical.exact
     if exact.any():
         identified = {term for terms in _collinear(exog[~exact]) for term in terms}
@@ -120,13 +128,13 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             "estimated from the other rows, so robust standard errors mean nothing there, as when a dummy is 1 for one "
             "row only. Combine the category with another, leave the term out, or filter the row out.",
         )
-    if classical.residuals @ classical.residuals <= EXACT_FIT * classical.length**2:
+    if _perfect(classical):
         raise EngineError(
             "bad-request",
             f"The regressors fit {outcome} exactly, with no residual left to estimate standard errors from, as when "
             f"{outcome} or a rescale of it is among them. Leave out the regressor that restates {outcome}.",
         )
-    return Sample(endog, exog, groups, lost, settled(classical, endog.to_numpy()))
+    return Sample(endog, exog, groups, lost, classical)
 
 
 def collinear_error(sets: list[list[str]]) -> EngineError:
