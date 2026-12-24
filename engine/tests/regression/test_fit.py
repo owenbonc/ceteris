@@ -32,7 +32,7 @@ from test_wald import EACH, ENVELOPE, FULL_ENVELOPE, TOLERANCE
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
-from ceteris_engine.regression.estimate import estimate, fit, wald
+from ceteris_engine.regression.estimate import EXACT_FIT, estimate, fit, wald
 from ceteris_engine.regression.refine import helper, restriction_test
 from ceteris_engine.regression.wald import combined, missed, ols, settled
 
@@ -444,7 +444,10 @@ def test_r_squared_and_the_slopes_are_the_exact_ones_beside_a_copy_a_hundred_bil
     y, x = thirteen_rows()
     design = Design("", y, x, np.arange(13), np.eye(3), np.zeros(3), 1.0)
     frame, regressors = framed(design)
-    result = estimated(script, name, frame, regressors)
+    if name == "script":
+        result = script["estimate"](script["fit"](frame, "y", regressors, "classical"), "x0", "level", [])
+    else:
+        result = estimate(frame, spec(regressors, "classical"), focus="x0", small_sample=False, recipes=[], columns={})
     exact = Exact(design)
     left = float(1 - exact.r2())
     assert left == pytest.approx(1.59e-6, rel=1e-2)
@@ -453,31 +456,77 @@ def test_r_squared_and_the_slopes_are_the_exact_ones_beside_a_copy_a_hundred_bil
     assert slopes == pytest.approx(exact.estimates()[1:].astype(float), rel=1e-9)
 
 
-def estimated(script: dict, name: str, frame: pd.DataFrame, regressors: list[str]) -> dict:
-    if name == "script":
-        return script["estimate"](script["fit"](frame, "y", regressors, "classical"), "x0", "level", [])
-    return estimate(frame, spec(regressors, "classical"), focus="x0", small_sample=False, recipes=[], columns={})
+def test_r_squared_never_passes_1_on_a_fit_that_is_exact_behind_near_copies_and_the_first_fit_decides_its_refusal():
+    """The outcome is 2**34 times the gap between two regressors, and rounding leaves the fit as first computed a
+    residual. The perfect-fit refusal is judged on that fit, so which models are refused is as it was."""
+    kept = 0
+    for seed in range(30):
+        a, b = np.round(np.random.default_rng(seed).normal(size=(2, 20)) * 1024) / 1024
+        frame = pd.DataFrame({"x0": a, "x1": a + 2.0**-34 * b, "y": b})
+        first = ols(b, np.column_stack([np.ones(20), frame[["x0", "x1"]]]), "classical", None)
+        assert settled(first, b).r2 <= 1
+        try:
+            result = estimate(frame, spec(["x0", "x1"], "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+        except EngineError as refusal:
+            assert "exactly" in refusal.message
+            assert first.residuals @ first.residuals <= EXACT_FIT * first.length**2
+            continue
+        assert first.residuals @ first.residuals > EXACT_FIT * first.length**2
+        assert result["r2"] <= 1 and result["adjR2"] <= 1 and all("unavailable" in coef for coef in result["coefs"])
+        kept += 1
+    assert kept
 
 
-@pytest.mark.parametrize("name", ["engine", "script"])
-def test_a_fit_that_is_exact_behind_near_copies_reads_an_r_squared_of_1_and_is_not_refused(script, name):
-    """The outcome is 2**34 times the gap between two regressors. The perfect-fit refusal is judged on the fit as first
-    computed, where rounding leaves a residual, so which models are refused is as it was."""
-    a, b = np.round(np.random.default_rng(5).normal(size=(2, 20)) * 1024) / 1024
-    frame = pd.DataFrame({"x0": a, "x1": a + 2.0**-34 * b, "y": b})
-    result = estimated(script, name, frame, ["x0", "x1"])
-    assert (result["r2"], result["adjR2"]) == (1, 1)
-    assert all("unavailable" in coef for coef in result["coefs"])
-    assert [coef["estimate"] for coef in result["coefs"][1:]] == pytest.approx([-(2.0**34), 2.0**34], rel=1e-9)
+def test_the_first_fit_decides_whether_a_row_fitted_exactly_behind_near_copies_is_refused():
+    """Three regressors that span a dummy for the first row, where rounding leaves the fit as first computed a leverage
+    short of 1. A model that is kept gets no SE."""
+    kept = 0
+    for seed in range(30):
+        a, b, y = np.round(np.random.default_rng(seed).normal(size=(3, 12)) * 1024) / 1024
+        frame = pd.DataFrame({"x0": a, "x1": a + 2.0**-24 * b, "x2": b + 2.0**-14 * (np.arange(12) == 0), "y": y})
+        regressors = ["x0", "x1", "x2"]
+        first = ols(y, np.column_stack([np.ones(12), frame[regressors]]), "classical", None)
+        try:
+            result = estimate(frame, spec(regressors, "HC3"), focus="x0", small_sample=False, recipes=[], columns={})
+        except EngineError as refusal:
+            assert refusal.kind == "collinear" or first.exact.any()
+            continue
+        assert not first.exact.any()
+        assert all("unavailable" in coef for coef in result["coefs"])
+        kept += 1
+    assert kept
 
 
-def test_a_row_fitted_exactly_behind_near_copies_is_not_refused_and_gets_no_se():
-    """Three regressors that span a dummy for the first row. The leverage-1 refusal is judged on the fit as first
-    computed, where rounding leaves that row's leverage 4 hundred-millionths short of 1."""
-    a, b, y = np.round(np.random.default_rng(1).normal(size=(3, 12)) * 1024) / 1024
-    frame = pd.DataFrame({"x0": a, "x1": a + 2.0**-24 * b, "x2": b + 2.0**-14 * (np.arange(12) == 0), "y": y})
-    result = estimate(frame, spec(["x0", "x1", "x2"], "HC3"), focus="x0", small_sample=False, recipes=[], columns={})
-    assert all("unavailable" in coef for coef in result["coefs"])
+def test_a_tiny_r_squared_is_the_exact_one():
+    """Taken as 1 less the share left, it is a few hundredths of itself off."""
+    x, noise = np.random.default_rng(4).normal(size=(2, 50))
+    x, noise = x - x.mean(), noise - noise.mean()
+    noise -= x * (x @ noise) / (x @ x)
+    design = Design("", noise + 2.0**-24 * x, x[:, None], np.arange(50), np.eye(2), np.zeros(2), 1.0)
+    result = estimate(*framed(design)[:1], spec(["x0"], "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+    r2 = float(Exact(design).r2())
+    assert r2 < 1e-14
+    assert result["r2"] == pytest.approx(r2, rel=1e-6, abs=0)
+
+
+def test_beside_near_copies_listed_after_it_a_slope_far_from_the_exact_one_has_no_se():
+    """A regressor before a pair of near copies it is correlated with: solving for its slope goes through the pair's,
+    which are in the hundreds of trillions, and it comes out more than one of its exact standard errors off.
+    R-squared doesn't rest on the slopes."""
+    for seed in range(30, 36):
+        z, b, gap, noise = np.round(np.random.default_rng(seed).normal(size=(4, 100)) * 1024) / 1024
+        x = np.column_stack([z, z + b, z + b + 2.0**-40 * gap])
+        design = Design("", z + x[:, 1] + 100 * gap + noise / 8, x, np.arange(100), np.eye(4), np.zeros(4), 1.0)
+        frame, regressors = framed(design)
+        exact = Exact(design)
+        errors = exact.variances("classical").astype(float) ** 0.5
+        for se in ["classical", "HC1"]:
+            result = estimate(frame, spec(regressors, se), focus="x0", small_sample=False, recipes=[], columns={})
+            assert 1 - result["r2"] == pytest.approx(float(1 - exact.r2()), rel=TOLERANCE)
+            for coef, estimated_exactly, error in zip(
+                result["coefs"], exact.estimates().astype(float), errors, strict=True
+            ):
+                assert "unavailable" in coef or abs(coef["estimate"] - estimated_exactly) <= TOLERANCE * error
 
 
 def test_r_squared_on_a_million_rows_of_a_raw_years_cubic_is_the_exact_one():

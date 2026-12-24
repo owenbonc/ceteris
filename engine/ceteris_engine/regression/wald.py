@@ -84,22 +84,17 @@ class Ols(NamedTuple):
         return float(np.finfo(float).eps * self.condition * self.length)
 
     @property
-    def shares(self) -> tuple[float, float]:
-        """The shares of y's variation about its mean that the fit gives and leaves. The smaller comes from its own sum
-        of squares and the other is 1 less it: a share taken as 1 less a larger one has lost that one's rounding, and
-        the share given, taken from the effects beside a far smaller share left, can pass 1."""
+    def r2(self) -> float:
+        """The share of y's variation about its mean that the fit gives. Beside a smaller share left it is 1 less that
+        one: taken from the effects there, it can pass 1."""
         given = float((self.effects**2).sum() / self.length**2)
         left = float(self.residuals @ self.residuals / self.length**2)
-        return (1 - left, left) if left < given else (given, 1 - given)
-
-    @property
-    def r2(self) -> float:
-        return self.shares[0]
+        return 1 - left if left < given else given
 
     @property
     def adjusted_r2(self) -> float:
         n, k = self.x.shape
-        return 1 - self.shares[1] * (n - 1) / (n - k)
+        return 1 - (1 - self.r2) * (n - 1) / (n - k)
 
 
 def refined(
