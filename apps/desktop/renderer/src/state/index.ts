@@ -37,7 +37,7 @@ import {
   type TestView,
   type Thread,
 } from '@ceteris/contracts';
-import { createBridge, type Bridge } from '@ceteris/engine-bridge';
+import { EngineError, createBridge, type Bridge } from '@ceteris/engine-bridge';
 import * as domain from '@ceteris/project';
 import { useSyncExternalStore } from 'react';
 
@@ -65,7 +65,7 @@ export type Recoverable = ChannelOutput<'project:recoverable'>[number];
 export type EngineStatus =
   | { state: 'starting' }
   | ({ state: 'ready' } & InitResult)
-  | { state: 'failed'; message: string };
+  | { state: 'failed' };
 
 type State = {
   route: Route;
@@ -83,6 +83,8 @@ type State = {
   /** null until main has answered, so no how-to hint flashes for a returning user. */
   settings: Settings | null;
   engine: EngineStatus;
+  /** Whether a request has waited so long for the engine that the user is offered Stop (section 8). */
+  engineWaiting: boolean;
   /** An action that failed, in main's words, shown until the user dismisses it. */
   failure: string | null;
   /** The run on screen in each estimand, by thread id, which Model and Check share; forgotten when the project closes. */
@@ -110,6 +112,7 @@ let state: State = {
   recoverable: [],
   settings: null,
   engine: { state: 'starting' },
+  engineWaiting: false,
   failure: null,
   shown: {},
   loading: null,
@@ -149,6 +152,7 @@ export const useSettingsLoaded = () => useStore((s) => s.settings !== null);
 /** undefined until the settings have loaded, so a dismissed release never shows for a moment. */
 export const useUpdateDismissed = () => useStore((s) => s.settings?.updateDismissed);
 export const useEngineStatus = () => useStore((s) => s.engine);
+export const useEngineWaiting = () => useStore((s) => s.engineWaiting);
 export const useFailure = () => useStore((s) => s.failure);
 export const useLoadingDataset = () => useStore((s) => s.loading);
 
@@ -313,17 +317,26 @@ function remember<T>(kept: Map<string, T>, hash: string, value: T): void {
   for (const old of kept.keys()) if (kept.size > 48) kept.delete(old);
 }
 
-let booted: { bridge: Bridge; ready: Promise<InitResult> } | undefined;
+/** Datasets whose rows are being compared, by hash, so the engine can be sent one again before the project holds it. */
+const adding = new Map<string, { meta: DatasetMeta; bytes: Uint8Array<ArrayBuffer> }>();
+
+let booted: { bridge: Bridge; ready: () => Promise<InitResult> } | undefined;
+
+/** A Stop while the engine starts replaces it, so its start is asked of the one that takes its place. */
+const init = (bridge: Bridge): Promise<InitResult> =>
+  bridge.request('init', {}).catch((error: unknown) => {
+    if (error instanceof EngineError && error.failure.kind === 'cancelled') return init(bridge);
+    throw error;
+  });
 
 /** The app's one engine behind the rule-5 bridge, booted on first use. Only actions.lock and actions.promote reveal. */
-function boot(): { bridge: Bridge; ready: Promise<InitResult> } {
+function boot(): NonNullable<typeof booted> {
   if (booted) return booted;
   const bridge = createBridge({
     restore: {
       async dataset(hash) {
         const { project } = current();
-        const { meta } = domain.datasetOf(project, hash);
-        const bytes = await api().invoke('project:readData', { projectId: project.id, hash });
+        const { meta, bytes } = adding.get(hash) ?? { ...domain.datasetOf(project, hash), bytes: await api().invoke('project:readData', { projectId: project.id, hash }) };
         // A sample is the bundled CSV's bytes, kept in data/ like any loaded file, so a newer bundle can't change it.
         return { type: 'loadDataset', payload: { name: meta.name, format: meta.format === 'sample' ? 'csv' : meta.format, bytes } };
       },
@@ -336,27 +349,38 @@ function boot(): { bridge: Bridge; ready: Promise<InitResult> } {
         return Promise.resolve({ clean, terms });
       },
     },
+    onWait: (engineWaiting) => {
+      set({ engineWaiting });
+    },
     appendLook: async (entry) => {
       await persist((project) => ({ project, entries: [entry] }));
     },
     record: (runId, results) => api().invoke('project:recordResults', { projectId: current().project.id, runId, results }),
   });
-  const ready = bridge.request('init', {});
-  ready.then(
-    (result) => {
+  const ready = reader(async () => {
+    set({ engine: { state: 'starting' } });
+    try {
+      const result = await init(bridge);
       set({ engine: { state: 'ready', ...result } });
-    },
-    (error: unknown) => {
-      set({ engine: { state: 'failed', message: error instanceof Error ? error.message : String(error) } });
-    },
-  );
+      return result;
+    } catch (error) {
+      set({ engine: { state: 'failed' } });
+      throw error;
+    }
+  });
+  ready().catch(() => undefined);
   return (booted = { bridge, ready });
 }
 
-const theBridge = () => boot().bridge;
+/** Every use of the engine comes through here, so one that couldn't start is started again by the next (section 8). */
+function theBridge(): Bridge {
+  const { bridge, ready } = boot();
+  if (state.engine.state === 'failed') ready().catch(() => undefined);
+  return bridge;
+}
 
 /** The library versions the engine reported, which a project file records and opening one compares (5.11). */
-const versions = async () => (await boot().ready).versions;
+const versions = async () => (await boot().ready()).versions;
 
 /** Requests rule 5 never hides: rows, summary, health check, diagnose and the rest. Runs go through the actions. */
 export const engine: Pick<Bridge, 'request' | 'cancel'> & { start(): void } = {
@@ -832,9 +856,10 @@ export const actions = {
       const { project } = current();
       if (!project.datasets.some((d) => d.meta.hash === meta.hash)) {
         const share = async (a: string, b: string) => (await engine.request('compareRows', { a, b })).share;
+        adding.set(meta.hash, { meta, bytes });
         const overlap = await Promise.all(
           project.datasets.map(async ({ meta: { hash } }) => ({ with: hash, share: await share(meta.hash, hash), reverse: await share(hash, meta.hash) })),
-        );
+        ).finally(() => adding.delete(meta.hash));
         if (session !== sessions) return null;
         await api().invoke('project:addData', { projectId: project.id, hash: meta.hash, name, bytes });
         await persist((latest) => domain.addDataset(latest, { dataset: { meta, clean: [], terms: [], overlap, recipeHistory: [] }, now: now() }));

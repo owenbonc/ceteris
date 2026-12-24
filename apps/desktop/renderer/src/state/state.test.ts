@@ -307,6 +307,7 @@ function fakeMain() {
 let engine: ReturnType<typeof fakeEngine>;
 let main: ReturnType<typeof fakeMain>;
 let restore: Restore;
+let onWait: (waiting: boolean) => void;
 let store: typeof import('./index');
 
 // The hooks read the store as a screen would, outside React.
@@ -325,7 +326,7 @@ vi.mock('@ceteris/engine-bridge', async (original) => {
   return {
     ...bridge,
     createBridge: (options: Parameters<typeof bridge.createBridge>[0]) => {
-      restore = options.restore;
+      ({ restore, onWait } = options);
       return new bridge.Bridge({ ...options, engine: engine.engine, now: () => lookNow });
     },
   };
@@ -367,6 +368,64 @@ async function ready() {
 const confirm = (threadId: string) => store.actions.setCard(threadId, confirmCard(threadOf(session().project, threadId)));
 const spec = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, se: 'HC1' });
 const types = (log: LogEntry[]) => log.map((e) => e.type);
+
+describe('an engine that gives no answer', () => {
+  const isInit = (type: string) => type === 'init';
+  const failing = (kind: 'internal' | 'cancelled') => () => Promise.reject(new EngineError({ kind, message: 'No answer.' }));
+  const answering = () => {
+    engine.intercept(() => false, () => Promise.resolve());
+  };
+
+  it('that couldn’t start says so until the next thing that needs it starts it again, and a save then works', async () => {
+    engine.intercept(isInit, failing('internal'));
+    store.engine.start();
+    await vi.waitFor(() => {
+      expect(store.useEngineStatus()).toEqual({ state: 'failed' });
+    });
+    answering();
+    await store.actions.start({ question, dataset: wage1, groupId: null });
+    await vi.waitFor(() => {
+      expect(store.useEngineStatus()).toMatchObject({ state: 'ready', versions: { pandas: '3.0.2' } });
+    });
+    await store.actions.saveProject(false);
+    expect(main.sent('project:save')).toMatchObject([{ versions: { pandas: '3.0.2' } }]);
+    expect(engine.of('init')).toHaveLength(1);
+  });
+
+  it('because the user stopped it while it started goes on starting, rather than reading as failed', async () => {
+    let stops = 1;
+    engine.intercept((type) => isInit(type) && stops-- > 0, failing('cancelled'));
+    const seen: string[] = [];
+    store.engine.start();
+    await vi.waitFor(() => {
+      seen.push(store.useEngineStatus().state);
+      expect(seen.at(-1)).toBe('ready');
+    });
+    expect(seen).not.toContain('failed');
+  });
+
+  it('is sent the dataset being added again too, when it was replaced while their rows were compared', async () => {
+    await store.actions.start({ question, dataset: { sample: 'wage1' }, groupId: null });
+    const sent: unknown[] = [];
+    engine.intercept((type) => type === 'compareRows', async () => {
+      sent.push(await restore.dataset(file).catch((error: unknown) => error));
+    });
+    await store.actions.addDataset(wage1);
+    const again = { type: 'loadDataset', payload: { name: 'wage1.csv', format: 'csv', bytes } };
+    expect(sent).toEqual([again, again]);
+    expect(session().project.datasets).toHaveLength(2);
+    expect(await restore.dataset(file)).toEqual(again);
+  });
+
+  it('is waited on while the client says so', () => {
+    store.engine.start();
+    expect(store.useEngineWaiting()).toBe(false);
+    onWait(true);
+    expect(store.useEngineWaiting()).toBe(true);
+    onWait(false);
+    expect(store.useEngineWaiting()).toBe(false);
+  });
+});
 
 describe('starting a project', () => {
   it('lands a dataset and a question on the Data step, the question started as the first estimand (4.1)', async () => {

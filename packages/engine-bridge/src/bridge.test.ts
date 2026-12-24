@@ -1082,6 +1082,39 @@ describe('the project file', () => {
     expect(records.map(([runId]) => runId)).toEqual(['A']);
   });
 
+  it('starts nothing again for a caller that waited on a fit the user stopped, and fits when asked again', async () => {
+    const stopped: EngineFailure = { kind: 'cancelled', message: 'You stopped this.' };
+    const { bridge, engine } = setup();
+    const project = makeProject([makeRun('A')]);
+    const answer = engine.request.bind(engine);
+    const { promise, reject } = Promise.withResolvers<never>();
+    const asked = vi.spyOn(engine, 'request').mockImplementationOnce(() => promise);
+    const waiting = [bridge.estimate(project, 'A'), bridge.estimate(project, 'A'), bridge.test(project, 'A', joint(['exper']))];
+    const settled = Promise.allSettled(waiting);
+    reject(new EngineError(stopped));
+    expect((await settled).map((s) => s.status === 'rejected' && (s.reason as EngineError).failure)).toEqual([stopped, stopped, stopped]);
+    expect(asked).toHaveBeenCalledTimes(1);
+    asked.mockImplementation(answer);
+    expect(await bridge.estimate(project, 'A')).toMatchObject({ visibility: 'hidden' });
+  });
+
+  it('keeps a held run hidden and its hidden test unrecorded when the engine stops or is stopped, and answers it withheld when asked again', async () => {
+    let failure: EngineFailure | null = null;
+    const { bridge, engine, records, looks } = setup({ refuse: () => failure });
+    const project = makeProject([makeRun('A')]);
+    const before = await bridge.estimate(project, 'A');
+    for (const kind of ['cancelled', 'internal'] as const) {
+      failure = { kind, message: 'No answer.' };
+      await expect(bridge.test(project, 'A', joint(['educ', 'exper']))).rejects.toMatchObject({ failure });
+    }
+    expect(await bridge.estimate(project, 'A')).toEqual(before);
+    expect(engine.calls.filter((type) => type === 'estimate')).toHaveLength(1);
+    expect(records).toHaveLength(1);
+    expect(looks).toEqual([]);
+    failure = null;
+    expect(await bridge.test(project, 'A', joint(['educ', 'exper']))).toEqual({ state: 'withheld', test: 'joint', terms: ['educ', 'exper'] });
+  });
+
   it('retries a run whose record failed, and holds it only once recorded', async () => {
     let fail = true;
     const { bridge, engine, records } = setup({ record: () => (fail ? Promise.reject(new Error('disk full')) : Promise.resolve()) });

@@ -221,8 +221,10 @@ export class Bridge {
   async #hold(context: RunContext, session: number): Promise<Held> {
     const runId = context.run.id;
     for (let pending = this.#holding.get(runId); pending; pending = this.#holding.get(runId)) {
-      // Its own caller reports its failure; this one fits again if it is still needed.
-      await pending.catch(() => undefined);
+      // Its own caller reports its failure; this one fits again if it is still needed, but never what the user stopped.
+      await pending.catch((error: unknown) => {
+        if (error instanceof EngineError && error.failure.kind === 'cancelled') throw error;
+      });
       this.#live(session);
     }
     const held = this.#held.get(runId);

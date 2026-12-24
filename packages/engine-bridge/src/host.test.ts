@@ -43,7 +43,7 @@ beforeAll(async () => {
   bootMs = performance.now() - started;
 });
 
-const client = (restore: Restore) => new EngineClient({ restore, spawn: () => new InProcessWorker(engine) });
+const client = (restore: Restore) => new EngineClient({ restore, onWait: () => undefined, spawn: () => new InProcessWorker(engine) });
 const noRestore: Restore = { dataset: () => Promise.reject(new Error('unused')), pipeline: () => Promise.reject(new Error('unused')) };
 
 /** A CEOSAL1 project on the loaded dataset: one estimand on sales, run A with lsales and its square, built by the engine. */
