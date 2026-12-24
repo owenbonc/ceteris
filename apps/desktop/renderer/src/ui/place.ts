@@ -53,7 +53,7 @@ export function useScrollPlace(key: string): RefCallback<HTMLElement> {
         place(key).scroll = node.scrollTop;
       };
       node.addEventListener('scroll', onScroll, { passive: true });
-      // Once the user acts on the screen, what that brings in belongs where they are, not at the old place.
+      // Once the user acts on the step, what that brings in belongs where they are, not at the old place.
       const ACTS = ['pointerdown', 'keydown', 'wheel'] as const;
       for (const act of ACTS) node.addEventListener(act, arrived, { passive: true });
       return () => {
