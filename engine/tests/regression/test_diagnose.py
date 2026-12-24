@@ -129,8 +129,8 @@ def region_dummies(rows: int = 200, seed: int = 0) -> pd.DataFrame:
 
 ADDS = "RESET adds the square and cube of the fitted values to the model and tests the two together. Here "
 NEITHER = (
-    f"{ADDS}neither adds anything new, because the fitted values take too few different values, as in a model of one "
-    "category's dummies. That isn't a fault in the model."
+    f"{ADDS}neither adds anything new, within rounding, which happens when the fitted values take too few different "
+    "values, as in a model of one category's dummies. That isn't a fault in the model."
 )
 
 
@@ -163,8 +163,8 @@ def test_reset_is_refused_when_only_one_of_its_powers_adds_anything():
     x = np.arange(90) % 3.0
     frame = pd.DataFrame({"x": x, "y": x**2 + rng.normal(size=90)})
     assert refusal(frame, ["x"]) == (
-        f"{ADDS}only one of them adds anything new, because the fitted values take too few different values for both, "
-        "as when the only regressor takes three values. That isn't a fault in the model."
+        f"{ADDS}only one of them adds anything new, within rounding, which happens when the fitted values take too few "
+        "different values for both, as when the only regressor takes three values. That isn't a fault in the model."
     )
 
 

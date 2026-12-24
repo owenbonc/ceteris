@@ -265,11 +265,12 @@ def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None)
 def adds(share: float, rounding: float, nothing: float, enough: float) -> bool | None:
     """Whether a column whose new part is this share of its length adds something: it does when that is enough times
     rounding, which moves the share by about this much, and doesn't when it is below nothing, the most that rounding
-    alone leaves, and nothing is under 1e-6, so that a column which adds a millionth of its length is never said to add
-    none. None when rounding leaves it unsure."""
+    alone leaves, and nothing is under 7e-7: a share is a singular value, at least a column's own new part over the
+    square root of 2, so that a column which adds a millionth of its length is never said to add none. None when
+    rounding leaves it unsure."""
     if share > enough * rounding:
         return True
-    return False if share < nothing < 1e-6 else None
+    return False if share < nothing < 7e-7 else None
 
 
 def powers_of_fitted(
@@ -286,7 +287,10 @@ def powers_of_fitted(
     moved, level = fit.drift * fit.length, np.finfo(float).eps * abs(fit.level) * np.sqrt(rows)
     # Taking a fit's rounding out can leave the square of it: that adds to the doubt, never to what reads as nothing.
     rounding = moved + np.finfo(float).eps * fit.condition * fit.rounding + level
-    nothing = 10 * np.sqrt(rows) * moved if level < np.sqrt(rows) * fit.rounding else 0
+    # What rounding alone leaves of a column: the fitted values' own, and a few last digits by the rows' root for what
+    # sums over the rows gather. Their product is the tighter of the two cuts where the condition number is small.
+    alone = min(np.sqrt(rows) * moved, moved + 8 * np.finfo(float).eps * np.sqrt(rows) * fit.length)
+    nothing = 10 * alone if level < np.sqrt(rows) * fit.rounding else 0
     varies = adds(size / fit.length, rounding / fit.length, nothing / fit.length, enough)
     if varies:
         z = fitted / fitted.std()
@@ -325,11 +329,11 @@ def with_powers(fit: Ols) -> tuple[np.ndarray, str | None]:
             "combination of others, or the fitted values barely vary or take almost too few different values."
         )
     why = (
-        "only one of them adds anything new, because the fitted values take too few different values for both, as when "
-        "the only regressor takes three values"
+        "only one of them adds anything new, within rounding, which happens when the fitted values take too few "
+        "different values for both, as when the only regressor takes three values"
         if any(new)
-        else "neither adds anything new, because the fitted values take too few different values, as in a model of one "
-        "category's dummies"
+        else "neither adds anything new, within rounding, which happens when the fitted values take too few different "
+        "values, as in a model of one category's dummies"
     )
     return fit.x, (
         "RESET adds the square and cube of the fitted values to the model and tests the two together. Here "

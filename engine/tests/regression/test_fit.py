@@ -34,7 +34,7 @@ from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
 from ceteris_engine.regression.estimate import EXACT_FIT, estimate, fit, wald
 from ceteris_engine.regression.refine import helper, restriction_test
-from ceteris_engine.regression.wald import combined, missed, ols, settled
+from ceteris_engine.regression.wald import adds, combined, missed, ols, settled
 
 
 class Judged(NamedTuple):
@@ -1067,7 +1067,9 @@ def test_white_on_four_raw_years_is_the_exact_one_however_little_they_explain(sc
     assert (found["df"], adds) == ([2], 2) and found["statistic"] == pytest.approx(float(exact), rel=TOLERANCE)
 
 
-def dummy_beside_years(rows: int, years: int, effect: float, wider: float = 0.05, first: int = 2010) -> Design:
+def dummy_beside_years(
+    rows: int, years: int, effect: float, wider: float = 0.05, first: int = 2010, spread: float = 0.25
+) -> Design:
     """A dummy beside that many raw years with their square and cube, the years' effect this share of the dummy's. Each
     row has a twin with the opposite error, so the fit is the one built in, but for the last digits of an error no
     double holds. The errors are wider where the year is late and the dummy 1, or early and 0, so White's statistic
@@ -1075,7 +1077,7 @@ def dummy_beside_years(rows: int, years: int, effect: float, wider: float = 0.05
     rng, half = np.random.default_rng(1), rows // 2
     middle = np.arange(half) % years - (years - 1) / 2
     d = (rng.random(half) < 0.5) * 1.0
-    errors = rng.integers(1, 8, half) * 0.25 * (1 + wider * (middle * (2 * d - 1) > 0))
+    errors = rng.integers(1, 8, half) * spread * (1 + wider * (middle * (2 * d - 1) > 0))
     fitted, year = d + effect * middle, middle + first + (years - 1) / 2
     x = np.tile(np.column_stack([d, year, year**2, year**3]), (2, 1))
     y = np.concatenate([fitted + errors, fitted - errors])
@@ -1084,7 +1086,7 @@ def dummy_beside_years(rows: int, years: int, effect: float, wider: float = 0.05
 
 @pytest.mark.parametrize("name", ["engine", "script"])
 @pytest.mark.parametrize("effect", [3e-5, 3e-8])
-def test_white_on_100_000_rows_beside_four_raw_years_keeps_the_square_however_small_their_effect(script, name, effect):
+def test_white_on_100_000_rows_beside_four_raw_years_keeps_a_square_that_adds_a_ten_millionth(script, name, effect):
     """The square adds a ten-thousandth of the fitted values' length, or a ten-millionth, and the fit has had its own
     rounding taken out. Read as adding nothing, it left 5.9 on 1 degree of freedom in place of 172.7 on 2."""
     design = dummy_beside_years(100_000, 4, effect)
@@ -1094,19 +1096,79 @@ def test_white_on_100_000_rows_beside_four_raw_years_keeps_the_square_however_sm
     assert (found["df"], adds) == ([2], 2) and found["statistic"] == pytest.approx(float(exact), rel=TOLERANCE)
 
 
+def test_a_share_under_a_cut_of_nine_ten_millionths_is_unsure_because_its_column_may_add_a_millionth():
+    """A share is a singular value, as little as its column's own new part over the square root of 2."""
+    assert adds(8e-7, 1e-12, 9e-7, 5e6) is None
+    assert adds(6e-7, 1e-12, 6.9e-7, 5e6) is False
+
+
 @pytest.mark.parametrize("name", ["engine", "script"])
 def test_a_square_that_adds_a_millionth_of_the_fitted_values_is_never_read_as_adding_nothing(script, name):
-    """Nearly three millionths here, beside eight raw years' cubic, whose rounding the fit keeps and which on 4,000 rows
-    could itself leave almost twice that. The test is left out, never given on 1 degree of freedom."""
-    design = dummy_beside_years(4_000, 8, 3e-7)
+    """Beside eight raw years' cubic, whose rounding the fit keeps, and errors 36 times the fitted values' length, that
+    rounding could itself leave more than the square adds. The test is left out, never given on 1 degree of freedom."""
+    design = dummy_beside_years(4_000, 8, 1e-7, spread=4)
     assert Exact(design).white()[0] == 2
     assert answer(name, "white", design, script) == (None, UNSURE["white"])
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_white_on_two_fitted_values_beside_eight_raw_years_has_one_degree_of_freedom(script, name):
-    """On 60 rows the most that rounding could leave of the square is still under a millionth."""
-    design = dummy_beside_years(60, 8, 0, wider=1 / 16)
+@pytest.mark.parametrize("rows", [60, 400])
+def test_white_on_two_fitted_values_beside_eight_raw_years_has_one_degree_of_freedom(script, name, rows):
+    """The most that rounding could leave of the square is three ten-millionths of it, on any number of rows."""
+    design = dummy_beside_years(rows, 8, 0, wider=1 / 16, spread=1)
+    adds, exact = Exact(design).white()
+    found, why = answer(name, "white", design, script)
+    assert found, why
+    assert (found["df"], adds) == ([1], 1) and found["statistic"] == pytest.approx(float(exact), rel=TOLERANCE)
+
+
+def dummy_beside_a_copy(rows: int, apart: float | None, effect: float) -> Design:
+    """A dummy beside a regressor of four values and its copy this far off, or no copy, the regressor's effect this
+    share of the dummy's, with a twin for each row as in dummy_beside_years."""
+    rng, half = np.random.default_rng(1), rows // 2
+    d = (rng.random(half) < 0.5) * 1.0
+    x = np.arange(half) % 4 * 1.0
+    errors, fitted = rng.integers(1, 8, half) * 0.25, d + effect * x
+    columns = [d, x] if apart is None else [d, x, x + apart * rng.normal(size=half)]
+    y, k = np.concatenate([fitted + errors, fitted - errors]), len(columns)
+    regressors = np.tile(np.column_stack(columns), (2, 1))
+    return Design("copy", y, regressors, np.arange(rows) % half, np.eye(k, k + 1, k=1), np.zeros(k), 1.0)
+
+
+# Fits that keep their rounding, whose fitted values take eight values where a dummy alone would leave two.
+BARELY_MORE_THAN_TWO = [dummy_beside_a_copy(10_000, 2.0**-18, 2.0**-24), dummy_beside_years(60, 8, 5e-8)]
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("design", BARELY_MORE_THAN_TWO)
+def test_powers_a_fit_holds_to_three_digits_are_never_read_as_adding_nothing_for_the_rows_times_its_rounding(
+    script, name, design
+):
+    """The square adds three or four ten-millionths of the fitted values' length, hundreds of times what rounding
+    leaves of it. Read as adding nothing, it left White's test beside the copy on 1 degree of freedom, 1.15 where 8.02
+    on 2 is exact, and RESET saying that neither power adds anything."""
+    assert Exact(design).white()[0] == 2
+    assert answer(name, "white", design, script) == (None, UNSURE["white"])
+    assert answer(name, "reset", design, script) == (None, UNSURE["reset"])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize(("apart", "effect"), [(None, 4e-13), (2.0**-7, 4.5e-12)])
+def test_a_square_three_times_the_cut_is_never_read_as_adding_nothing_beside_a_small_condition_number(
+    script, name, apart, effect
+):
+    """On 10,000 rows, beside a condition number of 1 and of 288. With no copy the square adds 2 parts in a million
+    million, 25 times what rounding leaves: a few last digits a row on top of the fit's rounding would pass it as
+    nothing. Beside the copy it adds ten times that, and ten times as many last digits a row would pass it."""
+    design = dummy_beside_a_copy(10_000, apart, effect)
+    assert Exact(design).white()[0] == 2
+    assert answer(name, "white", design, script) == (None, UNSURE["white"])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize(("rows", "apart"), [(10_000, 2.0**-18), (4_000, 2.0**-20)])
+def test_white_on_two_fitted_values_beside_a_near_copy_has_one_degree_of_freedom(script, name, rows, apart):
+    design = dummy_beside_a_copy(rows, apart, 0)
     adds, exact = Exact(design).white()
     found, why = answer(name, "white", design, script)
     assert found, why
@@ -1127,13 +1189,13 @@ def test_the_powers_of_two_fitted_values_on_100_000_rows_beside_four_raw_years_a
 def test_white_beside_years_in_the_20_000s_is_given_only_clear_of_the_square_of_the_rounding_taken_out(script, name):
     """Their cubic has 100 times the condition number of years in the 2,000s. Taking out a fit's rounding can leave
     the square of it, so a square that adds a millionth of the fitted values' length is left out as unsure. So is one
-    that adds half a billionth: the square of the rounding is no part of what reads as adding nothing."""
+    that adds 4 parts in a hundred billion: the square of the rounding is no part of what reads as adding nothing."""
     design = dummy_beside_years(400, 4, 3e-5, wider=1, first=20100)
     adds, exact = Exact(design).white()
     found, why = answer(name, "white", design, script)
     assert found, why
     assert (found["df"], adds) == ([2], 2) and found["statistic"] == pytest.approx(float(exact), rel=TOLERANCE)
-    for effect in (3e-7, 1e-10):
+    for effect in (3e-7, 1e-11):
         design = dummy_beside_years(400, 4, effect, wider=1, first=20100)
         assert Exact(design).white()[0] == 2
         assert answer(name, "white", design, script) == (None, UNSURE["white"])
