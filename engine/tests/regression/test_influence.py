@@ -391,7 +391,17 @@ def test_a_cooks_distance_is_the_exact_one_beside_a_leverage_just_short_of_a_ref
 
 
 @pytest.mark.parametrize(
-    ("noise", "refusal"), [(1e-7, None), (1e-8, None), (1e-11, UNSURE), (1e-13, UNSURE), (1e-15, EXACT)]
+    ("noise", "refusal"),
+    [
+        (1e-7, None),
+        (1e-8, None),
+        (1e-9, None),
+        (2e-10, UNSURE),
+        (1e-11, UNSURE),
+        (1e-13, UNSURE),
+        (1e-14, EXACT),
+        (1e-15, EXACT),
+    ],
 )
 def test_the_other_rows_misfit_must_stand_clear_of_rounding(noise, refusal):
     """Given anyway, the studentized residual would be off by up to 1.4e-5 at 1e-11, and by 1e-4 at 1e-13."""
