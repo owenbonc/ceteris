@@ -70,16 +70,18 @@ describe('coming back keeps your place', () => {
       expect(later.scrollTop).toBe(50);
       again.unmount();
 
-      // The place is still out of reach when the user clicks: what the click brings in stays where they are.
-      room = 0;
-      const acted = render(<Screen place={model} />);
-      const clicked = acted.container.firstElementChild as HTMLElement;
-      clicked.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-      room = 1000;
-      clicked.append('columns the click asked for');
-      await new Promise((done) => setTimeout(done));
-      expect(clicked.scrollTop).toBe(0);
-      acted.unmount();
+      // The place is still out of reach when the user clicks, types or turns the wheel: what that brings in stays where they are.
+      for (const act of ['pointerdown', 'keydown', 'wheel']) {
+        room = 0;
+        const acted = render(<Screen place={model} />);
+        const body = acted.container.firstElementChild as HTMLElement;
+        body.dispatchEvent(new Event(act, { bubbles: true }));
+        room = 1000;
+        body.append('columns the user asked for');
+        await new Promise((done) => setTimeout(done));
+        expect(body.scrollTop, act).toBe(0);
+        acted.unmount();
+      }
       expect(render(<Screen place={model} />).getAllByTestId('body').at(-1)?.scrollTop).toBe(50);
     } finally {
       Reflect.deleteProperty(HTMLElement.prototype, 'scrollTop');

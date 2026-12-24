@@ -116,12 +116,13 @@ test('a table too wide to sit beside the tests gets the row to itself at 1280, o
   await page.screenshot({ path: path.join(shots, 'wide-table-model-1280.png') });
   expect.soft(await layout('.res-card'), 'Model at 1280').toEqual({ cutOff: false, tests: 'under' });
   // History goes under the table with the tests: it shows a few runs and scrolls inside, so the tests stay near.
-  const history = await page.locator('.hist-card').evaluate((card: El) => {
-    const body = card.querySelector('.panel-body') as (El & { scrollHeight: number; clientHeight: number }) | null;
-    return { height: card.getBoundingClientRect().bottom - card.getBoundingClientRect().top, scrolls: body !== null && body.scrollHeight > body.clientHeight };
-  });
-  expect.soft(history.height, 'History under the table').toBeLessThanOrEqual(320);
-  expect.soft(history.scrolls, 'History scrolls inside').toBe(true);
+  const history = () =>
+    page.locator('.hist-card').evaluate((card: El) => {
+      const body = card.querySelector('.panel-body') as (El & { scrollHeight: number; clientHeight: number }) | null;
+      return { atMost320: card.getBoundingClientRect().bottom - card.getBoundingClientRect().top <= 320, scrolls: body !== null && body.scrollHeight > body.clientHeight };
+    });
+  const short = { atMost320: true, scrolls: true };
+  expect.soft(await history(), 'History under the table').toEqual(short);
   // Scrolled down to the tests, a change in the row measures the layout again and leaves the step where it was.
   const scrolled = await page.evaluate(() => {
     const root = (globalThis as unknown as { document: El & { createComment(text: string): unknown } }).document;
@@ -145,6 +146,24 @@ test('a table too wide to sit beside the tests gets the row to itself at 1280, o
   const before = await tableHeight();
   await size(1280, 950);
   expect.soft((await tableHeight()) - before, 'the table in a window 150 taller').toBeCloseTo(150, 0);
+  // Measuring the layout again leaves History where the user scrolled it, as it leaves the step.
+  await size(1280, 1400);
+  const [was, now] = await page.evaluate(async () => {
+    const root = (globalThis as unknown as { document: El & { createComment(text: string): unknown } }).document;
+    const runs = root.querySelector('.hist-card .panel-body') as El & { scrollTop: number; scrollHeight: number };
+    runs.scrollTop = runs.scrollHeight;
+    const scrolledTo = runs.scrollTop;
+    (root.querySelector('.model-results') as El & { append(node: unknown): void }).append(root.createComment(''));
+    await new Promise((done) => setTimeout(done, 100));
+    return [scrolledTo, runs.scrollTop];
+  });
+  expect.soft(was).toBeGreaterThan(0);
+  expect.soft(now, "History's scroll after the layout is measured again").toBe(was);
+  // A narrow window puts the two cards under the table by its own rule, and History is as short there.
+  await size(1024, 800);
+  expect.soft(await page.locator('.model-results').getAttribute('data-stacked'), 'stacked by the narrow window alone').toBeNull();
+  expect.soft((await layout('.res-card'))?.tests, 'Model at 1024').toBe('under');
+  expect.soft(await history(), 'History in a narrow window').toEqual(short);
   await size(1900, 1000);
   expect.soft(await layout('.res-card'), 'Model at 1900').toEqual({ cutOff: false, tests: 'beside' });
 
