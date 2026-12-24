@@ -7,7 +7,17 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 import pytest
-from exact import SE_TYPES, Design, Exact, designs, far_designs, few_cluster_designs, leaning_designs, still_designs
+from exact import (
+    SE_TYPES,
+    Design,
+    Exact,
+    designs,
+    far_designs,
+    few_cluster_designs,
+    leaning_designs,
+    mixed_designs,
+    still_designs,
+)
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression.estimate import estimate, ols, sample, wald
@@ -123,6 +133,29 @@ def test_with_few_clusters_every_f_is_the_exact_one_and_given_inside_the_full_en
             wrong.append((f, exact_f, difficulty, design.difficulty))
     assert 20 < refused < 480
     assert not wrong, (len(wrong), wrong[:3])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_restrictions_that_mix_regressors_of_any_scales_have_the_exact_f(script, name):
+    given, wrong, apart = script if name == "script" else {"ols": ols, "wald_f": wald_f}, [], 0
+    for design in mixed_designs(100):
+        exact, sds = Exact(design), design.x.std(axis=0)
+        apart += sds.max() > 1e12 * sds.min()
+        for se in SE_TYPES:
+            fit = given["ols"](design.y, _exog(design), se, design.groups)
+            f, exact_f = given["wald_f"](fit, design.restrictions, design.values), exact.f(se)
+            if f is None or abs(f - exact_f) > TOLERANCE * max(exact_f, 1):
+                wrong.append((se, f, exact_f, sds, design.restrictions))
+    assert apart > 20
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_restrictions_that_repeat_one_another_have_no_f(script, name):
+    given = script if name == "script" else {"ols": ols, "wald_f": wald_f}
+    x, y = np.random.default_rng(1).normal(size=(2, 40))
+    fit = given["ols"](y, np.column_stack([np.ones(40), x]), "HC1", None)
+    assert given["wald_f"](fit, np.array([[0.0, 1.0], [0.0, 3.0]])) is None
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])

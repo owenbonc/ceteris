@@ -47,6 +47,7 @@ from .regression.wald import (
     refined,
     scored,
     settled,
+    solved,
     sound,
     wald_f,
     white_regressors,
@@ -54,8 +55,8 @@ from .regression.wald import (
 )
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
-_RULE = [in_blocks, orthonormal, Ols, refined, ols, missed, corrected, settled, scored, sound, combined, wald_f, adds]
-_RULE += [powers_of_fitted, with_powers, white_regressors, lm_statistic, no_f, no_se]
+_RULE = [in_blocks, orthonormal, Ols, refined, ols, missed, corrected, settled, scored, sound, combined, solved, wald_f]
+_RULE += [adds, powers_of_fitted, with_powers, white_regressors, lm_statistic, no_f, no_se]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
 
@@ -73,8 +74,10 @@ $title
 #     python analysis.py
 # Run it in the unzipped project folder, beside data/.
 
+import json
 import platform
 import warnings
+from fractions import Fraction
 from io import BytesIO
 from math import sumprod
 from pathlib import Path
@@ -206,7 +209,7 @@ def fit(frame, outcome, regressors, se, cluster=None, exclude=(), small_sample=F
 
 
 class NoTest(Exception):
-    """A test the data can't give, saying why."""
+    """A test there is no answer to, saying why."""
 
 
 def wald_if_any(fit, matrix, values=None):
@@ -267,11 +270,17 @@ def conclusion(result):
 
 
 def tested(name, test, *arguments, **options):
-    """A test's result with its conclusion, as for a coefficient, or why the data can't give the test."""
+    """A test's result with its conclusion, as for a coefficient, or why there is none."""
     try:
-        result = test(*arguments, **options)
+        with np.errstate(all="ignore"):
+            result = test(*arguments, **options)
     except NoTest as reason:
         return {"test": name, "unavailable": str(reason)}
+    try:
+        json.dumps(result, allow_nan=False)
+    except ValueError:
+        why = "The answer holds a number too large or undefined to state. Rescale the model's variables so their "
+        return {"test": name, "unavailable": why + "values lie nearer 1, or leave out the one that is far off."}
     return {**result, "conclusion": conclusion(result)}
 
 
@@ -396,7 +405,12 @@ def matrix(run, restrictions):
     for row, (combination, _) in enumerate(restrictions):
         for term, weight in combination:
             rows[row, names.index(term)] += weight
-    return rows, np.array([value for _, value in restrictions], dtype=float)
+    values = np.array([value for _, value in restrictions], dtype=float)
+    if solved(run.classical, rows, values) is None:
+        raise NoTest(
+            "These restrictions can't be tested together: one repeats or contradicts another, or its weights cancel."
+        )
+    return rows, values
 
 
 def f_test(run, test, restrictions):

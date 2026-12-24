@@ -317,6 +317,42 @@ def test_a_test_on_a_term_outside_the_model_or_with_repeated_restrictions_is_ref
         restriction_test(wage, spec(), {"kind": "restrictions", "restrictions": twice}, small_sample=False)
 
 
+def together(frame: pd.DataFrame, *restrictions: tuple[list[tuple[str, float]], float]) -> dict:
+    test = [{"combination": combination(*parts), "value": value} for parts, value in restrictions]
+    model = {"outcome": "y", "regressors": ["a", "b"], "se": "HC1"}
+    return restriction_test(frame, model, {"kind": "restrictions", "restrictions": test}, small_sample=False)
+
+
+@pytest.fixture
+def far_apart() -> pd.DataFrame:
+    """b varies 1e17 times more than a, so its coefficient is that much smaller."""
+    a, b, errors = np.random.default_rng(1).normal(size=(3, 80))
+    return pd.DataFrame({"a": a, "b": 1e17 * b, "y": 0.2 * a + 0.3 * b + errors})
+
+
+def test_a_weight_in_a_small_regressors_units_sets_two_restrictions_apart(far_apart):
+    """1e17 times b's coefficient beside a's own is a combination a user means; so is a's beside 1e-17 of itself."""
+    both = together(far_apart, ([("a", 1)], 0), ([("b", 1)], 0))["statistic"]
+    for apart in (([("a", 1), ("b", 1e17)], 0), ([("a", 1e17), ("b", 1)], 0), ([("b", 1e-17)], 0)):
+        close(together(far_apart, ([("a", 1)], 0), apart)["statistic"], both)
+
+
+def test_restrictions_that_differ_only_in_the_last_digits_of_their_numbers_dont_differ(far_apart):
+    """In doubles seven times 2.3 and 2.7 miss 16.1 and 18.9, by far more than b's coefficient."""
+    typed = together(far_apart, ([("a", 2.3)], 2.7), ([("a", 16.1), ("b", 1)], 18.9))["statistic"]
+    close(typed, together(far_apart, ([("a", 2.3)], 2.7), ([("b", 1)], 0))["statistic"])
+    for value in (18.9, 5):
+        with pytest.raises(EngineError, match="one repeats or contradicts another"):
+            together(far_apart, ([("a", 2.3), ("b", 2.7)], 0), ([("a", 16.1), ("b", 18.9)], value))
+
+
+def test_restrictions_that_differ_by_more_than_their_last_digits_do(far_apart):
+    """16 of a double's last digits, which are what b's coefficient is then tested against."""
+    apart = together(far_apart, ([("a", 1)], 1), ([("a", 1), ("b", 1)], 1 + 2.0**-48))["statistic"]
+    close(apart, together(far_apart, ([("a", 1)], 1), ([("b", 1)], 2.0**-48))["statistic"])
+    assert apart > 10 * together(far_apart, ([("a", 1)], 1), ([("b", 1)], 0))["statistic"]
+
+
 SMALLER = [term for term in EXAMPLE_76 if term not in ("tenure", "tenursq")]
 
 

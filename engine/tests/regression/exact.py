@@ -628,3 +628,20 @@ def few_cluster_designs(each: int) -> Iterator[Design]:
         x[:, 1] = x[:, 0] + 10.0 ** rng.uniform(-10, -6) * x[:, 1]
         design = _regress(rng, "few clusters", x, 1, 0)
         yield design._replace(groups=np.arange(n) % clusters)
+
+
+def mixed_designs(each: int) -> Iterator[Design]:
+    """Two or three restrictions, each weighing together regressors whose SDs are up to 1e18 apart in the same small
+    whole numbers, and as often as not the constant's coefficient beside regressors far from zero."""
+    rng = np.random.default_rng(12)
+    for _ in range(each):
+        n, k = rng.integers(12, 61), rng.integers(2, 5)
+        x = rng.normal(size=(n, k)) * 10.0 ** rng.uniform(0, 18, k)
+        far = rng.random() < 0.5
+        x += far * 10.0 ** rng.uniform(0, 6, k) * x.std(axis=0)
+        design = _regress(rng, "mixed", x, 1, 0)
+        weights = rng.integers(-3, 4, (rng.integers(2, min(k, 3) + 1), k + 1)) * 1.0
+        weights[:, 0] *= far
+        if np.linalg.matrix_rank(weights) < len(weights):
+            continue
+        yield design._replace(restrictions=weights, values=rng.integers(0, 2) * rng.integers(-3, 4, len(weights)) * 1.0)

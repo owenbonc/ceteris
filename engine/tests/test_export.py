@@ -50,11 +50,11 @@ def ask(type_: str, payload: dict, data: bytes | None = None) -> dict:
 
 
 def answer(payload: dict) -> dict:
-    """A test's result as the bridge holds it: the engine's answer, or its reason when the data can't give one."""
+    """A listed test's result as the bridge holds it: the engine's answer, or its reason when it refuses one."""
     response = json.loads(protocol.respond(json.dumps({"id": "r", "type": "runTest", "payload": payload})))
     if response["ok"]:
         return response["result"]
-    assert response["error"]["kind"] == "no-test", response
+    assert response["error"]["kind"] in ("no-test", "bad-request"), response
     return {"test": payload["test"]["kind"], "unavailable": response["error"]["message"]}
 
 
@@ -333,6 +333,38 @@ def test_the_script_says_why_a_coefficient_has_no_se_and_carries_on(tmp_path, sm
         assert row == ["south", "0"]  # the SE, t and p left empty
     [row] = [line.split() for line in classical.splitlines() if line.startswith("south ")]
     assert (row[1], row[3], row[4]) == ("0", "0", "1")  # a sound SE's t of 0 and p of 1
+
+
+def test_the_script_says_why_a_test_the_app_refuses_is_missing_and_carries_on(tmp_path):
+    """Restrictions that repeat or cancel, a value whose F no number holds, and residuals whose fourth powers none
+    does."""
+    f = Fixture(tmp_path)
+    a, b, errors = np.random.default_rng(1).normal(size=(3, 80))
+    frame = pd.DataFrame({"a": a, "b": b, "y": a + b + errors, "huge": (a + errors) * 1e90})
+    data = f.dataset("far.csv", "csv", frame.to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "a"}, small_sample=True)
+
+    def equals(value: float, *weights: tuple[str, float]) -> dict:
+        return {"combination": [{"term": term, "weight": weight} for term, weight in weights], "value": value}
+
+    tests = [
+        {"kind": "restrictions", "restrictions": [equals(0, ("a", 0.1)), equals(0, ("a", 0.3))]},
+        {"kind": "joint", "terms": ["a", "a"]},
+        {"kind": "linear", **equals(0, ("a", 1), ("a", -1))},
+        {"kind": "restrictions", "restrictions": [equals(1e200, ("a", 1)), equals(0, ("b", 1))]},
+        # Only the classical F beside it passes the largest number a double holds.
+        {"kind": "restrictions", "restrictions": [equals(1.85e153, ("a", 1))]},
+        {"kind": "joint", "terms": ["a", "b"]},
+    ]
+    f.run(thread, "a", {"outcome": "y", "regressors": ["a", "b"], "se": "HC1"}, tests=tests)
+    f.run(thread, "a", {"outcome": "huge", "regressors": ["a", "b"], "se": "HC1"}, tests=DIAGNOSTICS)
+    check(f)
+    first, second = printed(f).split("\nRun ")[1:]
+    assert first.count(": These restrictions can't be tested together: one repeats or contradicts another") == 3
+    assert first.count("restrictions: The answer holds a number too large or undefined to state. Rescale") == 2
+    assert first.count("joint: statistic ") == 1
+    assert "jarqueBera: The answer holds a number too large or undefined to state. Rescale" in second
+    assert not re.search(r"\b(nan|inf)\b", first + second)
 
 
 def synthetic(rows: int = 230) -> pd.DataFrame:

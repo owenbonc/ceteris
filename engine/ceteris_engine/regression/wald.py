@@ -1,7 +1,8 @@
 """The engine's least squares, the rule for when an SE or a Wald F can be given, and what RESET and White's test add.
 export.py writes these definitions' source into the exported script, so the app and the script share one fit and one
-rule: each needs only numpy, pandas, NamedTuple, sumprod, solve_triangular and the constants below."""
+rule: each needs only numpy, pandas, Fraction, NamedTuple, sumprod, solve_triangular and the constants below."""
 
+from fractions import Fraction
 from math import sumprod
 from typing import NamedTuple
 
@@ -203,11 +204,10 @@ def sound(fit: Ols, turned: np.ndarray, smallest: float) -> bool:
     # This measures the rounding of the outcome's SD over the smallest residual SD, and from 2e-7 there is no SE, t or
     # F. Under 2.2e-9, where the condition number times the ratio of those SDs is under 1e7, one given is within 1e-5
     # of the exact one on up to 1e5 rows and 2e-5 on a million. Between the two the worst F found is 1.4e-3 off, on a
-    # million rows in Pyodide, where a few vary far more than the rest beside regressors that are near copies. This
-    # doesn't count restrictions that weigh together regressors whose SDs are twelve orders of magnitude or more apart.
-    # One that exists is given while the condition number times the ratio of those SDs is under 8e8, on any number of
-    # rows. The smallest residual SD is the one that the SEs of the tested effects, or of any combination of them, stand
-    # for: where the scores of a few clusters nearly cancel, that is far below the rows' own.
+    # million rows in Pyodide, where a few vary far more than the rest beside regressors that are near copies. One that
+    # exists is given while the condition number times the ratio of those SDs is under 8e8, on any number of rows. The
+    # smallest residual SD is the one that the SEs of the tested effects, or of any combination of them, stand for:
+    # where the scores of a few clusters nearly cancel, that is far below the rows' own.
     if not fit.rounding / np.sqrt(len(fit.x)) < 2e-7 * smallest:
         return False
     if fit.se not in ("HC2", "HC3"):
@@ -249,12 +249,44 @@ def combined(
     return np.where(np.abs(estimates) < least, 0, estimates), ses, given
 
 
+# shortcut: 300 terms tested together take 0.2 s; skip restrictions that share no term if models grow past that.
+def solved(fit: Ols, restrictions: np.ndarray, values: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """That restrictions @ coefficients equal values, solved in exact arithmetic so that each restriction has a
+    coefficient no other weighs: in units of the regressors' SDs, two that mix regressors of very different scales can
+    differ by less than rounding. The first coefficient is then the outcome at the regressors' means less its own mean,
+    and the triangle that takes these coefficients to the basis comes with them. None when a restriction repeats or
+    contradicts others, or its weights cancel."""
+    centers, triangle = np.append(fit.triangle[0] / fit.triangle[0, 0], fit.level), fit.triangle.copy()
+    centers[0], triangle[0, 1:] = 0, 0
+    sizes = np.linalg.norm(triangle, axis=0)
+    given = np.column_stack([restrictions, values])
+    rows, reach = np.array([[Fraction(v) for v in row] for row in given.tolist()]), np.abs(given)
+    # As given, where a difference within the last digits of the numbers it is made from is none, then centered.
+    for digits in (4 * np.finfo(float).eps, 0):
+        for i in range(len(rows)):
+            own = np.argmax(np.abs(rows[i, :-1]).astype(float) / sizes)
+            if not rows[i, own]:
+                return None
+            for other in np.flatnonzero(rows[:, own]):
+                if other != i:
+                    share = rows[other, own] / rows[i, own]
+                    rows[other] -= share * rows[i]
+                    reach[other] += float(abs(share)) * reach[i]
+                    rows[other, np.abs(rows[other]) <= digits * reach[other]] = Fraction(0)
+        if digits:
+            rows -= np.outer(rows[:, 0], [Fraction(v) for v in centers.tolist()])
+    return rows[:, :-1].astype(float), rows[:, -1].astype(float), triangle
+
+
 def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None) -> float | None:
     """The Wald F that restrictions @ coefficients equal values (zeros when None) under fit's SEs, or None when the
     data can't give it."""
     q = len(restrictions)
-    turned, mix = np.linalg.qr(solve_triangular(fit.triangle, restrictions.T, trans="T"))
-    target = (np.zeros(q) if values is None else values) - restrictions[:, 0] * fit.level
+    apart = solved(fit, restrictions, np.zeros(q) if values is None else values)
+    if apart is None:
+        return None
+    rows, target, triangle = apart
+    turned, mix = np.linalg.qr(solve_triangular(triangle, rows.T, trans="T"))
     gap = turned.T @ fit.effects - solve_triangular(mix, target, trans="T")
     scores, correction = scored(fit, turned)
     root = np.linalg.qr(scores, mode="r")
