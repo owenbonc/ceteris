@@ -189,7 +189,8 @@ def test_a_reset_whose_powers_one_row_decides_names_the_hc3_ses_it_lacks(se):
     frame["y"] = frame.x + rng.normal(size=80)
     assert refusal(frame, ["x"], se, small_sample=True) == (
         "With the square and cube of the fitted values in the model, too little variation is left for HC3 SEs to test "
-        "the two, as when one row alone decides a term or the model then fits the outcome exactly."
+        "the two, as when one row alone decides a term, the model then fits the outcome exactly, or some regressors "
+        "are almost an exact combination of others."
     )
     if se != "HC3":
         model = {"outcome": "y", "regressors": ["x"], "se": se}
@@ -199,7 +200,7 @@ def test_a_reset_whose_powers_one_row_decides_names_the_hc3_ses_it_lacks(se):
 def test_a_reset_whose_powers_fit_the_outcome_exactly_is_refused():
     x = np.arange(60) / 7
     message = refusal(pd.DataFrame({"x": x, "y": x**2}), ["x"])
-    assert "or the model then fits the outcome exactly" in message
+    assert "the model then fits the outcome exactly" in message
 
 
 @pytest.mark.parametrize("rows", [4, 5])

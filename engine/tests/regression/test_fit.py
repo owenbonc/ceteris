@@ -821,7 +821,7 @@ class White(NamedTuple):
     design: Design
     exact: Exact
     difficulty: float  # as Design.difficulty, over all White's test rests on: ENVELOPE bounds it
-    lost: bool  # what the square adds, if anything, is no more than rounding moves the fitted values
+    lost: bool  # what the square adds is no more than rounding moves the fitted values, and under a millionth of them
     guess: bool  # the square adds nothing, which the engine has no sure way to tell
 
 
@@ -838,7 +838,9 @@ def whites(judged) -> list[White]:
         condition, spread = design.condition, exact.white_spread()
         rounding = np.finfo(float).eps * condition * spread * exact.n**0.5
         guess = exact.white()[0] == 1 and len(np.unique(design.x, axis=0)) > 2 and level_hides(design)
-        cases.append(White(design, exact, condition * max(design.spread, spread), 20 * rounding > 1, guess))
+        # Under a millionth as the engine takes the share, which is the exact one over up to the square root of 2.
+        lost = 20 * rounding > 1 and spread * float(exact.r2()) ** 0.5 > 2**-0.5 * 1e6
+        cases.append(White(design, exact, condition * max(design.spread, spread), lost, guess))
     return cases
 
 
@@ -960,6 +962,11 @@ UNSURE = {
     "reset": "RESET adds the square and cube of the fitted values to the model and tests the two together. Here "
     f"rounding leaves it unsure whether both add anything new, {ALMOST}almost too few different values.",
 }
+NO_RESET_F = (
+    "With the square and cube of the fitted values in the model, too little variation is left for classical SEs to "
+    "test the two, as when one row alone decides a term, the model then fits the outcome exactly, or some regressors "
+    "are almost an exact combination of others."
+)
 
 
 # Beside any level, White's test keeps its degrees of freedom while the level over the fitted values' SD, over the
@@ -1050,40 +1057,137 @@ def few_years(slope: float) -> Design:
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_white_on_four_raw_years_is_the_exact_one_or_refused_when_they_explain_next_to_nothing(script, name):
-    """Their square adds a second degree of freedom either way: without it the statistic is 18.9, not 43.7."""
-    given, refused = few_years(0.3), few_years(0.02)
-    adds, exact = Exact(given).white()
-    found, _ = answer(name, "white", given, script)
+@pytest.mark.parametrize("slope", [0.3, 0.02])
+def test_white_on_four_raw_years_is_the_exact_one_however_little_they_explain(script, name, slope):
+    """Their square adds a second degree of freedom: without it the statistic is 18.9, not 43.7."""
+    design = few_years(slope)
+    adds, exact = Exact(design).white()
+    found, why = answer(name, "white", design, script)
+    assert found, why
     assert (found["df"], adds) == ([2], 2) and found["statistic"] == pytest.approx(float(exact), rel=TOLERANCE)
-    assert Exact(refused).white()[0] == 2
-    assert answer(name, "white", refused, script) == (None, UNSURE["fitted"])
+
+
+def dummy_beside_years(rows: int, years: int, effect: float, wider: float = 0.05, first: int = 2010) -> Design:
+    """A dummy beside that many raw years with their square and cube, the years' effect this share of the dummy's. Each
+    row has a twin with the opposite error, so the fit is the one built in, but for the last digits of an error no
+    double holds. The errors are wider where the year is late and the dummy 1, or early and 0, so White's statistic
+    rests on the square."""
+    rng, half = np.random.default_rng(1), rows // 2
+    middle = np.arange(half) % years - (years - 1) / 2
+    d = (rng.random(half) < 0.5) * 1.0
+    errors = rng.integers(1, 8, half) * 0.25 * (1 + wider * (middle * (2 * d - 1) > 0))
+    fitted, year = d + effect * middle, middle + first + (years - 1) / 2
+    x = np.tile(np.column_stack([d, year, year**2, year**3]), (2, 1))
+    y = np.concatenate([fitted + errors, fitted - errors])
+    return Design("years", y, x, np.arange(rows) % half, np.eye(4, 5, k=1), np.zeros(4), 1.0)
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-@pytest.mark.parametrize(("test", "unsure"), [("white", "fitted"), ("reset", "reset")])
+@pytest.mark.parametrize("effect", [3e-5, 3e-8])
+def test_white_on_100_000_rows_beside_four_raw_years_keeps_the_square_however_small_their_effect(script, name, effect):
+    """The square adds a ten-thousandth of the fitted values' length, or a ten-millionth, and the fit has had its own
+    rounding taken out. Read as adding nothing, it left 5.9 on 1 degree of freedom in place of 172.7 on 2."""
+    design = dummy_beside_years(100_000, 4, effect)
+    adds, exact = Exact(design).white()
+    found, why = answer(name, "white", design, script)
+    assert found, why
+    assert (found["df"], adds) == ([2], 2) and found["statistic"] == pytest.approx(float(exact), rel=TOLERANCE)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_square_that_adds_a_millionth_of_the_fitted_values_is_never_read_as_adding_nothing(script, name):
+    """Nearly three millionths here, beside eight raw years' cubic, whose rounding the fit keeps and which on 4,000 rows
+    could itself leave almost twice that. The test is left out, never given on 1 degree of freedom."""
+    design = dummy_beside_years(4_000, 8, 3e-7)
+    assert Exact(design).white()[0] == 2
+    assert answer(name, "white", design, script) == (None, UNSURE["white"])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_white_on_two_fitted_values_beside_eight_raw_years_has_one_degree_of_freedom(script, name):
+    """On 60 rows the most that rounding could leave of the square is still under a millionth."""
+    design = dummy_beside_years(60, 8, 0, wider=1 / 16)
+    adds, exact = Exact(design).white()
+    found, why = answer(name, "white", design, script)
+    assert found, why
+    assert (found["df"], adds) == ([1], 1) and found["statistic"] == pytest.approx(float(exact), rel=TOLERANCE)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_the_powers_of_two_fitted_values_on_100_000_rows_beside_four_raw_years_add_nothing(script, name):
+    """What rounding alone leaves of them grows with the rows, and here it is still within what a fit with its own
+    rounding taken out can be said to leave."""
+    design = dummy_beside_years(100_000, 4, 0, wider=1 / 16)
+    assert Exact(design).reset()[0] == 0
+    found, why = answer(name, "reset", design, script)
+    assert found is None and "neither adds anything new" in why
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_white_beside_years_in_the_20_000s_is_given_only_clear_of_the_square_of_the_rounding_taken_out(script, name):
+    """Their cubic has 100 times the condition number of years in the 2,000s. Taking out a fit's rounding can leave
+    the square of it, so a square that adds a millionth of the fitted values' length is left out as unsure. So is one
+    that adds half a billionth: the square of the rounding is no part of what reads as adding nothing."""
+    design = dummy_beside_years(400, 4, 3e-5, wider=1, first=20100)
+    adds, exact = Exact(design).white()
+    found, why = answer(name, "white", design, script)
+    assert found, why
+    assert (found["df"], adds) == ([2], 2) and found["statistic"] == pytest.approx(float(exact), rel=TOLERANCE)
+    for effect in (3e-7, 1e-10):
+        design = dummy_beside_years(400, 4, effect, wider=1, first=20100)
+        assert Exact(design).white()[0] == 2
+        assert answer(name, "white", design, script) == (None, UNSURE["white"])
+
+
+def noisy_years(start: float) -> Design:
+    """300,000 rows of a dummy beside four years counted from start, with their square and cube, and an error whose
+    spread changes with both."""
+    rng = np.random.default_rng(10)
+    step = rng.integers(0, 4, 300_000) * 1.0
+    d = (rng.random(300_000) < 0.5) * 1.0
+    y = np.round((d + (1.2 + 0.1 * step * (2 * d - 1)) * rng.normal(size=300_000)) * 1024) / 1024
+    x = np.column_stack([d, *((start + step) ** power for power in (1, 2, 3))])
+    return Design("years", y, x, np.arange(300_000), np.eye(4, 5, k=1), np.zeros(4), 1.0)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_reset_on_300_000_rows_beside_four_raw_years_never_says_the_fitted_values_take_too_few_values(script, name):
+    """Both powers add something, the cube two ten-thousandths of its length, and the F is 0.9. Counted from 2010 the
+    years leave too little precision for it, and centered they give it."""
+    adds, exact = Exact(noisy_years(2010)).reset()
+    assert adds == 2
+    assert answer(name, "reset", noisy_years(2010), script) == (None, NO_RESET_F)
+    found, _ = answer(name, "reset", noisy_years(-1.5), script)
+    assert found["statistic"] == pytest.approx(exact, rel=TOLERANCE)
+
+
+# What White's test and RESET say beside a near copy, where the fit has its rounding taken out, so the fitted values
+# surely vary, and the copies leave the squared residuals and the F with the powers too little precision.
+BESIDE_A_COPY = [("white", UNSURE_SQUARES), ("reset", NO_RESET_F)]
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize(("test", "why"), BESIDE_A_COPY)
 def test_a_regressor_beside_its_near_copy_is_never_said_to_leave_the_fitted_values_all_the_same(
-    script, test, unsure, name
+    script, test, why, name
 ):
     rng = np.random.default_rng(5)
     x = rng.normal(size=200)
     x = np.column_stack([x, x + 1e-10 * rng.normal(size=200)])
     y = x[:, 0] + 0.01 * rng.normal(size=200)
     design = Design("copy", y, x, np.arange(200), np.eye(2, 3, k=1), np.zeros(2), 1.0)
-    assert answer(name, test, design, script) == (None, UNSURE[unsure])
+    assert answer(name, test, design, script) == (None, why)
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-@pytest.mark.parametrize(("test", "unsure"), [("white", "fitted"), ("reset", "reset")])
-def test_fitted_values_that_barely_vary_beside_a_near_copy_are_never_said_to_be_all_the_same(
-    script, test, unsure, name
-):
+@pytest.mark.parametrize(("test", "why"), BESIDE_A_COPY)
+def test_fitted_values_that_barely_vary_beside_a_near_copy_are_never_said_to_be_all_the_same(script, test, why, name):
     rng = np.random.default_rng(5)
     x = np.repeat(rng.normal(size=10_000), 2)
     y = 0.003 * x + rng.integers(1, 8, 10_000).repeat(2) * np.tile([0.25, -0.25], 10_000)
     x = np.column_stack([x, x + 1e-10 * rng.normal(size=10_000).repeat(2)])
     design = Design("copy", y, x, np.arange(20_000), np.eye(2, 3, k=1), np.zeros(2), 1.0)
-    assert answer(name, test, design, script) == (None, UNSURE[unsure])
+    assert answer(name, test, design, script) == (None, why)
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])

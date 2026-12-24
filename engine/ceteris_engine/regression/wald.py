@@ -56,6 +56,8 @@ class Ols(NamedTuple):
     basis: np.ndarray
     triangle: np.ndarray
     condition: float
+    # How far rounding moves the fitted values off the regressors' span, as a share of the outcome's length.
+    drift: float
     level: float  # y's mean
     length: float  # the norm of y about its mean
     effects: np.ndarray  # y's coefficients on the basis
@@ -79,8 +81,9 @@ class Ols(NamedTuple):
 
     @property
     def rounding(self) -> float:
-        """About how far rounding moves a length taken from this fit: a double's precision, times the regressors'
-        condition number, times the outcome's length."""
+        """About how far rounding moves a length taken from this fit as first computed: a double's precision, times the
+        regressors' condition number, times the outcome's length. What solves for a coefficient keeps that much when
+        corrected has taken the basis's own out."""
         return float(np.finfo(float).eps * self.condition * self.length)
 
     @property
@@ -125,6 +128,7 @@ def ols(y: np.ndarray, x: np.ndarray, se: str, groups: np.ndarray | None) -> Ols
         basis=basis,
         triangle=triangle,
         condition=condition,
+        drift=float(np.finfo(float).eps * condition),
         level=float(level),
         length=float(np.linalg.norm(y)),
         effects=effects,
@@ -153,6 +157,8 @@ def corrected(fit: Ols, y: np.ndarray, smallest: float) -> tuple[Ols, np.ndarray
     return fit._replace(
         basis=basis,
         triangle=turn @ fit.triangle,
+        # What is left: a few of a double's last digits, as measured on up to a million rows.
+        drift=float(8 * np.finfo(float).eps),
         effects=effects,
         residuals=residuals,
         leverage=(basis**2).sum(axis=1),
@@ -259,10 +265,11 @@ def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None)
 def adds(share: float, rounding: float, nothing: float, enough: float) -> bool | None:
     """Whether a column whose new part is this share of its length adds something: it does when that is enough times
     rounding, which moves the share by about this much, and doesn't when it is below nothing, the most that rounding
-    alone leaves, and rounding is under 1e-6. None when rounding leaves it unsure."""
+    alone leaves, and nothing is under 1e-6, so that a column which adds a millionth of its length is never said to add
+    none. None when rounding leaves it unsure."""
     if share > enough * rounding:
         return True
-    return False if rounding < 1e-6 and share < nothing else None
+    return False if share < nothing < 1e-6 else None
 
 
 def powers_of_fitted(
@@ -275,9 +282,11 @@ def powers_of_fitted(
     fitted = fit.basis @ fit.effects
     size, rows = np.linalg.norm(fitted), len(fitted)
     # A decimal outcome is no exact double, and its level's rounding can hide or fake a column. So it adds to the doubt,
-    # and only the fit's own, where it is the larger of the two, says that a column adds nothing.
-    own, level = np.sqrt(rows) * fit.rounding, np.finfo(float).eps * abs(fit.level) * np.sqrt(rows)
-    rounding, nothing = fit.rounding + level, 10 * own if level < own else 0
+    # and a column adds nothing only within the fit's own, and only where the level's is under what fit.rounding allows.
+    moved, level = fit.drift * fit.length, np.finfo(float).eps * abs(fit.level) * np.sqrt(rows)
+    # Taking a fit's rounding out can leave the square of it: that adds to the doubt, never to what reads as nothing.
+    rounding = moved + np.finfo(float).eps * fit.condition * fit.rounding + level
+    nothing = 10 * np.sqrt(rows) * moved if level < np.sqrt(rows) * fit.rounding else 0
     varies = adds(size / fit.length, rounding / fit.length, nothing / fit.length, enough)
     if varies:
         z = fitted / fitted.std()
@@ -390,7 +399,8 @@ def no_f(test: str, se: str) -> str:
     if test == "reset":
         return (
             f"With the square and cube of the fitted values in the model, too little variation is left for {name} SEs "
-            "to test the two, as when one row alone decides a term or the model then fits the outcome exactly."
+            "to test the two, as when one row alone decides a term, the model then fits the outcome exactly, or some "
+            "regressors are almost an exact combination of others."
         )
     example, far = "one term is almost an exact combination of others", ""
     if se == "cluster":
