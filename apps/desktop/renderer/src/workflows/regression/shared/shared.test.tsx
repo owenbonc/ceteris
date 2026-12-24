@@ -2,13 +2,13 @@
 // The shared pieces show exactly what a masked view carries (rule 5, rule 10): a withheld number leaves its cell empty,
 // with no placeholder, in one run's table, in several runs side by side, and in the list of tests.
 import type { CoefView, RunView, TestRequest, TestView } from '@ceteris/contracts';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { TipProvider } from '../../../ui/buttons';
 import { Helpers, type HelperItem } from './helpers';
-import { ResultsTable } from './ResultsTable';
-import { TestList } from './tests';
+import { ResultsTable, testsUnderWideTable } from './ResultsTable';
+import { TestBuilder, TestList } from './tests';
 
 // The store behind Teach asks the main process for the settings once.
 beforeEach(() => {
@@ -217,6 +217,16 @@ describe('ResultsTable, one run', () => {
     expect(cellsOf('Prob > F')).toEqual(['< 0.001', '< 0.001', '< 0.001']);
     expect(fit()['F(2, 522)']).toBeUndefined();
   });
+
+  test.each([
+    ['classical', ['classical', 'HC3']],
+    ['HC3', ['HC3', 'classical']],
+  ] as const)('rule 10: beside a %s model the F block lists no SE type twice', (seType, heads) => {
+    const run = revealed('r1', 'educ');
+    const f = { stat: 65.43, p: 0.00001, df: [2, 522] as [number, number], robust: seType !== 'classical', hc3: { statistic: 61.2, p: 0.0002 }, classical: { statistic: 70.1, p: 0.00001 } };
+    table({ runs: [{ ...run, seType, fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f } }], focus: ['educ'] });
+    expect(within(document.querySelector<HTMLElement>('.res-ftable') ?? document.body).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(heads);
+  });
 });
 
 describe('a standard error the data can’t give (section 8)', () => {
@@ -406,12 +416,35 @@ describe('TestList', () => {
     expect(page()).not.toMatch(/undefined|NaN/);
   });
 
+  test.each([
+    ['classical', ['classical', 'HC3']],
+    ['HC3', ['HC3', 'classical']],
+  ] as const)('rule 10: a test on a %s model lists no SE type twice', (seLabel, ses) => {
+    const small = result('joint', { classical: { statistic: 4.1, p: 0.02 }, hc3: { statistic: 3.9, p: 0.021 } });
+    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel={seLabel} binary={new Set()} />);
+    expect(rowsOf(screen.getByRole('listitem')).slice(1).map((row) => row[0])).toEqual(ses);
+  });
+
   test('a test’s SE types come in the results table’s order: the model’s own, HC3, then classical', () => {
     const small = result('joint', { classical: { statistic: 4.1, p: 0.02 }, hc3: { statistic: 3.9, p: 0.021 } });
     render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel="HC1" binary={new Set()} />);
     expect(rowsOf(screen.getByRole('listitem')).map((row) => row[0])).toEqual(['SEs', 'HC1', 'HC3', 'classical']);
   });
 
+});
+
+describe('TestBuilder', () => {
+  test.each([
+    ['HC1', 'HC1 · classical alongside'],
+    ['classical', 'classical'],
+  ])('rule 10: on a %s model the builder’s caption names classical once', (seLabel, caption) => {
+    render(
+      <TipProvider>
+        <TestBuilder terms={['exper', 'tenure']} seLabel={seLabel} binary={new Set()} onRun={() => Promise.resolve()} onClose={() => undefined} />
+      </TipProvider>,
+    );
+    expect(document.querySelector('.tb-formula')?.lastElementChild?.textContent).toBe(caption);
+  });
 });
 
 describe('Helpers', () => {
@@ -427,7 +460,7 @@ describe('Helpers', () => {
   const shownHelpers = (items: HelperItem[], props: Partial<Parameters<typeof Helpers>[0]> = {}) =>
     render(
       <TipProvider>
-        <Helpers helpers={items} binary={new Set()} level={(term) => term} {...props} />
+        <Helpers helpers={items} seType="HC1" binary={new Set()} level={(term) => term} {...props} />
       </TipProvider>,
     );
 
@@ -439,6 +472,23 @@ describe('Helpers', () => {
       ['One more exper: exact % change', '2.72', '0.50', '1.00', '3.00'],
     ]);
     expect(screen.queryByRole('button', { name: /Readings/ })).toBeNull();
+  });
+
+  test('rule 10: on an HC3 model the readings give the interval once, with no second HC3 one', () => {
+    shownHelpers([{ ...quadratic, view: { ...quadratic.view, marginal: { estimate: 0.012, ...ci, hc3: { se: 0.5, ci: [1, 3] } } } as HelperItem['view'] }], { seType: 'HC3' });
+    expect(rowsOf(document.body)[0]).toEqual(['Reading', 'Estimate', 'SE', '[95% conf. interval]']);
+  });
+
+  test('on an HC3 model a reading whose SE the data can’t give is marked in its one column, the reason once (rule 10, section 8)', () => {
+    const why = 'There is no HC3 SE.';
+    const view: HelperItem['view'] = { state: 'shown', kind: 'quadratic', form: 'level', at: 17.02, marginal: { estimate: 0.012, unavailable: why, hc3: { unavailable: why } }, turningPoint: { estimate: 24.4, ...ci, hc3: { se: 0.5, ci: [1, 3] } }, sharePast: 0.4 };
+    shownHelpers([{ ...quadratic, view }], { seType: 'HC3' });
+    expect(rowsOf(document.body).map((r) => r.slice(1))).toEqual([
+      ['Estimate', 'SE', '[95% conf. interval]'],
+      ['24.400', '0.500', '1.000', '3.000'],
+      ['0.012', 'can’t be given', '', ''],
+    ]);
+    expect(screen.getAllByText(why)).toHaveLength(1);
   });
 
   test('an HC3 interval gets its own two columns, headed with HC3', () => {
@@ -641,5 +691,62 @@ describe('Helpers', () => {
       'Turning point of lexper · 10.00% of rows past it',
       'Effect of 1% more exper at lexper = 1',
     ]);
+  });
+});
+
+describe('testsUnderWideTable', () => {
+  test('5.7: the tests go under the table while its columns don’t fit beside them, and back beside once they do, with no resize', async () => {
+    // What each element's change of size sets off.
+    const resized = new Map<Element, () => void>();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly changed: () => void) {}
+        observe(element: Element) {
+          resized.set(element, this.changed);
+        }
+        disconnect() {}
+      },
+    );
+    const step = document.createElement('div');
+    step.className = 'step-body';
+    step.innerHTML = '<div class="above"></div><div class="row"><div><div class="res-scroll"></div></div><div class="model-side"></div></div>';
+    document.body.append(step);
+    const row = step.querySelector('.row') as HTMLElement;
+    const scroll = row.querySelector('.res-scroll') as HTMLElement;
+    let needs = 900;
+    let beside = 515;
+    Object.defineProperty(scroll, 'scrollWidth', { get: () => needs });
+    Object.defineProperty(scroll, 'clientWidth', { get: () => 800 });
+    Object.defineProperty(row, 'offsetHeight', { get: () => beside });
+    const stop = testsUnderWideTable(row);
+    expect(row.dataset.stacked).toBe('');
+    // Beside the tests the card has the row's height: under them it keeps it (5.7).
+    expect(row.style.getPropertyValue('--beside')).toBe('515px');
+    // Under the table the row's own size says nothing of the room: the window's height and the cards above do.
+    for (const [changed, room] of [[step, 600], [step.querySelector('.above'), 640]] as const) {
+      beside = room;
+      resized.get(changed as Element)?.();
+      expect(row.style.getPropertyValue('--beside')).toBe(`${String(room)}px`);
+    }
+    // A narrow workbench stacks the row by itself, and the table then has the row's width whatever its columns need.
+    row.style.flexDirection = 'column';
+    resized.get(row)?.();
+    expect(row.dataset.stacked).toBeUndefined();
+    row.style.flexDirection = '';
+    resized.get(row)?.();
+    expect(row.dataset.stacked).toBe('');
+    needs = 800;
+    scroll.append('a column fewer');
+    await waitFor(() => {
+      expect(row.dataset.stacked).toBeUndefined();
+    });
+    stop?.();
+    needs = 900;
+    scroll.append('a column more');
+    await new Promise((done) => setTimeout(done));
+    expect(row.dataset.stacked).toBeUndefined();
+    step.remove();
+    vi.unstubAllGlobals();
   });
 });

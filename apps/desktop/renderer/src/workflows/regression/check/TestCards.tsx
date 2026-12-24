@@ -2,14 +2,14 @@
 // diagnostics and the engine's diagnose result. Each leads with a short line in words; numbers follow, in section 10's
 // formats or to 8 significant digits in the expanded view. A long table scrolls inside itself under its pinned headings,
 // in whole rows.
-import type { DiagnoseResult, RunView, TestView } from '@ceteris/contracts';
+import type { CoefView, DiagnoseResult, RunView, TestView } from '@ceteris/contracts';
 import { Fragment, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Skeleton } from '../../../ui/card';
 import { Teach } from '../../../ui/explain';
 import { formatCount, formatP, formatStat, formatValue } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Table, Td, Th } from '../../../ui/table';
-import { NoSeReasons, formats, pText, seCell, seIn, seName, termLabel, type Precision } from '../shared';
+import { NoSeReasons, decidingP, formats, oncePerSe, pText, seCell, seIn, seName, termLabel, type Precision } from '../shared';
 import { CARDS, DIAGNOSED, TEST_NAMES, verdictsOf, withoutDiagnose, withoutNumbers, type CardId, type Diagnosed, type Diagnostic, type NoNumbers, type Tests } from './cards';
 import { testLead, type Ses } from './notes';
 import { Bar, Scatter } from './plots';
@@ -40,7 +40,7 @@ export function readings(card: CardId, tests: Tests): string[] {
 function Lead({ card, tests, view }: { card: 'mlr1' | 'mlr5' | 'mlr6'; tests: Tests; view: RunView }) {
   const [reset] = answered(tests.reset);
   // Non-breaking spaces, so "p < 0.001" and "n = 517" never part across lines.
-  const strength = reset ? `p ${pText(formatP(reset.p))}, n = ${formatCount(view.n)}`.replace(/ (?=[<=\d])|(?<=[<=]) /g, '\u00a0') : '';
+  const strength = reset ? `p ${pText(formatP(decidingP(reset)))}, n = ${formatCount(view.n)}`.replace(/ (?=[<=\d])|(?<=[<=]) /g, '\u00a0') : '';
   const lead = testLead(card, verdictsOf(tests), sesOf(view), view.n, strength);
   if (!lead) return null;
   return (
@@ -124,15 +124,15 @@ function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Dia
           </thead>
           <tbody>
             {shown.map((t) => {
-              const rows = [
-                { ses: t.test === 'reset' ? seName(view.seType) : '', statistic: t.statistic, p: t.p },
-                ...(t.classical ? [{ ses: 'classical', ...t.classical }] : []),
-                ...(t.hc3 ? [{ ses: 'HC3', ...t.hc3 }] : []),
-              ];
+              const rows = oncePerSe([
+                { se: t.test === 'reset' ? seName(view.seType) : '', statistic: t.statistic, p: t.p },
+                ...(t.hc3 ? [{ se: 'HC3', ...t.hc3 }] : []),
+                ...(t.classical ? [{ se: 'classical', ...t.classical }] : []),
+              ]);
               return rows.map((v, i) => (
-                <tr key={`${t.test}-${v.ses}`}>
+                <tr key={`${t.test}-${v.se}`}>
                   <Td>{i === 0 ? t.name : ''}</Td>
-                  {variants && <Td>{v.ses}</Td>}
+                  {variants && <Td>{v.se}</Td>}
                   <Td num>{written(t, v.statistic, f.stat)}</Td>
                   <Td num>{f.p(v.p)}</Td>
                 </tr>
@@ -277,7 +277,11 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
   if (!view) return <WithoutView kinds={['breuschPagan', 'white']} tests={tests} rest={precision === 'display' ? withoutPlot(diagnose) : []} />;
   if (!tests.breuschPagan || !tests.white) return <Waiting />;
   const f = formats(precision);
-  const hc3 = view.coefs.some((c) => c.hc3 !== undefined);
+  const columns = oncePerSe([
+    { se: seName(view.seType), of: (c: CoefView) => seIn(c) },
+    ...(view.coefs.some((c) => c.hc3) ? [{ se: 'HC3', of: (c: CoefView) => c.hc3 && seIn(c.hc3) }] : []),
+    { se: 'classical', of: (c: CoefView) => c.classicalSe },
+  ]);
   return (
     <>
       <Lead card="mlr5" tests={tests} view={view} />
@@ -296,18 +300,25 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
               <thead>
                 <tr>
                   <Th>Term</Th>
-                  <Th num>Classical</Th>
-                  <Th num>{seName(view.seType)}</Th>
-                  {hc3 && <Th num>HC3</Th>}
+                  {columns.map(({ se }) => (
+                    <Th key={se} num>
+                      {se === 'classical' ? 'Classical' : se}
+                    </Th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
                 {view.coefs.map((c) => (
                   <tr key={c.term}>
                     <Td>{termLabel(c.term)}</Td>
-                    <Td num>{seCell(c.classicalSe, f.value)}</Td>
-                    <Td num>{seCell(seIn(c), f.value)}</Td>
-                    {hc3 && <Td num>{c.hc3 && seCell(seIn(c.hc3), f.value)}</Td>}
+                    {columns.map(({ se, of }) => {
+                      const value = of(c);
+                      return (
+                        <Td key={se} num>
+                          {value !== undefined && seCell(value, f.value)}
+                        </Td>
+                      );
+                    })}
                   </tr>
                 ))}
               </tbody>
@@ -316,7 +327,7 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
         </section>
       </div>
       {/* Under both columns, so a long reason never takes the table's room. */}
-      <NoSeReasons rows={view.coefs.map((c) => ({ name: termLabel(c.term), ses: [c.classicalSe, seIn(c), c.hc3 && seIn(c.hc3)] }))} />
+      <NoSeReasons rows={view.coefs.map((c) => ({ name: termLabel(c.term), ses: columns.map(({ of }) => of(c)) }))} />
       {precision === 'display' && (
         <ResidualPlot
           diagnose={diagnose}

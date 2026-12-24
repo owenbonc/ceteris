@@ -3,7 +3,7 @@
 // can't give one.
 import type { Estimand, HelperRequest, HelperView, NoSe, RunView } from '@ceteris/contracts';
 import { formatPercentage, formatValue } from '../../../ui/format';
-import { atText, gapBetween, perPercent, perStep, type ShownCoef } from '../shared';
+import { atText, decidingP, gapBetween, perPercent, perStep, type ShownCoef } from '../shared';
 
 type Sign = NonNullable<Estimand['expected']>['sign'];
 type ShownHelper = Extract<HelperView, { state: 'shown' }>;
@@ -24,7 +24,7 @@ export type Conclusion = { sign: number; followsHc3: boolean } & (
 export function conclusionOf(coef: ShownCoef): Conclusion {
   const { hc3 } = coef;
   const base = { sign: Math.sign(coef.estimate), followsHc3: hc3 !== undefined };
-  if ('conclusion' in coef) return { ...base, ...coef.conclusion, p: (coef.hc3 ?? coef).p };
+  if ('conclusion' in coef) return { ...base, ...coef.conclusion, p: decidingP(coef) };
   if (!('unavailable' in coef)) return { ...base, unavailable: coef.hc3.unavailable };
   // Neither column may be given: the reason is that of the one the conclusion would follow.
   return { ...base, unavailable: hc3 && 'unavailable' in hc3 ? hc3.unavailable : coef.unavailable };

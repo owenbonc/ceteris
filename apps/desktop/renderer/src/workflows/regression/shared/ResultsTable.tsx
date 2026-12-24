@@ -9,7 +9,7 @@ import { Teach } from '../../../ui/explain';
 import { InfoLink } from '../../../ui/help';
 import { formatCount, formatExact, formatFull, formatP, formatPercentageValue, formatR2, formatStat, formatValue } from '../../../ui/format';
 import { Table, Td, Th } from '../../../ui/table';
-import { seName } from './hypothesis';
+import { oncePerSe, seName } from './hypothesis';
 import { NoSeReasons, seCell, seIn, termLabel } from './noSe';
 import './shared.css';
 
@@ -112,7 +112,7 @@ function Fit({ run, precision }: { run: RunView; precision?: Precision }) {
     { se: 'HC3', f: F?.hc3 },
     { se: 'classical', f: F?.classical },
   ].flatMap(({ se, f }) => (f && 'statistic' in f ? [{ se, ...f }] : []));
-  const fs = F ? [{ se: seName(run.seType), statistic: F.stat, p: F.p }, ...beside] : [];
+  const fs = F ? oncePerSe([{ se: seName(run.seType), statistic: F.stat, p: F.p }, ...beside]) : [];
   const noF = run.fit.state === 'shown' ? [run.fit.f, F?.hc3, F?.classical].flatMap((f) => (f && 'unavailable' in f ? [f.unavailable] : [])) : [];
   const fHead = F && `F(${F.df.map(formatCount).join(', ')})`;
   if (fHead && fs.length === 1) pairs.push([fHead, f.stat(F.stat)], ['Prob > F', f.p(F.p)]);
@@ -369,4 +369,36 @@ function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
       </Teach>
     </div>
   );
+}
+
+/**
+ * A ref for the row holding the results table and the tests beside it: the tests go under the table while its columns
+ * don't fit beside them, and its card keeps the height it would have beside them (5.7).
+ */
+export function testsUnderWideTable(row: HTMLElement | null) {
+  if (!row) return;
+  const step = row.closest('.step-body');
+  const fit = () => {
+    const scrolled = step?.scrollTop;
+    // Measured side by side: under the table the tests free its whole width, which says nothing of the room beside them.
+    delete row.dataset.stacked;
+    const table = row.querySelector('.res-scroll');
+    if (table && table.scrollWidth > table.clientWidth && getComputedStyle(row).flexDirection !== 'column') {
+      row.style.setProperty('--beside', `${String(row.offsetHeight)}px`);
+      row.dataset.stacked = '';
+    }
+    // The shorter side-by-side layout pulled the step's scroll up while it was measured.
+    if (step && scrolled !== undefined) step.scrollTop = scrolled;
+  };
+  fit();
+  const resized = new ResizeObserver(fit);
+  resized.observe(row);
+  // Under the table the row is as tall as its cards, so only the step and the cards above say the room changed.
+  if (step) for (const sized of [step, ...step.children]) resized.observe(sized);
+  const changed = new MutationObserver(fit);
+  changed.observe(row, { childList: true, subtree: true, characterData: true });
+  return () => {
+    resized.disconnect();
+    changed.disconnect();
+  };
 }

@@ -1,7 +1,7 @@
 // Check (5.6): the assumption cards as rows, each opening in the side peek, and the decision bar with the model's
 // precision beside Lock and see result, the app's one reveal path from a step (rule 5). Nothing here reads a hidden
 // number: the run's view carries none before the lock, and only actions.lock reveals.
-import type { CleanBlock, Dataset, LogEntry, Project, Run, RunView, TermRecipe, TestKind, Thread } from '@ceteris/contracts';
+import type { CleanBlock, Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TermRecipe, TestKind, Thread } from '@ceteris/contracts';
 import { builtFrom, columnName, columnRecipes, datasetColumns, lastLock, variableName } from '@ceteris/project';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { actions, engine, plainMessage, useSession, useSettings, useShownRun } from '../../../state';
@@ -15,7 +15,7 @@ import { Icon } from '../../../ui/icons';
 import { ExpandView, SidePeek } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { STATUS, StatusLegend, StatusSymbol, type Status } from '../../../ui/status';
-import { DataChanged, formats, mdeNames, mdeReading, pText, seName, useHidden, type MdeNames, type Precision } from '../shared';
+import { DataChanged, decidingP, formats, mdeNames, mdeReading, pText, seName, useHidden, type MdeNames, type Precision } from '../shared';
 import { asksWhySwitch, CARDS, cardStatus, cardWithoutNumbers, DIAGNOSTICS, firstLook, GROUPS, labelIfLocked, openCards, ORDER, REASONING, reasonedLine, verdictsOf, type CardId, type Diagnosed, type Failed, type ReasoningId, type Tests } from './cards';
 import { controlRows, pairReason, type ControlRow } from './controls';
 import { LockDialog, type OpenCard } from './LockDialog';
@@ -103,6 +103,26 @@ function MdeRows({ precision, names, digits }: { precision: { mde: RunView['mde'
   );
 }
 
+type DiagnosePayload = Parameters<typeof engine.request<'diagnose'>>[1];
+let lastDiagnose: { asked: string; answer: Promise<DiagnoseResult> } | null = null;
+
+/**
+ * The run's plots and tables, asked once while Check keeps showing that run: a request is keyed by its content (section
+ * 8), so coming back from another step gets the answer already here instead of the wait again. One that failed is
+ * asked again.
+ */
+function diagnoseOnce(payload: DiagnosePayload): Promise<DiagnoseResult> {
+  const asked = JSON.stringify(payload);
+  if (lastDiagnose?.asked !== asked) {
+    const answer = engine.request('diagnose', payload);
+    lastDiagnose = { asked, answer };
+    answer.catch(() => {
+      if (lastDiagnose?.answer === answer) lastDiagnose = null;
+    });
+  }
+  return lastDiagnose.answer;
+}
+
 /** clean, recipes: the run's snapshots, the ones focus was named from. */
 function CheckStep({
   project,
@@ -168,7 +188,7 @@ function CheckStep({
         if (live) setViewFailed({ state: 'failed', message: plainMessage(error) });
         actions.fail(error);
       });
-    engine.request('diagnose', { key, spec: run.spec }).then(
+    diagnoseOnce({ key, spec: run.spec }).then(
       (next) => {
         if (live) setDiagnosed({ state: 'shown', ...next });
       },
@@ -206,7 +226,7 @@ function CheckStep({
     const f = formats(precision);
     const p = (kind: TestKind) => {
       const test = tests[kind];
-      return test?.state === 'shown' && !('unavailable' in test) ? `p ${pText(f.p(test.hc3?.p ?? test.p))}` : '';
+      return test?.state === 'shown' && !('unavailable' in test) ? `p ${pText(f.p(decidingP(test)))}` : '';
     };
     const missing = cardWithoutNumbers(card, tests, diagnose);
     if (missing && status(card) !== 'violated') return missing.lead;
@@ -215,7 +235,7 @@ function CheckStep({
         return tests.reset ? `RESET ${p('reset')}` : '';
       case 'mlr3': {
         const highest = diagnose?.state === 'shown' && diagnose.vif.reduce((top, v) => (v.value > top ? v.value : top), 0);
-        return highest ? `Highest VIF ${f.stat(highest)}` : '';
+        return highest ? `No exact combination · highest VIF ${f.stat(highest)}` : '';
       }
       case 'mlr2': {
         if (status('mlr2') === 'reasoned') return 'Reasoned through';
