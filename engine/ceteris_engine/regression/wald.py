@@ -84,13 +84,22 @@ class Ols(NamedTuple):
         return float(np.finfo(float).eps * self.condition * self.length)
 
     @property
+    def shares(self) -> tuple[float, float]:
+        """The shares of y's variation about its mean that the fit gives and leaves. The smaller comes from its own sum
+        of squares and the other is 1 less it: a share taken as 1 less a larger one has lost that one's rounding, and
+        the share given, taken from the effects beside a far smaller share left, can pass 1."""
+        given = float((self.effects**2).sum() / self.length**2)
+        left = float(self.residuals @ self.residuals / self.length**2)
+        return (1 - left, left) if left < given else (given, 1 - given)
+
+    @property
     def r2(self) -> float:
-        return float((self.effects**2).sum() / self.length**2)
+        return self.shares[0]
 
     @property
     def adjusted_r2(self) -> float:
         n, k = self.x.shape
-        return 1 - (1 - self.r2) * (n - 1) / (n - k)
+        return 1 - self.shares[1] * (n - 1) / (n - k)
 
 
 def refined(
@@ -131,9 +140,10 @@ def ols(y: np.ndarray, x: np.ndarray, se: str, groups: np.ndarray | None) -> Ols
 
 def missed(x: np.ndarray, basis: np.ndarray, triangle: np.ndarray) -> np.ndarray:
     """x less basis @ triangle, rounded only once."""
-    rows = np.column_stack([x, -basis]).tolist()
     columns = np.vstack([np.eye(x.shape[1]), triangle]).T.tolist()
-    return np.array([[sumprod(row, column) for column in columns] for row in rows])
+    # A block of rows at a time as Python numbers: a million rows of a wide model at once run Pyodide out of memory.
+    blocks = (np.column_stack([x[at : at + 4096], -basis[at : at + 4096]]).tolist() for at in range(0, len(x), 4096))
+    return np.vstack([np.array([[sumprod(row, column) for column in columns] for row in block]) for block in blocks])
 
 
 def corrected(fit: Ols, y: np.ndarray, smallest: float) -> tuple[Ols, np.ndarray]:
@@ -142,7 +152,7 @@ def corrected(fit: Ols, y: np.ndarray, smallest: float) -> tuple[Ols, np.ndarray
     if fit.rounding < CORRECT * smallest:
         return fit, np.eye(len(fit.triangle))
     columns = fit.basis + solve_triangular(fit.triangle, missed(fit.x, fit.basis, fit.triangle).T, trans="T").T
-    basis, turn = np.linalg.qr(columns)
+    basis, turn = in_blocks(columns)
     # On these columns, which span the regressors: near copies among those would bring the rounding back.
     effects, residuals = refined(y - fit.level, basis, columns, turn)
     return fit._replace(
@@ -155,8 +165,7 @@ def corrected(fit: Ols, y: np.ndarray, smallest: float) -> tuple[Ols, np.ndarray
 
 
 def settled(fit: Ols, y: np.ndarray) -> Ols:
-    """fit of y as every answer reads it: with the rounding that would show in its numbers taken out. Beside near
-    copies that rounding puts R-squared above 1 and moves the slopes."""
+    """fit of y with the rounding that would show in its numbers taken out."""
     # Cook's distance divides a residual's rounding by what the row's leverage leaves of 1, but for rows fitted without.
     least = (1 - fit.leverage).min(initial=1, where=1 - fit.leverage >= REFIT)
     return corrected(fit, y, least * np.linalg.norm(fit.residuals))[0]

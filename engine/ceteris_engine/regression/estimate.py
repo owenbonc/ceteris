@@ -30,7 +30,7 @@ class Sample(NamedTuple):
     exog: pd.DataFrame  # "const" first, then the regressors
     groups: np.ndarray | None
     lost: dict[str, int]  # rows each variable's missing values cost
-    classical: Ols  # as settled leaves it
+    classical: Ols
 
 
 class Fit(NamedTuple):
