@@ -821,7 +821,6 @@ class White(NamedTuple):
     design: Design
     exact: Exact
     difficulty: float  # as Design.difficulty, over all White's test rests on: ENVELOPE bounds it
-    lost: bool  # what the square adds is no more than rounding moves the fitted values, and under a millionth of them
     guess: bool  # the square adds nothing, which the engine has no sure way to tell
 
 
@@ -835,12 +834,8 @@ def level_hides(design: Design) -> bool:
 def whites(judged) -> list[White]:
     cases = []
     for design, exact in [*judged, *(Judged(d, Exact(d)) for d in fitted_designs(EACH))]:
-        condition, spread = design.condition, exact.white_spread()
-        rounding = np.finfo(float).eps * condition * spread * exact.n**0.5
         guess = exact.white()[0] == 1 and len(np.unique(design.x, axis=0)) > 2 and level_hides(design)
-        # Under a millionth as the engine takes the share, which is the exact one over up to the square root of 2.
-        lost = 20 * rounding > 1 and spread * float(exact.r2()) ** 0.5 > 2**-0.5 * 1e6
-        cases.append(White(design, exact, condition * max(design.spread, spread), lost, guess))
+        cases.append(White(design, exact, design.condition * max(design.spread, exact.white_spread()), guess))
     return cases
 
 
@@ -861,8 +856,7 @@ def answer(name: str, test: str, design: Design, script: dict, se: str = "classi
 
 @pytest.mark.parametrize("name", ["engine", "script"])
 def test_every_white_statistic_given_is_the_exact_one_on_the_exact_degrees_of_freedom(whites, script, name):
-    """Inside the envelope White's test is given unless its degrees of freedom would be a guess. Outside it, a square
-    that adds no more than rounding does adds nothing."""
+    """Inside the envelope White's test is given unless its degrees of freedom would be a guess."""
     wrong, seen = [], {"1 df": 0, "2 df": 0, "refused": 0}
     for case in whites:
         found, _ = answer(name, "white", case.design, script)
@@ -872,8 +866,6 @@ def test_every_white_statistic_given_is_the_exact_one_on_the_exact_degrees_of_fr
                 wrong.append((case.design.family, "refused", case.difficulty))
             continue
         adds, exact = case.exact.white()
-        if found["df"] == [1] and adds == 2 and case.lost:
-            adds, exact = 1, case.exact.white_on(1)
         exact = float(exact or 0)
         seen[f"{adds} df"] += 1
         good = found["df"] == [adds] and abs(found["statistic"] - exact) <= TOLERANCE * max(exact, 1)
@@ -1104,9 +1096,10 @@ def test_a_share_under_a_cut_of_nine_ten_millionths_is_unsure_because_its_column
 
 @pytest.mark.parametrize("name", ["engine", "script"])
 def test_a_square_that_adds_a_millionth_of_the_fitted_values_is_never_read_as_adding_nothing(script, name):
-    """Beside eight raw years' cubic, whose rounding the fit keeps, and errors 36 times the fitted values' length, that
-    rounding could itself leave more than the square adds. The test is left out, never given on 1 degree of freedom."""
-    design = dummy_beside_years(4_000, 8, 1e-7, spread=4)
+    """The errors are two million times the fitted values' length, so what rounding could leave of the square, a few
+    last digits of the outcome's length, is more than the square adds. The test is left out, never given on 1 degree of
+    freedom."""
+    design = dummy_beside_years(4_000, 8, 1e-7, spread=2.0**18)
     assert Exact(design).white()[0] == 2
     assert answer(name, "white", design, script) == (None, UNSURE["white"])
 
@@ -1135,21 +1128,34 @@ def dummy_beside_a_copy(rows: int, apart: float | None, effect: float) -> Design
     return Design("copy", y, regressors, np.arange(rows) % half, np.eye(k, k + 1, k=1), np.zeros(k), 1.0)
 
 
+def white_is_exact(name: str, design: Design, script: dict) -> None:
+    adds, exact = Exact(design).white()
+    found, why = answer(name, "white", design, script)
+    assert found, why
+    assert found["df"] == [adds] and found["statistic"] == pytest.approx(float(exact), rel=TOLERANCE)
+
+
 # Fits that keep their rounding, whose fitted values take eight values where a dummy alone would leave two.
-BARELY_MORE_THAN_TWO = [dummy_beside_a_copy(10_000, 2.0**-18, 2.0**-24), dummy_beside_years(60, 8, 5e-8)]
+BARELY_MORE_THAN_TWO = [
+    dummy_beside_a_copy(10_000, 2.0**-18, 2.0**-24),
+    dummy_beside_a_copy(10_000, 2.0**-24, 2.0**-25),
+    dummy_beside_years(60, 8, 5e-8),
+]
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
 @pytest.mark.parametrize("design", BARELY_MORE_THAN_TWO)
-def test_powers_a_fit_holds_to_three_digits_are_never_read_as_adding_nothing_for_the_rows_times_its_rounding(
+def test_powers_a_fit_that_keeps_its_rounding_is_unsure_of_are_judged_with_that_rounding_taken_out(
     script, name, design
 ):
-    """The square adds three or four ten-millionths of the fitted values' length, hundreds of times what rounding
-    leaves of it. Read as adding nothing, it left White's test beside the copy on 1 degree of freedom, 1.15 where 8.02
-    on 2 is exact, and RESET saying that neither power adds anything."""
+    """The square adds one to four ten-millionths of the fitted values' length, hundreds of times what rounding leaves
+    of it and less than the fit's own rounding allows for. Read as adding nothing, it left White's test beside the
+    copies on 1 degree of freedom, 1.15 where 8.02 on 2 is exact. The cube adds a part in a hundred million million
+    more, which no fit tells from rounding, and RESET's reason says so."""
     assert Exact(design).white()[0] == 2
-    assert answer(name, "white", design, script) == (None, UNSURE["white"])
-    assert answer(name, "reset", design, script) == (None, UNSURE["reset"])
+    white_is_exact(name, design, script)
+    found, why = answer(name, "reset", design, script)
+    assert found is None and "only one of them adds anything new, within rounding" in why
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
@@ -1158,15 +1164,47 @@ def test_a_square_three_times_the_cut_is_never_read_as_adding_nothing_beside_a_s
     script, name, apart, effect
 ):
     """On 10,000 rows, beside a condition number of 1 and of 288. With no copy the square adds 2 parts in a million
-    million, 25 times what rounding leaves: a few last digits a row on top of the fit's rounding would pass it as
-    nothing. Beside the copy it adds ten times that, and ten times as many last digits a row would pass it."""
+    million, 25 times what rounding leaves, and beside the copy ten times that, five times the cut of the fit with its
+    rounding taken out: too little to be sure of and too much to read as nothing."""
     design = dummy_beside_a_copy(10_000, apart, effect)
     assert Exact(design).white()[0] == 2
     assert answer(name, "white", design, script) == (None, UNSURE["white"])
 
 
+def years_that_explain_little(rows: int, years: int, seed: int = 1) -> Design:
+    """A raw year with its square and cube over a few years, which explain a few thousandths of the outcome."""
+    rng = np.random.default_rng(seed)
+    year = rng.integers(2010, 2010 + years, rows).astype(float)
+    middle = (year - year.mean()) / year.std()
+    y = np.round((5 + 0.05 * middle - 0.05 * middle**2 / 3 + rng.normal(size=rows) * (1 + 0.1 * middle)) * 1024) / 1024
+    x = np.column_stack([year, year**2, year**3])
+    return Design("years", y, x, np.arange(rows), np.eye(3, 4, k=1), np.zeros(3), 1.0)
+
+
 @pytest.mark.parametrize("name", ["engine", "script"])
-@pytest.mark.parametrize(("rows", "apart"), [(10_000, 2.0**-18), (4_000, 2.0**-20)])
+@pytest.mark.parametrize(("rows", "years"), [(2_000, 5), (2_000, 6), (50_000, 7)])
+def test_white_beside_a_raw_years_cubic_over_more_than_four_years_that_explains_little_is_the_exact_one(
+    script, name, rows, years
+):
+    """Over four years the fit's rounding is taken out for every number. Over more it is left in, and for it the
+    square of the fitted values, a small share of a noisy outcome, was unsure."""
+    white_is_exact(name, years_that_explain_little(rows, years), script)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize(("rows", "years"), [(20_000, 7), (100_000, 8)])
+def test_reset_beside_a_raw_years_cubic_over_more_than_four_years_that_explains_little_is_the_exact_one(
+    script, name, rows, years
+):
+    design = years_that_explain_little(rows, years)
+    adds, exact = Exact(design).reset()
+    found, why = answer(name, "reset", design, script)
+    assert found, why
+    assert adds == 2 and abs(found["classical"]["statistic"] - exact) <= TOLERANCE * max(exact, 1)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize(("rows", "apart"), [(10_000, 2.0**-18), (4_000, 2.0**-20), (10_000, 2.0**-24)])
 def test_white_on_two_fitted_values_beside_a_near_copy_has_one_degree_of_freedom(script, name, rows, apart):
     design = dummy_beside_a_copy(rows, apart, 0)
     adds, exact = Exact(design).white()

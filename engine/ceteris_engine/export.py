@@ -30,6 +30,7 @@ from .regression.estimate import mde_form, product_of
 from .regression.wald import (
     BLOCK_ROWS,
     CORRECT,
+    LEFT,
     REFIT,
     Ols,
     adds,
@@ -348,7 +349,7 @@ def estimate(run, focus, unit, held, product=()):
 
 def reset(run):
     """RESET: do the squares and cubes of the fitted values help predict the outcome?"""
-    x, refused = with_powers(run.model)
+    x, refused = with_powers(run.model, run.y.to_numpy())
     if refused:
         raise NoTest(refused)
     powers = np.eye(2, x.shape[1], k=x.shape[1] - 2)
@@ -376,7 +377,7 @@ def breusch_pagan(run):
 
 def white(run):
     """White's special form: does the error variance change with the fitted values and their square?"""
-    regressors, refused = white_regressors(run.classical)
+    regressors, refused = white_regressors(run.classical, run.y.to_numpy())
     if refused:
         raise NoTest(refused)
     return variance_test(run, "white", regressors)
@@ -492,7 +493,10 @@ def export_python(project: Project) -> str:
             pins=pins,
             versions=json.dumps(versions, indent=4),
             rule="\n\n".join(
-                [f"BLOCK_ROWS = {BLOCK_ROWS}\nCORRECT = {CORRECT}\nREFIT = {REFIT}\n", *map(inspect.getsource, _RULE)]
+                [
+                    f"BLOCK_ROWS = {BLOCK_ROWS}\nCORRECT = {CORRECT}\nLEFT = {LEFT}\nREFIT = {REFIT}\n",
+                    *map(inspect.getsource, _RULE),
+                ]
             ).strip(),
         )
     ]

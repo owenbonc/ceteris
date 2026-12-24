@@ -295,8 +295,9 @@ def test_white_is_refused_when_the_fitted_values_are_all_the_same():
 
 def test_fitted_values_that_never_vary_even_by_rounding_leave_white_and_reset_nothing_to_add():
     x = np.column_stack([np.ones(40), np.arange(40.0)])
-    fit = ols(np.tile([0.1, 0.7], 20), x, "classical", None)._replace(effects=np.zeros(2))
-    assert white_regressors(fit)[1] and with_powers(fit)[1] == NEITHER
+    y = np.tile([0.1, 0.7], 20)
+    fit = ols(y, x, "classical", None)._replace(effects=np.zeros(2))
+    assert white_regressors(fit, y)[1] and with_powers(fit, y)[1] == NEITHER
 
 
 def test_breusch_pagan_finds_nothing_in_squared_residuals_that_never_vary():
