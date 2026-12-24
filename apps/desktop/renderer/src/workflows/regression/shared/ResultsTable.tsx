@@ -366,7 +366,8 @@ export function testsUnderWideTable(row: HTMLElement | null) {
   if (!row) return;
   const step = row.closest('.step-body');
   const fit = () => {
-    const scrolled = step?.scrollTop;
+    const scrollers = [step, ...row.querySelectorAll('.panel-body')].filter((scroller) => scroller !== null);
+    const scrolled = scrollers.map((scroller) => scroller.scrollTop);
     // Measured side by side: under the table the tests free its whole width, which says nothing of the room beside them.
     delete row.dataset.stacked;
     const table = row.querySelector('.res-scroll');
@@ -374,8 +375,8 @@ export function testsUnderWideTable(row: HTMLElement | null) {
       row.style.setProperty('--beside', `${String(row.offsetHeight)}px`);
       row.dataset.stacked = '';
     }
-    // The shorter side-by-side layout pulled the step's scroll up while it was measured.
-    if (step && scrolled !== undefined) step.scrollTop = scrolled;
+    // The side-by-side layout pulled the step's scroll, and a card's own, up while it was measured.
+    for (const [i, scroller] of scrollers.entries()) scroller.scrollTop = scrolled[i] ?? 0;
   };
   fit();
   const resized = new ResizeObserver(fit);
