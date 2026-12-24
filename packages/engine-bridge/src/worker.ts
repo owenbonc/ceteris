@@ -1,4 +1,4 @@
-// The engine's module worker: boots Pyodide from app://ceteris/pyodide/ and answers each request with one JSON response.
+// The engine's module worker: boots Pyodide from app://ceteris/pyodide/ and answers each request with one JSON response, or fails as a whole (section 8).
 import { requestEnvelope, type RequestEnvelope } from '@ceteris/contracts/engine';
 import type * as Pyodide from 'pyodide';
 import { bootEngine } from './host';

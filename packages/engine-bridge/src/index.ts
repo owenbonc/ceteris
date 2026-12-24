@@ -5,7 +5,7 @@ import { EngineClient } from './client';
 export { Bridge, type OpenRequest } from './bridge';
 export { EngineError, type EngineFailure, type Restore } from './client';
 
-/** One engine worker for the app's life, booting now; the bridge masks everything it returns. */
+/** The app's one engine, booting now, on a new worker whenever one dies or is stopped; the bridge masks everything it returns. */
 export function createBridge({ restore, onWait, ...options }: Omit<ConstructorParameters<typeof EngineClient>[0], 'spawn'> & Omit<BridgeOptions, 'engine'>): Bridge {
   const engine = new EngineClient({
     restore,

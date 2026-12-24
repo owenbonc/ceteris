@@ -429,10 +429,12 @@ async function loadingWhile<T>(source: DatasetSource, load: () => Promise<T>): P
 }
 
 /** analysis.py, regenerated on every save (5.10); a project still saves when the engine can't write it. */
-async function script(project: Project): Promise<string> {
+async function script(project: Project, again = true): Promise<string> {
   try {
     return (await engine.request('exportPython', { project })).script;
   } catch (error) {
+    // Queued behind other work, it ends with that work's Stop or crash, through no fault of its own (section 8).
+    if (again && error instanceof EngineError && (error.failure.kind === 'cancelled' || error.failure.kind === 'internal')) return script(project, false);
     // Python ends a line at \r\n, \r or \n, so each line of the message is commented, or its text would run.
     const note = `Ceteris couldn't write this script: ${error instanceof Error ? error.message : String(error)}`;
     return `${note.split(/\r\n|\r|\n/).map((line) => `# ${line}`).join('\n')}\n`;

@@ -100,7 +100,9 @@ export class EngineClient {
 
   /** The user's Stop: a worker can't be interrupted mid-computation, so it is replaced, and every waiting request fails. */
   cancel(): void {
-    this.#stop(new EngineError({ kind: 'cancelled', message: 'You stopped this before the engine answered. Ask for it again when you want it: your work is kept.' }));
+    // The answer can land just before the click does; the worker that gave it is fine.
+    if (this.#pending.size === 0) return;
+    this.#stop(new EngineError({ kind: 'cancelled', message: 'You stopped this before the engine answered. To run it again, ask again, or leave this step and come back: your work is kept.' }));
     this.start();
   }
 
@@ -126,9 +128,9 @@ export class EngineClient {
         if (result.success) resolve(result.data);
         else reject(broken(`The engine's ${type} answer`, result.error, UNREAD));
       };
-      this.#ensureWorker().postMessage(message);
       this.#pending.set(id, { settle, reject });
-      if (this.#pending.size === 1) this.#watch();
+      if (this.#pending.size === 1) this.#restartWait();
+      this.#ensureWorker().postMessage(message);
     });
   }
 
@@ -140,7 +142,7 @@ export class EngineClient {
     };
     // The browser has already put what went wrong in the console.
     worker.onerror = () => {
-      this.#stop(new EngineError({ kind: 'internal', message: 'The engine stopped before it could answer. Try again: it starts afresh, and your work is kept.' }));
+      this.#stop(new EngineError({ kind: 'internal', message: 'The engine stopped before it could answer. Try again, or leave this step and come back: it starts afresh, and your work is kept.' }));
     };
     this.#worker = worker;
     return worker;
@@ -155,12 +157,11 @@ export class EngineClient {
     const pending = this.#pending.get(response.data.id);
     if (!pending) return;
     this.#pending.delete(response.data.id);
-    this.#watch();
+    this.#restartWait();
     pending.settle(response.data);
   }
 
-  /** Counts the wait afresh, from an answer or from the first request after none. */
-  #watch(): void {
+  #restartWait(): void {
     clearTimeout(this.#timer);
     this.#wait(false);
     if (this.#pending.size > 0) this.#timer = setTimeout(() => { this.#wait(true); }, WAIT_MS);
@@ -181,7 +182,7 @@ export class EngineClient {
     }
     const pending = [...this.#pending.values()];
     this.#pending.clear();
-    this.#watch();
+    this.#restartWait();
     for (const { reject } of pending) reject(error);
   }
 }

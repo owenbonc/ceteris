@@ -404,6 +404,21 @@ describe('an engine that gives no answer', () => {
     expect(seen).not.toContain('failed');
   });
 
+  it('is asked again for a save’s script after a Stop or a crash, once, so the file never holds a stopped script in place of a real one', async () => {
+    await store.actions.start({ question, dataset: null, groupId: null });
+    for (const kind of ['cancelled', 'internal'] as const) {
+      let ends = 1;
+      engine.intercept((type) => type === 'exportPython' && ends-- > 0, failing(kind));
+      await store.actions.saveProject(false);
+      expect(main.sent('project:save').at(-1)?.analysis).not.toContain('No answer.');
+    }
+    let asked = 0;
+    engine.intercept((type) => type === 'exportPython' && ++asked > 0, failing('cancelled'));
+    await store.actions.saveProject(false);
+    expect(asked).toBe(2);
+    expect(main.sent('project:save').at(-1)?.analysis).toBe('# Ceteris couldn\'t write this script: No answer.\n');
+  });
+
   it('is sent the dataset being added again too, when it was replaced while their rows were compared', async () => {
     await store.actions.start({ question, dataset: { sample: 'wage1' }, groupId: null });
     const sent: unknown[] = [];

@@ -57,6 +57,19 @@ function client(answer: Answer | null, restore = restoreNothing) {
 const ok = (request: RequestEnvelope, result: unknown) => ({ id: request.id, ok: true, result });
 const fail = (request: RequestEnvelope, kind: string) => ({ id: request.id, ok: false, error: { kind, message: `${kind} happened` } });
 
+/** How each request has ended by now: its failure, or 'waiting', so one left unanswered fails an assertion rather than a timeout. */
+async function outcomes(requests: Promise<unknown>[]): Promise<unknown[]> {
+  const ended: unknown[] = requests.map(() => 'waiting');
+  requests.forEach((request, i) => {
+    request.then(
+      (result) => { ended[i] = result; },
+      (error: unknown) => { ended[i] = (error as EngineError).failure; },
+    );
+  });
+  await new Promise((resolve) => { setImmediate(resolve); });
+  return ended;
+}
+
 describe('EngineClient', () => {
   it('matches each response to its request by id, whatever order they come back in', async () => {
     const { engine, workers } = client(null);
@@ -95,19 +108,24 @@ describe('EngineClient', () => {
   it('refuses a malformed payload before it reaches the engine, in plain words', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { engine, workers } = client((request) => ok(request, health));
-    await expect(engine.request('healthCheck', { key: { ...key, dataset: 'wage1' } })).rejects.toMatchObject({
+    await expect(engine.request('healthCheck', { key: { ...key, dataset: '61.25' } })).rejects.toMatchObject({
       failure: { kind: 'internal', message: 'Ceteris couldn’t put this to the engine, so there is no answer. The fault is in the app, not in your data, and your work is kept.' },
     });
     expect(JSON.stringify(logged.mock.calls)).toContain('dataset');
+    expect(JSON.stringify(logged.mock.calls)).not.toContain('61.25');
     expect(workers.flatMap((w) => w.sent)).toEqual([]);
   });
 
   it('fails every request in plain words when a message is no answer at all, and starts afresh', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { engine, workers } = client(null);
     const pending = [engine.request('healthCheck', { key }), engine.request('init', {})];
-    workers[0]?.reply({ id: '1', ok: 'maybe' });
-    for (const request of pending) await expect(request).rejects.toMatchObject({ failure: { kind: 'internal', message: expect.stringContaining('couldn’t read the engine’s answer') as string } });
+    workers[0]?.reply({ id: '1', ok: -61.25 });
+    const unread = { kind: 'internal', message: expect.stringContaining('couldn’t read the engine’s answer') as string };
+    expect(await outcomes(pending)).toEqual([unread, unread]);
+    expect(JSON.stringify(logged.mock.calls)).toContain('ok');
+    expect(JSON.stringify(logged.mock.calls)).not.toContain('61.25');
+    expect(workers).toHaveLength(1);
     void engine.request('init', {});
     expect(workers).toHaveLength(2);
   });
@@ -116,8 +134,10 @@ describe('EngineClient', () => {
     const { engine, workers } = client(null);
     const pending = [engine.request('healthCheck', { key }), engine.request('init', {})];
     engine.cancel();
-    for (const request of pending) await expect(request).rejects.toMatchObject({ failure: { kind: 'cancelled' } });
+    const stopped = { kind: 'cancelled', message: 'You stopped this before the engine answered. To run it again, ask again, or leave this step and come back: your work is kept.' };
+    expect(await outcomes(pending)).toEqual([stopped, stopped]);
     expect(workers.map((w) => w.terminated)).toEqual([true, false]);
+    expect(workers[1]?.sent).toEqual([]);
     void engine.request('init', {});
     expect(workers).toHaveLength(2);
     expect(workers[1]?.sent.map((r) => r.type)).toEqual(['init']);
@@ -128,11 +148,18 @@ describe('EngineClient', () => {
     const pending = [engine.request('healthCheck', { key }), engine.request('init', {})];
     workers[0]?.onerror?.({ message: 'Uncaught RuntimeError: memory access out of bounds' } as ErrorEvent);
     expect(workers[0]?.terminated).toBe(true);
-    for (const request of pending) {
-      await expect(request).rejects.toMatchObject({ failure: { kind: 'internal', message: 'The engine stopped before it could answer. Try again: it starts afresh, and your work is kept.' } });
-    }
+    const stopped = { kind: 'internal', message: 'The engine stopped before it could answer. Try again, or leave this step and come back: it starts afresh, and your work is kept.' };
+    expect(await outcomes(pending)).toEqual([stopped, stopped]);
+    expect(workers).toHaveLength(1);
     void engine.request('init', {});
     expect(workers).toHaveLength(2);
+  });
+
+  it('keeps its worker when a Stop comes just after the answer, with nothing waiting', async () => {
+    const { engine, workers } = client((request) => ok(request, health));
+    await engine.request('healthCheck', { key });
+    engine.cancel();
+    expect(workers.map((w) => w.terminated)).toEqual([false]);
   });
 
   it('leaves the new worker alone when the old one’s last messages arrive after it', async () => {
@@ -173,6 +200,18 @@ describe('EngineClient', () => {
       expect(waits).toEqual([true, false]);
       vi.advanceTimersByTime(60_000);
       expect(waits).toEqual([true, false]);
+    });
+
+    it('says nothing after an answer that came sooner', () => {
+      vi.useFakeTimers();
+      const { engine, workers, waits } = client(null);
+      void engine.request('healthCheck', { key });
+      vi.advanceTimersByTime(5_000);
+      const [request] = workers[0]?.held ?? [];
+      if (!request) throw new Error('the request should be sent');
+      workers[0]?.reply(ok(request, health));
+      vi.advanceTimersByTime(60_000);
+      expect(waits).toEqual([]);
     });
 
     it('counts from the last answer, not from a request that joins the wait', () => {

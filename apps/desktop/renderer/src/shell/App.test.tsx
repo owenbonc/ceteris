@@ -12,7 +12,6 @@ vi.mock('./Settings', () => ({
   },
 }));
 
-// The bridge the store boots, answering as each test says.
 const bridge = vi.hoisted(() => ({ onWait: (_: boolean): void => undefined, cancel: vi.fn(), request: vi.fn((_: string): Promise<unknown> => new Promise(() => undefined)) }));
 vi.mock('@ceteris/engine-bridge', async (original) => ({
   ...(await original<typeof import('@ceteris/engine-bridge')>()),

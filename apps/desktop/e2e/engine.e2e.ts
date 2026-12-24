@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { launch, openSample, type Launched } from './support';
 
-const STOPPED = 'The engine stopped before it could answer. Try again: it starts afresh, and your work is kept.';
+const STOPPED = 'The engine stopped before it could answer. Try again, or leave this step and come back: it starts afresh, and your work is kept.';
 let dir: string;
 let app: Launched;
 
