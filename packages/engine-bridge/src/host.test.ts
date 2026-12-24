@@ -601,6 +601,30 @@ describe('the engine in Pyodide', () => {
     expect(result.mde.value).toBeCloseTo(2.8 * result.mde.se, 6);
   });
 
+  it('gives Check’s studentized residuals exactly in 200,000 rows beside three huge ones', async () => {
+    const engineClient = client(noRestore);
+    let state = 1;
+    const rows = Array.from({ length: 200_000 }, (_, i) => {
+      state = (state * 48271) % 2147483647;
+      return { huge: i < 3 ? 1 : 0, y: (i < 3 ? 4.5e10 : 0) + (state % 1001) - 500 };
+    });
+    const bytes = new TextEncoder().encode(['y,huge', ...rows.map(({ y, huge }) => `${String(y)},${String(huge)}`)].join('\n'));
+    const meta = await engineClient.request('loadDataset', { name: 'huge.csv', format: 'csv', bytes });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    const spec = { outcome: 'y', regressors: ['huge'], se: 'classical' as const };
+    const { studentized } = await engineClient.request('diagnose', { key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash }, spec });
+
+    // The fit on one dummy is its two groups' means, and their sums are whole numbers a double holds.
+    const groups = [rows.slice(3), rows.slice(0, 3)].map((group) => ({ size: group.length, mean: group.reduce((sum, { y }) => sum + y, 0) / group.length }));
+    const misses = rows.map(({ y, huge }) => ({ residual: y - (groups[huge]?.mean ?? NaN), spare: 1 - 1 / (groups[huge]?.size ?? NaN) }));
+    const ssr = misses.reduce((sum, { residual }) => sum + residual ** 2, 0);
+    const worst = misses.reduce((most, { residual, spare }, i) => {
+      const exact = residual / Math.sqrt((spare * (ssr - residual ** 2 / spare)) / (rows.length - 3));
+      return Math.max(most, Math.abs((studentized[i] ?? NaN) - exact));
+    }, 0);
+    expect(worst).toBeLessThan(1e-6);
+  });
+
   it('estimates a 0/1 outcome that never varies in two of four regions, its overall F left out with the reason, and refuses their joint test', async () => {
     const engineClient = client(noRestore);
     const lines = Array.from({ length: 200 }, (_, i) => `${String(i % 4 < 2 && i % 3 === 0 ? 1 : 0)},${[1, 2, 3].map((r) => String(i % 4 === r ? 1 : 0)).join(',')}`);
@@ -619,6 +643,55 @@ describe('the engine in Pyodide', () => {
     const classical = await engineClient.request('estimate', { ...asked('classical'), focus: 'west', recipes: {} });
     expect(classical.f).toMatchObject({ df: [3, 196], hc3: { kind: 'too-little-variation', unavailable: expect.stringContaining('no overall F under HC3 SEs') as unknown } });
     await expect(engineClient.request('runTest', { ...asked('HC1'), test: { kind: 'joint', terms: regions } })).rejects.toThrow('vary too little for HC1 SEs');
+  });
+
+  it('gives 10,000 rows beside three huge ones the exact F and t, and refuses the F of a copy too near to tell', async () => {
+    const engineClient = client(noRestore);
+    /** Rows 1 to 3 are 1.5e10 above the rest. copy is times the dummy that marks them, plus 1 in the first 1,000 rows. */
+    const asked = async (times: number) => {
+      let state = 1;
+      const lines = Array.from({ length: 10_000 }, (_, i) => {
+        state = (state * 48271) % 2147483647;
+        const huge = i < 3 ? 1 : 0;
+        return `${String(1.5e10 * huge + (state % 1001) - 500)},${String(huge)},${String(times * huge + (i < 1000 ? 1 : 0))}`;
+      });
+      const bytes = new TextEncoder().encode(['y,huge,copy', ...lines].join('\n'));
+      const meta = await engineClient.request('loadDataset', { name: 'huge.csv', format: 'csv', bytes });
+      const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+      const spec = { outcome: 'y', regressors: ['huge', 'copy'], se: 'HC1' as const };
+      return { key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash }, spec, smallSample: false };
+    };
+    const near = await asked(8);
+    const { coefs } = await engineClient.request('estimate', { ...near, focus: 'copy', recipes: {} });
+    const joint = async (terms: string[]) => (await engineClient.request('runTest', { ...near, test: { kind: 'joint', terms } })).statistic;
+    // Exact rational arithmetic on the same numbers (engine/tests/regression/exact.py) gives these. A fit that isn't
+    // refined is up to 5e-6 off in Pyodide, and right natively.
+    expect(Math.abs((coefs.find((c) => c.term === 'copy')?.t ?? NaN) + 1.1117553374961286)).toBeLessThan(1e-6);
+    expect(Math.abs((await joint(['copy'])) - 1.2359999304511309)).toBeLessThan(1e-6);
+    expect(Math.abs((await joint(['huge', 'copy'])) / 6030575527010254 - 1)).toBeLessThan(1e-6);
+
+    await expect(engineClient.request('runTest', { ...(await asked(2 ** 20)), test: { kind: 'joint', terms: ['copy'] } })).rejects.toThrow('vary too little for HC1 SEs');
+  });
+
+  it('gives 10,000 rows whose first eight vary a thousand times more the exact t and F of two near copies', async () => {
+    const engineClient = client(noRestore);
+    let state = 19;
+    const lines = Array.from({ length: 10_000 }, (_, i) => {
+      state = (state * 48271) % 2147483647;
+      const loud = i < 8 ? 1 : 0;
+      return `${String(((state % 1001) - 500) * (loud ? 1000 : 1))},${String(loud)},${String(loud + (i >= 8 && i < 28 ? 2 ** -21 : 0))}`;
+    });
+    const bytes = new TextEncoder().encode(['y,loud,copy', ...lines].join('\n'));
+    const meta = await engineClient.request('loadDataset', { name: 'loud.csv', format: 'csv', bytes });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    const spec = { outcome: 'y', regressors: ['loud', 'copy'], se: 'HC1' as const };
+    const asked = { key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash }, spec, smallSample: false };
+    const { coefs } = await engineClient.request('estimate', { ...asked, focus: 'copy', recipes: {} });
+    const joint = async (terms: string[]) => (await engineClient.request('runTest', { ...asked, test: { kind: 'joint', terms } })).statistic;
+    // Exact rational arithmetic on the same numbers (engine/tests/regression/exact.py) gives these.
+    expect(Math.abs((coefs.find((c) => c.term === 'copy')?.t ?? NaN) - 0.4304132530009049)).toBeLessThan(1e-5);
+    expect(Math.abs((await joint(['copy'])) - 0.18525556835882095)).toBeLessThan(1e-5);
+    expect(Math.abs((await joint(['loud', 'copy'])) - 0.27916965814763967)).toBeLessThan(1e-5);
   });
 
   describe('a recorded test the data can’t give under the small-sample rule (section 8, rule 10)', () => {

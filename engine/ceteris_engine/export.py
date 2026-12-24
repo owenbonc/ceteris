@@ -1,8 +1,9 @@
 """The runnable Python script every project exports (5.10): analysis.py in the project file (5.11).
 
-The script reuses the engine's semantics in plain pandas and statsmodels, without importing ceteris_engine, so it runs
-without the app. It holds the project's recipes and specs, never a fitted number: it reaches the file through the
-renderer, where rule 5 forbids hidden numbers.
+The script carries the engine's own least squares (regression/wald.py) and what takes the rounding out of its residuals
+(regression/diagnose.py), and repeats the rest of its semantics in plain pandas, scipy and statsmodels, without
+importing ceteris_engine, so it runs without the app. It holds the project's recipes and specs, never a fitted number:
+it reaches the file through the renderer, where rule 5 forbids hidden numbers.
 
 Every value from the project reaches the script's text through _literal or _comment, except a filter's comparison,
 checked against the engine's own: the script is run and shared, and its names, labels and notes come from datasets and
@@ -26,10 +27,30 @@ import statsmodels
 from . import EngineError
 from .clean import _OPS
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
+from .regression.diagnose import CORRECT, REFIT, _corrected, _missed, _plotted
 from .regression.estimate import mde_form, product_of
-from .regression.wald import no_f, orthonormal, wald_f, with_powers
+from .regression.wald import (
+    BLOCK_ROWS,
+    Ols,
+    adds,
+    combined,
+    in_blocks,
+    lm_statistic,
+    no_f,
+    ols,
+    orthonormal,
+    powers_of_fitted,
+    refined,
+    scored,
+    sound,
+    wald_f,
+    white_regressors,
+    with_powers,
+)
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
+_RULE = [in_blocks, orthonormal, Ols, refined, ols, scored, combined, sound, wald_f, adds, powers_of_fitted]
+_RULE += [with_powers, white_regressors, lm_statistic, no_f, _missed, _corrected, _plotted]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
 
@@ -50,8 +71,10 @@ $title
 import platform
 import warnings
 from io import BytesIO
+from math import sumprod
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -61,7 +84,6 @@ import statsmodels
 import statsmodels.api as sm
 from scipy import stats
 from scipy.linalg import solve_triangular
-from statsmodels.stats.diagnostic import het_breuschpagan
 from statsmodels.stats.stattools import jarque_bera
 
 PINNED = $versions
@@ -149,16 +171,7 @@ def dummy(frame, columns, values):
     return hit.astype(float).where(frame[columns].notna().all(axis=1))
 
 
-def ols(y, x, se, groups):
-    """OLS under one SE type, with t and F reference distributions under every type, as Stata and Wooldridge use."""
-    results = sm.OLS(y, x).fit(
-        cov_type="nonrobust" if se == "classical" else se,
-        cov_kwds={"groups": groups} if se == "cluster" else None,
-        use_t=True,
-    )
-    # For wald, which tests under the same SEs.
-    results.se, results.groups = se, groups
-    return results
+$rule
 
 
 def fit(frame, outcome, regressors, se, cluster=None, exclude=(), small_sample=False):
@@ -170,7 +183,7 @@ def fit(frame, outcome, regressors, se, cluster=None, exclude=(), small_sample=F
     y = rows[outcome].astype(float)
     x = sm.add_constant(rows[regressors].astype(float), has_constant="add")
     groups = pd.factorize(rows[cluster])[0] if cluster else None
-    model = ols(y, x, se, groups)
+    classical = ols(y.to_numpy(), x.to_numpy(), "classical", None)
     return SimpleNamespace(
         frame=frame,
         y=y,
@@ -179,37 +192,29 @@ def fit(frame, outcome, regressors, se, cluster=None, exclude=(), small_sample=F
         cluster=cluster,
         groups=groups,
         lost={name: int(kept[name].isna().sum()) for name in names},
-        model=model,
-        classical=model if se == "classical" else ols(y, x, "classical", None),
+        model=classical._replace(se=se, groups=groups),
+        classical=classical,
         # Once an estimand has a model under 250 observations, the conclusion follows HC3 (Long and Ervin 2000), except
         # beside cluster SEs: HC3 ignores the grouping.
-        hc3=ols(y, x, "HC3", None) if se != "cluster" and small_sample else None,
+        hc3=classical._replace(se="HC3") if se != "cluster" and small_sample else None,
     )
-
-
-def df(results):
-    """The t and F tests' denominator degrees of freedom: the number of clusters less one under cluster SEs."""
-    return int(getattr(results, "df_resid_inference", results.df_resid))
-
-
-$rule
 
 
 class NoTest(Exception):
     """A test the data can't give, saying why."""
 
 
-def wald_if_any(results, matrix, values=None):
-    """The Wald F that matrix @ coefficients equal values (zeros when None), under results' SEs, or None when the data
+def wald_if_any(fit, matrix, values=None):
+    """The Wald F that matrix @ coefficients equal values (zeros when None), under fit's SEs, or None when the data
     can't give it."""
-    f = wald_f(results.model.endog, results.model.exog, results.se, results.groups, matrix, values)
-    return None if f is None else {"statistic": f, "p": float(stats.f.sf(f, len(matrix), df(results)))}
+    f = wald_f(fit, matrix, values)
+    return None if f is None else {"statistic": f, "p": float(stats.f.sf(f, len(matrix), fit.df))}
 
 
-def wald(results, matrix, values=None, test="joint"):
-    f = wald_if_any(results, matrix, values)
+def wald(fit, matrix, values=None, test="joint"):
+    f = wald_if_any(fit, matrix, values)
     if f is None:
-        raise NoTest(no_f(test, results.se))
+        raise NoTest(no_f(test, fit.se))
     return f
 
 
@@ -218,14 +223,13 @@ def overall_f(run):
     none."""
     slopes = np.eye(run.x.shape[1])[1:]
 
-    def under(results):
-        reason = {"kind": "too-little-variation", "unavailable": no_f("overall", results.se)}
-        return wald_if_any(results, slopes) or reason
+    def under(fit):
+        return wald_if_any(fit, slopes) or {"kind": "too-little-variation", "unavailable": no_f("overall", fit.se)}
 
     overall = under(run.model)
     if "unavailable" in overall:
         return overall
-    f = {"stat": overall["statistic"], "p": overall["p"], "df": [len(slopes), df(run.model)]}
+    f = {"stat": overall["statistic"], "p": overall["p"], "df": [len(slopes), run.model.df]}
     f["robust"] = run.se != "classical"
     f["classical"] = under(run.classical)
     if run.hc3 is not None:
@@ -233,13 +237,16 @@ def overall_f(run):
     return f
 
 
-def column(results, term):
-    return {
-        "se": float(results.bse[term]),
-        "t": float(results.tvalues[term]),
-        "p": float(results.pvalues[term]),
-        "ci": results.conf_int().loc[term].tolist(),
-    }
+def two_sided(t, df):
+    return 2 * stats.t.sf(np.abs(t), df)
+
+
+def columns(fit):
+    """Each coefficient's SE, t, p and confidence interval under fit's SEs."""
+    estimates, ses = combined(fit, np.eye(fit.x.shape[1]))
+    t, half = estimates / ses, stats.t.isf(0.05 / 2, fit.df) * ses
+    rows = zip(ses, t, two_sided(t, fit.df), estimates - half, estimates + half, strict=True)
+    return [{"se": float(se), "t": float(t), "p": float(p), "ci": [float(a), float(b)]} for se, t, p, a, b in rows]
 
 
 def conclusion(result):
@@ -262,13 +269,13 @@ def mde(run, focus, unit, held):
     plus each held term's times factor * prod(mean(v) ** k), the means over the run's rows. The effect the model
     has an 80 percent chance to detect at 5 percent, in the units of the result's reading: log points of the outcome
     when its percentage is too large for a number."""
-    results = run.model if run.hc3 is None else run.hc3
     means = {v: float(run.frame.loc[run.x.index, v].mean()) for _, _, powers in held for v in powers}
     weights = pd.Series(0, index=run.x.columns, dtype=float)
     weights[focus] = 1
     for term, factor, powers in held:
         weights[term] += factor * np.prod([means[v] ** k for v, k in powers.items()])
-    se = float(np.squeeze(results.t_test(weights.to_numpy()[None, :]).sd))
+    _, (se,) = combined(run.model if run.hc3 is None else run.hc3, weights.to_numpy()[None, :])
+    se = float(se)
     detectable = 2.8 * se
     too_large = unit == "percent" and detectable > np.log(np.finfo(float).max / 100)
     if too_large:
@@ -289,25 +296,26 @@ def estimate(run, focus, unit, held, product=()):
     """The coefficient table, the 0/1 regressors, R-squared, the overall F and the minimum detectable effect. product:
     the two variables the variable of interest is the product of. When both are 0/1 and in the model, its coefficient
     is the extra gap: how much one's gap differs between the other's groups, in the outcome's units."""
+    estimates, _ = combined(run.model, np.eye(run.x.shape[1]))
+    classical, hc3 = columns(run.classical), None if run.hc3 is None else columns(run.hc3)
     coefs = []
-    for term in run.x.columns:
-        coef = {"term": term, "estimate": float(run.model.params[term]), **column(run.model, term)}
-        coef["classicalSe"] = float(run.classical.bse[term])
-        if run.hc3 is not None:
-            coef["hc3"] = column(run.hc3, term)
+    for i, (term, column) in enumerate(zip(run.x.columns, columns(run.model), strict=True)):
+        coef = {"term": term, "estimate": float(estimates[i]), **column, "classicalSe": classical[i]["se"]}
+        if hc3 is not None:
+            coef["hc3"] = hc3[i]
         # A robustness row under another SE type is judged by its own p, not by the HC3 the conclusion follows.
         coef["conclusion"] = {**conclusion(coef), "ownSignificant": coef["p"] < 0.05}
         coefs.append(coef)
     binary = [t for t in run.x.columns if set(run.x[t].unique()) == {0, 1}]
     gap = {"term": focus, "of": product[1], "at": product[0]} if product and set(product) <= set(binary) else None
     result = {
-        "n": int(run.model.nobs),
-        "df": df(run.model),
+        "n": len(run.y),
+        "df": run.model.df,
         "rowsLost": run.lost,
         "coefs": coefs,
         "binary": binary,
-        "r2": float(run.model.rsquared),
-        "adjR2": float(run.model.rsquared_adj),
+        "r2": run.model.r2,
+        "adjR2": run.model.adjusted_r2,
         "f": overall_f(run),
         "seType": run.se,
         # The difference between two percentage gaps is no one percentage.
@@ -322,35 +330,43 @@ def estimate(run, focus, unit, held, product=()):
 
 def reset(run):
     """RESET: do the squares and cubes of the fitted values help predict the outcome?"""
-    x, refused = with_powers(run.y.to_numpy(), run.x.to_numpy())
+    x, refused = with_powers(run.model)
     if refused:
         raise NoTest(refused)
     powers = np.eye(2, x.shape[1], k=x.shape[1] - 2)
-    model = ols(run.y, x, run.se, run.groups)
-    result = {"test": "reset", **wald(model, powers, test="reset"), "df": [2, df(model)]}
-    result["classical"] = wald(ols(run.y, x, "classical", None), powers, test="reset")
+    classical = ols(run.y.to_numpy(), x, "classical", None)
+    model = classical._replace(se=run.se, groups=run.groups)
+    result = {"test": "reset", **wald(model, powers, test="reset"), "df": [2, model.df]}
+    result["classical"] = wald(classical, powers, test="reset")
     if run.hc3 is not None:
-        result["hc3"] = wald(ols(run.y, x, "HC3", None), powers, test="reset")
+        result["hc3"] = wald(classical._replace(se="HC3"), powers, test="reset")
     return result
 
 
+def variance_test(run, test, regressors):
+    """Do these regressors explain the squared residuals? The LM form, n times the auxiliary R-squared."""
+    (statistic, refused), df = lm_statistic(run.classical, regressors), regressors.shape[1] - 1
+    if refused:
+        raise NoTest(refused)
+    return {"test": test, "statistic": statistic, "df": [df], "p": float(stats.chi2.sf(statistic, df))}
+
+
 def breusch_pagan(run):
-    """Does the error variance change with the regressors? The LM form, n times the auxiliary R-squared."""
-    statistic, p, _, _ = het_breuschpagan(run.classical.resid, run.x)
-    return {"test": "breuschPagan", "statistic": float(statistic), "df": [run.x.shape[1] - 1], "p": float(p)}
+    """Does the error variance change with the regressors?"""
+    return variance_test(run, "breuschPagan", run.classical.x)
 
 
 def white(run):
-    """White's special form: Breusch-Pagan's regression on the fitted values and their square."""
-    fitted = run.classical.fittedvalues
-    regressors = np.column_stack([np.ones(len(fitted)), fitted, fitted**2])
-    statistic, p, _, _ = het_breuschpagan(run.classical.resid, regressors)
-    return {"test": "white", "statistic": float(statistic), "df": [2], "p": float(p)}
+    """White's special form: does the error variance change with the fitted values and their square?"""
+    regressors, refused = white_regressors(run.classical)
+    if refused:
+        raise NoTest(refused)
+    return variance_test(run, "white", regressors)
 
 
 def normality(run):
     """Jarque-Bera: are the residuals' skewness and kurtosis those of a normal distribution?"""
-    statistic, p, _, _ = jarque_bera(run.classical.resid)
+    statistic, p, _, _ = jarque_bera(_plotted(run.classical, run.y.to_numpy()).residuals)
     return {"test": "jarqueBera", "statistic": float(statistic), "df": [2], "p": float(p)}
 
 
@@ -367,7 +383,7 @@ def matrix(run, restrictions):
 def f_test(run, test, restrictions):
     """A Wald F test of the restrictions together, under the model's SEs, with the classical and HC3 versions."""
     rows, values = matrix(run, restrictions)
-    result = {"test": test, **wald(run.model, rows, values), "df": [len(restrictions), df(run.model)]}
+    result = {"test": test, **wald(run.model, rows, values), "df": [len(restrictions), run.model.df]}
     if run.hc3 is not None:
         result["hc3"] = wald(run.hc3, rows, values)
     result["classical"] = wald(run.classical, rows, values)
@@ -388,15 +404,16 @@ def linear(run, combination, value, direction=None):
     """A t test that the weighted sum of coefficients equals value, with the one-sided p in the expected direction."""
     rows, values = matrix(run, [(combination, value)])
 
-    def t(results, one_sided):
-        test = results.t_test((rows, values))
-        result = {"statistic": float(np.squeeze(test.tvalue)), "p": float(test.pvalue)}
+    def t(fit, one_sided):
+        (estimate,), (se,) = combined(fit, rows)
+        statistic = (estimate - values[0]) / se
+        result = {"statistic": float(statistic), "p": float(two_sided(statistic, fit.df))}
         if one_sided and direction is not None:
             tail = stats.t.sf if direction == "+" else stats.t.cdf
-            result["oneSidedP"] = float(tail(result["statistic"], df(results)))
+            result["oneSidedP"] = float(tail(statistic, fit.df))
         return result
 
-    result = {"test": "linear", **t(run.model, True), "df": [df(run.model)], "classical": t(run.classical, False)}
+    result = {"test": "linear", **t(run.model, True), "df": [run.model.df], "classical": t(run.classical, False)}
     if run.hc3 is not None:
         result["hc3"] = t(run.hc3, True)
     return result
@@ -434,7 +451,7 @@ def show(name, record):
 
 
 def export_python(project: Project) -> str:
-    """A pandas and statsmodels script that rebuilds each run's pipeline and terms from their snapshots and
+    """A Python script that rebuilds each run's pipeline and terms from their snapshots and
     re-estimates every run, pinned to the library versions the app uses."""
     versions = {"python": platform.python_version()} | {name: lib.__version__ for name, lib in _LIBRARIES.items()}
     pins = " ".join(f"{name}=={version}" for name, version in versions.items() if name != "python")
@@ -446,7 +463,9 @@ def export_python(project: Project) -> str:
             python=versions["python"],
             pins=pins,
             versions=json.dumps(versions, indent=4),
-            rule="\n\n".join(map(inspect.getsource, (orthonormal, wald_f, with_powers, no_f))).strip(),
+            rule="\n\n".join(
+                [f"BLOCK_ROWS = {BLOCK_ROWS}\nCORRECT = {CORRECT}\nREFIT = {REFIT}\n", *map(inspect.getsource, _RULE)]
+            ).strip(),
         )
     ]
     loaded: dict[str, str] = {}

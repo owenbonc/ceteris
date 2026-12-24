@@ -12,8 +12,8 @@ from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.stats.stattools import jarque_bera
 
 from ceteris_engine import EngineError
-from ceteris_engine.regression import diagnose as diagnose_module
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
+from ceteris_engine.regression.wald import ols, white_regressors, with_powers
 
 HPRICE = ["lotsize", "sqrft", "bdrms"]
 
@@ -259,6 +259,54 @@ def test_whites_special_form_matches_its_auxiliary_regression_and_wooldridge_exa
     printed(result["p"], ".178")
 
 
+def test_white_on_one_dummy_is_breusch_pagan_with_one_degree_of_freedom(wage1):
+    """The fitted values take two values, so their square adds nothing to them."""
+    model = {"outcome": "wage", "regressors": ["female"], "se": "HC1"}
+    white, pagan = (diagnostic_test(wage1, model, kind, small_sample=False) for kind in ("white", "breuschPagan"))
+    assert white["df"] == pagan["df"] == [1]
+    close([white["statistic"], white["p"]], [pagan["statistic"], pagan["p"]])
+    fit = native(wage1, "wage", ["female"], "classical")
+    lm, p, _, _ = het_breuschpagan(fit.resid, fit.model.exog)
+    close([white["statistic"], white["p"]], [lm, p])
+
+
+def test_white_on_three_fitted_values_keeps_two_degrees_of_freedom():
+    frame = region_dummies()
+    frame = frame[frame.d3 == 0]
+    model = {"outcome": "y", "regressors": ["d1", "d2"], "se": "HC1"}
+    result = diagnostic_test(frame, model, "white", small_sample=False)
+    # Three groups' fitted values and their square span what the groups' dummies do.
+    pagan = diagnostic_test(frame, model, "breuschPagan", small_sample=False)
+    assert result["df"] == [2]
+    close([result["statistic"], result["p"]], [pagan["statistic"], pagan["p"]])
+
+
+def test_white_is_refused_when_the_fitted_values_are_all_the_same():
+    frame = pd.DataFrame({"x": np.tile([0.0, 0.0, 1.0, 1.0], 20), "y": np.tile([0.1, 0.7, 0.2, 0.6], 20)})
+    with pytest.raises(EngineError) as raised:
+        diagnostic_test(frame, {"outcome": "y", "regressors": ["x"], "se": "HC1"}, "white", small_sample=False)
+    assert raised.value.kind == "no-test"
+    assert raised.value.message == (
+        "White's test asks whether the squared residuals change with the fitted values. Here the fitted values are all "
+        "the same, within rounding, so there is nothing to compare. That isn't a fault in the model."
+    )
+
+
+def test_fitted_values_that_never_vary_even_by_rounding_leave_white_and_reset_nothing_to_add():
+    x = np.column_stack([np.ones(40), np.arange(40.0)])
+    fit = ols(np.tile([0.1, 0.7], 20), x, "classical", None)._replace(effects=np.zeros(2))
+    assert white_regressors(fit)[1] and with_powers(fit)[1] == NEITHER
+
+
+def test_breusch_pagan_finds_nothing_in_squared_residuals_that_never_vary():
+    """Every residual is 0.3 or -0.3, so what varies in their squares is rounding."""
+    frame = pd.DataFrame({"x": np.repeat(np.arange(40.0), 2), "y": np.tile([0.1, 0.7], 40)})
+    result = diagnostic_test(
+        frame, {"outcome": "y", "regressors": ["x"], "se": "HC1"}, "breuschPagan", small_sample=False
+    )
+    assert (result["statistic"], result["p"]) == (0, 1)
+
+
 def test_jarque_bera_matches_native_statsmodels(wage):
     result = diagnostic_test(wage, spec(), "jarqueBera", small_sample=False)
     statistic, p, _, _ = jarque_bera(native(wage, "lwage", EXAMPLE_76, "classical").resid)
@@ -366,39 +414,76 @@ def test_diagnose_gives_check_the_plots_and_vifs_of_native_statsmodels(wage):
     json.dumps(result, allow_nan=False)
 
 
+@pytest.mark.parametrize("typo", [1e2, 1e6, 1e8])
+def test_a_far_out_rows_studentized_residual_is_the_t_of_a_dummy_for_it(typo):
+    """Beside a row this far out the other rows' residuals are lost in a difference of two sums of squares."""
+    rng = np.random.default_rng(3)
+    frame = pd.DataFrame({"x": rng.normal(size=60), "only": 0.0})
+    frame["y"] = frame.x + rng.normal(size=60)
+    frame.loc[7, ["y", "only"]] = [typo, 1.0]
+    result = diagnose(frame, {"outcome": "y", "regressors": ["x"], "se": "HC1"})
+    t = native(frame, "y", ["x", "only"], "classical").tvalues["only"]
+    assert result["studentized"][7] == pytest.approx(t, rel=1e-6)
+
+
 @pytest.mark.parametrize("check", ["diagnose", "reset", "breuschPagan", "white", "jarqueBera"])
 def test_check_refuses_a_term_one_row_alone_identifies_as_estimate_does(wage, check):
     frame = wage.assign(only=0.0)
     frame.loc[5, "only"] = 1.0
     model = {"outcome": "lwage", "regressors": ["educ", "only"], "se": "HC1"}
-    with pytest.raises(EngineError, match=r"The model fits row 5 exactly \(leverage 1\): only can't be estimated"):
+    with pytest.raises(EngineError, match=r"The model fits row 6 exactly \(leverage 1\): only can't be estimated"):
         diagnose(frame, model) if check == "diagnose" else diagnostic_test(frame, model, check, small_sample=False)
 
 
-def test_regressors_equal_to_a_relative_1e_9_have_an_infinite_vif_and_are_refused_as_collinear():
-    rng = np.random.default_rng(5)
-    a = rng.normal(size=100)
-    frame = pd.DataFrame(
-        {"a": a, "b": a + 1e-9 * rng.normal(size=100), "c": rng.normal(size=100), "y": rng.normal(size=100)}
-    )
-    model = {"outcome": "y", "regressors": ["c", "a", "b"], "se": "HC1"}
-    exog = np.column_stack([np.ones(100), frame.c, frame.a, frame.b])
-    assert np.isinf([variance_inflation_factor(exog, i) for i in (2, 3)]).all()
+def exact_but_for(*rows: int, n: int = 12) -> tuple[pd.DataFrame, dict]:
+    """An outcome that is 2 + 3x everywhere but in rows, on whole numbers, so no value is rounded."""
+    x = np.arange(n) * 1.0
+    y = 2 + 3 * x
+    y[list(rows)] += 5
+    return pd.DataFrame({"y": y, "x": x}), {"outcome": "y", "regressors": ["x"], "se": "HC1"}
+
+
+NEEDS = "Check's plots and tables need each row's residual in standard deviations estimated without that row. "
+
+
+def no_influence(frame: pd.DataFrame, model: dict) -> str:
     with pytest.raises(EngineError) as raised:
         diagnose(frame, model)
-    assert (raised.value.kind, raised.value.fields["terms"]) == ("collinear", ["a", "b"])
-    assert raised.value.message.startswith("Perfectly collinear: a and b.")
+    assert raised.value.kind == "no-test"
+    return raised.value.message
 
 
-@pytest.mark.parametrize("names", [["a", "b", "c", "d"], ["d", "c", "b", "a"], ["x1", "x9", "x5", "x3"]])
-def test_a_lone_infinite_vif_is_named_with_the_first_of_its_tied_nearest_partners_in_the_models_order(
-    monkeypatch, names
-):
-    """A VIF infinite for one term alone, beside two tied for the next largest, stands in for rounding's edge cases."""
-    rng = np.random.default_rng(9)
-    frame = pd.DataFrame({name: rng.normal(size=60) for name in [*names, "y"]})
-    vifs = {1: 5.0, 2: np.inf, 3: 1.0, 4: 5.0}
-    monkeypatch.setattr(diagnose_module, "variance_inflation_factor", lambda exog, i: vifs[i])
-    with pytest.raises(EngineError) as raised:
-        diagnose(frame, {"outcome": "y", "regressors": names, "se": "HC1"})
-    assert raised.value.fields["terms"] == names[:2]
+def test_a_row_without_which_the_model_fits_exactly_is_refused_by_the_number_the_app_gives_it():
+    frame, model = exact_but_for(7)
+    reason = (
+        f"{NEEDS}Without {{}} the model fits every other row exactly, within rounding, so there is no such standard "
+        "deviation."
+    )
+    assert no_influence(frame, model) == reason.format("row 8")
+    # A row keeps its number in the original file.
+    frame.index = [*range(7), *range(1499, 1504)]
+    assert no_influence(frame, model) == reason.format("row 1,500")
+    pair = frame.assign(pair=0.0)
+    pair.iloc[[7, 9], 2] = 1.0
+    both = no_influence(pair, model | {"regressors": ["x", "pair"]})
+    assert both == reason.format("any one of rows 1,500 and 1,502")
+
+
+def test_a_row_without_which_rounding_hides_the_misfit_is_never_said_to_leave_an_exact_fit():
+    frame, model = exact_but_for(7)
+    frame["y"] += 1e-10 * np.random.default_rng(1).normal(size=len(frame))
+    assert no_influence(frame, model) == (
+        f"{NEEDS}Without row 8, rounding leaves it unsure how far the model is from fitting every other row exactly, "
+        "so that standard deviation would be a guess."
+    )
+
+
+def test_with_one_degree_of_freedom_the_model_fits_exactly_without_any_row():
+    rng = np.random.default_rng(3)
+    frame = pd.DataFrame(rng.normal(size=(5, 3)), columns=["y", "a", "b"])
+    model = {"outcome": "y", "regressors": ["a", "b"], "se": "classical"}
+    assert no_influence(frame[:4], model) == (
+        f"{NEEDS}The model has 3 coefficients and 4 rows, so without any one row it fits the others exactly, and there "
+        "is no such standard deviation."
+    )
+    assert np.isfinite(diagnose(frame, model)["studentized"]).all()

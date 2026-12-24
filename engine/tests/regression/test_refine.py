@@ -47,6 +47,16 @@ def test_a_joint_test_is_a_wald_f_under_the_models_se_type_with_the_classical_f_
     json.dumps(result, allow_nan=False)
 
 
+def test_a_joint_test_can_hold_the_intercept_to_a_value(wage):
+    restrictions = [
+        {"combination": combination(("const", 1)), "value": 0.5},
+        {"combination": combination(("const", 1), ("educ", 12)), "value": 1.2},
+    ]
+    result = restriction_test(wage, spec(), {"kind": "restrictions", "restrictions": restrictions}, small_sample=False)
+    reference = native(wage, "lwage", EXAMPLE_76, "HC1").f_test("Intercept = 0.5, Intercept + 12 * educ = 1.2")
+    close([result["statistic"], result["p"]], [float(np.squeeze(reference.fvalue)), float(reference.pvalue)])
+
+
 def pay(unit: float) -> pd.DataFrame:
     """500 people in 50 firms, their salary, in thousands times unit, about 60 thousand."""
     rng = np.random.default_rng(1)
@@ -586,6 +596,21 @@ def test_the_quadratic_reads_at_a_chosen_value_and_carries_hc3_in_a_small_sample
     half = stats.t.ppf(0.975, hc3.df_resid) * se
     close(result["turningPoint"]["hc3"]["se"], se)
     close(result["turningPoint"]["hc3"]["ci"], [-b1 / (2 * b2) - half, -b1 / (2 * b2) + half])
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_a_square_with_a_coefficient_of_zero_has_an_undefined_turning_point_rather_than_an_error():
+    """The app then refuses the answer as one holding an undefined number (section 8)."""
+    points = []
+    for a in range(-6, 7):
+        for b in range(-6, 7):
+            frame = pd.DataFrame({"x": [-1.0, 1, -1, 1, 0, 0], "y": [a + 1.0, -a, a - 1, -a, b, -b]})
+            frame["xsq"] = frame.x**2
+            request = {"kind": "quadratic", "term": "x", "square": "xsq"}
+            model = spec(regressors=["x", "xsq"], outcome="y")
+            points.append(helper(frame, model, request, recipes=[], columns={}, small_sample=False)["turningPoint"])
+    undefined = [point for point in points if not np.isfinite(point["estimate"])]
+    assert undefined and not np.isfinite([point["se"] for point in undefined]).any()
 
 
 def test_a_square_that_isnt_the_terms_square_is_refused(wage1):
