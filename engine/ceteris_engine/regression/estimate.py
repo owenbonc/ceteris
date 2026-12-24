@@ -114,9 +114,10 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
         )
     y = endog.to_numpy()
     first = ols(y, exog.to_numpy(), "classical", None)
-    # Rounding beside near copies can leave a perfect fit a residual, or a leverage of 1 short of it. A fit that is
-    # perfect already is refused as it is: its exact product would only say so again.
-    classical = first if _perfect(first) else settled(first, y)
+    # Rounding beside near copies can leave a perfect fit a residual or take a real one away, and so with a leverage
+    # of 1. A perfect fit whose rounding is under the cut too is refused as it is, without the exact product.
+    plain = _perfect(first) and first.rounding**2 <= EXACT_FIT * first.length**2
+    classical = first if plain else settled(first, y)
     exact = classical.exact
     if exact.any():
         identified = {term for terms in _collinear(exog[~exact]) for term in terms}

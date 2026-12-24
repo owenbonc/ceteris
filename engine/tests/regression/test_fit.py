@@ -488,11 +488,30 @@ def test_a_row_fitted_exactly_behind_near_copies_is_refused_whatever_rounding_le
 
 def test_a_fit_that_is_perfect_as_first_computed_is_refused_without_the_exact_product(monkeypatch):
     """A rescale of the outcome among the regressors: on a million rows the product would take a minute to say so."""
-    monkeypatch.setattr("ceteris_engine.regression.wald.missed", None)
+    monkeypatch.setattr("ceteris_engine.regression.wald.missed", lambda *_: pytest.fail("the exact product was taken"))
     x, y = np.random.default_rng(0).normal(size=(2, 50))
     frame = pd.DataFrame({"x0": x, "x1": 3 * y + 1, "y": y})
     with pytest.raises(EngineError, match="fit y exactly"):
         estimate(frame, spec(["x0", "x1"], "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+
+
+def test_a_row_fitted_exactly_is_named_though_the_fit_is_perfect_too():
+    y = np.random.default_rng(0).normal(size=50)
+    frame = pd.DataFrame({"x0": (np.arange(50) == 0).astype(float), "x1": 3 * y + 1, "y": y})
+    with pytest.raises(EngineError, match=r"fits row 1 exactly \(leverage 1\)"):
+        estimate(frame, spec(["x0", "x1"], "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+
+
+def test_a_fit_that_only_rounding_made_perfect_behind_near_copies_is_estimated():
+    """Four rows whose share left is 5.4e-10, which the fit as first computed can lose whole to its rounding."""
+    b = np.array([0.8564453125, 0.2392578125, 1.1708984375, -0.0029296875])
+    a, y = np.array([-5.0, 5, 3, 3]), b + 2.0**-13 * (np.arange(4) == 0)
+    design = Design("", y, np.column_stack([a, a + 2.0**-37 * b]), np.arange(4), np.eye(3), np.zeros(3), 1.0)
+    frame, regressors = framed(design)
+    result = estimate(frame, spec(regressors, "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+    left = float(1 - Exact(design).r2())
+    assert left == pytest.approx(5.4e-10, rel=1e-2)
+    assert 1 - result["r2"] == pytest.approx(left, rel=TOLERANCE, abs=0)
 
 
 def test_a_tiny_r_squared_is_the_exact_one():
