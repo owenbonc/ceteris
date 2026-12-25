@@ -251,10 +251,14 @@ def stated(values: np.ndarray, powers: np.ndarray) -> np.ndarray:
 
 def raised(factors: list[float], means: dict[str, float], powers: dict[str, int]) -> float:
     """The product of factors and of each mean to its power, undefined where that is too close to zero for a double to
-    hold in full. It is kept apart from its power of two, since a product on the way can leave a double's range."""
+    hold in full, or a mean of 0 is divided by. It is kept apart from its power of two, since a product on the way can
+    leave a double's range."""
     found, power = 1.0, 0
-    for number in [*factors, *(means[name] for name, times in powers.items() for _ in range(times))]:
+    raises = [(means[name], 1 if times > 0 else -1) for name, times in powers.items() for _ in range(abs(times))]
+    for number, sign in [*((factor, 1) for factor in factors), *raises]:
         part, two = frexp(number)
+        if sign < 0:
+            part, two = 1 / part if part else float("nan"), -two
         found, more = frexp(found * part)
         power += two + more
     return float(stated(found, power))

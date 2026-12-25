@@ -43,7 +43,8 @@ type SummaryResult = dict[str, Any]
 type EstimateResult = dict[str, Any]
 type TestResult = dict[str, Any]  # conclusion: {significant, borderline}, the verdict at 5 percent (rule 10)
 # Every reading: {estimate, se, ci, hc3?: {se, ci}}, with unavailable in place of an se and ci the data can't give. A
-# quadratic with no turning point has {unavailable} in its place, and no sharePast (5.5)
+# combination of coefficients has t and p beside each se, and a conclusion as a coefficient does. A quadratic with no
+# turning point has {unavailable} in its place, and no sharePast (5.5)
 type HelperResult = dict[str, Any]
 type DiagnoseResult = dict[str, Any]
 

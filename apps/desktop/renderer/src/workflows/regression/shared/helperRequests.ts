@@ -1,6 +1,7 @@
 // Which interpretation helpers a model has (5.5), read from its terms' recipes and the loaded columns' recipes now (5.1):
 // the engine computes each, and the bridge withholds those that use the variable of interest until the look.
-import type { ColumnRecipe, HelperRequest, ModelSpec, RunView, TermRecipe } from '@ceteris/contracts';
+import type { ColumnRecipe, Dataset, HelperRequest, ModelSpec, Project, Run, RunView, TermRecipe } from '@ceteris/contracts';
+import { columnRecipes, frameOf } from '@ceteris/project';
 
 /** A frame name's recipe: a term built in Model, else a loaded column's (by frame name). */
 export const recipeIn = (name: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): TermRecipe | ColumnRecipe | undefined =>
@@ -14,32 +15,44 @@ function factorsOf(term: string, recipes: TermRecipe[], loaded: Record<string, C
   return recipe.kind === 'power' ? Array.from({ length: recipe.params.power }, () => factors).flat() : factors;
 }
 
-/** The model's other terms that multiply all name is made of, each with what it multiplies it by. */
-const builtOn = (name: string, regressors: string[], recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>) =>
-  regressors.flatMap((term) => {
-    if (term === name) return [];
-    const times = factorsOf(term, recipes, loaded);
-    for (const factor of factorsOf(name, recipes, loaded)) {
-      const at = times.indexOf(factor);
-      if (at < 0) return [];
-      times.splice(at, 1);
-    }
-    return [{ term, times }];
-  });
+/** Whether a product of these factors holds every one of parts, as often as parts does. */
+const holds = (factors: string[], parts: string[]) => parts.every((part) => factors.filter((f) => f === part).length >= parts.filter((p) => p === part).length);
+
+/** The model's other terms that move with name, as the engine's built_from finds them (5.5): those that hold all it is made of, a log of that, or its level when name is a log. */
+function builtOn(name: string, regressors: string[], recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): string[] {
+  const insideLog = (term: string) => {
+    const recipe = recipeIn(term, recipes, loaded);
+    return recipe?.kind === 'log' ? recipe.inputs[0] : null;
+  };
+  const level = insideLog(name);
+  const made = factorsOf(level ?? name, recipes, loaded);
+  const moves = (term: string, within: string[]): boolean => {
+    const factors = factorsOf(term, recipes, loaded);
+    if (factors.includes(name) || holds(factors, made)) return true;
+    return factors.some((factor) => {
+      const inside = within.includes(factor) ? null : insideLog(factor);
+      return inside !== null && moves(inside, [...within, factor]);
+    });
+  };
+  return regressors.filter((term) => term !== name && moves(term, []));
+}
+
+/** Whether other terms of a run move with its variable of interest, so its reading is of another size than its coefficient (5.7). */
+export function readBeyondCoefficient(project: Project, dataset: Dataset, run: Run, focus: string): boolean {
+  const { clean, terms } = frameOf(project, dataset, run);
+  return builtOn(focus, run.spec.regressors, terms, columnRecipes(dataset.meta.columns, clean)).length > 0;
+}
 
 /** The one square or product that holds all of name's effect beside name itself, so its helper reads it (5.5), or null. */
 function readFrom(name: string, regressors: string[], recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): string | null {
   const [only, ...more] = builtOn(name, regressors, recipes, loaded);
-  if (!only || more.length > 0) return null;
-  const recipe = recipeIn(only.term, recipes, loaded);
-  if (recipe?.kind === 'power') return recipe.inputs[0] === name && recipe.params.power === 2 ? only.term : null;
+  if (only === undefined || more.length > 0) return null;
+  const recipe = recipeIn(only, recipes, loaded);
+  if (recipe?.kind === 'power') return recipe.inputs[0] === name && recipe.params.power === 2 ? only : null;
   if (recipe?.kind !== 'interaction' || !recipe.inputs.includes(name)) return null;
-  return recipe.inputs.some((other) => other !== name && regressors.includes(other)) ? only.term : null;
+  // A power's or a product's own mean isn't the one the means of what it is made of give, which the averages are read at.
+  return recipe.inputs.some((other) => other !== name && regressors.includes(other) && factorsOf(other, recipes, loaded).length === 1) ? only : null;
 }
-
-/** The variables that are 0 where name's own coefficient is its effect, when the model has terms built from it that no helper reads (5.7). */
-export const readWhereZero = (name: string, regressors: string[], recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): string[] =>
-  readFrom(name, regressors, recipes, loaded) !== null ? [] : [...new Set(builtOn(name, regressors, recipes, loaded).flatMap((b) => b.times))];
 
 /**
  * loaded: the loaded columns' recipes now, by frame name (columnRecipes); a loaded column reads exactly as the same
@@ -66,7 +79,7 @@ export function helperRequests(
     if (recipe?.kind === 'interaction' && other !== undefined) {
       const [first, second] = name === gap?.term ? [gap.of, gap.at] : other === focus ? [other, input] : [input, other];
       if (reads(first, name)) requests.push({ kind: 'interaction', term: first, by: second, interaction: name });
-      else if (reads(second, name)) requests.push({ kind: 'interaction', term: second, by: first, interaction: name });
+      else if (inModel.has(second) && reads(second, name)) requests.push({ kind: 'interaction', term: second, by: first, interaction: name });
     }
   }
   // One more of a term means nothing while another moves with it, or for a square or a product that isn't of interest.
@@ -74,7 +87,10 @@ export function helperRequests(
   const logs = spec.regressors.filter(
     (term) => (isLog(term) || isLog(spec.outcome)) && builtOn(term, spec.regressors, recipes, loaded).length === 0 && (!compound(term) || term === focus) && term !== gap?.term,
   );
-  return [...(gap ? [{ kind: 'gap' as const, term: gap.term }] : []), ...logs.map((term): HelperRequest => ({ kind: 'logs', term })), ...requests];
+  // No one helper reads all of its effect, so it is read at the averages, an extra gap too (5.7).
+  const averaged = builtOn(focus, spec.regressors, recipes, loaded).length > 0 && readFrom(focus, spec.regressors, recipes, loaded) === null;
+  const whole: HelperRequest[] = averaged ? [{ kind: 'average', term: focus }] : gap ? [{ kind: 'gap', term: gap.term }] : [];
+  return [...whole, ...logs.map((term): HelperRequest => ({ kind: 'logs', term })), ...requests];
 }
 
 /** binary: the run's 0/1 regressors, as the engine found them (RunView.binary). An interaction with a 0/1 variable reads at 0 and at 1, not at its mean, a value no row has (5.7). */

@@ -305,7 +305,8 @@ test('a model with classical SEs has no toggle for them on Result or Model', asy
 });
 
 for (const [name, lines, shown, product] of [
-  ['interaction', 3, [named('wage'), X, named('smsa'), named('smsa')], { of: ['educ', 'smsa'], name: 'schooling_by_metropolitan_area', focus: X }],
+  // Each effect has its own verdict, said at its own value.
+  ['interaction', 3, [named('wage'), X, named('smsa'), named('smsa'), named('smsa'), named('smsa')], { of: ['educ', 'smsa'], name: 'schooling_by_metropolitan_area', focus: X }],
   ['gap', 4, [named('trade'), named('trade'), Y, named('smsa'), named('smsa')], { of: ['smsa', 'trade'], name: 'metropolitan_by_trade', focus: 'metropolitan_by_trade' }],
 ] as const)
   test(`the headline of a model read at two values (${name}) stays within ${String(lines)} lines, its names whole in their tooltips`, async () => {

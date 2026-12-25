@@ -635,7 +635,8 @@ describe('the engine in Pyodide', () => {
     if ('unavailable' in result.mde) throw new Error(result.mde.unavailable);
     expect(result.mde.unit).toBe('level');
     expect(Number.isFinite(Math.expm1(result.mde.value))).toBe(false);
-    expect(result.mde.value).toBeCloseTo(2.8 * result.mde.se, 6);
+    // t(0.975) + t(0.80) at 397 degrees of freedom, as native scipy gives them.
+    expect(result.mde.value / result.mde.se).toBeCloseTo(2.80848499137, 10);
   });
 
   it('gives Check’s studentized residuals exactly in 200,000 rows beside three huge ones', async () => {
@@ -752,7 +753,15 @@ describe('the engine in Pyodide', () => {
       kind: 'quadratic',
       form: 'level',
       at: 1,
-      marginal: { estimate: expect.closeTo(0.25, 10) as unknown, se: expect.any(Number) as unknown, ci: expect.any(Array) as unknown, hc3: expect.any(Object) as unknown },
+      marginal: {
+        estimate: expect.closeTo(0.25, 10) as unknown,
+        se: expect.any(Number) as unknown,
+        t: expect.any(Number) as unknown,
+        p: expect.any(Number) as unknown,
+        ci: expect.any(Array) as unknown,
+        hc3: expect.any(Object) as unknown,
+        conclusion: { significant: true, borderline: false },
+      },
       turningPoint: { unavailable: 'There is no turning point, because the coefficient on xsq is 0: the effect of x is the same at every value of x.' },
     });
   });

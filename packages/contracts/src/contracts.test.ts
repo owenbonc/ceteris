@@ -267,7 +267,7 @@ describe('engine messages', () => {
     adjR2: 0.4525,
     f: { stat: 55.25, p: 1e-60, df: [5, 520], robust: true },
     seType: 'HC1',
-    mde: { value: 2.8 * 0.00741, se: 0.0074, unit: 'level' },
+    mde: { value: 0.0208, se: 0.0074, unit: 'level' },
   };
 
   it('accepts a full estimate and rejects one with a missing number', () => {
@@ -332,11 +332,17 @@ describe('engine messages', () => {
 
   it('takes a helper’s reading with its estimate alone when its SE can’t be given', () => {
     const none = { unavailable: 'The data can’t give this SE.' };
-    const errors = { se: 0.004, ci: [0.01, 0.03] };
+    const errors = { se: 0.004, t: 5, p: 0.0001, ci: [0.01, 0.03] };
+    const conclusion = { significant: true, borderline: false };
     const takes = (effect: unknown) => helperResult.safeParse({ kind: 'logs', form: 'log-level', effect }).success;
-    expect(takes({ estimate: 0.02, ...errors })).toBe(true);
-    expect(takes({ estimate: 0.02, ...errors, hc3: errors })).toBe(true);
+    expect(takes({ estimate: 0.02, ...errors, conclusion })).toBe(true);
+    expect(takes({ estimate: 0.02, ...errors, conclusion, hc3: errors })).toBe(true);
     expect(takes({ estimate: 0.02, ...errors, hc3: none })).toBe(true);
+    // A combination of coefficients has a conclusion exactly when every SE it rests on is given (rule 10).
+    expect(takes({ estimate: 0.02, ...errors })).toBe(false);
+    expect(takes({ estimate: 0.02, ...errors, conclusion, hc3: none })).toBe(false);
+    expect(takes({ estimate: 0.02, ...none, conclusion })).toBe(false);
+    expect(takes({ estimate: 0.02, se: 0.004, ci: [0.01, 0.03], conclusion })).toBe(false);
     expect(takes({ estimate: 0.02, ...none })).toBe(true);
     expect(takes({ estimate: 0.02, ...none, hc3: none })).toBe(true);
     expect(takes({ estimate: 0.02, ...errors, ...none })).toBe(false);
@@ -349,7 +355,8 @@ describe('engine messages', () => {
   it('takes a quadratic’s turning point with the share of rows past it, or why there is none, and its marginal effect either way', () => {
     const reading = { estimate: 0.02, se: 0.004, ci: [0.01, 0.03] };
     const none = { unavailable: 'The coefficient on expersq is 0.' };
-    const takes = (rest: object) => helperResult.safeParse({ kind: 'quadratic', form: 'level', at: 17.02, marginal: reading, ...rest }).success;
+    const marginal = { ...reading, t: 5, p: 0.0001, conclusion: { significant: true, borderline: false } };
+    const takes = (rest: object) => helperResult.safeParse({ kind: 'quadratic', form: 'level', at: 17.02, marginal, ...rest }).success;
     expect(takes({ turningPoint: reading, sharePast: 0.4 })).toBe(true);
     expect(takes({ turningPoint: { estimate: 24.4, ...none }, sharePast: 0.4 })).toBe(true);
     expect(takes({ turningPoint: none })).toBe(true);

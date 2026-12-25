@@ -289,8 +289,9 @@ def test_an_interactions_effect_is_left_without_an_se_only_at_the_value_whose_gr
     request = {"kind": "interaction", "term": "female", "by": "married", "interaction": "both", "at": [0, 1]}
     never, varies = helped(cells(figures, names), names, request, LOG)["effects"]
     assert never == only(0.5) | {"at": 0, "exact": only(100 * np.expm1(0.5))}
-    for reading in (varies, varies["exact"]):
-        assert reading["se"] > 0 and reading["hc3"].keys() == {"se", "ci"}
+    for reading, column in ((varies, {"se", "t", "p", "ci"}), (varies["exact"], {"se", "ci"})):
+        assert reading["se"] > 0 and reading["hc3"].keys() == column
+    assert "conclusion" in varies
 
 
 def balanced(values: dict[tuple, float], names: list[str]) -> pd.DataFrame:

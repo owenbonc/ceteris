@@ -4,6 +4,7 @@ import type { ColumnRecipe, ModelSpec, NoSe, RunView, TermRecipe } from '@ceteri
 import { recipeIn } from './helperRequests';
 import { listed } from './hypothesis';
 import { gapBetween, perStep, stepOf } from './helpers';
+import { formatValue } from '../../../ui/format';
 import { formats, type Precision } from './ResultsTable';
 
 export type MdeNames = {
@@ -32,6 +33,10 @@ export function mdeNames(spec: Pick<ModelSpec, 'outcome'>, focus: string, recipe
 /** What a reading adds where the percentage is too large for a number (5.7). */
 export const rescaleHint = (focus: string) => `Rescale ${focus} (for example per 100) to read this as a percentage.`;
 
+/** "at the average exper (17.02) and the share of female (0.479)": a dummy's mean is the share of rows where it is 1. */
+export const atMeans = (at: Record<string, number>, dummies: ReadonlySet<string>, format = formatValue) =>
+  `at ${listed(Object.entries(at).map(([name, mean]) => `${dummies.has(name) ? 'the share of' : 'the average'} ${name} (${format(mean)})`))}`;
+
 /** "about 2.07% of wage per one more educ, at the average exper (17.02)": at the means the engine read it at. */
 export function mdeReading(mde: Exclude<RunView['mde'], NoSe>, names: MdeNames, precision: Precision): string {
   const f = formats(precision);
@@ -44,8 +49,6 @@ export function mdeReading(mde: Exclude<RunView['mde'], NoSe>, names: MdeNames, 
     elasticity: `an elasticity of ${v}: a 1% rise in ${focusLevel} goes with a ${f.percent(mde.value)}% change in ${outcomeLevel}`,
     perPercent: `${v} of ${outcome} per 1% more ${focusLevel}`,
   }[mde.unit];
-  // A dummy's mean is the share of rows where it is 1.
-  const at = Object.entries(mde.at ?? {}).map(([name, mean]) => `${dummies.includes(name) ? 'the share of' : 'the average'} ${name} (${f.value(mean)})`);
-  const whole = at.length === 0 ? reading : `${reading}, at ${listed(at)}`;
+  const whole = mde.at ? `${reading}, ${atMeans(mde.at, new Set(dummies), f.value)}` : reading;
   return mde.percentTooLarge ? `${whole}. ${rescaleHint(focus)}` : whole;
 }

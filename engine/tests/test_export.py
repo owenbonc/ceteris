@@ -35,16 +35,17 @@ WORDS = {"reading", "hypothesis", "terms"}
 # creates the sentinel file.
 TOUCH = "__import__('pathlib').Path('pwned').touch()"
 PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
-# The numbers the generator writes itself, beyond the project's, the pinned versions and its counters: the small-sample
-# rule and its citation, the encodings, datetime64, the powers RESET adds, the MDE's factor, power, size and percent,
-# the conclusion's 5 percent level, the leverage that is 1 within rounding, the rows to a block of its QR, the rounding
-# a fit is settled from, the leverage that counts in it and the rows to a block of its exact product, the most an F may
-# carry (HC2 and HC3 have their own), how close that keeps it, up to how much of it and on how many rows and terms, the
-# envelopes it is always given in, how far above rounding a power adds something, up to where squared residuals vary by
-# rounding alone, how small a share of them that must be and the level it is refused from, a missing-value code, the
-# significant digits a double is sure of, and the 4 significant figures it prints.
-GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "15", "25", "64", "80", "100", "250", "1252", "2000", "2.8"}
-GENERATOR |= {"0.05"}
+# The numbers the generator writes itself, beyond the project's, the pinned versions and its counters: the
+# small-sample rule and its citation, the encodings, datetime64, the powers RESET adds, the MDE's quantiles, their
+# tails, power, size and percent, an effect per 1 percent, the conclusion's 5 percent level, the leverage that is 1
+# within rounding, the rows to a block of its QR, the rounding a fit is settled from, the leverage that counts in it
+# and the rows to a block of its exact product, the most an F may carry (HC2 and HC3 have their own), how close that
+# keeps it, up to how much of it and on how many rows and terms, the envelopes it is always given in, how far above
+# rounding a power adds something, up to where squared residuals vary by rounding alone, how small a share of them
+# that must be and the level it is refused from, a missing-value code, the significant digits a double is sure of, and
+# the 4 significant figures it prints.
+GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "15", "25", "64", "80", "100", "250", "1252", "2000"}
+GENERATOR |= {"0.05", "0.975", "0.025", "0.80", "0.2", "0.01"}
 GENERATOR |= {"1e-8", "1e-08", "1e-6", "1e-5", "50", "150", "2e-7", "2e-6", "5e5", "5e6", "8e8", "9e7", "9e9"}
 GENERATOR |= {"2.2e-9", "1e7", "1e5", "2e-5", "1.4e-3", "999999", "0.001", "4096"}
 # UTF-16, x86, ISO 8601, midnight, and the longest whole number and the digits of one that travel as text.
@@ -700,6 +701,51 @@ def test_an_extra_gap_and_a_percentage_too_large_for_a_number_rerun_as_the_engin
     assert "gap" not in rerun[rate]["result"] and "percentTooLarge" not in rerun[gap]["result"]["mde"]
     done = subprocess.run([sys.executable, "-I", "analysis.py"], cwd=tmp_path, capture_output=True, text=True)
     assert "both is the extra gap: married = 1 against married = 0, at female = 1 against female = 0" in done.stdout
+
+
+def test_the_variable_of_interests_effect_at_the_mean_reruns_as_the_app_reads_it(tmp_path, wooldridge_data):
+    """Beside a square, at 0 and at 1 of a 0/1 variable, at the averages of several terms, and alone (5.7)."""
+    f = Fixture(tmp_path)
+    data = f.dataset("wage1.csv", "csv", wooldridge_data("wage1").head(200).to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "educ"}, small_sample=True)
+    terms = [
+        {"id": "s", "name": "educsq", "kind": "power", "inputs": ["educ"], "params": {"power": 2}},
+        {"id": "f", "name": "educ_female", "kind": "interaction", "inputs": ["educ", "female"], "params": {}},
+        {"id": "t", "name": "educ_tenure", "kind": "interaction", "inputs": ["educ", "tenure"], "params": {}},
+        {"id": "u", "name": "tenuresq", "kind": "power", "inputs": ["tenure"], "params": {"power": 2}},
+        {"id": "v", "name": "educ_tenuresq", "kind": "interaction", "inputs": ["educ", "tenuresq"], "params": {}},
+        {"id": "l", "name": "lexper", "kind": "log", "inputs": ["exper"], "params": {"dropNonPositive": False}},
+    ]
+    square = {"kind": "quadratic", "term": "educ", "square": "educsq"}
+    dummy = {"kind": "interaction", "term": "educ", "by": "female", "interaction": "educ_female", "at": [0, 1]}
+    asked = {}
+    for built, request in (
+        (["educsq"], square),
+        (["educ_female"], dummy),
+        (["educsq", "educ_female", "educ_tenure"], {"kind": "average", "term": "educ"}),
+        (["educ_tenuresq", "tenuresq"], {"kind": "average", "term": "educ"}),
+        ([], None),
+    ):
+        for outcome in ("wage", "lwage"):
+            spec = {"outcome": outcome, "regressors": ["educ", "female", "tenure", *built], "se": "HC1"}
+            run = f.run(thread, "educ", spec, terms=terms)
+            key = {"dataset": data, "pipeline": run["pipelineHash"], "recipes": run["recipeHash"]}
+            payload = {"key": key, "spec": spec, "recipes": f.recipes(data, []), "smallSample": True}
+            asked[run["id"]] = ask("helper", payload | {"helper": request}) if request else {"effects": []}
+    # A log beside its level: what moves with it is a column of the data, built from nothing.
+    spec = {"outcome": "wage", "regressors": ["lexper", "exper"], "se": "HC1"}
+    beside = f.run(f.thread(data, {"term": "l"}, small_sample=True), "lexper", spec, terms=terms)["id"]
+    check(f)
+    _, rerun = f.rerun()
+    assert rerun[beside]["effects"][0]["at"].keys() == {"exper"}
+    for run_id, app in asked.items():
+        effects = app.get("effects", [app.get("marginal", app.get("effect"))])
+        assert len(rerun[run_id]["effects"]) == len(effects)
+        for script, effect in zip(rerun[run_id]["effects"], effects, strict=True):
+            same(script, {key: value for key, value in effect.items() if key not in ("at", "exact")}, run_id)
+    shown = printed(f)
+    assert "educ's effect at female = 1: " in shown and "educ's effect at educ = " in shown
+    assert "Smallest detectable effect of educ: " in shown
 
 
 def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path):
