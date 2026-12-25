@@ -177,7 +177,7 @@ test('with lwage, a square reads the exact percentage change at the mean of educ
 test('with a square and an interaction of educ, the size, its verdict, its row and the detectable effect are all of the effect at the averages (5.7)', async () => {
   test.setTimeout(180_000);
   const terms = [recipe('fe', 'educ_female', 'interaction', ['educ', 'female']), recipe('sq', 'educ_sq', 'power', ['educ'])];
-  const { headline } = await readResult(await seed('averages', spec(['educ', 'female', 'educ_female', 'educ_sq', 'exper']), terms, 'educ'), false);
+  const { headline } = await readResult(await seed('averages', spec(['educ', 'female', 'educ_female', 'educ_sq', 'exper']), terms, 'educ'));
   await shoot('averages');
   // Native statsmodels: the combination is 0.0984 (SE 0.0079, t = 12.40), and educ's own coefficient −0.0087 with p = 0.787.
   const means = 'at the share of female (0.479) and the average educ (12.563)';
