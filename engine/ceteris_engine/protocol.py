@@ -113,7 +113,6 @@ def handle(request: Any) -> dict[str, Any]:
 
 
 def _fault(request_id: str, error: Exception) -> dict[str, Any]:
-    """An error the code didn't expect, for the app's console."""
     return {"id": request_id, "ok": False, "error": {"kind": "internal", "fault": _place(error)}}
 
 

@@ -169,6 +169,9 @@ describe('EngineClient', () => {
     const refused = engine.request('loadDataset', { name: 'wages.csv', format: 'csv', bytes: new Uint8Array([1]) });
     expect(await outcomes([refused])).toEqual([{ kind: 'unreadable-file', message }]);
     expect(logged.mock.calls).toHaveLength(1);
+    const { engine: other } = client((request) => fail(request, 'unreadable-file'));
+    await expect(other.request('loadDataset', { name: 'wages.csv', format: 'csv', bytes: new Uint8Array([1]) })).rejects.toThrow('happened');
+    expect(logged.mock.calls).toHaveLength(1);
     expect(logged.mock.lastCall?.join(' ')).toContain('ParserError\n  File "io.py", line 50');
   });
 

@@ -150,13 +150,21 @@ def test_a_file_that_is_not_that_format_is_refused_by_name_with_the_parsers_deta
     assert "Ana Secret" not in fault
 
 
-@pytest.mark.parametrize(("module", "step"), [(io.pd, "read_csv"), (io, "column_meta")])
-def test_a_file_too_large_for_the_engines_memory_is_refused_by_name_as_too_large(monkeypatch, module, step):
+@pytest.mark.parametrize(
+    ("module", "step", "error"),
+    [
+        (io.pd, "read_csv", MemoryError("Unable to allocate 288. MiB")),
+        # How pandas' C tokenizer reports it.
+        (io.pd, "read_csv", pd.errors.ParserError("Error tokenizing data. C error: out of memory")),
+        (io, "column_meta", MemoryError()),
+    ],
+)
+def test_a_file_too_large_for_the_engines_memory_is_refused_by_name_as_too_large(monkeypatch, module, step, error):
     def out_of_memory(*_, **__):
-        raise MemoryError("Unable to allocate 288. MiB")
+        raise error
 
     monkeypatch.setattr(module, step, out_of_memory)
-    data = f"wage\n{step}\n".encode()
+    data = f"wage\n{step} {error}\n".encode()
     assert ask("loadDataset", {"name": "wages.csv", "format": "csv"}, data)["error"] == {
         "kind": "unreadable-file",
         "message": "wages.csv is too large for the engine's memory. Try a file with fewer rows or columns.",

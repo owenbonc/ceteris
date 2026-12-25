@@ -2,12 +2,11 @@
 // that comes back shows its last answer at once while the same request runs again (stale-while-revalidate).
 import type { CleanBlock, FrameKey, TermRecipe } from '@ceteris/contracts';
 import { wentUnanswered, type OpenRequest } from '@ceteris/engine-bridge';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { engine, plainMessage } from '../../state';
 
 type Payload<T extends OpenRequest> = Parameters<typeof engine.request<T>>[1];
 type Result<T extends OpenRequest> = Awaited<ReturnType<typeof engine.request<T>>>;
-/** unanswered: the request got no answer at all, so asking again can give one (section 8). */
 export type Failure = { message: string; unanswered: boolean };
 export const failureOf = (error: unknown): Failure => ({ message: plainMessage(error), unanswered: wentUnanswered(error) });
 export type Answer<T> = { data: T | null; error: Failure | null };
@@ -17,9 +16,9 @@ const unanswered = new Set<() => void>();
 export function askAgain(): void {
   for (const ask of [...unanswered]) ask();
 }
-/** Has askAgain call again while the failure on screen is that of a request that got no answer. */
 export function useAskedAgain(failure: Failure | null, again: () => void): void {
-  useEffect(() => {
+  // Before paint, so the button never shows before its press would ask.
+  useLayoutEffect(() => {
     if (!failure?.unanswered) return;
     unanswered.add(again);
     return () => {

@@ -52,7 +52,8 @@ export function Summary({ dataset: hash }: { dataset: string }) {
     frame.data && shownPair && numbers.includes(shownPair.x) && numbers.includes(shownPair.y) ? { key: frame.data.key, columns: [], correlate: [shownPair.y, shownPair.x], scatter: [[shownPair.x, shownPair.y]] } : null,
   );
   if (!session || !dataset) return null;
-  const error = frame.error ?? stats.error ?? table.error ?? scatter.error;
+  const errors = [frame, stats, table, scatter].flatMap((asked) => asked.error ?? []);
+  const error = errors.find((e) => e.unanswered) ?? errors[0];
   const firstEstimand = session.project.threads.find((t) => t.dataset === hash);
   const summaryOf = (name: string) => stats.data?.columns.find((c) => c.name === name);
   return (

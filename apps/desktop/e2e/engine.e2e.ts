@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launch, openFile, openSample, type Launched } from './support';
+import { launch, openSample, type Launched } from './support';
 
 const STOPPED = 'The engine stopped before it could answer. Try again, or leave this step and come back: it starts afresh, and your work is kept.';
 let dir: string;
@@ -30,6 +30,14 @@ const stall = (page: Page, ms = Infinity) =>
       for (const end = Date.now() + (time ?? Infinity); Date.now() < end; );
     });
   }, Number.isFinite(ms) ? ms : null);
+/** Starts a project on file from the start screen, its file dialog answering with file. */
+async function attach({ ceteris, page }: Launched, file: string): Promise<void> {
+  await ceteris.evaluate(({ dialog }, target) => {
+    Object.assign(dialog, { showOpenDialog: () => Promise.resolve({ canceled: false, filePaths: [target] }) });
+  }, file);
+  await page.getByRole('button', { name: /^Attach a dataset/ }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+}
 const toClean = (page: Page) => page.getByRole('button', { name: /^Next/ }).click();
 const health = (page: Page) => page.getByText('0 missing values');
 
@@ -81,9 +89,8 @@ for (const [how, breaks] of [
   });
 
 test('a file whose reading stops the engine is named as the cause, with no advice to try it again, and the next file loads', async () => {
-  const { ceteris, page } = app;
-  await expect(page.getByRole('main')).toBeVisible({ timeout: 60_000 });
-  await openFile(ceteris, path.join(import.meta.dirname, '../../../engine/tests/fixtures/stray-cell.xlsx'));
+  const { page } = app;
+  await attach(app, path.join(import.meta.dirname, '../../../engine/tests/fixtures/stray-cell.xlsx'));
   await expect(page.getByText('The engine stopped while reading stray-cell.xlsx, which is probably too large for it, or damaged.')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText(/Try again|it starts afresh/)).toHaveCount(0);
   await openSample(app, 'wage1');

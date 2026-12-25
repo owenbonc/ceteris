@@ -62,7 +62,9 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
       // A page that lands after scrolling on is still kept; one for a frame no longer shown is dropped.
       engine.request('rows', { key: frame, offset: page * PAGE, limit: PAGE, ...(positions && { positions }) }).then(
         ({ positions, values }) => {
-          if (shownFrame.current === asking) setPages((held) => new Map(held).set(page, { positions, values }));
+          if (shownFrame.current !== asking) return;
+          setError(null);
+          setPages((held) => new Map(held).set(page, { positions, values }));
         },
         (failure: unknown) => {
           if (shownFrame.current !== asking) return;

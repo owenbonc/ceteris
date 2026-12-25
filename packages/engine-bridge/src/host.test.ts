@@ -149,6 +149,13 @@ describe('the engine in Pyodide', () => {
     expect(workers).toHaveLength(2);
   });
 
+  it('ends on a file that stopped it with an error that holds none of Python’s words, which can quote the file', async () => {
+    vi.spyOn(py, 'toPy').mockImplementationOnce(() => { throw new RangeError('no room for Ana Secret'); });
+    const ended: unknown = await engine.handle({ id: '1', type: 'loadDataset', payload: { name: 'wages.csv', format: 'csv', bytes: csv } }, () => undefined).catch((error: unknown) => error);
+    expect(ended).toEqual(new Error('Reading a file stopped the engine: RangeError'));
+    expect((ended as Error).cause).toBeUndefined();
+  });
+
   it('loads a bundled sample whose hash is the SHA-256 of the bytes it returns', async () => {
     const { meta, bytes } = await client(noRestore).request('loadSample', { name: 'wage1' });
     expect(meta).toMatchObject({ name: 'WAGE1', format: 'sample', rows: 526 });

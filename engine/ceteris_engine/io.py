@@ -56,6 +56,9 @@ def read_file(data: bytes, fmt: FileFormat, name: str = "This file") -> Table:
     except pd.errors.EmptyDataError:
         raise EngineError("unreadable-file", f"{empty} is empty.") from None
     except Exception as error:  # any parser failure on the user's bytes means the file can't be read
+        # pandas' C tokenizer reports running out of memory as an error of the file's.
+        if isinstance(error, pd.errors.ParserError) and "out of memory" in str(error):
+            raise MemoryError from error
         label = _LABELS[fmt]
         raise EngineError(
             "unreadable-file", f"{name} can't be read as {label}. It may be damaged, or not {label} at all."

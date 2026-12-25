@@ -38,6 +38,8 @@ vi.mock('../../state', () => ({
   engine: {
     request(type: string, payload: Record<string, unknown>) {
       store.requests.push({ type, payload });
+      if (said.held.includes(type)) return new Promise(() => undefined);
+      if (said.faults(type, payload)) return Promise.reject(new EngineError({ kind: 'internal', message: `A fault in ${type}.` }));
       if (said.unanswered.includes(type)) return Promise.reject(new EngineError({ kind: 'stopped', message: `No answer to ${type}.` }));
       return Promise.resolve(answer(type, payload));
     },
@@ -55,14 +57,14 @@ const WAGE = ['wage', 'lwage', 'educ'];
 let columns = WAGE;
 // What the stand-in engine answers beside its defaults: a health report, and how many categories each column has.
 const healthy = { missing: [], codes: [], duplicates: { count: 0, rows: [], handled: false }, constant: [], created: [] };
-const said = { health: null as unknown, categories: 0, text: [] as string[], unanswered: [] as string[] };
+const said = { health: null as unknown, categories: 0, text: [] as string[], unanswered: [] as string[], faults: (_type: string, _payload: Record<string, unknown>) => false, rows: 3, held: [] as string[] };
 
 function answer(type: string, payload: Record<string, unknown>): unknown {
   const key = { dataset: hash, pipeline: 'b'.repeat(64), recipes: 'c'.repeat(64) };
   switch (type) {
     case 'applyPipeline':
       return {
-        meta: { name: 'wage1.csv', format: 'csv', rows: 3, hash, columns: columns.map((name) => ({ name: columnName(name, payload.clean as CleanBlock[]), kind: said.text.includes(name) ? 'text' : 'numeric' })) },
+        meta: { name: 'wage1.csv', format: 'csv', rows: said.rows, hash, columns: columns.map((name) => ({ name: columnName(name, payload.clean as CleanBlock[]), kind: said.text.includes(name) ? 'text' : 'numeric' })) },
         pipelineHash: key.pipeline,
         recipeHash: key.recipes,
         effects: (payload.clean as CleanBlock[]).filter((b) => b.enabled).map((b) => ({ block: b.id, dropped: 1, changed: 0, kept: 2 })),
@@ -136,6 +138,9 @@ beforeEach(() => {
   said.categories = 0;
   said.text = [];
   said.unanswered = [];
+  said.faults = () => false;
+  said.rows = 3;
+  said.held = [];
   columns = WAGE;
   for (const action of Object.values(store.actions)) action.mockReset();
   for (const action of [store.actions.setColumnType, store.actions.setColumnRecipe, store.actions.changeClean, store.actions.reach, store.actions.setSource, store.actions.describeColumn, store.actions.newEstimand, store.actions.retireTip, store.actions.setSettings]) {
@@ -168,6 +173,49 @@ describe('a step whose engine gave no answer (section 8)', () => {
     });
     if (Step === Clean) expect(await screen.findByText(/0 duplicate rows/)).toBeTruthy();
     if (Step !== Summary) await waitFor(() => { expect(screen.getAllByText('3.24')).not.toHaveLength(0); });
+  });
+});
+
+describe('a step the engine failed', () => {
+  test('offers no Try again for a fault, which would repeat', async () => {
+    open([]);
+    said.faults = (type) => type === 'applyPipeline';
+    show(<Data dataset={hash} />);
+    expect(await screen.findByText('A fault in applyPipeline.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  test('shows what got no answer first, so a fault beside it never hides Try again', async () => {
+    open([]);
+    // The statistics fault; the correlation table gets no answer.
+    said.faults = (type, payload) => type === 'summarize' && payload.correlate?.toString() === '';
+    said.unanswered = ['summarize'];
+    show(<Summary dataset={hash} />);
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(store.requests.filter((r) => r.type === 'summarize')).toHaveLength(2);
+  });
+
+  test('takes a failed health check’s words away while it is asked again', async () => {
+    open([]);
+    said.unanswered = ['healthCheck'];
+    show(<Clean dataset={hash} />);
+    const again = await screen.findByRole('button', { name: 'Try again' });
+    said.held = ['healthCheck'];
+    fireEvent.click(again);
+    expect(screen.queryByText('No answer to healthCheck.')).toBeNull();
+  });
+
+  test('takes the grid’s words away once scrolling on brings its rows', async () => {
+    open([]);
+    said.rows = 1000;
+    said.unanswered = ['rows'];
+    show(<Data dataset={hash} />);
+    await screen.findByText('No answer to rows.');
+    said.unanswered = [];
+    const grid = screen.getByRole('region', { name: /^Rows of / });
+    grid.scrollTop = 35 * 100;
+    fireEvent.scroll(grid);
+    await waitFor(() => { expect(screen.queryByText('No answer to rows.')).toBeNull(); });
   });
 });
 

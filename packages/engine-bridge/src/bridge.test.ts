@@ -1278,6 +1278,7 @@ describe('a helper the engine refuses', () => {
     { kind: 'cancelled', message: 'The engine stopped.' },
     { kind: 'missing-dataset', message: 'The engine stopped.' },
     { kind: 'missing-pipeline', message: 'The engine stopped.' },
+    { kind: 'unreadable-file', message: 'The engine stopped.' },
   ] as const)('rule 5 hides no failure of the engine itself ($kind): a hidden helper and a hidden test still fail', async (failure) => {
     const { bridge } = setup({ refuse: () => failure });
     const smaller = makeRun('S', { spec: { regressors: [...builtFromEduc.filter((t) => t !== 'educsq100'), ...others] } });
