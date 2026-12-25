@@ -361,6 +361,17 @@
 .tl-label {
   display: none;
 }
+.tl-few {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 0;
+}
+.tl-few > .icon {
+  flex: none;
+  align-self: center;
+  color: var(--amber);
+}
 /* Too narrow for the table's columns (a side card): each SE type's statistics wrap as one labelled line, never scrolling. */
 @container (max-width: 360px) {
   .tl .tl-stats,

@@ -47,6 +47,7 @@ import {
   specNow,
   specToEstimate,
   followsUnit,
+  groupedBy,
   startingModel,
   threadOf,
   type ColumnType,
@@ -1058,7 +1059,11 @@ describe('a dataset’s panel (P2.2)', () => {
       story.apply(record(story, run('own', [], { spec: made('ols', { se: 'cluster', clusterBy: 'tenure' }) })));
       story.apply(record(story, run('above', [], { spec: made('fe', { se: 'cluster', clusterBy: 'tenure' }) })));
       story.apply(record(story, run('iv', [], { spec: made('ols', { se: 'cluster', clusterBy: 'married', estimator: { kind: '2sls', endogenous: 'educ', instruments: ['exper'] } }) })));
+      const words = () => Object.fromEntries(story.project.runs.map((r) => [r.id, groupedBy(story.project, r)]));
+      expect(words()).toEqual({ ols: 'units', fe: 'units', re: 'units', plain: 'clusters', own: 'clusters', above: 'clusters', iv: 'units' });
       declare(story, { unit: 'female', time: null }, 6);
+      // A pooled model's old unit is only a column now; a panel model keeps its own.
+      expect(words()).toMatchObject({ ols: 'clusters', fe: 'units', iv: 'clusters' });
       // SEs by the unit follow the new declaration; those the user clustered by another column stay theirs.
       expect(start(story, 'ols')).toEqual({ estimator: 'ols', se: { se: 'cluster', clusterBy: 'female' } });
       expect(start(story, 'own')).toEqual({ estimator: 'ols', se: { se: 'cluster', clusterBy: 'tenure' } });

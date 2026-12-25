@@ -8,6 +8,7 @@ import { Button, IconButton, cx } from '../../../ui/buttons';
 import { Teach } from '../../../ui/explain';
 import { Select } from '../../../ui/fields';
 import { formatCount } from '../../../ui/format';
+import { Icon } from '../../../ui/icons';
 import { Table, Td, Th } from '../../../ui/table';
 import { ASKS, NO_TEXTBOOK, blankDraft, formulaOf, nullOf, oncePerSe, questionOf, requestOf, statOf, wordsOf, type Ask, type Draft, type Line, type TestOf } from './hypothesis';
 import { formats, type Precision } from './ResultsTable';
@@ -356,14 +357,31 @@ export type TestListProps = {
   seLabel: string;
   /** The run's 0/1 regressors, as the engine found them (RunView.binary): a test of one reads as its two groups. */
   binary: ReadonlySet<string>;
+  /** What the run's clustered SEs group its rows by, which a test that few of them identify names. */
+  groups: 'units' | 'clusters';
   precision?: Precision;
 };
+
+/** Under this many units or clusters behind its 0/1 terms, a clustered test rejects too often (P2.2). */
+const FEW = 10;
+
+function FewUnits({ count, terms, groups }: { count: number; terms: number; groups: TestListProps['groups'] }) {
+  const one = count === 1;
+  return (
+    <p className="tl-few">
+      <Icon name="alert" small />
+      <span>
+        Only {count} {one ? groups.slice(0, -1) : groups} {one ? 'identifies' : 'identify'} {terms === 1 ? 'this term' : 'these terms'}: clustered SEs tend to be too small with few {groups}.
+      </span>
+    </p>
+  );
+}
 
 /**
  * Each test led by its question and reading, then its null, in words in Detailed, and its statistics as a table; one the
  * data can't give has its reason in place of both.
  */
-export function TestList({ tests, seLabel, binary, precision }: TestListProps) {
+export function TestList({ tests, seLabel, binary, groups, precision }: TestListProps) {
   const f = formats(precision);
   return (
     <ul className="tl">
@@ -454,6 +472,7 @@ export function TestList({ tests, seLabel, binary, precision }: TestListProps) {
                 </tbody>
               </Table>
             )}
+            {!none && view.identifyingUnits != null && view.identifyingUnits < FEW && <FewUnits count={view.identifyingUnits} terms={terms.length} groups={groups} />}
           </li>
         );
       })}

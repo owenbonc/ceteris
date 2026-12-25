@@ -4,7 +4,7 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, LogEntry, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
-import { DraftRefusedError, appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, followsUnit, frameOf, lastLock, panelNow, refOf, runName, sameRef, sameValue, seStart, specNow, specToEstimate, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
+import { DraftRefusedError, appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, followsUnit, frameOf, groupedBy, lastLock, panelNow, refOf, runName, sameRef, sameValue, seStart, specNow, specToEstimate, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, engine, useSession, useShownRun } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
@@ -888,7 +888,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     >
       {shownTests.length > 0 ? (
         <div className="spec-scroll">
-          <TestList tests={shownTests} seLabel={seName(run.spec.se)} binary={binary} />
+          <TestList tests={shownTests} seLabel={seName(run.spec.se)} binary={binary} groups={groupedBy(project, run)} />
         </div>
       ) : (
         <ul className="spec-asks">
@@ -1135,7 +1135,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           }}
           title="Specification tests"
         >
-          <TestList tests={shownTests} seLabel={seName(run.spec.se)} binary={binary} precision="full" />
+          <TestList tests={shownTests} seLabel={seName(run.spec.se)} binary={binary} groups={groupedBy(project, run)} precision="full" />
         </ExpandView>
       )}
     </>

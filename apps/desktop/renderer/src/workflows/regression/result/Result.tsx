@@ -3,7 +3,7 @@
 // full table. Only the locked run is shown, and only what its masked view carries (rule 5), with Check's line when the
 // data changed since it.
 import type { Dataset, LogEntry, Project, Run, RunView, TestRequest, Thread } from '@ceteris/contracts';
-import { builtFrom, columnRecipes, datasetColumns, estimatorName, frameOf, modelLabel, panelNow, unitOf } from '@ceteris/project';
+import { builtFrom, columnRecipes, datasetColumns, estimatorName, frameOf, groupedBy, modelLabel, panelNow, unitOf } from '@ceteris/project';
 import { useEffect, useState } from 'react';
 import { actions, useSession } from '../../../state';
 import { Button, IconButton } from '../../../ui/buttons';
@@ -277,7 +277,7 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
               >
                 {shownTests.length > 0 ? (
                   <div className="spec-scroll">
-                    <TestList tests={shownTests} seLabel={seLabel} binary={binary} />
+                    <TestList tests={shownTests} seLabel={seLabel} binary={binary} groups={groupedBy(project, locked)} />
                   </div>
                 ) : (
                   coef && (
@@ -398,7 +398,7 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
         }}
         title={`Hypothesis tests about ${focus}`}
       >
-        <TestList tests={shownTests} seLabel={seLabel} binary={binary} precision="full" />
+        <TestList tests={shownTests} seLabel={seLabel} binary={binary} groups={groupedBy(project, locked)} precision="full" />
       </ExpandView>
       {shown && (
         <ExpandView
