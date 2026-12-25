@@ -58,8 +58,11 @@ test.each(['did-start-loading', 'render-process-gone'])('after %s, commands wait
   pick('New Project');
   contents.emit(event);
   pick('Save');
+  // The old page's word that it listens, still on its way as the reload began.
+  fresh.menuListening(window as never);
   pick('Close Project');
   expect(sent).toEqual([{ command: 'new' }]);
+  contents.emit('did-navigate');
   fresh.menuListening(window as never);
   fresh.menuListening(window as never);
   expect(sent).toEqual([{ command: 'new' }, { command: 'save' }, { command: 'close' }]);

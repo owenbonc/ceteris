@@ -30,19 +30,26 @@ from .io import EXACT, as_text, dates_of, iso_dates, read_csv, separator_of, uni
 from .regression.estimate import mde_form, product_of
 from .regression.wald import (
     BLOCK_ROWS,
+    CELLS,
     CORRECT,
+    LEFT,
     REFIT,
+    TERMS,
     Ols,
-    adds,
+    clear_powers,
     combined,
     corrected,
+    exact_sum,
+    exactly_added,
     in_blocks,
     lm_statistic,
+    many_valued,
     missed,
     no_f,
     no_se,
     ols,
     orthonormal,
+    pivots,
     powers_of_fitted,
     refined,
     scored,
@@ -50,12 +57,28 @@ from .regression.wald import (
     sound,
     wald_f,
     white_regressors,
+    whole,
     with_powers,
 )
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
-_RULE = [in_blocks, orthonormal, Ols, refined, ols, missed, corrected, settled, scored, sound, combined, wald_f, adds]
-_RULE += [powers_of_fitted, with_powers, white_regressors, lm_statistic, no_f, no_se]
+_RULE = [
+    in_blocks,
+    orthonormal,
+    Ols,
+    refined,
+    ols,
+    missed,
+    corrected,
+    settled,
+    scored,
+    sound,
+    combined,
+    wald_f,
+    clear_powers,
+]
+_RULE += [whole, exact_sum, pivots, many_valued, exactly_added, powers_of_fitted, with_powers, white_regressors]
+_RULE += [lm_statistic, no_f, no_se]
 _READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of]
 _READING += [comparable, held, meant, without, numbers_if_all]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
@@ -79,9 +102,10 @@ import csv
 import platform
 import re
 import warnings
+from fractions import Fraction
 from io import BytesIO, TextIOWrapper
 from itertools import islice
-from math import sumprod
+from math import fsum, sumprod
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NamedTuple
@@ -330,7 +354,7 @@ def estimate(run, focus, unit, held, product=()):
 
 def reset(run):
     """RESET: do the squares and cubes of the fitted values help predict the outcome?"""
-    x, refused = with_powers(run.model)
+    x, refused = with_powers(run.model, run.y.to_numpy())
     if refused:
         raise NoTest(refused)
     powers = np.eye(2, x.shape[1], k=x.shape[1] - 2)
@@ -358,7 +382,7 @@ def breusch_pagan(run):
 
 def white(run):
     """White's special form: does the error variance change with the fitted values and their square?"""
-    regressors, refused = white_regressors(run.classical)
+    regressors, refused = white_regressors(run.classical, run.y.to_numpy())
     if refused:
         raise NoTest(refused)
     return variance_test(run, "white", regressors)
@@ -480,7 +504,11 @@ def export_python(project: Project) -> str:
                 ]
             ).strip(),
             rule="\n\n".join(
-                [f"BLOCK_ROWS = {BLOCK_ROWS}\nCORRECT = {CORRECT}\nREFIT = {REFIT}\n", *map(inspect.getsource, _RULE)]
+                [
+                    f"BLOCK_ROWS = {BLOCK_ROWS}\nCELLS = {CELLS}\nCORRECT = {CORRECT}\nLEFT = {LEFT}\nREFIT = {REFIT}"
+                    f"\nTERMS = {TERMS}\n",
+                    *map(inspect.getsource, _RULE),
+                ]
             ).strip(),
         )
     ]

@@ -49,18 +49,15 @@ describe('Result', () => {
     expect(secrets.filter((s) => !page().includes(s))).toEqual([]);
   });
 
-  test('mounted while a lock is in flight, it shows the result once the lock resolves, without reopening', async () => {
+  test('mounted while a lock is in flight, nothing is locked until its look is logged, then the result shows without reopening', async () => {
     const threadId = await ready(kit);
     const { run } = await kit.store.actions.estimate(threadId, MAIN);
     const { promise, resolve: logged } = Promise.withResolvers();
     state.looking = promise;
     showResult(threadId);
     const locking = kit.store.actions.lock(threadId, run.id, []);
-    // Locked, and Result read the run before its look reached the log: it holds no hidden number yet.
-    await waitFor(() => {
-      expect(screen.queryByText('No locked model')).toBeNull();
-    });
     await settle();
+    expect(screen.getByText('No locked model')).toBeTruthy();
     expect(page()).not.toContain('0.432');
     logged(undefined);
     await act(() => locking);

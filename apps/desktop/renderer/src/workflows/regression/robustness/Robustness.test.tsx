@@ -205,13 +205,22 @@ describe('Robustness', () => {
   test('m2: with one row’s result still coming, no Holds mark and no summary show; then each mark sits on its own row', async () => {
     const { threadId } = await locked();
     await filled(threadId, 5);
+    const logged = Promise.withResolvers();
+    state.looking = logged.promise;
     const { promise, resolve } = Promise.withResolvers();
-    state.looking = promise;
+    const { runView } = kit.store.actions;
+    vi.spyOn(kit.store.actions, 'runView').mockImplementation(async (id) => {
+      await promise;
+      return runView(id);
+    });
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Add row' }));
     await user.click(await screen.findByRole('menuitem', { name: /^A run from History/ }));
     fireEvent.click(await screen.findByRole('menuitem', { name: /^Run 1/ }));
-    // The row is in the table before its look is logged, so its result can't show yet.
+    // No line until the look is logged.
+    await settle();
+    expect(rowNames()).not.toContain('Without tenure');
+    logged.resolve(undefined);
     await waitFor(() => {
       expect(rowNames()).toContain('Without tenure');
     });
@@ -293,7 +302,7 @@ describe('Robustness', () => {
     await filled(threadId, 3);
     expect(screen.getByRole('alert').textContent).toContain('Couldn’t find the influential points');
     expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: HC0', 'SE: HC3']);
-    expect(screen.getByText(/Couldn’t estimate SE: HC2/).textContent).toContain('The engine refuses this model.');
+    expect(screen.getByText(/Couldn’t add SE: HC2/).textContent).toContain('The engine refuses this model.');
     expect(fail).not.toHaveBeenCalled();
     expect(state.written?.runs).toHaveLength(runs + 3);
     expect(looks()).toHaveLength(4);
@@ -317,13 +326,75 @@ describe('Robustness', () => {
     first.unmount();
     await filled(threadId, 4);
     expect(tried()).toBe(1);
-    expect(screen.getByText(/Couldn’t estimate SE: HC2/).textContent).toContain('The engine refuses this model.');
+    expect(screen.getByText(/Couldn’t add SE: HC2/).textContent).toContain('The engine refuses this model.');
 
     state.refuses = () => false;
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry SE: HC2' }));
     await rowsIn(5);
     expect(rowNames()).toContain('SE: HC2');
-    expect(screen.queryByText(/Couldn’t estimate/)).toBeNull();
+    expect(screen.queryByText(/Couldn’t add/)).toBeNull();
+  });
+
+  test('a row whose look can’t be logged is named with the reason and Retry, has no line until Retry adds it, and is looked at once', async () => {
+    const { threadId } = await locked();
+    let full = true;
+    // The first standard row's look; the next one's waits, so the first's Retry shows while rows are still coming.
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    state.logs = () => {
+      if (!full) return;
+      full = false;
+      state.looking = promise;
+      throw new Error('disk full');
+    };
+    showRobustness(threadId);
+    // Pressed now, it would be answered by the filling under way, which never comes back to the row.
+    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Retry SE: classical' }).disabled).toBe(true); });
+    resolve(undefined);
+    await rowsIn(4);
+    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Retry SE: classical' }).disabled).toBe(false); });
+    expect(rowNames()).not.toContain('SE: classical');
+    expect(screen.getByText(/Couldn’t add SE: classical/).textContent).toContain('disk full');
+    // Every line shows its result, so the summary counts them.
+    expect(screen.getByText('Holds in 3 of 4 alternatives:')).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry SE: classical' }));
+    await rowsIn(5);
+    expect(cell(/^SE: classical/, 'Estimate')).toBe('0.432');
+    expect(screen.queryByText(/Couldn’t add/)).toBeNull();
+    expect(looks()).toHaveLength(6);
+    expect(new Set(looks().map((e) => e.runId)).size).toBe(6);
+  });
+
+  /** Closes the project, then opens it again as saved. */
+  async function reopen(closing: Promise<void>) {
+    await act(() => closing);
+    cleanup();
+    await settle();
+    const saved = state.written;
+    if (!saved) throw new Error('not written');
+    state.opens = { project: saved, path: '/projects/wages.ctrs', log: state.log, warnings: [], place: null };
+    await act(() => kit.store.actions.openProject('/projects/wages.ctrs'));
+  }
+
+  test('rows still being filled in when the project closes are dropped, and none reads as refused once it reopens', async () => {
+    const { threadId } = await locked();
+    const release = Promise.withResolvers<undefined>();
+    state.looking = release.promise;
+    showRobustness(threadId);
+    await waitFor(() => { expect(state.asked.some((a) => a.type === 'estimate' && (a.payload.spec as { se: string }).se === 'classical')).toBe(true); });
+    const closing = kit.store.actions.closeProject();
+    release.resolve(undefined);
+    await reopen(closing);
+    await filled(threadId, 5);
+    expect(screen.queryByText(/Couldn’t/)).toBeNull();
+  });
+
+  test('a project reopened while the engine still holds a row asked for before it closed fills its rows in without waiting on that one', async () => {
+    const { threadId } = await locked();
+    const asked = vi.spyOn(kit.store.actions, 'estimateAlternative').mockImplementationOnce(() => new Promise(() => undefined));
+    showRobustness(threadId);
+    await waitFor(() => { expect(asked).toHaveBeenCalledOnce(); });
+    await reopen(kit.store.actions.closeProject());
+    await filled(threadId, 5);
   });
 
   test('a row the data can’t test doesn’t hold and is counted in the line; it has no interval, and its reason is under the table (section 8)', async () => {

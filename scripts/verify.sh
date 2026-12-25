@@ -1,10 +1,18 @@
 #!/bin/sh
 set -u
 cd "$(git rev-parse --show-toplevel)"
-log="$(mktemp)"
+# Every temp file goes in here: the secrets part's hold a copy of the personal patterns, which must not outlive the run.
+tmp="$(mktemp -d)" || exit 1
+log="$tmp/log"
 failed=0
-# Without this, a part that handles Ctrl-C itself only fails, and the next one starts.
-trap 'rm -f "$log"; exit 130' INT
+# A second Ctrl-C would kill the rm.
+trap 'trap "" HUP INT QUIT PIPE TERM; rm -rf "$tmp"' EXIT
+# Without these, a signal skips the EXIT trap, and a part that handles Ctrl-C itself only fails and the next one starts.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 131' QUIT
+trap 'exit 141' PIPE
+trap 'exit 143' TERM
 
 step() {
   name="$1"
@@ -32,8 +40,8 @@ meta_commits() {
 scan_secrets() {
   # Other agents' local branches and the shared stash stay out: their fixtures must not block this push.
   refs='HEAD --remotes --tags'
-  history="$(mktemp)"
-  meta="$(mktemp)"
+  history="$tmp/history"
+  meta="$tmp/meta"
   git log $refs -p --diff-merges=first-parent --no-color --no-ext-diff --format= >"$history"
   git log $refs --format='@@commit %h%n%an <%ae>%n%cn <%ce>%n%B' >"$meta"
   keys='(^|[^A-Za-z0-9_-])sk-[A-Za-z0-9_-]{40,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{80,}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY-----'
@@ -43,14 +51,12 @@ scan_secrets() {
   personal="${PERSONAL_PATTERNS:-$HOME/.config/personal-patterns}"
   mine=''
   if [ -f "$personal" ]; then
-    patterns="$(mktemp)"
+    patterns="$tmp/patterns"
     grep -vE '^[[:space:]]*(#|$)' "$personal" >"$patterns" || true
     if [ -s "$patterns" ]; then
       mine="$(history_paths -i -f "$patterns")$(meta_commits -i -f "$patterns")"
     fi
-    rm -f "$patterns"
   fi
-  rm -f "$history" "$meta"
   [ -z "$hits$envs$mine" ] && return 0
   [ -n "$hits" ] && printf 'key-shaped strings in history (paths or commits):\n%s\n' "$hits"
   [ -n "$envs" ] && printf 'env files in history:\n%s\n' "$envs"
@@ -63,16 +69,15 @@ engine_checks() (
   cd engine && uv sync --frozen || exit 1
   # On Linux, OpenBLAS's threads spin between these tests' tiny solves: twice the CPU for no speed, and the halves starve each other.
   export OPENBLAS_NUM_THREADS=1
-  fit="$(mktemp)"
+  fit="$tmp/fit"
   uv run --frozen pytest -q tests/regression/test_fit.py >"$fit" 2>&1 &
   # A script's background command ignores Ctrl-C, so this half would run on to its end.
-  trap 'kill $!; rm -f "$fit"; exit 130' INT
+  trap 'kill $!; exit 130' INT
   uv run --frozen pytest -q --ignore=tests/regression/test_fit.py
   rest=$?
   wait $!
   half=$?
   cat "$fit"
-  rm -f "$fit"
   uv run --frozen ruff check && uv run --frozen ruff format --check && [ "$rest" -eq 0 ] && [ "$half" -eq 0 ]
 )
 
@@ -94,7 +99,6 @@ for part in ${*:-$all}; do
       ;;
   esac
 done
-rm -f "$log"
 
 if [ "$failed" -ne 0 ]; then
   echo 'NOT READY'
