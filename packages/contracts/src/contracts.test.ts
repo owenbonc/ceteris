@@ -256,7 +256,7 @@ describe('engine messages', () => {
     adjR2: 0.4525,
     f: { stat: 55.25, p: 1e-60, df: [5, 520], robust: true },
     seType: 'HC1',
-    mde: { value: 2.8 * 0.00741, se: 0.0074, unit: 'level' },
+    mde: { value: 0.0208, se: 0.0074, unit: 'level' },
   };
 
   it('accepts a full estimate and rejects one with a missing number', () => {
