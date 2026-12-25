@@ -275,7 +275,7 @@
 .peek-cols .duo {
   grid-template-columns: minmax(0, 1fr);
 }
-/* MLR.5's tables and the reasons under them, which scroll together where they don't all fit, so the plot stays put. */
+/* 5.6: MLR.5's tables and reasons scroll as one, so the plot stays put. */
 .check-tables {
   display: flex;
   flex-direction: column;
