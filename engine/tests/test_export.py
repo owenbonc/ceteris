@@ -639,28 +639,48 @@ def test_the_variable_of_interests_effect_at_the_mean_reruns_as_the_app_reads_it
         (["educ_female"], dummy),
         (["educsq", "educ_female", "educ_tenure"], {"kind": "average", "term": "educ"}),
         (["educ_tenuresq", "tenuresq"], {"kind": "average", "term": "educ"}),
-        ([], None),
+        ([], {"kind": "logs", "term": "educ"}),
     ):
         for outcome in ("wage", "lwage"):
             spec = {"outcome": outcome, "regressors": ["educ", "female", "tenure", *built], "se": "HC1"}
             run = f.run(thread, "educ", spec, terms=terms)
             key = {"dataset": data, "pipeline": run["pipelineHash"], "recipes": run["recipeHash"]}
             payload = {"key": key, "spec": spec, "recipes": f.recipes(data, []), "smallSample": True}
-            asked[run["id"]] = ask("helper", payload | {"helper": request}) if request else {"effects": []}
+            # With wage in levels, educ alone has no reading beyond its coefficient.
+            asked[run["id"]] = ask("helper", payload | {"helper": request}) if built or outcome == "lwage" else None
     # A log beside its level: what moves with it is a column of the data, built from nothing.
     spec = {"outcome": "wage", "regressors": ["lexper", "exper"], "se": "HC1"}
-    beside = f.run(f.thread(data, {"term": "l"}, small_sample=True), "lexper", spec, terms=terms)["id"]
+    lexper = f.thread(data, {"term": "l"}, small_sample=True)
+    beside = f.run(lexper, "lexper", spec, terms=terms)["id"]
+    alone = f.run(lexper, "lexper", spec | {"regressors": ["lexper"]}, terms=terms)["id"]
     check(f)
     _, rerun = f.rerun()
     assert rerun[beside]["effects"][0]["at"].keys() == {"exper"}
     for run_id, app in asked.items():
+        if app is None:
+            assert rerun[run_id]["effects"] == []
+            continue
         effects = app.get("effects", [app.get("marginal", app.get("effect"))])
+        if app["kind"] == "logs":
+            # The app's log reading is 100 times the coefficient; the script's is in the outcome's own units.
+            effects = [{"exact": app["exact"]}]
         assert len(rerun[run_id]["effects"]) == len(effects)
         for script, effect in zip(rerun[run_id]["effects"], effects, strict=True):
-            same(script, {key: value for key, value in effect.items() if key not in ("at", "exact")}, run_id)
+            same(script, {key: value for key, value in effect.items() if key != "at"}, run_id)
     shown = printed(f)
-    assert "educ's effect at female = 1: " in shown and "educ's effect at educ = " in shown
-    assert "Smallest detectable effect of educ: " in shown
+    educ, female, tenure = wooldridge_data("wage1").head(200)[["educ", "female", "tenure"]].mean()
+    coefficient = next(c for c in rerun[alone]["result"]["coefs"] if c["term"] == "lexper")["estimate"]
+    assert f"\nlexper's effect per 1 percent: {coefficient / 100:.4g}\n" in shown
+    assert "\nlexper's effect per 1 percent at the average exper (" in shown
+    assert "educ's effect at female = 1: " in shown and f"educ's effect at the average educ ({educ:.4g}): " in shown
+    assert "\neduc's effect: " in shown
+    means = (
+        f"at the average educ ({educ:.4g}), the share of female ({female:.4g}) and the average tenure ({tenure:.4g})"
+    )
+    assert f"educ's effect {means}: " in shown
+    assert re.search(rf"\nSmallest detectable effect of educ: \S+ percent, {re.escape(means)}\n", shown)
+    exact = rerun[next(iter(asked))[:-1] + "1"]["effects"][0]["exact"]
+    assert f"    exactly {exact['estimate']:.4g} percent, SE (HC1) {exact['se']:.4g}, SE (HC3) " in shown
 
 
 def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path):

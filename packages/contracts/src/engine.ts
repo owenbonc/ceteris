@@ -169,7 +169,8 @@ export const estimateResult = z.strictObject({
   // Rows each variable's missing values cost.
   rowsLost: z.record(z.string(), count),
   coefs: z.array(coef),
-  // The regressors whose values in the estimation sample are exactly 0 and 1: each reads as its two groups (5.7).
+  // The regressors, and the variables whose means the variable of interest's effect is read at, whose values in the
+  // estimation sample are exactly 0 and 1: each reads as its two groups, and its mean as a share (5.7).
   binary: z.array(name),
   gap: extraGap.optional(),
   r2: z.number(),
@@ -215,12 +216,12 @@ const read = { estimate: z.number(), hc3: z.union([errors, noSe]).optional() };
 const withCi = z.union([z.strictObject({ ...read, ...errors.shape }), z.strictObject({ ...read, ...noSe.shape })]);
 
 // The same of a combination of coefficients, with its own t and p beside each SE and, exactly when a coefficient has
-// one, its conclusion (rule 10): what the result's verdict is of when that combination is its size (5.7).
+// them, its ownSignificant and its conclusion (rule 10): what the result's verdict is of when that combination is its size (5.7).
 const effect = <More extends z.ZodRawShape>(more: More) => {
   const shared = { estimate: z.number(), ...more };
   return z.union([
-    z.strictObject({ ...shared, ...column.shape, hc3: column.optional(), conclusion }),
-    z.strictObject({ ...shared, ...column.shape, hc3: noSe }),
+    z.strictObject({ ...shared, ...column.shape, ownSignificant: z.boolean(), hc3: column.optional(), conclusion }),
+    z.strictObject({ ...shared, ...column.shape, ownSignificant: z.boolean(), hc3: noSe }),
     z.strictObject({ ...shared, ...noSe.shape, hc3: z.union([column, noSe]).optional() }),
   ]);
 };

@@ -11,7 +11,7 @@ from reference import FEMALE_MARRIED, MODEL_714, close, native, workers
 from scipy import stats
 
 from ceteris_engine import EngineError
-from ceteris_engine.regression.estimate import estimate, interaction_by, mde_form
+from ceteris_engine.regression.estimate import estimate, interaction_by, mde_form, product_of
 from ceteris_engine.regression.refine import helper
 from ceteris_engine.regression.wald import raised
 from ceteris_engine.terms import build_terms
@@ -44,7 +44,8 @@ def scripted(script: dict, frame, spec, focus: str, recipes, *, small_sample=Fal
         frame, spec["outcome"], spec["regressors"], spec["se"], spec.get("clusterBy"), small_sample=small_sample
     )
     by = interaction_by(spec, focus, **known)
-    return script["effects"](run, *arguments, by), script["estimate"](run, *arguments)["mde"]
+    product = product_of(focus, **known) or ()
+    return script["effects"](run, *arguments, product, by), script["estimate"](run, *arguments)["mde"]
 
 
 def matches(reading: dict, native_fit, weights: dict[str, float]) -> None:
@@ -97,6 +98,7 @@ def test_an_effect_at_the_mean_has_its_own_se_t_p_and_interval_in_the_app_and_th
 ):
     recipes = [EDUCSQ, EDUC_EXPER, EDUC_UNION]
     frame, _ = build_terms(wooldridge_data("wagepan").head(800), recipes)
+    recipes.append(log("lwage", "wage"))
     educ, exper, union = (float(frame[name].mean()) for name in ("educ", "exper", "union"))
     cases = [
         (["educsq"], {"kind": "quadratic", "term": "educ", "square": "educsq"}, [{"educsq": 2 * educ}]),
@@ -134,6 +136,14 @@ def test_an_effect_at_the_mean_has_its_own_se_t_p_and_interval_in_the_app_and_th
                 decides = found.get("hc3", found)["p"] < 0.05
                 borderline = decides != (found["p"] < 0.05)
                 assert found["conclusion"] == {"significant": decides, "borderline": borderline}
+                assert found["ownSignificant"] == (found["p"] < 0.05)
+            exact, scripts = reading["exact"], printed["exact"]
+            close(exact["estimate"], 100 * np.expm1(reading["estimate"]))
+            assert scripts.keys() == exact.keys()
+            for key in exact.keys() - {"hc3"}:
+                close(scripts[key], exact[key])
+            for key in exact.get("hc3", {}):
+                close(scripts["hc3"][key], exact["hc3"][key])
         if request["kind"] == "average":
             assert result["at"] == {"educ": educ, "exper": exper, "union": union}
 
@@ -399,6 +409,61 @@ def test_columns_said_to_be_built_from_each_others_log_end_the_search():
     assert mde_form(model(["x", "a"], "y"), "x", recipes=[], columns=columns)[1] == []
 
 
+def test_a_zero_one_variable_in_a_product_alone_is_reported_as_one(wage1, script):
+    """female and south are in no term of their own; educ's effect is read at the share of each (5.7)."""
+    recipes = [recipe("fe", "interaction", ["educ", "female"]), recipe("te", "interaction", ["educ", "tenure"])]
+    frame, _ = build_terms(wage1, recipes)
+    known = {"recipes": recipes, "columns": {}}
+    spec = model(["educ", "married", "fe", "te"], "wage")
+    result = estimate(frame, spec, focus="educ", small_sample=False, **known)
+    assert result["binary"] == ["married", "female"]
+    assert result["mde"]["at"].keys() == {"female", "tenure"}
+    unit, held = mde_form(spec, "educ", **known)
+    run = script["fit"](frame, "wage", spec["regressors"], "HC1")
+    assert script["estimate"](run, "educ", unit, [tuple(h) for h in held])["binary"] == ["married", "female"]
+    # Over rows where it takes one value it has no two groups, so its mean isn't a share.
+    alone = estimate(
+        frame[frame["female"] == 1], spec | {"regressors": ["educ", "te"]}, focus="educ", small_sample=False, **known
+    )
+    assert alone["binary"] == []
+
+
+def test_the_scripts_effect_of_a_term_alone_is_the_apps_log_reading(wage1, script):
+    """With nothing else built from it: an exact percentage, per 1 percent of it, or none beside its coefficient."""
+    lexper = log("lexper", "exper")
+    frame, _ = build_terms(wage1, [lexper, recipe("fm", "interaction", ["female", "married"])])
+    spec = model(["educ", "female", "married", "fm"], "lwage")
+    app = read(frame, spec, {"kind": "logs", "term": "educ"}, [log("lwage", "wage")])
+    recipes = [log("lwage", "wage"), lexper, recipe("fm", "interaction", ["female", "married"])]
+    (found,) = scripted(script, frame, spec, "educ", recipes)[0]
+    assert found["at"] == {}
+    close(found["estimate"], app["effect"]["estimate"] / 100)
+    close(
+        [found["exact"]["estimate"], found["exact"]["se"], *found["exact"]["ci"]],
+        [app["exact"]["estimate"], app["exact"]["se"], *app["exact"]["ci"]],
+    )
+    # The difference between two percentage gaps is no one percentage.
+    assert scripted(script, frame, spec, "fm", recipes)[0] == []
+    spec = model(["lexper", "educ"], "wage")
+    app = read(frame, spec, {"kind": "logs", "term": "lexper"}, [lexper])["effect"]
+    (found,) = scripted(script, frame, spec, "lexper", recipes)[0]
+    close([found["estimate"], found["se"], found["p"]], [app["estimate"], app["se"], app["p"]])
+    assert "exact" not in found
+    assert scripted(script, frame, spec, "educ", recipes)[0] == []
+
+
+def test_the_script_leaves_out_an_exact_percentage_as_the_app_does(script):
+    """Beyond what a double holds, or with an SE too close to zero for one."""
+    rng = np.random.default_rng(5)
+    for effect in (900, -900):
+        x = rng.uniform(0, 1, 60)
+        frame = pd.DataFrame({"x": x, "y": effect * x + rng.normal(size=60)})
+        app = read(frame, model(["x"], "y"), {"kind": "logs", "term": "x"}, [log("y", "level")])
+        (found,) = scripted(script, frame, model(["x"], "y"), "x", [log("y", "level")])[0]
+        assert app["percentTooLarge"] is found["percentTooLarge"] is True
+        assert "exact" not in app and "exact" not in found
+
+
 def test_an_effect_that_divides_by_a_mean_of_zero_is_undefined():
     assert np.isnan(raised([1], {"x": 0.0, "z": 2.0}, {"z": 1, "x": -1}))
 
@@ -426,5 +491,5 @@ def test_an_effect_whose_hc3_se_alone_cant_be_given_draws_no_conclusion_in_the_a
     frame = pd.DataFrame({"x": x, "y": 30 * x + errors})
     spec = model(["x"], "y")
     app = read(frame, spec, {"kind": "logs", "term": "x"}, [log("y", "level")], small_sample=True)["effect"]
-    for found in (app, scripted(script, frame, spec, "x", [], small_sample=True)[0][0]):
+    for found in (app, scripted(script, frame, spec, "x", [log("y", "level")], small_sample=True)[0][0]):
         assert found["p"] < 0.05 and set(found["hc3"]) == {"unavailable"} and "conclusion" not in found
