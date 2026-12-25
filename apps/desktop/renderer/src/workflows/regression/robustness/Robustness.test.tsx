@@ -435,7 +435,7 @@ describe('Robustness', () => {
       return marked.map((cell) => [...within_.querySelectorAll('.no-se > p')].find((p) => p.id === cell.getAttribute('aria-describedby'))?.textContent);
     };
     expect(heard(document.body)).toEqual([`SE: classical: ${why}`]);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Expand' }));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Expand Estimate on educ, other choices' }));
     expect(heard(await screen.findByRole('dialog'))).toEqual([`SE: classical: ${why}`]);
   });
 

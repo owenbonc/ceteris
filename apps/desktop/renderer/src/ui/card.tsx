@@ -6,15 +6,17 @@ import { Icon, type IconName } from './icons';
 import { useDraft, usePlaceKey, useScrollPlace } from './place';
 import { transition } from './transition';
 
-type CardProps = Omit<ComponentProps<'section'>, 'title'> & {
-  title?: ReactNode;
+/** name: what Expand names, where the title holds more than words. */
+type Titled = { title?: string; name?: undefined; onExpand?: OnExpand } | { title: ReactNode; name: string; onExpand?: OnExpand } | { title: ReactNode; name?: undefined; onExpand?: undefined };
+/** Every card that reports numbers opens at full precision in the centre (section 10). */
+type OnExpand = (() => void) | undefined;
+
+type CardProps = Omit<ComponentProps<'section'>, 'title'> & Titled & {
   /** Controls at the header's right end. */
   actions?: ReactNode;
-  /** Every card that reports numbers opens at full precision in the centre (section 10). */
-  onExpand?: () => void;
 };
 
-export function Card({ title, actions, onExpand, className, children, ...rest }: CardProps) {
+export function Card({ title, name, actions, onExpand, className, children, ...rest }: CardProps) {
   const header = title !== undefined || actions !== undefined || onExpand !== undefined;
   return (
     <section className={cx('card', className)} {...rest}>
@@ -26,7 +28,7 @@ export function Card({ title, actions, onExpand, className, children, ...rest }:
             {onExpand && (
               <IconButton
                 icon="expand"
-                label="Expand"
+                label={`Expand ${name ?? String(title)}`}
                 onClick={(event) => {
                   // The card and the expanded view share one view-transition name, so the view grows out of the card.
                   const card = event.currentTarget.closest<HTMLElement>('.card');

@@ -49,6 +49,7 @@ export function Report({ threadId }: { threadId: string }) {
       <StepBody className="rep-body">
         <Card
           className="rep-card"
+          name="Report"
           title={
             <>
               {question} <span className="muted small rep-sub">Report · Ceteris {ready?.version ?? ''}</span>

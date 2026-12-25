@@ -169,6 +169,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
         <StepBody className="conclude result">
           <Card
             className="result-reading"
+            name="Result"
             title={
               <span className="result-spec">
                 <span className="nm" title={`${outcome} on ${locked.spec.regressors.join(', ')}`}>
@@ -238,6 +239,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
             <div className="model-side">
               <Card
                 className="spec-card"
+                name="Hypothesis tests"
                 title={
                   <>
                     Hypothesis tests <span className="result-sub muted">about {focus} · two-sided</span>

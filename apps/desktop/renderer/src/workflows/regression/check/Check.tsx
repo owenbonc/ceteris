@@ -279,13 +279,13 @@ function CheckStep({
     if (open !== null && popup && !popup.contains(document.activeElement)) landing.current?.focus();
   }, [open]);
 
-  // Up and down move between cards without closing, unless a control that uses those keys has focus, or a reason, which takes focus only when it scrolls.
+  // Up and down move between cards without closing, unless a control that uses those keys has focus, or a part that scrolls.
   useEffect(() => {
     if (open === null) return;
     const onKey = (event: KeyboardEvent) => {
       if ((event.key !== 'ArrowUp' && event.key !== 'ArrowDown') || event.altKey || event.metaKey || event.ctrlKey || expanded !== null) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest('.check-said, input, textarea, select, [role="radio"], [role="listbox"], [role="option"], [role="menu"], [role="menuitem"], [role="combobox"]')) return;
+      if (!target || scrolls(target) || target.closest('input, textarea, select, [role="radio"], [role="listbox"], [role="option"], [role="menu"], [role="menuitem"], [role="combobox"]')) return;
       event.preventDefault();
       go(event.key === 'ArrowDown' ? 1 : -1);
     };
@@ -495,7 +495,7 @@ function CheckStep({
             {open && ['mlr1', 'mlr3', 'mlr5', 'mlr6', 'influence'].includes(open) && (
               <IconButton
                 icon="expand"
-                label="Expand"
+                label={`Expand ${CARDS[open].name}`}
                 onClick={() => {
                   setExpanded('card');
                 }}
@@ -629,6 +629,9 @@ function CheckStep({
     </>
   );
 }
+
+/** Whether the up and down keys would scroll the element itself. */
+const scrolls = (el: HTMLElement) => el.scrollHeight > el.clientHeight && ['auto', 'scroll'].includes(getComputedStyle(el).overflowY);
 
 /** MLR.4's four reasoning cards as tabs: left and right move between them, as people expect of tabs. */
 function Tabs({ value, onChange }: { value: ReasoningId; onChange: (tab: ReasoningId) => void }) {

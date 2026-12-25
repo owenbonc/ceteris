@@ -82,17 +82,17 @@ export function History({ threadId, current, reopened, compared, onCompare, onSt
           return (
             <li key={run.id} className="hist-row">
               <div className="hist-line">
-                <input
-                  type="checkbox"
-                  className="hist-pick"
-                  aria-label={`Compare Run ${n}`}
-                  title={full ? `Up to ${String(MAX_COMPARED)} runs side by side` : undefined}
-                  checked={picked.includes(run.id)}
-                  disabled={full}
-                  onChange={(event) => {
-                    pick(run.id, event.currentTarget.checked);
-                  }}
-                />
+                <label className="hist-pick" title={full ? `Up to ${String(MAX_COMPARED)} runs side by side` : undefined}>
+                  <input
+                    type="checkbox"
+                    aria-label={`Compare Run ${n}`}
+                    checked={picked.includes(run.id)}
+                    disabled={full}
+                    onChange={(event) => {
+                      pick(run.id, event.currentTarget.checked);
+                    }}
+                  />
+                </label>
                 <span className={cx('hist-name small', isCurrent && 'hist-current')} title={runName(project, run)}>
                   {runName(project, run)}
                 </span>
