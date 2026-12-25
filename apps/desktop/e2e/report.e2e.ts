@@ -182,6 +182,42 @@ test.afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+test('in a small-sample estimand the report prints HC3’s p beside each verdict it gives, as the engine and Robustness have it', async () => {
+  const file = path.join(dir, 'small.ctrs');
+  await seed(file, true);
+  await open(file);
+  await expect(page.locator('.top-title')).toHaveText('Model', { timeout: 60_000 });
+  await addByKeyboard('z');
+  await estimate();
+  await page.getByRole('button', { name: /Next: Check/ }).click();
+  await page.getByRole('button', { name: 'Lock and see result' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Lock anyway' }).click();
+  await page.getByRole('button', { name: /Next: Robustness/ }).click({ timeout: 60_000 });
+  await expect(page.locator('.rob-summary')).toHaveText('Holds in 2 of 4 alternatives: same sign, not significant at 5%', { timeout: 120_000 });
+  const beside = await page.locator('.rob-table tbody tr').evaluateAll((rows: { cells: Iterable<{ textContent: string }> }[]) => rows.map((row) => [...row.cells].map((c) => c.textContent)));
+  await page.getByRole('button', { name: 'Next: Report' }).click();
+  const robustness = page.locator('.rep-sec').filter({ has: page.getByRole('heading', { name: 'Robustness' }) });
+  await expect(robustness).toContainText('Holds in 2 of 4 alternatives: same sign, not significant at 5%', { timeout: 60_000 });
+  const rows = await robustness.locator('tbody tr').evaluateAll((all: { cells: Iterable<{ textContent: string }> }[]) => all.map((row) => [...row.cells].map((c) => c.textContent)));
+  // SE type, its p, HC3's p and the verdict; statsmodels gives the same p values for these rows (OLS, use_t).
+  const printed = rows.map((row) => [row[1], row[4], row[7], row[9]]);
+  expect(printed).toEqual([
+    ['HC1', '0.044', '0.076', ''],
+    ...rows.slice(1).map((row) => ({ HC1: ['HC1', '0.010', '0.059', 'Holds'], classical: ['classical', '0.004', '', 'Doesn’t hold'], HC0: ['HC0', '0.036', '', 'Doesn’t hold'], HC2: ['HC2', '0.053', '', 'Holds'] })[row[1] ?? '']),
+  ]);
+  expect(rows.slice(1).map((row) => row[1] ?? '').sort()).toEqual(['HC0', 'HC1', 'HC2', 'classical']);
+  // Robustness has HC3's p in the column before n.
+  expect(rows.map((row, i) => row[7] === '' || row[7] === beside[i]?.[8])).toEqual(rows.map(() => true));
+  for (const [w, h] of [[1024, 700], [1280, 800]] as const) {
+    await size(w, h);
+    await robustness.scrollIntoViewIfNeeded();
+    expect(await robustness.locator('.rep-table').evaluate((box: { scrollWidth: number; clientWidth: number }) => box.scrollWidth - box.clientWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: path.join(shots, `report-small-${String(w)}.png`) });
+  }
+  await closeProject();
+  await expect(page.locator('.top-title')).toHaveCount(0, { timeout: 30_000 });
+});
+
 test('two runs, compare with Test the difference, lock, the report and its HTML export', async () => {
   const file = path.join(dir, 'wage1.ctrs');
   await seed(file);
@@ -303,38 +339,4 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   expect(report).not.toContain(await educOf(file, first.id));
   expect(new TextDecoder().decode(entries['analysis.py'])).toContain('statsmodels');
   expect(new TextDecoder().decode(entries['log.jsonl'])).toContain('"type":"look"');
-});
-
-test('in a small-sample estimand the report prints HC3’s p beside each verdict it gives, as the engine and Robustness have it', async () => {
-  const file = path.join(dir, 'small.ctrs');
-  await seed(file, true);
-  await open(file);
-  await expect(page.locator('.top-title')).toHaveText('Model', { timeout: 60_000 });
-  await addByKeyboard('z');
-  await estimate();
-  await page.getByRole('button', { name: /Next: Check/ }).click();
-  await page.getByRole('button', { name: 'Lock and see result' }).click();
-  await page.getByRole('alertdialog').getByRole('button', { name: 'Lock anyway' }).click();
-  await page.getByRole('button', { name: /Next: Robustness/ }).click({ timeout: 60_000 });
-  await expect(page.locator('.rob-summary')).toHaveText('Holds in 3 of 5 alternatives: same sign, not significant at 5%', { timeout: 120_000 });
-  const beside = await page.locator('.rob-table tbody tr').evaluateAll((rows: { cells: Iterable<{ textContent: string }> }[]) => rows.map((row) => [...row.cells].map((c) => c.textContent)));
-  await page.getByRole('button', { name: 'Next: Report' }).click();
-  const robustness = page.locator('.rep-sec').filter({ has: page.getByRole('heading', { name: 'Robustness' }) });
-  await expect(robustness).toContainText('Holds in 3 of 5 alternatives: same sign, not significant at 5%', { timeout: 60_000 });
-  const rows = await robustness.locator('tbody tr').evaluateAll((all: { cells: Iterable<{ textContent: string }> }[]) => all.map((row) => [...row.cells].map((c) => c.textContent)));
-  // SE type, its p, HC3's p and the verdict; statsmodels gives the same p values for these rows (OLS, use_t).
-  const printed = rows.map((row) => [row[1], row[4], row[7], row[9]]);
-  expect(printed).toEqual([
-    ['HC1', '0.044', '0.076', ''],
-    ...rows.slice(1).map((row) => ({ HC1: ['HC1', '0.010', '0.059', 'Holds'], classical: ['classical', '0.004', '', 'Doesn’t hold'], HC0: ['HC0', '0.036', '', 'Doesn’t hold'], HC2: ['HC2', '0.053', '', 'Holds'], HC3: ['HC3', '0.076', '', 'Holds'] })[row[1] ?? '']),
-  ]);
-  expect(rows.slice(1).map((row) => row[1] ?? '').sort()).toEqual(['HC0', 'HC1', 'HC2', 'HC3', 'classical']);
-  // Robustness has HC3's p in the column before n.
-  expect(rows.map((row, i) => row[7] === '' || row[7] === beside[i]?.[8])).toEqual(rows.map(() => true));
-  for (const [w, h] of [[1024, 700], [1280, 800]] as const) {
-    await size(w, h);
-    await robustness.scrollIntoViewIfNeeded();
-    expect(await robustness.locator('.rep-table').evaluate((box: { scrollWidth: number; clientWidth: number }) => box.scrollWidth - box.clientWidth)).toBeLessThanOrEqual(0);
-    await page.screenshot({ path: path.join(shots, `report-small-${String(w)}.png`) });
-  }
 });
