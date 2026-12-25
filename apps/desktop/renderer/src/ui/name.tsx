@@ -18,8 +18,8 @@ export function Said({ words }: { words: Words }) {
 
 /** Names that begin with the same letters, this many, could be cut to the same text. */
 const HEAD = 8;
-/** The widest ending kept whole beside a cut beginning, in narrow letters. */
-const TAIL = 12;
+/** The widest part of a name kept whole beside its cut, in narrow letters. */
+const KEPT = 12;
 
 const graphemes = new Intl.Segmenter();
 const letters = (text: string) => [...graphemes.segment(text)].map((g) => g.segment);
@@ -27,32 +27,37 @@ const isWide = (letter: string) => /[\p{Script=Han}\p{Script=Hiragana}\p{Script=
 const width = (text: string) => letters(text).reduce((sum, letter) => sum + (isWide(letter) ? 2 : 1), 0);
 
 /**
- * How a name is cut where it doesn't fit. With no tail, no other name begins like it, so it ends in an ellipsis. A tail
- * is its shortest ending, from the start of a word, that no other name has: it stays and the head gives up its letters.
- * Null when only a long ending tells the name from the others, so it can't be cut.
+ * How a name is cut where it doesn't fit: the head and the rest give up letters, and the kept part between them, whole
+ * words no other name has in its place, stays. Nothing is kept where no other name begins like it, so it ends in an
+ * ellipsis. Null when only a long part tells the name from the others, so it can't be cut.
  */
-export function cutOf(name: string, among: readonly string[]): { head: string; tail: string } | null {
+export function cutOf(name: string, among: readonly string[]): { head: string; kept: string; rest: string } | null {
   const others = among.filter((other) => other !== name);
   const start = name.slice(0, HEAD);
-  if (!others.some((other) => other.startsWith(start))) return { head: name, tail: '' };
-  const own = (tail: string) => !others.some((other) => other.endsWith(tail));
+  if (!others.some((other) => other.startsWith(start))) return { head: name, kept: '', rest: '' };
+  const ownEnding = (text: string) => !others.some((other) => other.endsWith(text));
   const words = [...name.matchAll(/(?<=[\s_.,:;/-])[^\s_.,:;/-]/g)].map((found) => found.index).reverse();
-  const at = words.find((index) => own(name.slice(index)));
-  if (at !== undefined && width(name.slice(at)) <= TAIL) return { head: name.slice(0, at), tail: name.slice(at) };
+  const at = words.find((index) => ownEnding(name.slice(index)));
+  if (at !== undefined && width(name.slice(at)) <= KEPT) return { head: name.slice(0, at), kept: name.slice(at), rest: '' };
+  // Names with the same long ending part before it: the kept part ends where this one first parts from all of them.
+  const end = words.findLast((index) => !others.some((other) => other.startsWith(name.slice(0, index))));
+  const from = words.find((index) => end !== undefined && index < end && !others.some((other) => other.includes(name.slice(index, end))));
+  if (from !== undefined && width(name.slice(from, end)) <= KEPT) return { head: name.slice(0, from), kept: name.slice(from, end), rest: name.slice(end) };
   // A last word too long to keep is itself cut, at a letter.
   const all = letters(name);
-  let tail = '';
-  while (all.length > 0 && width(tail + (all.at(-1) ?? '')) <= TAIL) tail = (all.pop() ?? '') + tail;
-  return own(tail) ? { head: all.join(''), tail } : null;
+  let kept = '';
+  while (all.length > 0 && width(kept + (all.at(-1) ?? '')) <= KEPT) kept = (all.pop() ?? '') + kept;
+  return ownEnding(kept) ? { head: all.join(''), kept, rest: '' } : null;
 }
 
 /** A name in at most this many letters, or whole where it can't be cut without reading like another. */
 export function shortened(name: string, among: readonly string[], most: number): string {
   const cut = letters(name).length > most ? cutOf(name, among) : null;
   if (!cut) return name;
+  const end = cut.kept + (cut.rest && '…');
   return `${letters(cut.head)
-    .slice(0, most - 1 - letters(cut.tail).length)
-    .join('')}…${cut.tail}`;
+    .slice(0, most - 1 - letters(end).length)
+    .join('')}…${end}`;
 }
 
 /**
@@ -66,7 +71,8 @@ export function Cut({ name, among, className }: { name: string; among: readonly 
       {cut ? (
         <>
           <span className="cut-head">{cut.head}</span>
-          {cut.tail && <span>{cut.tail}</span>}
+          {cut.kept && <span>{cut.kept}</span>}
+          {cut.rest && <span className="cut-rest">{cut.rest}</span>}
         </>
       ) : (
         name

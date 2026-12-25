@@ -763,7 +763,7 @@ dl.rule dd {
 .tbl tr:last-child td {
   border-bottom: 0;
 }
-/* A name cut to its place: its beginning gives up letters, and the ending that tells it from the others stays. */
+/* A name cut to its place: the part that tells it from the others stays, and the letters around it go. */
 .cut {
   display: inline-flex;
   max-width: 100%;
@@ -775,11 +775,14 @@ dl.rule dd {
 .cut > span {
   flex: none;
 }
-.cut > .cut-head {
+.cut > :is(.cut-head, .cut-rest) {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.cut > .cut-rest {
+  min-width: 1em;
 }
 .cut.cut-wraps {
   display: inline-block;
