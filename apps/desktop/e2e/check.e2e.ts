@@ -656,7 +656,6 @@ test('a very long reason a test has no numbers scrolls to its end inside its own
     // At least three lines of it to read.
     expect((await inPanel.boundingBox())?.height).toBeGreaterThan(50);
   }
-  // Down scrolls the reason that has focus, and the card stays.
   await inPanel.focus();
   await page.keyboard.press('ArrowDown');
   await expect.poll(() => inPanel.evaluate((node: { scrollTop: number }) => node.scrollTop)).toBeGreaterThan(0);

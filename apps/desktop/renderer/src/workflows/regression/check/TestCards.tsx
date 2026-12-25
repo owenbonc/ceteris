@@ -468,7 +468,7 @@ const heightOf = (part: Element | null) => (part ? parseFloat(getComputedStyle(p
 /**
  * A table's scrolling box, cut to its header and the whole rows that fit and snapping to them, so no row shows cut in
  * half (C11). It refits when the panel, the table or what is beside it changes.
- * label: its name when the keyboard's focus reaches it; beside: what shares the panel with the table and can arrive after it, changing the room left.
+ * beside: what shares the panel with the table and can arrive after it, changing the room left.
  */
 function RowScroll({ label, beside, children }: { label: string; beside?: unknown; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);

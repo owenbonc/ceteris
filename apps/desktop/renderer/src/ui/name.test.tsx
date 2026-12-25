@@ -70,7 +70,6 @@ test('a shortened name marks a cut only where letters went', () => {
     for (const name of names) {
       const parts = shortened(name, names, most).split('…');
       expect(parts.join('…').length).toBeLessThanOrEqual(most);
-      // Every pair of parts has letters of the name between them.
       let from = 0;
       for (const [i, part] of parts.entries()) {
         const at = part === '' && i === parts.length - 1 ? name.length : name.indexOf(part, from);

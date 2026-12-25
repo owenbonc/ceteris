@@ -279,7 +279,7 @@ function CheckStep({
     if (open !== null && popup && !popup.contains(document.activeElement)) landing.current?.focus();
   }, [open]);
 
-  // Up and down move between cards without closing, unless a control that uses those keys has focus, or a reason long enough to scroll.
+  // Up and down move between cards without closing, unless a control that uses those keys has focus, or a reason, which takes focus only when it scrolls.
   useEffect(() => {
     if (open === null) return;
     const onKey = (event: KeyboardEvent) => {

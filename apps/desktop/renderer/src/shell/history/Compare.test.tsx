@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-// Test the difference (5.10) floats over Compare and leaves by the keyboard as every builder does.
 import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';

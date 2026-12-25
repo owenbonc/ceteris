@@ -10,6 +10,8 @@ import { failureOf, useAskedAgain, type Failure } from './requests';
 import { TryAgain } from './TryAgain';
 
 const ROW = 35;
+/** A column's least width: the widest ending a cut heading keeps, twelve capitals, and the cell's padding. */
+const COLUMN = 124;
 const PAGE = 200;
 const OVERSCAN = 10;
 
@@ -102,7 +104,7 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
   return (
     <div className="grid-scroll" ref={box} tabIndex={0} role="region" aria-label={label}>
       {error && <p className="grid-error" role="alert">{error.message} <TryAgain failure={error} /></p>}
-      <table className="tbl grid" aria-rowcount={total + 1} style={{ minWidth: rowWidth + columns.length * 104 }}>
+      <table className="tbl grid" aria-rowcount={total + 1} style={{ minWidth: rowWidth + columns.length * COLUMN }}>
         <colgroup>
           <col style={{ width: rowWidth }} />
           {columns.map((name) => (

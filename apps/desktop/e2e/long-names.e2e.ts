@@ -1,5 +1,5 @@
 // Long names on Data, Clean, the Estimand page, Model, Result and Robustness: WAGE1's rows under descriptive column names, many
-// alike up to their last word, with a one-letter and two non-Latin ones among them, at 1280 × 800 and 1024 × 700.
+// alike up to their last word, with a one-letter, two capitalised and two non-Latin ones among them, at 1280 × 800 and 1024 × 700.
 import type { ColumnMeta, LogEntry, Project, Run, TermRecipe } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -40,8 +40,8 @@ const NAMES: Record<string, string> = {
   trade: 'works_in_the_industry_classified_as_trade',
   services: 'works_in_the_industry_classified_as_services',
   profserv: 'works_in_the_industry_classified_as_professional_services',
-  profocc: 'works_in_the_occupation_classified_as_professional',
-  clerocc: 'works_in_the_occupation_classified_as_clerical',
+  profocc: 'HOUSEHOLDNO1',
+  clerocc: 'HOUSEHOLDNO2',
   wage: 'average_hourly_earnings_in_1976_dollars',
   servocc: 'works_in_the_occupation_classified_as_service',
 };
