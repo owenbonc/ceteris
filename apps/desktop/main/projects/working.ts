@@ -167,12 +167,23 @@ export function workingCopies(userData: string) {
     /** Back to a copy with no file, which never opens in place of one; a removal, so it works on a full disk. */
     clearPath: (projectId: string) => rm(file(projectId, 'where.json'), { force: true }),
 
-    /** Appends, then fsyncs before resolving: the bridge's reveal waits on it (rule 5). */
+    /**
+     * Appends, then fsyncs before resolving: the bridge's reveal waits on it (rule 5). A failed append takes back what
+     * it wrote, so its entries land together or not at all and the next append starts on a line of its own.
+     */
     async appendLog(projectId: string, entries: LogEntry[]): Promise<void> {
-      const handle = await open(file(projectId, 'log.jsonl'), 'a');
+      const log = file(projectId, 'log.jsonl');
+      const handle = await open(log, 'a');
       try {
-        await handle.writeFile(entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''));
-        await handle.sync();
+        const { size } = await handle.stat();
+        try {
+          await handle.writeFile(entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''));
+          await handle.sync();
+        } catch (error) {
+          // By its path: Windows can't cut a file opened to append.
+          await truncate(log, size).catch(() => undefined);
+          throw error;
+        }
       } finally {
         await handle.close();
       }
