@@ -3,7 +3,7 @@
 // full table. Only the locked run is shown, and only what its masked view carries (rule 5), with Check's line when the
 // data changed since it.
 import type { Dataset, LogEntry, Project, Run, RunView, TestRequest, Thread } from '@ceteris/contracts';
-import { builtFrom, columnRecipes, datasetColumns, frameOf, modelLabel, panelNow, unitOf } from '@ceteris/project';
+import { builtFrom, columnRecipes, datasetColumns, estimatorName, frameOf, modelLabel, panelNow, unitOf } from '@ceteris/project';
 import { useEffect, useState } from 'react';
 import { actions, useSession } from '../../../state';
 import { Button, IconButton } from '../../../ui/buttons';
@@ -45,6 +45,7 @@ import {
   type Precision,
   type ShownCoef,
   type TestOf,
+  equationLine,
 } from '../shared';
 import '../model/model.css';
 import { LockedBar, NoLockedModel, focusIn, seOf } from './locked';
@@ -98,7 +99,7 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
   const [tests, setTests] = useRunTests(locked);
   const outcome = locked.spec.outcome;
   const iv = locked.spec.estimator.kind === '2sls' ? locked.spec.estimator : null;
-  const equation = `${outcome} on ${locked.spec.regressors.join(', ')}${iv ? ` · instruments: ${iv.instruments.join(', ')}` : ''}`;
+  const equation = equationLine(locked.spec);
   const loaded = columnRecipes(dataset.meta.columns, clean);
   const levelName = (name: string) => levelOf(name, recipes, loaded);
   // Only a view of the locked run is ever drawn, and it carries only what its look revealed.
@@ -168,6 +169,7 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
         names={[outcome, levelName(outcome), levelName(focus), ...locked.spec.regressors]}
         se={locked.spec.se}
         moved={iv?.endogenous ?? null}
+        small={thread.smallSample && locked.spec.estimator.kind !== 'ols' ? locked.spec.estimator.kind : null}
         expected={direction}
         precision={precision}
       />
@@ -452,6 +454,7 @@ function Reading({
   names,
   se,
   moved,
+  small,
   expected,
   precision,
 }: {
@@ -466,6 +469,8 @@ function Reading({
   se: Run['spec']['se'];
   /** A 2SLS model's endogenous regressor. */
   moved: string | null;
+  /** The estimator of a model with no HC3 to follow in a small-sample estimand (rule 10). */
+  small: 'fe' | 're' | '2sls' | null;
   expected: NonNullable<Thread['estimand']['expected']>['sign'] | undefined;
   precision: Precision;
 }) {
@@ -507,6 +512,14 @@ function Reading({
         {verdict.followsHc3 && (
           <span className="result-flag">
             HC3 · under 250 rows <InfoLink entry="se" />
+          </span>
+        )}
+        {small && (
+          <span className="result-flag result-warn">
+            <Icon name="alert" small />
+            <span>
+              Small sample: a model here has under 250 rows, so read this {estimatorName(small, small)} model’s p value and interval with more care
+            </span>
           </span>
         )}
         {expected && (

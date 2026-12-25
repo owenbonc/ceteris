@@ -396,7 +396,7 @@ describe('a 2SLS model (P2.3)', () => {
       expect(within(card(name)).getAllByRole('columnheader').map((th) => th.textContent).slice(0, 6)).toEqual(['Term', 'Estimate', 'SE (HC1)', 't', 'p', '[95% conf. interval]']);
     }
     const first = card(/^First stage/).textContent;
-    expect(first).toContain('Do the instruments move educ? tenure and female together');
+    expect(first).toContain('Do the instruments move educ? tenure, female together');
     expect(first).toContain('HC1F(2, 522) = 49.53');
     expect(first).toContain('classicalF(2, 522) = 55.41');
     expect(first).toContain('Partial R-squared0.2076');
@@ -432,6 +432,16 @@ describe('a 2SLS model (P2.3)', () => {
     expect(document.querySelector('.result-read')?.textContent).not.toContain('Weak');
     expect(card(/^First stage/).textContent).toMatch(/^First stageDoes|The F can’t be given here\./);
     expect(card(/^First stage/).querySelector('h3')?.textContent).toBe('First stage');
+  });
+
+  test('rule 10: in a small-sample estimand the reading says the sample is small, with no HC3 to follow', async () => {
+    await lockedOn(['tenure']);
+    expect(page()).not.toContain('Small sample');
+    cleanup();
+    state.n = 150;
+    await lockedOn(['tenure']);
+    expect(document.querySelector('.result-read')?.textContent).toContain('Small sample: a model here has under 250 rows, so read this 2SLS model’s p value and interval with more care');
+    expect(page()).not.toContain('HC3 · under 250 rows');
   });
 
   test('Detailed says whose effect it is', async () => {
