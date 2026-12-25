@@ -4,6 +4,7 @@ t and p given is this close to the exact one, and an SE is given whenever the ex
 inside the envelope."""
 
 import json
+import tracemalloc
 from collections.abc import Iterator
 from fractions import Fraction
 from typing import NamedTuple
@@ -15,6 +16,7 @@ from exact import (
     SE_TYPES,
     Design,
     Exact,
+    _solve,
     copied_designs,
     designs,
     fitted_designs,
@@ -25,13 +27,14 @@ from exact import (
     nearly_level_designs,
 )
 from scipy import stats
+from test_influence import thirteen_rows
 from test_wald import EACH, ENVELOPE, FULL_ENVELOPE, TOLERANCE
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
-from ceteris_engine.regression.estimate import estimate, fit, wald
+from ceteris_engine.regression.estimate import EXACT_FIT, estimate, fit, wald
 from ceteris_engine.regression.refine import helper, restriction_test
-from ceteris_engine.regression.wald import combined, ols
+from ceteris_engine.regression.wald import combined, missed, ols, settled
 
 
 class Judged(NamedTuple):
@@ -414,15 +417,163 @@ def test_no_answer_holds_an_infinite_or_undefined_number(answers):
             pytest.fail(f"{case.design.family} under {se}: {result} {linear}")
 
 
-def test_r_squared_inside_the_envelope_is_the_exact_one(answers):
-    wrong = []
+def test_r_squared_and_every_estimate_are_the_exact_ones_however_near_the_copies(answers):
+    """Past the envelope too, where no SE is given. R-squared is judged by the smaller of the share of the outcome's
+    variation it gives and the share it leaves, an estimate by its exact classical SE. The intercept is the outcome's
+    mean less each slope times its regressor's mean, and beside slopes in the hundreds of millions it also carries the
+    rounding of those products."""
+    wrong, past = [], 0
     for case, _, result, _ in answers:
-        if case.design.difficulty >= ENVELOPE:
-            continue
-        r2, spare = float(case.exact.r2()), (case.exact.n - 1) / (case.exact.n - case.exact.k)
-        if abs(result["r2"] - r2) > TOLERANCE * r2 or abs(result["adjR2"] - (1 - (1 - r2) * spare)) > TOLERANCE:
-            wrong.append((case.design.family, r2, result["r2"], result["adjR2"], case.design.difficulty))
+        r2, spare = case.exact.r2(), (case.exact.n - 1) / (case.exact.n - case.exact.k)
+        past += case.design.difficulty >= ENVELOPE
+        off = abs(Fraction(result["r2"]) - r2) > TOLERANCE * min(r2, 1 - r2)
+        off |= abs(result["adjR2"] - (1 - float(1 - r2) * spare)) > TOLERANCE * float(1 - r2) * spare
+        found = np.array([coef["estimate"] for coef in result["coefs"]])
+        estimates = case.exact.estimates()[: len(found)].astype(float)
+        slack = TOLERANCE * case.exact.variances("classical")[: len(found)].astype(float) ** 0.5
+        slack[0] += 2 * np.finfo(float).eps * np.abs(estimates[1:] * case.design.x.mean(axis=0)).sum()
+        if off or result["r2"] > 1 or (np.abs(found - estimates) > slack).any():
+            wrong.append((case.design.family, float(r2), result["r2"], result["adjR2"], case.design.difficulty))
+    assert past > 400
     assert not wrong, (len(wrong), wrong[:3])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_r_squared_and_the_slopes_are_the_exact_ones_beside_a_copy_a_hundred_billionth_apart(script, name):
+    """On the fit as rounding leaves it, R-squared reads 1.0000353."""
+    y, x = thirteen_rows()
+    design = Design("", y, x, np.arange(13), np.eye(3), np.zeros(3), 1.0)
+    frame, regressors = framed(design)
+    if name == "script":
+        result = script["estimate"](script["fit"](frame, "y", regressors, "classical"), "x0", "level", [])
+    else:
+        result = estimate(frame, spec(regressors, "classical"), focus="x0", small_sample=False, recipes=[], columns={})
+    exact = Exact(design)
+    left = float(1 - exact.r2())
+    assert left == pytest.approx(1.59e-6, rel=1e-2)
+    assert (1 - result["r2"], 1 - result["adjR2"]) == pytest.approx((left, left * 12 / 10), rel=1e-6)
+    slopes = [coef["estimate"] for coef in result["coefs"][1:]]
+    assert slopes == pytest.approx(exact.estimates()[1:].astype(float), rel=1e-9)
+
+
+def test_a_fit_that_is_exact_behind_near_copies_is_refused_whatever_residual_rounding_left_it():
+    """The outcome is 2**34 times the gap between two regressors, and rounding leaves the fit as first computed a
+    residual on most seeds. Its R-squared never passes 1 for it."""
+    hidden = 0
+    for seed in range(30):
+        a, b = np.round(np.random.default_rng(seed).normal(size=(2, 20)) * 1024) / 1024
+        frame = pd.DataFrame({"x0": a, "x1": a + 2.0**-34 * b, "y": b})
+        first = ols(b, np.column_stack([np.ones(20), frame[["x0", "x1"]]]), "classical", None)
+        hidden += first.residuals @ first.residuals > EXACT_FIT * first.length**2
+        assert settled(first, b).r2 <= 1
+        with pytest.raises(EngineError, match="fit y exactly"):
+            estimate(frame, spec(["x0", "x1"], "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+    assert hidden > 10
+
+
+def test_a_row_fitted_exactly_behind_near_copies_is_refused_whatever_rounding_left_of_its_leverage():
+    """Three regressors that span a dummy for the first row, where rounding leaves the fit as first computed a leverage
+    short of 1 on most seeds."""
+    hidden = 0
+    for seed in range(30):
+        a, b, y = np.round(np.random.default_rng(seed).normal(size=(3, 12)) * 1024) / 1024
+        frame = pd.DataFrame({"x0": a, "x1": a + 2.0**-24 * b, "x2": b + 2.0**-14 * (np.arange(12) == 0), "y": y})
+        regressors = ["x0", "x1", "x2"]
+        first = ols(y, np.column_stack([np.ones(12), frame[regressors]]), "classical", None)
+        hidden += not first.exact.any()
+        with pytest.raises(EngineError, match=r"fits row 1 exactly \(leverage 1\)"):
+            estimate(frame, spec(regressors, "HC3"), focus="x0", small_sample=False, recipes=[], columns={})
+    assert hidden > 10
+
+
+def test_a_fit_that_is_perfect_as_first_computed_is_refused_without_the_exact_product(monkeypatch):
+    """A rescale of the outcome among the regressors: on a million rows the product would take a minute to say so."""
+    monkeypatch.setattr("ceteris_engine.regression.wald.missed", lambda *_: pytest.fail("the exact product was taken"))
+    x, y = np.random.default_rng(0).normal(size=(2, 50))
+    frame = pd.DataFrame({"x0": x, "x1": 3 * y + 1, "y": y})
+    with pytest.raises(EngineError, match="fit y exactly"):
+        estimate(frame, spec(["x0", "x1"], "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+
+
+def test_a_row_fitted_exactly_is_named_though_the_fit_is_perfect_too():
+    y = np.random.default_rng(0).normal(size=50)
+    frame = pd.DataFrame({"x0": (np.arange(50) == 0).astype(float), "x1": 3 * y + 1, "y": y})
+    with pytest.raises(EngineError, match=r"fits row 1 exactly \(leverage 1\)"):
+        estimate(frame, spec(["x0", "x1"], "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+
+
+def test_a_fit_that_only_rounding_made_perfect_behind_near_copies_is_estimated():
+    """Four rows whose share left is 5.4e-10, which the fit as first computed can lose whole to its rounding."""
+    b = np.array([0.8564453125, 0.2392578125, 1.1708984375, -0.0029296875])
+    a, y = np.array([-5.0, 5, 3, 3]), b + 2.0**-13 * (np.arange(4) == 0)
+    design = Design("", y, np.column_stack([a, a + 2.0**-37 * b]), np.arange(4), np.eye(3), np.zeros(3), 1.0)
+    frame, regressors = framed(design)
+    result = estimate(frame, spec(regressors, "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+    left = float(1 - Exact(design).r2())
+    assert left == pytest.approx(5.4e-10, rel=1e-2)
+    assert 1 - result["r2"] == pytest.approx(left, rel=TOLERANCE, abs=0)
+
+
+def test_a_tiny_r_squared_is_the_exact_one():
+    """Taken as 1 less the share left, it is a few hundredths of itself off."""
+    x, noise = np.random.default_rng(4).normal(size=(2, 50))
+    x, noise = x - x.mean(), noise - noise.mean()
+    noise -= x * (x @ noise) / (x @ x)
+    design = Design("", noise + 2.0**-24 * x, x[:, None], np.arange(50), np.eye(2), np.zeros(2), 1.0)
+    result = estimate(*framed(design)[:1], spec(["x0"], "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+    r2 = float(Exact(design).r2())
+    assert r2 < 1e-14
+    assert result["r2"] == pytest.approx(r2, rel=1e-6, abs=0)
+
+
+def test_beside_near_copies_listed_after_it_a_slope_far_from_the_exact_one_has_no_se():
+    """A regressor before a pair of near copies it is correlated with: solving for its slope goes through the pair's,
+    which are in the hundreds of trillions, and it comes out more than one of its exact standard errors off.
+    R-squared doesn't rest on the slopes."""
+    for seed in range(30, 36):
+        z, b, gap, noise = np.round(np.random.default_rng(seed).normal(size=(4, 100)) * 1024) / 1024
+        x = np.column_stack([z, z + b, z + b + 2.0**-40 * gap])
+        design = Design("", z + x[:, 1] + 100 * gap + noise / 8, x, np.arange(100), np.eye(4), np.zeros(4), 1.0)
+        frame, regressors = framed(design)
+        exact = Exact(design)
+        errors = exact.variances("classical").astype(float) ** 0.5
+        for se in ["classical", "HC1"]:
+            result = estimate(frame, spec(regressors, se), focus="x0", small_sample=False, recipes=[], columns={})
+            assert 1 - result["r2"] == pytest.approx(float(1 - exact.r2()), rel=TOLERANCE)
+            for coef, estimated_exactly, error in zip(
+                result["coefs"], exact.estimates().astype(float), errors, strict=True
+            ):
+                assert "unavailable" in coef or abs(coef["estimate"] - estimated_exactly) <= TOLERANCE * error
+
+
+def test_r_squared_on_a_million_rows_of_a_raw_years_cubic_is_the_exact_one():
+    """Where the fit is settled its new basis comes from blocks of rows, as the first does: one QR of a million rows
+    leaves R-squared ten thousand times further off."""
+    rng = np.random.default_rng(1)
+    n = 1_000_000
+    since = rng.integers(0, 4, n)
+    whole = np.round(1024 * (3 + 0.4 * since + rng.normal(size=n))).astype(np.int64)
+    powers = [np.array([1, year, year**2, year**3], dtype=object) for year in range(2015, 2019)]
+    xx = sum(int((since == i).sum()) * np.outer(v, v) for i, v in enumerate(powers))
+    xy = sum(int(whole[since == i].sum()) * v for i, v in enumerate(powers))
+    yy = int(whole @ whole)
+    r2 = 1 - (yy - _solve(xx, xy[:, None])[1][:, 0] @ xy) / (yy - Fraction(int(whole.sum()) ** 2, n))
+    year = 2015.0 + since
+    y = whole / 1024
+    fit = settled(ols(y, np.column_stack([np.ones(n), year, year**2, year**3]), "classical", None), y)
+    assert abs(Fraction(fit.r2) - r2) < Fraction(1, 10**14) * r2
+
+
+def test_the_exact_product_holds_a_block_of_rows_as_python_numbers_at_a_time():
+    """All the rows at once take seven times the memory of the regressors and the basis, and a million rows of 36 terms
+    run Pyodide out of it."""
+    x = np.random.default_rng(0).normal(size=(60_000, 10))
+    basis, triangle = np.linalg.qr(x)
+    tracemalloc.start()
+    missed(x, basis, triangle)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 2 * (x.nbytes + basis.nbytes)
 
 
 def test_checks_numbers_inside_the_envelope_are_the_exact_ones(judged):
