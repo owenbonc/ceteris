@@ -128,7 +128,8 @@ export function Equation(props: EquationProps) {
     const decide = () => {
       const [fixed = 0] = widths('[data-m="fixed"]');
       const [more = 0] = widths('[data-m="more"]');
-      setLayout(fold(box.clientWidth, fixed, widths('[data-m="flat"]'), widths('[data-m="group"]'), more, shrink));
+      // A chip's border keeps its width as the text steps down: without a pixel each, the line would cut short names.
+      setLayout(fold(box.clientWidth - copy.querySelectorAll('.chip').length, fixed, widths('[data-m="flat"]'), widths('[data-m="group"]'), more, shrink));
     };
     decide();
     const observer = new ResizeObserver(decide);

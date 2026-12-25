@@ -300,7 +300,9 @@ test('two dummy sets named alike read apart on their chips, and Leave … out cu
   await page.screenshot({ path: path.join(shots, 'long-names-sets-1512.png') });
   await expectTellable('button.eq-group .nm', 3);
   for (const set of SETS) await expect(page.locator(`button.eq-group[title="${set.name}"]`)).toHaveCount(1);
-  await atEach('sets', () => Promise.resolve());
+  await atEach('sets', async () => {
+    expect.soft(await read('.eq > .eq-item > .chip .nm'), 'short names stay whole').toEqual(expect.arrayContaining(['lwage', 'educ', 'controls']));
+  });
 
   await page.getByRole('button', { name: /^female\. Enter adds it/ }).press('Enter');
   await page.getByRole('button', { name: /^married\. Enter adds it/ }).press('Enter');
