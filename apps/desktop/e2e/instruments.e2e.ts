@@ -136,6 +136,8 @@ test('the first stage shows beside the results before the lock, and nothing of t
 const item = (name: RegExp) => page.locator('.check-item').filter({ hasText: name });
 const peek = () => page.locator('.check-peek');
 
+const reason = 'Mothers’ schooling <b>could</b> set wages through "connections" & taste.';
+
 test('Check has 2SLS’s own cards, each with its verdict (P2-17)', async () => {
   await press('Next: Check');
   await expect(item(/^2SLS\.3/)).toContainText('First-stage F 49.53', { timeout: 60_000 });
@@ -157,10 +159,23 @@ test('Check has 2SLS’s own cards, each with its verdict (P2-17)', async () => 
   await expect(peek()).toContainText('0.505');
   await shoot('3-exclusion');
   await peek().getByRole('radiogroup', { name: 'Does motheduc affect lwage only through educ?' }).getByRole('radio', { name: 'Unsure' }).click();
+  const why = peek().getByRole('textbox', { name: 'Why? Does motheduc affect lwage only through educ?' });
+  await why.fill(reason);
+  await why.blur();
   await press('Mark as reasoned through');
   await expect(item(/^2SLS\.4/)).toContainText('2 of 2 reasoned');
   await page.keyboard.press('Escape');
+  // Two clusters are too few for the equation, so Robustness can't add the row this asks for.
+  await item(/^2SLS\.2/).click();
+  await peek().getByRole('combobox', { name: 'Do observations come in groups? The grouping column' }).click();
+  await page.getByRole('option', { name: 'city', exact: true }).click();
+  await page.keyboard.press('Escape');
 });
+
+/** The first stage's and the reduced form's tables as drawn, by cell. */
+const stages = (inside: string) =>
+  page.evaluate<string[][][]>(`[...document.querySelectorAll('${inside} :is(.stage-table, .stage-strength) table')].map((table) => [...table.rows].map((row) => [...row.cells].map((cell) => cell.textContent)))`);
+let onResult: string[][][] = [];
 
 test('the lock names the open cards, and Result shows the first stage and the reduced form under the table', async () => {
   await press('Lock and see result');
@@ -174,6 +189,8 @@ test('the lock names the open cards, and Result shows the first stage and the re
   await expect(card(/^Reduced form · F = \d+\.\d\d$/)).toBeVisible();
   await card(/^First stage/).getByText('Partial R-squared').scrollIntoViewIfNeeded();
   await shoot('4-stages');
+  onResult = await stages('.stage');
+  expect(onResult).toHaveLength(3);
 });
 
 test('Robustness has the classical SEs and OLS beside 2SLS, and the report names the instruments (P2-11, P2-21)', async () => {
@@ -183,9 +200,28 @@ test('Robustness has the classical SEs and OLS beside 2SLS, and the report names
   await expect(rows.locator('th .nm')).toHaveText(['Main result (locked)', 'SE: classical', 'Estimator: OLS']);
   // Wooldridge's Example 15.5: 0.061 by 2SLS, where OLS gives 0.107.
   for (const [i, estimate] of [[0, '0.061'], [1, '0.061'], [2, '0.107']] as const) await expect(rows.nth(i)).toContainText(estimate);
+  const refused = page.locator('.rob-refused');
+  await expect(refused).toHaveText(/^Couldn’t add SE: clustered by city: .*cluster/);
+  const why = (await refused.innerText()).replace(/\s*Retry$/, '');
   await shoot('5-robustness');
   await press('Next: Report');
   await expect(page.locator('.rep-col')).toContainText('lwage on educ, exper, expersq · instruments: motheduc, fatheduc · 2SLS · HC1', { timeout: 60_000 });
   await expect(page.locator('.rep-models-table')).toContainText('OLS');
   await shoot('5-report');
+  // The first stage and the reduced form read as they do on Result, cell for cell (P2-30).
+  const section = (heading: RegExp) => page.locator('.rep-sec').filter({ has: page.getByRole('heading', { name: heading }) });
+  expect(await stages('.rep-col')).toEqual(onResult);
+  await expect(section(/^First stage · F = 49\.53$/)).toContainText('Partial R-squared0.2076');
+  await expect(section(/^Reduced form · F = \d+\.\d\d$/)).toBeVisible();
+  await expect(section(/^Reasoning for the instruments/).locator('li p')).toHaveText([
+    `Does motheduc affect lwage only through educ? Unsure · “${reason}”`,
+    'Is motheduc unrelated to what the model leaves out, such as ability? Not answered',
+    'Does fatheduc affect lwage only through educ? Not answered',
+    'Is fatheduc unrelated to what the model leaves out, such as ability? Not answered',
+  ]);
+  await expect(section(/^Robustness$/)).toContainText(why);
+  await section(/^First stage/).scrollIntoViewIfNeeded();
+  await shoot('5-report-stages');
+  await section(/^Robustness$/).scrollIntoViewIfNeeded();
+  await shoot('5-report-reasons');
 });
