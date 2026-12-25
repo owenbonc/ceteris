@@ -1964,7 +1964,7 @@ def test_a_long_whole_number_is_marked_missing_in_a_column_of_doubles(tmp_path):
 
 # Each a text that pandas reads as a date with the year first, and some that it doesn't.
 DATE_FORMS = ["2020", "2020-01", "2020/01/05", "20200105", "2020-01-05T10:00", "2020-01-05 10:00:00", " 2020-01-05"]
-DATE_FORMS += ["2020-1-5", "20200105T10", "20200105 10:00", "2020-01-05T10:00:00+02:00", "2020 01 05"]
+DATE_FORMS += ["2020-1-5", "20200105T10", "20200105 10:00", "2020-01-05T10:00:00+02:00", "2020 01 05", "2020.01.05"]
 
 
 @pytest.mark.parametrize("form", [*DATE_FORMS, "12345", "202001", "5678A", "north", "05/01/2020", "Jan 2020"])
@@ -2048,6 +2048,35 @@ def test_months_as_text_are_filtered_as_the_first_of_each(tmp_path, op):
             f.run(thread, "age", AGE, clean=[block("filter", column=name, op=op, value=value)])
     _, stata = check(f)
     assert all(run for run in stata.runs.values())
+
+
+def test_dummies_of_dates_as_text_mark_the_dates_however_they_are_written_or_the_do_file_stops(tmp_path):
+    frame = synthetic()[["wage", "age"]]
+    frame["month"] = [f"2020-{1 + i % 3:02}" for i in range(len(frame))]
+    frame["day"] = [f"2021-{1 + i % 4:02}-01" for i in range(len(frame))]
+    frame["word"] = [["2020", "2020-01", "unknown"][i % 5 % 3] for i in range(len(frame))]
+    terms = [
+        dummies(["month"], ["2020-01"], feb=["2020-02-01"], mar=["2020-03"]),
+        dummies(["month", "day"], ["2020-01", "2021-01"], both=["2020/02/01", "2021-02"]) | {"id": "e"},
+        dummies(["word"], ["2020"], known=["2020-01"]) | {"id": "w"},
+    ]
+    spec = AGE | {"regressors": ["age", "feb", "mar", "both", "known"]}
+    _, stata = check(one_run(tmp_path / "one", frame, spec, terms=terms))
+    assert stata.used[1][["feb", "both", "known"]].sum().min() > 0
+    spec = AGE | {"regressors": ["age", "feb"]}
+    terms = [dummies(["day"], ["2021-01-01"], feb=["2021-02-01"])]
+    frame.loc[5, "day"] += " 00:00"
+    stops(one_run(tmp_path / "two ways", frame, spec, terms=terms), UNSURE)
+    # A time of day is no day of the column's, whatever stands beside it in the set.
+    frame["day"] = [f"2021-{1 + i % 4:02}-01" for i in range(len(frame))]
+    terms = [dummies(["day"], ["2021-01-01"], feb=["2021-02-01"], ten=["2021-03-01T10:00"])]
+    stops(one_run(tmp_path / "one time", frame, spec, terms=terms), UNSURE)
+    frame["day"] = [f"2021.0{1 + i % 4}.01" for i in range(len(frame))]
+    terms = [dummies(["day"], ["2021-01-01"], feb=["2021-02-01"])]
+    stops(one_run(tmp_path / "points", frame, spec, terms=terms), UNSURE)
+    frame["day"] = [f"2021-{1 + i % 4:02}-01T10:00" for i in range(len(frame))]
+    terms = [dummies(["day"], ["2021-01-01T10:00"], feb=["2021-02-01T10:00"])]
+    stops(one_run(tmp_path / "times", frame, spec, terms=terms), UNSURE)
 
 
 def test_a_date_no_calendar_has_makes_its_column_text_as_in_the_app(tmp_path):

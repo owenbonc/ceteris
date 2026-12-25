@@ -23,7 +23,7 @@ from ..contracts import (
 )
 from .diagnose import closest_pairs, inflation, residual_plots, vif_table
 from .estimate import (
-    COLLINEAR,
+    LAST_DIGITS,
     Fit,
     Sample,
     clusters,
@@ -55,6 +55,41 @@ class _Model(NamedTuple):
     reduced: Fit
 
 
+def _designs(frame: pd.DataFrame, spec: ModelSpec) -> tuple[pd.DataFrame, dict[str, int], pd.DataFrame, pd.DataFrame]:
+    """The rows spec uses, as complete_rows gives them, and on them the equation's regressors and the first stage's:
+    the constant, the other regressors and, last, the instruments."""
+    regressors, instruments = spec["regressors"], spec["estimator"]["instruments"]
+    rows, lost = complete_rows(frame, spec | {"regressors": [*regressors, *instruments]})
+    exog = rows[regressors].astype(float)
+    exog.insert(0, "const", 1.0)
+    on = exog.drop(columns=spec["estimator"]["endogenous"]).join(rows[instruments].astype(float))
+    return rows, lost, exog, on
+
+
+def judge_instrument(
+    frame: pd.DataFrame,
+    spec: ModelSpec,
+    name: str,
+    *,
+    recipes: list[TermRecipe],
+    columns: dict[str, ColumnRecipe],
+    recorded: list[BuiltColumn] | None,
+) -> None:
+    """Refuses name, one of spec's instruments, as estimate would for its own sake: as refuse_bad_instruments does, or
+    as collinear with the other instruments and regressors (2SLS.3). recipes, columns and recorded: as estimate reads
+    them. Whether the model can be estimated isn't judged, so nothing here says how the outcome moves."""
+    if recorded is None:
+        refuse_unusable(spec, name)
+    else:
+        refuse_bad_instruments(frame, spec, recipes=recipes, columns=columns, recorded=recorded, only=name)
+    # Another instrument already in the equation, or named twice, is no fault of this one.
+    instruments = [each for each in dict.fromkeys(spec["estimator"]["instruments"]) if each not in spec["regressors"]]
+    *_, on = _designs(frame, spec | {"estimator": spec["estimator"] | {"instruments": instruments}})
+    # With no more rows than terms every column is a combination of the others, whichever they are.
+    if len(on) > on.shape[1] and (sets := [terms for terms in collinear_sets(on) if name in terms]):
+        raise collinear_error(sets, assumption="2SLS.3")
+
+
 def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
     """Refuses what OLS refuses, of the equation and of its two regressions on the instruments, instruments that don't
     move the endogenous regressor or that fit it exactly, and what refuse_unusable refuses."""
@@ -62,11 +97,7 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
     outcome, regressors = spec["outcome"], spec["regressors"]
     endogenous, instruments = spec["estimator"]["endogenous"], spec["estimator"]["instruments"]
     others = [name for name in regressors if name != endogenous]
-    every = spec | {"regressors": [*regressors, *instruments]}
-    rows, lost = complete_rows(frame, every)
-    exog = rows[regressors].astype(float)
-    exog.insert(0, "const", 1.0)
-    on = exog[["const", *others]].join(rows[instruments].astype(float))
+    rows, lost, exog, on = _designs(frame, spec)
     x = exog[endogenous].to_numpy()
     # OLS's own refusals of these would call the first stage the model.
     if len(rows) <= on.shape[1]:
@@ -83,8 +114,9 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
     def on_instruments(name: str, exact_fit: str) -> Fit:
         terms = [*instruments, *others]
         why = f"{listed(terms)} {'fits' if len(terms) == 1 else 'fit'} {name} exactly in these rows, {exact_fit}"
-        stage = {"outcome": name, "regressors": [*others, *instruments]}
-        s = sample(rows, stage, exact_fit=EngineError("bad-request", why))
+        regression = {"outcome": name, "regressors": [*others, *instruments]}
+        # A row the reduced form fits exactly the first stage does too, and it comes first.
+        s = sample(rows, regression, exact_fit=EngineError("bad-request", why), stage=True)
         return Fit(s, s.classical._replace(se=spec["se"], groups=groups), s.classical, None)
 
     first = on_instruments(
@@ -98,8 +130,9 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
         "some of them. Leave one of those out.",
     )
     stage, count = first.classical, len(instruments)
-    # What rounding alone could leave of a first stage that isn't there.
-    if np.linalg.norm(stage.effects[-count:]) <= COLLINEAR * stage.condition * stage.length:
+    # What the last digits of the values alone could leave of a first stage that isn't there.
+    rounding = LAST_DIGITS * (stage.condition * stage.length + abs(stage.level) * np.sqrt(len(x)))
+    if np.linalg.norm(stage.effects[-count:]) <= rounding:
         together = f" once {listed(others)} {'is' if len(others) == 1 else 'are'} in" if others else ""
         raise EngineError(
             "bad-request",
@@ -112,6 +145,7 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
         raise exact_fit_error(outcome)
     model = classical._replace(se=spec["se"], groups=groups)
     # The first stage 2SLS rests on, whose basis its tests read.
+    stage = stage._replace(outcome=endogenous)
     first = first._replace(classical=stage, model=stage._replace(se=spec["se"], groups=groups))
     return _Model(Fit(Sample(y, exog, groups, lost), model, classical, None), first, reduced)
 
@@ -242,6 +276,7 @@ def _endogeneity(frame: pd.DataFrame, spec: ModelSpec) -> TestResult:
         else "No evidence that OLS and 2SLS differ. OLS would be more precise. The choice is yours.",
         "conclusion": verdict.verdict(),
         "classical": wald(classical, residual, test="endogeneity"),
+        **({"identifyingUnits": None} if spec["se"] == "cluster" else {}),
     }
 
 

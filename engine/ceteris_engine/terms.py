@@ -1,13 +1,15 @@
 """Built terms (5.5): log, power, interaction, dummies and rescale, from their recipes."""
 
 from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from . import EngineError
-from .clean import column, meant, numbers
+from .clean import column, comparable, numbers
 from .contracts import TermRecipe
+from .panel_data import periods_of
 from .regression.estimate import listed
 
 type Built = tuple[dict[str, pd.Series], list[str]]
@@ -96,21 +98,29 @@ def _interaction(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
 
 
 def _dummies(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
-    inputs = [column(frame, name) for name in recipe["inputs"]]
+    inputs = [periods_of(column(frame, name)) for name in recipe["inputs"]]
     dummies, base = recipe["params"]["dummies"], recipe["params"]["base"]
     groups = [tuple(dummy["values"]) for dummy in dummies] + [tuple(base)]
     if any(len(group) != len(inputs) for group in groups):
         raise EngineError("bad-request", f"Each group of {recipe['name']} needs one value per column it is built from.")
+
+    def own(x: pd.Series, value: Any) -> Any:
+        compared = comparable(x, value)[1]
+        # What is no date among dates matches no row, but stays apart from another such value.
+        return value if pd.isna(compared) else compared
+
+    groups = [tuple(own(x, value) for x, value in zip(inputs, group, strict=True)) for group in groups]
     if len(set(groups)) < len(groups) or len({dummy["name"] for dummy in dummies}) < len(dummies):
         raise EngineError("bad-request", f"Two groups of {recipe['name']} have the same values or the same name.")
 
     def matches(values: tuple) -> pd.Series:
         hit = pd.Series(True, index=frame.index)
         for x, value in zip(inputs, values, strict=True):
-            hit &= x == meant(x, value)
+            hit &= x == value
         return hit
 
-    known = pd.concat(inputs, axis=1).notna().all(axis=1)
+    compared = pd.concat(inputs, axis=1)
+    known = compared.notna().all(axis=1)
     columns, notes, matched = {}, [], matches(groups[-1])
     for dummy, group in zip(dummies, groups[:-1], strict=True):
         hit = matches(group)
@@ -119,7 +129,7 @@ def _dummies(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
         if not hit.any():
             notes.append(f"{dummy['name']} matches no rows.")
     unmatched = known & ~matched
-    marks = _marking(frame, frame.loc[unmatched, recipe["inputs"]])
+    marks = _marking(frame, compared[unmatched])
     marked = int(sum(marks.values()))
     if marked:
         match, them, count = ("matches", "it", "it counts") if marked == 1 else ("match", "them", "they count")

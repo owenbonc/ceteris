@@ -438,6 +438,16 @@ describe('engine messages', () => {
     expect(answer.safeParse({ neverChange: [], collinear: [{ terms: ['exper', 'year'], leaveOut: [] }] }).success).toBe(false);
   });
 
+  it('asks whether a variable just dropped can be an instrument, of a 2SLS model that has it, and is answered null (P2.3)', () => {
+    const { payload, result: answer } = requests.judgeInstrument;
+    const spec = { outcome: 'lwage', regressors: ['educ'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['motheduc'] }, se: 'HC1' };
+    const asked = { key, spec, instrument: 'motheduc', recipes: {}, recorded: [{ name: 'lwage', inputs: ['wage'] }] };
+    expect(payload.safeParse(asked).success).toBe(true);
+    expect(payload.safeParse({ ...asked, recorded: null }).success).toBe(true);
+    for (const wrong of [{ recorded: undefined }, { recipes: undefined }, { instrument: 'fatheduc' }, { spec: example86 }]) expect(payload.safeParse({ ...asked, ...wrong }).success).toBe(false);
+    expect(answer.parse(null)).toBeNull();
+  });
+
   it('takes the textbook Hausman test beside the robust one, or why it can’t be computed', () => {
     // WAGEPAN's Example 14.4 (P2-7).
     const hausman = { test: 'hausman', statistic: 9.96, df: [3, 544], p: 2.2e-6, reading: 'The estimates differ.', conclusion: { significant: true, borderline: false } };
@@ -533,6 +543,12 @@ describe('engine messages', () => {
     expect(runResults.parse({ result, tests: [{ request: { kind: 'reset' }, result: none }] }).tests[0]?.result).toEqual(none);
     expect(requests.runTest.result.safeParse(numbers).success).toBe(true);
     expect(requests.runTest.result.safeParse(none).success).toBe(false);
+  });
+
+  it('counts the units that identify a test’s 0/1 terms, or says there is no such term, under clustered SEs only (P2.2)', () => {
+    const joint = { test: 'joint', statistic: 4.2, df: [1, 40], p: 0.04, reading: 'union matters.', conclusion: { significant: true, borderline: false } };
+    for (const counted of [joint, { ...joint, identifyingUnits: 4 }, { ...joint, identifyingUnits: null }]) expect(testResult.parse(counted)).toEqual(counted);
+    for (const identifyingUnits of [-1, 4.5, '4']) expect(testResult.safeParse({ ...joint, identifyingUnits }).success).toBe(false);
   });
 
   it('carries a typed error with a plain-English message', () => {

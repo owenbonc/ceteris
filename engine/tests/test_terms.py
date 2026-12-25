@@ -173,6 +173,43 @@ def test_a_dummy_s_group_is_matched_as_the_column_holds_it_not_as_the_app_writes
     assert (built["big"].tolist(), warnings) == ([1, 0, 1], [])
 
 
+def dated(values: list[str], base: str) -> dict:
+    dummies = [{"id": value, "name": f"on {value}", "values": [value]} for value in values]
+    return recipe("dummies", "date", ["date"], {"dummies": dummies, "base": [base]})
+
+
+def test_a_date_written_two_ways_is_one_group_with_one_dummy():
+    dates = ["2020-01-31", "2020-01-31 00:00", "2020-02-29", "2020-02-29T00:00:00Z", None, "2020-03-31"]
+    frame = pd.DataFrame({"date": dates})
+    for written in dates[2:4]:
+        built, warnings = terms.build_terms(frame, [dated([written, "2020-03-31"], "2020-01-31")])
+        own = built[f"on {written}"]
+        assert (own.dropna().tolist(), own.isna().tolist(), warnings) == (
+            [0, 0, 1, 1, 0],
+            [False] * 4 + [True, False],
+            [],
+        )
+
+
+def test_a_files_own_dummy_of_a_date_written_two_ways_marks_the_rows_the_new_ones_leave_out():
+    dates = ["2020-01-31", "2020-02-29", "2020-02-29 00:00", "2020-03-31"]
+    frame = pd.DataFrame({"date": dates, "feb": [0, 1, 1, 0]})
+    _, warnings = terms.build_terms(frame, [dated(["2020-03-31"], "2020-01-31")])
+    assert warnings == [
+        "2 rows match no group of date: feb marks them. Without that in the model they count with the base group."
+    ]
+
+
+def test_two_groups_of_one_date_are_refused_and_two_that_are_no_dates_are_not():
+    frame = pd.DataFrame({"date": ["2020-01-31", "2020-02-29"]})
+    for values, base in ((["2020-01-31", "2020-01-31 00:00"], "2020-02-29"), (["2020-02-29 00:00"], "2020-02-29")):
+        with pytest.raises(EngineError, match="have the same values"):
+            terms.build_terms(frame, [dated(values, base)])
+    built, warnings = terms.build_terms(frame, [dated(["none", "2020-02-29"], "\0")])
+    assert (built["on none"].tolist(), built["on 2020-02-29"].tolist()) == ([0, 0], [0, 1])
+    assert warnings[0] == "on none matches no rows."
+
+
 def test_a_dummy_built_on_text_holds_once_clean_leaves_the_column_numbers():
     params = {"dummies": [{"id": "d", "name": "member", "values": ["TRUE"]}], "base": ["FALSE"]}
     frame = pd.DataFrame({"union": [1.0, 0.0, np.nan, 1.0]})

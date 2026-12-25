@@ -33,6 +33,7 @@ from .regression.estimate import (
     LAST_DIGITS,
     collinear_sets,
     collinear_within,
+    identifying_units,
     independent,
     listed,
     mde_form,
@@ -79,7 +80,9 @@ from .regression.wald import (
     solved,
     sound,
     too_few_clusters,
+    two_product,
     two_stage,
+    two_sum,
     typed,
     unit_averages,
     wald_f,
@@ -101,12 +104,13 @@ _CONSTANTS = {
 _CONSTANTS |= {"LAST_DIGITS": LAST_DIGITS, "COLLINEAR": COLLINEAR, "WEAK": WEAK}
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
 _RULE = [in_blocks, mean, orthonormal, Ols, refined, ols, missed, corrected, settled, within_units]
-_RULE += [unit_averages, lost_within, between_ols, panel_ols, scored]
+_RULE += [two_sum, two_product, unit_averages, lost_within, between_ols, panel_ols, scored]
 _RULE += [second_stage, two_stage, overidentified]
 _RULE += [sound, decided_by_one, combined, too_few_clusters, typed, solved, wald_f, clear_powers, whole]
 _RULE += [exact_sum, pivots, many_valued]
 _RULE += [exactly_added, powers_of_fitted, with_powers, white_regressors, lm_statistic, almost_a_copy, no_f, no_se]
 _RULE += [standardized, collinear_sets, collinear_within, independent, listed, within_ols, between_units]
+_RULE += [identifying_units]
 _READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of, periods_of]
 _READING += [comparable, held, meant, without, numbers_if_all]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
@@ -134,7 +138,7 @@ import warnings
 from collections.abc import Callable
 from fractions import Fraction
 from io import BytesIO, TextIOWrapper
-from itertools import islice, pairwise
+from itertools import islice
 from math import fsum, gcd, lcm, sumprod
 from pathlib import Path
 from types import SimpleNamespace
@@ -208,7 +212,8 @@ def dummy(frame, columns, values):
     """1 where each column has its value, 0 elsewhere, and missing where any of the columns is missing."""
     hit = pd.Series(True, index=frame.index)
     for name, value in zip(columns, values, strict=True):
-        hit &= frame[name] == meant(frame[name], value)
+        own, value = comparable(frame[name], value)
+        hit &= own == value
     return hit.astype(float).where(frame[columns].notna().all(axis=1))
 
 
@@ -275,7 +280,7 @@ def iv_fit(frame, endogenous, instruments, outcome, regressors, se, cluster=None
         cluster=cluster,
         lost=lost,
         instruments=instruments,
-        first=run(y, on, first),
+        first=run(y, on, first._replace(outcome=endogenous)),
         reduced=reduced,
     )
 
@@ -577,6 +582,8 @@ def reset(run):
     result["classical"] = wald(classical, powers, test="reset")
     if run.hc3 is not None:
         result["hc3"] = wald(classical._replace(se="HC3"), powers, test="reset")
+    if run.se == "cluster":
+        result["identifyingUnits"] = None  # neither power is a 0/1 term
     return result
 
 
@@ -637,6 +644,7 @@ def endogeneity(run):
         "test": "endogeneity",
         **wald(model, residual, test="endogeneity"),
         "classical": wald(classical, residual, test="endogeneity"),
+        **({"identifyingUnits": None} if run.se == "cluster" else {}),
     }
 
 
@@ -659,6 +667,14 @@ def matrix(run, restrictions):
     return apart
 
 
+def identified(run, rows):
+    """How many units identify the 0/1 terms these rows weigh, which clustered SEs alone depend on."""
+    if run.model.se != "cluster":
+        return {}
+    units = run.units if run.estimator == "fe" else None
+    return {"identifyingUnits": identifying_units(run.x, rows, run.groups, units)}
+
+
 def f_test(run, test, restrictions):
     """A Wald F test of the restrictions together, under the model's SEs, with the classical and HC3 versions."""
     rows, values = matrix(run, restrictions)
@@ -666,7 +682,7 @@ def f_test(run, test, restrictions):
     if run.hc3 is not None:
         result["hc3"] = wald(run.hc3, rows, values)
     result["classical"] = wald(run.classical, rows, values)
-    return result
+    return {**result, **identified(run, rows)}
 
 
 def joint(run, terms):
@@ -697,7 +713,7 @@ def linear(run, combination, value, direction=None):
     result = {"test": "linear", **t(run.model, True), "classical": t(run.classical, False)}
     if run.hc3 is not None:
         result["hc3"] = t(run.hc3, True)
-    return result
+    return {**result, **identified(run, rows)}
 
 
 def hausman(run, time=None):
@@ -739,6 +755,7 @@ def hausman(run, time=None):
         )
     robust = panel_ols(random.y, both, units, share_kept(random))._replace(se="cluster", groups=random.groups)
     result = {"test": "hausman", **wald(robust, np.eye(k)[-q:]), "terms": compared}
+    result["identifyingUnits"] = None  # a unit average is no 0/1 term
 
     def estimates(run):
         fit, rows = run.classical, run.x.columns.get_indexer(compared)
