@@ -2086,7 +2086,12 @@ def test_dates_as_text_that_rows_are_grouped_by_stop_the_do_file_unless_all_are_
     frame["wage"], frame["age"] = np.random.default_rng(3).normal(size=(2, 240))
     column = {"unit": "nr", "clusterBy": "group", "time": "year"}[role]
     day = (pd.Timestamp("2020-01-01") + pd.to_timedelta(frame[column], "D")).dt.strftime("%Y-%m-%d")
-    spec = AGE | {"regressors": ["age"], "estimator": {"kind": "re", "unit": "nr"}, "se": "cluster", "clusterBy": "group"}
+    spec = AGE | {
+        "regressors": ["age"],
+        "estimator": {"kind": "re", "unit": "nr"},
+        "se": "cluster",
+        "clusterBy": "group",
+    }
     tests = [{"kind": "hausman", "time": "year"}]
     one_way = {"days": day, "slashes": day.str.replace("-", "/"), "times": day + "T10:00"}
     # Codes that aren't dates, and may be of any length.
