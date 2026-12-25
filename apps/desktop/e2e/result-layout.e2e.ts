@@ -101,7 +101,7 @@ async function seed(): Promise<string> {
     format: 'csv',
     text,
   });
-  const built = await ask<{ pipelineHash: string; recipeHash: string }>('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+  const built = await ask<{ pipelineHash: string; recipeHash: string }>('applyPipeline', { dataset: meta.hash, firstRow: 2, clean: [], terms: [] });
   const key = {
     dataset: meta.hash,
     pipeline: built.pipelineHash,

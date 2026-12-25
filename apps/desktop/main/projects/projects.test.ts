@@ -1,3 +1,4 @@
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { ChannelInput, ChannelOutput, LogEntry, Project, ProjectGroup, TestRequest } from '@ceteris/contracts';
 import type { RunResults } from '@ceteris/contracts/engine';
 import { addDataset, createProject, newEstimand, recordRun } from '@ceteris/project';
@@ -32,7 +33,7 @@ const recipeHash = 'c'.repeat(64);
 /** A WAGE1-like project with one dataset, one estimand and one run, as the store would have built it. */
 function story(id = 'p1'): { project: Project; entries: LogEntry[] } {
   let project = createProject({ id, name: 'Returns to education', track: 'data-first', now: at(0) });
-  const meta = { name: 'wage1.csv', format: 'csv' as const, rows: 3, hash, columns: [] };
+  const meta = { name: 'wage1.csv', format: 'csv' as const, rows: 3, hash, reading: READING, columns: [] };
   const added = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
   const created = newEstimand(added.project, { threadId: 't1', text: 'What is the effect of education on wages?', dataset: hash, now: at(2) });
   const run = { id: 'A', threadId: 't1', createdAt: at(3), spec: { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
@@ -480,7 +481,7 @@ describe('the replication package', () => {
   it('reruns outside the app: unzipped, its analysis.py run by the engine’s own Python reproduces WAGE1’s educ estimate', { timeout: 120_000 }, async () => {
     const wage1 = new Uint8Array(await readFile(path.join(engine, 'ceteris_engine', 'samples', 'wage1.csv')));
     const data = sha(wage1);
-    const meta = { name: 'WAGE1', format: 'sample' as const, rows: 526, hash: data, columns: [] };
+    const meta = { name: 'WAGE1', format: 'sample' as const, rows: 526, hash: data, reading: READING, columns: [] };
     const created = createProject({ id: 'p1', name: 'Returns to education', track: 'data-first', now: at(0) });
     const added = addDataset(created, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
     const asked = newEstimand(added.project, { threadId: 't1', text: 'What is the effect of education on wages?', dataset: data, now: at(2) });

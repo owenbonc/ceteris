@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Check's load, its answers given by hand: one that fails after the user has left the step says nothing on the next one,
 // and a test that didn't finish never hides that another found its assumption violated.
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Project, Run, RunView, TestRequest, TestView, Thread } from '@ceteris/contracts';
 import { createProject } from '@ceteris/project';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
@@ -73,7 +74,7 @@ beforeEach(() => {
   store.session = {
     project: {
       ...createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-12-13T09:00:00.000Z' }),
-      datasets: [{ meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns: ['lwage', 'exper', 'educ'].map((name) => ({ name, kind: 'numeric' as const })) }, clean: [], terms: [], overlap: [], recipeHistory: [] }],
+      datasets: [{ meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, reading: READING, columns: ['lwage', 'exper', 'educ'].map((name) => ({ name, kind: 'numeric' as const })) }, clean: [], terms: [], overlap: [], recipeHistory: [] }],
       threads: [thread],
       runs: [run],
       pipelines: { [run.pipelineHash]: [] },

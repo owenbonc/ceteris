@@ -128,9 +128,9 @@ export function renameProject(project: Project, name: string): Project {
  * dataset (5.1). The project's first dataset is picked for every estimand still waiting for data (5.4).
  */
 export function addDataset(project: Project, { dataset, now }: { dataset: Dataset; now: string }): Change {
-  const { hash, name } = dataset.meta;
+  const { hash } = dataset.meta;
   if (project.datasets.some((d) => d.meta.hash === hash)) return unchanged(project);
-  const entries: LogEntry[] = [{ type: 'datasetAdded', at: now, dataset: hash, name, overlaps: dataset.overlap }];
+  const entries: LogEntry[] = [{ type: 'datasetAdded', at: now, ...readingEntry(dataset) }];
   let next: Project = { ...project, datasets: [...project.datasets, dataset], reached: { ...project.reached, [hash]: ['data'] } };
   if (project.datasets.length === 0) {
     for (const thread of project.threads.filter((t) => t.dataset === null)) {
@@ -139,6 +139,51 @@ export function addDataset(project: Project, { dataset, now }: { dataset: Datase
     }
   }
   return { project: next, entries };
+}
+
+const readingEntry = ({ meta: { hash, name, reading }, overlap }: Dataset) => ({ dataset: hash, name, firstRow: reading.firstRow, renamed: reading.renamed, overlaps: overlap });
+
+/**
+ * Why the dataset can't be read again from another first data row, or null while nothing is built on it (5.1): what is
+ * built holds for the rows and columns it was built on.
+ */
+export function readingFixed(project: Project, hash: string): string | null {
+  const { clean, terms } = datasetOf(project, hash);
+  const threads = project.threads.filter((t) => t.dataset === hash);
+  if (threads.some((t) => estimated(project, t.id))) return 'a model has been estimated on this data';
+  if (threads.some(({ estimand }) => estimand.outcome ?? estimand.focus)) return 'an estimand names its variables';
+  if (terms.length > 0) return 'a variable is built from it';
+  return clean.length > 0 ? 'Clean has a step' : null;
+}
+
+/**
+ * The dataset read again from another first data row (5.1): its columns and types are the engine's afresh, with the
+ * source line and each description a column of that name had. overlap: with every other dataset, which then keep none
+ * with this one. A recipe a column had stays known for good, as any it leaves does (rule 5).
+ */
+export function rereadDataset(project: Project, { meta, overlap, now }: { meta: DatasetMeta; overlap: Dataset['overlap']; now: string }): Change {
+  const { hash } = meta;
+  const fixed = readingFixed(project, hash);
+  if (fixed) throw new Error(`The first data row can’t change: ${fixed}.`);
+  const before = datasetOf(project, hash);
+  const was = new Map(before.meta.columns.map((c) => [c.name, c]));
+  const columns = meta.columns.map((c): ColumnMeta => {
+    const description = was.get(c.name)?.description;
+    return description === undefined ? c : { ...c, description };
+  });
+  const left = columns.flatMap(({ name, recipe }) => {
+    const old = was.get(name)?.recipe;
+    return old && !sameValue(old, recipe) ? [{ column: name, recipe: old }] : [];
+  });
+  const { source } = before.meta;
+  const read: Dataset = {
+    ...before,
+    meta: { ...meta, columns, ...(source !== undefined && { source }) },
+    overlap,
+    recipeHistory: [...before.recipeHistory, ...left.filter((l) => !before.recipeHistory.some((h) => sameValue(h, l)))],
+  };
+  const datasets = project.datasets.map((d) => (d.meta.hash === hash ? read : { ...d, overlap: d.overlap.filter((o) => o.with !== hash) }));
+  return { project: { ...project, datasets }, entries: [{ type: 'datasetReread', at: now, ...readingEntry(read) }] };
 }
 
 /**
@@ -159,7 +204,7 @@ export function changeClean(
 }
 
 /**
- * A text column Clean's Mark as missing leaves only numbers takes the type its frame shows, and so does one that is text
+ * A text column Clean's Mark as missing leaves only numbers, or its Read as number reads, takes the type its frame shows, and so does one that is text
  * again once that block goes (5.1). before, after: the frames' columns under the pipeline replaced and the dataset's own.
  */
 export function followKinds(project: Project, { dataset, clean, before, after }: { dataset: string; clean: CleanBlock[]; before: ColumnMeta[]; after: ColumnMeta[] }): Project {
@@ -182,6 +227,9 @@ export function namesOnly(dataset: Dataset, clean: CleanBlock[]): boolean {
   return sameValue(rowWork(dataset, dataset.clean), rowWork(dataset, clean));
 }
 
+/** How a dataset is asked of the engine: its file and the row it is read from (5.1). */
+export const readAs = ({ hash, reading }: DatasetMeta) => ({ dataset: hash, firstRow: reading.firstRow });
+
 /** The report's line of each Rename block that is on, old name to new, or null with none (5.2). */
 export function renameLine(clean: CleanBlock[]): string | null {
   const renames = clean.flatMap((b) => (b.kind === 'rename' && b.enabled ? [`${b.params.from} → ${b.params.to}`] : []));
@@ -200,6 +248,8 @@ function rowWork({ meta }: Dataset, clean: CleanBlock[]): CleanBlock[] {
       case 'dropMissing':
         return [{ ...block, params: { columns: block.params.columns.map(loaded) } }];
       case 'markMissing':
+        return [{ ...block, params: { ...block.params, columns: block.params.columns.map(loaded) } }];
+      case 'readNumber':
         return [{ ...block, params: { ...block.params, columns: block.params.columns.map(loaded) } }];
       case 'dropDuplicates':
         return [block];

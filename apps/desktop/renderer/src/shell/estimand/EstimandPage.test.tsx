@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Dataset, Estimand, LogEntry, Project } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, lock, newEstimand, reach, recordRun, setCard, threadOf, unlock, type Change } from '@ceteris/project';
 import { EngineError } from '@ceteris/engine-bridge';
@@ -23,6 +24,7 @@ const wage1: Dataset = {
     format: 'sample',
     rows: 526,
     hash,
+    reading: READING,
     columns: [
       { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },
       { name: 'educ', kind: 'numeric', description: 'years of education' },

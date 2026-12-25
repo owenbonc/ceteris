@@ -63,7 +63,7 @@ async function startEngine() {
 async function seed(name: string, model: ModelSpec, terms: TermRecipe[], focus: string): Promise<string> {
   const { meta, bytes } = await ask<{ meta: DatasetMeta; bytes: string }>('loadSample', { name: 'wage1' });
   const columns = meta.columns.map((c): ColumnMeta => (c.name === 'lwage' ? { name: 'lwage', kind: 'log', recipe: lwage } : c));
-  const built = await ask<{ pipelineHash: string; recipeHash: string }>('applyPipeline', { dataset: meta.hash, clean: [], terms });
+  const built = await ask<{ pipelineHash: string; recipeHash: string }>('applyPipeline', { dataset: meta.hash, firstRow: 2, clean: [], terms });
   const key = { dataset: meta.hash, pipeline: built.pipelineHash, recipes: built.recipeHash };
   const created = createProject({ id: `reading-${name}`, name, track: 'data-first', now: at(0) });
   const added = addDataset(created, { dataset: { meta: { ...meta, format: 'sample', columns }, clean: [], terms, overlap: [], recipeHistory: [] }, now: at(1) });

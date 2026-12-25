@@ -2,6 +2,7 @@
 // Check over the real store and bridge, with the engine's far side faked: rule 5 on the step (criterion 7), statuses
 // following the current run's tests (criterion 10), the lock and Why switch (criterion 8, 4.3), the reasoning cards'
 // content (criterion 13) and MLR.2's cluster suggestion (criterion 24).
+import { READING } from '@ceteris/contracts/reading.test-util';
 import { channels, type Channel, type LogEntry, type ModelSpec, type NoSe, type Project, type RunView, type TestRequest } from '@ceteris/contracts';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -76,10 +77,10 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
     case 'init':
       return { versions: { python: '3.14.2', pyodide: '314.0.8', numpy: '2', scipy: '1', pandas: '3', statsmodels: '0.14.6', patsy: '1' }, loadMs: 1 };
     case 'loadDataset':
-      return { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns };
+      return { name: 'wage1.csv', format: 'csv', rows: 526, hash, reading: READING, columns };
     case 'applyPipeline':
       // Each recipe list hashes apart, as the engine's does.
-      return { meta: { name: 'wage1.csv', format: 'csv', rows: 520, hash, columns }, pipelineHash: 'b'.repeat(64), recipeHash: String((payload.terms as unknown[]).length).repeat(64), effects: [], warnings: [] };
+      return { meta: { name: 'wage1.csv', format: 'csv', rows: 520, hash, reading: READING, columns }, pipelineHash: 'b'.repeat(64), recipeHash: String((payload.terms as unknown[]).length).repeat(64), effects: [], warnings: [] };
     case 'estimate': {
       sentRecipes.push(payload.recipes);
       const spec = payload.spec as ModelSpec;

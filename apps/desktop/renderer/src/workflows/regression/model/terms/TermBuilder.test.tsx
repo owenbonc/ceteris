@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Dataset, TermRecipe } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
 import { addDataset, createProject } from '@ceteris/project';
@@ -18,6 +19,7 @@ const wage1: Dataset = {
     format: 'sample',
     rows: 526,
     hash,
+    reading: READING,
     columns: [
       { name: 'wage', kind: 'numeric', description: 'average hourly earnings' },
       { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },

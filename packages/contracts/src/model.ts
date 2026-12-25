@@ -54,12 +54,30 @@ export const columnMeta = z.discriminatedUnion('kind', [
 ]);
 export type ColumnMeta = z.infer<typeof columnMeta>;
 
+/** The first data row, counted as a spreadsheet counts it; null where the names aren't in a row, as in a .dta file (5.1). */
+export const firstRow = z.int().min(2).nullable();
+
+/** A column whose name the app changed, with the name the file gives, blank for none (5.1). */
+export const renamed = z.strictObject({ column: name, was: z.string() });
+
+/** What reading the file decided (5.1), by loaded-file names. */
+export const reading = z.strictObject({
+  firstRow,
+  textAbove: z.array(name),
+  renamed: z.array(renamed),
+  textNumbers: z.array(name),
+  keptText: z.array(z.strictObject({ column: name, why: z.enum(['leadingZero', 'longWhole']) })),
+  suggested: z.array(name),
+});
+export type Reading = z.infer<typeof reading>;
+
 export const datasetMeta = z.strictObject({
   name,
   format: z.enum([...fileFormat.options, 'sample']),
   rows: z.int().nonnegative(),
   hash: sha256,
   columns: z.array(columnMeta),
+  reading,
   source: z.string().optional(),
 });
 export type DatasetMeta = z.infer<typeof datasetMeta>;
@@ -77,6 +95,14 @@ export const cleanBlock = z.discriminatedUnion('kind', [
     ...block,
     kind: z.literal('markMissing'),
     params: z.strictObject({ columns, values: z.array(cell).min(1) }),
+  }),
+  // How the text is written, as the user says it (5.2); currency and percent: whether to strip a sign.
+  z.strictObject({
+    ...block,
+    kind: z.literal('readNumber'),
+    params: z
+      .strictObject({ columns, decimal: z.enum(['.', ',']), thousands: z.enum([',', '.', ' ', "'"]).nullable(), currency: z.boolean(), percent: z.boolean() })
+      .refine((p) => p.decimal !== p.thousands, 'a thousands separator other than the decimal mark'),
   }),
   z.strictObject({ ...block, kind: z.literal('dropDuplicates'), params: z.strictObject({}) }),
   z.strictObject({ ...block, kind: z.literal('rename'), params: z.strictObject({ from: name, to: name }) }),

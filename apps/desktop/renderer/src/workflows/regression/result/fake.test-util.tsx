@@ -1,5 +1,6 @@
 // Test support for Result and Robustness: the real store and bridge over a faked engine and main, as Model's tests do.
 // Each hidden number is written so its 4-significant-figure form can be searched for in the page.
+import { READING } from '@ceteris/contracts/reading.test-util';
 import { type Channel, channels, type HelperRequest, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TestRequest } from '@ceteris/contracts';
 import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
@@ -114,10 +115,10 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         loadMs: 1,
       };
     case 'loadDataset':
-      return { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns };
+      return { name: 'wage1.csv', format: 'csv', rows: 526, hash, reading: READING, columns };
     case 'applyPipeline':
       return {
-        meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns },
+        meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, reading: READING, columns },
         // Each Clean pipeline its own hash, so a run's snapshot and the dataset's current pipeline can differ.
         pipelineHash: (payload.clean as unknown[]).length === 0 ? 'b'.repeat(64) : 'd'.repeat(64),
         recipeHash: 'c'.repeat(64),

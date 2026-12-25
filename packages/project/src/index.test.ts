@@ -1,5 +1,6 @@
-import { dataset, type CleanBlock, type ColumnMeta, type ColumnRecipe, type Dataset, type Estimand, type ModelSpec, type Project, type Run, type TermRecipe } from '@ceteris/contracts';
+import { dataset, type CleanBlock, type ColumnMeta, type ColumnRecipe, type Dataset, type DatasetMeta, type Estimand, type ModelSpec, type Project, type Run, type TermRecipe } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
+import { READING } from '@ceteris/contracts/reading.test-util';
 import { at, hash, Story, wage1 } from './fixtures.test-util';
 import {
   renameLine,
@@ -23,6 +24,7 @@ import {
   lostRuns,
   markLooked,
   nests,
+  newEstimand,
   noteRun,
   openSteps,
   pageComplete,
@@ -31,10 +33,12 @@ import {
   refuseRow,
   refusedRows,
   reach,
+  readingFixed,
   recordRun,
   renameInputs,
   renameProject,
   renameTerm,
+  rereadDataset,
   runName,
   setCard,
   setColumnRecipe,
@@ -67,9 +71,52 @@ const block = (id: string, change: Partial<CleanBlock> = {}): CleanBlock =>
 describe('datasets', () => {
   it('logs a dataset once, with its overlaps, and reaches its Data step', () => {
     const story = new Story().dataset();
-    expect(story.log).toEqual([{ type: 'datasetAdded', at: at(1), dataset: hash('a'), name: 'wage1.csv', overlaps: [] }]);
+    expect(story.log).toEqual([{ type: 'datasetAdded', at: at(1), dataset: hash('a'), name: 'wage1.csv', firstRow: 2, renamed: [], overlaps: [] }]);
     expect(story.project.reached).toEqual({ [hash('a')]: ['data'] });
     expect(addDataset(story.project, { dataset: wage1, now: at(2) })).toEqual({ project: story.project, entries: [] });
+  });
+
+  describe('reading the file again from another first data row', () => {
+    const lwage = { name: 'lwage', kind: 'log' as const, recipe: { kind: 'log' as const, inputs: ['wage'] as [string], params: {} } };
+    const other: Dataset = { ...wage1, meta: { ...wage1.meta, hash: hash('b') }, overlap: [{ with: hash('a'), share: 0.9, reverse: 0.8 }, { with: hash('c'), share: 0, reverse: 0 }] };
+    const renamed = [{ column: 'Unnamed: 1', was: '' }];
+    const meta: DatasetMeta = { ...wage1.meta, rows: 525, reading: { ...READING, firstRow: 3, renamed }, columns: [{ name: 'lwage', kind: 'numeric' }, { name: 'educ', kind: 'numeric' }] };
+    const reread = (project: Project) => rereadDataset(project, { meta, overlap: [{ with: hash('b'), share: 0.5, reverse: 0.4 }], now: at(9) });
+
+    it('takes the columns as read now, keeps the source, the descriptions and each recipe a column had, and logs it', () => {
+      const first: Dataset = { ...wage1, meta: { ...wage1.meta, source: 'CPS 1976', columns: [lwage, { name: 'educ', kind: 'text', description: 'years' }, { name: 'gone', kind: 'numeric' }] } };
+      const { project, entries } = reread(new Story().dataset(first).dataset(other, 2).project);
+      const [read, theirs] = project.datasets;
+      expect(read?.meta).toEqual({ ...meta, source: 'CPS 1976', columns: [{ name: 'lwage', kind: 'numeric' }, { name: 'educ', kind: 'numeric', description: 'years' }] });
+      expect(read?.recipeHistory).toEqual([{ column: 'lwage', recipe: lwage.recipe }]);
+      expect(theirs?.overlap).toEqual([{ with: hash('c'), share: 0, reverse: 0 }]);
+      expect(entries).toEqual([{ type: 'datasetReread', at: at(9), dataset: hash('a'), name: 'wage1.csv', firstRow: 3, renamed, overlaps: [{ with: hash('b'), share: 0.5, reverse: 0.4 }] }]);
+    });
+
+    it('is refused once anything is built on the data, with what it is', () => {
+      const fresh = new Story().dataset().project;
+      expect(readingFixed(fresh, hash('a'))).toBeNull();
+      const [dataset] = fresh.datasets;
+      if (!dataset) throw new Error('No dataset.');
+      const having = (part: Partial<Dataset>): Project => ({ ...fresh, datasets: [{ ...dataset, ...part }] });
+      const square: TermRecipe = { id: 't', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
+      const about = (part: Partial<Estimand>) => {
+        const { project } = newEstimand(fresh, { threadId: 't1', text: 'Q', dataset: hash('a'), now: at(2) });
+        return { ...project, threads: project.threads.map((t) => ({ ...t, estimand: { ...t.estimand, ...part } })) };
+      };
+      // A question alone names no column.
+      expect(readingFixed(about({}), hash('a'))).toBeNull();
+      for (const [project, reason] of [
+        [having({ clean: [block('x', { enabled: false })] }), 'Clean has a step'],
+        [having({ terms: [square] }), 'a variable is built from it'],
+        [about({ outcome: { column: 'wage' } }), 'an estimand names its variables'],
+        [about({ focus: { column: 'educ' } }), 'an estimand names its variables'],
+        [new Story().dataset().estimand('t1', 2).run('t1', 'r1', ['educ'], 3).project, 'a model has been estimated on this data'],
+      ] as const) {
+        expect(readingFixed(project, hash('a'))).toBe(reason);
+        expect(() => reread(project)).toThrow(`The first data row can’t change: ${reason}.`);
+      }
+    });
   });
 
   it('gives an estimand waiting for data the project’s first dataset', () => {

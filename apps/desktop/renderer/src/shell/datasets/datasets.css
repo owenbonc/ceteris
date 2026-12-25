@@ -74,6 +74,46 @@
   flex: 1;
   min-width: 0;
 }
+.ds-reading {
+  display: grid;
+  gap: var(--space-2);
+}
+.ds-reading p {
+  margin: 0;
+}
+.ds-reading b {
+  font-weight: 600;
+}
+.ds-firstrow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.ds-firstrow .field-input {
+  width: 72px;
+  padding: 5px 10px;
+}
+/* A file with hundreds of changed names never pushes the variables off the card. */
+.ds-notes {
+  display: grid;
+  gap: 6px;
+  max-height: 112px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+.ds-flag {
+  display: flex;
+  gap: var(--space-2);
+}
+.ds-flag .icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--amber);
+}
 .ds-col-var {
   width: 34%;
 }
@@ -741,6 +781,11 @@ th > .su-name {
 }
 .cl-line .chip .ib {
   margin: -4px -6px -4px 0;
+}
+.cl-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .cl-save {
   display: flex;
