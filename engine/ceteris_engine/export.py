@@ -223,15 +223,26 @@ def changing(x, units):
     return [name for name, changes in x.groupby(units).nunique().gt(1).any().items() if changes]
 
 
+def centered(x):
+    """The columns less their means, but for the constant: a calendar year's level would hide its square and cube."""
+    return x - x.mean().where(x.columns != "const", 0)
+
+
 def lengths(x):
-    return np.linalg.norm(x.to_numpy(), axis=0)
+    """The centered columns' lengths, each at least a small share of its level's."""
+    return np.maximum(*(np.linalg.norm(c, axis=0) for c in (centered(x), x * LAST_DIGITS / COLLINEAR)))
+
+
+def rounding(singular, rows):
+    """The singular value of columns scaled by lengths that rounding alone could leave."""
+    return max(singular[0], 1) * max(rows * np.finfo(float).eps, COLLINEAR)
 
 
 def project(y, x, sizes):
     """OLS's residual sum of squares and the rank of the columns x, which may be collinear. sizes: the columns'
     lengths before any transform, which their rounding is judged against."""
     left, singular, _ = np.linalg.svd(x.to_numpy() / np.where(sizes == 0, 1, sizes), full_matrices=False)
-    left = left[:, singular > max(singular[0], 1) * max(x.shape) * np.finfo(float).eps]
+    left = left[:, singular > rounding(singular, max(x.shape))]
     residuals = y.to_numpy() - left @ (left.T @ y.to_numpy())
     return float(residuals @ residuals), left.shape[1]
 
@@ -259,8 +270,8 @@ def panel_fit(frame, estimator, unit, outcome, regressors, se, exclude=()):
     units = pd.factorize(rows[unit])[0]
     y, slopes = rows[outcome].astype(float), rows[regressors].astype(float)
     n, count = len(y), int(units.max()) + 1
-    within_y, within_x = y - averages(y, units), slopes - averages(slopes, units)
-    ssr, rank = project(within_y, within_x, lengths(slopes))
+    slopes_centered = centered(slopes)
+    ssr, rank = project(y - averages(y, units), slopes_centered - averages(slopes_centered, units), lengths(slopes))
     run = SimpleNamespace(
         estimator=estimator,
         frame=frame,
@@ -279,8 +290,8 @@ def panel_fit(frame, estimator, unit, outcome, regressors, se, exclude=()):
     if estimator == "fe":
         keep = np.zeros(n)
     else:
-        means = run.x.groupby(units).mean()
-        between, rank = project(y.groupby(units).mean(), means, lengths(means))
+        means = centered(run.x).groupby(units).mean()
+        between, rank = project(y.groupby(units).mean(), means, lengths(run.x))
         share = run.row_variance * np.mean(1 / np.bincount(units))
         run.unit_variance = max(0, between / (count - rank) - share)
         keep = share_kept(run)
@@ -587,9 +598,10 @@ def hausman(run, time=None):
 
     def rank(r):
         singular = np.linalg.svd(r.to_numpy(), compute_uv=False)
-        return int((singular > max(singular[0], 1) * len(x) * np.finfo(float).eps).sum()) if r.shape[1] else 0
+        return int((singular > rounding(singular, len(x))).sum()) if r.shape[1] else 0
 
-    within = triangle(moving - averages(moving, units), lengths(moving))
+    level = centered(moving)
+    within = triangle(level - averages(level, units), lengths(moving))
     held, compared = [], []
     for name in moving:
         if rank(within[[*held, name]]) > len(held):
@@ -608,6 +620,11 @@ def hausman(run, time=None):
         if not collinear_sets(both[[*added, f"{name} average"]]):
             added.append(f"{name} average")
             compared.append(name)
+    if not compared:
+        raise NoTest(
+            "The fixed and random effects estimates have nothing to compare: the model has no regressor that changes "
+            f"within {run.unit}, beyond any that is the same for every {run.unit} in a period."
+        )
     q, count, k = len(compared), int(units.max()) + 1, len(added)
     robust = panel_ols(random.y, both[added], units, share_kept(random))._replace(se="cluster")
     result = {"test": "hausman", **wald(robust, np.eye(k)[-q:]), "df": [q, count - 1], "terms": compared}

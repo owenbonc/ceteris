@@ -16,7 +16,7 @@ import patsy
 import pytest
 import scipy
 import statsmodels
-from regression.reference import CHANGING, EXAMPLE_76, EXAMPLE_144, YEARS, panel_spec, unbalanced
+from regression.reference import CHANGING, EXAMPLE_76, EXAMPLE_144, YEARS, panel_spec, trended, unbalanced
 from test_io import XLS, dta, xlsx
 
 from ceteris_engine import EngineError, protocol
@@ -57,7 +57,7 @@ def answer(payload: dict) -> dict:
     response = json.loads(protocol.respond(json.dumps({"id": "r", "type": "runTest", "payload": payload})))
     if response["ok"]:
         return response["result"]
-    assert response["error"]["kind"] == "no-test", response
+    assert response["error"]["kind"] in ("no-test", "nothing-to-compare"), response
     return {"test": payload["test"]["kind"], "unavailable": response["error"]["message"]}
 
 
@@ -303,6 +303,28 @@ def test_a_textbook_hausman_statistic_that_cannot_be_computed_reruns_as_such(tmp
     assert set(f.expected[run["id"]]["tests"][0]["textbook"]) == {"unavailable"}
     check(f)
     assert "hausman, textbook: The textbook statistic can't be computed here" in printed(f)
+
+
+@pytest.mark.parametrize("balanced", [True, False], ids=["balanced", "unbalanced"])
+def test_panel_models_beside_a_calendar_years_powers_rerun(tmp_path, balanced):
+    f = Fixture(tmp_path)
+    data = f.dataset("years.csv", "csv", trended(balanced).to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "x"}, small_sample=False)
+    for kind in ("fe", "re"):
+        spec = panel_spec(kind, ["x", "year", "year2", "year3"]) | {"outcome": "y"}
+        f.run(thread, "x", spec, tests=[{"kind": "hausman", "time": "year"}])
+    check(f)
+
+
+def test_the_script_says_why_a_hausman_test_has_nothing_to_compare_and_carries_on(tmp_path):
+    f = Fixture(tmp_path)
+    thread = f.thread(f.sample("wagepan"), {"column": "educ"}, small_sample=False)
+    tests = [{"kind": "hausman", "time": "year"}, {"kind": "joint", "terms": ["educ", "black"]}]
+    f.run(thread, "educ", panel_spec("re", ["educ", "black", *YEARS]), tests=tests)
+    check(f)
+    out = printed(f)
+    assert "hausman: The fixed and random effects estimates have nothing to compare: " in out
+    assert "joint: statistic " in out
 
 
 def test_the_script_prints_the_textbook_hausman_test_beside_the_robust_one(tmp_path):

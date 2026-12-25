@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
-from reference import CHANGING, EXAMPLE_144, FIXED, YEARS, close, panel_spec, printed, unbalanced
+from reference import CHANGING, EXAMPLE_144, FIXED, YEARS, close, panel_spec, printed, trended, unbalanced
 from scipy import stats
 
 from ceteris_engine import EngineError
@@ -151,6 +151,13 @@ def test_fixed_effects_names_each_regressor_that_never_changes_within_a_unit(wag
     )
     error = refused(estimated, wagepan, panel_spec("fe", ["educ", "union"]))
     assert error.message.startswith("educ never changes within nr, so fixed effects can't estimate it.")
+
+
+def test_a_regressor_that_changes_only_in_its_last_digits_never_changes(wagepan):
+    few = wagepan.head(80)
+    frame = few.assign(share=np.where(few.year % 2, 0.1 + 0.2, 0.3))
+    error = refused(estimated, frame, panel_spec("fe", ["share", "union"], "classical"))
+    assert (error.kind, error.fields["terms"]) == ("never-changes", ["share"])
 
 
 def test_whether_a_regressor_changes_is_judged_on_the_rows_the_model_uses(wagepan):
@@ -328,6 +335,12 @@ def test_rows_with_no_unit_are_left_out_and_counted_by_every_estimator(wagepan):
         (lambda w: w.assign(lwage=w.educ), ["union"], "classical", "lwage never changes within nr"),
         (lambda w: w.assign(lwage=2 * w.union + w.nr), ["union"], "classical", "fit lwage's changes within nr exactly"),
         (lambda w: w.assign(lwage=np.nan), ["union"], "classical", "no row"),
+        (
+            lambda w: w[w.nr.isin(w.nr.unique()[:4]) & (w.year < 1982)],
+            ["hours", "exper", "expersq", "union"],
+            "classical",
+            "4 slopes that change within them but only 8 complete rows",
+        ),
     ],
 )
 def test_a_model_the_panel_cannot_estimate_is_refused_in_plain_words(wagepan, kind, rows, regressors, se, says):
@@ -435,6 +448,25 @@ def test_random_effects_is_gls_with_statas_default_variance_components(few, se):
     e, u = variances(few)
     close(result["panel"]["unitShare"], u / (e + u))
     assert result["estimator"] == "re" and "adjR2" not in result and "absorbed" not in result["panel"]
+
+
+@pytest.mark.parametrize("kind", ["fe", "re"])
+@pytest.mark.parametrize("balanced", [True, False], ids=["balanced", "unbalanced"])
+def test_a_calendar_years_powers_are_all_kept_whatever_its_level_and_the_number_of_rows(balanced, kind):
+    """Calendar years beside their square and cube span what years since the panel's start do, over any number of rows.
+    With the same years for every unit only the rows' variance rests on them; otherwise the units' does too."""
+    frame = trended(balanced)
+    trends = ["year", "year2", "year3"], ["t", "t2", "t3"]
+    specs = [panel_spec(kind, ["x", *powers]) | {"outcome": "y"} for powers in trends]
+    raw, start = (estimated(frame, spec, "x") for spec in specs)
+    for number in ("estimate", "se", "classicalSe"):
+        assert raw["by"]["x"][number] == pytest.approx(start["by"]["x"][number], rel=1e-6)
+    assert 0.1 < start["panel"]["unitShare"] < 0.9
+    assert raw["panel"]["unitShare"] == pytest.approx(start["panel"]["unitShare"], rel=1e-6)
+    raw, start = (panel.hausman(frame, spec, time="year") for spec in specs)
+    assert raw["terms"] == start["terms"] == ["x"]
+    assert raw["statistic"] == pytest.approx(start["statistic"], rel=1e-4)
+    assert raw["textbook"]["statistic"] == pytest.approx(start["textbook"]["statistic"], rel=1e-4)
 
 
 def test_random_effects_r_squareds_are_squared_correlations(few):
@@ -546,6 +578,13 @@ def test_a_regressor_whose_unit_averages_the_model_already_holds_is_not_compared
     frame = wagepan.assign(union_average=wagepan.groupby("nr").union.transform("mean"))
     spec = panel_spec("re", [*CHANGING, "union_average"])
     assert panel.hausman(frame, spec, time="year")["terms"] == ["expersq", "married"]
+
+
+def test_the_hausman_test_needs_more_units_than_the_slopes_it_adds_up_to(wagepan):
+    frame = wagepan[wagepan.nr.isin(wagepan.nr.unique()[:6])]
+    error = refused(panel.hausman, frame, panel_spec("re", ["union", "hours", "expersq"], "classical"), time="year")
+    assert error.kind == "bad-request"
+    assert "makes 6 slopes" in error.message and "nr has 6 here" in error.message
 
 
 def test_a_hausman_test_with_nothing_to_compare_says_so(wagepan):

@@ -31,7 +31,9 @@ from ..io import cell
 from ..panel_data import changes_within
 from .diagnose import closest_pairs, diagnostic_reading
 from .estimate import (
+    COLLINEAR,
     EXACT_FIT,
+    LAST_DIGITS,
     Fit,
     Sample,
     collinear_error,
@@ -70,18 +72,36 @@ def _averages[T: (pd.Series, pd.DataFrame)](data: T, units: np.ndarray) -> T:
     return data.groupby(units).transform("mean")
 
 
-def _sizes(columns: pd.DataFrame) -> np.ndarray:
-    return np.linalg.norm(columns.to_numpy(), axis=0)
+def _centered(exog: pd.DataFrame) -> pd.DataFrame:
+    """exog's slopes less their means: beside a calendar year's level, its square and cube would pass for copies."""
+    return exog - exog.mean().where(exog.columns != "const", 0)
+
+
+def _within(exog: pd.DataFrame, units: np.ndarray) -> pd.DataFrame:
+    """Each regressor's changes within its unit."""
+    centered = _centered(exog)
+    return centered - _averages(centered, units)
+
+
+def _sizes(exog: pd.DataFrame) -> np.ndarray:
+    """The lengths of the centered columns, which the rounding of any transform of them is judged against. A column's
+    spread counts as at least the share of its level that collinear_sets gives it."""
+    return np.maximum(*(np.linalg.norm(x, axis=0) for x in (_centered(exog), exog * LAST_DIGITS / COLLINEAR)))
+
+
+def _rounding(singular: np.ndarray, shape: tuple[int, ...]) -> float:
+    """The singular value of columns scaled by _sizes that rounding alone could leave."""
+    return max(singular[0], 1) * max(max(shape) * np.finfo(float).eps, COLLINEAR)
 
 
 def _collinear_within(exog: pd.DataFrame, sizes: np.ndarray) -> list[list[str]]:
     """Each independent set of terms in an exact linear relation once transformed: a connected part of the null space of
     the column-scaled design. A set of one is a column of zeros, which never changes, so the intercept joins it. sizes:
-    the columns' norms before the transform, whose rounding is judged against them."""
+    _sizes of the columns before the transform."""
     x = exog.to_numpy()
     # QR first, so the SVD gives every null vector even when x has fewer rows than columns.
     _, singular, vt = np.linalg.svd(np.linalg.qr(x / np.where(sizes == 0, 1, sizes), mode="r"))
-    rank = int((singular > max(singular[0], 1) * max(x.shape) * np.finfo(float).eps).sum())
+    rank = int((singular > _rounding(singular, x.shape)).sum())
     linked = np.abs(vt[rank:].T @ vt[rank:]) > 1e-8
     _, labels = connected_components(linked, directed=False)
     # By any link, since a term's own is its share squared: a period dummy's beside a calendar year is next to nothing.
@@ -129,7 +149,7 @@ def _rows(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
 def _unheld(s: Sample) -> tuple[list[str], list[list[str]]]:
     """What fixed effects can't hold of s's regressors: those that never change within a unit, and each other set the
     unit effects make collinear."""
-    sets = _collinear_within(s.exog - _averages(s.exog, s.groups), _sizes(s.exog))
+    sets = _collinear_within(_within(s.exog, s.groups), _sizes(s.exog))
     # A set of one, which const joins, is a regressor that changes by no more than rounding.
     still = [term for terms in sets if "const" in terms for term in terms if term != "const"]
     return still, [terms for terms in sets if "const" not in terms]
@@ -166,7 +186,7 @@ def _project(endog: pd.Series, columns: pd.DataFrame, sizes: np.ndarray) -> _Pro
     the fit is the same whichever it drops. sizes: as _collinear_within takes them."""
     x, y = columns.to_numpy() / np.where(sizes == 0, 1, sizes), endog.to_numpy()
     u, singular, _ = np.linalg.svd(x, full_matrices=False)
-    u = u[:, singular > max(singular[0], 1) * max(x.shape) * np.finfo(float).eps]
+    u = u[:, singular > _rounding(singular, x.shape)]
     residuals = y - u @ (u.T @ y)
     return _Projection(float(residuals @ residuals), u.shape[1])
 
@@ -226,7 +246,7 @@ def _unheld_terms(s: Sample, periods: pd.Series | None) -> FixedEffectsTerms:
 
     def rank(terms: list[str]) -> int:
         columns = s.exog[terms]
-        return _project(s.endog, columns - _averages(columns, s.groups), _sizes(columns)).rank
+        return _project(s.endog, _within(columns, s.groups), _sizes(columns)).rank
 
     def leave_out(terms: list[str]) -> list[str] | None:
         staying = [term for term in terms if term in dummies]
@@ -245,7 +265,7 @@ def _row_variance(s: Sample, spec: ModelSpec) -> float:
     outcome, unit = spec["outcome"], spec["estimator"]["unit"]
     slopes = _slopes(s.exog)
     endog = s.endog - _averages(s.endog, s.groups)
-    within = _project(endog, slopes - _averages(slopes, s.groups), _sizes(slopes))
+    within = _project(endog, _within(slopes, s.groups), _sizes(slopes))
     units = s.groups.max() + 1
     left = len(endog) - units - within.rank
     if left < 1:
@@ -267,8 +287,8 @@ def _row_variance(s: Sample, spec: ModelSpec) -> float:
 def _unit_variance(s: Sample, row_variance: float, unit: str) -> float:
     """Stata's default for xtreg, re: the variance of an unweighted regression on the unit averages less the row
     variance over the harmonic mean of the rows per unit, and 0 where that is negative."""
-    averages = s.exog.groupby(s.groups).mean()
-    between = _project(s.endog.groupby(s.groups).mean(), averages, _sizes(averages))
+    averages = _centered(s.exog).groupby(s.groups).mean()
+    between = _project(s.endog.groupby(s.groups).mean(), averages, _sizes(s.exog))
     left = len(averages) - between.rank
     if left < 1:
         raise EngineError(
@@ -327,7 +347,7 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
         unit_variance = _unit_variance(s, row_variance, unit)
         keep = _keep(s.groups, row_variance, unit_variance)
     if spec["se"] == "cluster":
-        for code, terms in _lone_units(s.groups, _transformed(s.exog, s.groups, keep), _sizes(s.exog)):
+        for code, terms in _lone_units(s.groups, _transformed(_centered(s.exog), s.groups, keep), _sizes(s.exog)):
             raise _alone(frame, s, code, terms, unit)
     classical = _results(s, keep)
     if spec["estimator"]["kind"] == "fe":
@@ -476,7 +496,7 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
             f"{unit} need more units than that: {unit} has {units} here.",
         )
     keep = _keep(s.groups, model.row_variance, model.unit_variance)
-    for code, terms in _lone_units(s.groups, _transformed(exog, s.groups, keep), _sizes(exog)):
+    for code, terms in _lone_units(s.groups, _transformed(_centered(exog), s.groups, keep), _sizes(exog)):
         lone = [term for term in compared if f"{term} average" in terms]
         if lone:
             raise _alone(frame, s, code, lone, unit)
@@ -500,7 +520,7 @@ def _fixed_effects_terms(s: Sample) -> tuple[list[str], list[str]]:
     Stata leaves it out, and those whose coefficients don't depend on which was left out."""
     slopes = _slopes(s.exog)
     changing = slopes.loc[:, changes_within(slopes, s.groups)]
-    within, sizes = changing - _averages(changing, s.groups), pd.Series(_sizes(changing), changing.columns)
+    within, sizes = _within(changing, s.groups), pd.Series(_sizes(changing), changing.columns)
     held, involved = list(changing.columns), set()
     while held and (sets := _collinear_within(within[held], sizes[held].to_numpy())):
         involved |= {term for terms in sets for term in terms}
@@ -582,7 +602,7 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
         # The transformed constant varies with the rows per unit; net of it a VIF means what it does under OLS.
         const = exog["const"]
         slopes = slopes - np.outer(const, const @ slopes / (const @ const))
-    scaled = slopes / _sizes(slopes)
+    scaled = slopes / np.linalg.norm(slopes, axis=0)
     vifs = (np.linalg.inv(np.linalg.qr(scaled.to_numpy(), mode="r")) ** 2).sum(axis=1)
     _, _, skewness, kurtosis = jarque_bera(residuals)
     qq = ProbPlot(residuals / np.sqrt(residuals @ residuals / f.model.left))

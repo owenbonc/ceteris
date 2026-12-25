@@ -1,6 +1,7 @@
 """What the regression tests check against: textbook fixtures and native statsmodels through its formula interface,
 which builds the design matrix without the engine's code."""
 
+import numpy as np
 import pandas as pd
 import pytest
 import statsmodels.formula.api as smf
@@ -35,6 +36,23 @@ def workers(wooldridge_data) -> pd.DataFrame:
     """WAGEPAN's first 30 workers over its 8 years: 240 rows, so a small-sample estimand (rule 10). On PANEL, HC3
     rejects educ = 0 (p .009) and the cluster-robust SE by nr doesn't (p .183)."""
     return wooldridge_data("wagepan").head(240)
+
+
+def trended(balanced: bool) -> pd.DataFrame:
+    """40,000 units over 4 years, y following x and a cubic trend: t counts the years from the panel's start and year
+    is the calendar's. Unbalanced, the units start in different years and miss some."""
+    rng = np.random.default_rng(4)
+    units = 40_000
+    rows = 4 * units
+    nr, t = np.repeat(np.arange(units), 4), np.tile(np.arange(4), units)
+    if not balanced:
+        t = t + np.repeat(rng.integers(0, 4, units), 4)
+    x = rng.normal(size=rows) + rng.normal(size=units)[nr] + 0.05 * t**3
+    y = x + rng.normal(size=units)[nr] + t * (t - 1.5) * (t - 3) + rng.normal(size=rows)
+    year = 1980 + t
+    powers = {"t": t, "t2": t**2, "t3": t**3, "year": year, "year2": year**2, "year3": year**3}
+    frame = pd.DataFrame({"nr": nr, "y": y, "x": x, **powers})
+    return frame if balanced else frame[rng.random(rows) < 0.8]
 
 
 def native(frame: pd.DataFrame, outcome: str, regressors: list[str], se: str, groups=None):
