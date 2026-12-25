@@ -512,8 +512,9 @@ test('MLR.5 shows every row of its SE table, the reasons under it, when the data
     await neverScrollsAsAWhole(page.locator('.check-x-body'));
     await lastReasonShows();
     await page.keyboard.press('Escape');
-    await expect(page.locator('.check-x-body')).toHaveCount(0);
-    await page.keyboard.press('Escape');
+    await expect(page.locator('.xcard')).toHaveCount(0);
+    // Focus is back on Expand, whose tooltip would take a second Escape.
+    await peek().getByRole('button', { name: 'Close' }).click();
     await expect(peek()).toHaveCount(0);
   }
   await page.getByRole('button', { name: 'Detailed explanations' }).click();
@@ -556,7 +557,7 @@ test('no table of Check shows a cut row: expanded, or when the plot beside it co
       await page.waitForTimeout(400);
       expect.soft(await rowsCut(wide), `${name}, expanded at ${String(w)} × ${String(h)}`).toBe(0);
       await page.keyboard.press('Escape');
-      await expect(wide).toHaveCount(0);
+      await expect(page.locator('.xcard')).toHaveCount(0);
       await peek().getByRole('button', { name: 'Close' }).click();
       await expect(peek()).toHaveCount(0);
     }

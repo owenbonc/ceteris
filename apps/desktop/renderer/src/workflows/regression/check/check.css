@@ -282,6 +282,10 @@
   gap: var(--space-4);
   overflow: auto;
 }
+/* The panel would clip a ring drawn outside it. */
+.check-tables:focus-visible {
+  outline-offset: -2px;
+}
 /* MLR.5: tests beside the standard errors, whose table gives way and scrolls, no further than a short table's
  * whole height or a long one's first rows; stacked in Detailed's narrower column. */
 .check-mlr5 {
