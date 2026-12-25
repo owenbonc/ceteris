@@ -1,3 +1,4 @@
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Dataset, TermRecipe } from '@ceteris/contracts';
 import { freeName } from '@ceteris/project';
 import { describe, expect, it } from 'vitest';
@@ -22,6 +23,7 @@ const wage1: Dataset = {
     format: 'sample',
     rows: 526,
     hash,
+    reading: READING,
     columns: [
       { name: 'wage', kind: 'numeric' },
       { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },

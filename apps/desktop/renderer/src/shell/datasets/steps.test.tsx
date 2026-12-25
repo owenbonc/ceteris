@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // The Datasets steps over a stand-in store: the Log picker stores loaded-file names, a Clean change after a look asks
 // first (rule 3), and Summary leads with the estimand's pair before any look.
+import { READING } from '@ceteris/contracts/reading.test-util';
 import { EngineError } from '@ceteris/engine-bridge';
-import type { CleanBlock, ColumnMeta, Dataset, LogEntry, Project, Thread } from '@ceteris/contracts';
+import type { CleanBlock, ColumnMeta, Dataset, Reading, LogEntry, Project, Thread } from '@ceteris/contracts';
 import { builtFrom, columnName, createProject, datasetColumns } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -18,6 +19,7 @@ const store = vi.hoisted(() => ({
     changeClean: vi.fn((_dataset: string, _update: (clean: CleanBlock[]) => CleanBlock[]) => Promise.resolve()),
     reach: vi.fn(() => Promise.resolve()),
     navigate: vi.fn(),
+    setFirstRow: vi.fn((_dataset: string, _row: number) => Promise.resolve()),
     setSource: vi.fn(() => Promise.resolve()),
     describeColumn: vi.fn(() => Promise.resolve()),
     newEstimand: vi.fn(() => Promise.resolve()),
@@ -46,7 +48,7 @@ vi.mock('../../state', () => ({
   },
 }));
 
-const { PlaceContext } = await import('../../ui/place');
+const { PlaceContext, placeKey, stepScreen } = await import('../../ui/place');
 const { expectIconButtonsTipped } = await import('../../ui/tips.testing');
 const { Data } = await import('./Data');
 const { Clean } = await import('./Clean');
@@ -58,14 +60,14 @@ let columns = WAGE;
 // What the stand-in engine answers beside its defaults: a health report, how many categories each column has, a grid's
 // first row, some columns' statistics, and the columns Clean leaves as numbers.
 const healthy = { missing: [], codes: [], duplicates: { count: 0, rows: [], handled: false }, constant: [], created: [] };
-const said = { health: null as unknown, categories: 0, text: [] as string[], unanswered: [] as string[], faults: (_type: string, _payload: Record<string, unknown>) => false, rows: 3, held: [] as string[], row: null as number[] | null, stats: {} as Record<string, object>, cleaned: [] as string[] };
+const said = { health: null as unknown, categories: 0, text: [] as string[], unanswered: [] as string[], faults: (_type: string, _payload: Record<string, unknown>) => false, rows: 3, held: [] as string[], row: null as number[] | null, stats: {} as Record<string, object>, cleaned: [] as string[], reading: READING };
 
 function answer(type: string, payload: Record<string, unknown>): unknown {
   const key = { dataset: hash, pipeline: 'b'.repeat(64), recipes: 'c'.repeat(64) };
   switch (type) {
     case 'applyPipeline':
       return {
-        meta: { name: 'wage1.csv', format: 'csv', rows: said.rows, hash, columns: columns.map((name) => ({ name: columnName(name, payload.clean as CleanBlock[]), kind: said.text.includes(name) && !((payload.clean as CleanBlock[]).length > 0 && said.cleaned.includes(name)) ? 'text' : 'numeric' })) },
+        meta: { name: 'wage1.csv', format: 'csv', rows: said.rows, hash, reading: READING, columns: columns.map((name) => ({ name: columnName(name, payload.clean as CleanBlock[]), kind: said.text.includes(name) && !((payload.clean as CleanBlock[]).length > 0 && said.cleaned.includes(name)) ? 'text' : 'numeric' })) },
         pipelineHash: key.pipeline,
         recipeHash: key.recipes,
         effects: (payload.clean as CleanBlock[]).filter((b) => b.enabled).map((b) => ({ block: b.id, dropped: 1, changed: 0, kept: 2 })),
@@ -106,7 +108,7 @@ const filter: CleanBlock = { id: 'f1', enabled: true, kind: 'filter', params: { 
 
 function open(clean: CleanBlock[], threads: Thread[] = [], log: LogEntry[] = []) {
   const dataset: Dataset = {
-    meta: { name: 'wage1.csv', format: 'csv', rows: 3, hash, columns: columns.map((name) => ({ name, kind: said.text.includes(name) ? ('text' as const) : ('numeric' as const) })) },
+    meta: { name: 'wage1.csv', format: 'csv', rows: 3, hash, reading: said.reading, columns: columns.map((name) => ({ name, kind: said.text.includes(name) ? ('text' as const) : ('numeric' as const) })) },
     clean,
     terms: [],
     overlap: [],
@@ -141,6 +143,7 @@ beforeEach(() => {
   said.row = null;
   said.stats = {};
   said.cleaned = [];
+  said.reading = READING;
   said.unanswered = [];
   said.faults = () => false;
   said.rows = 3;
@@ -299,7 +302,7 @@ describe('Data', () => {
   test('the file name keeps its whole text in a tooltip, and one shared column that can’t tell rows apart reads in the singular', async () => {
     open([]);
     const datasets = store.session?.project.datasets ?? [];
-    const other = { name: 'other.csv', format: 'csv' as const, rows: 3, hash: 'd'.repeat(64), columns: [{ name: 'wage', kind: 'numeric' as const }] };
+    const other = { name: 'other.csv', format: 'csv' as const, rows: 3, hash: 'd'.repeat(64), reading: READING, columns: [{ name: 'wage', kind: 'numeric' as const }] };
     datasets.push({ meta: other, clean: [], terms: [], overlap: [{ with: hash, share: null, reverse: null }], recipeHistory: [] });
     show(<Data dataset={hash} />);
     expect((await screen.findByText('wage1.csv')).getAttribute('title')).toBe('wage1.csv');
@@ -386,6 +389,122 @@ describe('Data', () => {
     show(<Data dataset={hash} />);
     await user.click(await screen.findByRole('button', { name: 'Not built from wage' }));
     expect(store.actions.setColumnRecipe).toHaveBeenCalledWith(hash, 'educ', null);
+  });
+});
+
+describe('how the file was read (5.1)', () => {
+  const read = (reading: Partial<Reading>) => {
+    said.reading = { ...READING, ...reading };
+    open([]);
+    show(<Data dataset={hash} />);
+  };
+  const notes = () => screen.getAllByRole('listitem').map((item) => item.textContent);
+
+  test('a file read as it stands shows its first data row and nothing else', () => {
+    read({});
+    expect(screen.getByLabelText<HTMLInputElement>('First data row').value).toBe('2');
+    expect(screen.queryByRole('list', { name: 'How the file was read' })).toBeNull();
+  });
+
+  test('says each thing reading decided, and names the columns', () => {
+    read({
+      firstRow: 3,
+      textAbove: ['wage'],
+      renamed: [{ column: 'lwage', was: '' }, { column: 'wage.1', was: 'wage' }],
+      textNumbers: ['educ', 'wage'],
+      keptText: [{ column: 'lwage', why: 'leadingZero' }, { column: 'educ', why: 'longWhole' }],
+    });
+    expect(notes()).toEqual([
+      'The first row of data holds text in wage, over numbers. If it holds names or units, set the first data row below it; if it is data, the column stays text.',
+      '2 columns have no name of their own in the file: the empty name is now lwage, a repeated wage is now wage.1.',
+      'educ and wage: stored as text in Excel, read as numbers.',
+      'lwage: kept as text, since it has leading zeros, as ids and codes do.',
+      'educ: kept as text to keep every digit of its long whole numbers.',
+    ]);
+  });
+
+  test('a new first data row is sent once the field is left, and a refused one goes back to the row in use', async () => {
+    read({});
+    store.actions.setFirstRow.mockRejectedValueOnce(new Error('No.'));
+    const field = screen.getByLabelText<HTMLInputElement>('First data row');
+    const user = userEvent.setup();
+    await user.clear(field);
+    await user.type(field, '4{Enter}');
+    expect(store.actions.setFirstRow.mock.calls).toEqual([[hash, 4]]);
+    await waitFor(() => { expect(field.value).toBe('2'); });
+    expect(store.actions.fail).toHaveBeenCalledOnce();
+    for (const typed of ['1', 'two', '2.5']) {
+      await user.clear(field);
+      await user.type(field, `${typed}{Enter}`);
+      expect(field.value).toBe('2');
+    }
+    expect(store.actions.fail).toHaveBeenCalledTimes(4);
+    await user.click(field);
+    await user.tab();
+    expect(store.actions.setFirstRow).toHaveBeenCalledOnce();
+  });
+
+  test('the row is fixed once something is built on the data, with what it is', () => {
+    open([rename]);
+    show(<Data dataset={hash} />);
+    expect(screen.queryByLabelText('First data row')).toBeNull();
+    expect(screen.getByText(/can’t change now, since Clean has a step/)).toBeTruthy();
+  });
+
+  test('a file whose names aren’t in a row has no first data row, nor has a sample', () => {
+    read({ firstRow: null });
+    expect(screen.queryByText('First data row')).toBeNull();
+    cleanup();
+    said.reading = READING;
+    open([]);
+    const [dataset] = store.session?.project.datasets ?? [];
+    if (!dataset) throw new Error('No dataset.');
+    dataset.meta.format = 'sample';
+    show(<Data dataset={hash} />);
+    expect(screen.queryByText('First data row')).toBeNull();
+  });
+
+  test('text that looks like numbers opens Clean’s Read as number with those columns, under their names there, until a block names them', async () => {
+    said.text = ['wage', 'educ'];
+    said.reading = { ...READING, suggested: ['wage', 'educ'] };
+    open([rename]);
+    const data = show(<Data dataset={hash} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Read as number' }));
+    expect(store.actions.reach).toHaveBeenCalledWith({ screen: 'dataset', dataset: hash, step: 'clean' });
+    data.unmount();
+    const clean = render(<PlaceContext.Provider value={placeKey(true, stepScreen(hash, 'clean'))}><Clean dataset={hash} /></PlaceContext.Provider>);
+    const editor = await screen.findByRole('button', { name: 'Remove hourly_wage' });
+    expect(editor).toBeTruthy();
+    // The decimal mark is the user's to say: 1.234 is one number or another.
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add block' }).disabled).toBe(true);
+    clean.unmount();
+    open([rename, { id: 'n', enabled: true, kind: 'readNumber', params: { columns: ['hourly_wage'], decimal: '.', thousands: null, currency: false, percent: false } }]);
+    show(<Data dataset={hash} />);
+    expect(notes()).toEqual(['educ looks like numbers but holds text, such as a decimal comma or a % sign.Read as number']);
+  });
+});
+
+describe('Read as number', () => {
+  const block: CleanBlock = { id: 'n', enabled: true, kind: 'readNumber', params: { columns: ['wage'], decimal: ',', thousands: '.', currency: true, percent: false } };
+
+  test('its line says how the numbers are written and how many it read', async () => {
+    open([block]);
+    show(<Clean dataset={hash} />);
+    expect(await screen.findByText(/0 values read/)).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'Read as number: wage, decimal comma, points for thousands, currency sign stripped' })).toBeTruthy();
+  });
+
+  test('reopens with its settings, and picking the separator’s mark for decimals clears the separator', async () => {
+    open([block]);
+    show(<Clean dataset={hash} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Read as number/ }));
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'a currency sign' }).checked).toBe(true);
+    await user.click(screen.getByRole('checkbox', { name: 'a percent sign' }));
+    await user.click(screen.getByRole('combobox', { name: 'Decimal mark' }));
+    await user.click(await screen.findByRole('option', { name: 'Point, 1.5' }));
+    await user.click(screen.getByRole('button', { name: 'Apply change' }));
+    expect(changed()).toEqual([{ ...block, params: { columns: ['wage'], decimal: '.', thousands: null, currency: true, percent: true } }]);
   });
 });
 

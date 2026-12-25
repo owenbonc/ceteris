@@ -1,3 +1,4 @@
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { CleanBlock, TermRecipe } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
 import { columnRecipes, datasetColumns, refOf, variableName } from './variables';
@@ -64,6 +65,7 @@ describe('datasetColumns', () => {
         format: 'csv' as const,
         rows: 2,
         hash: 'a'.repeat(64),
+        reading: READING,
         columns: [
           { name: 'lwage', kind: 'log' as const, recipe: { kind: 'log' as const, inputs: ['wage'] as [string], params: {} } },
           { name: 'educexper', kind: 'numeric' as const, recipe: { kind: 'interaction' as const, inputs: ['educ', 'exper'] as [string, string], params: {} } },

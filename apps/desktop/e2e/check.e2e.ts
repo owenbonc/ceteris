@@ -2,6 +2,7 @@
 // assumption cards, move between them by keyboard, answer a reasoning card, lock with cards still open; then lock a
 // different model after a look and meet Why switch. Each project is seeded with the domain's own functions (the switch
 // one with its estimand and runs too) and opened as a double-click on its file would.
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Channel, ChannelInput, ColumnMeta, LogEntry, Project, Run, TermRecipe } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf, unlock } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
@@ -75,7 +76,7 @@ async function seed(name: string, state: 'asked' | 'switched' | 'regions' | 'gro
     entries.push(...change.entries);
     return change.project;
   };
-  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows, hash, columns }, clean: [], terms: [marital], overlap: [], recipeHistory: [] }, now: at(1) }));
+  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows, hash, reading: READING, columns }, clean: [], terms: [marital], overlap: [], recipeHistory: [] }, now: at(1) }));
   project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
   const atCheck = (to: Project) => reach(reach(setCard(to, { threadId: 't1', card: confirmCard(threadOf(to, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
   if (state === 'regions') {

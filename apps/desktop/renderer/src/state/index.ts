@@ -10,6 +10,7 @@ import {
   type ChannelOutput,
   type CleanBlock,
   type ColumnRecipe,
+  type Dataset,
   type DatasetMeta,
   type DatasetStep,
   type Estimand,
@@ -425,8 +426,7 @@ function boot(): NonNullable<typeof booted> {
       async dataset(hash) {
         const project = await settled();
         const { meta, bytes } = [...adding].find((a) => a.meta.hash === hash) ?? { ...domain.datasetOf(project, hash), bytes: await api().invoke('project:readData', { projectId: project.id, hash }) };
-        // A sample is the bundled CSV's bytes, kept in data/ like any loaded file, so a newer bundle can't change it.
-        return { type: 'loadDataset', payload: { name: meta.name, format: meta.format === 'sample' ? 'csv' : meta.format, bytes } };
+        return { type: 'loadDataset', payload: { name: meta.name, format: fileFormatOf(meta), firstRow: meta.reading.firstRow, bytes } };
       },
       pipeline(key) {
         const { project } = current();
@@ -434,7 +434,7 @@ function boot(): NonNullable<typeof booted> {
         const clean = project.pipelines[key.pipeline] ?? applied.pipelines.get(key.pipeline);
         const terms = project.recipes[key.recipes] ?? applied.recipes.get(key.recipes);
         if (!clean || !terms) return Promise.reject(new Error('Ceteris no longer holds this cleaned data; open the step again to rebuild it.'));
-        return Promise.resolve({ clean, terms });
+        return Promise.resolve({ firstRow: domain.datasetOf(project, key.dataset).meta.reading.firstRow, clean, terms });
       },
     },
     onWait: (engineWaiting) => {
@@ -493,11 +493,22 @@ export const engine: Pick<Bridge, 'request' | 'cancel'> & { start(): void } = {
   },
 };
 
+/** A sample is the bundled CSV's bytes, kept in data/ like any loaded file, so a newer bundle can't change it. */
+const fileFormatOf = ({ format }: DatasetMeta) => (format === 'sample' ? 'csv' : format);
+
+/** The dataset's rows compared both ways with each of the others' (5.4). */
+async function overlapWith(meta: DatasetMeta, bytes: Uint8Array<ArrayBuffer>, others: Dataset[]): Promise<Dataset['overlap']> {
+  const share = async (a: DatasetMeta, b: DatasetMeta) => (await engine.request('compareRows', { a: a.hash, b: b.hash, firstRows: [a.reading.firstRow, b.reading.firstRow] })).share;
+  const added = { meta, bytes };
+  adding.add(added);
+  return Promise.all(others.map(async ({ meta: other }) => ({ with: other.hash, share: await share(meta, other), reverse: await share(other, meta) }))).finally(() => adding.delete(added));
+}
+
 /** A dataset read by the engine, with the bytes and file name the project keeps in data/. */
 async function read(source: DatasetSource): Promise<{ meta: DatasetMeta; bytes: Uint8Array<ArrayBuffer>; name: string }> {
   if ('file' in source) {
     const { name, format, bytes } = source.file;
-    return { meta: await engine.request('loadDataset', { name, format, bytes }), bytes, name };
+    return { meta: await engine.request('loadDataset', { name, format, firstRow: null, bytes }), bytes, name };
   }
   const { meta, bytes } = await engine.request('loadSample', { name: source.sample });
   return { meta, bytes, name: `${source.sample}.csv` };
@@ -958,16 +969,14 @@ export const actions = {
       if (session !== sessions) return null;
       const { project } = current();
       if (!project.datasets.some((d) => d.meta.hash === meta.hash)) {
-        const share = async (a: string, b: string) => (await engine.request('compareRows', { a, b })).share;
-        const added = { meta, bytes };
-        adding.add(added);
-        const overlap = await Promise.all(
-          project.datasets.map(async ({ meta: { hash } }) => ({ with: hash, share: await share(meta.hash, hash), reverse: await share(hash, meta.hash) })),
-        ).finally(() => adding.delete(added));
+        let overlap = await overlapWith(meta, bytes, project.datasets);
         if (session !== sessions) return null;
         // The bytes and the dataset in one turn, so a Save As in between can't leave the bytes behind under the old id.
         const landed = await queued(async () => {
           if (session !== sessions) return false;
+          const { datasets } = current().project;
+          // One read again since was compared on rows it no longer has.
+          if (datasets.some((d) => project.datasets.some((was) => was.meta.hash === d.meta.hash && was.meta.reading !== d.meta.reading))) overlap = await overlapWith(meta, bytes, datasets);
           await api().invoke('project:addData', { projectId: current().project.id, hash: meta.hash, name, bytes }).catch((error: unknown) => {
             throw new Error(`Ceteris couldn’t keep a copy of ${name} in the project, so it wasn’t added. Try again: ${plainMessage(error)}`, { cause: error });
           });
@@ -980,6 +989,21 @@ export const actions = {
       return meta.hash;
     }),
 
+  /** Reads the dataset's file again with another first data row, while nothing is built on it (5.1). */
+  setFirstRow: (hash: string, firstRow: number): Promise<void> =>
+    trying(`first row ${hash}`, () =>
+      queued(async () => {
+        const { project } = current();
+        const fixed = domain.readingFixed(project, hash);
+        if (fixed) throw new Error(`The first data row can’t change: ${fixed}.`);
+        const { meta } = domain.datasetOf(project, hash);
+        const bytes = await api().invoke('project:readData', { projectId: project.id, hash });
+        const read = await engine.request('loadDataset', { name: meta.name, format: fileFormatOf(meta), firstRow, bytes });
+        const overlap = await overlapWith(read, bytes, project.datasets.filter((d) => d.meta.hash !== hash));
+        await save(domain.rereadDataset(project, { meta: read, overlap, now: now() }));
+      }),
+    ),
+
   /**
    * Logs each Clean block that changed as a sample change, and answers what the engine said of the pipeline (5.2).
    * update runs on the pipeline as the queue reaches it, so a change queued earlier is never undone.
@@ -987,15 +1011,16 @@ export const actions = {
   changeClean: (dataset: string, update: (clean: CleanBlock[]) => CleanBlock[]): Promise<PipelineResult> =>
     queued(async () => {
       const at = now();
-      const old = domain.datasetOf(current().project, dataset).clean;
+      const { clean: old, meta } = domain.datasetOf(current().project, dataset);
+      const read = domain.readAs(meta);
       const clean = update(old);
       const change = (project: Project, pipelineHash: string) => domain.changeClean(project, { dataset, clean, pipelineHash, now: at });
       // The recipes follow the columns the new pipeline renames, so the engine builds them as the project will hold them.
       const { terms } = domain.datasetOf(change(current().project, '').project, dataset);
-      const applied = await engine.request('applyPipeline', { dataset, clean, terms });
-      // Only a Mark as missing turns text into numbers. A pipeline the engine refused shows no types to compare with.
-      const marks = [...old, ...clean].some((b) => b.enabled && b.kind === 'markMissing');
-      const before = marks ? await engine.request('applyPipeline', { dataset, clean: old, terms: [] }).catch(() => null) : null;
+      const applied = await engine.request('applyPipeline', { ...read, clean, terms });
+      // Only a Mark as missing and a Read as number turn text into numbers. A pipeline the engine refused shows no types to compare with.
+      const marks = [...old, ...clean].some((b) => b.enabled && (b.kind === 'markMissing' || b.kind === 'readNumber'));
+      const before = marks ? await engine.request('applyPipeline', { ...read, clean: old, terms: [] }).catch(() => null) : null;
       const next = change(current().project, applied.pipelineHash);
       await save(before ? { ...next, project: domain.followKinds(next.project, { dataset, clean: old, before: before.meta.columns, after: applied.meta.columns }) } : next);
       return applied;
@@ -1012,8 +1037,8 @@ export const actions = {
   async renameColumn(dataset: string, column: string, to: string): Promise<void> {
     const [blockId, at, opened] = [newId(), now(), sessions];
     const rename = (project: Project, pipelineHash: string) => domain.renameColumn(project, { dataset, column, to, blockId, pipelineHash, now: at });
-    const { clean, terms } = domain.datasetOf(rename(current().project, '').project, dataset);
-    const { pipelineHash } = await engine.request('applyPipeline', { dataset, clean, terms });
+    const { meta, clean, terms } = domain.datasetOf(rename(current().project, '').project, dataset);
+    const { pipelineHash } = await engine.request('applyPipeline', { ...domain.readAs(meta), clean, terms });
     await persist((project) => rename(project, pipelineHash), opened);
   },
 
@@ -1089,7 +1114,7 @@ export const actions = {
       if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
       const own = domain.datasetOf(current().project, dataset);
       const { clean, terms } = own;
-      const { pipelineHash, recipeHash, warnings } = await engine.request('applyPipeline', { dataset, clean, terms });
+      const { pipelineHash, recipeHash, warnings } = await engine.request('applyPipeline', { ...domain.readAs(own.meta), clean, terms });
       stillOpen(opened);
       const key = { threadId, spec, pipelineHash, recipeHash };
       const existing = domain.findRunNow(current().project, own, threadId, spec);

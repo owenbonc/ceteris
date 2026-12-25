@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Check never guesses the variable of interest: when the run's own snapshots don't name it, the step shows nothing
 // that depends on it and asks the engine for nothing.
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { CleanBlock, Project, Run, Thread, VariableRef } from '@ceteris/contracts';
 import { createProject } from '@ceteris/project';
 import { cleanup, render, screen } from '@testing-library/react';
@@ -49,7 +50,7 @@ function show(focus: VariableRef | null, { clean = [] as CleanBlock[], snapshots
   store.session = {
     project: {
       ...createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-12-13T09:00:00.000Z' }),
-      datasets: [{ meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns: ['lwage', 'exper', 'educ'].map((name) => ({ name, kind: 'numeric' as const })) }, clean, terms: [], overlap: [], recipeHistory: [] }],
+      datasets: [{ meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, reading: READING, columns: ['lwage', 'exper', 'educ'].map((name) => ({ name, kind: 'numeric' as const })) }, clean, terms: [], overlap: [], recipeHistory: [] }],
       threads: [thread],
       runs: [run],
       pipelines: snapshots ? { [run.pipelineHash]: [] } : {},

@@ -1,5 +1,6 @@
 // The top bar's order, the sidebar's two folding sections and the macOS title strip (SPEC 4.1, §6), on three projects
 // seeded with the domain's own functions: one in a group with a run to check, two in no group.
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { ColumnMeta, LogEntry, Project } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -43,7 +44,7 @@ async function seed(id: string, name: string, groupId: string | null, checked: b
     entries.push(...change.entries);
     return change.project;
   };
-  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) }));
+  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, reading: READING, columns }, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) }));
   project = reach(reach(project, { dataset: hash, step: 'clean' }), { dataset: hash, step: 'summary' });
   if (checked) {
     project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));

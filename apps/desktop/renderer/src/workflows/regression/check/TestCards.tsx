@@ -64,9 +64,9 @@ function ExpandedReadings({ card, tests }: { card: CardId; tests: Tests }) {
 }
 
 /** The statistic as it is written: F with its degrees of freedom for RESET, chi-squared for the LM tests and Jarque-Bera. */
-function written(view: Answered, statistic: number, value: (x: number) => string): string {
-  const df = (view.df ?? []).map((d) => formatCount(d)).join(', ');
-  const name = view.test === 'reset' ? 'F' : 'χ²';
+function written(test: Answered['test'], { statistic, df: dfs = [] }: { statistic: number; df?: number[] | undefined }, value: (x: number) => string): string {
+  const df = dfs.map((d) => formatCount(d)).join(', ');
+  const name = test === 'reset' ? 'F' : 'χ²';
   return `${name}${df ? `(${df})` : ''} = ${value(statistic)}`;
 }
 
@@ -124,7 +124,7 @@ function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Dia
       <tbody>
         {shown.map((t) => {
           const rows = oncePerSe([
-            { se: t.test === 'reset' ? seName(view.seType) : '', statistic: t.statistic, p: t.p },
+            { se: t.test === 'reset' ? seName(view.seType) : '', statistic: t.statistic, df: t.df, p: t.p },
             ...(t.hc3 ? [{ se: 'HC3', ...t.hc3 }] : []),
             ...(t.classical ? [{ se: 'classical', ...t.classical }] : []),
           ]);
@@ -132,7 +132,7 @@ function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Dia
             <tr key={`${t.test}-${v.se}`}>
               <Td>{i === 0 ? t.name : ''}</Td>
               {variants && <Td>{v.se}</Td>}
-              <Td num>{written(t, v.statistic, f.stat)}</Td>
+              <Td num>{written(t.test, v, f.stat)}</Td>
               <Td num>{f.p(v.p)}</Td>
             </tr>
           ));

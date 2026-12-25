@@ -381,12 +381,11 @@ export function TestList({ tests, seLabel, binary, precision }: TestListProps) {
         const names = isRestrictionTest(request) ? termsOf(request) : terms;
         const stat = statOf(request);
         const none = 'unavailable' in view;
-        const df = none ? undefined : view.df?.map((d) => formatCount(d)).join(', ');
         // One row per SE type, in the results table's order: the model's own, HC3, then classical (section 10).
-        const rows: { se: string; statistic: number; p: number; oneSidedP?: number }[] = none
+        const rows: { se: string; statistic: number; df?: number[]; p: number; oneSidedP?: number }[] = none
           ? []
           : oncePerSe([
-              { se: seLabel, statistic: view.statistic, p: view.p, ...(view.oneSidedP !== undefined && { oneSidedP: view.oneSidedP }) },
+              { se: seLabel, statistic: view.statistic, ...(view.df && { df: view.df }), p: view.p, ...(view.oneSidedP !== undefined && { oneSidedP: view.oneSidedP }) },
               ...(view.hc3 ? [{ se: 'HC3', ...view.hc3 }] : []),
               ...(view.classical ? [{ se: 'classical', ...view.classical }] : []),
             ]);
@@ -427,7 +426,7 @@ export function TestList({ tests, seLabel, binary, precision }: TestListProps) {
                       <Td>{row.se}</Td>
                       <Td num>
                         {stat}
-                        {df && `(${df})`} = {f.stat(row.statistic)}
+                        {row.df && `(${row.df.map(formatCount).join(', ')})`} = {f.stat(row.statistic)}
                       </Td>
                       <Td num>
                         <span className="tl-label">p </span>

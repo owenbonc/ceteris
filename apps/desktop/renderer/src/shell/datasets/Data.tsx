@@ -16,6 +16,7 @@ import { Table, Td, Th } from '../../ui/table';
 import { isNumberKind, overlapLines, pastTarget, typeOptions, type OverlapLine } from './logic';
 import { useAsLoaded, usePipeline, useRequest } from './requests';
 import { BUILT_KINDS, draftOf, inputCount, recipeOf, type BuiltDraft } from './builtFrom';
+import { FirstDataRow, ReadingNotes } from './FileReading';
 import { RowsGrid } from './RowsGrid';
 import { TryAgain } from './TryAgain';
 import { EngineWait } from '../EngineWait';
@@ -27,8 +28,8 @@ const NONE: never[] = [];
 export function Data({ dataset: hash }: { dataset: string }) {
   const session = useSession();
   const dataset = session?.project.datasets.find((d) => d.meta.hash === hash);
-  const loaded = useAsLoaded(hash);
-  const cleaned = usePipeline(hash, dataset?.clean ?? NONE, NONE);
+  const loaded = useAsLoaded(dataset?.meta);
+  const cleaned = usePipeline(dataset?.meta, dataset?.clean ?? NONE, NONE);
   const missing = useRequest(
     'summarize',
     loaded.data && { key: loaded.data.key, columns: loaded.data.meta.columns.map(({ name }) => ({ name, kind: 'text' as const })), correlate: [], scatter: [] },
@@ -80,6 +81,7 @@ export function Data({ dataset: hash }: { dataset: string }) {
             </div>
           )}
           <SourceLine hash={hash} source={meta.source ?? ''} />
+          <FirstDataRow project={session.project} dataset={dataset} />
           <Variables dataset={dataset} counts={counts} heldKinds={loaded.data ? heldKinds : null} />
         </Card>
         <Card
@@ -169,6 +171,7 @@ function Variables({ dataset, counts, heldKinds }: { dataset: Dataset; counts: M
   const columns = dataset.meta.columns.filter((c) => search === null || c.name.toLowerCase().includes(search.toLowerCase()));
   return (
     <div className="ds-scroll" role="group" aria-label="Variables">
+      <ReadingNotes dataset={dataset} />
       <Table className="ds-vartable">
         <colgroup>
           <col className="ds-col-var" />

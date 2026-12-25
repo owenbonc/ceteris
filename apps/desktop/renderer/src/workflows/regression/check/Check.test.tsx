@@ -2,6 +2,7 @@
 // Check over the real store and bridge, with the engine's far side faked: rule 5 on the step (criterion 7), statuses
 // following the current run's tests (criterion 10), the lock and Why switch (criterion 8, 4.3), the reasoning cards'
 // content (criterion 13) and MLR.2's cluster suggestion (criterion 24).
+import { READING } from '@ceteris/contracts/reading.test-util';
 import { channels, type Channel, type LogEntry, type ModelSpec, type NoSe, type Project, type RunView, type TestRequest } from '@ceteris/contracts';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -38,7 +39,7 @@ let noStudentized: string | null = null;
 // Which of diagnose's rows that is: by its place, the last one unless a test says.
 let without = 3;
 // The statistics a test carries beside the model's own, by kind, as the engine sends them (rule 10).
-let beside: Record<string, { classical?: { statistic: number; p: number }; hc3?: { statistic: number; p: number } }> = {};
+let beside: Record<string, { classical?: { statistic: number; df: number[]; p: number }; hc3?: { statistic: number; df: number[]; p: number } }> = {};
 // The VIFs diagnose sends.
 const VIFS = [
   { term: 'educ', value: 1.138, seFactor: 1.067 },
@@ -76,10 +77,10 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
     case 'init':
       return { versions: { python: '3.14.2', pyodide: '314.0.8', numpy: '2', scipy: '1', pandas: '3', statsmodels: '0.14.6', patsy: '1' }, loadMs: 1 };
     case 'loadDataset':
-      return { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns };
+      return { name: 'wage1.csv', format: 'csv', rows: 526, hash, reading: READING, columns };
     case 'applyPipeline':
       // Each recipe list hashes apart, as the engine's does.
-      return { meta: { name: 'wage1.csv', format: 'csv', rows: 520, hash, columns }, pipelineHash: 'b'.repeat(64), recipeHash: String((payload.terms as unknown[]).length).repeat(64), effects: [], warnings: [] };
+      return { meta: { name: 'wage1.csv', format: 'csv', rows: 520, hash, reading: READING, columns }, pipelineHash: 'b'.repeat(64), recipeHash: String((payload.terms as unknown[]).length).repeat(64), effects: [], warnings: [] };
     case 'estimate': {
       sentRecipes.push(payload.recipes);
       const spec = payload.spec as ModelSpec;
@@ -991,7 +992,7 @@ describe('Check', () => {
     ['HC1', ['HC1', 'HC3', 'classical'], ['Term', 'HC1', 'HC3', 'Classical']],
   ] as const)("rule 10: beside a %s model no SE type shows twice, in RESET's rows or in MLR.5's standard errors, the model's own first, then HC3, then classical", async (se, resetRows, seColumns) => {
     n = 120;
-    beside = { reset: { classical: { statistic: 0.6, p: 0.554 }, hc3: { statistic: 0.47, p: 0.627 } } };
+    beside = { reset: { classical: { statistic: 0.6, df: [2, 1515], p: 0.554 }, hc3: { statistic: 0.47, df: [2, 1514], p: 0.627 } } };
     const threadId = await ready();
     await store.actions.estimate(threadId, { ...model(['educ', 'exper']), se });
     show(threadId);
@@ -1000,7 +1001,10 @@ describe('Check', () => {
     await user.click(row('MLR.1 Linear'));
     const mlr1 = await screen.findByRole('dialog');
     const cells = (table: HTMLElement) => within(table).getAllByRole('row').map((r) => [...(r as HTMLTableRowElement).cells].map((c) => c.textContent));
-    expect(cells(within(mlr1).getByRole('table')).slice(1).map((r) => r[1])).toEqual(resetRows);
+    const reset = cells(within(mlr1).getByRole('table')).slice(1);
+    expect(reset.map((r) => r[1])).toEqual(resetRows);
+    expect(reset.find((r) => r[1] === 'classical')?.[2]).toBe(se === 'classical' ? 'F(2, 515) = 1.56' : 'F(2, 1,515) = 0.60');
+    expect(reset.find((r) => r[1] === 'HC3')?.[2]).toBe(se === 'HC3' ? 'F(2, 515) = 1.56' : 'F(2, 1,514) = 0.47');
     await user.click(row('MLR.5 Homo'));
     await waitFor(() => {
       expect(peekTitle()).toContain('MLR.5 Homoskedasticity');
@@ -1022,7 +1026,7 @@ describe('Check', () => {
   test("rule 10: MLR.1's lead gives the p its verdict follows, HC3's in a small-sample estimand, as its row in the list does", async () => {
     n = 40;
     p = { reset: { p: 0.554, rejects: false } };
-    beside = { reset: { classical: { statistic: 0.6, p: 0.554 }, hc3: { statistic: 0.47, p: 0.627 } } };
+    beside = { reset: { classical: { statistic: 0.6, df: [2, 1515], p: 0.554 }, hc3: { statistic: 0.47, df: [2, 1514], p: 0.627 } } };
     const threadId = await ready();
     await store.actions.estimate(threadId, { ...model(['educ', 'exper']), se: 'classical' });
     show(threadId);

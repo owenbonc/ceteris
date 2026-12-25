@@ -1,3 +1,4 @@
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Channel, ChannelInput, LogEntry, Project } from '@ceteris/contracts';
 import type { RunResults } from '@ceteris/contracts/engine';
 import { addDataset, createProject, newEstimand, recordRun } from '@ceteris/project';
@@ -29,7 +30,7 @@ const hash = createHash('sha256').update(csv).digest('hex');
 const at = (minute: number) => `2026-12-12T14:${String(minute).padStart(2, '0')}:00.000Z`;
 
 function story() {
-  const meta = { name: 'synthetic.csv', format: 'csv' as const, rows: 4, hash, columns: [] };
+  const meta = { name: 'synthetic.csv', format: 'csv' as const, rows: 4, hash, reading: READING, columns: [] };
   const added = addDataset(createProject({ id: 'e2e', name: 'Synthetic wages', track: 'data-first', now: at(0) }), {
     dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] },
     now: at(1),
@@ -167,7 +168,7 @@ test('files asked to open back to back open one at a time: the last is open and 
   await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible({ timeout: 30_000 });
   const files = { a: path.join(dir, 'alpha.ctrs'), b: path.join(dir, 'beta.ctrs') };
   for (const [id, name] of [['a', 'Alpha'], ['b', 'Beta']] as const) {
-    const meta = { name: 'synthetic.csv', format: 'csv' as const, rows: 4, hash, columns: [] };
+    const meta = { name: 'synthetic.csv', format: 'csv' as const, rows: 4, hash, reading: READING, columns: [] };
     const project = createProject({ id, name, track: 'data-first', now: at(0) });
     const added = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
     await invoke('project:create', { project, groupId: null, entries: [] });

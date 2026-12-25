@@ -1,3 +1,4 @@
+import { READING } from '@ceteris/contracts/reading.test-util';
 import { termRecipe, type CleanBlock, type ColumnMeta, type ColumnRecipe, type Dataset, type LogEntry, type Project, type Run, type RunView, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
 import type { Coef, EstimateResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
 import { describe, expect, it, vi } from 'vitest';
@@ -95,7 +96,7 @@ function makeProject(runs: Run[], { focus = { column: 'educ' }, smallSample = tr
     createdAt: at,
     track: 'data-first',
     workflow: 'regression-cross-section',
-    datasets: [{ meta: { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('a'), columns: change.columns ?? [] }, clean: [], terms: change.terms ?? recipes, overlap: [], recipeHistory: change.recipeHistory ?? [] }],
+    datasets: [{ meta: { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('a'), reading: READING, columns: change.columns ?? [] }, clean: [], terms: change.terms ?? recipes, overlap: [], recipeHistory: change.recipeHistory ?? [] }],
     pipelines: change.pipelines ?? { [hash('b')]: [], [hash('d')]: [toSchooling], [hash('g')]: [dropMissing] },
     recipes: change.recipes ?? { [hash('c')]: recipes, [hash('e')]: cubed, [hash('f')]: schoolingRecipes },
     threads: [thread('t1'), thread('t2')],
@@ -133,8 +134,8 @@ const testResult = (test: TestResult['test'], terms?: string[]): Result<'runTest
   reading: `reading ${String(secret())}`,
   ...(terms && { terms }),
   oneSidedP: secret(),
-  classical: { statistic: secret(), p: secret() },
-  hc3: { statistic: secret(), p: secret(), oneSidedP: secret() },
+  classical: { statistic: secret(), df: [2, 520], p: secret() },
+  hc3: { statistic: secret(), df: [2, 520], p: secret(), oneSidedP: secret() },
   conclusion: { significant: true, borderline: false },
 });
 
@@ -173,7 +174,7 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
         ...(focus === 'educ_female' && { gap: { term: 'educ_female', of: 'female', at: 'educ' } }),
         r2: secret(),
         adjR2: secret(),
-        f: noF ?? { stat: secret(), p: secret(), df: [2, 520], robust: true, classical: { statistic: secret(), p: secret() }, hc3: { statistic: secret(), p: secret() } },
+        f: noF ?? { stat: secret(), p: secret(), df: [2, 520], robust: true, classical: { statistic: secret(), df: [2, 520], p: secret() }, hc3: { statistic: secret(), df: [2, 520], p: secret() } },
         seType: spec.se,
         // Marks which small-sample setting the result was estimated under.
         mde: { value: smallSample ? 0.0123 : 0.0456, se: 0.0074, unit: 'percent', at: { educ: 12.56 } },
