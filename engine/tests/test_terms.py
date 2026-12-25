@@ -169,11 +169,13 @@ def test_a_term_s_words_count_several_rows_as_several():
     assert warnings[1] == "2 rows match no group of r, so they count with the base group."
 
 
-@pytest.mark.parametrize(("wage", "rows"), [([3.0, 0.0], "1 row"), ([0.0, -1.0], "2 rows")])
-def test_a_refused_log_counts_its_rows(wage, rows):
+@pytest.mark.parametrize(
+    ("wage", "rows", "those"), [([3.0, 0.0], "1 row", "that row"), ([0.0, -1.0], "2 rows", "those rows")]
+)
+def test_a_refused_log_counts_its_rows(wage, rows, those):
     with pytest.raises(EngineError) as raised:
         terms.build_terms(pd.DataFrame({"wage": wage}), [recipe("log", "lwage", ["wage"], {"dropNonPositive": False})])
-    assert f"zero or negative ({rows})." in raised.value.message
+    assert f"zero or negative ({rows}). Leave {those} out, or" in raised.value.message
 
 
 CUBE = recipe("power", "big_cube", ["big"], {"power": 3})
@@ -202,7 +204,8 @@ def test_a_term_too_large_for_a_number_is_refused_naming_it_and_its_rows(term, v
         terms.build_terms(frame, [term])
     assert raised.value.kind == "bad-request"
     assert raised.value.message.startswith(message)
-    assert raised.value.message.endswith("nearer 1, or filter those rows out in Clean.")
+    those = "those rows" if "2 rows" in message else "that row"
+    assert raised.value.message.endswith(f"nearer 1, or filter {those} out in Clean.")
 
 
 def test_a_term_is_refused_exactly_where_its_exact_value_passes_the_largest_number():

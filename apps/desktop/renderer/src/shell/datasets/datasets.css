@@ -458,6 +458,10 @@ th > .su-name {
   color: var(--ink-2);
   text-align: left;
 }
+/* a cut name leaves room on its line for the colon after it */
+.cl-finding-text .cut {
+  max-width: calc(100% - 1em);
+}
 .cl-finding-text b {
   color: var(--ink);
   font-weight: 600;

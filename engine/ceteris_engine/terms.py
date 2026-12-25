@@ -45,6 +45,10 @@ def _rows(count: int) -> str:
     return f"{count} row{'' if count == 1 else 's'}"
 
 
+def _those(count: int) -> str:
+    return "that row" if count == 1 else "those rows"
+
+
 def _held(frame: pd.DataFrame, recipe: TermRecipe, values: pd.Series) -> pd.Series:
     """The term's values, refused where finite inputs made one too large for a number to hold."""
     finite = np.isfinite(frame[recipe["inputs"]].to_numpy(dtype=float)).all(axis=1)
@@ -55,7 +59,7 @@ def _held(frame: pd.DataFrame, recipe: TermRecipe, values: pd.Series) -> pd.Seri
     where = first if len(large) == 1 else f"{_rows(len(large))}, {first} the first"
     message = (
         f"{recipe['name']} is too large for a number to hold in {where}. Rescale {' and '.join(recipe['inputs'])} "
-        "first so the values lie nearer 1, or filter those rows out in Clean."
+        f"first so the values lie nearer 1, or filter {_those(len(large))} out in Clean."
     )
     raise EngineError("bad-request", message)
 
@@ -69,7 +73,7 @@ def _log(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
     if not recipe["params"]["dropNonPositive"]:
         message = (
             f"The log of {name} isn't defined where {name} is zero or negative ({_rows(nonpositive)}). "
-            f"Leave those rows out, or keep {name} in levels."
+            f"Leave {_those(nonpositive)} out, or keep {name} in levels."
         )
         raise EngineError("log-nonpositive", message, column=name, rows=nonpositive)
     # There is no log(x + c): its results depend on the constant and the units (Chen and Roth 2024).

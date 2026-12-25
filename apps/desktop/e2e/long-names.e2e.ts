@@ -234,14 +234,14 @@ for (const [name, lines, shown, product] of [
     });
   });
 
-/** What runs past the side of the card it is in, and the parts of a pipeline row that lie on one another; a grid scrolls. */
+/** What runs past the side of the card it is in (a picker's hidden input aside), and the parts of a pipeline row that lie on one another; a grid scrolls. */
 const crowded = () =>
   page.evaluate<string[]>(`(() => {
     const box = (el) => el.getBoundingClientRect();
     const drawn = (el) => box(el).width > 0;
     const parts = (row) => [...row.children].filter(drawn);
     const past = [...document.querySelectorAll('.card')].flatMap((card) =>
-      [...card.querySelectorAll('*')].filter((el) => drawn(el) && !el.closest('.grid-scroll, .cut') && (box(el).right > box(card).right + 1 || box(el).left < box(card).left - 1)));
+      [...card.querySelectorAll('*')].filter((el) => drawn(el) && !el.closest('.grid-scroll, .cut, input[aria-hidden]') && (box(el).right > box(card).right + 1 || box(el).left < box(card).left - 1)));
     const covered = [...document.querySelectorAll('.cl-row')].flatMap((row) =>
       [...row.querySelectorAll('.cl-row-text, .cl-row-text *')].filter((el) => !el.closest('.cut') && parts(row).some((part) => !part.contains(el) && box(el).left < box(part).right - 1 && box(el).right > box(part).left + 1)));
     return [...new Set([...past, ...covered])].map((el) => el.tagName + '.' + el.getAttribute('class') + ' ' + el.textContent.slice(0, 40));
@@ -302,6 +302,7 @@ test('Clean and the Estimand page keep long names inside their cards, no two rea
   await atEach('estimand', async () => {
     await fits();
     await expectTellable('.est-built-list > li', 2);
+    for (const reason of await read('.est-built-list .muted')) expect.soft(reason).toMatch(/^built from the_.*main_job$/);
     expect.soft((await read('.est-pick'))[1]).toMatch(/main_job/);
   });
   await page.getByRole('button', { name: /^Variable of interest: / }).click();

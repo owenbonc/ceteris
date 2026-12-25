@@ -178,9 +178,6 @@
 }
 .est-built-why {
   margin: 0;
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
 }
 .est-built-error {
   margin: 0;
@@ -206,8 +203,9 @@
 }
 .est-built-list > li {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-2);
+  column-gap: var(--space-2);
   min-width: 0;
 }
 .est-built-list .nm {
@@ -218,6 +216,7 @@
 /* a row with a tick takes the whole line, so its longer reason reads in full */
 .est-built-list > li:has(.est-built-tick) {
   grid-column: 1 / -1;
+  flex-wrap: nowrap;
 }
 .est-built-tick {
   flex: none;
@@ -228,6 +227,9 @@
 .est-built-list > li > .nm:first-of-type {
   font-weight: 500;
   flex: none;
+  max-width: 100%;
+}
+.est-built-list > li > .est-built-tick + .nm {
   max-width: 60%;
 }
 .est-built-actions {
