@@ -1,11 +1,10 @@
 """The engine's least squares, the rule for when an SE or a Wald F can be given, and what RESET and White's test add.
 export.py writes these definitions' source into the exported script, so the app and the script share one fit and one
-rule: each needs only numpy, pandas, NamedTuple, Callable, Fraction, pairwise, frexp, fsum, gcd, lcm, sumprod,
-solve_triangular and the constants below."""
+rule: each needs only numpy, pandas, NamedTuple, Callable, Fraction, frexp, fsum, gcd, lcm, sumprod, solve_triangular
+and the constants below."""
 
 from collections.abc import Callable
 from fractions import Fraction
-from itertools import pairwise
 from math import frexp, fsum, gcd, lcm, sumprod
 from typing import NamedTuple
 
@@ -107,6 +106,7 @@ class Ols(NamedTuple):
     leverage: np.ndarray
     estimator: str = "ols"  # or "2sls", or "fe" or "re", whose y and x are panel_ols's transform of the data
     absorbed: int = 0  # fixed effects' unit effects
+    outcome: str = "the outcome"  # what the reasons below call y
 
     @property
     def left(self) -> int:
@@ -281,32 +281,53 @@ def within_units(columns: np.ndarray, units: np.ndarray, keep: np.ndarray, level
     return changes - averages(changes) + keep[:, None] * averages(columns - levels)
 
 
+def two_sum(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """a + b, and what rounding took out of it, exactly (Knuth's)."""
+    total = a + b
+    kept = total - a
+    return total, (a - (total - kept)) + (b - kept)
+
+
+def two_product(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """a times b, and what rounding took out of it, exactly (Dekker's)."""
+
+    def halves(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        high = x * 134217729.0  # 2**27 + 1, half a double's digits
+        high = high - (high - x)
+        return high, x - high
+
+    product, (a_high, a_low), (b_high, b_low) = a * b, halves(a), halves(b)
+    return product, ((a_high * b_high - product) + a_high * b_low + a_low * b_high) + a_low * b_low
+
+
 def unit_averages(columns: np.ndarray, units: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Each unit's average of each column, a row a unit, and what rounding took out of it."""
-    counts = np.bincount(units)
-    parts = [slice(*ends) for ends in pairwise([0, *np.cumsum(counts).tolist()])]
-    given, lost = np.empty((2, len(counts), columns.shape[1]))
-    for j, column in enumerate(columns[np.argsort(units, kind="stable")].T.tolist()):
-        for i, part in enumerate(parts):
-            values = column[part]
-            given[i, j] = average = fsum(values) / len(values)
-            lost[i, j] = fsum([*values, *[-average] * len(values)]) / len(values)
-    return given, lost
+    counts, order = np.bincount(units)[:, None], np.argsort(units, kind="stable")
+    totals, lost, units = columns[order], np.zeros(columns.shape), units[order]
+    # Each pass adds a unit's rows in pairs, until it has one.
+    while len(units) > len(counts):
+        first = np.flatnonzero((np.arange(len(units)) - np.searchsorted(units, units)) % 2 == 0)
+        a = first[np.append(units, -1)[first + 1] == units[first]]
+        totals[a], off = two_sum(totals[a], totals[a + 1])
+        lost[a] += lost[a + 1] + off
+        totals, lost, units = totals[first], lost[first], units[first]
+    given = (totals + lost) / counts
+    product, off = two_product(given, counts)
+    return given, ((totals - product) - off + lost) / counts
 
 
 def lost_within(
     columns: np.ndarray, units: np.ndarray, keep: np.ndarray, levels: np.ndarray, within: np.ndarray
 ) -> np.ndarray:
     """What rounding took out of within, which is within_units(columns, units, keep, levels)."""
-    averages, rests = (part[units].T.tolist() for part in unit_averages(columns, units))
-    kept, lost = keep.tolist(), np.empty_like(within)
-    for j, level in enumerate(levels.tolist()):
-        cells = zip(columns[:, j].tolist(), averages[j], rests[j], within[:, j].tolist(), kept, strict=True)
-        lost[:, j] = [
-            sumprod((value, average, rest, average, rest, level, given), (1.0, -1.0, -1.0, k, k, -k, -1.0))
-            for value, average, rest, given, k in cells
-        ]
-    return lost
+    averages, rests = (part[units] for part in unit_averages(columns, units))
+    keep = keep[:, None]
+    (kept, more), (level, less) = two_product(keep, averages), two_product(keep, levels)
+    left, lost = columns, (keep - 1) * rests + more - less
+    for part in (-averages, kept, -level, -within):
+        left, off = two_sum(left, part)
+        lost += off
+    return left + lost
 
 
 def between_ols(y: np.ndarray, x: np.ndarray, units: np.ndarray) -> Ols:
@@ -952,7 +973,14 @@ def no_f(test: str, fit: Ols, few: int = 0) -> str:
         too_few = "vary in too few of the clusters for"
         if test == "reset":
             return f"The square and cube of the fitted values {too_few} {name} SEs to test the two together."
-        example = "as when a dummy is 1 for one cluster only, or several are 1 for the same few"
+        if test == "endogeneity":
+            return (
+                "One cluster's rows alone decide this test, and clustered SEs would leave out that cluster's own error."
+            )
+        example = (
+            "as when a dummy is 1 for one cluster only, several are 1 for the same few, or there are hardly more "
+            "clusters than terms and one is a single row"
+        )
         if test == "overall":
             return (
                 f"There is no overall F under {name} SEs: some regressors {too_few} all the slopes to be tested "
@@ -977,16 +1005,16 @@ def no_f(test: str, fit: Ols, few: int = 0) -> str:
         )
     example, far = almost_a_copy(fit, "one term"), ""
     if se != "classical":
-        example = f"the outcome is the same for everyone in two of the groups dummies mark, or {example}"
+        example = f"{fit.outcome} is the same for everyone in two of the groups dummies mark, or {example}"
     if se in ("HC2", "HC3"):
         far = f", or one row lies so far from the others that rounding leaves too little of an {se} F to trust"
         example += ", or one row holds a typo or a missing-value code such as 999999"
     if test == "overall":
         return (
-            f"There is no overall F under {name} SEs: the outcome or some regressors don't vary enough to test all the "
-            f"slopes together{far}, as when {example}."
+            f"There is no overall F under {name} SEs: the outcome or some regressors don't vary enough to test all "
+            f"the slopes together{far}, as when {example}."
         )
-    return f"The outcome or these terms vary too little for {name} SEs to test them{far}, as when {example}."
+    return f"These terms or {fit.outcome} vary too little for {name} SEs to test them{far}, as when {example}."
 
 
 def no_se(fit: Ols, weights: np.ndarray) -> str:
@@ -1003,13 +1031,13 @@ def no_se(fit: Ols, weights: np.ndarray) -> str:
     typo = "a few rows hold a typo many orders of magnitude out"
     if se == "cluster":
         return (
-            "There is no clustered SE, because the outcome doesn't vary between the clusters that decide the estimate, "
-            "or varies so much less between them than between others that rounding hides it, as when it never changes "
-            "in the base group, which decides the intercept, or "
+            f"There is no clustered SE, because {fit.outcome} doesn't vary between the clusters that decide the "
+            "estimate, or varies so much less between them than between others that rounding hides it, as when it "
+            "never changes in the base group, which decides the intercept, or "
             f"{typo}, or because {others}."
         )
     return (
-        f"There is no {se} SE, because the outcome doesn't vary in the rows that decide the estimate, or varies so "
+        f"There is no {se} SE, because {fit.outcome} doesn't vary in the rows that decide the estimate, or varies so "
         "much less there than in other rows that rounding hides it, as when a 0/1 outcome is the same for everyone in "
         f"the base group and in the group a dummy marks, or {typo}, or because "
         f"{others}{' or one row alone decides the estimate' if se in ('HC2', 'HC3') else ''}."

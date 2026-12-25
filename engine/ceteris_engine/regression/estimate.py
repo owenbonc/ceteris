@@ -108,10 +108,13 @@ def complete_rows(frame: pd.DataFrame, spec: ModelSpec, unit: str | None = None)
     return rows, lost
 
 
-def sample(frame: pd.DataFrame, spec: ModelSpec, *, exact_fit: EngineError | None = None) -> Sample:
+def sample(
+    frame: pd.DataFrame, spec: ModelSpec, *, exact_fit: EngineError | None = None, stage: bool = False
+) -> Sample:
     """The rows OLS uses, as complete_rows gives them, and its classical fit. Refuses what OLS can't estimate: too few
     rows, a constant outcome, perfect collinearity (MLR.3), no more clusters than slopes, a term that one row alone
-    identifies (leverage 1), and a perfect fit, which exact_fit words when the regressors aren't the user's own."""
+    identifies (leverage 1), and a perfect fit, which exact_fit words when the regressors aren't the user's own.
+    stage: whether it is a first stage, which the reason of a leverage of 1 then names."""
     outcome, regressors, cluster = spec["outcome"], spec["regressors"], spec.get("clusterBy")
     rows, lost = complete_rows(frame, spec)
     endog = rows[outcome].astype(float)
@@ -144,9 +147,10 @@ def sample(frame: pd.DataFrame, spec: ModelSpec, *, exact_fit: EngineError | Non
         terms = [term for term in exog.columns[1:] if term in identified] or [farthest(exog.iloc[:, 1:], exact)]
         raise EngineError(
             "bad-request",
-            f"The model fits {listed_rows(exog.index[exact].tolist())} exactly (leverage 1): {listed(terms)} can't be "
-            "estimated from the other rows, so robust standard errors mean nothing there, as when a dummy is 1 for one "
-            "row only. Combine the category with another, leave the term out, or filter the row out.",
+            f"The {'first stage' if stage else 'model'} fits {listed_rows(exog.index[exact].tolist())} exactly "
+            f"(leverage 1): {listed(terms)} can't be estimated from the other rows, so robust "
+            "standard errors mean nothing there, as when a dummy is 1 for one row only. Combine the category with "
+            "another, leave the term out, or filter the row out.",
         )
     if perfect(classical):
         raise exact_fit or exact_fit_error(outcome)
@@ -512,6 +516,32 @@ def product_of(focus: str, *, recipes: list[TermRecipe], columns: dict[str, Colu
 def zero_one(exog: pd.DataFrame) -> list[str]:
     """The terms whose values in the estimation sample are exactly 0 and 1."""
     return [name for name in exog.columns if set(exog[name].unique()) == {0, 1}]
+
+
+def identifying_units(
+    x: pd.DataFrame, weights: np.ndarray, groups: np.ndarray, units: np.ndarray | None = None
+) -> int | None:
+    """How many of groups, each row's cluster, identify the 0/1 terms of x that the tested weights, a row a restriction,
+    weigh, or None when none is 0/1. units: each row's, under fixed effects, whose effects leave a term only
+    what changes within them."""
+    dummies = zero_one(x.loc[:, weights.any(axis=0)])
+    if not dummies:
+        return None
+    held, weighed = x[dummies], weights[:, x.columns.isin(dummies)]
+    tested = [x[name] for name in dummies]
+    # A category's dummies are never 1 together: each dummy's set takes in the others, the most common first.
+    apart, sets = (held.T @ held).to_numpy() == 0, np.eye(len(dummies), dtype=bool)
+    for own in sets:
+        for other in np.argsort(-held.sum().to_numpy(), kind="stable"):
+            own[other] |= apart[other, own].all()
+    for own in np.unique(sets, axis=0):
+        base = 1 - held.loc[:, own].sum(axis=1)
+        # Weighing one category's dummies against each other alone says nothing of the group they leave out.
+        if base.min() >= 0 and not np.allclose(weighed[:, own].sum(axis=1), 0):
+            tested.append(base)
+    if units is None:
+        return min(len(np.unique(groups[term == side])) for term in tested for side in (0, 1))
+    return min(len(np.unique(groups[term.groupby(units).transform("nunique") > 1])) for term in tested)
 
 
 def extra_gap(

@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 import wooldridge
 
-from ceteris_engine import EngineError, protocol, summary
+from ceteris_engine import EngineError, protocol, summary, terms
 
 
 @pytest.fixture
@@ -159,3 +159,34 @@ def test_values_too_close_or_too_far_apart_for_bars_share_one(values):
     x, y = summary.summarize(frame, [{"name": n, "kind": "numeric"} for n in "xy"], [], [])["columns"]
     assert x["histogram"] == {"edges": [float(min(values)), float(max(values))], "counts": [3], "shares": [1.0]}
     assert y["mean"] == 2
+
+
+def test_a_date_written_two_ways_is_one_category_written_as_it_most_often_is():
+    dates = ["2020-02-29 00:00", "2020-01-31", "2020-01-31 00:00", "2020-02-29 00:00", "2020-02-29", None]
+    frame = pd.DataFrame({"date": dates, "code": ["2020", "2020-01", "a", "a", "a", None]})
+    ref = [{"name": name, "kind": "categorical"} for name in frame]
+    date, code = summary.summarize(frame, ref, [], [])["columns"]
+    assert [(f["value"], f["count"], f["share"]) for f in date["frequencies"]] == [
+        ("2020-02-29 00:00", 3, 0.6),
+        ("2020-01-31", 2, 0.4),
+    ]
+    # Dates among other words stay as written.
+    assert [f["value"] for f in code["frequencies"]] == ["a", "2020", "2020-01"]
+    stored = pd.DataFrame({"date": pd.to_datetime(["2020-01-31", "2020-02-29", "2020-02-29"])})
+    (date,) = summary.summarize(stored, ref[:1], [], [])["columns"]
+    assert [(f["value"], f["count"]) for f in date["frequencies"]] == [("2020-02-29", 2), ("2020-01-31", 1)]
+
+
+def test_now_and_today_are_words_and_no_dates():
+    """pandas reads them as the moment it is asked, so the same column would never hold the same dates twice."""
+    ended = pd.DataFrame({"ended": ["2019-01-01", "now", "now", "today", "2019-01-01 00:00"]})
+    (column,) = summary.summarize(ended, [{"name": "ended", "kind": "categorical"}], [], [])["columns"]
+    assert {f["value"]: f["count"] for f in column["frequencies"]} == {
+        "now": 2,
+        "today": 1,
+        "2019-01-01": 1,
+        "2019-01-01 00:00": 1,
+    }
+    dummies = {"dummies": [{"id": "n", "name": "still", "values": ["now"]}], "base": ["2019-01-01"]}
+    recipe = {"id": "d", "name": "ended", "kind": "dummies", "inputs": ["ended"], "params": dummies}
+    assert terms.build_terms(ended, [recipe])[0]["still"].tolist() == [0, 1, 1, 0, 0]

@@ -646,16 +646,16 @@ def _simplest(value: float, within: float) -> float:
 
 
 def _decimal_places(values: np.ndarray) -> np.ndarray:
-    """Per column, the fewest decimal places, up to 9, that hold every value; inf when 9 don't."""
+    """Per column, the fewest decimal places, up to 9, that hold every value; inf when 9 don't, or when they hold every
+    value only as 0."""
     places = np.full(values.shape[1], np.inf)
     with np.errstate(invalid="ignore"):
         for p in range(9, -1, -1):
             scaled = values * 10.0**p
             off = np.abs(scaled - np.round(scaled))
-            stored = ((off <= 1e-9 * np.maximum(1, np.abs(scaled))) | ~np.isfinite(off)).all(axis=0)
-            # Values too small to show at 9 places aren't zeros.
-            lost = (np.abs(values) > 0).any(axis=0) & ((np.round(scaled) == 0) | np.isnan(values)).all(axis=0)
-            places = np.where(stored & ~lost, p, places)
+            some = (np.abs(np.round(scaled)) > 0).any(axis=0)
+            stored = some & ((off <= 1e-9 * np.maximum(1, np.abs(scaled))) | ~np.isfinite(off)).all(axis=0)
+            places = np.where(stored, p, places)
     return places
 
 
@@ -678,7 +678,12 @@ def inferred_kind(column: pd.Series) -> ColumnKind:
 
 def iso_dates(values: Any) -> Any:
     """A column or one text as dates, year first; NaT for what isn't one."""
-    return pd.to_datetime(values, format="ISO8601", errors="coerce", utc=True)
+    dates = pd.to_datetime(values, format="ISO8601", errors="coerce", utc=True)
+    # pandas reads these two words as the moment it is asked.
+    words = ["now", "today"]
+    if isinstance(values, str):
+        return pd.NaT if values in words else dates
+    return dates if pd.api.types.is_datetime64_any_dtype(values) else dates.where(~values.isin(words))
 
 
 def dates_of(column: pd.Series) -> pd.Series | None:

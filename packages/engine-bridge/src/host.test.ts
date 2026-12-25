@@ -1,6 +1,6 @@
 // The engine inside real Pyodide, in Node: the worker's request loop and the client, without Electron.
 import { READING } from '@ceteris/contracts/reading.test-util';
-import type { CleanBlock, DatasetMeta, Estimand, Project, RunView, TermRecipe, TestRequest } from '@ceteris/contracts';
+import type { CleanBlock, DatasetMeta, Estimand, ModelSpec, Project, RunView, TermRecipe, TestRequest } from '@ceteris/contracts';
 import { requestEnvelope, type RunResults } from '@ceteris/contracts/engine';
 import { addDataset, changeClean, changeTerms, createProject, editEstimand, newEstimand, pickDataset, recordRun, setColumnRecipe, setColumnType, setPanel, threadOf } from '@ceteris/project';
 import { createHash } from 'node:crypto';
@@ -761,6 +761,41 @@ describe('the engine in Pyodide', () => {
     expect(coef?.state === 'shown' && coef.estimate).toBeCloseTo(0.08000185534923385, 10);
     expect(shown.fit).toMatchObject({ state: 'shown', panel: { unitShare: expect.closeTo(0.5547281687248348, 10) as number } });
     expect((await bridge.test(project, 'B', { kind: 'joint', terms: ['union'] })).state).toBe('shown');
+  });
+
+  it('judges an instrument as it is dropped, in estimate’s own words, and counts the units that identify a test (P2.2, P2.3)', async () => {
+    const engineClient = client(noRestore);
+    const keyOf = async (name: 'mroz' | 'wagepan') => {
+      const { meta } = await engineClient.request('loadSample', { name });
+      const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, firstRow: 2, clean: [], terms: [] });
+      return { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash };
+    };
+    const key = await keyOf('mroz');
+    const recipes = { lwage: { kind: 'log' as const, inputs: ['wage'] as [string], params: {} } };
+    const recorded = [{ name: 'lwage', inputs: ['wage'] }];
+    const asked = (instruments: string[]) => ({
+      key,
+      spec: { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: '2sls' as const, endogenous: 'educ', instruments }, se: 'HC1' as const },
+      recipes,
+      recorded,
+    });
+    expect(await engineClient.request('judgeInstrument', { ...asked(['motheduc', 'fatheduc']), instrument: 'fatheduc' })).toBeNull();
+    const refusal = { failure: { kind: 'bad-instrument', terms: ['wage'], message: 'wage can\'t be an instrument. lwage is the log of wage, so the first stage would show the result that waits for the lock.' } };
+    await expect(engineClient.request('judgeInstrument', { ...asked(['motheduc', 'wage']), instrument: 'wage' })).rejects.toMatchObject(refusal);
+    await expect(engineClient.request('estimate', { ...asked(['motheduc', 'wage']), focus: 'educ', smallSample: false })).rejects.toMatchObject(refusal);
+
+    const panel = await keyOf('wagepan');
+    const clustered = { se: 'cluster' as const, clusterBy: 'nr' };
+    const counted = async (kind: 'ols' | 'fe', terms: string[], se: { se: 'classical' } | typeof clustered = clustered) => {
+      const estimator = kind === 'fe' ? { kind, unit: 'nr' } : { kind };
+      const spec: ModelSpec = { outcome: 'lwage', regressors: ['union', 'married', 'hours'], estimator, ...se };
+      return (await engineClient.request('runTest', { key: panel, spec, smallSample: false, test: { kind: 'joint', terms }, recipes: {} })).identifyingUnits;
+    };
+    // Of 545 workers, 280 are ever in a union and 511 ever out of one, so 246 change; hours isn't a 0/1 term.
+    expect(await counted('ols', ['union', 'hours'])).toBe(280);
+    expect(await counted('fe', ['union'])).toBe(246);
+    expect(await counted('fe', ['hours'])).toBeNull();
+    expect(await counted('fe', ['union'], { se: 'classical' })).toBeUndefined();
   });
 
   it('gives MROZ’s and CARD’s 2SLS the native numbers, to a relative 1e-8, through a bridge that holds the reduced form until reveal (P2.3, P2-15, P2-16)', async () => {

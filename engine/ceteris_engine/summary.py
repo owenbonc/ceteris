@@ -8,7 +8,7 @@ import pandas as pd
 
 from .clean import column, numbers
 from .contracts import ColumnRef, SummaryResult
-from .io import cell
+from .io import cell, dates_of, iso_dates
 from .regression.wald import FAR, scaled
 
 
@@ -38,11 +38,14 @@ def _summary(frame: pd.DataFrame, name: str, kind: str) -> dict[str, Any]:
     values = column(frame, name)
     counts = {"name": name, "count": int(values.notna().sum()), "missing": int(values.isna().sum())}
     if kind == "categorical":
+        found = values.value_counts()
+        if (dates := dates_of(values)) is not None:
+            # A date written two ways is one category, written as it most often is.
+            written = pd.Series(found.index, iso_dates(found.index))
+            found = dates.value_counts()
+            found.index = written[~written.index.duplicated()][found.index]
         frequencies = [
-            {"value": cell(value), "count": int(n), "share": float(share)}
-            for (value, n), share in zip(
-                values.value_counts().items(), values.value_counts(normalize=True), strict=True
-            )
+            {"value": cell(value), "count": int(n), "share": float(n / counts["count"])} for value, n in found.items()
         ]
         return {"kind": "categorical", **counts, "frequencies": frequencies}
     if kind not in ("numeric", "log", "binary"):

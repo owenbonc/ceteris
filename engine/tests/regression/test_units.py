@@ -75,10 +75,13 @@ def diagnostics(name: str, script: dict, design: Design, se: str) -> dict:
 
 
 def numbers(value: Any, at: str = "") -> dict[str, float]:
-    """Every number of an answer by its place in it."""
+    """Every number of an answer by its place in it, but for the units counted for its 0/1 terms: in other units a term
+    is no longer 0/1."""
     if isinstance(value, dict | list | tuple):
         items = value.items() if isinstance(value, dict) else enumerate(value)
-        return {k: v for key, item in items for k, v in numbers(item, f"{at}.{key}").items()}
+        return {
+            k: v for key, item in items if key != "identifyingUnits" for k, v in numbers(item, f"{at}.{key}").items()
+        }
     return {at: value} if isinstance(value, int | float) else {}
 
 

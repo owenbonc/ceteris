@@ -1004,6 +1004,19 @@ def test_tiny_unrelated_columns_are_not_squares_or_products_of_each_other():
     assert built(frame, ["x"]) == []
 
 
+@pytest.mark.parametrize("size", [1e-8, 1e-11, 1e-13])
+def test_a_column_of_tiny_numbers_is_no_whole_multiple_of_another(size):
+    """Every one of them rounds to 0, as a whole multiple of any column small enough would."""
+    frame = pd.DataFrame({"other": rng(3).normal(size=200), "tiny": size * rng(4).normal(size=200)})
+    assert built(frame, ["other"]) == []
+    frame.loc[0, "tiny"] = np.nan
+    assert built(frame, ["other"]) == []
+    # Rounding left in a column of whole numbers doesn't make them decimals.
+    frame["whole"] = np.round(100 * frame.other)
+    frame.loc[frame.whole == 0, "whole"] = 1e-17
+    assert built(frame, ["other"]) == ["whole"]
+
+
 def test_a_column_never_present_with_the_focus_and_an_empty_frame_have_nothing_built():
     x = pd.Series(rng(18).uniform(1, 9, ROWS)).round(1)
     frame = pd.DataFrame({"x": x.where(x.index < ROWS / 2), "xsq": (x**2).where(x.index >= ROWS / 2)})
