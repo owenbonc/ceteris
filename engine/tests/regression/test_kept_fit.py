@@ -134,7 +134,7 @@ def test_only_the_last_model_is_kept_and_its_outcome_apart_from_the_frame():
     assert y.base is None, "a view would hold every variable's rows"
 
 
-def test_a_file_read_or_data_cleaned_lets_the_fit_go():
+def test_a_file_read_or_data_cleaned_anew_lets_the_fit_go():
     model, *_ = models(design(1, 1.0))
     for step in (
         lambda: ask("loadDataset", {"name": "f.csv", "format": "csv"}, b"p,q\n1,2\n"),
@@ -145,6 +145,15 @@ def test_a_file_read_or_data_cleaned_lets_the_fit_go():
         assert estimate._kept
         assert '"ok":true' in step()
         assert not estimate._kept
+
+
+def test_a_held_frame_sent_again_as_a_step_opens_keeps_the_fit():
+    dataset = loaded(design(1, 1.0))["dataset"]
+    built = json.loads(applied(dataset))["result"]
+    key = {"dataset": dataset, "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
+    request((key, {"outcome": "y", "regressors": X}), KINDS[1])
+    assert '"ok":true' in applied(dataset)
+    assert estimate._kept
 
 
 def test_nothing_can_change_the_kept_fit_in_place():

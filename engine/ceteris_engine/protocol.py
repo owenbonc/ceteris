@@ -225,12 +225,13 @@ def _apply_pipeline(p: dict[str, Any]) -> dict[str, Any]:
     recipes = _kinds(p, "terms", _RECIPES)
     digest = _hash(p, "dataset")
     first_row = _first_row(p.get("firstRow"))
-    estimate.forget()
     dataset = _read_from(digest, first_row)
-    cleaned, effects = clean.apply_pipeline(dataset.table.frame, blocks)
-    built, warnings = terms.build_terms(cleaned, recipes)
     # The first data row goes into the hash, so a frame of one reading of a file never answers for another.
     key = (digest, content_hash(blocks if first_row in (None, 2) else [first_row, *blocks]), content_hash(recipes))
+    if key not in _frames:  # the app sends a held frame's pipeline again as a step opens
+        estimate.forget()
+    cleaned, effects = clean.apply_pipeline(dataset.table.frame, blocks)
+    built, warnings = terms.build_terms(cleaned, recipes)
     _frames[key] = _Frame(built, blocks, recipes)
     _frames.move_to_end(key)
     while len(_frames) > _FRAMES_KEPT:
