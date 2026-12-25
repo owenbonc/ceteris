@@ -2,7 +2,7 @@
 // precision beside Lock and see result, the app's one reveal path from a step (rule 5). Nothing here reads a hidden
 // number: the run's view carries none before the lock, and only actions.lock reveals.
 import type { CleanBlock, Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TermRecipe, TestKind, TestRequest, Thread } from '@ceteris/contracts';
-import { builtFrom, columnName, columnRecipes, datasetColumns, lastLock, panelOf, refOf, variableName } from '@ceteris/project';
+import { builtFrom, columnName, columnRecipes, datasetColumns, lastLock, panelOf, refOf, sameRef, variableName } from '@ceteris/project';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { actions, engine, failureKind, plainMessage, useSession, useSettings, useShownRun } from '../../../state';
 import { Button, cx, IconButton, Tip } from '../../../ui/buttons';
@@ -13,7 +13,7 @@ import { attempt } from '../../../ui/failure';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
 import { ExpandView, SidePeek } from '../../../ui/overlays';
-import { leaveDraft, placeKey, useDraft, usePlaceKey } from '../../../ui/place';
+import { draftLeft, leaveDraft, placeKey, useDraft, usePlaceKey } from '../../../ui/place';
 import { STATUS, StatusLegend, StatusSymbol, type Status } from '../../../ui/status';
 import { screenKey } from '../../../shell/tree';
 import type { InstrumentDraft } from '../model/InstrumentRow';
@@ -24,6 +24,7 @@ import {
   cardOf,
   cardStatus,
   cardWithoutNumbers,
+  readsResult,
   DIAGNOSTICS,
   firstLook,
   GROUPS,
@@ -307,7 +308,7 @@ function CheckStep({
   const columns = dataset.meta.columns.map((c) => columnName(c.name, clean));
   const loaded = columnRecipes(dataset.meta.columns, clean);
   const binary = view?.binary ?? [];
-  const evidence: Evidence = { view, tests, diagnose, focus, outcome, related: (a, b) => pairReason(a, b, recipes, loaded) };
+  const evidence: Evidence = { view, viewFailed, tests, diagnose, focus, outcome, related: (a, b) => pairReason(a, b, recipes, loaded) };
   // A column the data show is built from the variable of interest is no control either (5.1).
   const built = useHidden(run, builtFrom(focus, recipes, datasetColumns(dataset, clean)));
   const controls = controlRows(
@@ -323,7 +324,7 @@ function CheckStep({
       const test = tests[kind];
       return test?.state === 'shown' && !('unavailable' in test) ? `p ${pText(f.p(decidingP(test)))}` : '';
     };
-    const missing = cardWithoutNumbers(card, tests, diagnose);
+    const missing = cardWithoutNumbers(card, tests, diagnose, viewFailed);
     if (missing && status(card) !== 'violated') return missing.lead;
     switch (card) {
       case 'mlr1':
@@ -415,18 +416,22 @@ function CheckStep({
     actions.navigate({ screen: 'estimand', threadId: thread.id, step: 'model' });
   };
 
-  /** Model, with an empty instruments row open for the variable of interest. */
   const useInstrument = () => {
     const route = { screen: 'estimand', threadId: thread.id, step: 'model' } as const;
-    leaveDraft(placeKey(true, screenKey(route)), 'instruments', { endogenous: named(focus).ref, instruments: [] } satisfies InstrumentDraft);
+    const model = placeKey(true, screenKey(route));
+    const held = draftLeft(model, 'instruments') as InstrumentDraft | 'none' | undefined;
+    const endogenous = named(focus).ref;
+    // Instruments already chosen for it, but not estimated yet, stay.
+    if (!held || held === 'none' || !sameRef(held.endogenous, endogenous)) leaveDraft(model, 'instruments', { endogenous, instruments: [] } satisfies InstrumentDraft);
     actions.navigate(route);
   };
 
   const stillOpen: AnyCardId[] = panelContext ? openPanelCards(panelContext) : ivContext ? openIvCards(ivContext) : openCards(context);
   const openList: OpenCard[] = stillOpen.map((card) => {
     const s = status(card) ?? 'not-checked';
-    const missing = cardWithoutNumbers(card, tests, diagnose);
-    return { id: card, name: cardOf(card).name, status: s, detail: tabsOf(card).length > 0 || (card === 'iv4' && !missing) ? reasoned(card) : (missing?.lead ?? (s === 'cant-test' ? 'no reasoning yet' : 'still checking')) };
+    const missing = cardWithoutNumbers(card, tests, diagnose, viewFailed);
+    const found = missing?.lead ?? (readsResult(card) ? finding(card, 'display') : '');
+    return { id: card, name: cardOf(card).name, status: s, detail: tabsOf(card).length > 0 || (card === 'iv4' && !missing) ? reasoned(card) : found || (s === 'cant-test' ? 'no reasoning yet' : 'still checking') };
   });
   const whySwitch = asksWhySwitch(log, thread.id, run.id);
   const runs = project.runs.filter((r) => r.threadId === thread.id);
@@ -855,18 +860,18 @@ function CardBody({
     case 'fe5':
     case 're5':
     case 'fe6':
-      return <HandledBySes card={card} view={evidence.view} unit={unit ?? ''} />;
+      return <HandledBySes card={card} evidence={evidence} unit={unit ?? ''} />;
     case 'hausman':
       return panel && <Hausman evidence={evidence} panel={panel} left={left} precision={precision} />;
     case 'fe1':
     case 'iv1':
       return <UntestedShape saved={saved} evidence={evidence} precision={precision} transformed={card === 'fe1'} />;
     case 'iv3':
-      return iv && <Relevance view={evidence.view} model={iv} precision={precision} />;
+      return iv && <Relevance evidence={evidence} model={iv} precision={precision} />;
     case 'iv4':
       return iv && <Exclusion evidence={evidence} model={iv} each={savedInstruments(thread.id, thread.cards, iv).each} se={evidence.view?.seType ?? 'HC1'} precision={precision} />;
     case 'iv5':
-      return <ErrorSpread view={evidence.view} />;
+      return <ErrorSpread evidence={evidence} />;
     case 'endogeneity':
       return iv && <Endogeneity evidence={evidence} model={iv} precision={precision} />;
     case 'fe7':

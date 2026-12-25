@@ -2241,6 +2241,59 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     expect(within(card).getByRole('button', { name: 'Fix in Model' })).toBeTruthy();
   });
 
+  test('5.6: when the run’s result fails, every card that reads it says so and the lock names no check as running', async () => {
+    const threadId = await iv(['tenure', 'female'], 'classical');
+    vi.spyOn(store.actions, 'runView').mockRejectedValue(new Error('The engine stopped.'));
+    show(threadId);
+    await waitFor(() => { expect(found('2SLS.3')).toEqual(['Not checked', "This check didn't finish"]); });
+    expect(found('2SLS.5')).toEqual(['Not checked', "This check didn't finish"]);
+    for (const name of [/2SLS\.1/, /2SLS\.3/, /2SLS\.5/]) {
+      const card = await openRow(name);
+      expect(card.textContent).toContain("This check didn't finish. The engine stopped.");
+      expect(card.querySelector('[aria-busy]')).toBeNull();
+      await userEvent.setup().keyboard('{Escape}');
+    }
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain("2SLS.5 Homoskedasticity · This check didn't finish");
+    expect(dialog.textContent).not.toContain('still checking');
+  });
+
+  test('the lock says what classical SEs assume and that an F can’t be given, never that either is still checking', async () => {
+    firstF = 'Too few rows for this F.';
+    show(await iv(['tenure', 'female'], 'classical'));
+    await waitFor(() => { expect(found('OLS or 2SLS')?.[0]).toBe('Looks fine'); });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Lock and see result' }));
+    expect([...(await screen.findByRole('alertdialog')).querySelectorAll('.lock-open li')].map((li) => li.textContent).filter((text) => /2SLS\.[35]/.test(text))).toEqual([
+      '2SLS.3 Rank condition · First-stage F can’t be given',
+      '2SLS.5 Homoskedasticity · Classical SEs assume it',
+    ]);
+  });
+
+  test('an instrument’s answers are for the regressor it stood in for, and none carry over to another', async () => {
+    const threadId = await iv(['tenure']);
+    const answers = { instruments: [{ instrument: { column: 'tenure' }, endogenous: { column: 'exper' }, only: 'yes', reasoned: true }] };
+    await store.actions.setCard(threadId, () => ({ card: 'iv4', status: 'reasoned', answers }));
+    show(threadId);
+    await waitFor(() => { expect(found('2SLS.4')).toEqual(["Can't be tested", '0 of 1 reasoned']); });
+    const card = await openRow(/2SLS\.4/);
+    expect(within(card).queryByRole('radio', { checked: true })).toBeNull();
+    await userEvent.setup().click(within(card).getByRole('button', { name: 'Mark as reasoned through' }));
+    await waitFor(() => { expect(found('2SLS.4')).toEqual(['Reasoned through', '1 of 1 reasoned']); });
+    expect(written?.threads[0]?.cards[0]?.answers.instruments).toEqual([...answers.instruments, { instrument: { column: 'tenure' }, endogenous: { column: 'educ' }, reasoned: true }]);
+  });
+
+  test('Use an instrument keeps those already chosen on Model', async () => {
+    const threadId = await ready();
+    const { leaveDraft, draftLeft } = await import('../../../ui/place');
+    const chosen = { endogenous: { column: 'educ' }, instruments: [{ column: 'tenure' }] };
+    leaveDraft(`project/estimand/${threadId}/model`, 'instruments', chosen);
+    show(threadId);
+    await settled();
+    await userEvent.setup().click(within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' }));
+    expect(draftLeft(`project/estimand/${threadId}/model`, 'instruments')).toEqual(chosen);
+  });
+
   test('MLR.4’s omitted variables lead to Model with an instruments row open, for a causal question only', async () => {
     const threadId = await ready();
     const thread = written?.threads[0];

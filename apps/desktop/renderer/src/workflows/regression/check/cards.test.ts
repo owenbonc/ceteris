@@ -131,9 +131,9 @@ describe("criterion 10: a testable card's status follows its tests at 5 percent"
   test("5.6: a card names a check that didn't finish before one that can't be run", () => {
     const cannot: Tests[TestKind] = { state: 'shown', test: 'breuschPagan', unavailable: 'Too few rows.' };
     const failed: Tests[TestKind] = { state: 'failed', message: 'The engine stopped.' };
-    expect(cardWithoutNumbers('mlr5', { breuschPagan: cannot, white: failed }, null)).toEqual({ lead: "White (special form) didn't finish", why: 'The engine stopped.' });
-    expect(cardWithoutNumbers('mlr5', { breuschPagan: failed, white: cannot }, null)?.lead).toBe("Breusch-Pagan didn't finish");
-    expect(cardWithoutNumbers('mlr5', { breuschPagan: cannot, white: shown(false) }, null)?.lead).toBe("Breusch-Pagan can't be run on this model");
+    expect(cardWithoutNumbers('mlr5', { breuschPagan: cannot, white: failed }, null, null)).toEqual({ lead: "White (special form) didn't finish", why: 'The engine stopped.' });
+    expect(cardWithoutNumbers('mlr5', { breuschPagan: failed, white: cannot }, null, null)?.lead).toBe("Breusch-Pagan didn't finish");
+    expect(cardWithoutNumbers('mlr5', { breuschPagan: cannot, white: shown(false) }, null, null)?.lead).toBe("Breusch-Pagan can't be run on this model");
   });
 
   test("5.6: MLR.6 looks fine whatever Jarque-Bera finds, since no model's conclusion needs normality", () => {

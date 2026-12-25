@@ -14,7 +14,7 @@ import { instrumentAnswers, type InstrumentAnswer } from './answers';
 import { reasonedLine, withoutNumbers } from './cards';
 import { InstrumentDiagram } from './diagrams';
 import { unsure, type Saved } from './Reasoning';
-import { answered, Said, Waiting, WithoutView, written, type Evidence } from './TestCards';
+import { answered, NoView, Said, Waiting, WithoutView, written, type Evidence } from './TestCards';
 
 type Named = { name: string; ref: VariableRef };
 /** The run's instruments and the regressor they stand in for, under the run's names. */
@@ -85,9 +85,10 @@ export function relevanceFinding(first: RunView['firstStage'], precision: Precis
   return `${first.weak ? 'Weak: first' : 'First'}-stage F ${formats(precision).stat(first.f.stat)}`;
 }
 
-export function Relevance({ view, model: { endogenous, instruments }, precision }: { view: RunView | null; model: IvModel; precision: Precision }) {
+export function Relevance({ evidence, model: { endogenous, instruments }, precision }: { evidence: Evidence; model: IvModel; precision: Precision }) {
+  const { view } = evidence;
   const first = view?.firstStage;
-  if (!first) return <Waiting />;
+  if (!first) return <NoView evidence={evidence} />;
   const { f } = first;
   if (!('stat' in f)) return <Said items={[{ lead: 'The first-stage F can’t be given, so nothing here says whether the instruments are weak', why: f.unavailable }]} />;
   const stat = (x: number) => `F(${f.df.map(formatCount).join(', ')}) = ${formats(precision).stat(x)}`;
@@ -230,8 +231,9 @@ export const exclusionFinding = (rejects: boolean, reasoned: boolean[]) =>
   rejects ? 'Rejects: the instruments don’t agree' : reasonedLine(reasoned);
 
 /** 2SLS.5, which no test here checks. */
-export function ErrorSpread({ view }: { view: RunView | null }) {
-  if (!view) return <Waiting />;
+export function ErrorSpread({ evidence }: { evidence: Evidence }) {
+  const { view } = evidence;
+  if (!view) return <NoView evidence={evidence} />;
   return (
     <p className="read">
       {view.seType === 'classical' ? (

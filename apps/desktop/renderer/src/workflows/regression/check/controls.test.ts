@@ -75,6 +75,8 @@ describe('what the cards store, read for other steps', () => {
     expect(groupingColumn([card('mlr2', { groups: null })], 'ols')).toBeNull();
     // '' is the MLR.2 card's "None".
     expect(groupingColumn([card('mlr2', { groups: '' })], 'ols')).toBeNull();
+    // A 2SLS model has its own card.
+    expect(groupingColumn([card('mlr2', { groups: 'firm' }), card('iv2', { groups: 'south' })], '2sls')).toBe('south');
   });
 
   test("the cards' ids and names, for the report", () => {

@@ -96,6 +96,8 @@ export type NoNumbers = { lead: string; why: string };
 
 const unfinished = (name: string, { message }: Failed): NoNumbers => ({ lead: `${name} didn't finish`, why: message });
 
+export const withoutResult = (failed: Failed): NoNumbers => unfinished('This check', failed);
+
 export const withoutDiagnose = (name: string, diagnose: Diagnosed): NoNumbers[] => (diagnose?.state === 'failed' ? [unfinished(name, diagnose)] : []);
 
 /** The tests among these that answered without numbers, each with what the user reads in their place. */
@@ -110,7 +112,12 @@ export function withoutNumbers(kinds: Diagnostic[], tests: Tests): NoNumbers[] {
 
 export const DIAGNOSED = { mlr3: 'VIF', fe3: 'VIF', re3: 'VIF', influence: "Cook's distance" };
 
-export function cardWithoutNumbers(card: AnyCardId, tests: Tests, diagnose: Diagnosed): NoNumbers | undefined {
+/** The cards that read the run's result itself, with no test or diagnostic of their own. */
+const FROM_RESULT: AnyCardId[] = ['iv3', 'iv5', 'fe5', 're5', 'fe6'];
+export const readsResult = (card: AnyCardId) => FROM_RESULT.includes(card);
+
+export function cardWithoutNumbers(card: AnyCardId, tests: Tests, diagnose: Diagnosed, viewFailed: Failed | null): NoNumbers | undefined {
+  if (viewFailed && readsResult(card)) return withoutResult(viewFailed);
   if (card in DIAGNOSED) return withoutDiagnose(DIAGNOSED[card as keyof typeof DIAGNOSED], diagnose)[0];
   if (card === 'hausman' && hausmanVerdict(tests.hausman) === 'nothing-to-compare') return { lead: 'Nothing to compare', why: tests.hausman?.state === 'failed' ? tests.hausman.message : '' };
   const kinds = cardOf(card).tests;

@@ -11,7 +11,7 @@ import { names } from '../model/Refusal';
 import { NO_TEXTBOOK, decidingP, formats, pText, type Precision } from '../shared';
 import { hausmanVerdict, withoutNumbers, type PanelKind, type PanelReasoningId } from './cards';
 import { Question, unsure, Verdict, type Saved } from './Reasoning';
-import { answered, ResidualPlot, Said, Waiting, WithoutView, written, type Evidence } from './TestCards';
+import { answered, NoView, ResidualPlot, Said, Waiting, WithoutView, written, type Evidence } from './TestCards';
 
 export type PanelModel = Panel & { kind: PanelKind };
 
@@ -180,8 +180,9 @@ const ASSUMED: Record<'fe5' | 're5' | 'fe6', { what: string; lets: Words }> = {
 };
 
 /** FE.5, RE.5 and FE.6, which no test here checks: the SEs clustered by unit allow for a failure, classical ones assume there is none. */
-export function HandledBySes({ card, view, unit }: { card: keyof typeof ASSUMED; view: RunView | null; unit: string }) {
-  if (!view) return <Waiting />;
+export function HandledBySes({ card, evidence, unit }: { card: keyof typeof ASSUMED; evidence: Evidence; unit: string }) {
+  const { view } = evidence;
+  if (!view) return <NoView evidence={evidence} />;
   const { what, lets } = ASSUMED[card];
   return view.seType === 'cluster' ? (
     <p className="read">
@@ -212,13 +213,14 @@ function Ask({ saved, id, label }: { saved: Saved; id: string; label: string }) 
 }
 
 /** FE.1 and 2SLS.1, whose shape no test here checks: the residual plot, then whether the effect could bend or differ. */
-export function UntestedShape({ saved, evidence: { view, diagnose, focus }, precision, transformed }: { saved: Saved; evidence: Evidence; precision: Precision; transformed: boolean }) {
+export function UntestedShape({ saved, evidence, precision, transformed }: { saved: Saved; evidence: Evidence; precision: Precision; transformed: boolean }) {
+  const { view, diagnose, focus } = evidence;
   const bends = answerOf(saved, 'bends');
   const differs = answerOf(saved, 'differs');
   const missing = [bends === 'yes' && 'a square or a log', differs === 'yes' && 'an interaction'].filter((what) => what !== false);
   return (
     <>
-      {precision === 'display' && (view ? <ResidualPlot diagnose={diagnose} view={view} label={`Scatter of the ${transformed ? 'transformed ' : ''}model's residuals against its fitted values, with a dashed line at zero.`} /> : <Waiting />)}
+      {precision === 'display' && (view ? <ResidualPlot diagnose={diagnose} view={view} label={`Scatter of the ${transformed ? 'transformed ' : ''}model's residuals against its fitted values, with a dashed line at zero.`} /> : <NoView evidence={evidence} />)}
       <div className="duo">
         <Ask saved={saved} id="bends" label={`Could the effect of ${focus} bend?`} />
         <Ask saved={saved} id="differs" label="Could it differ between groups?" />
