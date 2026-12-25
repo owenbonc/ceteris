@@ -1,5 +1,5 @@
-// Long names on Clean, the Estimand page, Model, Result and Robustness: WAGE1's rows under descriptive column names, many
-// alike up to their last word, with a one-letter and two non-Latin ones among them, at 1280 × 800 and 1024 × 700.
+// Long names on Data, Clean, the Estimand page, Model, Result and Robustness: WAGE1's rows under descriptive column names, many
+// alike up to their last word, with a one-letter, two capitalised and two non-Latin ones among them, at 1280 × 800 and 1024 × 700.
 import type { ColumnMeta, LogEntry, Project, Run, TermRecipe } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -40,8 +40,8 @@ const NAMES: Record<string, string> = {
   trade: 'works_in_the_industry_classified_as_trade',
   services: 'works_in_the_industry_classified_as_services',
   profserv: 'works_in_the_industry_classified_as_professional_services',
-  profocc: 'works_in_the_occupation_classified_as_professional',
-  clerocc: 'works_in_the_occupation_classified_as_clerical',
+  profocc: 'HOUSEHOLDNO1',
+  clerocc: 'HOUSEHOLDNO2',
   wage: 'average_hourly_earnings_in_1976_dollars',
   servocc: 'works_in_the_occupation_classified_as_service',
 };
@@ -223,6 +223,8 @@ const openGroup = async () => {
 };
 const headlineLines = () => page.locator('.result-headline').evaluate((el: { offsetHeight: number }) => Math.round(el.offsetHeight / (18 * 1.5)));
 
+const detailed = () => page.getByRole('button', { name: 'Detailed explanations' }).click();
+
 for (const [name, size] of [['HC1', 526], ['HC3 columns', 200]] as const)
   test(`${name}: no two names read alike on Result and Model, and Robustness fits`, async () => {
     await openResult(await seed(name.slice(0, 3), 'HC1', size));
@@ -233,6 +235,9 @@ for (const [name, size] of [['HC1', 526], ['HC3 columns', 200]] as const)
       await expectTellable(`.result-table ${rows}`, CONTROLS.length + 2);
       expect.soft(await sideways()).toEqual([]);
     });
+    await detailed();
+    await expect(page.getByRole('complementary', { name: 'Notes' })).toBeVisible();
+    await atEach(`${name.slice(0, 3)}-result-detailed`, async () => { expect.soft(await sideways()).toEqual([]); });
 
     await step('Robustness').click();
     await page.getByRole('button', { name: 'Add row' }).click();
@@ -249,7 +254,12 @@ for (const [name, size] of [['HC1', 526], ['HC3 columns', 200]] as const)
         return Math.round(range.getClientRects()[0].left);
       })`);
       expect.soft(indent, 'a refusal starts where the table does').toEqual(indent.map(() => indent[0]));
+      const table = await page.locator('.rob-scroll').evaluate((el: { clientHeight: number; scrollHeight: number }) => [el.clientHeight, el.scrollHeight]);
+      expect.soft(table[0], 'the table shows several rows').toBeGreaterThanOrEqual(Math.min(150, table[1] ?? 0));
     });
+    await detailed();
+    await atEach(`${name.slice(0, 3)}-robustness-concise`, async () => { expect.soft(await sideways()).toEqual([]); });
+    await detailed();
     if (size < 250) await expect(page.locator('.rob-refused')).toHaveCount(1);
 
     await step('Model').click();
@@ -257,6 +267,11 @@ for (const [name, size] of [['HC1', 526], ['HC3 columns', 200]] as const)
     await toggle().click();
     await expect(page.locator('.res-card thead').first()).toContainText('classical');
     await atEach(`${name.slice(0, 3)}-model`, async () => {
+      await expectTellable(`.res-card ${rows}`, CONTROLS.length + 2);
+      expect.soft(await sideways()).toEqual([]);
+    });
+    await detailed();
+    await atEach(`${name.slice(0, 3)}-model-concise`, async () => {
       await expectTellable(`.res-card ${rows}`, CONTROLS.length + 2);
       expect.soft(await sideways()).toEqual([]);
       expect.soft(await page.locator('.eq-group').first().innerText()).toMatch(/^(controls\s+\d+|\+1 more)$/);
@@ -269,6 +284,15 @@ for (const [name, size] of [['HC1', 526], ['HC3 columns', 200]] as const)
     }
     await atEach(`${name.slice(0, 3)}-tray`, () => expectTellable('.tray .var .nm', CONTROLS.length + 1));
   });
+
+test('the data grid’s headings tell every column apart, each under its whole name', async () => {
+  await openResult(await seed('grid', 'classical', 526));
+  await page.locator('.side').getByRole('button', { name: 'survey.csv', exact: true }).click();
+  const heads = '.grid thead th[title]';
+  await expect(page.locator(heads)).toHaveCount(Object.keys(NAMES).length, { timeout: 60_000 });
+  await expect(page.getByRole('columnheader', { name: X, exact: true })).toHaveAttribute('title', X);
+  await atEach('data', () => expectTellable(heads, Object.keys(NAMES).length));
+});
 
 test('a model with classical SEs has no toggle for them on Result or Model', async () => {
   await openResult(await seed('classical', 'classical', 526));

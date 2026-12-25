@@ -616,6 +616,29 @@ test('MLR.5 keeps why White’s test can’t be run clear of its standard errors
   await expect(peek().locator('.no-se p').last()).toBeInViewport({ ratio: 1 });
 });
 
+test('with Jarque-Bera alone failing at length, MLR.6 keeps its figures and its plot in view above its footer', async () => {
+  await page.evaluate(() => {
+    type Message = { id: string; type?: string; payload?: { test?: { kind: string } } };
+    const scope = globalThis as unknown as { Worker: { prototype: { postMessage: (message: Message) => void } } };
+    const post = scope.Worker.prototype.postMessage;
+    scope.Worker.prototype.postMessage = function (this: { onmessage: (event: { data: string }) => void }, message) {
+      if (message.payload?.test?.kind !== 'jarqueBera') { post.call(this as never, message); return; }
+      const error = { kind: 'no-test', message: 'The engine stopped before it finished. '.repeat(200) };
+      setTimeout(() => { this.onmessage({ data: JSON.stringify({ id: message.id, ok: false, error }) }); });
+    };
+  });
+  await open(await seed('regions', 'regions'));
+  await expect(row('MLR.6 Normality').getByRole('img').first()).toHaveAccessibleName("Can't be tested", { timeout: 60_000 });
+  await row('MLR.6 Normality').click();
+  await expect(peek().locator('svg.plot')).toBeVisible();
+  for (const [w, h] of [[1024, 640], [1024, 700], [1280, 800]] as const) {
+    await size(w, h);
+    await neverScrollsAsAWhole();
+    await expect(peek().locator('svg.plot')).toBeInViewport({ ratio: 1 });
+    await expect(peek().getByRole('table')).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test('a very long reason a test has no numbers scrolls to its end inside its own box, in the panel and expanded', async () => {
   await open(await seed('regions', 'regions'));
   await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
@@ -634,6 +657,9 @@ test('a very long reason a test has no numbers scrolls to its end inside its own
     expect((await inPanel.boundingBox())?.height).toBeGreaterThan(50);
   }
   await inPanel.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(() => inPanel.evaluate((node: { scrollTop: number }) => node.scrollTop)).toBeGreaterThan(0);
+  await expect(peekTitle()).toContainText('MLR.1');
   await page.keyboard.press('End');
   await expect.poll(() => inPanel.evaluate((node: { scrollHeight: number; clientHeight: number; scrollTop: number }) => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThanOrEqual(1);
 

@@ -192,12 +192,20 @@
 .check-x-body > .shrink,
 .check-x-body > .check-tables,
 .check-x-body > .check-two {
-  flex: 0 1 auto;
+  flex: 0 999 auto;
   min-height: 0;
 }
 .shrink {
   display: flex;
   flex-direction: column;
+}
+/* A plot is drawn a little smaller only once what scrolls beside it has given way, hence the 999s. */
+.peek-main > .check-sec:has(> .plot) {
+  flex: 0 1 auto;
+  min-height: 150px;
+}
+.peek-main > .check-sec > .plot {
+  min-height: 0;
 }
 .shrink > .scroll {
   flex: 0 1 auto;
@@ -389,7 +397,7 @@
 }
 /* A long reason scrolls inside itself, so nothing beside it moves; it keeps a few lines to read however little room is left. */
 :is(.peek-main, .check-x-body) > .check-said {
-  flex: 0 1 auto;
+  flex: 0 999 auto;
   min-height: calc-size(max-content, min(size, 4lh));
   overflow: auto;
 }

@@ -377,7 +377,7 @@ export function Omitted({ saved, focus, outcome }: { saved: Saved; focus: string
         <Table className="sign">
           <thead>
             <tr>
-              <Th />
+              <Th aria-label={`Effect on ${outcome}`} />
               <Th>moves with {focus}</Th>
               <Th>moves against {focus}</Th>
             </tr>

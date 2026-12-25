@@ -2,7 +2,7 @@
 // The shared pieces show exactly what a masked view carries (rule 5, rule 10): a withheld number leaves its cell empty,
 // with no placeholder, in one run's table, in several runs side by side, and in the list of tests.
 import type { CoefView, RunView, TestRequest, TestView } from '@ceteris/contracts';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { TipProvider } from '../../../ui/buttons';
@@ -288,6 +288,11 @@ describe('a standard error the data can’t give (section 8)', () => {
     expect(screen.getByRole('row', { name: /^educ / }).querySelector('[data-exact]')).toBeNull();
   });
 
+  test('the box a wide table scrolls in has a name for the keyboard’s focus', () => {
+    render(<TipProvider><ResultsTable runs={[revealed('a', 'educ')]} focus={['educ']} /></TipProvider>);
+    expect(screen.getByRole('group', { name: 'Results table' }).querySelector('table')).not.toBeNull();
+  });
+
   test('in Compare a cell says its SE can’t be given, under the estimate or, before the look, alone', () => {
     const before: CoefView = { state: 'hidden', term: 'educ', ...none, classicalSe: 0.0072 };
     table({ runs: [run([noSe('educ')]), { ...hidden('r2'), coefs: [before] }], focus: ['educ', 'educ'] });
@@ -475,6 +480,25 @@ describe('TestBuilder', () => {
       </TipProvider>,
     );
     expect(document.querySelector('.tb-formula')?.lastElementChild?.textContent).toBe(caption);
+  });
+
+  test('Escape closes the builder in one press while a tooltip shows, and only the list of a picker open in it', async () => {
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <TipProvider>
+        <TestBuilder terms={['exper', 'tenure']} ask="value" seLabel="HC1" binary={new Set()} onRun={() => Promise.resolve()} onClose={onClose} />
+      </TipProvider>,
+    );
+    await user.click(screen.getByRole('combobox', { name: 'Coefficient' }));
+    await screen.findByRole('listbox');
+    await user.keyboard('{Escape}');
+    await waitFor(() => { expect(screen.queryByRole('listbox')).toBeNull(); });
+    expect(onClose).not.toHaveBeenCalled();
+    act(() => { screen.getByRole('button', { name: 'Close' }).focus(); });
+    await waitFor(() => { expect(document.querySelector('.tip')?.textContent).toBe('Close'); });
+    await user.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });
 

@@ -1502,6 +1502,24 @@ describe('Check', () => {
     expect(peekTitle()).toContain('MLR.1 Linear in parametersfunctional form (RESET)');
   });
 
+  test('the up and down keys leave the card alone while a long reason has focus, and move on from anywhere else', async () => {
+    refused = { reset: { kind: 'internal', message: 'The engine stopped.' } };
+    show(await ready());
+    await settled();
+    const user = userEvent.setup();
+    await user.click(row('MLR.1 Linear'));
+    const card = await screen.findByRole('dialog');
+    const reason = card.querySelector<HTMLElement>('.check-said');
+    // jsdom lays nothing out; a browser focuses a box because it scrolls.
+    reason?.setAttribute('tabindex', '0');
+    reason?.focus();
+    await user.keyboard('{ArrowDown}{ArrowUp}{ArrowDown}');
+    expect(card.querySelector('.peek-title')?.textContent).toContain('MLR.1');
+    within(card).getByRole('button', { name: 'Done' }).focus();
+    await user.keyboard('{ArrowDown}');
+    expect(card.querySelector('.peek-title')?.textContent).not.toContain('MLR.1');
+  });
+
   test('the up and down keys leave the cards alone while an expanded view is open on top', async () => {
     const threadId = await ready();
     show(threadId);
