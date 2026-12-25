@@ -304,7 +304,7 @@ View transitions (`ui/transition.ts`) carry the bigger changes: moving between s
 - **Do** keep text plum (#4F3F63) or soft plum (#685B7C) on white.
 - **Do** use one aurora slice per lit element, stretched so it shows a section, never the full sweep.
 - **Do** give every icon-only button a tooltip and an accessible name.
-- **Do** isolate a column name inside a sentence (`Name`, a `<bdi>`), so a right-to-left name keeps the words around it in order; cut a long name in a table or chip with `Cut`, its whole text in a tooltip: one that begins like another beside it keeps the words that tell it apart, or wraps where those are long. A picker's list wraps names too.
+- **Do** isolate a column name inside a sentence (`Name`, a `<bdi>`), so a right-to-left name keeps the words around it in order; cut a long name in a table or chip with `Cut`, in a sentence with `Name among`, and on a one-line row with `Line`, its whole text in a tooltip: one that begins like another beside it keeps the words that tell it apart, or wraps where those are long. A picker's list wraps names too.
 - **Do** put the primary action at the bottom right of its card or bar, with going back on its left.
 - **Do** show every number in tabular figures, right-aligned at fixed decimals per column so decimal points line up: 3 for estimates, SEs, limits and summary statistics; 2 for test statistics; 3 for p, with "< 0.001" below; 4 for R².
 

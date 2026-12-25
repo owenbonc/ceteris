@@ -18,10 +18,6 @@ export function Name({ children, among }: { children: string; among?: readonly s
   );
 }
 
-export function Said({ words }: { words: Words }) {
-  return <>{words.map((w, i) => (typeof w === 'string' ? w : <Name key={i}>{w.name}</Name>))}</>;
-}
-
 /** Words on one line in a narrow place, their names cut before what is said of them. The element around it carries the whole text as its tooltip. */
 export function Line({ words, among }: { words: Words; among: readonly string[] }) {
   // More than two names can't each keep a readable part, so the line ends in an ellipsis.

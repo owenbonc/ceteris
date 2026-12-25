@@ -27,6 +27,13 @@ function Outcome() {
 }
 
 describe('Select', () => {
+  test('shows what to choose until something is, then the choice with its whole text in a tooltip', () => {
+    const { rerender } = render(<Select label="Outcome" value={null} placeholder="Choose a variable" onChange={vi.fn()} options={variables} />);
+    expect(screen.getByRole('combobox').textContent).toBe('Choose a variable');
+    rerender(<Select label="Outcome" value="educ" placeholder="Choose a variable" onChange={vi.fn()} options={variables} />);
+    expect([screen.getByRole('combobox').textContent, screen.getByRole('combobox').title]).toEqual(['educ', 'educ']);
+  });
+
   test('shows the choice, opens from the keyboard, and takes another by typing its first letters', async () => {
     const user = userEvent.setup();
     render(<Outcome />);

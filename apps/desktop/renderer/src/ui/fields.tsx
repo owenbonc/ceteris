@@ -42,7 +42,7 @@ export function Select<T extends string>({
     >
       <Base.Trigger className="select" aria-label={label} title={chosen}>
         <Base.Value className="nm" placeholder={placeholder}>
-          {chosen !== undefined && <Cut name={chosen} among={options.map((option) => option.label)} />}
+          {chosen === undefined ? null : <Cut name={chosen} among={options.map((option) => option.label)} />}
         </Base.Value>
         <Icon name="chevd" small />
       </Base.Trigger>
