@@ -119,11 +119,13 @@ describe('Result', () => {
     expect(page()).not.toContain('borderline');
   });
 
-  test('5.5: with a square and a cube of the variable of interest, the reading is its coefficient, where it is 0', async () => {
+  test.each([
+    ['a square built here and a cube loaded', ['educ2', 'educ3']],
+    ['a loaded cube alone', ['educ3']],
+  ])('5.5: with %s of the variable of interest, the reading is its coefficient, where it is 0', async (_, powers) => {
     const threadId = await ready(kit);
-    const power = (power: 2 | 3) => ({ id: `p${String(power)}`, name: `educ${String(power)}`, kind: 'power' as const, inputs: ['educ'] as [string], params: { power } });
-    await kit.store.actions.changeTerms(hash, () => [power(2), power(3)]);
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: [...MAIN.regressors, 'educ2', 'educ3'] });
+    await kit.store.actions.changeTerms(hash, () => [{ id: 'p', name: 'educ2', kind: 'power', inputs: ['educ'], params: { power: 2 } }]);
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: [...MAIN.regressors, ...powers] });
     await kit.store.actions.lock(threadId, run.id, []);
     showResult(threadId);
     await waitFor(() => {

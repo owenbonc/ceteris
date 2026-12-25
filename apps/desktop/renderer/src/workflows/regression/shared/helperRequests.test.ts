@@ -36,7 +36,7 @@ test.each<[string, string, string[], TermRecipe[], string[]]>([
   ['a square multiplied by another variable', 'x2', ['x', 'x2', 'x2_z'], [square('x'), product('x2', 'z')], ['z']],
   ['a variable in the square of its product', 'x', ['x', 'x_z2'], [product('x', 'z'), square('x_z')], ['z', 'x']],
   ['a variable in the product of its square, itself left out', 'x', ['x', 'z', 'x2_z'], [square('x'), product('x2', 'z')], ['x', 'z']],
-  ['a variable in no term but its own log', 'x', ['x', 'lx'], [{ id: 'l', name: 'lx', kind: 'log', inputs: ['x'], params: { dropNonPositive: false } }], []],
+  ['a variable in other terms only through its log', 'x', ['x', 'lx', 'lx_z'], [{ id: 'l', name: 'lx', kind: 'log', inputs: ['x'], params: { dropNonPositive: false } }, product('lx', 'z')], []],
 ])('5.7: %s is read where the variables its other terms multiply it by are 0', (_, focus, regressors, recipes, zero) => {
   expect(readWhereZero(focus, regressors, recipes, {})).toEqual(zero);
   expect(helperRequests({ outcome: 'y', regressors }, recipes, {}, focus).filter((r) => r.term === focus)).toEqual([]);
