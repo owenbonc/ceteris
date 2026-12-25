@@ -192,7 +192,8 @@ def test_a_model_under_250_rows_in_an_estimand_that_isnt_small_sample_reads_unde
     for name, coef in coefs(result).items():
         assert "hc3" not in coef
         rejects = bool(classical.pvalues[term(name)] < 0.05)
-        assert coef["conclusion"] == {"significant": rejects, "borderline": False, "ownSignificant": rejects}
+        assert coef["conclusion"] == {"significant": rejects, "borderline": False}
+        assert coef["ownSignificant"] == rejects
     detects(result, 2.8 * classical.bse["PC"], "level")
 
 
@@ -241,7 +242,8 @@ def test_each_coefficient_carries_its_conclusion_from_its_own_p_in_a_large_estim
     reference = native(wage, "lwage", EXAMPLE_76, "HC1")
     for name, coef in coefs(result).items():
         rejects = bool(reference.pvalues[term(name)] < 0.05)
-        assert coef["conclusion"] == {"significant": rejects, "borderline": False, "ownSignificant": rejects}
+        assert coef["conclusion"] == {"significant": rejects, "borderline": False}
+        assert coef["ownSignificant"] == rejects
 
 
 def test_in_a_small_sample_estimand_each_conclusion_follows_hc3_and_is_borderline_where_ses_disagree(wooldridge_data):
@@ -255,15 +257,13 @@ def test_in_a_small_sample_estimand_each_conclusion_follows_hc3_and_is_borderlin
     )
     classical, hc3 = (native(gpa, "colGPA", regressors, se) for se in ("classical", "HC3"))
     # PC: p .046 under classical SEs and .059 under HC3, so it is borderline and not significant.
-    assert coefs(result)["PC"]["conclusion"] == {"significant": False, "borderline": True, "ownSignificant": True}
+    assert coefs(result)["PC"]["conclusion"] == {"significant": False, "borderline": True}
+    assert coefs(result)["PC"]["ownSignificant"] is True
     for name, coef in coefs(result).items():
         significant = bool(hc3.pvalues[term(name)] < 0.05)
         borderline = bool(classical.pvalues[term(name)] < 0.05) != significant
-        assert coef["conclusion"] == {
-            "significant": significant,
-            "borderline": borderline,
-            "ownSignificant": bool(classical.pvalues[term(name)] < 0.05),
-        }
+        assert coef["conclusion"] == {"significant": significant, "borderline": borderline}
+        assert coef["ownSignificant"] == bool(classical.pvalues[term(name)] < 0.05)
 
 
 def test_in_a_small_sample_estimand_each_se_type_also_carries_the_verdict_of_its_own_p(wooldridge_data):
@@ -276,8 +276,24 @@ def test_in_a_small_sample_estimand_each_se_type_also_carries_the_verdict_of_its
         roe = coefs(estimate(ceos, model, focus="roe", small_sample=True))["roe"]
         close(roe["p"], native(ceos, "salary", ["sales", "roe"], se).pvalues[term("roe")])
         assert roe["conclusion"]["significant"] is True
-        found[se] = roe["conclusion"]["ownSignificant"]
+        found[se] = roe["ownSignificant"]
     assert found == {"classical": False, "HC0": True, "HC1": True, "HC2": True, "HC3": True}
+
+
+def test_a_coefficient_carries_its_own_ps_verdict_exactly_when_its_own_column_is_given():
+    """y is 0 for everyone in the base region and the south, so the south has a classical SE and no robust one; the
+    east differs from the base under both."""
+    rows = np.arange(200)
+    frame = pd.DataFrame({name: (rows % 4 == i).astype(float) for i, name in ((1, "south"), (2, "east"), (3, "west"))})
+    frame["y"] = ((rows % 4 > 1) & (rows % 3 == 0)).astype(float)
+    model = {"outcome": "y", "regressors": ["south", "east", "west"]}
+    classical = coefs(estimate(frame, model | {"se": "classical"}, focus="east", small_sample=True))
+    south, east = classical["south"], classical["east"]
+    assert south["p"] > 0.05 and south["ownSignificant"] is False
+    assert south["hc3"].keys() == {"unavailable"} and "conclusion" not in south
+    assert east["p"] < 0.05 and east["ownSignificant"] is True and "conclusion" in east
+    robust = coefs(estimate(frame, model | {"se": "HC1"}, focus="east", small_sample=True))["south"]
+    assert "unavailable" in robust and not robust.keys() & {"p", "ownSignificant", "conclusion"}
 
 
 def test_a_clustered_conclusion_follows_its_cluster_p_even_in_a_small_sample_estimand(wooldridge_data):
@@ -286,14 +302,12 @@ def test_a_clustered_conclusion_follows_its_cluster_p_even_in_a_small_sample_est
     result = estimate(panel, model, focus="educ", small_sample=True)
     reference = native(panel, "lwage", PANEL, "cluster", groups=panel["nr"].to_numpy())
     # educ: HC3 would reject (p .009), the cluster-robust SE doesn't (p .183).
-    assert coefs(result)["educ"]["conclusion"] == {
-        "significant": False,
-        "borderline": False,
-        "ownSignificant": False,
-    }
+    assert coefs(result)["educ"]["conclusion"] == {"significant": False, "borderline": False}
+    assert coefs(result)["educ"]["ownSignificant"] is False
     for name, coef in coefs(result).items():
         rejects = bool(reference.pvalues[term(name)] < 0.05)
-        assert coef["conclusion"] == {"significant": rejects, "borderline": False, "ownSignificant": rejects}
+        assert coef["conclusion"] == {"significant": rejects, "borderline": False}
+        assert coef["ownSignificant"] == rejects
 
 
 def test_rows_missing_a_variable_are_counted_and_left_out_and_excluded_rows_are_not_counted(wage):
@@ -346,19 +360,19 @@ def test_a_term_one_row_alone_identifies_is_refused_naming_the_term_and_the_row(
         estimate(frame, spec(se, ["educ", "only"]), focus="educ", small_sample=small_sample)
     assert raised.value.kind == "bad-request"
     assert raised.value.message.startswith(
-        "The model fits row 5 exactly (leverage 1): only can't be estimated from the other rows"
+        "The model fits row 6 exactly (leverage 1): only can't be estimated from the other rows"
     )
     assert "Combine the category with another, leave the term out, or filter the row out." in raised.value.message
 
 
-def test_rows_that_alone_identify_terms_are_named_by_their_positions_in_the_original_file(wage):
+def test_rows_that_alone_identify_terms_are_named_by_the_numbers_the_app_gives_them(wage):
     frame = wage.assign(first=0.0, last=1.0)
     frame.loc[5, "first"] = 1.0
     frame.loc[9, "last"] = 0.0
     with pytest.raises(EngineError) as raised:
         estimate(frame.drop(index=[0, 1]), spec("HC1", ["educ", "first", "last"]), focus="educ", small_sample=False)
     assert raised.value.message.startswith(
-        "The model fits rows 5 and 9 exactly (leverage 1): first and last can't be estimated from the other rows"
+        "The model fits rows 6 and 10 exactly (leverage 1): first and last can't be estimated from the other rows"
     )
 
 
@@ -378,6 +392,43 @@ def test_a_regressor_that_restates_the_outcome_is_refused(wage, restated):
     with pytest.raises(EngineError, match="The regressors fit lwage exactly") as raised:
         estimate(frame, spec("HC1", ["educ", restated]), focus="educ", small_sample=False)
     assert raised.value.kind == "bad-request"
+
+
+def refusal(frame: pd.DataFrame, model: dict, focus: str) -> str | None:
+    try:
+        estimate(frame, model, focus=focus, small_sample=False)
+    except EngineError as error:
+        return error.message
+    return None
+
+
+def test_an_outcome_restated_in_single_precision_is_refused_and_one_nearly_explained_is_estimated(wage):
+    """A Stata float keeps about 7 digits, so the restated outcome leaves about 1e-13 of the variation unexplained."""
+    dollars = wage.wage + 50
+    restated = wage.assign(cents=(dollars * 100).astype("float32"), dollars=dollars.astype("float32"))
+    model = {"outcome": "dollars", "regressors": ["cents", "educ"], "se": "HC1"}
+    with pytest.raises(EngineError, match="The regressors fit dollars exactly"):
+        estimate(restated, model, focus="educ", small_sample=False)
+    noise = np.random.default_rng(1).normal(size=len(wage))
+    near = wage.assign(near=wage.wage + 5e-6 * noise)
+    nearly = model | {"outcome": "near", "regressors": ["wage"]}
+    assert refusal(near, nearly, "wage") is None
+    result = estimate(near, nearly, focus="wage", small_sample=False)
+    assert 1e-12 < 1 - result["r2"] < 1e-10
+    # What wage leaves unexplained is the noise.
+    reference = native(wage.assign(noise=5e-6 * noise), "noise", ["wage"], "HC1")
+    assert coefs(result)["wage"]["se"] == pytest.approx(reference.bse["wage"], rel=1e-6)
+
+
+def test_a_row_of_leverage_just_under_1_leaves_its_slope_estimated():
+    rng = np.random.default_rng(1)
+    frame = pd.DataFrame({"x": np.append(3e3, rng.normal(size=39)), "y": rng.normal(size=40)})
+    model = {"outcome": "y", "regressors": ["x"], "se": "HC3"}
+    fitted = native(frame, "y", ["x"], "HC3")
+    assert 1e-6 < 1 - fitted.get_influence().hat_matrix_diag.max() < 1e-5
+    assert refusal(frame, model, "x") is None
+    result = coefs(estimate(frame, model, focus="x", small_sample=False))["x"]
+    assert [result["estimate"], result["se"]] == pytest.approx([fitted.params["x"], fitted.bse["x"]], rel=1e-6)
 
 
 def test_a_constant_outcome_is_refused(wage):
@@ -712,7 +763,7 @@ def test_a_row_far_out_on_a_regressor_that_alone_fixes_its_slope_is_refused_nami
         )
     assert isinstance(raised.value, EngineError) and raised.value.kind == "bad-request", raised.value
     assert raised.value.message.startswith(
-        "The model fits row 7 exactly (leverage 1): income can't be estimated from the other rows"
+        "The model fits row 8 exactly (leverage 1): income can't be estimated from the other rows"
     )
 
 
@@ -724,7 +775,7 @@ def test_an_infinite_value_in_a_model_variable_is_refused_naming_the_column_and_
     with pytest.raises(Exception) as raised:
         estimate(frame, spec("HC1", ["educ", "exper"]), focus="educ", small_sample=False)
     assert isinstance(raised.value, EngineError) and raised.value.kind == "bad-request", raised.value
-    assert raised.value.message.startswith("exper is infinite in rows 3 and 8")
+    assert raised.value.message.startswith("exper is infinite in rows 4 and 9")
 
 
 def grouped(outcome: str) -> tuple[pd.DataFrame, list[str]]:

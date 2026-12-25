@@ -1,14 +1,17 @@
 // The regression table (5.5) for one to four runs, from their masked views: a hidden number has no field, so its cell
 // stays empty, with no placeholder (rule 5, section 10); after an SE-type-only change the estimate and R² show while t,
-// p, the interval and F wait (rule 10). Stata's layout: the interval as two columns, the fit as a labelled block, several
-// runs as etable's estimate over its SE. No stars.
+// p, the interval and F wait (rule 10). A standard error the data can't give is marked in its cell, with its t, p and
+// interval empty and the reason under the rows (section 8). Stata's layout: the interval as two columns, the fit as a
+// labelled block, several runs as etable's estimate over its SE. No stars.
 import type { CoefView, RunView } from '@ceteris/contracts';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../../ui/explain';
 import { InfoLink } from '../../../ui/help';
+import { Cut } from '../../../ui/name';
 import { formatCount, formatExact, formatFull, formatP, formatPercentageValue, formatR2, formatStat, formatValue } from '../../../ui/format';
 import { Table, Td, Th } from '../../../ui/table';
-import { seName } from './hypothesis';
+import { oncePerSe, seName } from './hypothesis';
+import { NoSeReasons, seCell, seIn, termLabel } from './noSe';
 import './shared.css';
 
 /** On screen, the expanded view, or the exported report's Full precision. */
@@ -29,7 +32,7 @@ export function Num({ x, format }: { x: number; format: (x: number) => string })
 }
 
 /** The variable of interest's name, in its gradient (DESIGN.md, the No-Text Rule's exception). */
-const FocusName = ({ name }: { name: string }) => <span className="res-focus-name">{name}</span>;
+const FocusName = ({ name, among }: { name: string; among: string[] }) => <Cut className="res-focus-name" name={name} among={among} />;
 
 export type ResultsTableProps = {
   /** One to four runs, side by side when several. */
@@ -52,7 +55,6 @@ export type ResultsTableProps = {
 
 /** Whether the run carries the small-sample HC3 column beside its own SEs: never beside a clustered or an HC3 run (rule 10). */
 const hc3Column = (run: RunView) => run.seType !== 'HC3' && run.coefs.some((c) => c.hc3 !== undefined);
-const label = (term: string) => (term === 'const' ? 'constant' : term);
 const seHead = (run: RunView) => `SE (${seName(run.seType)})`;
 
 /** Why the run has its SE type and columns, in a few words (rule 10). */
@@ -114,7 +116,7 @@ function Fit({ run, precision }: { run: RunView; precision?: Precision }) {
     { se: 'HC3', f: F?.hc3 },
     { se: 'classical', f: F?.classical },
   ].flatMap(({ se, f }) => (f && 'statistic' in f ? [{ se, ...f }] : []));
-  const fs = F ? [{ se: seName(run.seType), statistic: F.stat, p: F.p }, ...beside] : [];
+  const fs = F ? oncePerSe([{ se: seName(run.seType), statistic: F.stat, p: F.p }, ...beside]) : [];
   const noF = run.fit.state === 'shown' ? [run.fit.f, F?.hc3, F?.classical].flatMap((f) => (f && 'unavailable' in f ? [f.unavailable] : [])) : [];
   const fHead = F && `F(${F.df.map(formatCount).join(', ')})`;
   if (fHead && fs.length === 1) pairs.push([fHead, f.stat(F.stat)], ['Prob > F', f.p(F.p)]);
@@ -185,6 +187,7 @@ export function CoefTable({ run, focus, only = false, classical = false, precisi
   const small = hc3Column(run);
   const showClassical = classical && run.seType !== 'classical';
   const waitsId = useId();
+  const names = run.coefs.map((c) => termLabel(c.term));
   const heads: { head: string; span?: number }[] = [
     { head: 'Estimate' },
     { head: seHead(run) },
@@ -196,7 +199,9 @@ export function CoefTable({ run, focus, only = false, classical = false, precisi
   ];
   const row = (coef: CoefView) => {
     const shown = coef.state === 'shown' ? coef : null;
-    const ci = small ? shown?.hc3?.ci : shown?.ci;
+    const own = shown && !('unavailable' in shown) ? shown : null;
+    const hc3 = shown?.hc3 && !('unavailable' in shown.hc3) ? shown.hc3 : null;
+    const ci = small ? hc3?.ci : own?.ci;
     const isFocus = coef.term === focus;
     // Before the look a hidden estimate's cell says when it shows, in words only; the variable of interest's carries the rule's info link (5.5).
     const waiting = (
@@ -206,19 +211,20 @@ export function CoefTable({ run, focus, only = false, classical = false, precisi
       </span>
     );
     const num = (x: number | undefined, format: (x: number) => string) => (x === undefined ? '' : <Num x={x} format={format} />);
+    const se = (x: Parameters<typeof seCell>[0]) => seCell(x, (n) => num(n, f.value));
     const cells: ReactNode[] = [
       coef.state !== 'hidden' ? num(coef.estimate, f.value) : waiting,
-      num(coef.se, f.value),
-      ...(small ? [num(coef.hc3?.se, f.value)] : []),
-      ...(showClassical ? [num(coef.classicalSe, f.value)] : []),
-      ...(small ? [num(shown?.p, f.p), num(shown?.hc3?.p, f.p)] : [num(shown?.t, f.stat), num(shown?.p, f.p)]),
+      se(seIn(coef)),
+      ...(small ? [coef.hc3 && se(seIn(coef.hc3))] : []),
+      ...(showClassical ? [se(coef.classicalSe)] : []),
+      ...(small ? [num(own?.p, f.p), num(hc3?.p, f.p)] : [num(own?.t, f.stat), num(own?.p, f.p)]),
       num(ci?.[0], f.value),
       num(ci?.[1], f.value),
     ];
     return (
       <tr key={coef.term} className={isFocus ? 'res-focus' : undefined} aria-describedby={shown ? undefined : waitsId}>
-        <th scope="row" className="nm" title={label(coef.term)}>
-          {isFocus ? <FocusName name={label(coef.term)} /> : label(coef.term)}
+        <th scope="row" className="nm" title={termLabel(coef.term)} aria-label={termLabel(coef.term)}>
+          {isFocus ? <FocusName name={termLabel(coef.term)} among={names} /> : <Cut name={termLabel(coef.term)} among={names} />}
         </th>
         {cells.map((cell, i) => (
           <Td key={i} num>
@@ -254,12 +260,17 @@ export function CoefTable({ run, focus, only = false, classical = false, precisi
   );
 }
 
+function CoefReasons({ run, classical }: { run: RunView; classical: boolean }) {
+  return <NoSeReasons rows={run.coefs.map((c) => ({ name: termLabel(c.term), ses: [seIn(c), c.hc3 && seIn(c.hc3), classical ? c.classicalSe : undefined] }))} />;
+}
+
 function OneRun({ run, focus: [focus = null], classical = false, precision, controls, footer }: ResultsTableProps & { run: RunView }) {
   return (
     <div className="res">
       <Sample run={run} controls={controls} />
       <div className="res-scroll">
         <CoefTable run={run} focus={focus} classical={classical} precision={precision} />
+        <CoefReasons run={run} classical={classical} />
       </div>
       <div className="res-foot small">
         <Fit run={run} precision={precision} />
@@ -280,9 +291,13 @@ function CompareCell({ coef, precision }: { coef: CoefView | undefined; precisio
           <Num x={coef.estimate} format={f.value} />
         </span>
       )}
-      <span className="muted">
-        (<Num x={coef.se} format={f.value} />)
-      </span>
+      {!('unavailable' in coef) ? (
+        <span className="muted">
+          (<Num x={coef.se} format={f.value} />)
+        </span>
+      ) : (
+        <span className="muted">(can’t be given)</span>
+      )}
     </>
   );
 }
@@ -290,10 +305,11 @@ function CompareCell({ coef, precision }: { coef: CoefView | undefined; precisio
 function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
   const others = constLast([...new Set(runs.flatMap((run, i) => run.coefs.map((c) => c.term).filter((t) => t !== focus[i])))], (t) => t);
   const focusLabel = [...new Set(focus.filter((name) => name !== null))].join(' / ');
-  const termRow = (key: string, name: ReactNode, title: string, coefOf: (run: RunView, i: number) => CoefView | undefined, className?: string) => (
+  const names = [focusLabel, ...others.map(termLabel)];
+  const termRow = (key: string, title: string, coefOf: (run: RunView, i: number) => CoefView | undefined, className?: string) => (
     <tr key={key} className={className}>
-      <th scope="row" className="nm" title={title}>
-        {name}
+      <th scope="row" className="nm" title={title} aria-label={title}>
+        {key === 'focus' ? <FocusName name={title} among={names} /> : <Cut name={title} among={names} />}
       </th>
       {runs.map((run, i) => (
         <Td key={run.runId} num>
@@ -329,7 +345,6 @@ function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
             {focusLabel &&
               termRow(
                 'focus',
-                <FocusName name={focusLabel} />,
                 focusLabel,
                 (run, i) => run.coefs.find((c) => c.term === focus[i]),
                 'res-focus',
@@ -337,7 +352,7 @@ function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
           </thead>
           <tbody>
             {others.map((term) =>
-              termRow(term, label(term), label(term), (run, i) => (term === focus[i] ? undefined : run.coefs.find((c) => c.term === term))),
+              termRow(term, termLabel(term), (run, i) => (term === focus[i] ? undefined : run.coefs.find((c) => c.term === term))),
             )}
           </tbody>
           <tfoot>
@@ -359,4 +374,37 @@ function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
       </Teach>
     </div>
   );
+}
+
+/**
+ * A ref for the row holding the results table and the tests beside it: the tests go under the table while its columns
+ * don't fit beside them, and its card keeps the height it would have beside them (5.7).
+ */
+export function testsUnderWideTable(row: HTMLElement | null) {
+  if (!row) return;
+  const step = row.closest('.step-body');
+  const fit = () => {
+    const scrollers = [step, ...row.querySelectorAll('.panel-body')].filter((scroller) => scroller !== null);
+    const scrolled = scrollers.map((scroller) => scroller.scrollTop);
+    // Measured side by side: under the table the tests free its whole width, which says nothing of the room beside them.
+    delete row.dataset.stacked;
+    const table = row.querySelector('.res-scroll');
+    if (table && table.scrollWidth > table.clientWidth && getComputedStyle(row).flexDirection !== 'column') {
+      row.style.setProperty('--beside', `${String(row.offsetHeight)}px`);
+      row.dataset.stacked = '';
+    }
+    // The side-by-side layout pulled the step's scroll, and a card's own, up while it was measured.
+    for (const [i, scroller] of scrollers.entries()) scroller.scrollTop = scrolled[i] ?? 0;
+  };
+  fit();
+  const resized = new ResizeObserver(fit);
+  resized.observe(row);
+  // Under the table the row is as tall as its cards, so only the step and the cards above say the room changed.
+  if (step) for (const sized of [step, ...step.children]) resized.observe(sized);
+  const changed = new MutationObserver(fit);
+  changed.observe(row, { childList: true, subtree: true, characterData: true });
+  return () => {
+    resized.disconnect();
+    changed.disconnect();
+  };
 }

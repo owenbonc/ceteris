@@ -13,9 +13,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Each job runs some parts of verify.sh; scripts/verify.test.mjs fails unless together they run them all.
   verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        parts:
+          - typecheck lint build test secrets
+          - engine
+          - build e2e:1/4
+          - build e2e:2/4
+          - build e2e:3/4
+          - build e2e:4/4
+    name: ${{ matrix.parts }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -29,6 +41,8 @@ jobs:
         with:
           version: 0.13.7
           enable-cache: true
+          # The jobs share one key, and one that never runs uv would save it empty.
+          save-cache: ${{ contains(matrix.parts, 'engine') }}
           cache-dependency-glob: engine/uv.lock
       # Pyodide's wheels, fetched by the build and checked against pyodide-lock.json.
       - uses: actions/cache@v6.1.0
@@ -39,7 +53,7 @@ jobs:
       # Ubuntu's AppArmor blocks the user namespaces Electron's sandbox needs.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # CI runs alone, so it takes every core rather than verify.sh's shared-machine cap; Electron needs a display.
-      - run: VITEST_MAX_WORKERS="$(nproc)" xvfb-run -a scripts/verify.sh
+      - run: VITEST_MAX_WORKERS="$(nproc)" xvfb-run -a scripts/verify.sh ${{ matrix.parts }}
       # What each failed end-to-end test had on screen, since CI is the only Linux run.
-      - if: failure()
+      - if: failure() && contains(matrix.parts, 'e2e')
         run: find apps/desktop/out/e2e-results -name error-context.md -exec sh -c 'echo "== $1"; head -c 8000 "$1"' _ {} \;

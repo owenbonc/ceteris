@@ -763,6 +763,32 @@ dl.rule dd {
 .tbl tr:last-child td {
   border-bottom: 0;
 }
+/* A name cut to its place: the part that tells it from the others stays, and the letters around it go. */
+.cut {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  white-space: pre;
+  vertical-align: bottom;
+}
+.cut > span {
+  flex: none;
+}
+.cut > :is(.cut-head, .cut-rest) {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cut > .cut-rest {
+  min-width: 1em;
+}
+.cut.cut-wraps {
+  display: inline-block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .tbl .num {
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -841,6 +867,10 @@ dl.rule dd {
 }
 .select-menu {
   min-width: max(var(--anchor-width), 160px);
+}
+/* A list of names wraps them, so no two read alike and it never scrolls sideways. */
+.select-menu .menu-text {
+  overflow-wrap: anywhere;
 }
 /* Base UI's own rule for a select list, kept here because the CSP allows no inline <style>. */
 .base-ui-disable-scrollbar {

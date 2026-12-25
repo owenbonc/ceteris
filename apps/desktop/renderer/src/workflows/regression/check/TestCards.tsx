@@ -2,15 +2,15 @@
 // diagnostics and the engine's diagnose result. Each leads with a short line in words; numbers follow, in section 10's
 // formats or to 8 significant digits in the expanded view. A long table scrolls inside itself under its pinned headings,
 // in whole rows.
-import type { DiagnoseResult, RunView, TestView } from '@ceteris/contracts';
+import type { CoefView, DiagnoseResult, RunView, TestView } from '@ceteris/contracts';
 import { Fragment, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Skeleton } from '../../../ui/card';
 import { Teach } from '../../../ui/explain';
 import { formatCount, formatP, formatStat, formatValue } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Table, Td, Th } from '../../../ui/table';
-import { formats, pText, seName, type Precision } from '../shared';
-import { CARDS, TEST_NAMES, verdictsOf, withoutNumbers, type CardId, type Diagnostic, type Tests } from './cards';
+import { NoSeReasons, decidingP, formats, oncePerSe, pText, seCell, seIn, seName, termLabel, type Precision } from '../shared';
+import { CARDS, DIAGNOSED, TEST_NAMES, verdictsOf, withoutDiagnose, withoutNumbers, type CardId, type Diagnosed, type Diagnostic, type NoNumbers, type Tests } from './cards';
 import { testLead, type Ses } from './notes';
 import { Bar, Scatter } from './plots';
 
@@ -21,7 +21,7 @@ const answered = (test: Tests[Diagnostic]): Answered[] => (test?.state === 'show
 export type Evidence = {
   view: RunView | null;
   tests: Tests;
-  diagnose: DiagnoseResult | null;
+  diagnose: Diagnosed;
   focus: string;
   outcome: string;
   /** Why two terms move together, from the recipes that build one from the other; '' when none does. */
@@ -40,7 +40,7 @@ export function readings(card: CardId, tests: Tests): string[] {
 function Lead({ card, tests, view }: { card: 'mlr1' | 'mlr5' | 'mlr6'; tests: Tests; view: RunView }) {
   const [reset] = answered(tests.reset);
   // Non-breaking spaces, so "p < 0.001" and "n = 517" never part across lines.
-  const strength = reset ? `p ${pText(formatP(reset.p))}, n = ${formatCount(view.n)}`.replace(/ (?=[<=\d])|(?<=[<=]) /g, '\u00a0') : '';
+  const strength = reset ? `p ${pText(formatP(decidingP(reset)))}, n = ${formatCount(view.n)}`.replace(/ (?=[<=\d])|(?<=[<=]) /g, '\u00a0') : '';
   const lead = testLead(card, verdictsOf(tests), sesOf(view), view.n, strength);
   if (!lead) return null;
   return (
@@ -87,6 +87,18 @@ function Waiting() {
   );
 }
 
+const Said = ({ items }: { items: NoNumbers[] }) =>
+  items.map(({ lead, why }) => (
+    <p key={lead} className="read check-said">
+      <b>{lead}.</b> {why}
+    </p>
+  ));
+
+function WithoutView({ kinds, tests, rest }: { kinds: Diagnostic[]; tests: Tests; rest: NoNumbers[] }) {
+  const failed = withoutNumbers(kinds, tests);
+  return failed.length > 0 ? <Said items={[...failed, ...rest]} /> : <Waiting />;
+}
+
 /**
  * A diagnostic's statistic under the model's SEs, the classical one beside it and HC3 when it applies; for a test with
  * no numbers, why, in the table's place.
@@ -99,11 +111,7 @@ function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Dia
   const shown = kinds.flatMap((kind) => answered(tests[kind]).map((test) => ({ name: TEST_NAMES[kind], ...test })));
   return (
     <section className="check-sec">
-      {withoutNumbers(kinds, tests).map(({ lead, why }) => (
-        <p key={lead} className="read">
-          <b>{lead}.</b> {why}
-        </p>
-      ))}
+      <Said items={withoutNumbers(kinds, tests)} />
       {shown.length + figures.length > 0 && (
         <Table>
           <thead>
@@ -116,15 +124,15 @@ function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Dia
           </thead>
           <tbody>
             {shown.map((t) => {
-              const rows = [
-                { ses: t.test === 'reset' ? seName(view.seType) : '', statistic: t.statistic, p: t.p },
-                ...(t.classical ? [{ ses: 'classical', ...t.classical }] : []),
-                ...(t.hc3 ? [{ ses: 'HC3', ...t.hc3 }] : []),
-              ];
+              const rows = oncePerSe([
+                { se: t.test === 'reset' ? seName(view.seType) : '', statistic: t.statistic, p: t.p },
+                ...(t.hc3 ? [{ se: 'HC3', ...t.hc3 }] : []),
+                ...(t.classical ? [{ se: 'classical', ...t.classical }] : []),
+              ]);
               return rows.map((v, i) => (
-                <tr key={`${t.test}-${v.ses}`}>
+                <tr key={`${t.test}-${v.se}`}>
                   <Td>{i === 0 ? t.name : ''}</Td>
-                  {variants && <Td>{v.ses}</Td>}
+                  {variants && <Td>{v.se}</Td>}
                   <Td num>{written(t, v.statistic, f.stat)}</Td>
                   <Td num>{f.p(v.p)}</Td>
                 </tr>
@@ -145,8 +153,11 @@ function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Dia
   );
 }
 
-function ResidualPlot({ diagnose, view, label }: { diagnose: DiagnoseResult | null; view: RunView; label: string }) {
+const withoutPlot = (diagnose: Diagnosed) => withoutDiagnose('The residual plot', diagnose);
+
+function ResidualPlot({ diagnose, view, label }: { diagnose: Diagnosed; view: RunView; label: string }) {
   if (!diagnose) return <Skeleton width="100%" height={200} />;
+  if (diagnose.state === 'failed') return <Said items={withoutPlot(diagnose)} />;
   return (
     <section className="check-sec">
       <h3 className="check-lab">Residuals against fitted values</h3>
@@ -157,7 +168,8 @@ function ResidualPlot({ diagnose, view, label }: { diagnose: DiagnoseResult | nu
 }
 
 export function Mlr1({ evidence: { view, tests, diagnose }, precision }: { evidence: Evidence; precision: Precision }) {
-  if (!view || !tests.reset) return <Waiting />;
+  if (!view) return <WithoutView kinds={['reset']} tests={tests} rest={precision === 'display' ? withoutPlot(diagnose) : []} />;
+  if (!tests.reset) return <Waiting />;
   return (
     <>
       <Lead card="mlr1" tests={tests} view={view} />
@@ -169,6 +181,7 @@ export function Mlr1({ evidence: { view, tests, diagnose }, precision }: { evide
 }
 
 export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evidence: Evidence; precision: Precision }) {
+  if (diagnose?.state === 'failed') return <Said items={withoutDiagnose(DIAGNOSED.mlr3, diagnose)} />;
   if (!view || !diagnose) return <Waiting />;
   const f = formats(precision);
   const highest = diagnose.vif.reduce<DiagnoseResult['vif'][number] | null>((top, v) => (top === null || v.value > top.value ? v : top), null);
@@ -261,45 +274,61 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
 }
 
 export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evidence: Evidence; precision: Precision }) {
-  if (!view || !tests.breuschPagan || !tests.white) return <Waiting />;
+  if (!view) return <WithoutView kinds={['breuschPagan', 'white']} tests={tests} rest={precision === 'display' ? withoutPlot(diagnose) : []} />;
+  if (!tests.breuschPagan || !tests.white) return <Waiting />;
   const f = formats(precision);
-  const hc3 = view.coefs.some((c) => c.hc3 !== undefined);
+  const columns = oncePerSe([
+    { se: seName(view.seType), of: (c: CoefView) => seIn(c) },
+    ...(view.coefs.some((c) => c.hc3) ? [{ se: 'HC3', of: (c: CoefView) => c.hc3 && seIn(c.hc3) }] : []),
+    { se: 'classical', of: (c: CoefView) => c.classicalSe },
+  ]);
   return (
     <>
       <Lead card="mlr5" tests={tests} view={view} />
       {precision === 'full' && <ExpandedReadings card="mlr5" tests={tests} />}
-      <div className="duo check-mlr5">
-        <div className="stack">
-          <TestTable kinds={['breuschPagan', 'white']} tests={tests} view={view} precision={precision} />
-          <p className="small">
-            No test picks the SE type <InfoLink entry="se" />
-          </p>
-        </div>
-        <section className="check-sec shrink">
-          <h3 className="check-lab">Standard errors</h3>
-          <RowScroll>
-            <Table>
-              <thead>
-                <tr>
-                  <Th>Term</Th>
-                  <Th num>Classical</Th>
-                  <Th num>{seName(view.seType)}</Th>
-                  {hc3 && <Th num>HC3</Th>}
-                </tr>
-              </thead>
-              <tbody>
-                {view.coefs.map((c) => (
-                  <tr key={c.term}>
-                    <Td>{c.term}</Td>
-                    <Td num>{f.value(c.classicalSe)}</Td>
-                    <Td num>{f.value(c.se)}</Td>
-                    {hc3 && <Td num>{c.hc3 ? f.value(c.hc3.se) : ''}</Td>}
+      <div className="check-tables">
+        <div className="duo check-mlr5">
+          <div className="stack">
+            <TestTable kinds={['breuschPagan', 'white']} tests={tests} view={view} precision={precision} />
+            <p className="small">
+              No test picks the SE type <InfoLink entry="se" />
+            </p>
+          </div>
+          <section className="check-sec shrink">
+            <h3 className="check-lab">Standard errors</h3>
+            <RowScroll>
+              <Table>
+                <thead>
+                  <tr>
+                    <Th>Term</Th>
+                    {columns.map(({ se }) => (
+                      <Th key={se} num>
+                        {se === 'classical' ? 'Classical' : se}
+                      </Th>
+                    ))}
                   </tr>
-                ))}
-              </tbody>
-            </Table>
-          </RowScroll>
-        </section>
+                </thead>
+                <tbody>
+                  {view.coefs.map((c) => (
+                    <tr key={c.term}>
+                      <Td>{termLabel(c.term)}</Td>
+                      {columns.map(({ se, of }) => {
+                        const value = of(c);
+                        return (
+                          <Td key={se} num>
+                            {value !== undefined && seCell(value, f.value)}
+                          </Td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            </RowScroll>
+          </section>
+        </div>
+        {/* Under both columns, so a long reason never takes the table's room. */}
+        <NoSeReasons rows={view.coefs.map((c) => ({ name: termLabel(c.term), ses: columns.map(({ of }) => of(c)) }))} />
       </div>
       {precision === 'display' && (
         <ResidualPlot
@@ -313,7 +342,9 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
 }
 
 export function Mlr6({ evidence: { view, tests, diagnose }, precision }: { evidence: Evidence; precision: Precision }) {
-  if (!view || !tests.jarqueBera) return <Waiting />;
+  const unread = withoutDiagnose('Skewness, kurtosis and the Q-Q plot', diagnose);
+  if (!view) return <WithoutView kinds={['jarqueBera']} tests={tests} rest={unread} />;
+  if (!tests.jarqueBera) return <Waiting />;
   return (
     <>
       <Lead card="mlr6" tests={tests} view={view} />
@@ -323,9 +354,11 @@ export function Mlr6({ evidence: { view, tests, diagnose }, precision }: { evide
         tests={tests}
         view={view}
         precision={precision}
-        figures={diagnose ? [['Skewness of the residuals', diagnose.skewness], ['Kurtosis of the residuals', diagnose.kurtosis]] : []}
+        figures={diagnose?.state === 'shown' ? [['Skewness of the residuals', diagnose.skewness], ['Kurtosis of the residuals', diagnose.kurtosis]] : []}
       />
+      <Said items={unread} />
       {precision === 'display' &&
+        diagnose?.state !== 'failed' &&
         (diagnose ? (
           <section className="check-sec">
             <h3 className="check-lab">Q-Q plot of the residuals</h3>
@@ -359,10 +392,12 @@ const rowLabel = (diagnose: DiagnoseResult, i: number) => `row ${formatCount((di
 
 export function Influence({ evidence: { diagnose }, precision }: { evidence: Evidence; precision: Precision }) {
   if (!diagnose) return <Waiting />;
-  const { leverage, cooks, studentized, influential } = diagnose;
+  if (diagnose.state === 'failed') return <Said items={withoutDiagnose(DIAGNOSED.influence, diagnose)} />;
+  const { leverage, cooks, studentized, influential, noStudentized } = diagnose;
   if (!leverage || !cooks || !studentized || !influential) return null;
   const f = formats(precision);
   const rows = flagged(diagnose.rows, influential.rows, cooks);
+  const shown = rows.slice(0, MOST_FLAGGED);
   const { cutoff } = influential;
   return (
     <>
@@ -401,17 +436,18 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
                 </tr>
               </thead>
               <tbody>
-                {rows.slice(0, MOST_FLAGGED).map((i) => (
+                {shown.map((i) => (
                   <tr key={i}>
                     <Td>{rowLabel(diagnose, i)}</Td>
                     <Td num>{f.value(leverage[i] ?? NaN)}</Td>
                     <Td num>{f.value(cooks[i] ?? NaN)}</Td>
-                    <Td num>{f.value(studentized[i] ?? NaN)}</Td>
+                    <Td num>{studentized[i] === null ? <span className="sr-said">can’t be stated</span> : f.value(studentized[i] ?? NaN)}</Td>
                   </tr>
                 ))}
               </tbody>
             </Table>
           </RowScroll>
+          {shown.some((i) => studentized[i] === null) && <p className="small muted">{noStudentized}</p>}
         </section>
       )}
       <p className="small muted">Once the model is locked, Robustness can show the estimate without these points beside the main result. They stay in the main model.</p>

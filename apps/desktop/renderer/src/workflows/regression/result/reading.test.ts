@@ -1,10 +1,10 @@
 import type { HelperRequest, HelperView } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
 import type { ShownCoef } from '../shared';
-import { conclusionOf, percentTooLarge, sizeOf } from './reading';
+import { conclusionOf, foundSign, percentTooLarge, sizeOf } from './reading';
 
 // p and the conclusion as the engine gives them together.
-const coef = (estimate: number, p: number, conclusion: ShownCoef['conclusion'], hc3p?: number): ShownCoef => ({
+const coef = (estimate: number, p: number, conclusion: Extract<ShownCoef, { conclusion: unknown }>['conclusion'], hc3p?: number): ShownCoef => ({
   state: 'shown',
   term: 'educ',
   estimate,
@@ -13,12 +13,13 @@ const coef = (estimate: number, p: number, conclusion: ShownCoef['conclusion'], 
   t: 10.66,
   p,
   ci: [0.06437, 0.09345],
+  ownSignificant: p < 0.05,
   conclusion,
   ...(hc3p !== undefined && {
     hc3: { se: 0.0081, t: 1.9, p: hc3p, ci: [-0.001, 0.06] },
   }),
 });
-const significant = { significant: true, borderline: false, ownSignificant: true };
+const significant = { significant: true, borderline: false };
 const ci = { se: 0.8, ci: [6.6, 9.8] as [number, number] };
 const size = (helpers: { request: HelperRequest; view: HelperView }[], estimate = 0.07891) =>
   sizeOf({
@@ -37,21 +38,31 @@ describe('the reading on Result (5.7, rule 10)', () => {
       sign: 1,
       significant: true,
       borderline: false,
-      ownSignificant: true,
       p: 0.04,
       followsHc3: false,
     });
   });
 
   test('under the small-sample rule it shows HC3’s p, and borderline is the engine’s', () => {
-    expect(conclusionOf(coef(0.031, 0.04243, { significant: false, borderline: true, ownSignificant: true }, 0.0585))).toEqual({
+    expect(conclusionOf(coef(0.031, 0.04243, { significant: false, borderline: true }, 0.0585))).toEqual({
       sign: 1,
       significant: false,
       borderline: true,
-      ownSignificant: true,
       p: 0.0585,
       followsHc3: true,
     });
+  });
+
+  test('with an SE the conclusion follows not given, there is no conclusion and no p, only why (section 8)', () => {
+    const own = 'The outcome doesn’t vary where d1 is 1.';
+    const small = 'One row decides this one alone.';
+    const kept = { state: 'shown' as const, term: 'educ', estimate: -0.03, classicalSe: 0.0072 };
+    const column = { se: 0.0081, t: 9, p: 0.0001, ci: [-0.05, -0.01] as [number, number] };
+    expect(conclusionOf({ ...kept, unavailable: own })).toEqual({ sign: -1, followsHc3: false, unavailable: own });
+    expect(conclusionOf({ ...kept, unavailable: own, hc3: column })).toEqual({ sign: -1, followsHc3: true, unavailable: own });
+    expect(conclusionOf({ ...kept, ...column, ownSignificant: true, hc3: { unavailable: small } })).toEqual({ sign: -1, followsHc3: true, unavailable: small });
+    // Neither column given: the conclusion would follow HC3, so its reason is the one that counts (rule 10).
+    expect(conclusionOf({ ...kept, unavailable: own, hc3: { unavailable: small } })).toEqual({ sign: -1, followsHc3: true, unavailable: small });
   });
 
   test('leads with the size from the helper about the variable of interest, in plain units', () => {
@@ -153,10 +164,16 @@ describe('the reading on Result (5.7, rule 10)', () => {
       });
     expect(fm(-0.3006)).toBe('The gap between married = 1 and married = 0 is 0.301 lwage lower at female = 1 than at female = 0, other things equal');
     expect(fm(0.1234)).toBe('The gap between married = 1 and married = 0 is 0.123 lwage higher at female = 1 than at female = 0, other things equal');
+    expect(fm(0)).toBe('The gap between married = 1 and married = 0 is no different at female = 1 than at female = 0, other things equal');
     // In a further interaction the extra gap changes with the third variable, so it reads at its value.
     const request: HelperRequest = { kind: 'interaction', term: 'female_married', by: 'educ', interaction: 'fm_educ' };
     const view: HelperView = { state: 'shown', kind: 'interaction', form: 'log-level', effects: [{ at: 12.5627, estimate: -0.2512, ...ci }] };
     expect(fm(-0.9, [{ request, view }])).toBe('The gap between married = 1 and married = 0 is 0.251 lwage lower at female = 1 than at female = 0 at educ = 12.563 (its mean)');
+  });
+
+  test('an estimate of exactly 0 reads with no sign before it, and is found zero', () => {
+    expect(size([], 0)).toBe('0.000 lwage per one more educ');
+    expect(foundSign(0)).toBe('zero');
   });
 
   test('with a logged outcome a square or an interaction reads the engine’s exact percentage change, never log points (C12)', () => {
@@ -179,7 +196,7 @@ describe('the reading on Result (5.7, rule 10)', () => {
   test('with a logged outcome and no exact percentage from the engine, the reading is in log points of the outcome, as the detectable effect is (5.7)', () => {
     // The engine's answers for rate in [1e-6, 5e-6] under lwage (seed 7, 400 rows, HC1): e^b is beyond a float, so it leaves exact out.
     const rate = (estimate: number, helpers: { request: HelperRequest; view: HelperView }[]) =>
-      sizeOf({ coef: { ...coef(estimate, 0.59, { significant: false, borderline: false, ownSignificant: false }), term: 'rate' }, helpers, focus: 'rate', outcome: 'lwage', level: 'wage', focusLevel: 'rate', binary: false });
+      sizeOf({ coef: { ...coef(estimate, 0.59, { significant: false, borderline: false }), term: 'rate' }, helpers, focus: 'rate', outcome: 'lwage', level: 'wage', focusLevel: 'rate', binary: false });
     const logs: HelperView = { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: -2236179.613842418, se: 4137269.8639277923, ci: [-10369876.034334552, 5897516.806649717] } };
     expect(rate(-22361.79613842418, [{ request: { kind: 'logs', term: 'rate' }, view: logs }])).toBe('−22,361.796 lwage per one more rate');
     const atZero = { at: 0, estimate: -24653.629847523604, se: 41456.79499867591, ci: [-106156.55324985788, 56849.29355481068] as [number, number] };

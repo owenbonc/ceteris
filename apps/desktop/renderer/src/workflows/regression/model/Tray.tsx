@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } fr
 import { IconButton, cx } from '../../../ui/buttons';
 import { Hint } from '../../../ui/explain';
 import { Icon } from '../../../ui/icons';
+import { Cut } from '../../../ui/name';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 
 export type Section = 'numeric' | 'binary' | 'categorical' | 'built';
@@ -39,7 +40,7 @@ export type DetailsHandlers = {
 const typing = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
-function TrayChip({ item, onAdd, details }: { item: TrayItem; onAdd: (item: TrayItem) => void; details: DetailsHandlers }) {
+function TrayChip({ item, among, onAdd, details }: { item: TrayItem; among: string[]; onAdd: (item: TrayItem) => void; details: DetailsHandlers }) {
   const { listeners, setNodeRef, isDragging } = useDraggable({
     id: `tray:${item.key}`,
     data: { item },
@@ -70,7 +71,7 @@ function TrayChip({ item, onAdd, details }: { item: TrayItem; onAdd: (item: Tray
       onPointerLeave={details.leave}
     >
       <Icon name="grip" small />
-      <span className="nm">{item.name}</span>
+      <Cut className="nm" name={item.name} among={among} />
       {item.terms.length > 1 && <span className="muted tn">{item.terms.length}</span>}
     </button>
   );
@@ -80,6 +81,7 @@ function SectionRow({
   section,
   label,
   items,
+  among,
   children,
   onAdd,
   details,
@@ -87,6 +89,7 @@ function SectionRow({
   section: Section;
   label: string;
   items: TrayItem[];
+  among: string[];
   children?: React.ReactNode;
   onAdd: (item: TrayItem) => void;
   details: DetailsHandlers;
@@ -109,7 +112,7 @@ function SectionRow({
       {open && (
         <div className="tray-items">
           {items.map((item) => (
-            <TrayChip key={item.key} item={item} onAdd={onAdd} details={details} />
+            <TrayChip key={item.key} item={item} among={among} onAdd={onAdd} details={details} />
           ))}
           {children}
         </div>
@@ -145,6 +148,7 @@ export function Tray({
     };
   }, []);
 
+  const names = items.map((item) => item.name);
   const needle = query.trim().toLowerCase();
   const shown = needle ? items.filter((item) => item.name.toLowerCase().includes(needle)) : items;
   const sections = SECTIONS.map((s) => ({
@@ -156,7 +160,7 @@ export function Tray({
     <div ref={setNodeRef} className={cx('tray', isOver && 'tray-over')} role="group" aria-label="Variables not in the equation">
       <div className="tray-secs">
         {sections.map((s) => (
-          <SectionRow key={s.section} section={s.section} label={s.label} items={s.items} onAdd={onAdd} details={details}>
+          <SectionRow key={s.section} section={s.section} label={s.label} items={s.items} among={names} onAdd={onAdd} details={details}>
             {s.section === 'built' && (
               <>
                 <IconButton icon="plus" size="sm" label="Build a new variable" className="tray-plus" onClick={onBuild} />

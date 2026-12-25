@@ -199,6 +199,34 @@ describe('Result', () => {
     expect(screen.getByText(/Borderline: HC1 and HC3 disagree/)).toBeTruthy();
   });
 
+  test.each([
+    ['classical', 'When classical and HC3 disagree at 5 percent, the result is borderline.'],
+    ['HC0', 'When HC0 and HC3 disagree at 5 percent, the result is borderline.'],
+  ] as const)('rule 10: the HC3 note names the %s model’s own SE type beside HC3, never an HC1 it doesn’t have', async (se, sentence) => {
+    Object.assign(state, { n: 187, explanations: 'detailed' });
+    const threadId = await ready(kit);
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se }));
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('HC3 decides');
+    });
+    expect(page()).toContain(sentence);
+    expect(page()).not.toContain('HC1 and HC3');
+  });
+
+  test('rule 10: on an HC3 model the HC3 note says nothing of two SE types disagreeing', async () => {
+    Object.assign(state, { n: 187, explanations: 'detailed' });
+    const threadId = await ready(kit);
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'HC3' }));
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('HC3 decides');
+    });
+    expect(page()).not.toContain('disagree');
+  });
+
   test('lists only the locked model’s tests about the variable of interest', async () => {
     const { threadId, runId } = await locked();
     await kit.store.actions.runTest(runId, { kind: 'joint', terms: ['exper', 'tenure'] });
@@ -252,5 +280,69 @@ describe('Result', () => {
     });
     expect(screen.getByText('The data reject educ = 0.1 at the 5 percent level.')).toBeTruthy();
     expect(state.written?.runs.find((r) => r.id === runId)?.tests).toEqual([{ kind: 'joint', terms: ['educ', 'exper'] }]);
+  });
+
+  describe('with an SE the data can’t give (section 8, rule 10)', () => {
+    const why = 'The outcome doesn’t vary in the rows that decide it.';
+    const card = () => document.querySelector('.result-reading') as HTMLElement;
+    const cells = () =>
+      within(within(card()).getByRole('row', { name: /^educ/ }))
+        .getAllByRole('cell')
+        .map((c) => c.textContent);
+
+    test.each(['concise', 'detailed'] as const)('the reading leads with the size, then says the data can’t test it and why, never a verdict (%s)', async (explanations) => {
+      state.explanations = explanations;
+      state.noSe = () => ({ own: why });
+      const { threadId } = await locked();
+      showResult(threadId);
+      await waitFor(() => {
+        expect(card().querySelector('.result-headline')?.textContent).toBe('+54.05% wage per one more educ · the data can’t test it');
+      });
+      expect(within(card()).getAllByText(why)).toHaveLength(1);
+      expect(within(card()).getByText(/Expected \+, found \+/)).toBeTruthy();
+      expect(cells()).toEqual(['0.432', 'can’t be given', '', '', '', '']);
+      expect(card().textContent).not.toMatch(/significant|borderline|reject|p =|p </i);
+      expect(card().textContent.includes('nothing here says whether it differs from zero')).toBe(explanations === 'detailed');
+      // The full table gives the reason once, naming the term.
+      const table = document.querySelector('.result-table') as HTMLElement;
+      expect(within(table).getAllByText(`educ: ${why}`)).toHaveLength(1);
+      expect(page()).not.toMatch(/undefined|NaN/);
+    });
+
+    test('a percentage too large for a number still names its rescale beside a result the data can’t test', async () => {
+      state.percentTooLarge = true;
+      state.noSe = () => ({ own: why });
+      const { threadId } = await locked();
+      showResult(threadId);
+      await waitFor(() => {
+        expect(card().querySelector('.result-headline')?.textContent).toBe(
+          '+0.432 lwage per one more educ · the data can’t test it. Rescale educ (for example per 100) to read this as a percentage.',
+        );
+      });
+    });
+
+    test('HC3’s alone not given leaves HC1’s p in the table and still draws no conclusion from it', async () => {
+      state.n = 187;
+      state.noSe = () => ({ hc3: why });
+      const { threadId } = await locked();
+      showResult(threadId);
+      await waitFor(() => {
+        expect(card().querySelector('.result-headline')?.textContent).toBe('+54.05% wage per one more educ · the data can’t test it');
+      });
+      expect(cells()).toEqual(['0.432', '0.007', 'can’t be given', '0.032', '', '', '']);
+      expect(card().textContent).not.toMatch(/significant|borderline|reject/i);
+    });
+
+    test('the classical SE alone not given changes nothing in the reading', async () => {
+      state.noSe = () => ({ classical: why });
+      const { threadId } = await locked();
+      showResult(threadId);
+      await waitFor(() => {
+        expect(page()).toContain('+54.05% wage per one more educ · p = 0.032');
+      });
+      expect(page()).not.toContain(why);
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Show classical SEs for comparison' }));
+      expect(screen.getAllByText(`educ: ${why}`)).toHaveLength(1);
+    });
   });
 });

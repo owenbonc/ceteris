@@ -9,7 +9,7 @@ import { Teach } from '../../../ui/explain';
 import { Select } from '../../../ui/fields';
 import { formatCount } from '../../../ui/format';
 import { Table, Td, Th } from '../../../ui/table';
-import { ASKS, blankDraft, formulaOf, nullOf, questionOf, requestOf, statOf, wordsOf, type Ask, type Draft, type Line, type TestOf } from './hypothesis';
+import { ASKS, blankDraft, formulaOf, nullOf, oncePerSe, questionOf, requestOf, statOf, wordsOf, type Ask, type Draft, type Line, type TestOf } from './hypothesis';
 import { formats, type Precision } from './ResultsTable';
 import './shared.css';
 
@@ -328,7 +328,7 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, bi
           )}
           <div className="tb-formula">
             {typeof request === 'string' ? <span className="small muted">H₀ appears once the test is filled in</span> : <Formula lines={formulaOf(request)} />}
-            <span className="small muted">{seLabel} · classical alongside</span>
+            <span className="small muted">{seLabel === 'classical' ? seLabel : `${seLabel} · classical alongside`}</span>
           </div>
           {typeof request !== 'string' && <Teach>{wordsOf(request, binary)}</Teach>}
         </div>
@@ -376,11 +376,11 @@ export function TestList({ tests, seLabel, binary, precision }: TestListProps) {
         // One row per SE type, in the results table's order: the model's own, HC3, then classical (section 10).
         const rows: { se: string; statistic: number; p: number; oneSidedP?: number }[] = none
           ? []
-          : [
+          : oncePerSe([
               { se: seLabel, statistic: view.statistic, p: view.p, ...(view.oneSidedP !== undefined && { oneSidedP: view.oneSidedP }) },
               ...(view.hc3 ? [{ se: 'HC3', ...view.hc3 }] : []),
               ...(view.classical ? [{ se: 'classical', ...view.classical }] : []),
-            ];
+            ]);
         const oneSided = rows.some((row) => row.oneSidedP !== undefined);
         return (
           <li key={JSON.stringify(request)} className="tl-item">

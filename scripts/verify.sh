@@ -3,6 +3,8 @@ set -u
 cd "$(git rev-parse --show-toplevel)"
 log="$(mktemp)"
 failed=0
+# Without this, a part that handles Ctrl-C itself only fails, and the next one starts.
+trap 'rm -f "$log"; exit 130' INT
 
 step() {
   name="$1"
@@ -56,29 +58,49 @@ scan_secrets() {
   return 1
 }
 
+# The exact-arithmetic tests of test_fit.py take as long as all the others together, so the two halves run side by side.
 engine_checks() (
-  cd engine && uv run --frozen pytest -q && uv run --frozen ruff check && uv run --frozen ruff format --check
+  cd engine && uv sync --frozen || exit 1
+  # On Linux, OpenBLAS's threads spin between these tests' tiny solves: twice the CPU for no speed, and the halves starve each other.
+  export OPENBLAS_NUM_THREADS=1
+  fit="$(mktemp)"
+  uv run --frozen pytest -q tests/regression/test_fit.py >"$fit" 2>&1 &
+  # A script's background command ignores Ctrl-C, so this half would run on to its end.
+  trap 'kill $!; rm -f "$fit"; exit 130' INT
+  uv run --frozen pytest -q --ignore=tests/regression/test_fit.py
+  rest=$?
+  wait $!
+  half=$?
+  cat "$fit"
+  rm -f "$fit"
+  uv run --frozen ruff check && uv run --frozen ruff format --check && [ "$rest" -eq 0 ] && [ "$half" -eq 0 ]
 )
 
-if [ "${1:-}" = secrets ]; then
-  step secrets scan_secrets
-else
-  step typecheck pnpm typecheck
-  step lint pnpm lint
-  step engine engine_checks
-  # The build fetches Pyodide, which the bridge's tests load.
-  step build pnpm build
-  # Parallel agents share the machine, so uncapped test workers time each other out.
-  export VITEST_MAX_WORKERS="${VITEST_MAX_WORKERS:-$(( ($(getconf _NPROCESSORS_ONLN) + 1) / 2 ))}"
-  step test pnpm test
-  step e2e pnpm --filter @ceteris/desktop e2e
-  step secrets scan_secrets
-fi
+# Parallel agents share the machine, so uncapped test workers time each other out.
+export VITEST_MAX_WORKERS="${VITEST_MAX_WORKERS:-$(( ($(getconf _NPROCESSORS_ONLN) + 1) / 2 ))}"
+
+# In order: the build fetches Pyodide, which the bridge's tests load, and makes the app the end-to-end suite packages.
+all='typecheck lint engine build test e2e secrets'
+for part in ${*:-$all}; do
+  case "$part" in
+    typecheck | lint | build | test) step "$part" pnpm "$part" ;;
+    engine) step engine engine_checks ;;
+    e2e) step e2e pnpm e2e ;;
+    e2e:*) step "$part" pnpm e2e --shard="${part#e2e:}" ;;
+    secrets) step secrets scan_secrets ;;
+    *)
+      echo "verify.sh has no part $part: name any of $all, or e2e:1/4 for a quarter of the end-to-end suite" >&2
+      exit 64
+      ;;
+  esac
+done
 rm -f "$log"
 
-if [ "$failed" -eq 0 ]; then
-  echo READY
-else
+if [ "$failed" -ne 0 ]; then
   echo 'NOT READY'
   exit 1
+elif [ $# -eq 0 ]; then
+  echo READY
+else
+  echo "ok, but only: $*"
 fi
