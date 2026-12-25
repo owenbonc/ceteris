@@ -33,6 +33,7 @@ from .regression.wald import (
     CORRECT,
     LEFT,
     REFIT,
+    TERMS,
     Ols,
     clear_powers,
     combined,
@@ -516,7 +517,7 @@ def export_python(project: Project) -> str:
             rule="\n\n".join(
                 [
                     f"BLOCK_ROWS = {BLOCK_ROWS}\nCELLS = {CELLS}\nCORRECT = {CORRECT}\nLEFT = {LEFT}\nREFIT = {REFIT}"
-                    "\n",
+                    f"\nTERMS = {TERMS}\n",
                     *map(inspect.getsource, _RULE),
                 ]
             ).strip(),

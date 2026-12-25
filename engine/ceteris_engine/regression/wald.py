@@ -25,8 +25,11 @@ CORRECT = 1e-8
 # last digits of the outcome's length, under 1 as measured on a million rows; within the span they can be 200 off.
 LEFT = 8
 # With at most this many distinct rows of regressors, exact fractions say which powers of the fitted values add nothing:
-# 0.05 s on a million rows of three arms and 0.3 s on 100 rows of 25 regressors that aren't dummies, but 25 s on 90.
+# 0.05 s on a million rows of three arms.
 CELLS = 100
+# And with at most this many terms, the constant among them: 100 rows take up to 3 s with 40 terms, and with 90 half a
+# minute.
+TERMS = 40
 
 
 def in_blocks(rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -357,14 +360,15 @@ def powers_of_fitted(
     That one adds nothing is said only by exact arithmetic, since a column that adds less than rounding shows can't be
     told from none: the fitted values take at most one value per distinct row of x, so once the basis has as many
     columns as there are such rows less one, at most one more adds something, and with as many as the rows none does,
-    whatever rounding makes of them. Where those rows are few, exactly_added counts the powers that do. A fit that keeps
-    more rounding than corrected leaves is judged again with it taken out, where that could change the answer."""
+    whatever rounding makes of them. Where those rows and the terms are few, exactly_added counts the powers that do. A
+    fit that keeps more rounding than corrected leaves is judged again with it taken out, where that could change the
+    answer."""
     powers, sure = clear_powers(fit, exponents, beside, enough)
     cells = len(fit.x) - pd.DataFrame(fit.x).duplicated().sum()
     room = cells - (fit.basis if beside is None else beside).shape[1]
     if not all(sure[:room]) and fit.drift > LEFT * np.finfo(float).eps:
         powers, sure = clear_powers(corrected(fit, y, 0)[0], exponents, beside, enough)
-    if not all(sure[:room]) and cells <= CELLS:
+    if not all(sure[:room]) and cells <= CELLS and fit.x.shape[1] <= TERMS:
         added = exactly_added(fit.x, y, exponents, beside is not None)
         room = room if added is None else added
     return powers, [(found or None) if i < room else False for i, found in enumerate(sure)]
@@ -385,6 +389,12 @@ def with_powers(fit: Ols, y: np.ndarray) -> tuple[np.ndarray, str | None]:
     powers, new = powers_of_fitted(fit, y, [2, 3], None, 5e5)
     if all(new):
         return np.column_stack([fit.x, powers]), None
+    if new == [None, False]:
+        return fit.x, (
+            "RESET adds the square and cube of the fitted values to the model and tests the two together. Here at most "
+            "one of them adds anything new, as when the fitted values take too few different values for both, and "
+            "rounding leaves it unsure whether that one does."
+        )
     if None in new:
         return fit.x, (
             "RESET adds the square and cube of the fitted values to the model and tests the two together. Here "
