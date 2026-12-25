@@ -63,16 +63,16 @@ def _bands(frame: pd.DataFrame, name: str, outcome: str) -> bool:
 
 
 def _in_order(rows: pd.DataFrame, name: str, outcome: str) -> bool:
-    """Whether name is a number that only rises or only falls with the outcome, one value for each of the outcome's, in
-    more rows than chance orders so: as easily as _ROWS tosses of a coin come up heads, were its rows shuffled."""
+    """Whether name is a number that only rises or only falls with the outcome, one value for each of the outcome's, and
+    shuffling its rows would order it so no more easily than _ROWS tosses of a coin come up heads."""
     rows = rows[[name, outcome]].dropna().sort_values(outcome)
     if not pd.api.types.is_numeric_dtype(rows[name]) or (rows.groupby(outcome)[name].nunique() > 1).any():
         return False
     if not (rows[name].is_monotonic_increasing or rows[name].is_monotonic_decreasing):
         return False
-    # Of the n! / (b1! b2! ...) orders of its values, whose groups alike have b1, b2, ... rows, two are the outcome's.
-    alike = sum(math.lgamma(size + 1) for size in rows[name].value_counts())
-    return (math.lgamma(len(rows) + 1) - alike) / math.log(2) - 1 >= _ROWS
+    orders = math.lgamma(len(rows) + 1) - sum(math.lgamma(size + 1) for size in rows[name].value_counts())
+    # The rising order and the falling one are two of them.
+    return orders / math.log(2) - 1 >= _ROWS
 
 
 def _one_row(rows: pd.DataFrame, name: str) -> bool:

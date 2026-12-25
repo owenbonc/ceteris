@@ -27,7 +27,7 @@ from . import EngineError
 from .clean import _OPS, BOOLS, LONG_WHOLE, comparable, held, meant, numbers_if_all, renamed, without
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
 from .io import EXACT, as_text, dates_of, iso_dates, read_csv, separator_of, unify, widths
-from .panel_data import periods_of
+from .panel_data import by_date
 from .regression.estimate import (
     COLLINEAR,
     LAST_DIGITS,
@@ -111,7 +111,7 @@ _RULE += [exact_sum, pivots, many_valued]
 _RULE += [exactly_added, powers_of_fitted, with_powers, white_regressors, lm_statistic, almost_a_copy, no_f, no_se]
 _RULE += [standardized, collinear_sets, collinear_within, independent, listed, within_ols, between_units]
 _RULE += [identifying_units]
-_READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of, periods_of]
+_READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of, by_date]
 _READING += [comparable, held, meant, without, numbers_if_all]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
@@ -221,8 +221,8 @@ $rule
 
 
 def codes(frame, name, rows):
-    """Each of these rows' unit or cluster, numbered from 0."""
-    return pd.factorize(periods_of(frame[name]).loc[rows.index])[0]
+    """The groups of a unit or cluster column on these rows of frame, whose every row tells whether it holds dates."""
+    return pd.factorize(by_date(frame[name]).loc[rows.index])[0]
 
 
 def fit(frame, outcome, regressors, se, cluster=None, exclude=(), small_sample=False):
@@ -728,16 +728,16 @@ def hausman(run, time=None):
     same for every unit in a period of time, and any regressor whose averages the model already holds."""
     regressors = [name for name in run.x.columns if name != "const"]
 
-    def classical(estimator, names, frame):
-        return panel_fit(frame, estimator, run.unit, run.y.name, names, "classical", run.cluster, run.exclude)
+    def classical(estimator, names, exclude):
+        return panel_fit(run.frame, estimator, run.unit, run.y.name, names, "classical", run.cluster, exclude)
 
-    random = classical("re", regressors, run.frame)
+    random = classical("re", regressors, run.exclude)
     x, units = random.x, random.units
     held, involved = independent(regressors, lambda terms: collinear_within(x[terms], units))
     # A coefficient is fixed effects' own when it doesn't depend on which regressor was left out.
     own = [name for name in held if name not in involved]
     if time is not None:
-        periods = periods_of(run.frame[time]).loc[x.index]
+        periods = by_date(run.frame[time]).loc[x.index]
         shared = periods.notna() & periods.duplicated(keep=False)
         if shared.any():
             own = [name for name in own if name in changing(x.loc[shared, own], periods[shared].to_numpy())]
@@ -768,7 +768,7 @@ def hausman(run, time=None):
         return turned.T @ fit.effects, turned.T @ turned * fit.variance
 
     # On random effects' rows: some may miss a regressor fixed effects leaves out.
-    fixed = classical("fe", held, run.frame.loc[x.index])
+    fixed = classical("fe", held, run.frame.index.difference(x.index))
     (own_estimates, variance), (random_estimates, smaller) = estimates(fixed), estimates(random)
     d, scale = own_estimates - random_estimates, np.sqrt(np.diag(variance))
     gap = (variance - smaller) / np.outer(scale, scale)

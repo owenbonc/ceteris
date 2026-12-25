@@ -917,8 +917,9 @@ def test_the_outcomes_order_is_read_on_the_rows_used_and_on_every_row_that_has_b
     frame.loc[0, "c"] = 5
     assert allowed(frame, spec, "x", {}, [])["n"] == 40
     without = [(frame.assign(z=z).replace({"z": {z[0]: np.nan}}), spec), (frame, spec | {"excludeRows": [0]})]
-    # In order in 40 rows, of which the model uses 6.
-    without.append((frame.assign(c=np.arctan(y), z=frame.z.where(frame.index < 6)), spec))
+    # In order in 40 rows, of which the model uses 6, and in 39 beside one that has no value.
+    few = frame.assign(c=np.arctan(y), z=frame.z.where(frame.index < 6))
+    without += [(few, spec), (few.assign(c=few.c.where(few.index != 20)), spec)]
     for each, model in without:
         assert refused(estimated, each, model, "x", {}, []).fields == {"terms": ["c"]}
 
@@ -934,11 +935,13 @@ def test_the_outcomes_order_is_read_on_the_rows_used_and_on_every_row_that_has_b
         ([1, 1, 2, 2, 4, 4, 8], False),
         ([1, 1, 2, 2, 4, 4, 8, 8], True),
         ([1, 1, 1, 1, 1, 2, 2, 4, 4], False),
+        ([1, 1, 1, 2, 2, 4, 4, 8], False),
     ],
 )
 def test_the_outcomes_order_counts_from_ten_tosses_of_a_coin(c, refuses):
     """2 x 1!.. / 7! is 1 in 2,520 and 2 / 6! 1 in 360; a pair alike halves 7 rows' to 1 in 1,260, three make it 1 in
-    420, three pairs 1 in 315 and four pairs in 8 rows 1 in 1,260; five and two pairs in 9 rows are 1 in 378."""
+    420, three pairs 1 in 315 and four pairs in 8 rows 1 in 1,260; five and two pairs in 9 rows are 1 in 378, and three
+    and two pairs in 8 rows 1 in 840."""
     n = len(c)
     z, noise = np.random.default_rng(13).normal(size=(2, n))
     frame = pd.DataFrame({"y": np.arange(n) ** 1.5, "x": z + noise, "z": z, "c": np.array(c, float)}).sample(
@@ -951,13 +954,21 @@ def test_the_outcomes_order_counts_from_ten_tosses_of_a_coin(c, refuses):
         assert allowed(frame, spec, "x", {}, [])["n"] == n
 
 
-def test_a_number_that_splits_a_value_of_the_outcome_is_not_in_its_order():
-    """Hours in whole tens beside a score that rises with them and tells two people at the same hours apart."""
-    rng = np.random.default_rng(14)
-    hours = np.sort(rng.integers(0, 12, 60)) * 10.0
-    frame = pd.DataFrame({"y": hours, "score": np.arange(60) + rng.uniform(0, 0.5, 60), "z": rng.normal(size=60)})
-    frame["x"] = frame.z + rng.normal(size=60)
-    assert allowed(frame, iv_spec(["x", "score"], ["z"], endogenous="x", outcome="y"), "x", {}, [])["n"] == 60
+def test_a_number_that_splits_a_value_of_the_outcome_is_not_judged_by_its_order():
+    """A score that rises with whole hours and tells the two people at each apart, in a file sorted by it."""
+    z, noise = np.random.default_rng(14).normal(size=(2, 12))
+    frame = pd.DataFrame({"y": np.arange(12) // 2 * 10.0, "score": np.arange(12.0), "z": z, "x": z + noise})
+    assert allowed(frame, iv_spec(["x", "score"], ["z"], endogenous="x", outcome="y"), "x", {}, [])["n"] == 12
+
+
+def test_text_has_no_order_to_share_with_the_outcome():
+    """A term recorded as built from codes that sort as the outcome does."""
+    y, z, noise = np.random.default_rng(15).normal(size=(3, 40))
+    code = [f"c{rank:02}" for rank in np.argsort(np.argsort(y))]
+    frame = pd.DataFrame({"y": y, "x": z + noise, "z": z, "code": code, "term": z * noise})
+    recorded = [{"name": "term", "inputs": ["code"]}]
+    spec = iv_spec(["x", "term"], ["z"], endogenous="x", outcome="y")
+    assert allowed(frame, spec, "x", {}, recorded)["n"] == 40
 
 
 @pytest.mark.parametrize(

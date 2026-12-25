@@ -61,7 +61,7 @@ _INFINITIES = {"inf": "maxdouble()", "-inf": "mindouble()"}
 _INFINITE = "^[+-]?[iI][nN][fF]([iI][nN][iI][tT][yY])?$"
 # The start of any text pandas may read as a date with the year first, and the two forms that each sort as dates do.
 # Stata's date() takes no year before 100.
-_LIKE_A_DATE = r"^ *[0-9]{4}( *$|[-/. ]|[0-9]{4}([T ]|$))"
+_LIKE_A_DATE = rf"^{_BLANK}*[0-9]{{4}}({_BLANK}*$|[-/. ]|[0-9]{{4}}([T ]|{_BLANK}*$))"
 _MONTH = "^(?!00)[0-9]{4}-[0-9]{2}$"
 _DAY = "^(?!00)[0-9]{4}-[0-9]{2}-[0-9]{2}$"
 
@@ -214,8 +214,8 @@ program ceteris_dates
     }
 end
 
-* Ceteris groups the rows of a text column that holds only dates by date. The same text is the same date only when all
-* are written one way, and none with a time zone.
+* Ceteris groups the rows of a text column that holds only dates by date. One date is one text only when all are written
+* one way, and none with a time zone.
 program ceteris_grouped
     syntax varlist
     foreach column of local varlist {
@@ -225,7 +225,7 @@ program ceteris_grouped
             if r(N) == 0 {
                 generate ceteris_shape = ustrregexra(`column', "[0-9]", "0")
                 egen long ceteris_written = group(ceteris_shape)
-                quietly count if (ceteris_written > 1 | ustrregexm(`column', "[T:].*[+-]")) & !missing(ceteris_written)
+                quietly count if (ceteris_written > 1 | ustrregexm(`column', "[0-9][T ].*[+-]")) & `column' != ""
                 if r(N) > 0 {
                     display as error "`column' may hold one date written in two ways, so the do-file stops here."
                     exit 459

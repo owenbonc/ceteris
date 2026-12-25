@@ -150,6 +150,10 @@ def test_a_date_written_two_ways_is_one_unit():
     shape = panel_data.panel_shape(frame, PANEL)
     assert (shape["units"], shape["rowsPerUnit"], shape["periods"]["balanced"]) == (3, [2, 2, 2], True)
     assert panel_data.constant_within(frame.assign(size=[1, 2, 1, 1, 1, 1]), ["size"], "firm") == {"size": False}
+    # Nor does a date change that its rows write two ways.
+    assert panel_data.constant_within(frame.assign(born=frame.firm, unit=[1, 1, 2, 2, 3, 3]), ["born"], "unit") == {
+        "born": True
+    }
     frame["year"] = 1
     assert panel_data.panel_shape(frame, PANEL)["periods"]["repeats"]["count"] == 6
     assert panel_data.repeated_rows(frame, [], PANEL) == {"count": 6, "rows": list(range(6)), "handled": False}

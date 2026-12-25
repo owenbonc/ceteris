@@ -957,14 +957,17 @@ def test_a_date_written_two_ways_is_one_period_to_a_models_terms(wagepan):
     assert panel.hausman(frame, spec, time="date")["terms"] == ["half", "union"]
 
 
-@pytest.mark.parametrize("kind", ["ols", "2sls", "fe", "re"])
-def test_a_date_written_two_ways_is_one_unit_and_one_cluster_to_a_model(wagepan, kind):
+@pytest.mark.parametrize(
+    ("kind", "se"), [("ols", "cluster"), ("2sls", "cluster"), ("fe", "cluster"), ("re", "cluster"), ("fe", "classical")]
+)
+def test_a_date_written_two_ways_is_one_unit_and_one_cluster_to_a_model(wagepan, kind, se):
     """Workers known by a date, written with a midnight in every other year."""
     day = (pd.Timestamp("2020-01-01") + pd.to_timedelta(pd.factorize(wagepan.nr)[0], "D")).strftime("%Y-%m-%d")
     frame = wagepan.assign(day=day + np.where(wagepan.year % 2 == 1, " 00:00", ""))
 
     def estimated(unit):
-        spec = {"outcome": "lwage", "regressors": CHANGING, "se": "cluster", "clusterBy": unit}
+        cluster = {"clusterBy": unit} if se == "cluster" else {}
+        spec = {"outcome": "lwage", "regressors": CHANGING, "se": se, **cluster}
         if kind == "ols":
             return pooled.estimate(frame, spec, focus="union", small_sample=False, **PLAIN)
         if kind == "2sls":
@@ -973,7 +976,11 @@ def test_a_date_written_two_ways_is_one_unit_and_one_cluster_to_a_model(wagepan,
         spec["estimator"] = {"kind": kind, "unit": unit}
         return panel.estimate(frame, spec, focus="union", **PLAIN)
 
-    assert estimated("day") == estimated("nr") | {"clusterBy": "day"}
+    by_day, by_nr = estimated("day"), estimated("nr")
+    assert by_day["rowsLost"].pop("day") == by_nr["rowsLost"].pop("nr") == 0
+    assert by_day.pop("clusterBy", "day") == "day"
+    by_nr.pop("clusterBy", None)
+    assert by_day == by_nr
 
 
 def test_the_time_column_itself_is_left_out_of_the_comparison(wagepan):

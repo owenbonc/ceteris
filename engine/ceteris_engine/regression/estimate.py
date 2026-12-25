@@ -11,7 +11,7 @@ from scipy.sparse.csgraph import connected_components
 
 from .. import EngineError
 from ..contracts import ColumnRecipe, EstimateResult, ModelSpec, TermRecipe
-from ..panel_data import periods_of
+from ..panel_data import by_date
 from .wald import Ols, combined, mean, no_f, no_se, ols, settled, too_few_clusters, wald_f, within_units
 
 # A residual sum of squares this small a share of the total is a perfect fit, within rounding.
@@ -85,7 +85,7 @@ def complete_rows(frame: pd.DataFrame, spec: ModelSpec, unit: str | None = None)
 
     kept = frame.loc[~frame.index.isin(spec.get("excludeRows", [])), names].copy()
     for name in groups:
-        kept[name] = periods_of(frame[name])
+        kept[name] = by_date(frame[name])
     lost = {name: int(kept[name].isna().sum()) for name in names}
     rows = kept.dropna()
     for name in [outcome, *regressors]:
