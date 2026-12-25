@@ -274,6 +274,12 @@ describe('a standard error the data can’t give (section 8)', () => {
     expect(page()).not.toContain(why);
   });
 
+  test('rule 10: an HC3 model has one HC3 column, though the engine gives HC3 beside its own SE too', () => {
+    table({ runs: [run([with3(shownCoef('educ', 0.4321)), with3(noSe('d1'), none)], { seType: 'HC3' })], focus: ['educ'] });
+    expect(cellsOf('educ')).toEqual(['0.432', '0.005', '5.15', '< 0.001', '0.017', '0.037']);
+    expect(cellsOf('d1')).toEqual(['0.027', mark, '', '', '', '']);
+  });
+
   test('before the lock the variable of interest’s SE cell is marked and its reason shows, with nothing else of its result', () => {
     const coefs: CoefView[] = [{ state: 'hidden', term: 'educ', ...none, classicalSe: 0.0072 }, shownCoef('exper', 0.0271)];
     table({ runs: [{ ...hidden('r1'), coefs }], focus: ['educ'] });

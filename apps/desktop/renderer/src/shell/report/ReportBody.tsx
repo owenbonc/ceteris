@@ -183,20 +183,25 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
       return { name: label, ses: coef ? [seIn(coef), coef.hc3 && byHc3(row, i) ? seIn(coef.hc3) : undefined] : [] };
     }),
   );
-  const line = (row: RunData, label: string, holds: boolean | null | undefined) => {
+  const line = (row: RunData, label: string, i: number) => {
     const coef = coefOf(row);
+    const holds = i === 0 ? undefined : summary?.holds?.[i - 1];
+    // HC3's reason has no SE cell here: it goes with the mark it explains, or with the locked result's name, which has no mark.
+    const hc3Why = byHc3(row, i) ? whyOf(coef?.hc3 && seIn(coef.hc3)) : undefined;
     return (
       <tr key={row.run.id}>
-        <th scope="row">{label}</th>
+        <th scope="row" aria-describedby={i === 0 ? hc3Why : undefined}>
+          {label}
+        </th>
         <Td>{runSe(row)}</Td>
-        {cells(coef).map((cell, i) => (
+        {cells(coef).map((cell, at) => (
           // The SE follows the estimate.
-          <Td key={i} num aria-describedby={i === 1 ? whyOf(coef && seIn(coef)) : undefined}>
+          <Td key={at} num aria-describedby={at === 1 ? whyOf(coef && seIn(coef)) : undefined}>
             {cell}
           </Td>
         ))}
         <Td num>{formatCount(row.view.n)}</Td>
-        <Td>{holds === undefined ? '' : holds === null ? 'Can’t be tested' : holds ? 'Holds' : 'Doesn’t hold'}</Td>
+        <Td aria-describedby={i === 0 ? undefined : hc3Why}>{holds === undefined ? '' : holds === null ? 'Can’t be tested' : holds ? 'Holds' : 'Doesn’t hold'}</Td>
       </tr>
     );
   };
@@ -240,7 +245,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
                 </tr>
               </thead>
               <tbody>
-                {labelled.map(({ row, label }, i) => line(row, label, i === 0 ? undefined : summary?.holds?.[i - 1]))}
+                {labelled.map(({ row, label }, i) => line(row, label, i))}
               </tbody>
             </Table>
           </div>

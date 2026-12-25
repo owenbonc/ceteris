@@ -678,6 +678,8 @@ describe('Report', () => {
     const section = screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement;
     expect(within(section).getAllByRole('row').slice(2).map((r) => r.querySelector('td:last-child')?.textContent)).toEqual(marks);
     expect([...section.querySelectorAll('.no-se > p')].map((p) => p.textContent)).toEqual(reasons);
+    // Each reason is heard with a cell of its row, and only there.
+    expect([...section.querySelectorAll('[aria-describedby]')].map((c) => document.getElementById(c.getAttribute('aria-describedby') ?? '')?.textContent)).toEqual(reasons);
   });
 
   test('a robustness row HC3 judges, but whose HC3 SE the data can’t give, can’t be tested and says why (5.8)', async () => {
@@ -690,7 +692,9 @@ describe('Report', () => {
     await store.actions.promote(threadId, main, other);
     await report(threadId);
     const section = screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement;
-    expect(within(section).getAllByRole('row').at(-1)?.querySelector('td:last-child')?.textContent).toBe('Can’t be tested');
+    const mark = within(section).getAllByRole('row').at(-1)?.querySelector('td:last-child');
+    expect(mark?.textContent).toBe('Can’t be tested');
+    expect(document.getElementById(mark?.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Run 2: Without exper: no HC3 SE here');
     expect([...section.querySelectorAll('.no-se > p')].map((p) => p.textContent)).toEqual(['Run 2: Without exper: no HC3 SE here']);
   });
 

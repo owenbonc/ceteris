@@ -345,6 +345,8 @@ describe('Robustness', () => {
     // The axis spans the intervals there are: the classical row's 0.317 to 0.547 is out of it.
     expect([...table().querySelectorAll('.rob-ticks > span')].map((tick) => tick.textContent)).toEqual(['0.301', '0.546']);
     expect(screen.getAllByText(`SE: classical: ${why}`)).toHaveLength(1);
+    const marked = [...within(table()).getByRole('row', { name: row }).querySelectorAll('[aria-describedby]')];
+    expect(marked.map((c) => [c.textContent, document.getElementById(c.getAttribute('aria-describedby') ?? '')?.textContent])).toEqual([['can’t be given', `SE: classical: ${why}`]]);
     expect(page()).not.toMatch(/undefined|NaN|Infinity/);
   });
 
@@ -373,6 +375,7 @@ describe('Robustness', () => {
     await filled(threadId, 5);
     expect(cell(/^Main result/, 'Estimate')).toBe('−0.123');
     expect([...table().querySelectorAll('.rob-ticks > span')].map((tick) => tick.textContent)).toEqual(['−0.123', '0.547']);
+    expect([...document.querySelectorAll('.no-se > p')].map((p) => p.textContent)).toEqual([expect.stringMatching(/^Main result.*There is no HC1 SE\.$/)]);
   });
 
   test('with the main result’s own SE not given there is no count and no row is marked (section 8)', async () => {

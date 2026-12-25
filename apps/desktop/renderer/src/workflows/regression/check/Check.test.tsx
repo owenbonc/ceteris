@@ -1276,6 +1276,18 @@ describe('Check', () => {
     expect(dialog.textContent).not.toContain('still checking');
   });
 
+  test('5.6: with Jarque-Bera alone failing, MLR.6 says why and keeps skewness and kurtosis', async () => {
+    refused = { jarqueBera: { kind: 'internal', message: 'The engine stopped.' } };
+    show(await ready());
+    await waitFor(() => {
+      expect(row('MLR.6 Normality').querySelector('.check-found')?.textContent).toBe("Jarque-Bera didn't finish");
+    });
+    await userEvent.setup().click(row('MLR.6 Normality'));
+    const card = await screen.findByRole('dialog');
+    expect([...card.querySelectorAll('.check-said')].map((p) => p.textContent)).toEqual(["Jarque-Bera didn't finish. The engine stopped."]);
+    expect(within(card).getAllByRole('row').slice(1).map((r) => r.textContent)).toEqual(['Skewness of the residuals0.77', 'Kurtosis of the residuals5.68']);
+  });
+
   test.each(['before', 'after'])("5.6: when the run's view fails %s diagnose answers, MLR.3's row and card agree VIF didn't finish and none of diagnose's numbers show", async (order) => {
     const why = 'The engine stopped.';
     const threadId = await ready();
