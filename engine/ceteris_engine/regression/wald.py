@@ -33,7 +33,7 @@ CELLS = 100
 # And with at most this many terms that take a value other than 0 and 1, whose digits are what costs: beside dummies,
 # 100 rows take up to 3 s with 30 of them and 8 with 40.
 TERMS = 25
-# A cluster whose share of a direction of the model is this close to 1 alone identifies it.
+# A row or a cluster whose share of a direction of the model is this close to 1 alone identifies it.
 ALONE = 1 - 1e-8
 
 
@@ -112,7 +112,7 @@ class Ols(NamedTuple):
     def exact(self) -> np.ndarray:
         """Whether the model fits each row exactly (leverage 1, within rounding): one row alone then decides a term, and
         HC2 and HC3 have no residual to scale up."""
-        return self.leverage >= 1 - 1e-8
+        return self.leverage >= ALONE
 
     @property
     def rounding(self) -> float:

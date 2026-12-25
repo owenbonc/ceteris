@@ -1019,6 +1019,7 @@ def test_an_extra_gaps_null_is_written_as_the_gap_being_the_same_or_differing_by
     )
     assert tested(linear(own, value=0.12345678))[0] == by.format("0.12345678")
     assert tested(linear(("female_married", 2)))[0] == "2 female_married = 0"
+    assert tested(linear(("female_married", -1)))[0] == "-female_married = 0"
     assert tested(linear(own, ("female", 1)))[0] == "female_married + female = 0"
     assert tested({"kind": "joint", "terms": ["educ", "female_married"]})[0] == f"educ = 0, {said}"
     restrictions = [

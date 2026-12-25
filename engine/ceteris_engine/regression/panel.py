@@ -34,6 +34,7 @@ from .estimate import (
     collinear_within,
     complete_rows,
     conclusion,
+    farthest,
     independent,
     listed,
     listed_rows,
@@ -288,8 +289,10 @@ def _refuse_lone_rows(s: Sample, fit: Ols) -> None:
     else:
         sets = collinear_sets(rest.exog)
     identified = {term for terms in sets for term in terms}
+    slopes = _slopes(s.exog)
+    changes = slopes - _averages(slopes, s.units) if fit.estimator == "fe" else slopes
     # Without such a term the rows sit so far out on a regressor that they fix its slope alone, within rounding.
-    terms = [term for term in _slopes(s.exog) if term in identified] or list(_slopes(s.exog))
+    terms = [term for term in slopes if term in identified] or [farthest(changes, exact)]
     one = exact.sum() == 1
     raise EngineError(
         "bad-request",

@@ -134,7 +134,7 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     if exact.any():
         identified = {term for terms in collinear_sets(exog[~exact]) for term in terms}
         # Without such a term the rows sit so far out on a regressor that they fix its slope alone, within rounding.
-        terms = [term for term in exog.columns[1:] if term in identified] or [_farthest(exog, exact)]
+        terms = [term for term in exog.columns[1:] if term in identified] or [farthest(exog.iloc[:, 1:], exact)]
         raise EngineError(
             "bad-request",
             f"The model fits {listed_rows(exog.index[exact].tolist())} exactly (leverage 1): {listed(terms)} can't be "
@@ -168,9 +168,8 @@ def collinear_error(sets: list[list[str]], *, where: str = "", assumption: str =
     )
 
 
-def _farthest(exog: pd.DataFrame, rows: np.ndarray) -> str:
+def farthest(slopes: pd.DataFrame, rows: np.ndarray) -> str:
     """The regressor whose values in rows lie the most standard deviations from its mean."""
-    slopes = exog.iloc[:, 1:]
     return str(((slopes[rows] - slopes.mean()).abs() / slopes.std()).max().idxmax())
 
 

@@ -96,6 +96,11 @@ def unbalanced(wagepan: pd.DataFrame) -> pd.DataFrame:
     return kept[~single | ~kept.nr.duplicated()]
 
 
+def regions(frame: pd.DataFrame) -> pd.DataFrame:
+    """The workers in 40 regions, each worker in one."""
+    return frame.assign(region=frame.nr * 7919 % 40)
+
+
 def panel_spec(kind: str, regressors: list[str], se: str = "cluster", outcome: str = "lwage") -> dict:
     return {
         "outcome": outcome,
