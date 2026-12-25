@@ -130,8 +130,8 @@ def region_dummies(rows: int = 200, seed: int = 0) -> pd.DataFrame:
 
 ADDS = "RESET adds the square and cube of the fitted values to the model and tests the two together. Here "
 NEITHER = (
-    f"{ADDS}neither adds anything new, because the fitted values take too few different values, as in a model of one "
-    "category's dummies. That isn't a fault in the model."
+    f"{ADDS}neither adds anything new, as when the fitted values take too few different values because the model has "
+    "only one category's dummies. That isn't a fault in the model."
 )
 
 
@@ -176,8 +176,8 @@ def test_reset_is_refused_when_only_one_of_its_powers_adds_anything():
     x = np.arange(90) % 3.0
     frame = pd.DataFrame({"x": x, "y": x**2 + rng.normal(size=90)})
     assert refusal(frame, ["x"]) == (
-        f"{ADDS}only one of them adds anything new, because the fitted values take too few different values for both, "
-        "as when the only regressor takes three values. That isn't a fault in the model."
+        f"{ADDS}only one of them adds anything new, as when the fitted values take too few different values for both "
+        "because the only regressor takes three. That isn't a fault in the model."
     )
 
 
@@ -295,8 +295,8 @@ def test_white_on_three_fitted_values_keeps_two_degrees_of_freedom():
     close([result["statistic"], result["p"]], [pagan["statistic"], pagan["p"]])
 
 
-def test_white_is_left_out_as_unsure_when_the_fitted_values_are_all_the_same():
-    """A slope of exactly 0 can't be told from one that rounding hides, so the fit never says they are the same."""
+def test_white_is_left_out_as_unsure_when_the_fitted_values_are_all_the_same_but_for_a_doubles_last_digit():
+    """0.1 and 0.7 have the mean of 0.2 and 0.6 in decimals and not as doubles, and the fit can't tell which it sees."""
     frame = pd.DataFrame({"x": np.tile([0.0, 0.0, 1.0, 1.0], 20), "y": np.tile([0.1, 0.7, 0.2, 0.6], 20)})
     with pytest.raises(EngineError) as raised:
         diagnostic_test(frame, {"outcome": "y", "regressors": ["x"], "se": "HC1"}, "white", small_sample=False)

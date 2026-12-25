@@ -29,6 +29,7 @@ from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
 from .regression.estimate import mde_form, product_of
 from .regression.wald import (
     BLOCK_ROWS,
+    CELLS,
     CORRECT,
     LEFT,
     REFIT,
@@ -36,6 +37,8 @@ from .regression.wald import (
     clear_powers,
     combined,
     corrected,
+    exact_sum,
+    exactly_added,
     in_blocks,
     lm_statistic,
     missed,
@@ -43,6 +46,7 @@ from .regression.wald import (
     no_se,
     ols,
     orthonormal,
+    pivots,
     powers_of_fitted,
     refined,
     scored,
@@ -50,6 +54,7 @@ from .regression.wald import (
     sound,
     wald_f,
     white_regressors,
+    whole,
     with_powers,
 )
 
@@ -69,7 +74,8 @@ _RULE = [
     wald_f,
     clear_powers,
 ]
-_RULE += [powers_of_fitted, with_powers, white_regressors, lm_statistic, no_f, no_se]
+_RULE += [whole, exact_sum, pivots, exactly_added, powers_of_fitted, with_powers, white_regressors, lm_statistic]
+_RULE += [no_f, no_se]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
 
@@ -89,8 +95,9 @@ $title
 
 import platform
 import warnings
+from fractions import Fraction
 from io import BytesIO
-from math import sumprod
+from math import fsum, sumprod
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
@@ -508,7 +515,8 @@ def export_python(project: Project) -> str:
             versions=json.dumps(versions, indent=4),
             rule="\n\n".join(
                 [
-                    f"BLOCK_ROWS = {BLOCK_ROWS}\nCORRECT = {CORRECT}\nLEFT = {LEFT}\nREFIT = {REFIT}\n",
+                    f"BLOCK_ROWS = {BLOCK_ROWS}\nCELLS = {CELLS}\nCORRECT = {CORRECT}\nLEFT = {LEFT}\nREFIT = {REFIT}"
+                    "\n",
                     *map(inspect.getsource, _RULE),
                 ]
             ).strip(),

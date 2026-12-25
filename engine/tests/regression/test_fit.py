@@ -31,10 +31,11 @@ from test_influence import thirteen_rows
 from test_wald import EACH, ENVELOPE, FULL_ENVELOPE, TOLERANCE
 
 from ceteris_engine import EngineError
+from ceteris_engine.regression import wald as wald_module
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
 from ceteris_engine.regression.estimate import EXACT_FIT, estimate, fit, wald
 from ceteris_engine.regression.refine import helper, restriction_test
-from ceteris_engine.regression.wald import combined, missed, ols, settled
+from ceteris_engine.regression.wald import CELLS, combined, exactly_added, missed, ols, settled
 
 
 class Judged(NamedTuple):
@@ -613,11 +614,6 @@ def test_breusch_pagan_and_white_inside_the_envelope_are_the_exact_ones(judged, 
         seen[adds] += 1
         answers = [answer(name, test, case.design, script, se="HC1") for test in (PAGAN[name], "white")]
         exacts = [(case.exact.breusch_pagan(), case.exact.k - 1), (white, adds)]
-        # Two fitted values on more distinct rows than two: only the fit shows it, so White's test is left out.
-        if adds == 1 and len(np.unique(case.design.x, axis=0)) > 2:
-            exacts.pop()
-            if answers.pop() != (None, UNSURE["white"]):
-                wrong.append((case.design.family, "white given", case.design.difficulty))
         for (found, why), (exact, df) in zip(answers, exacts, strict=True):
             good = found and found["df"] == [df] and abs(found["statistic"] - exact) <= TOLERANCE * max(exact, 1)
             if not (good and found["p"] == pytest.approx(stats.chi2.sf(float(exact), df), rel=1e-3)):
@@ -816,15 +812,13 @@ class White(NamedTuple):
     design: Design
     exact: Exact
     difficulty: float  # as Design.difficulty, over all White's test rests on: ENVELOPE bounds it
-    guess: bool  # the square adds nothing and the rows don't show it: no fit tells that from adding a little
 
 
 @pytest.fixture(scope="module")
 def whites(judged) -> list[White]:
     cases = []
     for design, exact in [*judged, *(Judged(d, Exact(d)) for d in fitted_designs(EACH))]:
-        guess = exact.white()[0] == 1 and len(np.unique(design.x, axis=0)) > 2
-        cases.append(White(design, exact, design.condition * max(design.spread, exact.white_spread()), guess))
+        cases.append(White(design, exact, design.condition * max(design.spread, exact.white_spread())))
     return cases
 
 
@@ -845,13 +839,13 @@ def answer(name: str, test: str, design: Design, script: dict, se: str = "classi
 
 @pytest.mark.parametrize("name", ["engine", "script"])
 def test_every_white_statistic_given_is_the_exact_one_on_the_exact_degrees_of_freedom(whites, script, name):
-    """Inside the envelope White's test is given unless its degrees of freedom would be a guess."""
+    """Inside the envelope White's test is given."""
     wrong, seen = [], {"1 df": 0, "2 df": 0, "refused": 0}
     for case in whites:
         found, _ = answer(name, "white", case.design, script)
         if found is None:
             seen["refused"] += 1
-            if case.difficulty < ENVELOPE and not case.guess:
+            if case.difficulty < ENVELOPE:
                 wrong.append((case.design.family, "refused", case.difficulty))
             continue
         adds, exact = case.exact.white()
@@ -866,14 +860,12 @@ def test_every_white_statistic_given_is_the_exact_one_on_the_exact_degrees_of_fr
 
 @pytest.mark.parametrize("name", ["engine", "script"])
 def test_white_on_exactly_two_fitted_values_has_one_degree_of_freedom(whites, script, name):
-    """Where the rows show it. Where only the fit does, however many regressors make them, the test is left out: no fit
-    tells a square that adds nothing from one that adds a little."""
+    """Whether the regressors' few distinct rows show it by their count or only the exact fit on them does."""
     two = [case for case in whites if case.exact.white()[0] == 1 and case.difficulty < 50 * ENVELOPE]
-    sure, guesses = ([case for case in two if case.guess is guess] for guess in (False, True))
-    assert len(sure) > EACH and len(guesses) > EACH
-    answers = [answer(name, "white", case.design, script)[0] for case in sure]
-    assert [found and found["df"] for found in answers] == [[1]] * len(sure)
-    assert [answer(name, "white", case.design, script) for case in guesses] == [(None, UNSURE["white"])] * len(guesses)
+    counted = [len(np.unique(case.design.x, axis=0)) == 2 for case in two]
+    assert min(sum(counted), len(two) - sum(counted)) > EACH
+    answers = [answer(name, "white", case.design, script)[0] for case in two]
+    assert [found and found["df"] for found in answers] == [[1]] * len(two)
 
 
 # RESET's F under classical SEs is given whenever the first number of Exact.reset_difficulty is below this and the
@@ -902,9 +894,9 @@ def test_every_reset_given_is_the_exact_one_and_a_refusal_says_truly_what_the_po
             # A model whose powers both add something can still leave its F to rounding (test_wald.py).
             good = said in ("unsure", None) or said == {0: "neither", 1: "only one"}.get(adds)
             if adds < 2 and case.difficulty < ENVELOPE:
-                # Only the rows say that a power adds nothing: the fitted values take one value per distinct row.
-                shown = adds == len(np.unique(case.design.x, axis=0)) - case.design.x.shape[1] - 1
-                good = said == (("neither", "only one")[adds] if shown else "unsure")
+                # That a power adds nothing is said by exact arithmetic alone, on few distinct rows.
+                few = len(np.unique(case.design.x, axis=0)) <= CELLS
+                good = said == (("neither", "only one")[adds] if few else "unsure")
         if not good:
             wrong.append((case.design.family, found and found["statistic"], why, adds, exact, case.difficulty))
     assert min(seen.values()) > 4, seen
@@ -943,6 +935,10 @@ UNSURE = {
     "reset": "RESET adds the square and cube of the fitted values to the model and tests the two together. Here "
     f"rounding leaves it unsure whether both add anything new, {ALMOST}almost too few different values.",
 }
+ALL_THE_SAME = (
+    "White's test asks whether the squared residuals change with the fitted values and their square. Here the fitted "
+    "values are all the same, so there is nothing for them to change with. That isn't a fault in the model."
+)
 NO_RESET_F = (
     "With the square and cube of the fitted values in the model, too little variation is left for classical SEs to "
     "test the two, as when one row alone decides a term, the model then fits the outcome exactly, or some regressors "
@@ -958,8 +954,8 @@ LEVEL_ENVELOPE = 8e8
 @pytest.mark.parametrize("name", ["engine", "script"])
 def test_the_rounding_of_a_decimal_outcomes_level_is_never_read_as_fitted_values_that_vary(script, name):
     """Nor as a square that adds something to two of them, or as powers that add something to RESET's dummies. And
-    nothing but the rows is evidence that nothing varies or adds anything."""
-    wrong, seen = [], {"given": 0, "unsure whether the square": 0, "unsure how much": 0}
+    nothing but exact arithmetic is evidence that nothing varies or adds anything."""
+    wrong, seen = [], {"given": 0, "unsure whether the square": 0, "unsure how much": 0, "all the same": 0}
     for design, whole in leveled_fits(400):
         exact = Exact(design._replace(y=whole))
         adds, statistic = exact.white()
@@ -973,16 +969,20 @@ def test_the_rounding_of_a_decimal_outcomes_level_is_never_read_as_fitted_values
         elif why == UNSURE["white"]:
             varied = design.spread * exact.white_spread() * float(exact.r2()) ** 0.5
             good = distinct > 2 and (adds == 1 or varied > LEVEL_ENVELOPE)
+        elif why == ALL_THE_SAME:
+            good = adds == 0 and Exact(design).white()[0] == 0
         elif why == UNSURE["fitted"]:
             good = adds == 0 or design.spread > LEVEL_ENVELOPE
         else:
             good = adds > 0 and why == UNSURE_SQUARES
         reset, why = answer(name, "reset", design, script)
         dummies = distinct == design.x.shape[1] + 1
-        good &= reset is None and ("neither adds anything new" in why if dummies else why == UNSURE["reset"])
+        # Other regressors' powers add nothing only where the doubles that hold the outcome tie as its decimals do.
+        neither = dummies or (distinct <= CELLS and "neither adds" in why and Exact(design).reset()[0] == 0)
+        good &= reset is None and ("neither adds" if neither else "unsure whether both") in why
         if not good:
             wrong.append((design.family, len(whole), found, why, adds, statistic, design.spread))
-    assert min(seen.values()) > 20, seen
+    assert min(seen.values()) > 10, seen
     assert not wrong, (len(wrong), wrong[:3])
 
 
@@ -1129,27 +1129,193 @@ TOO_LITTLE_TO_SEE = [
     dummy_beside_years(100_000, 4, 3e-13),
     dummy_beside_years(124, 4, 1e-14, first=20100),
 ]
-# Fitted values of exactly two values on more distinct rows than two, as only an outcome built so that some regressors
-# have exactly no effect gives: beside eight raw years, beside a near copy, on 100,000 rows.
-TWO_BY_THE_FIT_ALONE = [
+# Fitted values of exactly two values on more distinct rows than two: on 8 or 16, beside raw years, and on 5,000, beside
+# a near copy.
+TWO_ON_FEW_ROWS = [
     dummy_beside_years(60, 8, 0, wider=1 / 16, spread=1),
     dummy_beside_years(400, 8, 0, wider=1 / 16, spread=2.0**16),
-    dummy_beside_a_copy(10_000, 2.0**-18, 0),
-    dummy_beside_a_copy(10_000, 2.0**-24, 0),
     dummy_beside_years(100_000, 4, 0, wider=1 / 16),
 ]
+TWO_ON_MANY_ROWS = [dummy_beside_a_copy(10_000, 2.0**-18, 0), dummy_beside_a_copy(10_000, 2.0**-24, 0)]
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
 @pytest.mark.parametrize(
-    ("design", "adds"), [*((d, 2) for d in TOO_LITTLE_TO_SEE), *((d, 1) for d in TWO_BY_THE_FIT_ALONE)]
+    ("design", "adds"), [*((d, 2) for d in TOO_LITTLE_TO_SEE), *((d, 1) for d in TWO_ON_MANY_ROWS)]
 )
 def test_a_square_no_fit_tells_from_rounding_is_unsure_whether_it_adds_a_little_or_nothing(script, name, design, adds):
-    """Only the rows say that a power adds nothing. A fit can't: what a real square adds can be less than rounding
-    shows, so White's test is left out, never given on 1 degree of freedom, and so is RESET."""
+    """Only exact arithmetic says that a power adds nothing, and on many distinct rows it isn't done. A fit can't: what
+    a real square adds can be less than rounding shows, so White's test is left out, never given on 1 degree of freedom,
+    and so is RESET."""
     assert Exact(design).white()[0] == adds
     assert answer(name, "white", design, script) == (None, UNSURE["white"])
     assert answer(name, "reset", design, script) == (None, UNSURE["reset"])
+
+
+def test_white_never_fails_on_a_square_it_is_unsure_of():
+    frame, regressors = framed(TWO_ON_MANY_ROWS[0])
+    with pytest.raises((EngineError, TypeError)) as raised:
+        diagnostic_test(frame, spec(regressors, "classical"), "white", small_sample=False)
+    assert raised.type is EngineError
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("design", TWO_ON_FEW_ROWS)
+def test_exactly_two_fitted_values_on_few_distinct_rows_have_one_degree_of_freedom_however_noisy(script, name, design):
+    """The exact fit on those rows shows it beside raw years and an outcome 60,000 times as wide as they are apart."""
+    assert Exact(design).white()[0] == 1
+    white_is_exact(name, design, script)
+    assert "neither adds anything new" in answer(name, "reset", design, script)[1]
+
+
+def cells(x: list[list[float]], outcomes: list[list[float]]) -> Design:
+    """A row for each outcome of each row of x."""
+    counts = [len(values) for values in outcomes]
+    x, y = np.repeat(np.array(x, dtype=float), counts, axis=0), np.concatenate(outcomes).astype(float)
+    k = x.shape[1]
+    return Design("cells", y, x, np.arange(len(y)), np.eye(k, k + 1, k=1), np.zeros(k), 1.0)
+
+
+def successes(rows: int, *counts: int) -> list[list[float]]:
+    return [[1.0] * count + [0.0] * (rows - count) for count in counts]
+
+
+ARMS = [[0, 0], [1, 0], [0, 1]]
+FACTORIAL = [[0, 0], [1, 0], [0, 1], [1, 1]]
+# Group means that tie by chance, as 0/1 and count outcomes have: each design, and how many powers of its fitted values
+# White's test has and how many RESET adds.
+TIES = {
+    "three arms, two alike": (cells(ARMS, successes(50, 20, 25, 25)), 1, 0),
+    "three arms, two alike further out": (cells(ARMS, successes(50, 30, 50, 50)), 1, 0),
+    "two of three groups at 100 percent": (cells(ARMS, successes(20, 13, 20, 20)), 1, 0),
+    "a factorial, one factor of no effect": (cells(FACTORIAL, successes(25, 10, 15, 10, 15)), 1, 0),
+    "a factorial, two equal effects": (cells(FACTORIAL, successes(25, 5, 10, 10, 16)), 2, 1),
+    "counts": (cells(ARMS, [[0, 1, 2, 0, 3], [1, 1, 0, 2, 0, 2], [4, 0, 0, 1, 0]]), 1, 0),
+}
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("tie", TIES)
+def test_group_means_that_tie_leave_white_one_degree_of_freedom_and_reset_the_powers_exact_arithmetic_counts(
+    script, name, tie
+):
+    design, adds, added = TIES[tie]
+    assert (Exact(design).white()[0], Exact(design).reset()[0]) == (adds, added)
+    white_is_exact(name, design, script)
+    reset, why = answer(name, "reset", design, script)
+    assert reset is None and ("neither adds" if added == 0 else "only one of them adds") in why
+
+
+def test_white_on_three_arms_of_which_two_tie_is_the_statistic_worked_out_by_hand():
+    """Squared residuals of 0.36 for 20 of the first 50 rows and 0.16 for the other 30, and 0.25 for the 100 others: n
+    times what the arms' two means, 0.24 and 0.25, explain of them."""
+    squares = 50 * 100 / 150 * 0.01**2, 20 * 0.36**2 + 30 * 0.16**2 + 100 * 0.25**2 - 150 * (37 / 150) ** 2
+    found, why = answer("engine", "white", TIES["three arms, two alike"][0], {})
+    assert found, why
+    assert (
+        found["statistic"] == pytest.approx(150 * squares[0] / squares[1], rel=1e-9) == pytest.approx(1.0345, abs=5e-5)
+    )
+
+
+def tied_designs(each: int) -> Iterator[Design]:
+    """Three arms and 2x2 factorials without their interaction, on 0/1 and count outcomes."""
+    rng = np.random.default_rng(13)
+    for _ in range(each):
+        for x in (ARMS, FACTORIAL):
+            rates = rng.choice([0.02, 0.03, 0.4, 0.5, 1], len(x))
+            sizes = rng.choice([10, 20, 50], len(x)) if rng.random() < 0.3 else [rng.choice([10, 20, 50])] * len(x)
+            yield cells(x, [(rng.random(size) < rate) * 1.0 for size, rate in zip(sizes, rates, strict=True)])
+            yield cells(x, [rng.poisson(rate, size) for size, rate in zip(sizes, np.sort(rates), strict=True)])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_white_and_reset_on_three_arms_or_a_factorial_are_never_unsure_and_always_the_exact_ones(script, name):
+    wrong, seen = [], {0: 0, 1: 0, 2: 0}
+    for design in tied_designs(100):
+        exact = Exact(design)
+        # The engine refuses an outcome that never varies, and one the model fits exactly.
+        if not np.ptp(design.y) or exact.r2() == 1:
+            continue
+        adds, statistic = exact.white()
+        seen[adds] += 1
+        found, why = answer(name, "white", design, script)
+        if adds == 0:
+            good = why == ALL_THE_SAME
+        else:
+            # The squared residuals never vary where each cell's outcome does as much as every other's.
+            good = found and found["df"] == [adds]
+            good = good and abs(found["statistic"] - (statistic or 0)) <= TOLERANCE * max(statistic or 0, 1)
+        (added, _), (reset, why) = exact.reset(), answer(name, "reset", design, script)
+        if not (good and reset is None and ("neither adds", "only one of them adds")[added] in why):
+            wrong.append((design.y.tolist(), found, why, adds, statistic, added))
+    assert min(seen[1], seen[2]) > 40, seen
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_means_of_decimals_tie_where_the_doubles_that_hold_them_do(script, name):
+    """0.1, 0.2 and 0.3 have one sum in any order, which rounding makes two of. 0.1 and 0.2 have the sum of 0.3 and 0 in
+    decimals, and one a last digit larger as doubles, which a fit can't see. And 1e-17 more than 1 is lost in a double,
+    where the exact sum keeps it."""
+    first = [0.7, 0.9, 0.8, 1.5]
+    assert 0.1 + 0.2 + 0.3 != 0.3 + 0.2 + 0.1
+    tied = cells(ARMS, [first, [0.1, 0.2, 0.3], [0.3, 0.2, 0.1]])
+    assert Exact(tied).white()[0] == 1
+    white_is_exact(name, tied, script)
+    for others in ([0.1, 0.2], [0.3, 0.0]), ([1.0, 1e-17], [1.0, 0.0]):
+        apart = cells(ARMS, [first, *others])
+        assert Exact(apart).white()[0] == 2
+        assert answer(name, "white", apart, script) == (None, UNSURE["white"])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_the_exact_fit_is_made_only_for_powers_that_are_unsure_on_at_most_100_distinct_rows(script, name, monkeypatch):
+    """It takes seconds on many. A dummy beside a regressor of exactly no effect leaves the square unsure, and one of
+    a real effect leaves nothing unsure."""
+
+    def ramp(distinct: int, effect: float) -> Design:
+        x = np.arange(distinct)
+        middle = effect * np.arange(distinct // 2).repeat(2)
+        return cells(np.column_stack([x % 2, x // 2]), [[a - 1, a + 1] for a in x % 2 + middle])
+
+    calls = []
+    names = script["white_regressors"].__globals__ if name == "script" else vars(wald_module)
+    exactly_added = names["exactly_added"]
+    monkeypatch.setitem(names, "exactly_added", lambda *given: calls.append(len(given[0])) or exactly_added(*given))
+    assert answer(name, "white", ramp(CELLS, 0), script)[0]["df"] == [1]
+    assert calls == [2 * CELLS]
+    assert answer(name, "white", ramp(CELLS + 2, 0), script) == (None, UNSURE["white"])
+    assert answer(name, "white", ramp(CELLS, 0.25), script)[0]["df"] == [2]
+    assert calls == [2 * CELLS]
+
+
+def test_regressors_that_are_exactly_collinear_leave_white_and_reset_unsure():
+    """The engine refuses them at Model. Where only exact arithmetic could tell, it has no fit to count with."""
+    x = np.arange(60) % 5 * 1.0
+    y = x + np.random.default_rng(1).normal(size=60)
+    fit = ols(y, np.column_stack([np.ones(60), x, 3 * x]), "classical", None)
+    assert exactly_added(fit.x, y, [1, 2], beside_constant=True) is None
+    assert exactly_added(fit.x, y, [2, 3], beside_constant=False) is None
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("arms", [2, 3])
+def test_group_means_that_are_all_the_same_leave_white_nothing_to_run_on_and_it_says_so(script, name, arms):
+    design = cells([arm[: arms - 1] for arm in ARMS[:arms]], successes(50, *[20] * arms))
+    assert Exact(design).white()[0] == 0
+    assert answer(name, "white", design, script) == (None, ALL_THE_SAME)
+    assert "neither adds anything new" in answer(name, "reset", design, script)[1]
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_reset_never_blames_too_few_fitted_values_for_a_square_the_model_already_holds(script, name):
+    """A regressor and its square over six values, whose means lie on a line: the fitted values take six, the model
+    holds their square, and only their cube is new."""
+    x = np.arange(6.0)
+    design = cells(np.column_stack([x, x**2]), [[v - 1, v + 1, v - 2, v + 2] for v in x])
+    assert (len(set(Exact(design).fitted())), Exact(design).reset()[0]) == (6, 1)
+    reset, why = answer(name, "reset", design, script)
+    assert reset is None and "only one of them adds anything new, as when the fitted values" in why
 
 
 def years_that_explain_little(rows: int, years: int, seed: int = 1) -> Design:

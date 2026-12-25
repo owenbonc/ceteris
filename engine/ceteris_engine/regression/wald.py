@@ -1,8 +1,9 @@
 """The engine's least squares, the rule for when an SE or a Wald F can be given, and what RESET and White's test add.
 export.py writes these definitions' source into the exported script, so the app and the script share one fit and one
-rule: each needs only numpy, pandas, NamedTuple, sumprod, solve_triangular and the constants below."""
+rule: each needs only numpy, pandas, NamedTuple, Fraction, fsum, sumprod, solve_triangular and the constants below."""
 
-from math import sumprod
+from fractions import Fraction
+from math import fsum, sumprod
 from typing import NamedTuple
 
 import numpy as np
@@ -20,9 +21,12 @@ REFIT = 1e-3
 # the model fits exactly, so it is taken out: an exact product for every row and term, seconds on a large model and
 # again for each fit without a row.
 CORRECT = 1e-8
-# With its rounding taken out, a fit's fitted values are off by at most this many of a double's last digits of the
-# outcome's length: under 5 as measured on up to a million rows, natively and in Pyodide.
+# With its rounding taken out, a fit's fitted values lie off the regressors' span by at most this many of a double's
+# last digits of the outcome's length, under 1 as measured on a million rows; within the span they can be 200 off.
 LEFT = 8
+# With at most this many distinct rows of regressors, exact fractions say which powers of the fitted values add nothing:
+# 0.05 s on a million rows of three arms and 0.3 s on 100 rows of 25 regressors that aren't dummies, but 25 s on 90.
+CELLS = 100
 
 
 def in_blocks(rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -287,20 +291,82 @@ def clear_powers(
     return powers, [bool(share * size > enough * rounding) for share in np.linalg.svd(new, compute_uv=False)]
 
 
+def whole(column: list) -> list[int]:
+    """A column of doubles, or of exact sums of them, as whole numbers, times one power of two."""
+    ratios = [value.as_integer_ratio() for value in column]
+    unit = max(denominator for _, denominator in ratios)
+    return [numerator * (unit // denominator) for numerator, denominator in ratios]
+
+
+def exact_sum(values: list[float]) -> Fraction:
+    # Each pass gives what is left, rounded once, so a few passes leave exactly nothing.
+    parts = []
+    while left := fsum([*values, *parts]):
+        parts.append(-left)
+    return -sum(map(Fraction, parts), Fraction())
+
+
+def pivots(rows: list[list[int]]) -> tuple[list[int], list[list[int]]]:
+    """Which columns of these whole numbers are no exact combination of those before them, and the rows with each such
+    column eliminated from all rows but its own, where it leaves the same number in every column."""
+    found, last = [], 1
+    for column in range(len(rows[0])):
+        at = len(found)
+        lead = next((i for i in range(at, len(rows)) if rows[i][column]), None)
+        if lead is None:
+            continue
+        rows[at], rows[lead] = rows[lead], rows[at]
+        top = rows[at]
+        # Bareiss's elimination: the pivot before this one divides every row exactly, so the numbers stay short.
+        rows = [
+            row if i == at else [(top[column] * v - row[column] * w) // last for v, w in zip(row, top, strict=True)]
+            for i, row in enumerate(rows)
+        ]
+        found, last = [*found, column], top[column]
+    return found, rows
+
+
+def exactly_added(x: np.ndarray, y: np.ndarray, exponents: list[int], beside_constant: bool) -> int | None:
+    """How many of the fitted values of y on x raised to these exponents add something to the constant, or else to x,
+    in exact arithmetic on x's distinct rows. None when x is exactly collinear."""
+    codes = pd.DataFrame(x).groupby(list(range(x.shape[1])), sort=False).ngroup().to_numpy()
+    _, firsts, counts = np.unique(codes, return_index=True, return_counts=True)
+    # A column's scale, or the outcome's, scales the fitted values or nothing, and either leaves the count as it is.
+    columns = [whole(column) for column in x[firsts].T.tolist()]
+    cells = list(zip(*columns, strict=True))
+    sums = whole([exact_sum(part.tolist()) for part in np.split(y[np.argsort(codes)], np.cumsum(counts)[:-1])])
+    weighed = [[count * v for count, v in zip(counts.tolist(), column, strict=True)] for column in columns]
+    normal = [
+        [*(sumprod(w, column) for column in columns), sumprod(own, sums)]
+        for w, own in zip(weighed, columns, strict=True)
+    ]
+    found, solved = pivots(normal)
+    if found[: len(columns)] != list(range(len(columns))):
+        return None
+    fitted = [sumprod(cell, [row[-1] for row in solved]) for cell in cells]
+    basis = [(1,)] * len(cells) if beside_constant else cells
+    found, _ = pivots([[*row, *(v**exponent for exponent in exponents)] for row, v in zip(basis, fitted, strict=True)])
+    return sum(column >= len(basis[0]) for column in found)
+
+
 def powers_of_fitted(
     fit: Ols, y: np.ndarray, exponents: list[int], beside: np.ndarray | None, enough: float
 ) -> tuple[np.ndarray, list[bool | None]]:
     """The standardized fitted values of this fit of y raised to each exponent, and whether a first, a second and so on
     of these columns adds something to beside, the fit's own basis when None: None when rounding leaves that unsure.
-    That one adds nothing is said only by the rows, since a column that adds less than rounding shows can't be told
-    from none: the fitted values take at most one value per distinct row of x, so once the basis has as many columns
-    as there are such rows less one, at most one more adds something, and with as many as the rows none does,
-    whatever rounding makes of them. A fit that keeps more rounding than corrected leaves is judged again with it taken
-    out, where that could change the answer."""
+    That one adds nothing is said only by exact arithmetic, since a column that adds less than rounding shows can't be
+    told from none: the fitted values take at most one value per distinct row of x, so once the basis has as many
+    columns as there are such rows less one, at most one more adds something, and with as many as the rows none does,
+    whatever rounding makes of them. Where those rows are few, exactly_added counts the powers that do. A fit that keeps
+    more rounding than corrected leaves is judged again with it taken out, where that could change the answer."""
     powers, sure = clear_powers(fit, exponents, beside, enough)
-    room = len(fit.x) - pd.DataFrame(fit.x).duplicated().sum() - (fit.basis if beside is None else beside).shape[1]
+    cells = len(fit.x) - pd.DataFrame(fit.x).duplicated().sum()
+    room = cells - (fit.basis if beside is None else beside).shape[1]
     if not all(sure[:room]) and fit.drift > LEFT * np.finfo(float).eps:
         powers, sure = clear_powers(corrected(fit, y, 0)[0], exponents, beside, enough)
+    if not all(sure[:room]) and cells <= CELLS:
+        added = exactly_added(fit.x, y, exponents, beside is not None)
+        room = room if added is None else added
     return powers, [(found or None) if i < room else False for i, found in enumerate(sure)]
 
 
@@ -326,11 +392,11 @@ def with_powers(fit: Ols, y: np.ndarray) -> tuple[np.ndarray, str | None]:
             "combination of others, or the fitted values barely vary or take almost too few different values."
         )
     why = (
-        "only one of them adds anything new, because the fitted values take too few different values for both, as when "
-        "the only regressor takes three values"
+        "only one of them adds anything new, as when the fitted values take too few different values for both because "
+        "the only regressor takes three"
         if any(new)
-        else "neither adds anything new, because the fitted values take too few different values, as in a model of one "
-        "category's dummies"
+        else "neither adds anything new, as when the fitted values take too few different values because the model has "
+        "only one category's dummies"
     )
     return fit.x, (
         "RESET adds the square and cube of the fitted values to the model and tests the two together. Here "
@@ -344,7 +410,13 @@ def white_regressors(fit: Ols, y: np.ndarray) -> tuple[np.ndarray, str | None]:
     constant = np.ones((len(fit.x), 1))
     # White's statistic moves by more than RESET's F, so it takes a higher cut to be within 1e-5 of the exact one.
     powers, (varies, square) = powers_of_fitted(fit, y, [1, 2], constant / np.sqrt(len(constant)), 5e6)
-    if not varies:
+    if varies is False:
+        return constant, (
+            "White's test asks whether the squared residuals change with the fitted values and their square. Here the "
+            "fitted values are all the same, so there is nothing for them to change with. That isn't a fault in the "
+            "model."
+        )
+    if varies is None:
         return constant, (
             "White's test asks whether the squared residuals change with the fitted values and their square. Here "
             "rounding leaves it unsure how much the fitted values vary, if at all, as when they barely vary, the "
