@@ -1,4 +1,5 @@
 import json
+from fractions import Fraction
 
 import numpy as np
 import pandas as pd
@@ -64,7 +65,7 @@ def test_dummies_from_one_column_leave_out_the_base_and_missing_stays_missing():
     assert built["south"].tolist()[:3] == [0, 1, 0]
     assert built["west"].tolist()[:3] == [0, 0, 1]
     assert built[["south", "west"]].iloc[3].isna().all()
-    assert warnings == ["1 rows match no group of region, so they count with the base group."]
+    assert warnings == ["1 row matches no group of region, so it counts with the base group."]
 
 
 def test_a_dummy_for_a_group_the_data_doesnt_have_is_flagged():
@@ -88,7 +89,7 @@ def test_a_log_that_leaves_rows_out_says_so_and_flags_selection_on_the_outcome()
     assert built["lwage"].iloc[1:3].isna().all()
     assert len(built) == 4
     assert warnings == [
-        "lwage leaves out the 1 rows where wage is zero or negative. "
+        "lwage leaves out the 1 row where wage is zero or negative. "
         "If it is the outcome, that selects the sample on the outcome."
     ]
 
@@ -157,3 +158,77 @@ def test_a_dummy_built_on_text_holds_once_clean_leaves_the_column_numbers():
 def test_a_term_may_be_called_self():
     built, _ = terms.build_terms(pd.DataFrame({"x": [1.0, 2.0]}), [recipe("power", "self", ["x"], {"power": 2})])
     assert built["self"].tolist() == [1, 4]
+
+
+def test_a_term_s_words_count_several_rows_as_several():
+    frame = pd.DataFrame({"wage": [3.0, 0.0, -1.0], "region": ["north", "south", "west"]})
+    groups = {"dummies": [{"id": "n", "name": "north", "values": ["north"]}], "base": ["east"]}
+    recipes = [recipe("log", "lwage", ["wage"], {"dropNonPositive": True}), recipe("dummies", "r", ["region"], groups)]
+    _, warnings = terms.build_terms(frame, recipes)
+    assert warnings[0].startswith("lwage leaves out the 2 rows where wage is zero or negative.")
+    assert warnings[1] == "2 rows match no group of r, so they count with the base group."
+
+
+@pytest.mark.parametrize(("wage", "rows"), [([3.0, 0.0], "1 row"), ([0.0, -1.0], "2 rows")])
+def test_a_refused_log_counts_its_rows(wage, rows):
+    with pytest.raises(EngineError) as raised:
+        terms.build_terms(pd.DataFrame({"wage": wage}), [recipe("log", "lwage", ["wage"], {"dropNonPositive": False})])
+    assert f"zero or negative ({rows})." in raised.value.message
+
+
+CUBE = recipe("power", "big_cube", ["big"], {"power": 3})
+
+
+@pytest.mark.parametrize(
+    ("term", "values", "message"),
+    [
+        (CUBE, [2.0, 1e103], "big_cube is too large for a number to hold in row 2. Rescale big first"),
+        (
+            CUBE,
+            [-1e200, 1.0, 1e200],
+            "big_cube is too large for a number to hold in 2 rows, row 1 the first. Rescale big",
+        ),
+        (
+            recipe("interaction", "both", ["big", "other"], {}),
+            [1.0, 1e300],
+            "both is too large for a number to hold in row 2. Rescale big and other first",
+        ),
+        (recipe("rescale", "times", ["big"], {"factor": 1e10}), [1e300], "times is too large for a number to hold in"),
+    ],
+)
+def test_a_term_too_large_for_a_number_is_refused_naming_it_and_its_rows(term, values, message):
+    frame = pd.DataFrame({"big": values, "other": 1e10})
+    with pytest.raises(EngineError) as raised:
+        terms.build_terms(frame, [term])
+    assert raised.value.kind == "bad-request"
+    assert raised.value.message.startswith(message)
+    assert raised.value.message.endswith("nearer 1, or filter those rows out in Clean.")
+
+
+def test_a_term_is_refused_exactly_where_its_exact_value_passes_the_largest_number():
+    # A value rounds to infinity from half a last digit past the largest double.
+    limit = Fraction(2) ** 1024 - Fraction(2) ** 970
+    root = float(np.sqrt(np.finfo(float).max))
+    around = [root]
+    for _ in range(4):
+        around = [np.nextafter(around[0], 0), *around, np.nextafter(around[-1], np.inf)]
+    refused = []
+    for x in around:
+        frame = pd.DataFrame({"x": [x]})
+        for term in [recipe("power", "sq", ["x"], {"power": 2}), recipe("rescale", "sq", ["x"], {"factor": x})]:
+            try:
+                built = terms.build_terms(frame, [term])[0]["sq"].iloc[0]
+            except EngineError:
+                built = None
+            exact = Fraction(x) ** 2
+            refused.append(built is None)
+            assert refused[-1] == (exact >= limit)
+            assert built is None or built == float(exact)
+    assert set(refused) == {True, False}
+
+
+def test_a_term_built_on_an_infinity_already_in_the_data_or_on_a_missing_value_is_built():
+    frame = pd.DataFrame({"x": [np.inf, np.nan, 3.0]})
+    built, warnings = terms.build_terms(frame, [recipe("power", "sq", ["x"], {"power": 2})])
+    assert (built["sq"].iloc[[0, 2]].tolist(), warnings) == ([np.inf, 9], [])
+    assert np.isnan(built["sq"].iloc[1])
