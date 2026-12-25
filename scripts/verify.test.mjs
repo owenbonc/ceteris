@@ -61,7 +61,7 @@ exec sleep 60
     try {
       process.kill(group, 'SIGKILL');
     } catch {
-      // Nothing of the group is left, as it should be.
+      // The group is already gone.
     }
     rmSync(bin, { recursive: true });
   }

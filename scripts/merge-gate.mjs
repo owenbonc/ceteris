@@ -22,9 +22,10 @@ export function jobNames(workflow) {
     const name = /^ {4}name: (.+)$/m.exec(job)?.[1] ?? id;
     if (!name.includes('${{') && !/^ {4}strategy:/m.test(job)) return [name];
     const key = /^\$\{\{ matrix\.([\w-]+) \}\}$/.exec(name)?.[1];
-    const list = new RegExp(`^ {6}matrix:\\n {8}${key}:\\n((?: {10}.*\\n|\\s*\\n)+)(?! {8})`, 'm').exec(job)?.[1];
-    if (!key || !list) throw new Error(`cannot read the names of the workflow's job ${id}`);
-    return (list.match(/^ {10}[^\s#].*$/gm) ?? []).map((line) => line.trim().replace(/^- /, ''));
+    const block = new RegExp(`^ {6}matrix:\\n {8}${key}:\\n((?: {10}.*\\n|\\s*\\n)+)(?!\\s* {8})`, 'm').exec(job)?.[1];
+    const list = block?.replace(/^\s*(#.*)?\n/gm, '');
+    if (!key || !list || !/^( {10}- .+\n)+$/.test(list)) throw new Error(`cannot read the names of the workflow's job ${id}`);
+    return list.trimEnd().split('\n').map((line) => line.slice(12));
   });
 }
 
