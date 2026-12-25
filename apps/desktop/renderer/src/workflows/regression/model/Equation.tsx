@@ -6,6 +6,7 @@ import type { TermRecipe, VariableRef } from '@ceteris/contracts';
 import { Fragment, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { cx } from '../../../ui/buttons';
 import { Icon } from '../../../ui/icons';
+import { Cut } from '../../../ui/name';
 import { fold, groupsOf, type Fold, type Group } from './line';
 import type { DetailsHandlers } from './Tray';
 
@@ -74,7 +75,7 @@ function TermChip({ term, focus, props }: { term: string; focus: boolean; props:
         }
       }}
     >
-      <span className="nm">{term}</span>
+      <Cut className="nm" name={term} among={[props.outcome, ...props.terms]} />
     </button>
   );
 }
@@ -154,7 +155,7 @@ export function Equation(props: EquationProps) {
   const head = (
     <>
       <span className="chip term term-outcome" title={outcome}>
-        <span className="nm">{outcome}</span>
+        <Cut className="nm" name={outcome} among={[outcome, ...terms]} />
       </span>
       <span className="eq-op" aria-hidden="true">
         =
@@ -229,7 +230,7 @@ export function Equation(props: EquationProps) {
               <span key={term} className="eq-item">
                 {i > 0 && <Plus />}
                 <span className="chip term">
-                  <span className="nm">{term}</span>
+                  <Cut className="nm" name={term} among={[outcome, ...terms]} />
                 </span>
               </span>
             ))}
@@ -238,7 +239,7 @@ export function Equation(props: EquationProps) {
             <span key={term} data-m="flat" className="eq-item">
               <Plus />
               <span className="chip term">
-                <span className="nm">{term}</span>
+                <Cut className="nm" name={term} among={[outcome, ...terms]} />
               </span>
             </span>
           ))}

@@ -5,13 +5,14 @@ import type { Dataset, ModelSpec, Project, Run, RunView, Thread, VariableRef } f
 import { builtFrom, datasetColumns, frameOf, termNames, variableName } from '@ceteris/project';
 import { useEffect, useState } from 'react';
 import { actions, engine, onProjectClosed, plainMessage, useSession } from '../../../state';
-import { Button } from '../../../ui/buttons';
+import { Button, cx } from '../../../ui/buttons';
 import { Card, Notice, Skeleton, StepBody } from '../../../ui/card';
 import { Margin, Teach } from '../../../ui/explain';
 import { attempt } from '../../../ui/failure';
 import { InfoLink } from '../../../ui/help';
 import { formatCount } from '../../../ui/format';
 import { Icon } from '../../../ui/icons';
+import { Cut } from '../../../ui/name';
 import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
@@ -324,6 +325,7 @@ function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: 
   const domain: [number, number] = [Math.min(...ends), Math.max(...ends)];
   const hc3 = coefs.some((c) => c.hc3 !== undefined);
   const columns = hc3 ? 12 : 10;
+  const labels = [main, ...rows].map((row) => row.label);
   const line = (row: Row, kept: boolean | null | undefined) => {
     const isMain = row === main;
     const { coef, view } = row;
@@ -331,11 +333,11 @@ function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: 
     const small = coef?.hc3 && !('unavailable' in coef.hc3) ? coef.hc3 : null;
     return (
       <tr key={row.run.id} className={isMain ? 'rob-main' : undefined}>
-        <th scope="row">
+        <th scope="row" aria-label={row.label}>
           <span className="rob-what">
             {isMain && <Icon name="lock" small />}
             <span className="nm" title={row.label}>
-              {row.label}
+              <Cut name={row.label} among={labels} />
             </span>
           </span>
         </th>
@@ -366,7 +368,7 @@ function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: 
     );
   };
   return (
-    <Table className="rob-table">
+    <Table className={cx('rob-table', hc3 && 'rob-hc3')}>
       <thead>
         <tr>
           <Th scope="col">What differs</Th>

@@ -763,6 +763,25 @@ dl.rule dd {
 .tbl tr:last-child td {
   border-bottom: 0;
 }
+/* A name cut to its place: the letters the names beside it share go first, and what tells it from them last. */
+.cut {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.cut > span {
+  flex: 0 1000 auto;
+  min-width: 0.8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+.cut > .cut-kept {
+  flex-shrink: 1;
+}
 .tbl .num {
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -841,6 +860,10 @@ dl.rule dd {
 }
 .select-menu {
   min-width: max(var(--anchor-width), 160px);
+}
+/* A list of names wraps them, so no two read alike and it never scrolls sideways. */
+.select-menu .menu-text {
+  overflow-wrap: anywhere;
 }
 /* Base UI's own rule for a select list, kept here because the CSP allows no inline <style>. */
 .base-ui-disable-scrollbar {
