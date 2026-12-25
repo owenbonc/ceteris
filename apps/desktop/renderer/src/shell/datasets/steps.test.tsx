@@ -170,11 +170,18 @@ describe('a step whose engine gave no answer (section 8)', () => {
     const [again] = await screen.findAllByRole('button', { name: 'Try again' });
     expect(screen.getAllByText(`No answer to ${type}.`)).not.toHaveLength(0);
     said.unanswered = [];
+    again?.focus();
     if (again) fireEvent.click(again);
+    const region = document.activeElement;
+    expect(region).not.toBe(document.body);
     await waitFor(() => {
       expect(screen.queryByText(`No answer to ${type}.`)).toBeNull();
       expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
     });
+    // The button is gone, and the part of the step it was in holds the keyboard's place.
+    expect(document.activeElement).toBe(region);
+    // The rows grid scrolls by keyboard, so Tab still reaches it.
+    if (region?.getAttribute('role') === 'region') expect(region.getAttribute('tabindex')).toBe('0');
     if (Step === Clean) expect(await screen.findByText(/0 duplicate rows/)).toBeTruthy();
     if (Step !== Summary) await waitFor(() => { expect(screen.getAllByText('3.24')).not.toHaveLength(0); });
   });

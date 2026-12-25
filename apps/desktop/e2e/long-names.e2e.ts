@@ -226,6 +226,8 @@ for (const [name, lines, shown, product] of [
 ] as const)
   test(`the headline of a model read at two values (${name}) stays within ${String(lines)} lines, its names whole in their tooltips`, async () => {
     await openResult(await seed(name, 'HC1', 526, { ...product, of: [...product.of] }));
+    // The headline reads the coefficient alone until the engine has answered with the effect at each value.
+    await expect(page.locator('.result-name')).toHaveCount(shown.length, { timeout: 60_000 });
     await atEach(`${name}-result`, async () => {
       expect.soft(await headlineLines()).toBeLessThanOrEqual(lines);
       const names = await page.locator('.result-name').evaluateAll((all: { title: string }[]) => all.map((el) => el.title));
