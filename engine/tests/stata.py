@@ -582,8 +582,9 @@ class Stata:
 
 
 def real(text: str | float) -> float:
+    """Blanks around a number make it missing here, since the manual doesn't say that Stata ignores them."""
     try:
-        value = float(text) if re.fullmatch(r"[-+.\deE ]+", str(text)) else np.nan
+        value = float(text) if re.fullmatch(r"[-+.\deE]+", str(text)) else np.nan
         return value if abs(value) <= MAX_DOUBLE else np.nan
     except ValueError:
         return np.nan

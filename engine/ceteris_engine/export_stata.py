@@ -147,7 +147,7 @@ program ceteris_written
     forvalues decimals = 22(-1)1 {
         replace `column' = strtrim(strofreal(`number', "%40.`decimals'f")) ///
             if `number' != floor(`number') & abs(`number') >= 1e-4 & ///
-            real(strofreal(`number', "%40.`decimals'f")) == `number'
+            real(strtrim(strofreal(`number', "%40.`decimals'f"))) == `number'
     }
     quietly count if `column' == "" & !missing(`number')
     if r(N) > 0 {
@@ -501,7 +501,7 @@ def _load_excel(frame: str, shape: str, kinds: dict[str, str]) -> list[str]:
         "            generate double ceteris_value = real(strtrim(`column')) "
         f'if ustrregexm(`column\', "{_NUMBER_CELL}")',
         "            ceteris_written `column' ceteris_value",
-        "            quietly count if !missing(ceteris_value) & missing(real(frval(ceteris_typed, `column')))",
+        "            quietly count if !missing(ceteris_value) & missing(real(strtrim(frval(ceteris_typed, `column'))))",
         "            if r(N) > 0 {",
         "                char `column'[ceteris_unsure] any",
         "            }",
