@@ -172,7 +172,7 @@ function fakeMain() {
       case 'project:create': {
         const project = input.project as Project;
         const data = input.data as { hash: string; bytes: Uint8Array } | undefined;
-        copies.set(project.id, { project, log: [], data: new Map(data && [[data.hash, data.bytes]]), results: {}, path: null });
+        copies.set(project.id, { project, log: [...(input.entries as LogEntry[])], data: new Map(data && [[data.hash, data.bytes]]), results: {}, path: null });
         return undefined;
       }
       case 'project:addData':
@@ -490,7 +490,7 @@ describe('starting a project', () => {
   it('lands a dataset and a question on the Data step, the question started as the first estimand (4.1)', async () => {
     await store.actions.start({ question, dataset: wage1, groupId: 'g1' });
     const { project, log } = session();
-    expect(main.sent('project:create')).toEqual([{ project: expect.objectContaining({ track: 'data-first', name: question }) as unknown, groupId: 'g1', data: { hash: file, name: 'wage1.csv', bytes } }]);
+    expect(main.sent('project:create')).toEqual([{ project: expect.objectContaining({ track: 'data-first', name: question }) as unknown, groupId: 'g1', entries: log, data: { hash: file, name: 'wage1.csv', bytes } }]);
     expect(main.copies.get(project.id)?.data.get(file)).toEqual(bytes);
     expect(types(main.copies.get(project.id)?.log ?? [])).toEqual(['datasetAdded', 'estimandCreated']);
     expect(log).toEqual(main.copies.get(project.id)?.log);
@@ -1281,6 +1281,50 @@ describe('log first', () => {
     expect(session().project.runs).toEqual([]);
   });
 
+  /** The project ready() leaves, a model being estimated in it that waits at the engine's request of this type. */
+  async function estimatingAt(waits: string) {
+    const threadId = await ready();
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    const asked = vi.fn(() => promise);
+    engine.intercept((type) => type === waits, asked);
+    const estimating = store.actions.estimate(threadId, spec(['educ'])).then(() => 'went through', (error: unknown) => (error as Error).message);
+    await vi.waitFor(() => { expect(asked).toHaveBeenCalled(); });
+    return { estimating, answer: () => { resolve(undefined); } };
+  }
+
+  it.each([
+    ['estimate', 'none'],
+    ['estimate', 'another'],
+    ['builtFromFocus', 'none'],
+    ['builtFromFocus', 'another'],
+  ])('an estimate whose project closed before the engine answered its %s, with %s open since, says so and changes nothing (5.11)', async (waits, since) => {
+    const { estimating, answer } = await estimatingAt(waits);
+    const { id } = session().project;
+    if (since === 'none') await store.actions.closeProject();
+    else await store.actions.start({ question: 'Another question', dataset: null, groupId: null });
+    answer();
+    expect(await estimating).toBe('The project was closed before this finished, so nothing was changed.');
+    expect(main.copies.get(id)?.project.runs).toEqual([]);
+    expect(main.sent('project:appendLog').flatMap((sent) => types(sent.entries as LogEntry[]))).not.toContain('run');
+  });
+
+  it.each(['no project', 'another project'])('an estimate recorded as its project closes, with %s open before the refits it asks for, says the model is kept (5.11, rule 10)', async (then) => {
+    const threadId = await ready();
+    const { id } = session().project;
+    await store.actions.estimate(threadId, spec(['educ']));
+    engine.observations(200);
+    const isRun = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'run');
+    const release = main.hold('project:appendLog', isRun);
+    const estimating = store.actions.estimate(threadId, spec(['educ', 'exper'])).then(() => 'went through', (error: unknown) => (error as Error).message);
+    await vi.waitFor(() => { expect(main.sent('project:appendLog').filter(isRun)).toHaveLength(2); });
+    const leaving = then === 'no project' ? store.actions.closeProject() : store.actions.start({ question: 'Another question', dataset: null, groupId: null });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    release();
+    await leaving;
+    expect(await estimating).toBe('The project was closed before this finished, but the model is in it.');
+    expect(main.copies.get(id)?.project.runs).toHaveLength(2);
+  });
+
   it('a refused row whose project closes for another before it is logged is in neither log (5.8)', async () => {
     const threadId = await ready();
     const opening = Promise.all([store.actions.closeProject(), store.actions.start({ question: 'Another question', dataset: wage1, groupId: null })]);
@@ -1730,6 +1774,23 @@ describe('log first', () => {
     await crashAndRestore();
     expect(session().warnings).toEqual([warning]);
     await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await crashAndRestore();
+    expect(session().warnings).toEqual([]);
+  });
+
+  it('counts a lost row the app filled in under a lock only the log has, and no longer once it is unlocked (5.8, 5.11)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    main.writesFail(new Error('disk full'));
+    await store.actions.lock(threadId, a, []);
+    await store.actions.estimateAlternative(threadId, a, { ...spec(['educ']), se: 'HC2' }, true);
+    const row = session().log.findLast((e) => e.type === 'run')?.runId ?? '';
+    await store.actions.promote(threadId, a, row, true);
+    main.writesFail(null);
+    await crashAndRestore();
+    expect(lockOf(threadId)).toBe(a);
+    expect(session().warnings).toEqual([expect.stringContaining('1 model estimated then is in its log but not in the project')]);
+    await store.actions.unlock(threadId);
     await crashAndRestore();
     expect(session().warnings).toEqual([]);
   });
@@ -2524,20 +2585,6 @@ describe('saving after an autosave failed (5.11)', () => {
     expect(store.useFailure()).toContain('Your change is still here');
   });
 
-  it('a project whose first save fails opens all the same, saying so, and one the log couldn’t take stays on the start screen', async () => {
-    main.writesFail(new Error('disk full'));
-    await expect(store.actions.start({ question, dataset: wage1, groupId: null })).resolves.toBeUndefined();
-    expect(store.useRoute()).toEqual({ screen: 'dataset', dataset: file, step: 'data' });
-    expect(store.useFailure()).toContain('Your change is still here');
-    main.writesFail(null);
-    await store.actions.closeProject();
-    const release = main.hold('project:appendLog', () => true);
-    const starting = expect(store.actions.start({ question, dataset: null, groupId: null })).rejects.toThrow('nothing was changed');
-    await vi.waitFor(() => { expect(main.sent('project:create')).toHaveLength(2); });
-    release(new Error('disk full'));
-    await starting;
-    expect(store.useRoute()).toEqual({ screen: 'start', groupId: null });
-  });
 
   it('a change whose autosave failed says it isn’t saved, and one the log couldn’t take that it wasn’t made', async () => {
     await ready();
@@ -3289,8 +3336,8 @@ describe('on main’s own project handlers', () => {
     expect(Object.keys(JSON.parse(await readFile(copy, 'utf8')) as object)).toContain(run.id);
   });
 
-  /** Every call that carries a dataset's file, or a run's results, fails as main words a full disk. */
-  const refusing = (carries: 'bytes' | 'results') => (_channel: Channel, input: unknown) =>
+  /** Every call that carries a dataset's file, a run's results or log entries fails as main words a full disk. */
+  const refusing = (carries: 'bytes' | 'results' | 'entries') => (_channel: Channel, input: unknown) =>
     input instanceof Object && (carries in input || Object.values(input).some((v) => v instanceof Object && carries in v)) ? Promise.reject(new Error('the disk is full')) : Promise.resolve();
 
   it('a refused row the log can’t take is not in the open project’s log either (5.8)', async () => {
@@ -3301,14 +3348,24 @@ describe('on main’s own project handlers', () => {
     expect(session().log).toEqual(log);
   });
 
-  it('a new project whose dataset can’t be written isn’t made, and says why (5.11)', async () => {
-    before = refusing('bytes');
-    await expect(store.actions.start({ question, dataset: wage1, groupId: null })).rejects.toThrow('Ceteris couldn’t start the project, so nothing was made. Try again: the disk is full');
-    expect(store.useSession()).toBeNull();
-    await expect(window.ceteris.invoke('project:recent')).resolves.toEqual([]);
+  it.each([
+    ['dataset', 'bytes', wage1],
+    ['first log entries', 'entries', wage1],
+    ['first log entry, of a question alone,', 'entries', null],
+  ] as const)('a new project whose %s can’t be written isn’t made, says why, and started again is one project, whole (5.11)', async (_, carries, dataset) => {
+    before = refusing(carries);
+    await expect(store.actions.start({ question, dataset, groupId: null })).rejects.toThrow('Ceteris couldn’t start the project, so nothing was made. Try again: the disk is full');
     before = () => Promise.resolve();
-    await store.actions.start({ question, dataset: wage1, groupId: null });
-    expect((await window.ceteris.invoke('project:recent')).map((r) => r.id)).toEqual([session().project.id]);
+    expect(store.useSession()).toBeNull();
+    expect(store.useRoute()).toEqual({ screen: 'start', groupId: null });
+    await expect(window.ceteris.invoke('project:recent')).resolves.toEqual([]);
+    await store.actions.start({ question, dataset, groupId: null });
+    const { project, log } = session();
+    expect((await window.ceteris.invoke('project:recent')).map((r) => r.id)).toEqual([project.id]);
+    await store.actions.closeProject();
+    await store.actions.restoreProject(project.id);
+    expect(session()).toMatchObject({ project, log });
+    expect(types(log)).toEqual(dataset ? ['datasetAdded', 'estimandCreated'] : ['estimandCreated']);
   });
 
   it('a dataset or a model’s results that can’t be written say what wasn’t kept and why, and nothing is recorded (5.11)', async () => {
