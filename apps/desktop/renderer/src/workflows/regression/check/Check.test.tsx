@@ -1812,7 +1812,7 @@ describe('Check', () => {
 describe('a panel model’s cards (P2-7, P2-9)', () => {
   const BOTH = { terms: ['union', 'married'], textbook: { statistic: 28.12, df: 3, p: 0.000003 } };
   /** WAGEPAN's shape, estimated by kind on union (or educ), married and what else is named. */
-  async function panel(kind: 'ols' | 'fe' | 're', { regressors = ['union', 'married'], se = 'cluster' } = {}): Promise<string> {
+  async function panel(kind: 'ols' | 'fe' | 're', { regressors = ['union', 'married'], se = 'cluster', clusterBy = 'nr' } = {}): Promise<string> {
     columns = [
       ...['nr', 'year', 'lwage', 'educ', 'married', 'union', 'black'].map((name) => ({ name, kind: 'numeric' })),
       ...[1981, 1982].map((year) => ({ name: `d${String(year - 1900)}`, kind: 'binary', recipe: { kind: 'dummies', inputs: ['year'], params: { values: [year] } } })),
@@ -1822,7 +1822,7 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     zeroOne = [];
     const threadId = await ready();
     await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
-    const spec = { outcome: 'lwage', regressors, estimator: kind === 'ols' ? { kind } : { kind, unit: 'nr' }, ...(se === 'cluster' ? { se, clusterBy: 'nr' } : { se }) } as ModelSpec;
+    const spec = { outcome: 'lwage', regressors, estimator: kind === 'ols' ? { kind } : { kind, unit: 'nr' }, ...(se === 'cluster' ? { se, clusterBy } : { se }) } as ModelSpec;
     await store.actions.estimate(threadId, draftOf(spec));
     return threadId;
   }
@@ -1981,6 +1981,25 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     const card = await openRow(/FE\.6/);
     expect(card.textContent).toContain('Not checked: classical SEs assume it.');
     expect(within(card).getByRole('button', { name: 'Fix in Model' })).toBeTruthy();
+  });
+
+  test('SEs clustered above the unit are named by their column, and answer the unit’s grouping too', async () => {
+    hausman = BOTH;
+    show(await panel('fe', { clusterBy: 'black' }));
+    await waitFor(() => {
+      expect(rowsOf().slice(5, 7).map((row) => row[2])).toEqual(['Handled by the SEs clustered by black', 'Handled by the SEs clustered by black']);
+    });
+    const said = async (name: RegExp) => {
+      const text = (await openRow(name)).textContent;
+      await userEvent.setup().keyboard('{Escape}');
+      await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+      return text;
+    };
+    expect(await said(/FE\.6/)).toContain('Handled by the SEs clustered by black.');
+    expect(await said(/Fixed or random/)).toContain('nothing about how errors move within black');
+    const groups = await said(/FE\.2/);
+    expect(groups).toContain('This model already uses cluster-robust SEs by black.');
+    expect(groups).not.toContain('Fix in Model');
   });
 
   test('FE.4’s five questions are saved apart from MLR.4’s, and each is marked on its own', async () => {

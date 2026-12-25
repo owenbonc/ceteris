@@ -1000,6 +1000,8 @@ describe('a dataset’s panel (P2.2)', () => {
     for (const kind of ['fe', 're'] as const) {
       story.apply(record(story, run(kind, [], { spec: model(kind, byUnit) })));
       story.apply(record(story, run(`${kind}-classical`, [], { spec: model(kind, { se: 'classical' }) })));
+      // Clustered above the unit, by a column that stays above the next one or becomes the unit itself.
+      for (const clusterBy of ['tenure', 'female']) story.apply(record(story, run(`${kind}-${clusterBy}`, [], { spec: model(kind, { se: 'cluster', clusterBy }) })));
     }
     declare(story, { unit: 'female', time: 'exper' }, 6);
     const [data] = story.project.datasets as [Dataset];
@@ -1054,11 +1056,13 @@ describe('a dataset’s panel (P2.2)', () => {
       story.apply(record(story, run('plain', [], { spec: made('fe', { se: 'classical' }) })));
       expect(start(story, 'plain')).toEqual({ estimator: 'fe', se: { se: 'classical' } });
       story.apply(record(story, run('own', [], { spec: made('ols', { se: 'cluster', clusterBy: 'tenure' }) })));
+      story.apply(record(story, run('above', [], { spec: made('fe', { se: 'cluster', clusterBy: 'tenure' }) })));
       declare(story, { unit: 'female', time: null }, 6);
       // SEs by the unit follow the new declaration; those the user clustered by another column stay theirs.
       expect(start(story, 'ols')).toEqual({ estimator: 'ols', se: { se: 'cluster', clusterBy: 'female' } });
       expect(start(story, 'own')).toEqual({ estimator: 'ols', se: { se: 'cluster', clusterBy: 'tenure' } });
       expect(start(story, 'fe')).toEqual({ estimator: 'fe', se: { se: 'cluster', clusterBy: 'female' } });
+      expect(start(story, 'above')).toEqual({ estimator: 'fe', se: { se: 'cluster', clusterBy: 'tenure' } });
       // So the first says its data changed, as a fixed effects run does, and the second doesn't.
       const moved = (id: string) => followsUnit(story.project, story.log, data(story), story.project.runs.find((r) => r.id === id) as Run);
       expect((['ols', 'own', 'fe', 'plain'] as const).map(moved)).toEqual([true, false, false, false]);
@@ -1090,12 +1094,12 @@ describe('a dataset’s panel (P2.2)', () => {
       expect(specToEstimate(renamed, { ...draft, se: seStart(renamed), estimator: 're' }, 0)).toMatchObject({ spec: { estimator: { kind: 're', unit: 'person' }, clusterBy: 'person' } });
     });
 
-    it('gives fixed and random effects classical SEs or SEs clustered by the unit alone, and pooled OLS every type', () => {
+    it('gives fixed and random effects classical SEs or clustered ones, by any column until the engine judges it, and pooled OLS every type', () => {
       const story = new Story().dataset();
       declare(story, nr);
       for (const estimator of ['fe', 're'] as const) {
         for (const se of ['HC0', 'HC1', 'HC2', 'HC3'] as const) expect(specToEstimate(data(story), { ...draft, estimator, se: { se } }, 0)).toEqual({ refused: 'se-type' });
-        expect(specToEstimate(data(story), { ...draft, estimator, se: { se: 'cluster', clusterBy: 'female' } }, 0)).toEqual({ refused: 'se-type' });
+        expect(specToEstimate(data(story), { ...draft, estimator, se: { se: 'cluster', clusterBy: 'female' } }, 0)).toMatchObject({ spec: { estimator: { kind: estimator, unit: 'married' }, clusterBy: 'female' } });
         expect(specToEstimate(data(story), { ...draft, estimator, se: { se: 'classical' } }, 0)).toHaveProperty('spec');
       }
       expect(specToEstimate(data(story), { ...draft, estimator: 'ols', se: { se: 'HC3' } }, 0)).toHaveProperty('spec');

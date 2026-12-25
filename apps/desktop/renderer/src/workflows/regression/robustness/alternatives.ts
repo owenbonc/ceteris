@@ -78,7 +78,7 @@ function standardRows(inputs: Inputs): Alternative[] {
   const { main, hc3Shown, grouping, influential, panel } = inputs;
   const estimators = estimatorRows(inputs).rows;
   const unit = unitOf(main);
-  if (unit !== null) return [otherSes(main, unit), ...estimators].map((spec) => ({ spec, standard: true }));
+  if (unit !== null) return [...otherSes(main, unit), ...estimators].map((spec) => ({ spec, standard: true }));
   const { outcome, regressors, estimator, excludeRows: excluded } = main;
   const base = { outcome, regressors, estimator, ...(excluded && { excludeRows: excluded }) };
   const iv = estimator.kind === '2sls';
@@ -92,10 +92,12 @@ function standardRows(inputs: Inputs): Alternative[] {
   return [...types, ...points, ...ols, ...estimators].map((spec) => ({ spec, standard: true }));
 }
 
-/** The other of a panel model's two SE types. */
-function otherSes({ outcome, regressors, estimator, se }: ModelSpec, unit: string): ModelSpec {
+/** Classical SEs and SEs clustered by unit, without the panel model's own. */
+function otherSes(main: ModelSpec, unit: string): ModelSpec[] {
+  const { outcome, regressors, estimator } = main;
   const base = { outcome, regressors, estimator };
-  return se === 'classical' ? { ...base, se: 'cluster', clusterBy: unit } : { ...base, se: 'classical' };
+  const byUnit = main.se === 'cluster' && main.clusterBy === unit;
+  return [...(main.se === 'classical' ? [] : [{ ...base, se: 'classical' as const }]), ...(byUnit ? [] : [{ ...base, se: 'cluster' as const, clusterBy: unit }])];
 }
 
 /** The locked equation under each other estimator, clustered by unit (P2.2), and those that can't be, with why. */

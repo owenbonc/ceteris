@@ -111,6 +111,10 @@ describe('the standard rows on a declared panel (P2.2, P2-10)', () => {
     expect(specs(classical)[0]).toEqual({ ...classical, ...byUnit });
   });
 
+  test('a panel model clustered above its unit has its classical SEs and those clustered by unit as rows', () => {
+    expect(specs({ ...random, se: 'cluster', clusterBy: 'region' })).toEqual([{ ...equation, estimator: { kind: 're', unit: 'nr' }, se: 'classical' }, random, fixed, pooled]);
+  });
+
   test('a panel model’s rows keep its own unit, whatever the dataset’s panel is now', () => {
     expect(specs(fixed, { panel: { ...panel, unit: 'id' } })).toEqual(specs(fixed));
     expect(specs(fixed, { panel: undefined })).toEqual(specs(fixed));

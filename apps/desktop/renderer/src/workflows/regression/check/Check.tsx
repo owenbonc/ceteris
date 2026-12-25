@@ -362,7 +362,7 @@ function CheckStep({
       case 'fe5':
       case 're5':
       case 'fe6':
-        return view && panel ? handledFinding(view.seType, panel.unit) : '';
+        return view ? handledFinding(view) : '';
       case 'hausman':
         return panel ? hausmanRow(evidence, panel.kind, precision) : '';
       case 'mlr5':
@@ -702,7 +702,7 @@ function CheckStep({
                 {readings(open, tests).map((text) => (
                   <Teach key={text}>{text}</Teach>
                 ))}
-                {(isIvCard(open) ? ivNotes(open, { focus, outcome, endogenous: iv?.endogenous.name ?? '' }) : isPanelCard(open) ? panelNotes(open, tab as PanelReasoningId, { focus, outcome, unit: panel?.unit ?? '', kind: panel?.kind ?? 'fe', se: run.spec.se }) : cardNotes(open, tab as ReasoningId, { focus, outcome })).map(([title, text]) => (
+                {(isIvCard(open) ? ivNotes(open, { focus, outcome, endogenous: iv?.endogenous.name ?? '' }) : isPanelCard(open) ? panelNotes(open, tab as PanelReasoningId, { focus, outcome, unit: panel?.unit ?? '', kind: panel?.kind ?? 'fe', clusterBy: run.spec.se === 'cluster' ? run.spec.clusterBy : null }) : cardNotes(open, tab as ReasoningId, { focus, outcome })).map(([title, text]) => (
                   <Teach key={title} title={title}>
                     {text}
                   </Teach>

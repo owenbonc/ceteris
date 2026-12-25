@@ -136,7 +136,8 @@ export function Selection({
   const [fewest, , most] = view?.panel?.rowsPerUnit ?? [0, 0, 0];
   const leaving = pick(saved.answers.leaving, ['no', 'yes', 'unsure'] as const);
   const lost = Object.entries(view?.rowsLost ?? {}).filter(([, n]) => n > 0);
-  const clustered = view?.seType === 'cluster' && groups !== null && view.clusterBy === groups;
+  // A panel estimator clusters by its unit or a column above it, and either answers the unit's grouping (P2.2).
+  const clustered = view?.seType === 'cluster' && groups !== null && (view.clusterBy === groups || view.panel !== undefined) && view.clusterBy;
   return (
     <>
       <SelectionDiagram />
@@ -243,7 +244,7 @@ export function Selection({
         {groups !== null && (
           <Notice tone="info" actions={clustered ? undefined : <Button onClick={fixInModel}>Fix in Model</Button>}>
             {clustered
-              ? `This model already uses cluster-robust SEs by ${groups}.`
+              ? `This model already uses cluster-robust SEs by ${clustered}.`
               : `Observations come in groups by ${groups}: cluster-robust SEs by ${groups} suit this model. Pick them in Model's SE type.`}{' '}
           </Notice>
         )}

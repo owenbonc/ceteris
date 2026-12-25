@@ -40,7 +40,7 @@ export function SeChip({
 }: {
   value: SeChoice;
   columns: ClusterColumns;
-  /** The unit of a fixed or random effects model, which takes only classical SEs or SEs clustered by it (P2.2). */
+  /** The unit of a fixed or random effects model, which takes classical SEs or clustered ones, by it or by a column above it (P2.2). */
   unit?: string | null;
   /** 2SLS takes only HC1, classical or clustered SEs (P2.3). */
   instruments?: boolean;
@@ -61,6 +61,7 @@ export function SeChip({
     </MenuItem>
   );
   const shown = seChoiceLabel(value);
+  const above = unit !== null && value.se === 'cluster' && value.clusterBy !== unit;
   return (
     <Menu
       label="Standard error type"
@@ -75,16 +76,16 @@ export function SeChip({
         </button>
       }
     >
-      {/* A clustered model ticks its column in the submenu instead. */}
+      {/* A clustered model ticks its column in the submenu instead, unless that is the panel's unit. */}
       <MenuChoices<SeType>
-        value={value.se}
+        value={above ? null : value.se}
         onChange={(se) => {
           if (se !== 'cluster') onChange({ se });
           else if (unit !== null) onChange({ se, clusterBy: unit });
         }}
         options={unit === null ? TYPES.filter((t) => !instruments || t.value === 'HC1' || t.value === 'classical').map((t) => ({ ...t })) : [{ value: 'cluster', label: `Clustered by ${unit}`, hint: `Allows the errors of one ${unit} to move together` }, ...TYPES.filter((t) => t.value === 'classical')]}
       />
-      {unit === null && columns.grouping.length + columns.other.length > 0 && (
+      {columns.grouping.length + columns.other.length > 0 && (
         <>
           <MenuSeparator />
           <SubMenu label="Cluster by">

@@ -144,7 +144,7 @@ export function Hausman({ evidence: { view, tests, focus }, panel, left, precisi
               <span className="hausman-sets small muted">sets the status</span>
             </Td>
             <Td>
-              nothing about how errors move within <Name>{unit}</Name>
+              nothing about how errors move within <Name>{view.clusterBy ?? unit}</Name>
             </Td>
             <Td num>{written(test, test.statistic, f.stat)}</Td>
             <Td num>{f.p(test.p)}</Td>
@@ -179,7 +179,7 @@ const ASSUMED: Record<'fe5' | 're5' | 'fe6', { what: string; lets: Words }> = {
   fe6: { what: 'errors that don’t move together over time', lets: ['the errors of one unit move together over time'] },
 };
 
-/** FE.5, RE.5 and FE.6, which no test here checks: the SEs clustered by unit allow for a failure, classical ones assume there is none. */
+/** FE.5, RE.5 and FE.6, which no test here checks: clustered SEs allow for a failure, classical ones assume there is none. */
 export function HandledBySes({ card, evidence, unit }: { card: keyof typeof ASSUMED; evidence: Evidence; unit: string }) {
   const { view } = evidence;
   if (!view) return <NoView evidence={evidence} />;
@@ -187,7 +187,7 @@ export function HandledBySes({ card, evidence, unit }: { card: keyof typeof ASSU
   return view.seType === 'cluster' ? (
     <p className="read">
       <b>
-        Handled by the SEs clustered by <Name>{unit}</Name>.
+        Handled by the SEs clustered by <Name>{view.clusterBy ?? unit}</Name>.
       </b>{' '}
       They let <Sentence words={lets} />, so the t and F tests don’t rest on this. Nothing here has tested it. <InfoLink entry="se" />
     </p>
@@ -198,7 +198,7 @@ export function HandledBySes({ card, evidence, unit }: { card: keyof typeof ASSU
   );
 }
 
-export const handledFinding = (seType: RunView['seType'], unit: string) => (seType === 'cluster' ? `Handled by the SEs clustered by ${unit}` : 'Classical SEs assume it');
+export const handledFinding = ({ seType, clusterBy }: Pick<RunView, 'seType' | 'clusterBy'>) => (seType === 'cluster' ? `Handled by the SEs clustered by ${clusterBy ?? ''}` : 'Classical SEs assume it');
 
 const YES_NO = [
   { value: 'no', label: 'No' },

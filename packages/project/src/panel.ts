@@ -17,7 +17,7 @@ export type ModelDraft = { outcome: string; regressors: string[]; excludeRows?: 
 
 /**
  * The model to estimate, or why the draft makes none. no-estimator: the user has yet to choose one. no-panel: fixed and
- * random effects need a declared panel. other-unit: a robustness row by a unit that isn't the locked model's. se-type: they take classical SEs or SEs clustered by the unit. iv-se-type: 2SLS takes
+ * random effects need a declared panel. other-unit: a robustness row by a unit that isn't the locked model's. se-type: they take classical or clustered SEs, by a column only the engine can judge. iv-se-type: 2SLS takes
  * classical, HC1 or clustered ones. repeated-periods: this many rows repeat a unit and period, which neither panel estimator
  * can estimate with.
  */
@@ -28,7 +28,7 @@ const REFUSED: Record<Exclude<DraftRefusal['refused'], 'repeated-periods'>, stri
   'no-estimator': 'Choose an estimator for this model first.',
   'no-panel': 'Fixed and random effects need a dataset declared as a panel, and this one isn’t.',
   'other-unit': 'A robustness row’s fixed or random effects are by the unit of the locked model’s own panel.',
-  'se-type': 'Fixed and random effects take classical SEs or SEs clustered by the unit.',
+  'se-type': 'Fixed and random effects take classical or clustered SEs.',
   'iv-se-type': 'A model with instruments takes classical, HC1 or clustered SEs.',
 };
 
@@ -71,7 +71,7 @@ export function specToEstimate(dataset: Pick<Dataset, 'panel' | 'clean'>, { esti
   if (estimator === null) return { refused: 'no-estimator' };
   if (typeof estimator === 'object') return ['classical', 'HC1', 'cluster'].includes(se.se) ? { spec: { ...equation, estimator, ...se } } : { refused: 'iv-se-type' };
   if (!panel) return { refused: 'no-panel' };
-  if (se.se !== 'classical' && !(se.se === 'cluster' && se.clusterBy === panel.unit)) return { refused: 'se-type' };
+  if (se.se !== 'classical' && se.se !== 'cluster') return { refused: 'se-type' };
   if (repeats > 0) return { refused: 'repeated-periods', rows: repeats };
   return { spec: { ...equation, estimator: { kind: estimator, unit: panel.unit }, ...se } };
 }
@@ -114,11 +114,14 @@ export function unitChanged(project: Project, dataset: Dataset, run: Run): boole
   return unit !== null && loadedColumn(project, dataset, run, unit) !== dataset.panel?.unit;
 }
 
-/** A fixed or random effects model under another unit's name, its SEs clustered by it too; another as it is. */
-export function underUnit(spec: ModelSpec, unit: string): ModelSpec {
-  if (!('unit' in spec.estimator)) return spec;
+const byOwnUnit = (spec: ModelSpec) => spec.se === 'cluster' && spec.clusterBy === unitOf(spec);
+
+/** A fixed or random effects model under run's unit, its SEs too where both cluster by their own; another as it is. */
+export function underUnit(spec: ModelSpec, run: ModelSpec): ModelSpec {
+  const unit = unitOf(run);
+  if (!('unit' in spec.estimator) || unit === null) return spec;
   const estimator = { ...spec.estimator, unit };
-  return spec.se === 'cluster' ? { ...spec, estimator, clusterBy: unit } : { ...spec, estimator };
+  return byOwnUnit(spec) && byOwnUnit(run) ? { ...spec, estimator, se: 'cluster', clusterBy: unit } : { ...spec, estimator };
 }
 
 /**
@@ -134,8 +137,8 @@ export function startingModel(project: Project, log: LogEntry[], dataset: Datase
   if (!dataset.panel) return pooled ? { estimator: choiceOf(now), se: seChoice(now) } : { estimator: 'ols', se: start };
   const declared = panelAt(log, dataset.meta.hash, run.id);
   if (pooled && !declared) return { estimator: null, se: start };
-  // SEs clustered by the unit follow the declaration; a pooled model clustered by another column keeps the user's.
-  const byUnit = run.spec.se === 'cluster' && (!pooled || loadedColumn(project, dataset, run, run.spec.clusterBy) === declared?.unit);
+  // SEs clustered by the unit follow the declaration; those clustered by another column stay the user's.
+  const byUnit = pooled ? run.spec.se === 'cluster' && loadedColumn(project, dataset, run, run.spec.clusterBy) === declared?.unit : byOwnUnit(run.spec);
   return { estimator: choiceOf(now), se: byUnit ? start : seChoice(now) };
 }
 

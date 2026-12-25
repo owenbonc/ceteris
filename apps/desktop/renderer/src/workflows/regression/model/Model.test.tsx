@@ -1457,10 +1457,35 @@ describe('Model on a declared panel (P2.2)', () => {
     expect(written?.threads[0]?.lockedRunId).toBeNull();
     for (const secret of secrets) expect(page()).not.toContain(secret);
     await waitFor(() => { expect(document.activeElement).toBe(chip()); });
-    // Both offer only classical SEs and SEs clustered by the unit.
+    // Beside Cluster by, both offer only classical SEs and SEs clustered by the unit.
     await userEvent.setup().click(seChip());
     expect((await screen.findAllByRole('menuitemradio')).map((o) => o.textContent)).toEqual(['Clustered by nrAllows the errors of one nr to move together', 'ClassicalAssumes the same error variance in every row']);
-    expect(screen.queryByRole('menuitem', { name: 'Cluster by' })).toBeNull();
+  });
+
+  test('fixed effects SEs cluster by a column above the unit, and a refused column says why and changes nothing (P2-6)', async () => {
+    show(await panel());
+    await choose('Fixed effects');
+    await estimate();
+    const user = userEvent.setup();
+    await user.click(seChip());
+    await user.click(await screen.findByRole('menuitem', { name: 'Cluster by' }));
+    // The unit has its own line above, and the outcome and the regressors are never offered.
+    const by = await screen.findByRole('menu', { name: 'Cluster by' });
+    expect(within(by).getAllByRole('menuitem').map((o) => o.textContent)).toEqual(['d81', 'd82', 'year', 'wage', 'educ', 'exper']);
+    fireEvent.click(within(by).getByRole('menuitem', { name: 'educ' }));
+    await waitFor(() => { expect(runs()).toEqual([['fe', 'cluster', 'nr', 'union'], ['fe', 'cluster', 'educ', 'union']]); });
+    await waitFor(() => { expect(seChip().textContent).toBe('SE: cluster (educ)'); });
+    await user.click(seChip());
+    for (const choice of await screen.findAllByRole('menuitemradio')) expect(choice.getAttribute('aria-checked')).toBe('false');
+    await user.keyboard('{Escape}');
+    await pickSe('Cluster by', 'wage');
+    expect(await screen.findByText(FAILS.message)).toBeTruthy();
+    expect(seChip().textContent).toBe('SE: cluster (educ)');
+    expect(runs()).toHaveLength(2);
+    // The next estimate grows from the run on screen, its SEs included.
+    await add('exper');
+    await user.click(screen.getByRole('button', { name: 'Estimate' }));
+    await waitFor(() => { expect(runs()?.[2]).toEqual(['fe', 'cluster', 'educ', 'union,exper']); });
   });
 
   test('while the equation differs from the run shown, a new estimator waits for Estimate, and the line that says so names it', async () => {

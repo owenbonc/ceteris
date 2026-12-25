@@ -174,8 +174,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const startSe = (choice: Next['estimator']): SeChoice => (choice === null || !runNow || kindOf(choice) === runNow.estimator.kind ? start.se : seStart(dataset));
   const seFor = (to: Next['estimator']): SeChoice => {
     const named = draftSe?.se === 'cluster' ? { se: draftSe.se, clusterBy: columnName(draftSe.clusterBy, dataset.clean) } : (draftSe ?? startSe(to));
-    // Fixed and random effects take classical SEs or SEs clustered by the unit, which is what a panel starts with.
-    return (to === 'fe' || to === 're') && named.se !== 'classical' ? seStart(dataset) : named;
+    // Fixed and random effects take classical or clustered SEs, and a panel starts with the latter.
+    return (to === 'fe' || to === 're') && named.se !== 'classical' && named.se !== 'cluster' ? seStart(dataset) : named;
   };
   const se = seFor(estimator);
   if (!current(line) && !sameValue(line, fresh)) {
@@ -603,11 +603,11 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   };
 
   const specTerms = run?.spec.regressors.filter((t) => !runFocusTerms.has(t)) ?? [];
-  // Never the outcome, a regressor or a log: grouping columns first, then the rest (5.6).
+  // Never the outcome, a regressor or a log, nor the unit, which has its own line: grouping columns first (5.6, P2.2).
   const clusterable = dataset.meta.columns
     .filter((c) => c.kind !== 'log')
     .map((c) => ({ kind: c.kind, name: columnName(c.name, dataset.clean) }))
-    .filter((c) => c.name !== outcome && !(runNow?.regressors ?? terms).includes(c.name));
+    .filter((c) => c.name !== outcome && !(runNow?.regressors ?? terms).includes(c.name) && !(runNow && c.name === unitOf(runNow)));
   const grouping = new Set(['categorical', 'text', 'binary']);
   const clusterColumns: ClusterColumns = {
     grouping: clusterable.filter((c) => grouping.has(c.kind)).map((c) => c.name),

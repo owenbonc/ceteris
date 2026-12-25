@@ -748,10 +748,10 @@ function recipesRead(dataset: Dataset, names: string[]): Record<string, unknown>
  * a recipe's note changes nothing the run reads.
  */
 export function changedSince(project: Project, dataset: Dataset, run: Run, spec: ModelSpec): { equation: boolean; data: boolean } {
-  const { estimator } = specNow(project, dataset, run);
-  if (!('unit' in estimator) || !unitChanged(project, dataset, run)) return snapshotsSince(project, dataset, run, spec);
+  const now = specNow(project, dataset, run);
+  if (unitOf(now) === null || !unitChanged(project, dataset, run)) return snapshotsSince(project, dataset, run, spec);
   // The unit is the dataset's, so a model that only follows its new declaration has the same equation.
-  return { equation: snapshotsSince(project, dataset, run, underUnit(spec, estimator.unit)).equation, data: true };
+  return { equation: snapshotsSince(project, dataset, run, underUnit(spec, now)).equation, data: true };
 }
 
 /** changedSince whatever panel is declared now, since a declaration never changes which model a run is (P2.2). */

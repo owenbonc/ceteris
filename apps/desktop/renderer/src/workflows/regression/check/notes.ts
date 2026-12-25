@@ -1,6 +1,5 @@
 // Check's teaching text (section 10, Detailed only): the notes beside the list and beside each open card. Written for a
 // student meeting each assumption for the first time.
-import type { SeType } from '@ceteris/contracts';
 import { article } from '../../../shell/datasets/logic';
 import { formatCount } from '../../../ui/format';
 import type { CardId, IvCardId, PanelCardId, PanelKind, PanelReasoningId, ReasoningId, Verdicts } from './cards';
@@ -97,7 +96,7 @@ export function cardNotes(card: CardId, tab: ReasoningId, { focus, outcome }: Na
 }
 
 /** The notes beside a fixed or random effects model's card (P2.2). */
-export function panelNotes(card: PanelCardId, tab: PanelReasoningId, { focus, outcome, unit, kind, se }: Names & { unit: string; kind: PanelKind; se: SeType }): Note[] {
+export function panelNotes(card: PanelCardId, tab: PanelReasoningId, { focus, outcome, unit, kind, clusterBy }: Names & { unit: string; kind: PanelKind; clusterBy: string | null }): Note[] {
   const oneUnit = `${article(unit)} ${unit}`;
   switch (card) {
     case 'fe1':
@@ -125,21 +124,21 @@ export function panelNotes(card: PanelCardId, tab: PanelReasoningId, { focus, ou
     case 're5':
       return [
         ['What it assumes', 'The unexplained part of the outcome varies by the same amount in every row.'],
-        se === 'cluster'
-          ? ['Why nothing tests it', `The SEs clustered by ${unit} are right whether it holds or not, so a test would change nothing.`]
+        clusterBy !== null
+          ? ['Why nothing tests it', `The SEs clustered by ${clusterBy} are right whether it holds or not, so a test would change nothing.`]
           : ['Why it matters', `Classical SEs need it, and this model uses them. SEs clustered by ${unit} allow for a failure.`],
       ];
     case 'fe6':
       return [
         ['What it assumes', `${oneUnit.replace(/^a/, 'A')}'s errors in different periods are unrelated.`],
-        ['Why it matters', `They rarely are: a good year is often followed by another. Classical SEs are then too small, and SEs clustered by ${unit} allow for it.`],
+        ['Why it matters', `They rarely are: a good year is often followed by another. Classical SEs are then too small, and SEs clustered by ${clusterBy ?? unit} allow for it.`],
       ];
     case 'fe7':
       return cardNotes('mlr6', 'mlr4-omitted', { focus, outcome });
     case 'hausman':
       return [
         ['What it compares', 'Fixed effects is right whether or not what is fixed about a unit is related to the regressors; random effects only if it is not. If the two estimates differ by more than chance, that assumption is in doubt.'],
-        ['Two tests', `The robust one allows the errors of one ${unit} to move together. The textbook one needs classical SEs to be right, which they rarely are on a panel, so it never sets the status.`],
+        ['Two tests', `The robust one allows the errors of one ${clusterBy ?? unit} to move together. The textbook one needs classical SEs to be right, which they rarely are on a panel, so it never sets the status.`],
         ['Before the lock', 'It shows as a statistic and a p value: whether the estimates differ, never either one or its sign.'],
       ];
     case 'fe4':

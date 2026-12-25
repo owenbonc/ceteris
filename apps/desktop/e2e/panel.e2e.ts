@@ -142,6 +142,34 @@ test('the table ends with the absorbed units, and the fit waits for the lock', a
   await shoot('5-hidden');
 });
 
+test('SEs cluster by a column above nr, and one that changes within it is refused at the top of the equation’s card', async () => {
+  const chip = page.getByRole('button', { name: /^Standard error type/ });
+  const clusterBy = async (name: string) => {
+    await chip.click();
+    await page.getByRole('menuitem', { name: 'Cluster by' }).click();
+    await page.getByRole('menu', { name: 'Cluster by' }).getByRole('menuitem', { name, exact: true }).click();
+  };
+  const sample = page.getByRole('group', { name: 'Sample', exact: true });
+  await chip.click();
+  await page.getByRole('menuitem', { name: 'Cluster by' }).click();
+  await expect(page.getByRole('menu', { name: 'Cluster by' })).toBeVisible();
+  await shoot('5-cluster-menu');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await clusterBy('educ');
+  await expect(chip).toHaveText('SE: cluster (educ)', { timeout: 60_000 });
+  await expect(sample).toContainText(/Clusters − 1 \(df for t\)\s*12/);
+  await clusterBy('south');
+  await expect(page.locator('.eq-card')).toContainText('SEs of fixed and random effects can\'t be clustered by south here, because it changes within nr.', { timeout: 60_000 });
+  await expect(chip).toHaveText('SE: cluster (educ)');
+  await shoot('5-cluster-refused');
+  await chip.click();
+  await page.getByRole('menuitemradio', { name: /^Clustered by nr/ }).click();
+  await expect(chip).toHaveText('SE: cluster (nr)', { timeout: 60_000 });
+  await expect(sample).toContainText(/Units − 1 \(df for t\)\s*544/);
+});
+
 test('the builder opens on the period dummies, all in the file', async () => {
   await press('Build a new variable');
   const builder = page.getByRole('dialog', { name: 'New variable' });

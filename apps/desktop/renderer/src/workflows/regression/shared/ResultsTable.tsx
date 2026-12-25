@@ -124,7 +124,7 @@ function Fit({ run, unit, precision }: { run: RunView; unit: string | null; prec
           ...(panel.belowMost > 0 ? ([[`units with fewer than ${formatCount(most)}`, formatCount(panel.belowMost)]] satisfies Pair[]) : []),
         ] satisfies Pair[])
       : []),
-    [panel && !(run.estimator === 'fe' && run.seType === 'classical') ? 'Units − 1 (df for t)' : 'Residual df', formatCount(run.df)],
+    [!panel || (run.estimator === 'fe' && run.seType === 'classical') ? 'Residual df' : run.seType === 'cluster' && run.clusterBy !== unit ? 'Clusters − 1 (df for t)' : 'Units − 1 (df for t)', formatCount(run.df)],
   ];
   const pairs: Pair[] = [];
   if (run.fit.state !== 'hidden') {
