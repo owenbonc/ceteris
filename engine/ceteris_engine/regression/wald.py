@@ -67,8 +67,7 @@ class Ols(NamedTuple):
     effects: np.ndarray  # y's coefficients on the basis
     residuals: np.ndarray
     leverage: np.ndarray
-    # or "fe" or "re", whose y and x are panel_ols's transform of the data
-    estimator: str = "ols"
+    estimator: str = "ols"  # or "fe" or "re", whose y and x are panel_ols's transform of the data
 
     @property
     def left(self) -> int:
