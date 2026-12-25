@@ -1,8 +1,10 @@
 // The rows the app fills in under the locked model (5.8), each the locked model with one choice changed. The standard
 // rows: the other SE types, cluster-robust once the MLR.2 card names a grouping column, and without the influential
 // points the engine names. Then, the user's own choice, without each control marked debatable in the Bad controls card.
-import type { ModelSpec } from '@ceteris/contracts';
-import { sameValue } from '@ceteris/project';
+import type { Dataset, ModelSpec, Project, Run, Thread, VariableRef } from '@ceteris/contracts';
+import { builtFrom, datasetColumns, frameOf, sameValue, termNames, variableName } from '@ceteris/project';
+import { debatableControls, groupingColumn } from '../check';
+import type { ShownCoef } from '../shared';
 
 export type Alternative = { spec: ModelSpec; standard: boolean };
 
@@ -22,6 +24,32 @@ type Inputs = {
   /** The terms built from a term, the term included. */
   builtFrom: (term: string) => Set<string>;
 };
+
+/** A debatable control's terms in the run's frame: the variable, or every dummy of a set. */
+function controlTerms(ref: VariableRef, clean: Dataset['clean'], recipes: Dataset['terms']): string[] {
+  const name = variableName(ref, clean, recipes);
+  if (name !== null) return [name];
+  const recipe = 'term' in ref ? recipes.find((r) => r.id === ref.term) : undefined;
+  return recipe ? termNames(recipe) : [];
+}
+
+/** What the rows under the locked model are made from; focus: its variable of interest, whose shown coefficient is coef. */
+export function rowInputs(project: Project, thread: Thread, dataset: Dataset, locked: Run, focus: string, coef: ShownCoef | null): Omit<Inputs, 'influential'> {
+  const { clean, terms: recipes } = frameOf(project, dataset, locked);
+  const built = datasetColumns(dataset, clean);
+  return {
+    main: locked.spec,
+    hc3Shown: coef?.hc3 !== undefined,
+    grouping: groupingColumn(thread.cards),
+    debatable: debatableControls(thread.cards).map((ref) => controlTerms(ref, clean, recipes)),
+    focusTerms: builtFrom(focus, recipes, built),
+    builtFrom: (term) => builtFrom(term, recipes, built),
+  };
+}
+
+/** Whether the app would still fill the row in: its grouping column may have been cleared since, its control unmarked (5.8). */
+export const stillAsked = (inputs: Omit<Inputs, 'influential'>, spec: ModelSpec): boolean =>
+  automaticRows({ ...inputs, influential: spec.excludeRows ?? [] }, []).some((row) => sameValue(row.spec, spec));
 
 /** The rows to fill in, those already rows (taken) left out. */
 export function automaticRows(inputs: Inputs, taken: ModelSpec[]): Alternative[] {

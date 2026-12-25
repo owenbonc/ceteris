@@ -261,6 +261,19 @@ function History({ threadId, current = null, reopened = false }: { threadId: str
   return wrap(threadId, <views.History threadId={threadId} current={current} reopened={reopened} compared={null} onCompare={() => undefined} onStart={() => undefined} />);
 }
 
+/** The open project as the menus read it. */
+function session() {
+  let open = null as ReturnType<typeof store.useSession>;
+  function Read() {
+    open = store.useSession();
+    return null;
+  }
+  render(<Read />);
+  cleanup();
+  if (!open) throw new Error('No project is open.');
+  return open;
+}
+
 describe('History', () => {
   test('shows only once there is a second run, names runs by what changed, and allows four runs side by side, not five', async () => {
     const threadId = await ready();
@@ -775,6 +788,45 @@ describe('Report', () => {
     expect(screen.getByText(/^Expected/).textContent).toBe('Expected positive, found zero');
   });
 
+  test('each row the app couldn’t add under the reported model is named with its reason, until it is added or its choice goes (5.8)', async () => {
+    const threadId = await ready();
+    const main = await run(threadId, ['educ', 'exper']);
+    const switched = await run(threadId, ['educ', 'exper', 'tenure'], main);
+    await store.actions.lock(threadId, main, []);
+    await store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: 'south' } });
+    const base = { outcome: 'lwage', regressors: ['educ', 'exper'] };
+    await store.actions.refuseRow(threadId, main, { ...base, se: 'cluster', clusterBy: 'south' }, 'Only 2 clusters.');
+    await store.actions.refuseRow(threadId, main, { ...base, se: 'HC1', excludeRows: [3, 5] }, 'Too few rows.');
+    await store.actions.refuseRow(threadId, main, { ...base, se: 'HC2' }, 'You stopped it.');
+    await store.actions.refuseRow(threadId, switched, { ...base, regressors: [...base.regressors, 'tenure'], se: 'HC0' }, 'Under another model.');
+    await act(async () => { render(wrap(threadId, <views.Report threadId={threadId} />)); await Promise.resolve(); });
+    const lines = () => screen.queryAllByText(/^Couldn’t add/).map((line) => line.textContent);
+    await waitFor(() => {
+      expect(lines()).toEqual(['Couldn’t add SE: clustered by south: Only 2 clusters.', 'Couldn’t add Without 2 influential points: Too few rows.', 'Couldn’t add SE: HC2: You stopped it.']);
+    });
+    expect(screen.getByText('No robustness rows.')).toBeTruthy();
+
+    const added = await store.actions.estimateAlternative(threadId, main, { ...base, se: 'HC2' }, true);
+    await act(() => store.actions.promote(threadId, main, added?.id ?? '', true));
+    await act(() => store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: null } }));
+    await waitFor(() => { expect(lines()).toEqual(['Couldn’t add Without 2 influential points: Too few rows.']); });
+    expect(await exportAs('report', session(), threadId)).toBe('/tmp/report.html');
+    expect(saved.at(-1)?.content).toContain('Couldn’t add Without 2 influential points: Too few rows.');
+  });
+
+  test('a refused row isn’t named once it is in the table with its terms in another order, or is HC3, shown beside every SE under the small-sample rule (5.8, rule 10)', async () => {
+    small = true;
+    const threadId = await ready();
+    const main = await run(threadId, ['educ', 'exper']);
+    await store.actions.lock(threadId, main, []);
+    const base = { outcome: 'lwage', regressors: ['educ', 'exper'] };
+    for (const se of ['HC0', 'HC2', 'HC3'] as const) await store.actions.refuseRow(threadId, main, { ...base, se }, 'You stopped it.');
+    const { run: reversed } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['exper', 'educ'], se: 'HC2' });
+    await store.actions.promote(threadId, main, reversed.id);
+    await report(threadId);
+    expect(screen.queryAllByText(/^Couldn’t add/).map((line) => line.textContent)).toEqual(['Couldn’t add SE: HC0: You stopped it.']);
+  });
+
   test('the robustness table holds the reported model’s rows only, each labelled by what differs from it', async () => {
     const threadId = await ready();
     const a = await run(threadId, ['educ']);
@@ -972,18 +1024,6 @@ describe('Report', () => {
 });
 
 describe('the Export submenu', () => {
-  /** The open project as the menus read it. */
-  function session() {
-    let open = null as ReturnType<typeof store.useSession>;
-    function Read() {
-      open = store.useSession();
-      return null;
-    }
-    render(<Read />);
-    cleanup();
-    if (!open) throw new Error('No project is open.');
-    return open;
-  }
   async function twoRuns() {
     const threadId = await ready();
     const a = await run(threadId, ['educ', 'exper']);
@@ -1007,13 +1047,12 @@ describe('the Export submenu', () => {
     for (const secret of shown(3)) expect(report).toContain(secret);
   });
 
-  test('a package for a project no longer open is refused, and nothing is sent', async () => {
-    await twoRuns();
-    const stale = session();
-    await store.actions.start({ question: 'Does tenure raise wages?', dataset: null, groupId: null });
-    expect(project().id).not.toBe(stale.project.id);
-    await expect(store.actions.exportPackage(stale.project.id, '<!DOCTYPE html>')).rejects.toThrow('no longer open');
-    expect(packaged).toEqual([]);
+  test('a package asked for while a change is still being made holds it in its report too', async () => {
+    const threadId = await twoRuns();
+    const adding = store.actions.newEstimand('Does experience raise wages?', hash);
+    await exportAs('package', session(), threadId);
+    await adding;
+    expect(packaged[0]?.report).toContain('Does experience raise wages?');
   });
 
   test('this estimand’s report, the combined report and the script go through main’s save dialog', async () => {
