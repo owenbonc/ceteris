@@ -866,8 +866,17 @@ describe('a model’s instruments are part of the model (P2.3, P2.5)', () => {
     expect(runName(project, project.runs[1] as Run)).toBe('Estimator: 2SLS; + instruments: tenure, female');
     expect(named(iv(['tenure', 'female', 'married']))).toBe('+ instrument: married');
     expect(named(iv(['married', 'female']))).toBe('+ instrument: married; Without instrument: tenure');
-    expect(named(spec(['educ', 'exper']))).toBe('Estimator: pooled OLS');
+    expect(named(spec(['educ', 'exper']))).toBe('Estimator: OLS');
     expect(named(iv(['tenure', 'female'], { estimator: { kind: '2sls', endogenous: 'exper', instruments: ['tenure', 'female'] } }))).toBe('Instruments for exper');
+  });
+
+  it('names a run by an instrument whose recipe changed', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const squared = (power: 2 | 3): TermRecipe[] => [{ id: 'r1', name: 'tenursq', kind: 'power', inputs: ['tenure'], params: { power } }];
+    story.apply(record(story, run('A', [], { spec: iv(['tenursq']) }), 526, [], squared(2)));
+    const cubed = run('B', [], { spec: iv(['tenursq']), parentId: 'A', recipeHash: hash('e') });
+    story.apply(record(story, cubed, 526, [], squared(3)));
+    expect(runName(story.project, cubed)).toBe('Recipe changed: tenursq');
   });
 
   it('reads the instruments and the endogenous regressor under today’s names, and counts a Rename of either as a data change', () => {

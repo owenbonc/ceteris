@@ -24,7 +24,7 @@ import {
   type VariableRef,
 } from '@ceteris/contracts';
 import { appMade } from './history';
-import { ESTIMATORS, underUnit, unitChanged, unitOf } from './panel';
+import { estimatorName, underUnit, unitChanged, unitOf } from './panel';
 import { datasetOf, sameValue, unchanged, updateDataset, type Change } from './project';
 import { columnName, frameOf, refOf, sameRef, specNow, termNames } from './variables';
 
@@ -32,7 +32,7 @@ export { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, hiddenFr
 export { datasetOf, sameValue, type Change } from './project';
 export {
   DraftRefusedError,
-  ESTIMATORS,
+  estimatorName,
   draftOf,
   panelNow,
   panelOf,
@@ -692,7 +692,7 @@ export function runName(project: Project, run: Run): string {
     removed.length > 0 && `Without ${removed.join(', ')}`,
     dropped.length > 0 && `Without ${plural(dropped.length, 'influential point')}`,
     restored.length > 0 && `With ${plural(restored.length, 'point')} back`,
-    !sameKind && `Estimator: ${ESTIMATORS[now.estimator.kind]}`,
+    !sameKind && `Estimator: ${estimatorName(now.estimator.kind, then.estimator.kind)}`,
     ivNow !== null && ivThen !== null && ivNow.endogenous !== ivThen.endogenous && `Instruments for ${ivNow.endogenous}`,
     ivNow !== null && gained.length > 0 && `+ ${gained.length === 1 ? 'instrument' : 'instruments'}: ${gained.join(', ')}`,
     ivNow !== null && lost.length > 0 && `Without ${lost.length === 1 ? 'instrument' : 'instruments'}: ${lost.join(', ')}`,

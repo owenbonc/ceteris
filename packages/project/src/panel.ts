@@ -92,7 +92,9 @@ export function setPanel(project: Project, { dataset, panel, now }: { dataset: s
   return { project: updateDataset(project, dataset, (d) => ({ ...d, panel })), entries: [{ type: 'panelChange', at: now, dataset, panel }] };
 }
 
-export const ESTIMATORS: Record<Estimator['kind'], string> = { ols: 'pooled OLS', fe: 'fixed effects', re: 'random effects', '2sls': '2SLS' };
+const ESTIMATORS: Record<Estimator['kind'], string> = { ols: 'pooled OLS', fe: 'fixed effects', re: 'random effects', '2sls': '2SLS' };
+/** An estimator's name beside a run under the other one: OLS is pooled only as against a panel's estimators (P2.3). */
+export const estimatorName = (kind: Estimator['kind'], other: Estimator['kind']) => (kind === 'ols' && other === '2sls' ? 'OLS' : ESTIMATORS[kind]);
 export const unitOf = ({ estimator }: ModelSpec) => ('unit' in estimator ? estimator.unit : null);
 const choiceOf = ({ estimator }: ModelSpec): EstimatorChoice => (estimator.kind === '2sls' ? estimator : estimator.kind);
 const seChoice = (spec: ModelSpec): SeChoice => (spec.se === 'cluster' ? { se: spec.se, clusterBy: spec.clusterBy } : { se: spec.se });
