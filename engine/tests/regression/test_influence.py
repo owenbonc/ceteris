@@ -352,8 +352,7 @@ def test_a_corrected_fits_coefficient_is_the_exact_one_beside_a_copy_a_hundred_b
     """The fit's own is a hundred-thousandth off: what turns the basis has to turn the triangle too."""
     y, x = thirteen_rows()
     fit = ols(y, np.column_stack([np.ones(13), x]), "classical", None)
-    corrected, _ = wald.corrected(fit, y, 0)
-    estimate = combined(corrected, np.eye(1, 3, k=1))[0][0]
+    estimate = combined(wald.corrected(fit, y, 1), np.eye(1, 3, k=1))[0][0]
     assert estimate == pytest.approx(float(exact(y, x)[0].estimates()[0]), rel=1e-9)
 
 
@@ -526,7 +525,6 @@ def corrected(monkeypatch) -> list[int]:
 
     product = wald.missed
     monkeypatch.setattr("ceteris_engine.regression.wald.missed", missed)
-    monkeypatch.setattr("ceteris_engine.regression.diagnose.missed", missed)
     return rows
 
 

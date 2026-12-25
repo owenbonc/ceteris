@@ -523,24 +523,63 @@ def test_a_tiny_r_squared_is_the_exact_one():
     assert result["r2"] == pytest.approx(r2, rel=1e-6, abs=0)
 
 
-def test_beside_near_copies_listed_after_it_a_slope_far_from_the_exact_one_has_no_se():
-    """A regressor before a pair of near copies it is correlated with: solving for its slope goes through the pair's,
-    which are in the hundreds of trillions, and it comes out more than one of its exact standard errors off.
-    R-squared doesn't rest on the slopes."""
-    for seed in range(30, 36):
-        z, b, gap, noise = np.round(np.random.default_rng(seed).normal(size=(4, 100)) * 1024) / 1024
-        x = np.column_stack([z, z + b, z + b + 2.0**-40 * gap])
-        design = Design("", z + x[:, 1] + 100 * gap + noise / 8, x, np.arange(100), np.eye(4), np.zeros(4), 1.0)
+def beside_copies(seed: int, pairs: int) -> Design:
+    """A regressor before one or two pairs of near copies it is correlated with, and an outcome that follows what sets
+    the copies apart, so that their slopes are in the trillions. Tested: every slope, then the sum of each pair's."""
+    z, *draws = np.round(np.random.default_rng(seed).normal(size=(2 + 2 * pairs, 100)) * 1024) / 1024
+    x, y = [z], z + draws.pop() * 2.0**-15
+    for b, gap in zip(draws[::2], draws[1::2], strict=True):
+        x += [z + b, z + b + 2.0**-38 * gap]
+        y = y + z + b + 4 * gap
+    sums = [[0, 0, *(1.0 * (place // 2 == pair) for place in range(2 * pairs))] for pair in range(pairs)]
+    k = 2 * pairs + 1
+    rows = np.vstack([np.eye(k, k + 1, k=1), sums])
+    return Design("copies", y, np.column_stack(x), np.arange(100), rows, np.zeros(len(rows)), 1.0)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("pairs", [1, 2])
+def test_a_slope_listed_before_near_copies_is_the_exact_one_though_it_has_no_se(script, name, pairs):
+    """Solving for it goes through the copies' slopes, so rounding what sets the copies apart puts it many of its exact
+    standard errors off; so does, with two pairs, the square of the rounding that one exact product leaves."""
+    for seed in range(12):
+        design = beside_copies(seed, pairs)
         frame, regressors = framed(design)
         exact = Exact(design)
+        estimates, k = exact.estimates().astype(float), len(regressors)
         errors = exact.variances("classical").astype(float) ** 0.5
-        for se in ["classical", "HC1"]:
-            result = estimate(frame, spec(regressors, se), focus="x0", small_sample=False, recipes=[], columns={})
-            assert 1 - result["r2"] == pytest.approx(float(1 - exact.r2()), rel=TOLERANCE)
-            for coef, estimated_exactly, error in zip(
-                result["coefs"], exact.estimates().astype(float), errors, strict=True
-            ):
-                assert "unavailable" in coef or abs(coef["estimate"] - estimated_exactly) <= TOLERANCE * error
+        if name == "script":
+            run = script["fit"](frame, "y", regressors, "HC1")
+            coefs, model = script["estimate"](run, "x0", "level", [])["coefs"], run.model
+        else:
+            model = fit(frame, spec(regressors, "HC1"), small_sample=False).model
+            result = estimate(frame, spec(regressors, "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+            coefs = result["coefs"]
+        assert all("unavailable" in coef for coef in coefs)
+        off = np.array([coef["estimate"] for coef in coefs[1:]]) - estimates[:k]
+        assert (np.abs(off) <= TOLERANCE * errors[:k]).all(), (seed, off / errors[:k])
+        sums, ses, _ = (script["combined"] if name == "script" else combined)(
+            model._replace(se="classical"), design.restrictions[k:]
+        )
+        assert (np.abs(sums - estimates[k:]) <= TOLERANCE * errors[k:]).all(), (seed, sums, estimates[k:])
+        assert ses == pytest.approx(errors[k:], rel=TOLERANCE)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_slope_of_exactly_zero_listed_before_near_copies_is_given_as_zero(script, name):
+    """Each row twice, as far above what the copies alone give it as below."""
+    regressors = ["x0", "x1", "x2"]
+    for seed in range(12):
+        z, b, gap = np.round(np.random.default_rng(seed).normal(size=(3, 50)) * 1024) / 1024
+        errors = np.random.default_rng(seed).integers(1, 8, 50) * 0.25
+        x, fitted = np.column_stack([z, z + b, z + b + 2.0**-38 * gap]), z + b + 1024 * gap
+        frame = pd.DataFrame(np.tile(x, (2, 1)), columns=regressors)
+        frame["y"] = np.concatenate([fitted + errors, fitted - errors])
+        if name == "script":
+            result = script["estimate"](script["fit"](frame, "y", regressors, "HC1"), "x0", "level", [])
+        else:
+            result = estimate(frame, spec(regressors, "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+        assert result["coefs"][1]["estimate"] == 0
 
 
 def test_r_squared_on_a_million_rows_of_a_raw_years_cubic_is_the_exact_one():
