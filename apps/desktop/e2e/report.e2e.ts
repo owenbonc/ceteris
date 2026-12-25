@@ -73,7 +73,7 @@ async function seed(file: string, small = false): Promise<void> {
   const names = new TextDecoder().decode(bytes).split('\n')[0]?.trim().split(',') ?? [];
   const numeric = new Set(['y', 'x', 'z', 'wage', 'educ', 'exper', 'tenure', 'numdep', 'expersq', 'tenursq']);
   const columns = names.map((name): ColumnMeta => (name === 'lwage' ? { name, kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } } : { name, kind: numeric.has(name) ? 'numeric' : 'binary' }));
-  const created = createProject({ id: small ? 'report-small' : 'report-e2e', name: 'Returns to education', track: 'data-first', now: at(0) });
+  const created = createProject({ id: small ? 'report-small' : 'report-e2e', name: small ? 'Small sample' : 'Returns to education', track: 'data-first', now: at(0) });
   const added = addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows, hash, columns }, clean: small ? [] : [{ id: 'long', enabled: true, kind: 'rename', params: { from: 'tenursq', to: LONG } }], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
   const asked = newEstimand(added.project, { threadId: 't1', text: question, dataset: hash, now: at(2) });
   const estimand = { text: question, outcome: { column: small ? 'y' : 'lwage' }, focus: { column: small ? 'x' : 'educ' }, unit: 'person', reading: 'causal' as const, expected: { sign: '+' as const, at: at(3) } };
