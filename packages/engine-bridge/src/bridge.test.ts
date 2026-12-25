@@ -109,8 +109,7 @@ function makeProject(runs: Run[], { focus = { column: 'educ' }, smallSample = tr
 const secretTerms = new Set([...builtFromEduc, 'schooling', 'sales', 'lsales', 'lsales_roe', 'lsalessq', 'revenue', 'lrevenue', 'lrevenue_roe', 'age', 'agesq', 'agebin', 'binsq']);
 let serial = 1000;
 const secret = () => serial++ + 0.5;
-const coef = (term: string, i: number): Coef => {
-  const n = secretTerms.has(term) ? secret : () => i + 0.5;
+const coefWith = (term: string, i: number, n: () => number): Coef => {
   return {
     term,
     estimate: n(),
@@ -124,6 +123,9 @@ const coef = (term: string, i: number): Coef => {
     conclusion: { significant: true, borderline: false },
   };
 };
+const shownCoef = (term: string, i: number) => coefWith(term, i, () => i + 0.5);
+const secretCoef = (term: string, i: number) => coefWith(term, i, secret);
+const coef = (term: string, i: number) => (secretTerms.has(term) ? secretCoef : shownCoef)(term, i);
 const testResult = (test: TestResult['test'], terms?: string[]): Result<'runTest'> => ({
   test,
   statistic: secret(),
@@ -151,6 +153,7 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
   const releases: string[][] = [];
   const helperRecipes: Record<string, ColumnRecipe>[] = [];
   const estimateRecipes: Record<string, ColumnRecipe>[] = [];
+  const recordedRecipes: Payload<'estimate'>['recorded'][] = [];
   const gates = new Map<RequestType, Promise<undefined>>();
   const handlers: { [T in RequestType]?: (payload: Payload<T>) => Result<T> } = {
     builtFromFocus: ({ focus, released }) => {
@@ -159,9 +162,13 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
       const found = Object.entries(built).flatMap(([name, inputs]) => (!focus.includes(name) && inputs.some((input) => focus.includes(input)) ? [name] : []));
       return { built: found.filter((name) => !released.includes(name)), releasable: found };
     },
-    estimate: ({ spec, focus, smallSample, recipes }): EstimateResult => {
+    estimate: ({ spec, focus, smallSample, recipes, recorded }): EstimateResult => {
+      const { estimator } = spec;
+      const instruments = estimator.kind === '2sls' ? estimator.instruments : null;
+      const onInstruments = instruments && ['const', ...spec.regressors.filter((term) => estimator.kind !== '2sls' || term !== estimator.endogenous), ...instruments];
       focuses.push(focus);
       estimateRecipes.push(recipes);
+      recordedRecipes.push(recorded);
       return {
         estimator: spec.estimator.kind,
         n: 200,
@@ -170,11 +177,15 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
         coefs: ['const', ...spec.regressors].map(coef),
         binary: [],
         ...(focus === 'educ_female' && { gap: { term: 'educ_female', of: 'female', at: 'educ' } }),
-        r2: secret(),
+        ...(!instruments && { r2: secret() }),
         ...(spec.estimator.kind === 'ols' && { adjR2: secret() }),
         f: noF ?? { stat: secret(), p: secret(), df: [2, 520], robust: true, classical: { statistic: secret(), p: secret() }, hc3: { statistic: secret(), p: secret() } },
         seType: spec.se,
-        ...(spec.estimator.kind !== 'ols' && {
+        ...(onInstruments && {
+          firstStage: { coefs: onInstruments.map(shownCoef), f: { stat: 55.4, p: 0.001, df: [2, 423], classical: { statistic: 55.4, p: 0.001 } }, partialR2: 0.2, weak: false },
+          reducedForm: { coefs: onInstruments.map(secretCoef), f: { stat: secret(), p: secret(), df: [2, 423], classical: { statistic: secret(), p: secret() } } },
+        }),
+        ...((spec.estimator.kind === 'fe' || spec.estimator.kind === 're') && {
           panel: {
             units: 25,
             rowsPerUnit: [7, 8, 9],
@@ -222,6 +233,7 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
     releases,
     helperRecipes,
     estimateRecipes,
+    recordedRecipes,
     /** Holds the next answers of this type until the returned function is called. */
     gate(type: RequestType): () => void {
       const { promise, resolve } = Promise.withResolvers<undefined>();
@@ -444,6 +456,66 @@ describe('a fixed or random effects model (P2.2)', () => {
     for (const x of [view.statistic, view.p, view.textbook.statistic, view.textbook.p]) expect(x).toBeGreaterThan(1000);
     expect((await bridge.test(project, 'A', joint(['educ']))).state).toBe('withheld');
     expect(looks).toEqual([]);
+  });
+});
+
+describe('a 2SLS model (P2.3)', () => {
+  const iv = (id: string, change: SpecChange = {}) =>
+    makeRun(id, { spec: { regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['motheduc', 'fatheduc'] }, ...change } });
+  const terms = ['const', 'exper', 'motheduc', 'fatheduc'];
+
+  it('shows the first stage before the look, and that there is a reduced form only through reveal, its F included (rule 5, P2-16)', async () => {
+    const { bridge, looks, records } = setup();
+    const project = makeProject([iv('A')]);
+    const view = await bridge.estimate(project, 'A');
+    expect(leaks(view)).toEqual([]);
+    expect(view).toMatchObject({ visibility: 'hidden', estimator: '2sls', fit: { state: 'hidden' } });
+    expect(states(view)).toEqual({ const: 'shown', educ: 'hidden', exper: 'shown' });
+    const full = records[0]?.[1].result;
+    expect(view.firstStage).toEqual(full?.firstStage);
+    expect(view.firstStage?.coefs.map((c) => c.term)).toEqual(terms);
+    expect(view).not.toHaveProperty('reducedForm');
+    expect(looks).toEqual([]);
+
+    const shown = await bridge.reveal('A');
+    expect(shown.reducedForm).toEqual(full?.reducedForm);
+    expect(shown.reducedForm?.coefs.map((c) => c.term)).toEqual(terms);
+    expect(shown.fit).toEqual({ state: 'shown', f: full?.f });
+  });
+
+  it('keeps the reduced form back where only the estimate shows, after a look under another SE type, and from a run with other instruments', async () => {
+    const { bridge } = setup();
+    const project = makeProject([iv('A'), iv('B', { se: 'classical' }), iv('C', { estimator: { kind: '2sls', endogenous: 'educ', instruments: ['motheduc'] } })]);
+    await bridge.estimate(project, 'A');
+    await bridge.reveal('A');
+    const sameModel = await bridge.estimate(project, 'B');
+    expect(sameModel.visibility).toBe('estimate');
+    expect(sameModel.firstStage).toBeDefined();
+    expect(sameModel).not.toHaveProperty('reducedForm');
+    const fewer = await bridge.estimate(project, 'C');
+    expect(fewer.visibility).toBe('hidden');
+    expect(leaks(fewer)).toEqual([]);
+    expect(leaks(await bridge.test(project, 'C', joint(['educ'])))).toEqual([]);
+  });
+
+  it('shows both tests of the instruments before the look: they have no sign and name no coefficient', async () => {
+    const { bridge, looks } = setup();
+    const project = makeProject([iv('A')]);
+    for (const kind of ['overid', 'endogeneity'] as const) expect(await bridge.test(project, 'A', { kind })).toMatchObject({ state: 'shown', test: kind });
+    expect(looks).toEqual([]);
+  });
+
+  it('sends the engine every recipe the loaded columns have or had, under the run’s names, with a 2SLS model alone', async () => {
+    const { bridge, engine } = setup();
+    const toPay: CleanBlock = { id: 'b9', enabled: true, kind: 'rename', params: { from: 'wage', to: 'pay' } };
+    const project = makeProject([iv('A', {}), makeRun('B')].map((run) => ({ ...run, pipelineHash: hash('h') })), {
+      columns: [{ name: 'lwage', kind: 'log', recipe: logOf('wage') }, { name: 'hours', kind: 'numeric' }],
+      recipeHistory: [{ column: 'hours', recipe: { kind: 'other', inputs: ['wage', 'tenure'], params: {} } }],
+      pipelines: { [hash('h')]: [toPay] },
+    });
+    await bridge.estimate(project, 'A');
+    await bridge.estimate(project, 'B');
+    expect(engine.recordedRecipes).toEqual([[{ name: 'lwage', inputs: ['pay'] }, { name: 'hours', inputs: ['pay', 'tenure'] }], undefined]);
   });
 });
 

@@ -753,6 +753,49 @@ describe('the engine in Pyodide', () => {
     expect(looks).toEqual(['A', 'B']);
   });
 
+  it('gives MROZ’s and CARD’s 2SLS the native numbers, to a relative 1e-8, through a bridge that holds the reduced form until reveal (P2.3, P2-15, P2-16)', async () => {
+    const at = '2026-12-25T00:00:00.000Z';
+    const engineClient = client(noRestore);
+    const card = ['exper', 'expersq', 'black', 'smsa', 'south', 'smsa66', ...[2, 3, 4, 5, 6, 7, 8, 9].map((i) => `reg66${String(i)}`)];
+    // What the engine gives natively, where pytest checks it: educ's estimate, SE, classical SE and p, the overall F, the first stage's F and partial R-squared, the reduced form's F, and the overidentification and endogeneity statistics.
+    const samples = [
+      { name: 'mroz', controls: ['exper', 'expersq'], instruments: ['motheduc', 'fatheduc', 'huseduc'], weak: false, native: [0.08039175905502068, 0.021703300657183944, 0.02177397056521017, 0.00024017639235378597, 9.191545155403789, 106.62279716499421, 0.4257587223998478, 4.530980117408461, 1.0421329662593593, 3.21770465890383] },
+      { name: 'card', controls: card, instruments: ['nearc2', 'nearc4'], weak: true, native: [0.1570593700242594, 0.052552555713074676, 0.05257824168154602, 0.0028252269144318533, 51.37350602141283, 8.318974740665146, 0.0052466977764312524, 5.284712731591651, 1.2689109340162905, 2.9611285359868367] },
+    ] as const;
+    for (const { name, controls, instruments, weak, native } of samples) {
+      const { meta } = await engineClient.request('loadSample', { name });
+      const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+      let project = createProject({ id: 'p', name: 'Returns to education', track: 'data-first', now: at });
+      project = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at }).project;
+      project = newEstimand(project, { threadId: 't', text: 'Does education raise wages?', dataset: meta.hash, now: at }).project;
+      project = editEstimand(project, { threadId: 't', estimand: { text: 'Does education raise wages?', outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal', expected: null }, now: at }).project;
+      const add = (id: string, own: string[]) => {
+        const spec = { outcome: 'lwage', regressors: ['educ', ...controls], estimator: { kind: '2sls' as const, endogenous: 'educ', instruments: own }, se: 'HC1' as const };
+        project = recordRun(project, { run: { id, threadId: 't', createdAt: at, spec, pipelineHash, recipeHash, tests: [] }, clean: [], terms: [], n: meta.rows, now: at }).project;
+      };
+      add('A', [...instruments]);
+      add('B', ['wage']);
+      const bridge = new Bridge({ engine: engineClient, appendLook: () => Promise.resolve(), record: () => Promise.resolve() });
+      const hidden = await bridge.estimate(project, 'A');
+      expect(hidden).toMatchObject({ visibility: 'hidden', fit: { state: 'hidden' }, firstStage: { weak } });
+      expect(hidden).not.toHaveProperty('reducedForm');
+      expect(hidden.coefs.find((c) => c.term === 'educ')).not.toHaveProperty('estimate');
+      const statistic = async (kind: 'overid' | 'endogeneity') => {
+        const test = await bridge.test(project, 'A', { kind });
+        return 'statistic' in test ? test.statistic : NaN;
+      };
+      const tests = [await statistic('overid'), await statistic('endogeneity')];
+      const { coefs, fit, firstStage, reducedForm } = await bridge.reveal('A');
+      const educ = coefs.find((c) => c.term === 'educ');
+      if (educ?.state !== 'shown' || !('se' in educ) || fit.state !== 'shown' || !('stat' in fit.f)) throw new Error('expected every number');
+      if (!firstStage || !('stat' in firstStage.f) || !reducedForm || !('stat' in reducedForm.f)) throw new Error('expected both Fs');
+      const numbers = [educ.estimate, educ.se, educ.classicalSe, educ.p, fit.f.stat, firstStage.f.stat, firstStage.partialR2, reducedForm.f.stat, ...tests];
+      numbers.forEach((number, i) => { expect(Math.abs(Number(number) / (native[i] ?? NaN) - 1)).toBeLessThan(1e-8); });
+      expect(numbers).toHaveLength(native.length);
+      await expect(bridge.estimate(project, 'B')).rejects.toMatchObject({ failure: { kind: 'bad-instrument', terms: ['wage'], message: expect.stringContaining('lwage is the log of wage') as string } });
+    }
+  });
+
   it('suggests WAGEPAN’s panel and describes it (P2.2)', async () => {
     const engineClient = client(noRestore);
     const { meta } = await engineClient.request('loadSample', { name: 'wagepan' });
