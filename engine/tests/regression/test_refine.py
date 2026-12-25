@@ -338,9 +338,18 @@ def test_a_weight_in_a_small_regressors_units_sets_two_restrictions_apart(far_ap
 
 
 def test_restrictions_that_differ_only_in_the_last_digits_of_their_numbers_dont_differ(far_apart):
-    """In doubles seven times 2.3 and 2.7 miss 16.1 and 18.9, by far more than b's coefficient."""
-    typed = together(far_apart, ([("a", 2.3)], 2.7), ([("a", 16.1), ("b", 1)], 18.9))["statistic"]
-    close(typed, together(far_apart, ([("a", 2.3)], 2.7), ([("b", 1)], 0))["statistic"])
+    """In doubles seven times 2.3 and 2.7 miss 16.1 and 18.9, by next to nothing beside most coefficients and by far
+    more than b's here."""
+    typed, meant = (([("a", 2.3)], 2.7), ([("a", 16.1), ("b", 1)], 18.9)), (([("a", 2.3)], 2.7), ([("b", 1)], 0))
+    # b's SD is 1, then 1e9, where the difference moves the F by 5 parts in a million, then 1e10, where by 50.
+    for shrink in (1e17, 1e8):
+        frame = far_apart.assign(b=far_apart.b / shrink)
+        found, exact = (together(frame, *restrictions)["statistic"] for restrictions in (typed, meant))
+        assert found == pytest.approx(exact, rel=1e-5)
+    for shrink in (1e7, 1):
+        with pytest.raises(EngineError, match="rounding of a decimal, and the F rests on it") as raised:
+            together(far_apart.assign(b=far_apart.b / shrink), *typed)
+        assert raised.value.kind == "no-test"
     for value in (18.9, 5):
         with pytest.raises(EngineError, match="one repeats or contradicts another"):
             together(far_apart, ([("a", 2.3), ("b", 2.7)], 0), ([("a", 16.1), ("b", 18.9)], value))

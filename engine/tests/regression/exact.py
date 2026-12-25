@@ -632,11 +632,12 @@ def few_cluster_designs(each: int) -> Iterator[Design]:
 
 def mixed_designs(each: int) -> Iterator[Design]:
     """Two or three restrictions, each weighing together regressors whose SDs are up to 1e18 apart in the same small
-    whole numbers, and as often as not the constant's coefficient beside regressors far from zero."""
+    whole numbers, and as often as not the constant's coefficient beside regressors far from zero. Their values are
+    zeros, small whole numbers or what the restrictions come to in the fit, which a double rounds."""
     rng = np.random.default_rng(12)
     for _ in range(each):
         n, k = rng.integers(12, 61), rng.integers(2, 5)
-        x = rng.normal(size=(n, k)) * 10.0 ** rng.uniform(-9, 9, k)
+        x = rng.normal(size=(n, k)) * 10.0 ** rng.choice([rng.uniform(-9, 9, k), rng.choice([-9, 9], k)])
         far = rng.random() < 0.5
         x += far * 10.0 ** rng.uniform(0, 9, k) * x.std(axis=0)
         design = _regress(rng, "mixed", x, 1, 0)
@@ -644,4 +645,7 @@ def mixed_designs(each: int) -> Iterator[Design]:
         weights[:, 0] *= far
         if np.linalg.matrix_rank(weights) < len(weights):
             continue
-        yield design._replace(restrictions=weights, values=rng.integers(0, 2) * rng.integers(-3, 4, len(weights)) * 1.0)
+        slopes = np.linalg.pinv((x - x.mean(axis=0)) / x.std(axis=0)) @ design.y / x.std(axis=0)
+        fitted = weights @ np.array([design.y.mean() - x.mean(axis=0) @ slopes, *slopes])
+        values = [np.zeros(len(weights)), rng.integers(-3, 4, len(weights)) * 1.0, fitted][rng.integers(0, 3)]
+        yield design._replace(restrictions=weights, values=values)

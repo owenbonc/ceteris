@@ -21,7 +21,7 @@ from exact import (
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression.estimate import estimate, ols, sample, wald
-from ceteris_engine.regression.wald import Ols, combined, no_f, orthonormal, wald_f
+from ceteris_engine.regression.wald import LAST_DIGITS, Ols, combined, guessed, no_f, orthonormal, wald_f
 
 # Every F given is this close to the exact one, relative, or absolute for an F below 1, but for those of a few rows that
 # vary far more than the rest beside a near copy, which past ENVELOPE are only this close.
@@ -136,30 +136,42 @@ def test_with_few_clusters_every_f_is_the_exact_one_and_given_inside_the_full_en
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_restrictions_that_mix_regressors_of_any_scales_have_the_exact_f(script, name):
-    given, wrong, apart = script if name == "script" else {"ols": ols, "wald_f": wald_f}, [], 0
+def test_restrictions_that_mix_regressors_of_any_scales_have_the_exact_f_unless_it_rests_on_their_last_digits(
+    script, name
+):
+    given = script if name == "script" else {"ols": ols, "wald": wald, "NoTest": EngineError}
+    wrong, apart, seen = [], 0, {"given": 0, "a guess": 0}
     for design in mixed_designs(100):
         exact, sds = Exact(design), design.x.std(axis=0)
         apart += sds.max() > 1e12 * sds.min()
         for se in SE_TYPES:
-            fit = given["ols"](design.y, _exog(design), se, design.groups)
-            f, exact_f = given["wald_f"](fit, design.restrictions, design.values), exact.f(se)
-            if f is None or abs(f - exact_f) > TOLERANCE * max(exact_f, 1):
-                wrong.append((se, f, exact_f, sds, design.restrictions))
-    assert apart > 20
+            fit, exact_f = given["ols"](design.y, _exog(design), se, design.groups), exact.f(se)
+            try:
+                f = given["wald"](fit, design.restrictions, design.values)["statistic"]
+            except given["NoTest"] as refused:
+                assert str(refused) == no_f("digits", se)
+                # Whole numbers this small have no last digits to rest on.
+                assert (design.values % 1).any() and sds.max() > 1e8 * sds.min()
+                seen["a guess"] += 1
+                continue
+            seen["given"] += 1
+            if abs(f - exact_f) > TOLERANCE * max(exact_f, 1):
+                wrong.append((se, f, exact_f, sds, design.restrictions, design.values))
+    assert apart > 40 and min(seen.values()) > 5, (apart, seen)
     assert not wrong, (len(wrong), wrong[:3])
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
 def test_restrictions_that_repeat_one_another_have_no_f(script, name):
-    given = script if name == "script" else {"ols": ols, "wald_f": wald_f}
+    given = script if name == "script" else {"ols": ols, "wald_f": wald_f, "guessed": guessed}
     *x, y = np.random.default_rng(1).normal(size=(4, 40))
     fit = given["ols"](y, np.column_stack([np.ones(40), *x]), "HC1", None)
     assert given["wald_f"](fit, np.array([[0, 1, 0, 0], [0, 3, 0, 0]])) is None
     # The third is seven times the sum of the others, in which the last regressor's weights leave only last digits.
     three = np.array([[0, 2.3, 0, 1.1], [0, 0, 2.9, -1.1], [0, 16.1, 20.3, 0]])
-    assert given["wald_f"](fit, three) is None
-    assert given["wald_f"](fit, three + np.eye(3, 4, k=1) / 1000) is not None
+    assert given["wald_f"](fit, three, None, LAST_DIGITS) is None
+    assert given["guessed"](fit, three, None, given["wald_f"](fit, three))
+    assert given["wald_f"](fit, three + np.eye(3, 4, k=1) / 1000, None, LAST_DIGITS) is not None
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])

@@ -24,6 +24,8 @@ CORRECT = 1e-8
 # With its rounding taken out, a fit's fitted values are off by at most this many of a double's last digits of the
 # outcome's length: 0.5 to 1.5 as measured on up to a million rows, natively and in Pyodide.
 LEFT = 8
+# How far rounding moves a stored value in its last digits, as a share of it.
+LAST_DIGITS = 4 * np.finfo(float).eps
 
 
 def in_blocks(rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -250,11 +252,13 @@ def combined(
 
 
 # shortcut: 300 terms tested together take 0.1 s; skip restrictions that share no term if models grow past that.
-def solved(fit: Ols, restrictions: np.ndarray, values: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+def solved(
+    fit: Ols, restrictions: np.ndarray, values: np.ndarray, digits: float
+) -> tuple[np.ndarray, np.ndarray] | None:
     """That restrictions @ coefficients equal values, solved in exact arithmetic so that each restriction has a
     coefficient no other weighs, the one that counts most in units of the regressors' SDs: in those units, two that mix
-    regressors of very different scales can differ by less than rounding. None when a restriction repeats or
-    contradicts others, or its weights cancel."""
+    regressors of very different scales can differ by less than rounding. What is left of numbers within digits, a
+    share of them, counts as nothing. None when a restriction repeats or contradicts others, or its weights cancel."""
     sizes = np.append(abs(fit.triangle[0, 0]), np.linalg.norm(fit.triangle[1:, 1:], axis=0))
     given = np.column_stack([restrictions, values])
     rows, reach = np.array([[Fraction(v) for v in row] for row in given.tolist()]), np.abs(given)
@@ -267,16 +271,15 @@ def solved(fit: Ols, restrictions: np.ndarray, values: np.ndarray) -> tuple[np.n
                 share = rows[other, own] / rows[i, own]
                 rows[other] -= share * rows[i]
                 reach[other] += float(abs(share)) * reach[i]
-                # A difference within the last digits of the numbers it is made from is none.
-                rows[other, np.abs(rows[other]) <= 4 * np.finfo(float).eps * reach[other]] = Fraction(0)
+                rows[other, np.abs(rows[other]) <= digits * reach[other]] = Fraction(0)
     return rows[:, :-1].astype(float), rows[:, -1].astype(float)
 
 
-def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None) -> float | None:
+def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None, digits: float = 0) -> float | None:
     """The Wald F that restrictions @ coefficients equal values (zeros when None) under fit's SEs, or None when the
-    data can't give it."""
+    data can't give it. digits: as solved takes it."""
     q = len(restrictions)
-    apart = solved(fit, restrictions, np.zeros(q) if values is None else values)
+    apart = solved(fit, restrictions, np.zeros(q) if values is None else values, digits)
     if apart is None:
         return None
     rows, target = apart
@@ -288,6 +291,15 @@ def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None)
     if not sound(fit, turned, smallest):
         return None
     return float((solve_triangular(root, gap, trans="T") ** 2).sum() / correction / q)
+
+
+def guessed(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None, f: float) -> bool:
+    """Whether f, the F of these, moves when what is left of their numbers within their last digits is nothing: a
+    decimal's rounding could then have made it."""
+    if np.count_nonzero(restrictions, axis=0).max() < 2:
+        return False
+    typed = wald_f(fit, restrictions, values, LAST_DIGITS)
+    return typed is None or abs(typed - f) > 1e-5 * max(f, 1)
 
 
 def adds(share: float, rounding: float, nothing: float, enough: float) -> bool | None:
@@ -429,6 +441,12 @@ def lm_statistic(fit: Ols, x: np.ndarray) -> tuple[float | None, str | None]:
 
 def no_f(test: str, se: str) -> str:
     """Why a test has no F under these SEs, for the user."""
+    if test == "digits":
+        return (
+            "Solved together, these restrictions leave a difference between their numbers that is no larger than the "
+            "rounding of a decimal, and the F rests on it, as when one term's scale is many orders of magnitude above "
+            "another's. The F would be a guess."
+        )
     name = "clustered" if se == "cluster" else se
     if test == "reset":
         return (

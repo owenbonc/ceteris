@@ -10,7 +10,7 @@ from scipy import stats
 from .. import EngineError
 from ..contracts import ColumnRecipe, HelperRequest, HelperResult, ModelSpec, TermRecipe, TestRequest, TestResult
 from .estimate import Conclusion, Fit, conclusion, extra_gap, fit, interval, listed, sample, two_sided, wald
-from .wald import Ols, combined, no_se, solved
+from .wald import LAST_DIGITS, Ols, combined, no_se, solved
 
 
 class Weighted(TypedDict):
@@ -71,7 +71,7 @@ def _matrix(f: Fit, restrictions: list[Restriction]) -> tuple[np.ndarray, np.nda
         for part in restriction["combination"]:
             matrix[row, names.index(part["term"])] += part["weight"]
     values = np.array([r["value"] for r in restrictions], dtype=float)
-    if solved(f.classical, matrix, values) is None:
+    if solved(f.classical, matrix, values, LAST_DIGITS) is None:
         raise EngineError(
             "bad-request",
             "These restrictions can't be tested together: one repeats or contradicts another, or its weights cancel.",

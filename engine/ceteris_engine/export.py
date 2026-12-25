@@ -36,6 +36,7 @@ from .regression.wald import (
     adds,
     combined,
     corrected,
+    guessed,
     in_blocks,
     lm_statistic,
     missed,
@@ -56,7 +57,7 @@ from .regression.wald import (
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
 _RULE = [in_blocks, orthonormal, Ols, refined, ols, missed, corrected, settled, scored, sound, combined, solved, wald_f]
-_RULE += [adds, powers_of_fitted, with_powers, white_regressors, lm_statistic, no_f, no_se]
+_RULE += [guessed, adds, powers_of_fitted, with_powers, white_regressors, lm_statistic, no_f, no_se]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
 
@@ -223,6 +224,8 @@ def wald(fit, matrix, values=None, test="joint"):
     f = wald_if_any(fit, matrix, values)
     if f is None:
         raise NoTest(no_f(test, fit.se))
+    if guessed(fit, matrix, values, f["statistic"]):
+        raise NoTest(no_f("digits", fit.se))
     return f
 
 
@@ -406,7 +409,7 @@ def matrix(run, restrictions):
         for term, weight in combination:
             rows[row, names.index(term)] += weight
     values = np.array([value for _, value in restrictions], dtype=float)
-    if solved(run.classical, rows, values) is None:
+    if solved(run.classical, rows, values, LAST_DIGITS) is None:
         raise NoTest(
             "These restrictions can't be tested together: one repeats or contradicts another, or its weights cancel."
         )
@@ -508,7 +511,8 @@ def export_python(project: Project) -> str:
             versions=json.dumps(versions, indent=4),
             rule="\n\n".join(
                 [
-                    f"BLOCK_ROWS = {BLOCK_ROWS}\nCORRECT = {CORRECT}\nLEFT = {LEFT}\nREFIT = {REFIT}\n",
+                    f"BLOCK_ROWS = {BLOCK_ROWS}\nCORRECT = {CORRECT}\nLEFT = {LEFT}\nREFIT = {REFIT}\n"
+                    "LAST_DIGITS = 4 * np.finfo(float).eps\n",
                     *map(inspect.getsource, _RULE),
                 ]
             ).strip(),
