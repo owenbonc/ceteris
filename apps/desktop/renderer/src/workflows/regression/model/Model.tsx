@@ -14,7 +14,7 @@ import { attempt } from '../../../ui/failure';
 import { clock } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
-import { Cut } from '../../../ui/name';
+import { Cut, Sentence } from '../../../ui/name';
 import { ExpandView } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Compare } from '../../../shell/history/Compare';
@@ -33,6 +33,7 @@ import {
   isRestrictionTest,
   levelOf,
   listed,
+  namesOf,
   seName,
   termsOf,
   testsUnderWideTable,
@@ -453,7 +454,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     notice = (
       <CardNote>
         {since.equation && since.data ? 'Equation and data' : since.data ? 'Data' : 'Equation'} changed since Run {number(run)}
-        {since.equation && change && ` (${change})`}. Showing Run {number(run)}.
+        {since.equation && change && <> (<Sentence text={change} names={namesOf(project)} />)</>}. Showing Run {number(run)}.
       </CardNote>
     );
   else if (shown?.visibility === 'estimate')
@@ -477,7 +478,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
         <>
           Results{' '}
           <span className="res-run muted nm" title={`Run ${String(number(run))}: ${runName(project, run)}`}>
-            Run {number(run)}: {runName(project, run)}
+            Run {number(run)}: <Sentence text={runName(project, run)} names={namesOf(project)} />
           </span>
           {run.lookedAt && (
             <span className="res-looked muted tn">
@@ -660,7 +661,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
         <Margin>
           <Teach title="The equation in words">
             {outcome} is explained by {focus}
-            {terms.length > 1 && <>, holding {listed(terms.filter((t) => t !== focus))} fixed</>}, plus an error for everything the equation leaves out.
+            {terms.length > 1 && <>, holding <Sentence text={listed(terms.filter((t) => t !== focus))} names={terms} /> fixed</>}, plus an error for everything the equation leaves out.
             The coefficient on {focus} is its effect with the others held fixed.
           </Teach>
           {!estimated && (
@@ -850,7 +851,7 @@ function EngineFailureNotice({
         )
       }
     >
-      {failure.message}
+      <Sentence text={failure.message} names={terms} />
     </CardNote>
   );
 }

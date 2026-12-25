@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { invoke, launch, openFile, pickVariable, saveTo } from './support';
+import { invoke, launch, openFile, pickVariable, pressNear, saveTo } from './support';
 
 // Untracked: every state of the Estimand page, the builder and the details card at both window sizes (SPEC section 10).
 const shots = path.join(import.meta.dirname, 'screenshots');
@@ -99,6 +99,10 @@ test('combination dummies from female and married name single men as the base gr
   await pickVariable(page, 'married');
   await expect(builder().getByText('Base group: female = 0, married = 0')).toBeVisible({ timeout: 30_000 });
   await expect(builder().getByRole('textbox', { name: 'Name of the dummy for female = 0, married = 1' })).toHaveValue('female0_married1');
+  const radio = builder().getByRole('radio').last();
+  await expect(radio).not.toBeChecked();
+  await pressNear(page, radio);
+  await expect(radio).toBeChecked();
   await shot('builder-dummies');
 });
 
@@ -352,7 +356,7 @@ test('releasing a nested control shows its result before the lock, through the e
   await expect(built.getByRole('listitem').filter({ hasText: 'lspend' }).getByRole('checkbox')).toHaveCount(0);
   const tick = built.getByRole('checkbox', { name: 'Hide size with spend until the lock' });
   await expect(tick).toBeChecked();
-  await tick.click();
+  await pressNear(page, tick);
   await expect(tick).not.toBeChecked();
   await expect(built.getByRole('status')).toHaveText('No others, confirmed');
   await built.scrollIntoViewIfNeeded();

@@ -12,6 +12,7 @@ import { clock, formatCount } from '../../../ui/format';
 import { attempt } from '../../../ui/failure';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
+import { Sentence } from '../../../ui/name';
 import { ExpandView, SidePeek } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { STATUS, StatusLegend, StatusSymbol, type Status } from '../../../ui/status';
@@ -75,6 +76,7 @@ export function Check({ threadId }: { threadId: string }) {
  */
 function MdeRows({ precision, names, digits }: { precision: { mde: RunView['mde']; label: string }; names: MdeNames; digits: Precision }) {
   const { mde } = precision;
+  const say = (text: string) => <Sentence text={text} names={[names.outcome, names.focus, names.outcomeLevel, names.focusLevel, ...('at' in mde ? Object.keys(mde.at ?? {}) : []), ...(names.gap ? [names.gap.of, names.gap.at] : [])]} />;
   // [label, what of it may end in an ellipsis, value, the tooltip's value]: the SE type after a long name always shows.
   const rows: [string, string, string, string?][] =
     'unavailable' in mde
@@ -93,10 +95,10 @@ function MdeRows({ precision, names, digits }: { precision: { mde: RunView['mde'
       {rows.map(([label, kept, value, full = value]) => (
         <div key={label} className="check-mde-row" title={`${label}${kept}: ${full}`}>
           <dt className="muted">
-            <span>{label}</span>
+            <span>{say(label)}</span>
             {kept}
           </dt>
-          <dd>{value}</dd>
+          <dd>{say(value)}</dd>
         </div>
       ))}
     </dl>
@@ -386,7 +388,7 @@ function CheckStep({
                         {CARDS[card].name}
                         {CARDS[card].subtitle && <span className="check-sub">{CARDS[card].subtitle}</span>}
                       </span>
-                      <span className="check-found tn">{found || (view ?? viewFailed ? '' : <Skeleton width={120} />)}</span>
+                      <span className="check-found tn">{found ? <Sentence text={found} names={Object.keys(view?.rowsLost ?? {})} /> : (view ?? viewFailed ? '' : <Skeleton width={120} />)}</span>
                       <Icon name="chev" small />
                     </button>
                   );
@@ -586,7 +588,7 @@ function CheckStep({
           <ul className="check-full pad">
             {ORDER.map((card) => (
               <li key={card}>
-                <b>{CARDS[card].name}</b> <span className="tn">{finding(card, 'full')}</span>
+                <b>{CARDS[card].name}</b> <span className="tn"><Sentence text={finding(card, 'full')} names={Object.keys(view?.rowsLost ?? {})} /></span>
               </li>
             ))}
           </ul>

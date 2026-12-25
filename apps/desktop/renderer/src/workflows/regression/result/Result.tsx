@@ -187,7 +187,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
             title={
               <span className="result-spec">
                 <span className="nm" title={`${outcome} on ${locked.spec.regressors.join(', ')}`}>
-                  {outcome} on {locked.spec.regressors.join(', ')}
+                  <Sentence text={`${outcome} on ${locked.spec.regressors.join(', ')}`} names={[outcome, ...locked.spec.regressors]} />
                 </span>
                 <Chip>{seOf(locked.spec)}</Chip>
                 {label && (
@@ -477,7 +477,7 @@ function Reading({
     <div className="result-read">
       <p className="result-headline">{precision === 'display' ? <ShortNames text={line} names={names} /> : <Sentence text={line} names={names} />}</p>
       {'unavailable' in verdict && <p className="small muted">{verdict.unavailable}</p>}
-      <div className="result-row small">
+      <div className="result-row small" role="group" aria-label={`Estimate on ${focus}`}>
         <CoefTable run={run} focus={focus} only precision={precision} />
       </div>
       <p className="result-flags small">

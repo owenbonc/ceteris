@@ -97,6 +97,16 @@
   flex-direction: column;
 }
 /* The focus row under the reading: the results table's headings and one row, kept tight so the full table keeps its rows. */
+.result-row {
+  overflow-x: auto;
+}
 .result-row .res-table :is(th, td) {
   padding-block: 3px;
+}
+/* At 200% zoom the step is too short to hold a table that scrolls inside it, so the table shows whole. */
+@container work (max-width: 560px) {
+  .result-lower,
+  .result-table {
+    flex: none;
+  }
 }

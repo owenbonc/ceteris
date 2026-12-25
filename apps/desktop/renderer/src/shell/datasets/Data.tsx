@@ -168,7 +168,7 @@ function Variables({ dataset, counts, heldKinds }: { dataset: Dataset; counts: M
   const [search, setSearch] = useState<string | null>(null);
   const columns = dataset.meta.columns.filter((c) => search === null || c.name.toLowerCase().includes(search.toLowerCase()));
   return (
-    <div className="ds-scroll">
+    <div className="ds-scroll" role="group" aria-label="Variables">
       <Table className="ds-vartable">
         <colgroup>
           <col className="ds-col-var" />

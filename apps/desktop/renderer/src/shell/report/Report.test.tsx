@@ -570,6 +570,27 @@ describe('Report', () => {
     expect(changes?.textContent).toContain('Renamed: south → region_south');
   });
 
+  test('right-to-left names keep their order beside a rename’s arrow, a filter’s number and each other, in the report and in History', async () => {
+    const threadId = await ready();
+    const first = await run(threadId, ['educ', 'exper']);
+    await store.actions.lock(threadId, first, []);
+    const rename = (id: string, from: string, to: string) => ({ id, enabled: true, kind: 'rename' as const, params: { from, to } });
+    await store.actions.changeClean(hash, () => [rename('r1', 'exper', 'خبرة'), rename('r2', 'خبرة', 'عمر'), { id: 'f1', enabled: true, kind: 'filter', params: { column: 'عمر', op: '>', value: 0 } }]);
+    const second = await run(threadId, ['educ', 'عمر'], first);
+    const isolated = (part: Element | null | undefined) => [...(part?.querySelectorAll('bdi') ?? [])].map((name) => name.textContent);
+    const history = render(<History threadId={threadId} current={second} />);
+    const name = history.container.querySelector('.hist-name');
+    expect(name?.textContent).toContain('exper → عمر');
+    expect(isolated(name)).toContain('عمر');
+    cleanup();
+    await report(threadId);
+    const changes = screen.getByRole('heading', { name: 'Sample changes after the first look' }).parentElement;
+    const items = [...(changes?.querySelectorAll('li') ?? [])];
+    expect(items.map((li) => li.textContent.split(' · ')[0])).toEqual(['Rename: exper → خبرة', 'Rename: خبرة → عمر', 'Filter: عمر > 0']);
+    expect(items.map(isolated)).toEqual([['خبرة'], ['خبرة', 'عمر'], ['عمر']]);
+    expect(isolated(changes?.querySelector('p.small:last-child'))).toEqual(['خبرة', 'خبرة', 'عمر']);
+  });
+
   test('each release on the Estimand page and each tick back is listed in the report (5.4)', async () => {
     const threadId = await ready();
     await report(threadId);
@@ -812,6 +833,19 @@ describe('Report', () => {
     await waitFor(() => { expect(lines()).toEqual(['Couldn’t add Without 2 influential points: Too few rows.']); });
     expect(await exportAs('report', session(), threadId)).toBe('/tmp/report.html');
     expect(saved.at(-1)?.content).toContain('Couldn’t add Without 2 influential points: Too few rows.');
+  });
+
+  test('a right-to-left name in a row the app couldn’t add is isolated from the reason after it', async () => {
+    const threadId = await ready();
+    await store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'south', to: 'منطقة' } }]);
+    const main = await run(threadId, ['educ', 'exper']);
+    await store.actions.lock(threadId, main, []);
+    await store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: 'منطقة' } });
+    await store.actions.refuseRow(threadId, main, { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'cluster', clusterBy: 'منطقة' }, '2 clusters.');
+    await report(threadId);
+    const line = await screen.findByText(/^Couldn’t add/);
+    expect(line.textContent).toBe('Couldn’t add SE: clustered by منطقة: 2 clusters.');
+    expect([...line.querySelectorAll('bdi')].map((name) => name.textContent)).toEqual(['منطقة']);
   });
 
   test('a refused row isn’t named once it is in the table with its terms in another order, or is HC3, shown beside every SE under the small-sample rule (5.8, rule 10)', async () => {

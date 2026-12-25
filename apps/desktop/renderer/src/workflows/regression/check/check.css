@@ -196,10 +196,12 @@
   min-height: 0;
 }
 /* Zoomed to 200%, the column scrolls before a table is squeezed below its first row. */
-.peek-main > .shrink {
+.peek-main > .shrink,
+.check-x-body > .shrink {
   min-height: calc-size(max-content, min(size, 6rem));
 }
-.peek-main > .check-tables {
+.peek-main > .check-tables,
+.check-x-body > .check-tables {
   min-height: calc-size(max-content, min(size, 8rem));
 }
 /* MLR.3's two tables: the longer gives way first, down to a few lines, and only then the shorter. */
@@ -411,7 +413,7 @@
   vector-effect: non-scaling-stroke;
 }
 
-/* the expanded view: padded, never scrolling as a whole; MLR.3 opens wide, its two tables side by side */
+/* the expanded view: padded; MLR.3 opens wide, its two tables side by side */
 .check-x .xcard-body {
   display: flex;
   flex-direction: column;
@@ -420,9 +422,11 @@
 .check-x .read {
   overflow-wrap: anywhere;
 }
+/* It scrolls as a whole only where its parts can't give way enough, as at 200% zoom. */
 .check-x-body {
   min-height: 0;
   flex: 0 1 auto;
+  overflow: auto;
 }
 /* A long reason scrolls inside itself, so nothing beside it moves; it keeps a few lines to read however little room is left. */
 :is(.peek-main, .check-x-body) > .check-said {
@@ -453,6 +457,20 @@
 .check-two > .shrink {
   max-height: 100%;
   min-height: 0;
+}
+
+/* At 200% zoom the window is this narrow: the tables stack, each with a few rows in view. */
+@media (max-width: 800px) {
+  .check-x-body > .check-two {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    flex: none;
+  }
+  .check-two > .shrink {
+    flex: none;
+    max-height: 240px;
+  }
 }
 
 /* formulas show their components (5.12) */

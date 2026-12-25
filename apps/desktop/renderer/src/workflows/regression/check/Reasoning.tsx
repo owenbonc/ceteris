@@ -12,6 +12,7 @@ import { attempt } from '../../../ui/failure';
 import { ChoiceGroup, Select, TextField } from '../../../ui/fields';
 import { formatCount } from '../../../ui/format';
 import { Icon } from '../../../ui/icons';
+import { Sentence } from '../../../ui/name';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Table, Td, Th } from '../../../ui/table';
 import { debatableControls } from './answers';
@@ -597,7 +598,7 @@ export function BadControls({ saved, cards, focus, outcome, controls }: { saved:
       {controls.length === 0 ? (
         <p className="small muted">The model has no controls yet.</p>
       ) : (
-        <div className="scroll">
+        <div className="scroll" role="group" aria-label="Bad controls">
           <Table className="bad">
             <thead>
               <tr>
@@ -655,7 +656,7 @@ export function BadControls({ saved, cards, focus, outcome, controls }: { saved:
             <b>
               {doubtful.length === 1 ? 'One control' : `${formatCount(doubtful.length)} controls`} to think about:
             </b>{' '}
-            {doubtful.map(name).join('; ')}.
+            <Sentence text={doubtful.map(name).join('; ')} names={doubtful.flatMap((row) => row.terms)} />.
           </>
         ) : controls.length > 0 && controls.every((row) => answer(row, 'channel') === 'no' && answer(row, 'caused') === 'no') ? (
           <>

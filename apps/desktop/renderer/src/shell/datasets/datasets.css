@@ -414,7 +414,63 @@ th > .su-name {
     grid-area: auto;
   }
   .cl-step {
-    grid-template: max-content 300px / minmax(0, 1fr);
+    grid-template: max-content max-content / minmax(0, 1fr);
+  }
+  /* Its settings can fill the card's height, so the preview has its own. */
+  .cl-editor > .grid-scroll {
+    flex: none;
+    height: 240px;
+  }
+  .ds-source {
+    flex-wrap: wrap;
+  }
+  .ds-source .field-input {
+    flex-basis: 100%;
+  }
+  /* Four columns don't fit: a variable's type and description go under its name, its missing count at the row's end. */
+  .ds-vars {
+    flex: none;
+    height: 360px;
+  }
+  .ds-vartable,
+  .ds-vartable :is(thead, tbody) {
+    display: block;
+  }
+  .ds-vartable tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--space-2);
+    align-items: center;
+    padding-block: var(--space-2);
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .ds-vartable thead {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--surface);
+  }
+  .tbl.ds-vartable :is(th, td) {
+    height: auto;
+    padding: 2px 0;
+    border-bottom: 0;
+  }
+  .ds-vartable :is(th, td):is(:nth-child(2), :nth-child(3)) {
+    grid-column: 1 / -1;
+  }
+  .ds-vartable :is(th, td):last-child {
+    grid-area: 1 / 2;
+  }
+  /* The headings of what is under the name stay for a screen reader. */
+  .ds-vartable th:is(:nth-child(2), :nth-child(3)) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .ds-desc {
+    margin-left: 0;
   }
 }
 .cl-left {
@@ -561,9 +617,13 @@ th > .su-name {
   cursor: grab;
 }
 .cl-grip {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
   border: 0;
   background: none;
-  padding: 4px 2px;
+  padding: 0;
   color: var(--ink-2);
   border-radius: 6px;
   cursor: grab;

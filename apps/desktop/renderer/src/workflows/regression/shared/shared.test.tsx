@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { TipProvider } from '../../../ui/buttons';
 import { Helpers, type HelperItem } from './helpers';
+import { noSeReasons } from './noSe';
 import { ResultsTable, testsUnderWideTable } from './ResultsTable';
 import { TestBuilder, TestList } from './tests';
 
@@ -519,6 +520,13 @@ describe('Helpers', () => {
       </TipProvider>,
     );
 
+  test('two right-to-left names in one row’s name are isolated each, so a list of them keeps its order', () => {
+    const { reasons } = noSeReasons('why', [{ name: 'Run 2: Without خبرة, عمر', ses: [{ unavailable: 'no HC1 SE' }] }], ['خبرة', 'عمر']);
+    const { container } = render(reasons);
+    expect(container.textContent).toBe('Run 2: Without خبرة, عمر: no HC1 SE');
+    expect([...container.querySelectorAll('bdi')].map((name) => name.textContent)).toEqual(['خبرة', 'عمر']);
+  });
+
   test('a right-to-left name is isolated in a reading, a test and its formula, so the number beside it keeps its order', () => {
     const isolated = () => [...document.querySelectorAll('bdi')].map((name) => name.textContent);
     const view: HelperItem['view'] = { state: 'shown', kind: 'interaction', form: 'level', effects: [{ at: -0.077, estimate: 0.54, ...ci }] };
@@ -526,6 +534,10 @@ describe('Helpers', () => {
     expect(container.textContent).toContain('Effect of one more educ at عمر = −0.077 (its mean)');
     expect(isolated()).toEqual(['عمر']);
     unmount();
+    const lost = render(<TipProvider><ResultsTable runs={[{ ...revealed('a', 'educ'), rowsLost: { عمر: 12, دخل: 3 } }]} focus={['educ']} /></TipProvider>);
+    expect(lost.container.querySelector('.res-sample')?.textContent).toContain('Rows lost to missing values: عمر 12, دخل 3');
+    expect([...lost.container.querySelectorAll('.res-sample bdi')].map((name) => name.textContent)).toEqual(['عمر', 'دخل']);
+    lost.unmount();
     shownHelpers([{ request: { kind: 'logs', term: 'لوغ' }, view: { state: 'shown', kind: 'logs', form: 'level-log', effect: { estimate: 0.01, ...ci } } }], { level: () => 'عمر' });
     expect(isolated()).toEqual(['عمر']);
     cleanup();
