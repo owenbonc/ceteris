@@ -390,7 +390,6 @@ def panel_fit(frame, estimator, unit, outcome, regressors, se, cluster=None, exc
                 f"Random effects needs more units than coefficients to tell the units' own variance from the rows': "
                 f"{unit} has {len(between.x)} here. Leave some regressors out."
             )
-        # The SD of what is fixed about a unit over that of the error that changes from row to row.
         run.spread = unit_spread(within, between, units)
         run.classical = panel_ols(run.y, run.x, units, shares_kept(units, run.spread))
     run.model = run.classical._replace(se=se, groups=run.groups)

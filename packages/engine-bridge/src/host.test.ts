@@ -846,7 +846,7 @@ describe('the engine in Pyodide', () => {
     const { meta } = await engineClient.request('loadSample', { name: 'wagepan' });
     const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, firstRow: 2, clean: [], terms: [] });
     const key = { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash };
-    const panel = await engineClient.request('suggestPanel', { dataset: meta.hash });
+    const panel = await engineClient.request('suggestPanel', { dataset: meta.hash, firstRow: 2 });
     expect(panel).toEqual({ unit: 'nr', time: 'year' });
     const none = { count: 0, rows: [] };
     expect(await engineClient.request('panelShape', { key, panel: panel ?? { unit: '', time: null } })).toEqual({

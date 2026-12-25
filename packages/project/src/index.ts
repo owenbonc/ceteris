@@ -145,11 +145,12 @@ const readingEntry = ({ meta: { hash, name, reading }, overlap }: Dataset) => ({
  * built holds for the rows and columns it was built on.
  */
 export function readingFixed(project: Project, hash: string): string | null {
-  const { clean, terms } = datasetOf(project, hash);
+  const { clean, terms, panel } = datasetOf(project, hash);
   const threads = project.threads.filter((t) => t.dataset === hash);
   if (threads.some((t) => estimated(project, t.id))) return 'a model has been estimated on this data';
   if (threads.some(({ estimand }) => estimand.outcome ?? estimand.focus)) return 'an estimand names its variables';
   if (terms.length > 0) return 'a variable is built from it';
+  if (panel) return 'a panel is declared on it';
   return clean.length > 0 ? 'Clean has a step' : null;
 }
 

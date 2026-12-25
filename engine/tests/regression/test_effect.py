@@ -425,6 +425,15 @@ def test_a_column_the_file_holds_in_two_units_is_one_variable_wherever_a_term_is
         ]
         for key in ("value", "se"):
             close(found[0][key], found[1][key])
+    # Terms built from each of the two still move together.
+    frame["lcm"], frame["m2"] = np.log(frame.cm), frame.m**2
+    mdes = []
+    for of, columns in (("m", {}), ("cm", {name: both[name] for name in ("m", "cm")})):
+        recipes = [recipe("m2", "power", ["m"], power=2), log("lcm", of)]
+        asked = model(["lcm", "m2", "z"], "y")
+        mdes.append(estimate(frame, asked, focus="lcm", small_sample=False, recipes=recipes, columns=columns)["mde"])
+    for key in ("value", "se"):
+        close(mdes[1][key], mdes[0][key])
 
 
 def test_an_effect_that_divides_by_a_mean_of_zero_is_undefined():

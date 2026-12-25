@@ -255,7 +255,7 @@ def _health_check(p: dict[str, Any]) -> Any:
 
 
 def _suggest_panel(p: dict[str, Any]) -> Any:
-    return panel_data.suggest_panel(_dataset(_hash(p, "dataset")).table)
+    return panel_data.suggest_panel(_read_from(_hash(p, "dataset"), p.get("firstRow")).table)
 
 
 def _panel_shape(p: dict[str, Any]) -> Any:

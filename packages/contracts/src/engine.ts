@@ -361,7 +361,7 @@ export const requests = {
   },
   // The first pair of columns that together identify every row as P2.2 describes, in loaded-file names. No outcome and
   // no model (rule 4).
-  suggestPanel: { payload: z.strictObject({ dataset: sha256 }), result: z.strictObject({ unit: name, time: name }).nullable() },
+  suggestPanel: { payload: z.strictObject({ dataset: sha256, firstRow }), result: z.strictObject({ unit: name, time: name }).nullable() },
   // panel: in the frame's names.
   panelShape: { payload: z.strictObject({ key: frameKey, panel }), result: panelShape },
   // spec: the fixed effects model; time: the panel's time column in the frame, whose period dummies stay.

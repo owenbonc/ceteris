@@ -1,7 +1,7 @@
 // The "Rows are" line on Data (P2.2): whether the dataset holds one row per unit or the same units over time, the panel
 // the engine suggests, and what the declared one is. The app names a pair of columns and never sets it (section 1).
 import type { Dataset, Panel, PanelShape } from '@ceteris/contracts';
-import { columnName, panelNow } from '@ceteris/project';
+import { columnName, panelNow, readAs } from '@ceteris/project';
 import { useRef, useState } from 'react';
 import { actions, plainMessage } from '../../state';
 import { Button } from '../../ui/buttons';
@@ -28,7 +28,7 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
   const [choosing, setChoosing] = useDraft(place, 'panel-choosing', false);
   const [time, setTime] = useDraft<string | null>(place, 'panel-time', null);
   const [refused, setRefused] = useState<string | null>(null);
-  const suggestion = useRequest('suggestPanel', panel || choosing ? null : { dataset: hash });
+  const suggestion = useRequest('suggestPanel', panel || choosing ? null : readAs(dataset.meta));
   const cleaned = usePipeline(dataset.meta, dataset.clean, NO_TERMS);
   const now = panelNow(dataset);
   const shape = useRequest('panelShape', cleaned.data && now && { key: cleaned.data.key, panel: now });

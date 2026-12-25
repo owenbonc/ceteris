@@ -134,7 +134,8 @@ def test_a_models_numbers_and_its_tests_are_the_same_in_any_units(answer, kind, 
         result, tests = answer(kind, frame, se)
         kept = [numbers(in_place(kind, result, 0, [0])), numbers(tests)]
         assert len(kept[0]) > 20 and len(kept[1]) > 8
-        for y, x in MOVES:
+        # Next to the largest double even a sum over a unit's rows needs the columns scaled first.
+        for y, x in [*MOVES, (1020, [1020])]:
             # No double holds a first stage's slope that is one regressor's units over another's 2**1800 away.
             if kind == "2sls" and max(x) - min(x) > 1000:
                 x = [power // 2 for power in x]

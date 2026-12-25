@@ -304,8 +304,9 @@ describe('engine messages', () => {
 
   it('takes a panel by its columns, and suggests one from the dataset alone, never an outcome or a model (rule 4)', () => {
     const { suggestPanel, panelShape, healthCheck, summarize } = requests;
-    expect(suggestPanel.payload.safeParse({ dataset: hash('a') }).success).toBe(true);
-    expect(suggestPanel.payload.safeParse({ dataset: hash('a'), outcome: 'lwage' }).success).toBe(false);
+    expect(suggestPanel.payload.safeParse({ dataset: hash('a'), firstRow: 2 }).success).toBe(true);
+    expect(suggestPanel.payload.safeParse({ dataset: hash('a') }).success).toBe(false);
+    expect(suggestPanel.payload.safeParse({ dataset: hash('a'), firstRow: 2, outcome: 'lwage' }).success).toBe(false);
     expect(suggestPanel.result.parse(null)).toBeNull();
     expect(suggestPanel.result.safeParse({ unit: 'nr', time: 'year' }).success).toBe(true);
     expect(suggestPanel.result.safeParse({ unit: 'nr', time: null }).success).toBe(false);

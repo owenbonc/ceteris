@@ -124,6 +124,7 @@ describe('datasets', () => {
       for (const [project, reason] of [
         [having({ clean: [block('x', { enabled: false })] }), 'Clean has a step'],
         [having({ terms: [square] }), 'a variable is built from it'],
+        [having({ panel: { unit: 'educ', time: null } }), 'a panel is declared on it'],
         [about({ outcome: { column: 'wage' } }), 'an estimand names its variables'],
         [about({ focus: { column: 'educ' } }), 'an estimand names its variables'],
         [new Story().dataset().estimand('t1', 2).run('t1', 'r1', ['educ'], 3).project, 'a model has been estimated on this data'],

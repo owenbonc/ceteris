@@ -80,7 +80,7 @@ function answer(type: string, payload: Record<string, unknown>): unknown {
       return { total: positions.length, positions, values: positions.map((p) => values[p]) };
     }
     case 'suggestPanel':
-      return said.pair;
+      return payload.firstRow === 2 ? said.pair : null;
     case 'panelShape':
       return said.shape;
     case 'healthCheck':
@@ -1157,6 +1157,17 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Rows are' }));
     });
+  });
+
+  test('the pair is suggested again once the first data row changes (5.1)', async () => {
+    said.pair = { unit: 'nr', time: 'year' };
+    wagepan(null);
+    const { rerender } = show(<Data dataset={hash} />);
+    expect(await screen.findByRole('button', { name: 'Set as panel' })).toBeTruthy();
+    const [dataset] = store.session?.project.datasets ?? [];
+    if (dataset) dataset.meta = { ...dataset.meta, reading: { ...READING, firstRow: 3 } };
+    rerender(<Data dataset={hash} />);
+    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Set as panel' })).toBeNull(); });
   });
 
   test('Set as panel leaves focus where the user has moved it meanwhile', async () => {
