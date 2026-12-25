@@ -54,6 +54,8 @@ _ERRORS = ", ".join(f'"{e}"' for e in ["#N/A", "#DIV/0!", "#VALUE!", "#REF!", "#
 _BLANK = r"[ \t\n\x0B\f\r]"
 # A quoted value of a CSV file, between separators or line ends. The \uFEFF is a byte-order mark.
 _QUOTED = r"""(?<![^`separator'\r\n\uFEFF])"[^"]*+(?:""[^"]*+)*+"(?![^`separator'\r\n])"""
+# The infinities as the app sends them, and what stands for them in Stata.
+_INFINITIES = {"inf": "maxdouble()", "-inf": "mindouble()"}
 _INFINITE = "^[+-]?[iI][nN][fF]([iI][nN][iI][tT][yY])?$"
 # The start of any text pandas may read as a date with the year first, and the one form that sorts as dates do.
 _LIKE_A_DATE = r"^ *[0-9]{4}( *$|[-/ ]|[0-9]{4}([T ]|$))"
@@ -74,8 +76,8 @@ clear all
 set varabbrev off
 
 * A text column becomes numbers when every value in it reads as one, by the rule Ceteris uses. Past 2^53 a double can't
-* hold every whole number, so a file's column with a longer one stays text here, marked when that may not be Ceteris's.
-* An infinite value becomes the largest or smallest number.
+* hold every whole number, so a file's column with a longer one stays text here, marked for ceteris_known. An infinite
+* value becomes the largest or smallest number.
 program ceteris_numbers
     syntax varlist [, csv marked]
     foreach column of local varlist {
@@ -107,6 +109,13 @@ program ceteris_numbers
                 else {
                     drop `column'
                     rename ceteris_number `column'
+                    * Ceteris reads an Excel column of whole numbers as text when one is this long.
+                    quietly count if `column' != floor(`column')
+                    local others = r(N)
+                    quietly count if abs(`column') >= 2^64 & !inlist(`column', ., mindouble(), maxdouble())
+                    if r(N) > 0 & `others' == 0 & "`csv'`marked'" == "" {
+                        char `column'[ceteris_unsure] any
+                    }
                 }
                 drop ceteris_whole
             }
@@ -115,12 +124,12 @@ program ceteris_numbers
     }
 end
 
-* A text column of nothing but true and false becomes 1 and 0.
+* A text column of nothing but true and false becomes 1 and 0, unless Stata can't be sure of it.
 program ceteris_booleans
     syntax varlist
     foreach column of local varlist {
         capture confirm string variable `column'
-        if _rc == 0 {
+        if _rc == 0 & "`: char `column'[ceteris_unsure]'" == "" {
             quietly count if `column' != "" & !inlist(`column', "True", "TRUE", "true", "False", "FALSE", "false")
             if r(N) == 0 {
                 replace `column' = cond(strlower(`column') == "true", "1", "0") if `column' != ""
@@ -241,8 +250,9 @@ def export_stata(project: Project) -> str:
         position, thread = threads[run["threadId"]]
         meta = next(d["meta"] for d in project["datasets"] if d["meta"]["hash"] == thread["dataset"])
         if meta["hash"] not in loaded:
-            names = _names(project, meta)
-            kinds = {column["name"]: column["kind"] for column in meta["columns"]}
+            names, marked = _names(project, meta), _marked_text(project, meta)
+            kinds = {c["name"]: c["kind"] for c in meta["columns"]}
+            kinds |= {name: "text" for name in marked if kinds[name] in _NUMBER_KINDS}
             data = loaded[meta["hash"]] = _Data(f"dataset_{len(loaded) + 1}", meta["format"], names, kinds)
             parts.append("\n".join(_load(meta, data)))
             built = None
@@ -332,6 +342,26 @@ def _path(meta: dict[str, Any]) -> str:
     return f'"data/" + {_text(meta["hash"])} + "/" + {_text(stored)}'
 
 
+def _marked_text(project: Project, meta: dict[str, Any]) -> set[str]:
+    """The columns a step marks text missing in, by their loaded names. Even one with a number type may have loaded as
+    text, since that type is also offered for what Clean leaves as numbers."""
+    hashes = {thread["id"]: thread["dataset"] for thread in project["threads"]}
+    marked = set()
+    for run in project["runs"]:
+        if hashes[run["threadId"]] != meta["hash"]:
+            continue
+        loaded = {column["name"]: column["name"] for column in meta["columns"]}
+        for block in project["pipelines"][run["pipelineHash"]]:
+            params = block["params"]
+            if block["enabled"] and block["kind"] == "rename":
+                loaded[params["to"]] = loaded.pop(params["from"])
+            if block["enabled"] and block["kind"] == "markMissing":
+                # An infinity and a long whole number are text only on their way here.
+                text = any(isinstance(v, str) and v not in _INFINITIES and not _long(v) for v in params["values"])
+                marked |= {loaded[name] for name in params["columns"] if text}
+    return marked
+
+
 def _load(meta: dict[str, Any], data: _Data) -> list[str]:
     columns = [column["name"] for column in meta["columns"]]
     names = [data.names[name] for name in columns]
@@ -340,8 +370,9 @@ def _load(meta: dict[str, Any], data: _Data) -> list[str]:
     lines += [f"frame create {data.frame}", f"frame change {data.frame}", f"local file = {_path(meta)}"]
     match data.format:
         case "xlsx" | "xls":
-            kinds = {data.names[column["name"]]: column["kind"] for column in meta["columns"]}
-            return lines + _load_excel(data.frame, _shape(meta), kinds)
+            return lines + _load_excel(
+                data.frame, _shape(meta), {data.names[x]: kind for x, kind in data.kinds.items()}
+            )
         case "dta":
             return lines + _load_dta(data.frame, _shape(meta), columns, names)
     return lines + _load_csv(meta, names)
@@ -434,14 +465,6 @@ def _load_excel(frame: str, shape: str, kinds: dict[str, str]) -> list[str]:
             f"    replace `column' = \"\" if inlist(`column', {_ERRORS})",
             "}",
         ]
-    lines.append(f"ceteris_booleans {' '.join(names)}")
-    if numbers:
-        lines += [
-            "* True and false among numbers are 1 and 0.",
-            f"foreach column in {' '.join(numbers)} {{",
-            '    replace `column\' = cond(`column\' == "TRUE", "1", "0") if inlist(`column\', "TRUE", "FALSE")',
-            "}",
-        ]
     if others:
         lines += [
             "* In any other column, Stata can't tell an error value, true or false from the same text.",
@@ -452,8 +475,15 @@ def _load_excel(frame: str, shape: str, kinds: dict[str, str]) -> list[str]:
             "    }",
             "}",
         ]
-    return [
-        *lines,
+    lines.append(f"ceteris_booleans {' '.join(names)}")
+    if numbers:
+        lines += [
+            "* True and false among numbers are 1 and 0.",
+            f"foreach column in {' '.join(numbers)} {{",
+            '    replace `column\' = cond(`column\' == "TRUE", "1", "0") if inlist(`column\', "TRUE", "FALSE")',
+            "}",
+        ]
+    lines += [
         f"foreach column in {' '.join(names)} {{",
         "    frame change ceteris_typed",
         "    local format : format `column'",
@@ -479,6 +509,19 @@ def _load_excel(frame: str, shape: str, kinds: dict[str, str]) -> list[str]:
         "        }",
         "    }",
         "}",
+    ]
+    if numbers:
+        lines += [
+            "* One that still isn't numbers loaded as text in Ceteris, and got its type after a step that is gone.",
+            f"foreach column in {' '.join(numbers)} {{",
+            "    capture confirm string variable `column'",
+            '    if _rc == 0 & "`: char `column\'[ceteris_unsure]\'" == "" {',
+            "        char `column'[ceteris_unsure] any",
+            "    }",
+            "}",
+        ]
+    return [
+        *lines,
         "drop ceteris_typed",
         "frame drop ceteris_typed",
     ]
@@ -670,12 +713,11 @@ def _mark_missing(data: _Data, params: dict[str, Any]) -> list[str]:
     values = params["values"]
     # A text column holds no number, and in a number column only an infinity or a long whole number travels as text.
     texts = [_text(value) for value in values if isinstance(value, str)]
-    infinite = {"inf": "maxdouble()", "-inf": "mindouble()"}
     lines = []
     for name in params["columns"]:
         x = _own(data, name, values)
         numbers = [_as_stored(data, x, value) for value in values if not isinstance(value, str)]
-        numbers += [infinite[value] for value in values if value in infinite]
+        numbers += [_INFINITIES[value] for value in values if value in _INFINITIES]
         numbers += [_as_stored(data, x, int(v)) for v in values if isinstance(v, str) and _long(v)]
         numeric = _marked(x, ".", numbers)
         if data.format in _TYPED:

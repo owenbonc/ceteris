@@ -660,6 +660,83 @@ def test_excels_true_false_and_error_cells(tmp_path):
     stops(f, UNSURE)
 
 
+def excel_run(folder, cells: list, spec: dict, clean: list, *, kind: str | None = None) -> Fixture:
+    """A run on a workbook whose column x holds the cells: a Python bool is a true or false cell, a str is text."""
+    wage = np.random.default_rng(4).normal(10, 2, len(cells))
+    rows = [
+        [float(w), i % 7, int(c) if isinstance(c, bool) else c]
+        for i, (w, c) in enumerate(zip(wage, cells, strict=True))
+    ]
+    truth = {f"C{i + 2}": ("b", str(int(c))) for i, c in enumerate(cells) if isinstance(c, bool)}
+    f = Fixture(folder)
+    data = f.dataset("d.xlsx", "xlsx", special(truth, xlsx([["wage", "age", "x"], *rows])))
+    f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", spec, clean=clean)
+    if kind:
+        retype(f, x=kind)
+    return f
+
+
+@pytest.mark.parametrize("kind", ["categorical", "numeric"])
+def test_an_excel_column_that_clean_made_numbers_loaded_as_text_whatever_type_it_was_given_since(tmp_path, kind):
+    def mark(*values: str) -> dict:
+        return block("markMissing", columns=["x"], values=list(values))
+
+    with_x = AGE | {"regressors": ["age", "x"]}
+    truth = [[True, "n/a", 2, 3, 4][i % 5] for i in range(60)]
+    stops(excel_run(tmp_path / "truth", truth, with_x, [mark("n/a", "TRUE")], kind=kind), UNSURE)
+    error = [["#N/A", "n/a", 2, 3, 4][i % 5] for i in range(60)]
+    clean = [
+        block("rename", **{"from": "x", "to": "z"}),
+        block("filter", column="z", op="!=", value="n/a"),
+        block("markMissing", columns=["z"], values=["#N/A"]),
+    ]
+    stops(excel_run(tmp_path / "error", error, AGE, clean, kind=kind), UNSURE)
+    # Nothing in it is in doubt here, so it loads as text, is marked and is numbers.
+    check(excel_run(tmp_path / "plain", [["n/a", 2, 3][i % 3] for i in range(60)], with_x, [mark("n/a")], kind=kind))
+    # The step that made it numbers is gone, and the type stayed.
+    by_x = AGE | {"se": "cluster", "clusterBy": "x"}
+    f = excel_run(tmp_path / "gone", truth, by_x, [], kind=kind)
+    stops(f, UNSURE)
+    f.project["runs"][0]["spec"] = AGE
+    Stata(f.folder).run(export_stata(f.project))
+
+
+def test_a_step_that_is_off_or_marks_a_number_doesnt_change_how_an_excel_column_loads(tmp_path):
+    cells = [[True, 2, 3, 4][i % 4] for i in range(60)]
+    off = block("markMissing", columns=["x"], values=["n/a"]) | {"enabled": False}
+    number = block("markMissing", columns=["x"], values=[4, "inf"])
+    check(excel_run(tmp_path, cells, AGE | {"regressors": ["age", "x"]}, [off, number], kind="numeric"))
+
+
+@pytest.mark.parametrize(
+    ("cells", "marked"),
+    [
+        ([True, "False", "True"], "False"),
+        ([False, "true"], "true"),
+        ([20000000000000000000, 1, 2, 3, 4, 5], "3"),
+        ([date(2020, 1, 2), 1, 2, 3], "2020-01-02"),
+    ],
+    ids=["true cells and text", "a false cell and text", "past 2^64", "a date among numbers"],
+)
+def test_excel_cells_the_app_reads_as_text_and_stata_as_numbers_stop_a_comparison(tmp_path, cells, marked):
+    clean = [block("markMissing", columns=["x"], values=[marked]), block("dropMissing", columns=["x"])]
+    f = excel_run(tmp_path, (cells * 60)[:60], AGE, clean)
+    assert next(iter(f.expected.values()))["result"]["n"] < 60
+    stops(f, f"{UNSURE}|%td")
+
+
+@pytest.mark.parametrize("cell", ["#N/A", "TRUE", "FALSE", 5e-5, date(2020, 1, 5)], ids=str)
+def test_one_cell_in_doubt_is_enough_to_stop_a_step_that_uses_its_excel_column(tmp_path, cell):
+    stops(excel_run(tmp_path, [cell, *["a", "b"] * 30], AGE, [block("dropMissing", columns=["x"])]), UNSURE)
+
+
+def test_a_false_cell_among_numbers_is_0_and_a_ten_thousandth_among_text_is_its_text(tmp_path):
+    check(excel_run(tmp_path / "false", [False, *[1, 2, 3] * 20], AGE | {"regressors": ["age", "x"]}, []))
+    clean = [block("filter", column="x", op="!=", value="0.0001")]
+    _, stata = check(excel_run(tmp_path / "small", [1e-4, *["a", "b"] * 30], AGE, clean))
+    assert stata.runs[1][0]["n"] == 60
+
+
 CELLS = [
     ["01", "1", None],
     [" 5", "6\t", 7.5],
@@ -1020,6 +1097,14 @@ def test_long_whole_numbers_left_by_marking_the_text_among_them_are_doubles_as_i
     assert stata.data.home.dtype == float and stata.data.home.nunique() < 32
 
 
+@pytest.mark.parametrize("odd", [str(2**63), "0" + str(START)])
+def test_one_long_whole_number_in_doubt_is_enough_to_stop(tmp_path, odd):
+    frame = synthetic()[["wage", "age"]]
+    frame["home"] = [odd, *(str(3 + i % 40) for i in range(1, len(frame)))]
+    clean = [block("filter", column="home", op="!=", value=5)]
+    stops(one_run(tmp_path, frame, {"outcome": "wage", "regressors": ["age"], "se": "HC1"}, clean=clean), UNSURE)
+
+
 def test_a_quotation_mark_inside_a_plain_value_stops_a_csv(tmp_path):
     frame = synthetic()[["wage", "age"]]
     spec = {"outcome": "wage", "regressors": ["age"], "se": "HC1"}
@@ -1089,7 +1174,9 @@ def test_an_empty_label_stops_a_dta_file_and_a_code_without_one_does_not(tmp_pat
     frame = pd.DataFrame({"wage": rng.normal(10, 2, 90), "age": rng.normal(40, 9, 90)})
     frame["side"] = np.where(np.arange(90) % 7, rng.choice([-1.0, 2.0, 3.0, 4.5], 90), np.nan)
     spec = {"outcome": "wage", "regressors": ["age"], "se": "cluster", "clusterBy": "side"}
-    for empty, code in ((False, 3), (False, 9), (True, 3), (True, -1)):
+    # 40000 is too large for Stata's two smaller types of whole number.
+    frame.loc[0, "side"] = 40000
+    for empty, code in ((False, 3), (False, 9), (True, 3), (True, -1), (True, 40000)):
         labels = {"side": {-1: "west", 2: 'the "east"'} | ({code: ""} if empty or code == 9 else {})}
         f = Fixture(tmp_path / f"{empty}{code}")
         data = f.dataset("d.dta", "dta", stored(frame, value_labels=labels))
@@ -1524,6 +1611,13 @@ def test_dates_as_text_are_filtered_as_dates_or_the_do_file_stops(tmp_path):
     frame["day"] = [day[:4] for day in days]
     frame.loc[0, "day"] = "2020-05"
     stops(one_run(tmp_path / "years", frame, AGE, clean=[block("filter", column="day", op=">=", value="2020")]), UNSURE)
+    frame["day"] = days
+    stops(one_run(tmp_path / "year", frame, AGE, clean=[block("filter", column="day", op=">", value="2020")]), UNSURE)
+    frame.loc[0, "day"] = "2020/01/01"
+    stops(
+        one_run(tmp_path / "single", frame, AGE, clean=[block("filter", column="day", op=">", value="2020-03-01")]),
+        UNSURE,
+    )
 
 
 def test_a_code_without_a_label_is_the_text_the_app_makes_of_its_number(tmp_path):

@@ -172,6 +172,9 @@ class Stata:
             return self.block(self.programs[command][1:], dict(zip(names, rest.split(), strict=False)))
         if command in self.programs:
             rest, _, option = rest.partition(", ")
+            # An option that the program doesn't declare is an error in Stata.
+            declared = self.programs[command][0].partition("[,")[2].rstrip("]").split()
+            assert not option or option in declared, f"{command} has no option {option}"
             inner = {"varlist": " ".join(self.data.columns if rest == "_all" else rest.split()), option: option}
             for name in rest.split():
                 assert name == "_all" or name in self.data.columns, name
@@ -430,12 +433,14 @@ class Stata:
             # The manual doesn't say how true, false and error cells come in; the do-file reads them as text.
             cells = [str(cell).upper() if isinstance(cell, bool) else cell for cell in cells]
             cells = [errors.get(f"{chr(ord('A') + i)}{row}", cell) for row, cell in enumerate(cells, 2)]
-            dates = [isinstance(cell, date) for cell in cells if cell != ""]
-            if dates and all(dates) and not shown:
-                self.frame.formats[chr(ord("A") + i)] = "%td"
-                cells = [cell and (cell - date(1960, 1, 1)).days for cell in cells]
-            # A date among other values is a number when all are written in one format, and else is written as a date.
+            # A column of numbers with one date cell comes in wholly as dates ([D] import excel).
             serial = date(1899, 12, 30)
+            if not shown and any(isinstance(cell, date) for cell in cells):
+                numbers = [(cell - serial).days if isinstance(cell, date) else cell for cell in cells]
+                if not any(isinstance(cell, str) and cell for cell in numbers):
+                    self.frame.formats[chr(ord("A") + i)] = "%td"
+                    cells = [cell if cell == "" else cell - (date(1960, 1, 1) - serial).days for cell in numbers]
+            # A date among text is a number when all are written in one format, and else is written as a date.
             cells = [
                 (float((cell - serial).days) if shown else f"{cell:%d%b%Y}".lower()) if isinstance(cell, date) else cell
                 for cell in cells
