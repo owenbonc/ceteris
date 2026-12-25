@@ -1,9 +1,9 @@
 """The Stata check pack (SPEC P2.4, P2-25), written by
 PYTHONPATH=. uv run --frozen python tests/stata_pack.py <new folder>
 
-Each fixture is a folder laid out as an unzipped project, with analysis.do as the app exports it and checked.do, the same
-file with a comparison with the engine's number after each command that prints one. In Stata, `do check.do` from the pack
-runs them all."""
+Each fixture is a folder laid out as an unzipped project, with analysis.do as the app exports it and checked.do, the
+same file with a comparison with the engine's number after each command that prints one. In Stata, `do check.do` from
+the pack runs them all."""
 
 import re
 import sys
