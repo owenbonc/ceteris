@@ -365,6 +365,19 @@
   display: flex;
   gap: 10px;
 }
+/* At 200% zoom the main area is this narrow: the bar wraps, so its buttons stay in view (section 10). */
+@container work (max-width: 560px) {
+  .decision-bar,
+  .decision-bar > * {
+    flex-wrap: wrap;
+  }
+  .decision-main {
+    justify-content: flex-end;
+  }
+  .decision-note {
+    flex-basis: 100%;
+  }
+}
 
 .notice {
   display: flex;

@@ -195,6 +195,13 @@
   flex: 0 999 auto;
   min-height: 0;
 }
+/* Zoomed to 200%, the column scrolls before a table is squeezed out of sight. */
+.peek-main > .shrink {
+  min-height: calc-size(max-content, min(size, 5rem));
+}
+.peek-main > .check-tables {
+  min-height: calc-size(max-content, min(size, 8rem));
+}
 /* MLR.3's two tables: the longer gives way first, down to a few lines, and only then the shorter. */
 .peek-main > .shrink:has(~ .shrink) {
   min-height: calc-size(max-content, min(size, 9rem));
@@ -377,6 +384,13 @@
 .vif td:first-child {
   width: 50%;
   min-width: 14ch;
+}
+/* Beside Detailed's notes a long name needs the bars' room, or its row is taller than the table. */
+.peek-cols .vif td:first-child {
+  width: 60%;
+}
+.peek-cols .vif td:last-child {
+  width: 10%;
 }
 /* Full-precision figures take the width there, so the bars narrow rather than crush the names. */
 .check-x .vif td:last-child {

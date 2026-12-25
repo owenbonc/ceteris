@@ -480,3 +480,24 @@ test('several rows the engine refuses never squeeze Robustness’s table', async
     await expect(page.locator('.rob-foot')).toBeInViewport({ ratio: 1 });
   }
 });
+
+test('at 200% zoom every decision button stays in view, and Check’s panel squeezes no table out of sight', async () => {
+  await openResult(await seed('zoom', 'HC1', 200));
+  await size(1280, 800);
+  await ceteris.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(2); });
+  await expect.poll(() => page.evaluate('innerWidth')).toBe(640);
+  for (const name of ['Result', 'Model', 'Check']) {
+    await step(name).click();
+    await expect(page.locator('.top-title')).toHaveText(name);
+    for (const button of await page.locator('.decision-bar button').all()) await expect.soft(button, name).toBeInViewport({ ratio: 1 });
+    expect.soft(await page.locator('main').evaluate((el: { scrollWidth: number; clientWidth: number }) => el.scrollWidth - el.clientWidth), name).toBeLessThanOrEqual(0);
+  }
+  for (const [name, tables] of [['MLR.3 No perfect', '.scroll-rows'], ['MLR.5 Homo', '.check-tables']] as const) {
+    await page.locator('.check-item').filter({ hasText: name }).click({ timeout: 60_000 });
+    const parts = page.locator(`.check-peek ${tables}`);
+    await expect(parts.first()).toBeAttached({ timeout: 60_000 });
+    for (const part of await parts.all()) expect.soft((await part.boundingBox())?.height, name).toBeGreaterThan(40);
+    await page.locator('.check-peek').getByRole('button', { name: 'Close' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  }
+});

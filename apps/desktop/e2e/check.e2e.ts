@@ -394,9 +394,9 @@ test('WAGE1: locking a different model after a look asks Why switch, and the ans
     // While the table has focus the arrow keys scroll it, by whole rows, and the card stays (5.6).
     await page.keyboard.press('ArrowDown');
     await page.waitForTimeout(400);
+    await expect(peekTitle()).toContainText('MLR.3');
     expect(await scrolls.first().evaluate((box: { scrollTop: number }) => box.scrollTop)).toBeGreaterThan(0);
     expect(await rowsCut(scrolls.first())).toBe(0);
-    await expect(peekTitle()).toContainText('MLR.3');
     for (let i = 0; i < 2; i++) {
       await page.keyboard.press('PageDown');
       await page.waitForTimeout(400);
