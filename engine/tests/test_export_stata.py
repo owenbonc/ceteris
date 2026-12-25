@@ -55,7 +55,7 @@ STATA_17 = {
 }  # fmt: skip
 PROGRAMS = ["numbers", "booleans", "written", "known", "finite", "dates", "complete", "doubles", "posted"]
 PROGRAMS += ["transformed", "factor", "changes", "hausman", "textbook", "second", "lone", "marked", "rests", "shown"]
-PROGRAMS += ["clustered"]
+PROGRAMS += ["clustered", "basis"]
 FUNCTIONS = {
     "missing",
     "inlist",
@@ -95,6 +95,7 @@ FUNCTIONS = {
     "rownumb",
     "rowsof",
     "trace",
+    "rnormal",
     "J",
     "inv",
 }
@@ -136,14 +137,14 @@ def only_stata_17(script: str) -> None:
                 r"\b([a-z_][a-z_0-9]*)\(",
                 re.sub(
                     r", (vce|rowrange|delimiters|frame|cellrange|esample|local|by|time|fe|re|noconstant|small|cluster"
-                    r"|endogenous|obs).*",
+                    r"|endogenous|obs|stub).*",
                     "",
                     code,
                 ),
             )
         )
         allowed = {
-            "syntax": {"time", "tested", "endogenous", "instruments", "cluster"},
+            "syntax": {"time", "tested", "endogenous", "instruments", "cluster", "stub"},
             "egen": EGEN | {"missing"},
         }.get(words.split()[0], FUNCTIONS)
         assert called <= allowed | {"iid", "generate"}, line
@@ -180,8 +181,11 @@ def check(f: Fixture) -> tuple[str, Stata]:
         for table, column in zip(tables, [None, *columns], strict=True):
             assert table["n"] == result["n"]
             # Stata puts the intercept last and the app first, and fixed effects' only Stata shows.
-            shown, coefs = list(table["coefs"].values()), result["coefs"]
-            shown, coefs = (shown[:-1], coefs) if panel == "fe" else (shown, [*coefs[1:], coefs[0]])
+            named, coefs = table["coefs"], result["coefs"]
+            if panel == "fe":
+                shown = [own for name, own in named.items() if name != "_cons"]
+            else:
+                shown, coefs = list(named.values()), [*coefs[1:], coefs[0]]
             alone = [coef for coef in coefs if one_alone(coef)]
             for own, coef in zip(shown, [coef for coef in coefs if coef not in alone], strict=True):
                 same_coefficient(own, coef, column)
@@ -193,7 +197,7 @@ def check(f: Fixture) -> tuple[str, Stata]:
                 entry = next(e for e in printed if "test" in e or "display" in e or NO_TEST in e.get("says", ""))
                 printed = printed[printed.index(entry) + 1 :]
                 if "unavailable" in there:
-                    assert "one cluster" in there["unavailable"] and "says" in entry
+                    assert "cluster" in there["unavailable"] and "says" in entry
                 elif test["test"] == "linear":
                     assert entry["display"] == pytest.approx([there["statistic"], there["p"]], rel=1e-6)
                     if "oneSidedP" in there:
@@ -268,7 +272,8 @@ def same_2sls(printed: list[dict], run: dict, expected: dict) -> None:
     for part, outcome in (("firstStage", spec["estimator"]["endogenous"]), ("reducedForm", spec["outcome"])):
         table = next(e for e in printed if "coefs" in e)
         start = printed.index(table)
-        if not any(one_alone(coef) for coef in result[part]["coefs"]):
+        # Stata's own header has an overall F, which too few clusters leave out.
+        if "regress" in table:
             assert table["regress"].split(" if ")[0].split() == [outcome, *others, *spec["estimator"]["instruments"]]
         same_table(table, result[part]["coefs"], names)
         f = result[part]["f"]
@@ -279,7 +284,7 @@ def same_2sls(printed: list[dict], run: dict, expected: dict) -> None:
             same_test(tests[0], f["stat"], f["p"])
             assert [tests[0]["df"], tests[0]["df_r"]] == f["df"]
         else:
-            assert "one cluster" in f["unavailable"] and "says" in tests[0]
+            assert "cluster" in f["unavailable"] and "says" in tests[0]
         if robust and "stat" in f:
             same_test(tests[1], f["classical"]["statistic"], f["classical"]["p"])
         if part == "firstStage":
@@ -298,6 +303,8 @@ def same_2sls(printed: list[dict], run: dict, expected: dict) -> None:
                 entry = following("overid")
                 assert entry["df"] == test["df"][0]
                 assert [entry["overid"], entry["p"]] == pytest.approx([test["statistic"], test["p"]], rel=1e-6)
+        elif "unavailable" in test:
+            assert "cluster" in test["unavailable"] and NO_TEST in following("says")["says"]
         elif test["test"] == "endogeneity":
             entry = following("test")
             assert [entry["df"], entry["df_r"]] == test["df"]
@@ -311,11 +318,7 @@ def same_2sls(printed: list[dict], run: dict, expected: dict) -> None:
             if "oneSidedP" in test:
                 assert following("display")["display"] == pytest.approx([test["oneSidedP"]], rel=1e-6)
         else:
-            entry = next(e for e in printed if "test" in e or NO_TEST in e.get("says", ""))
-            del printed[: printed.index(entry) + 1]
-            if "unavailable" in test:
-                assert "one cluster" in test["unavailable"] and "says" in entry
-                continue
+            entry = following("test")
             assert entry["df"] == test["df"][0]
             same_test(entry, test["statistic"], test["p"])
     assert not any("test" in e or "display" in e for e in printed), "a test the engine doesn't give"
@@ -327,7 +330,7 @@ NO_HAUSMAN = {
     "need more units than that": "they need more units",
     "need more groups than that": "they need more clusters",
     "Random effects needs more units than coefficients": "they need more units",
-    "vary in too few of the clusters": "alone identify a coefficient they compare",
+    "vary in too few of the clusters": "alone identify",
 }
 
 
@@ -556,8 +559,8 @@ def test_a_test_with_more_restrictions_than_clusters_allow_is_said_to_have_no_f(
     spec = {"outcome": "wage", "estimator": {"kind": "ols"}, "regressors": terms, "se": "cluster", "clusterBy": "town"}
     f = one_run(tmp_path, frame, spec, tests=[{"kind": "joint", "terms": [*terms, "const"]}])
     assert "unavailable" in f.expected[f.project["runs"][0]["id"]]["tests"][0]
-    printed = Stata(f.folder).run(export_stata(f.project)).runs[1]
-    assert "Stata dropped a restriction" in printed[-1]["error"]
+    _, stata = check(f)
+    assert any(NO_TEST in e.get("says", "") for e in stata.runs[1])
 
 
 def test_a_large_sample_run_has_no_hc3_beside_it(tmp_path):
@@ -2194,7 +2197,7 @@ def test_wagepan_gives_the_engines_fixed_and_random_effects_and_both_hausman_tes
         "quietly ceteris_posted 1 e(N_clust)-1",
         "ceteris_shown",
         "estimates store ceteris_model",
-        'ceteris_rests "married 1" "union 1"',
+        "ceteris_rests married 1 , union 1",
         "if ceteris_rest == 0 {",
     ]
     slopes = f"lwage {' '.join([*WITHIN, *YEARS])}"
@@ -2532,6 +2535,8 @@ def lone_tests(*terms: str) -> list[dict]:
     return [
         {"kind": "joint", "terms": [lone]},
         {"kind": "joint", "terms": [other, lone]},
+        {"kind": "joint", "terms": [lone, other]},
+        {"kind": "linear", "combination": [{"term": other, "weight": 1}, {"term": lone, "weight": 1e-3}], "value": 0},
         {"kind": "joint", "terms": [other]},
         {"kind": "linear", "combination": [{"term": lone, "weight": 2}, {"term": other, "weight": -1}], "value": 0},
         {"kind": "linear", "combination": [{"term": other, "weight": 1}], "value": 0, "direction": "+"},
@@ -2560,7 +2565,7 @@ def test_a_coefficient_one_cluster_alone_identifies_has_no_se_or_test_in_the_do_
     printed = stata.runs[1]
     assert [e["alone"].keys() for e in printed if "alone" in e] == [{"lone"}]
     assert all("lone" not in e.get("coefs", {}) for e in printed)
-    assert sum(NO_TEST in e.get("says", "") for e in printed) == 4
+    assert sum(NO_TEST in e.get("says", "") for e in printed) == 6
     assert "* but not for a coefficient that one cluster's rows alone identify" in script
 
 
@@ -2606,15 +2611,107 @@ def test_the_do_file_and_the_app_agree_on_what_one_cluster_alone_identifies(tmp_
         frame[f"s{i}"] = value * 10.0 ** rng.integers(-6, 7) + rng.integers(0, 2) * 0.0
     regressors = [f"s{i}" for i in range(count)] + ["x"]
     spec = AGE | {"outcome": "y", "regressors": regressors, "se": "cluster", "clusterBy": "nr"}
-    f = one_run(tmp_path, frame, spec)
+    tests = [
+        {"kind": "joint", "terms": terms}
+        for terms in (["s0", "s1", "s2"], ["s0", "s1"], ["s1", "s2"], ["x", "s0"], [*regressors])
+    ]
+    f = one_run(tmp_path, frame, spec, tests=tests)
     for kind in ("fe", "re"):
-        f.run(f.project["threads"][0]["id"], "s0", panel_spec(kind, regressors, "cluster", "y"))
+        f.run(f.project["threads"][0]["id"], "s0", panel_spec(kind, regressors, "cluster", "y"), tests=tests)
     script = export_stata(f.project)
     stata = Stata(tmp_path).run(script)
     for number, run in enumerate(f.project["runs"], 1):
         coefs = f.expected[run["id"]]["result"]["coefs"]
         alone = {name.replace("_cons", "const") for e in stata.runs[number] for name in e.get("alone", {})}
         assert alone == {coef["term"] for coef in coefs if one_alone(coef)}, number
+        ran = ["test" in e for e in stata.runs[number] if e.get("df_r") == 8 or NO_TEST in e.get("says", "")]
+        assert ran == ["unavailable" not in test for test in f.expected[run["id"]]["tests"]], number
+
+
+def on_a_few(frame: pd.DataFrame, by: str, few: list, count: int = 3) -> pd.DataFrame:
+    """The frame with regressors s0, s1, ... that vary in these clusters only."""
+    rng = np.random.default_rng(5)
+    on = frame[by].isin(few)
+    return frame.assign(**{f"s{i}": np.where(on, rng.normal(size=len(frame)), 0) for i in range(count)})
+
+
+@pytest.mark.parametrize("kind", ["ols", "fe", "re"])
+@pytest.mark.parametrize("above", [False, True])
+def test_a_test_a_few_clusters_cant_tell_apart_isnt_run_and_neither_is_the_hausman_test(tmp_path, kind, above):
+    """Three regressors that vary in two clusters have an SE each and no F, whatever Stata's covariance looks like."""
+    frame = small_panel(31, units=60)
+    frame["group"] = frame.nr % 12
+    by = "group" if above else "nr"
+    frame = on_a_few(frame, by, [3, 5])
+    own = ["s0", "s1", "s2"]
+    tests = [
+        {"kind": "joint", "terms": own},
+        {"kind": "joint", "terms": ["s0", "s1"]},
+        {"kind": "joint", "terms": ["x", "s1"]},
+        {
+            "kind": "restrictions",
+            "restrictions": [
+                {"combination": [{"term": "s0", "weight": 1}, {"term": "s1", "weight": -1}], "value": 0},
+                {"combination": [{"term": "s2", "weight": 1}], "value": 0.5},
+            ],
+        },
+        *([] if kind == "ols" else [{"kind": "hausman"}]),
+    ]
+    spec = panel_spec("re" if kind == "ols" else kind, ["x", *own], "cluster", "y") | {"clusterBy": by}
+    spec |= {"estimator": {"kind": "ols"}} if kind == "ols" else {}
+    f = one_run(tmp_path, frame, spec, tests=tests)
+    result = f.expected["run-0"]
+    assert ["unavailable" in test for test in result["tests"]][:4] == [True, True, False, True]
+    assert kind == "ols" or "unavailable" in result["tests"][4]
+    assert all("se" in coef for coef in result["result"]["coefs"])
+    _, stata = check(f)
+    printed = stata.runs[1]
+    assert sum("a few clusters" in e.get("says", "") for e in printed if NO_TEST in e.get("says", "")) == 3
+    # Nor Stata's own F of all the slopes, in the header of its table.
+    assert not any("regress" in e or "xtreg" in e for e in printed)
+
+
+def test_a_first_stage_and_a_reduced_form_whose_instruments_vary_in_too_few_clusters_have_no_f(tmp_path):
+    frame = on_a_few(iv_frame(7), "g", [2, 6])
+    frame["educ"] += frame.s0 - frame.s1 + frame.s2
+    f = one_run(tmp_path, frame, iv_spec(["exper"], ["s0", "s1", "s2"], "cluster", "g"))
+    result = f.expected["run-0"]["result"]
+    assert "unavailable" in result["firstStage"]["f"] and "unavailable" in result["reducedForm"]["f"]
+    check(f)
+
+
+def test_a_first_stage_with_as_many_instruments_as_clusters_has_no_f(tmp_path):
+    frame = iv_frame(8)
+    frame["g"] = np.arange(len(frame)) % 4
+    rng = np.random.default_rng(3)
+    names = [f"z{i}" for i in range(5)]
+    frame = frame.assign(**{name: rng.normal(size=len(frame)) for name in names})
+    frame["educ"] += frame[names].sum(axis=1)
+    f = one_run(tmp_path, frame, iv_spec(["exper"], names, "cluster", "g"))
+    assert (
+        "fewer terms together than there are clusters"
+        in f.expected["run-0"]["result"]["firstStage"]["f"]["unavailable"]
+    )
+    check(f)
+
+
+def test_no_endogeneity_test_where_one_cluster_alone_tells_the_first_stages_residual_from_educ(tmp_path):
+    """The instrument and the control give educ exactly in every other cluster, so its residual there is theirs."""
+    frame = iv_frame(9)
+    own = frame.g == 4
+    noise = np.random.default_rng(1).normal(size=len(frame))
+    frame["educ"] = frame.z + frame.exper + np.where(own, frame.z + noise, 0)
+    f = one_run(tmp_path, frame, iv_spec(["exper"], ["z"], "cluster", "g"), tests=[{"kind": "endogeneity"}])
+    assert "cluster" in f.expected["run-0"]["tests"][0]["unavailable"]
+    check(f)
+
+
+def test_random_effects_constant_is_held_to_ceteris_factor_too(tmp_path):
+    f = one_run(tmp_path, small_panel(4), panel_spec("re", ["x", "z"], "cluster", "y"))
+    stata = Stata(f.folder)
+    stata.xtreg_factor["cluster"] = np.array([[1.01, 1, 1], [1, 1, 1], [1, 1, 1]])
+    with pytest.raises(StataError, match=UNSURE):
+        stata.run(export_stata(f.project))
 
 
 @pytest.mark.parametrize("above", [False, True])

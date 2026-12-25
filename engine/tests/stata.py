@@ -221,8 +221,9 @@ class Stata:
             inner = {"varlist": " ".join(self.data.columns if rest == "_all" else rest.split())}
             for option, value in re.findall(r"(\w+)(?:\(([\w ]+)\))?", options):
                 kinds = {f"{option}(varlist)", *([f"{option}(varname)"] if len(value.split()) == 1 else [])}
-                assert (kinds if value else {option}) & set(declared), f"{command} has no option {option}"
-                assert set(value.split()) <= set(self.data.columns), value
+                if f"{option}(name)" not in declared:
+                    assert (kinds if value else {option}) & set(declared), f"{command} has no option {option}"
+                    assert set(value.split()) <= set(self.data.columns), value
                 inner[option] = value or option
             for name in rest.split():
                 assert name == "_all" or name in self.data.columns, name
@@ -301,7 +302,9 @@ class Stata:
             kept.clear()
 
     def do_set(self, rest: str) -> None:
-        assert rest == "varabbrev off"
+        assert rest in {"varabbrev off", "seed 1"}
+        if rest == "seed 1":
+            self.drawn = np.random.default_rng(1)
 
     def do_assert(self, rest: str) -> None:
         claim, condition, _ = self.split(rest)
@@ -356,8 +359,10 @@ class Stata:
         elif condition:
             self.frame.data = self.data[~self.rows(condition)].reset_index(drop=True)
         else:
-            self.frame.data = self.data.drop(columns=names.split())
-            for name in names.split():
+            first, _, last = names.partition("-")
+            dropped = list(self.data.loc[:, first:last]) if last else names.split()
+            self.frame.data = self.data.drop(columns=dropped)
+            for name in dropped:
                 self.frame.labels.pop(name, None)
                 self.frame.chars = {k: v for k, v in self.frame.chars.items() if k[0] != name}
 
@@ -812,6 +817,7 @@ class Stata:
                 del self.scalars[name]
             return
         name, _, value = rest.partition(" = ")
+        assert name not in self.matrices, "scalars and matrices share their names"
         self.scalars[name] = self.value(value)
 
     def do_matrix(self, rest: str) -> None:
@@ -822,6 +828,11 @@ class Stata:
             self.keep(made[1], rows.T @ rows)
         elif cell := re.fullmatch(r"(\w+)\[([^,]+), ([^,]+)\] = (.*)", rest):
             self.matrices[cell[1]][int(self.value(cell[2])) - 1, int(self.value(cell[3])) - 1] = self.value(cell[4])
+        elif names := re.fullmatch(r"svd (\w+) (\w+) (\w+) = (\w+)", rest):
+            matrix = self.matrices[names[4]]
+            assert matrix.shape[0] >= matrix.shape[1], "matrix has more columns than rows"
+            for name, part in zip(names.groups(), np.linalg.svd(matrix, full_matrices=False), strict=False):
+                self.keep(name, np.atleast_2d(part).T if name == names[3] else np.atleast_2d(part))
         elif names := re.fullmatch(r"symeigen (\w+) (\w+) = (\w+)", rest):
             matrix = self.matrices[names[3]]
             assert (matrix == matrix.T).all(), "matrix not symmetric"
@@ -841,6 +852,7 @@ class Stata:
                 self.row_names[name] = self.e["rows"][own[1]]
 
     def keep(self, name: str, matrix: np.ndarray) -> None:
+        assert name not in self.scalars, "scalars and matrices share their names"
         self.matrices[name] = matrix.copy()
         self.columns.pop(name, None)
         self.row_names.pop(name, None)
@@ -858,9 +870,16 @@ class Stata:
         return [part.strip() for part in found]
 
     def matrix(self, text: str):
-        """A matrix expression ([P] matrix define): a join, products, inverses, transposes and submatrices."""
+        """A matrix expression ([P] matrix define), its operators in Stata's order, the loosest first."""
+        if len(rows := self.parts(text, "\\")) > 1:
+            return np.vstack([self.matrix(part) for part in rows])
         if len(joined := self.parts(text, ",")) > 1:
             return np.hstack([self.matrix(part) for part in joined])
+        if len(terms := self.parts(text.replace(" - ", " + -"), "+")) > 1:
+            signed = [(-1, term[1:]) if term.startswith("-") else (1, term) for term in terms]
+            return sum(sign * self.matrix(term) for sign, term in signed)
+        if len(ratio := self.parts(text, "/")) > 1:
+            return self.matrix(ratio[0]) / self.value(ratio[1])
         if len(factors := self.parts(text, "*")) > 1:
             product = self.matrix(factors[0])
             for factor in map(self.matrix, factors[1:]):
@@ -869,6 +888,10 @@ class Stata:
             return product
         if text.endswith("'"):
             return self.matrix(text[:-1]).T
+        if text.startswith("("):
+            return self.matrix(text[1:-1])
+        if re.fullmatch(r"[\d.]+", text):
+            return float(text)
         if made := re.fullmatch(r"J\((.*)\)", text):
             rows, columns, value = map(self.value, self.parts(made[1], ","))
             return np.full((int(rows), int(columns)), value, dtype=float)
@@ -1107,7 +1130,8 @@ class Expression:
             self.take(",")
             found = self.either()
             self.take(")")
-            return float((self.stata.columns if name == "colnumb" else self.stata.row_names)[matrix].index(found) + 1)
+            names = (self.stata.columns if name == "colnumb" else self.stata.row_names)[matrix]
+            return names.index(found) + 1.0 if found in names else np.nan
         arguments = []
         while self.peek() != ")":
             arguments.append(self.either())
@@ -1158,7 +1182,8 @@ class Expression:
         return float(len(text.split()))
 
     def fn_word(self, text, place):
-        return text.split()[int(place) - 1]
+        words = text.split()
+        return words[int(place) - 1] if 1 <= place <= len(words) else ""
 
     def fn_date(self, x, mask):
         """Days since 1960 of a year, a month and a day; missing for a day no calendar has."""
@@ -1183,6 +1208,9 @@ class Expression:
 
     def fn_ttail(self, df, t):
         return stats.t.sf(t, df)
+
+    def fn_rnormal(self):
+        return self.stata.drawn.normal(size=len(self.stata.data))
 
     def fn_invttail(self, df, p):
         return stats.t.isf(p, df)
