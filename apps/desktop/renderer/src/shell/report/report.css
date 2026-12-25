@@ -104,6 +104,18 @@
 .rep-table {
   overflow-x: auto;
 }
+/* In a narrow card the robustness table's gaps tighten, as the Robustness step's do, so five-digit numbers and the verdict beside them fit (5.10). */
+.rep-robust {
+  container-type: inline-size;
+}
+@container (max-width: 780px) {
+  .rep-robust .tbl :is(td, th):not(:first-child) {
+    padding-inline: var(--space-1);
+  }
+  .rep-robust .tbl td {
+    font-size: var(--text-sm);
+  }
+}
 .rep-estimand > h2 {
   font-size: var(--text-lg);
   padding: var(--space-4) 18px 0;

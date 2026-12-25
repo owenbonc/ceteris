@@ -225,7 +225,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
               <b>{summary.lead}</b> {summary.rest}
             </p>
           )}
-          <div className="rep-table">
+          <div className="rep-table rep-robust">
             <Table>
               <thead>
                 <tr>
