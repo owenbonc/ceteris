@@ -568,6 +568,32 @@ describe('results.json', () => {
       A: { result: refit, tests: [{ request: reset, result: outcome('reset', 1) }, { request: linear, result: outcome('linear', 3) }] },
     });
   });
+
+  it('loses an entry whose run the project doesn’t hold when the project closes, in its file and in a copy with no file, but not on a save, whose run may still be coming', async () => {
+    const file = path.join(dir, 'twice.ctrs');
+    const kept = async () => Object.keys(JSON.parse(text((await unzipped(file))['results.json'])) as object);
+    await started();
+    await invoke('project:recordResults', { projectId: 'p1', runId: 'B', results });
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    expect(await kept()).toEqual(['A', 'B']);
+    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    expect(await kept()).toEqual(['A']);
+
+    await started('p2');
+    await invoke('project:recordResults', { projectId: 'p2', runId: 'B', results });
+    await invoke('project:close', { projectId: 'p2', file: null, place: null });
+    expect(JSON.parse(await readFile(path.join(userData, 'working', 'p2', 'results.json'), 'utf8'))).toEqual({ A: results });
+  });
+
+  it('that can’t lose an unused entry never holds a close', async () => {
+    await started();
+    await invoke('project:recordResults', { projectId: 'p1', runId: 'B', results });
+    const fixed = writesFail(path.join(userData, 'working', 'p1', 'results.json'));
+    await invoke('project:close', { projectId: 'p1', file: null, place: null });
+    fixed();
+    expect(projects.isOpen()).toBe(false);
+  });
 });
 
 describe('a run holding a coefficient whose SE the data can’t give (section 8)', () => {
@@ -1209,6 +1235,27 @@ describe('the working copy', () => {
     await expect(invoke('project:restore', { projectId: 'p1' })).rejects.toThrow(EARLIER);
     await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toThrow(EARLIER);
     expect(projects.isOpen()).toBe(false);
+  });
+
+  it('has a change saved though the list couldn’t take it, and the list catches up with the next one', async () => {
+    const { project } = await started();
+    vi.spyOn(console, 'error').mockImplementationOnce(() => undefined);
+    const fixed = writesFail(list());
+    await expect(invoke('project:write', { project: { ...project, name: 'Renamed' } })).resolves.toBeUndefined();
+    fixed();
+    expect(JSON.parse(await readFile(path.join(userData, 'working', 'p1', 'recipe.json'), 'utf8'))).toMatchObject({ name: 'Renamed' });
+    expect(await invoke('project:recent')).toMatchObject([{ name: 'Returns to education' }]);
+    await invoke('project:write', { project: { ...project, name: 'Renamed' } });
+    expect(await invoke('project:recent')).toMatchObject([{ name: 'Renamed' }]);
+  });
+
+  it('says in plain words why a change couldn’t be written to it (5.11)', async () => {
+    const { project, entries } = await started();
+    const fixed = writesFail(path.join(userData, 'working', 'p1', 'recipe.json'));
+    await expect(invoke('project:write', { project })).rejects.toThrow(/^the disk is full$/);
+    fixed();
+    vi.mocked(open).mockRejectedValueOnce(Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES' }));
+    await expect(invoke('project:appendLog', { projectId: 'p1', entries })).rejects.toThrow(/^Ceteris isn’t allowed to write there$/);
   });
 
   it('is changed only for the open project, and only with bytes that match their hash', async () => {
