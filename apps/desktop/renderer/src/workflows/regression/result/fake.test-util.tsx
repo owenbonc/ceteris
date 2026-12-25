@@ -1,6 +1,6 @@
 // Test support for Result and Robustness: the real store and bridge over a faked engine and main, as Model's tests do.
 // Each hidden number is written so its 4-significant-figure form can be searched for in the page.
-import { channels, type Channel, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TestRequest } from '@ceteris/contracts';
+import { type Channel, channels, type HelperRequest, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TestRequest } from '@ceteris/contracts';
 import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { vi } from 'vitest';
@@ -83,7 +83,7 @@ export const state = {
   /** Throws to fail a look's append to the log, as a full disk would. */
   logs: (): void => undefined,
   /** Holds each interpretation helper's answer until it settles, as a busy engine would; a rejection is the engine's. */
-  helping: Promise.resolve() as Promise<unknown>,
+  helping: (_helper: HelperRequest): Promise<unknown> => Promise.resolve(),
   /** Whether the exact percentage change is beyond what a number holds. */
   percentTooLarge: false,
   /** A model the engine refuses to estimate. */
@@ -271,7 +271,7 @@ export async function fakeBridge(original: () => Promise<typeof import('@ceteris
           // A failed request rejects, as the worker's does.
           request: (type: string, payload: Record<string, unknown>) => new Promise((resolve) => {
               if (type === 'runTest' && state.noTest) throw new bridge.EngineError({ kind: 'no-test', message: state.noTest });
-              resolve(type === 'helper' ? state.helping.then(() => engine(type, payload)) : engine(type, payload));
+              resolve(type === 'helper' ? state.helping(payload.helper as HelperRequest).then(() => engine(type, payload)) : engine(type, payload));
             }),
           cancel: () => undefined,
         } as never,
@@ -303,7 +303,7 @@ export async function setUp(): Promise<Kit> {
     influential: [7, 9],
     looking: Promise.resolve(),
     logs: () => undefined,
-    helping: Promise.resolve(),
+    helping: () => Promise.resolve(),
     percentTooLarge: false,
     refuses: () => false,
     noSe: () => ({}),

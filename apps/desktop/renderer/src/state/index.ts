@@ -84,8 +84,8 @@ type State = {
   engine: EngineStatus;
   /** What a request has waited so long for that the user is offered Stop: the engine to start, or to answer (section 8). */
   engineWaiting: Waiting;
-  /** An action that failed, in main's words, shown until the user dismisses it or what it was trying goes through. */
-  failure: { message: string; trying: string | undefined } | null;
+  /** An action that failed, in main's words, shown until the user dismisses it or its attempt goes through. */
+  failure: { message: string; attempt: string | undefined } | null;
   /** The run on screen in each estimand, by thread id, which Model and Check share; forgotten when the project closes. */
   shown: Record<string, string>;
   /** The dataset the engine is reading, so the main area shows the Data step's skeleton until it lands (5.1). */
@@ -177,23 +177,21 @@ function show(threadId: string, runId: string): void {
 export const plainMessage = (error: unknown): string =>
   (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, '');
 
-/** What each error stopped, so that its notice goes once that goes through (section 10). */
-const stopped = new WeakMap<Error, string>();
+/** The attempt each error stopped, so that its notice goes once that goes through (section 10). */
+const attempts = new WeakMap<Error, string>();
+/** An error worded anew carries the attempt of its cause. */
+const attemptOf = (error: unknown): string | undefined => (error instanceof Error ? (attempts.get(error) ?? attemptOf(error.cause)) : undefined);
 
-/** Runs job, a try at what: an error inside that a narrower try has named keeps that name. */
-async function trying<T>(what: string, job: () => Promise<T>): Promise<T> {
+/** Runs job as an attempt; an error that a narrower attempt inside it has named keeps that name. */
+async function trying<T>(attempt: string, job: () => Promise<T>): Promise<T> {
   try {
     const done = await job();
-    wentThrough(what);
+    if (state.failure?.attempt === attempt) set({ failure: null });
     return done;
   } catch (error) {
-    if (error instanceof Error && !stopped.has(error)) stopped.set(error, what);
+    if (error instanceof Error && attemptOf(error) === undefined) attempts.set(error, attempt);
     throw error;
   }
-}
-
-function wentThrough(what: string): void {
-  if (state.failure?.trying === what) set({ failure: null });
 }
 
 const closedListeners = new Set<() => void>();
@@ -320,7 +318,8 @@ async function save<C extends domain.Change>(next: C): Promise<C> {
   const { project } = current();
   await append(next);
   take(next);
-  if (next.project !== project) await write(next.project);
+  // A change that changes nothing still saves what an earlier write couldn't.
+  if (next.project !== project || unwritten) await write(next.project);
   return next;
 }
 
@@ -545,11 +544,10 @@ async function close(): Promise<void> {
     if (closing !== sessions) return;
     const { project, path } = current();
     // A change whose own write failed after its entries is in the session alone, and main packs the working copy.
-    await api().invoke('project:write', { project }).catch((error: unknown) => {
+    await trying(SAVING, () => api().invoke('project:write', { project })).catch((error: unknown) => {
       throw unwritten ? new UnsavedError(plainMessage(error), { cause: error }) : error;
     });
     unwritten = false;
-    wentThrough(SAVING);
     const file = path === null ? null : { analysis: await script(project), versions: await versions() };
     await api().invoke('project:close', { projectId: project.id, file, place });
     closed = { session: closing, projectId: project.id };
@@ -586,6 +584,7 @@ async function quit(): Promise<void> {
 const unclosed = (error: unknown) =>
   new Error(
     `${plainMessage(error)} Quit again to leave it: ${error instanceof UnsavedError ? 'the changes since Ceteris last saved this project aren’t in its working copy, so they are lost.' : 'Ceteris keeps your work and offers it back when it next opens.'}`,
+    { cause: error },
   );
 
 /**
@@ -661,9 +660,7 @@ async function reveal(runId: string, change: (project: Project) => domain.Change
     // The look is logged, so the result shows whether or not the project saves.
     if (next.project !== project) {
       await write(next.project).catch((error: unknown) => {
-        const unsaved = new Error(`The result shows and the project’s log has it, but Ceteris couldn’t save the project. It tries again with your next change and when the project closes: ${plainMessage(error)}`, { cause: error });
-        stopped.set(unsaved, SAVING);
-        actions.fail(unsaved);
+        actions.fail(new Error(`The result shows and the project’s log has it, but Ceteris couldn’t save the project. It tries again with your next change and when the project closes: ${plainMessage(error)}`, { cause: error }));
       });
     }
     return shown;
@@ -904,9 +901,9 @@ export const actions = {
     if (tipsDone && !tipsDone.includes(id)) await actions.setSettings({ tipsDone: [...tipsDone, id] });
   },
 
-  /** Shows a failed action where the user is looking, until dismissed or what it was trying goes through. */
+  /** Shows a failed action where the user is looking, until dismissed or its attempt goes through. */
   fail: (error: unknown): void => {
-    set({ failure: { message: plainMessage(error), trying: error instanceof Error ? stopped.get(error) : undefined } });
+    set({ failure: { message: plainMessage(error), attempt: attemptOf(error) } });
   },
 
   dismissFailure: (): void => {
@@ -1012,8 +1009,8 @@ export const actions = {
   },
 
   /**
-   * change goes onto the estimand as the queue reaches it, so it undoes no edit still being saved and carries none whose
-   * save failed. After the first estimate, a new outcome, variable of interest or reading starts a new estimand with its
+   * change goes onto the estimand as the queue reaches it, so it undoes no edit still being saved and carries none that
+   * couldn't be logged. After the first estimate, a new outcome, variable of interest or reading starts a new estimand with its
    * own expected sign, history and lock, and opens its page (5.4); the expected sign itself can't change.
    */
   async editEstimand(threadId: string, change: Partial<Estimand> | ((now: Estimand) => Partial<Estimand>)): Promise<void> {
@@ -1064,8 +1061,10 @@ export const actions = {
       const { n } = await theBridge().estimate(existing ? current().project : domain.addRun(current().project, { run: asked, clean, terms, now: asked.createdAt }).project, asked.id);
       const { project, entries, run, wasSmall } = await persist((latest) => {
         // The same model asked for meanwhile, by the user or for a standard row, may have been recorded first: this is its run.
-        const held = domain.findRun(latest, asked);
-        const change = held && domain.appMade(current().log, held.id) ? { ...domain.claimRun(latest, { runId: held.id, n, now: now() }), run: held } : domain.recordRun(latest, { run: asked, clean, terms, n, now: asked.createdAt });
+        const held = domain.findRunNow(latest, own, threadId, spec);
+        const change = !held
+          ? domain.recordRun(latest, { run: asked, clean, terms, n, now: asked.createdAt })
+          : { ...(domain.appMade(current().log, held.id) ? domain.claimRun(latest, { runId: held.id, n, now: now() }) : { project: latest, entries: [] }), run: held };
         return { ...change, wasSmall: domain.threadOf(latest, threadId).smallSample };
       });
       // The rule just switched on: every run of the estimand is refit under it, its tests with it (rule 10, 5.11). Queued,

@@ -727,6 +727,20 @@ describe('the working copy', () => {
       expect((await invoke('project:restore', { projectId: 'p1' })).log).toEqual([...entries, LOOK, entry]);
     });
 
+    it('goes by the run’s own look, and cuts at the right byte whatever the log’s letters', async () => {
+      const { entries } = await started();
+      const others: LogEntry[] = [{ type: 'lock', at: at(8), runId: 'B', threadId: 't1', openCards: [], reason: 'löner påverkas' }, { type: 'look', at: at(8), runId: 'B', threadId: 't1' }];
+      await invoke('project:appendLog', { projectId: 'p1', entries: others });
+      await appendFile(file(), line(LOCK));
+      const copy = await readFile(file());
+      main = handlers();
+      expect((await invoke('project:restore', { projectId: 'p1' })).log).toEqual([...entries, ...others]);
+      expect(lines(await readFile(file()))).toEqual([...entries, ...others]);
+      await writeFile(file(), copy);
+      await invoke('project:appendLog', { projectId: 'p1', entries: [LOCK, LOOK] });
+      expect(lines(await readFile(file()))).toEqual([...entries, ...others, LOCK, LOOK]);
+    });
+
     it('drops one a failed append left behind before the next append, so no later entry follows a lock with no look', async () => {
       const { entries } = await started();
       await appendFile(file(), line(LOCK));

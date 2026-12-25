@@ -80,7 +80,7 @@ type Props = {
 };
 
 /** What the engine's helpers answered for the view as it was then; failed: why it gave no size of the variable of interest. */
-type Sizes = { of: RunView['visibility']; helpers: HelperItem[]; failed: string | null };
+type Sizes = { visibility: RunView['visibility']; helpers: HelperItem[]; failed: string | null };
 
 function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const key = usePlaceKey();
@@ -100,7 +100,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const binary = new Set(shown?.binary);
   const coef = shown?.coefs.find((c): c is ShownCoef => c.term === focus && c.state === 'shown') ?? null;
   // null until the helpers have answered for this view, so the reading never leads with the coefficient alone.
-  const read = shown && sizes?.of === shown.visibility ? sizes : null;
+  const read = shown && sizes?.visibility === shown.visibility ? sizes : null;
   const helpers = read?.helpers ?? [];
   const direction = thread.estimand.expected?.sign;
   const about = (test: TestOf) => termsOf(test).some((term) => focusTerms.has(term));
@@ -134,7 +134,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
         if (requests[i]?.term === focus) failed ??= plainMessage(s.reason);
         else actions.fail(s.reason);
       });
-      setSizes({ of: shown.visibility, helpers: settled.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : [])), failed });
+      setSizes({ visibility: shown.visibility, helpers: settled.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : [])), failed });
     });
     return () => {
       live = false;
@@ -204,7 +204,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
             }
           >
             <DataChanged project={project} dataset={dataset} run={locked} />
-            {!shown || (coef && !read) ? (
+            {!read ? (
               <div className="result-wait" aria-label="Loading the result">
                 <Skeleton width="48%" height={22} />
                 <Skeleton width="62%" />
@@ -212,7 +212,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
             ) : (
               reading('display') || (
                 <p className="result-wait muted">
-                  {coef ? `Couldn’t give a reading of ${focus}: ${read?.failed ?? ''}` : `The result on ${focus} shows once this model’s look is logged: lock it on Check.`}
+                  {coef ? `Couldn’t give a reading of ${focus}: ${read.failed ?? ''}` : `The result on ${focus} shows once this model’s look is logged: lock it on Check.`}
                 </p>
               )
             )}

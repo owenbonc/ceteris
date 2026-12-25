@@ -2,7 +2,7 @@
 // it first opens on a locked model the app fills in the standard rows and the rows without each debatable control; the
 // user adds runs from History. Every row comes in through actions.promote, which logs its look, so it shows at once.
 import type { Dataset, ModelSpec, Project, Run, RunView, Thread, VariableRef } from '@ceteris/contracts';
-import { builtFrom, datasetColumns, frameOf, termNames, variableName } from '@ceteris/project';
+import { builtFrom, datasetColumns, frameOf, sameValue, termNames, variableName } from '@ceteris/project';
 import { useEffect, useId, useState } from 'react';
 import { actions, engine, onProjectClosed, plainMessage, useSession } from '../../../state';
 import { Button } from '../../../ui/buttons';
@@ -43,14 +43,21 @@ const filling = new Map<string, Promise<void>>();
 const refused = new Map<string, Refusal[]>();
 /** run: the one the user picked from History, which Retry adds; none for a row the app fills in. */
 type Refusal = { spec: ModelSpec; reason: string; run?: Run };
-/** The runs from History still being added, by locked run, so a remount waits on them. */
+/** The last run from History still being added, by locked run, so a remount waits on it: the store adds them in turn. */
 const picking = new Map<string, Promise<void>>();
 /** Counts the projects closed, so rows still being filled in then go no further. */
 let closes = 0;
 onProjectClosed(() => {
   closes++;
   refused.clear();
+  picking.clear();
 });
+
+/** Keeps the refusal in place of an earlier one of the same row. */
+function refuse(lockedId: string, refusal: Refusal): void {
+  const others = (refused.get(lockedId) ?? []).filter((r) => r.run?.id !== refusal.run?.id || !sameValue(r.spec, refusal.spec));
+  refused.set(lockedId, [...others, refusal]);
+}
 
 /**
  * Estimates and promotes each row in turn; one that fails is kept with its reason and left out, with no look. The same
@@ -68,7 +75,7 @@ function fill(threadId: string, lockedId: string, rows: Alternative[]): Promise<
           if (run) await actions.promote(threadId, lockedId, run.id, standard || undefined);
         } catch (error) {
           if (opened !== closes) return;
-          refused.set(lockedId, [...(refused.get(lockedId) ?? []), { spec, reason: plainMessage(error) }]);
+          refuse(lockedId, { spec, reason: plainMessage(error) });
         }
       }
     })().finally(() => filling.delete(key));
@@ -80,14 +87,14 @@ function fill(threadId: string, lockedId: string, rows: Alternative[]): Promise<
 function pick(threadId: string, lockedId: string, run: Run): Promise<void> {
   const opened = closes;
   refused.set(lockedId, (refused.get(lockedId) ?? []).filter((r) => r.run?.id !== run.id));
-  const work = Promise.all([
-    picking.get(lockedId),
-    actions.promote(threadId, lockedId, run.id).catch((error: unknown) => {
-      if (opened === closes) refused.set(lockedId, [...(refused.get(lockedId) ?? []), { spec: run.spec, run, reason: plainMessage(error) }]);
-    }),
-  ]).then(() => {
-    if (picking.get(lockedId) === work) picking.delete(lockedId);
-  });
+  const work = actions
+    .promote(threadId, lockedId, run.id)
+    .catch((error: unknown) => {
+      if (opened === closes) refuse(lockedId, { spec: run.spec, run, reason: plainMessage(error) });
+    })
+    .finally(() => {
+      if (picking.get(lockedId) === work) picking.delete(lockedId);
+    });
   picking.set(lockedId, work);
   return work;
 }
@@ -185,7 +192,9 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     const todo = automaticRows({ ...model, hc3Shown, grouping, influential, debatable }, taken);
     if (todo.length > 0) void adding(fill(thread.id, locked.id, todo));
   }, [locked.id, main.coef !== null, influence.state, grouping, JSON.stringify(debatable), retries]);
-  const refusals = (refused.get(locked.id) ?? []).map((refusal) => ({ ...refusal, label: rowName(project, refusal.run ?? { ...locked, id: '', spec: refusal.spec }, locked) }));
+  // A row refused here may have been added since, from History.
+  const added = (refusal: Refusal) => rowRuns.some((r) => (refusal.run ? r.id === refusal.run.id : sameValue(r.spec, refusal.spec)));
+  const refusals = (refused.get(locked.id) ?? []).filter((r) => !added(r)).map((refusal) => ({ ...refusal, label: rowName(project, refusal.run ?? { ...locked, id: '', spec: refusal.spec }, locked) }));
 
   const earlier = runs.filter((r) => r.id !== locked.id && !rowIds.includes(r.id)).reverse();
   const marked = debatable.filter((terms) => terms.some((term) => locked.spec.regressors.includes(term)));
@@ -276,27 +285,29 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                 Couldn’t find the influential points, so the row without them is missing. {influence.message}
               </Notice>
             )}
-            {refusals.map(({ spec, run, reason, label }) => (
-              <p key={run?.id ?? label} className="rob-refused small muted">
-                Couldn’t add {label}: {reason}{' '}
-                <Button
-                  variant="quiet"
-                  aria-label={`Retry ${label}`}
-                  // The filling under way was asked for before the refusal, so it wouldn't try the row again.
-                  disabled={pending > 0}
-                  onClick={() => {
-                    if (run) {
-                      void adding(pick(thread.id, locked.id, run));
-                      return;
-                    }
-                    refused.set(locked.id, (refused.get(locked.id) ?? []).filter((r) => r.spec !== spec));
-                    setRetries((n) => n + 1);
-                  }}
-                >
-                  Retry
-                </Button>
-              </p>
-            ))}
+            <div className="rob-refusals" aria-live="polite">
+              {refusals.map(({ spec, run, reason, label }) => (
+                <p key={run?.id ?? label} className="rob-refused small muted">
+                  Couldn’t add {label}: {reason}{' '}
+                  <Button
+                    variant="quiet"
+                    aria-label={`Retry ${label}`}
+                    // Rows still being added were asked for before the refusal, so they wouldn't include it.
+                    disabled={pending > 0}
+                    onClick={() => {
+                      if (run) {
+                        void adding(pick(thread.id, locked.id, run));
+                        return;
+                      }
+                      refused.set(locked.id, (refused.get(locked.id) ?? []).filter((r) => r.spec !== spec));
+                      setRetries((n) => n + 1);
+                    }}
+                  >
+                    Retry
+                  </Button>
+                </p>
+              ))}
+            </div>
             <p className="rob-foot small muted">
               The standard rows are filled in for every locked model; the others are your own choices. Every row is reported and counts as seen.{' '}
               <InfoLink entry="kept" />

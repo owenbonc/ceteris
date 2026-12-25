@@ -4,7 +4,7 @@
 // fixed at the first estimate.
 import type { Dataset, Estimand, Project, Thread, VariableRef } from '@ceteris/contracts';
 import { confirmed, estimated, pageComplete, sameRef } from '@ceteris/project';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { actions, useSession } from '../../state';
 import { Button, IconButton, Tip, cx } from '../../ui/buttons';
 import { DecisionBar, StepBody } from '../../ui/card';
@@ -59,7 +59,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
   const [question, setQuestion, clearQuestion] = useDraft(place, 'question', estimand.text);
   const [unit, setUnit, clearUnit] = useDraft(place, 'unit', estimand.unit ?? '');
   const [why, setWhy, clearWhy] = useDraft(place, 'why', estimand.expected?.why ?? '');
-  /** The text typed since now, the estimand as the save finds it. */
+  /** The typed text that differs from now, the estimand as the queue reaches it. */
   const drafts = (now: Estimand): Partial<Estimand> => {
     const text = question.trim();
     return {
@@ -68,7 +68,22 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
       ...(!fixed && now.expected && why.trim() !== (now.expected.why ?? '') && { expected: withWhy(now.expected, why) }),
     };
   };
-  const commit = () => { attempt(save(drafts)); };
+  // Not told by comparing with the estimand on screen, which lags behind an edit still being saved.
+  const typed = useRef(Object.keys(drafts(estimand)).length > 0);
+  const typing = (set: (value: string) => void) => (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    typed.current = true;
+    set(event.target.value);
+  };
+  const saveTyped = async () => {
+    typed.current = false;
+    await save(drafts).catch((error: unknown) => {
+      typed.current = true;
+      throw error;
+    });
+  };
+  const commit = () => {
+    if (typed.current) attempt(saveTyped());
+  };
 
   // With one dataset in the project, the estimand uses it (5.4).
   const only = project.datasets.length === 1 ? project.datasets[0]?.meta.hash : undefined;
@@ -125,7 +140,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                   className="est-question"
                   value={question}
                   placeholder="What is the effect of education on wages?"
-                  onChange={(event) => { setQuestion(event.target.value); }}
+                  onChange={typing(setQuestion)}
                   onBlur={commit}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter') commit();
@@ -208,7 +223,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                   value={unit}
                   placeholder="person, firm, country…"
                   list={`${thread.id}-units`}
-                  onChange={(event) => { setUnit(event.target.value); }}
+                  onChange={typing(setUnit)}
                   onBlur={commit}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter') commit();
@@ -230,7 +245,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                       {READINGS.find((r) => r.value === estimand.reading)?.label}
                     </Fixed>
                   ) : (
-                    <ChoiceGroup label="Reading" value={estimand.reading} options={READINGS} onChange={(reading) => { attempt(save((now) => ({ reading, ...drafts(now) }))); }} />
+                    <ChoiceGroup label="Reading" value={estimand.reading} options={READINGS} onChange={(reading) => { attempt(save({ reading })); }} />
                   )}
                 </div>
                 <div className="field">
@@ -262,7 +277,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                           </>
                         ),
                       }))}
-                      onChange={(sign) => { attempt(save((now) => ({ ...drafts(now), expected: withWhy({ sign, at: new Date().toISOString() }, why) }))); }}
+                      onChange={(sign) => { attempt(save({ expected: withWhy({ sign, at: new Date().toISOString() }, why) })); }}
                     />
                   )}
                 </div>
@@ -277,7 +292,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                       className="field-input est-why"
                       value={why}
                       placeholder="In a line: why you expect it"
-                      onChange={(event) => { setWhy(event.target.value); }}
+                      onChange={typing(setWhy)}
                       onBlur={commit}
                     />
                   )}
@@ -347,10 +362,13 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
             onClick={() => {
               attempt(
                 (async () => {
-                  await save(drafts);
-                  clearQuestion();
-                  clearUnit();
-                  clearWhy();
+                  await saveTyped();
+                  // Text typed while that was being saved stays in its field.
+                  if (!typed.current) {
+                    clearQuestion();
+                    clearUnit();
+                    clearWhy();
+                  }
                   await actions.reach({ screen: 'estimand', threadId: thread.id, step: 'model' });
                 })(),
               );

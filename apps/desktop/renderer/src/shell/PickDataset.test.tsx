@@ -18,7 +18,7 @@ test('Enter that saves the question hands focus to Edit without editing again', 
   render(<PickDataset thread={thread} />);
   await user.click(screen.getByRole('button', { name: 'Edit the question' }));
   await user.type(screen.getByRole('textbox', { name: /Your question/ }), '?{Enter}');
-  expect(save).toHaveBeenCalledTimes(1);
+  expect(save).toHaveBeenCalledExactlyOnceWith('t', { text: 'Does class size matter??' });
   expect(screen.queryByRole('textbox', { name: /Your question/ })).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit the question' }));
 });

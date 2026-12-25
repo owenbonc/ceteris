@@ -733,6 +733,22 @@ describe('runs', () => {
     expect(store.shownRun(threadId)?.id).toBe(run?.id);
   });
 
+  it('estimated again after a Rename of a column it doesn’t read, while the first is still being fitted, a new model is one run (5.10)', async () => {
+    const threadId = await ready();
+    const fitted = Promise.withResolvers<undefined>();
+    let asked = 0;
+    engine.intercept((type) => type === 'estimate' && ++asked > 0, () => fitted.promise.then(() => undefined));
+    const first = store.actions.estimate(threadId, spec(['educ']));
+    await vi.waitFor(() => { expect(asked).toBe(1); });
+    await store.actions.changeClean(session().project.datasets[0]?.meta.hash ?? '', () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'exper', to: 'experience' } }]);
+    const second = store.actions.estimate(threadId, spec(['educ']));
+    await vi.waitFor(() => { expect(engine.of('applyPipeline').length).toBeGreaterThan(1); });
+    fitted.resolve(undefined);
+    expect((await second).run.id).toBe((await first).run.id);
+    expect(session().project.runs).toHaveLength(1);
+    expect(types(session().log).filter((t) => t === 'run')).toHaveLength(1);
+  });
+
   it('reopens the run after a Rename of a column it doesn’t read; a Rename of one it reads, or a recode, makes a new run (5.5, 5.10)', async () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
@@ -824,6 +840,31 @@ describe('the Estimand page’s edits (5.4)', () => {
     expect(threadOf(session().project, threadId).estimand).toMatchObject({ focus: { column: 'educ' }, unit: 'worker' });
   });
 
+  it('one logged whose project couldn’t be saved stays, and saving it again saves it and clears the notice', async () => {
+    const threadId = await ready();
+    main.writesFail(new Error('disk full'));
+    await store.actions.editEstimand(threadId, { text: 'New words?' }).catch(store.actions.fail);
+    expect(threadOf(session().project, threadId).estimand.text).toBe('New words?');
+    expect(store.useFailure()).toBe('disk full');
+    main.writesFail(null);
+    const writes = main.sent('project:write').length;
+    await store.actions.editEstimand(threadId, { text: 'New words?' });
+    expect(main.sent('project:write')).toHaveLength(writes + 1);
+    expect(threadOf(main.sent('project:write').at(-1)?.project as Project, threadId).estimand.text).toBe('New words?');
+    expect(store.useFailure()).toBeNull();
+  });
+
+  it('a new outcome asked for while the first estimate is being recorded starts a new estimand', async () => {
+    const threadId = await ready();
+    const release = main.hold('project:appendLog', (input) => (input.entries as LogEntry[]).some((e) => e.type === 'run'));
+    const estimating = store.actions.estimate(threadId, spec(['educ']));
+    await vi.waitFor(() => { expect(main.sent('project:appendLog').at(-1)?.entries).toMatchObject([{ type: 'run' }]); });
+    const editing = store.actions.editEstimand(threadId, { outcome: { column: 'exper' } });
+    release();
+    await Promise.allSettled([estimating, editing]);
+    expect(session().project.threads.map((t) => t.estimand.outcome)).toEqual([{ column: 'lwage' }, { column: 'exper' }]);
+  });
+
   it('one that changes nothing writes nothing', async () => {
     const threadId = await ready();
     const writes = main.sent('project:write').length;
@@ -842,8 +883,11 @@ describe('the Estimand page’s edits (5.4)', () => {
     await Promise.allSettled(edits);
     expect(session().project.threads.map((t) => t.estimand)).toMatchObject([
       { focus: { column: 'educ' }, unit: 'worker' },
-      { focus: { column: 'exper' }, unit: 'worker', outcome: { column: 'lwage' }, reading: 'causal', expected: null },
+      { focus: { column: 'exper' }, unit: 'worker', outcome: { column: 'lwage' }, reading: 'causal', expected: null, text: question },
     ]);
+    const [first, second] = session().project.threads;
+    expect(second?.dataset).toBe(first?.dataset);
+    expect(types(session().log.filter((e) => 'threadId' in e && e.threadId === second?.id))).toEqual(['estimandCreated', 'estimandDefined']);
   });
 });
 
@@ -1305,6 +1349,46 @@ describe('log first', () => {
       await store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC3' });
       expect(store.useFailure()).toBe('disk full');
       store.actions.dismissFailure();
+      expect(store.useFailure()).toBeNull();
+    });
+
+    it('stays when the same step goes through for another estimand, model or row, or another step does for the same one', async () => {
+      const threadId = await ready();
+      const run = async (thread: string, ...regressors: string[]) => (await store.actions.estimate(thread, spec(regressors))).run.id;
+      const [a, b, c] = [await run(threadId, 'educ'), await run(threadId, 'educ', 'exper'), await run(threadId, 'exper')];
+      const { estimand, dataset } = threadOf(session().project, threadId);
+      await store.actions.newEstimand('Another?', dataset);
+      const other = session().project.threads.at(-1)?.id ?? '';
+      await store.actions.editEstimand(other, { ...estimand, text: 'Another?' });
+      const theirs = await run(other, 'educ');
+
+      await failing(() => store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC3' }));
+      await run(other, 'educ', 'exper');
+      expect(store.useFailure()).not.toBeNull();
+
+      await failing(() => store.actions.lock(threadId, a, []));
+      await store.actions.lock(other, theirs, []);
+      await store.actions.estimate(threadId, spec(['educ']));
+      expect(store.useFailure()).not.toBeNull();
+
+      await store.actions.lock(threadId, a, []);
+      expect(store.useFailure()).toBeNull();
+      await failing(() => store.actions.promote(threadId, a, b));
+      await store.actions.promote(threadId, a, c);
+      expect(store.useFailure()).not.toBeNull();
+      await store.actions.lock(threadId, c, []);
+      await store.actions.promote(threadId, c, b);
+      expect(store.useFailure()).not.toBeNull();
+    });
+
+    it('that a quit couldn’t save the project goes once the project is saved', async () => {
+      const threadId = await ready();
+      main.writesFail(new Error('disk full'));
+      await store.actions.editEstimand(threadId, { unit: 'worker' }).catch(() => undefined);
+      main.emit('app:closeRequested');
+      await vi.waitFor(() => { expect(store.useFailure()).toContain('so they are lost'); });
+      main.writesFail(null);
+      await store.actions.editEstimand(threadId, { reading: 'association' });
       expect(store.useFailure()).toBeNull();
     });
 
