@@ -94,6 +94,7 @@ def _reset(s: Sample, se: str, hc3: bool) -> dict:
     return {
         **wald(model, powers, test="reset"),
         "classical": wald(classical, powers, test="reset"),
+        **({"identifyingUnits": None} if se == "cluster" else {}),
         **({"hc3": wald(classical._replace(se="HC3"), powers, test="reset")} if hc3 else {}),
     }
 

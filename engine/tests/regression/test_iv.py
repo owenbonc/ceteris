@@ -612,6 +612,94 @@ def test_a_variable_that_cannot_be_an_instrument_or_stay_beside_one_is_refused_w
     assert error.message.startswith(says)
 
 
+def judged(frame, spec, name, columns=LWAGE, recorded=RECORDED, recipes=()) -> None:
+    return iv.judge_instrument(frame, spec, name, recipes=list(recipes), columns=columns, recorded=recorded)
+
+
+@pytest.mark.parametrize(
+    ("instruments", "regressors", "name"),
+    [
+        (["motheduc", "exper"], ["educ", *CONTROLS], "exper"),
+        (["educ"], ["educ"], "educ"),
+        (["motheduc", "motheduc"], ["educ"], "motheduc"),
+        (["motheduc", "lwage"], ["educ"], "lwage"),
+        (["wage"], ["educ"], "wage"),
+        (["lwage2"], ["educ"], "lwage2"),
+        (["motheduc", "quarter"], ["educ"], "quarter"),
+        (["educ_sq"], ["educ"], "educ_sq"),
+        (["motheduc", "fatheduc", "parents"], ["educ", "exper"], "parents"),
+        (["parents", "motheduc", "fatheduc"], ["educ", "exper"], "motheduc"),
+        (["both"], ["educ", "exper", "age"], "both"),
+        (["ones"], ["educ"], "ones"),
+        (["word"], ["educ"], "word"),
+        (["nowhere"], ["educ"], "nowhere"),
+    ],
+)
+def test_an_instrument_judged_as_it_is_dropped_is_refused_in_estimates_own_words(mroz, instruments, regressors, name):
+    frame = mroz.assign(educ_sq=mroz.educ**2, lwage2=mroz.lwage**2, parents=mroz.motheduc + mroz.fatheduc, ones=1.0)
+    frame = frame.assign(both=mroz.exper + mroz.age, word="a", quarter=pd.qcut(mroz.wage, 4, labels=False))
+    spec = iv_spec(regressors, instruments)
+    error, whole = refused(judged, frame, spec, name), refused(estimated, frame, spec)
+    assert (error.kind, error.message, error.fields) == (whole.kind, whole.message, whole.fields)
+
+
+def test_judging_an_instrument_blames_it_for_nothing_the_rest_of_the_model_does(mroz):
+    """Another instrument, a term of the equation, regressors that are collinear without it, and too few rows."""
+    frame = mroz.assign(both=mroz.exper + mroz.age, educ_sq=mroz.educ**2)
+    for regressors, instruments in (
+        (["educ"], ["wage", "motheduc"]),
+        (["educ"], ["fatheduc", "fatheduc", "motheduc"]),
+        (["educ", "wage"], ["motheduc"]),
+        (["educ", "educ_sq"], ["motheduc"]),
+        (["educ", "exper", "age", "both"], ["motheduc"]),
+        (["educ"], ["exper", "age", "both", "motheduc"]),
+    ):
+        spec = iv_spec(regressors, instruments)
+        assert judged(frame, spec, "motheduc") is None
+        assert refused(estimated, frame, spec).kind in ("bad-instrument", "collinear")
+    assert judged(frame.head(3), iv_spec(["educ", *CONTROLS], PARENTS), "motheduc") is None
+
+
+def test_a_variable_the_data_no_longer_has_is_named(mroz):
+    for frame in (mroz.drop(columns="lwage"), mroz.drop(columns="motheduc")):
+        error = refused(estimated, frame, iv_spec(["educ"], ["motheduc"]))
+        assert error.kind == "bad-request" and error.message.startswith("The data has no variable called")
+
+
+def test_judging_an_instrument_says_nothing_of_how_the_outcome_moves_with_it(mroz):
+    """An outcome that the instruments fit exactly, or that never moves, is estimate's to refuse, and any other values
+    of the outcome on the same rows leave the answer as it is."""
+    rng = np.random.default_rng(8)
+    noise = pd.Series(rng.normal(size=len(mroz)), mroz.index)
+    frame = mroz.assign(a=noise, b=mroz.lwage - noise)
+    spec = iv_spec(["educ"], ["a", "b"])
+    assert "fit lwage exactly" in refused(estimated, frame, spec, recorded=[]).message
+    assert judged(frame, spec, "b", {}, []) is None
+    flat = frame.assign(lwage=frame.lwage.where(frame.lwage.isna(), 1.0))
+    assert judged(flat, spec, "b", {}, []) is None
+    collinear = iv_spec(["educ", "exper"], ["motheduc", "twice"])
+    said = set()
+    for _ in range(5):
+        values = pd.Series(rng.permutation(mroz.lwage.to_numpy()), mroz.index).where(mroz.lwage.notna(), 0.5)
+        drawn = mroz.assign(lwage=values.where(mroz.lwage.notna()), twice=2 * mroz.exper)
+        said.add(refused(judged, drawn, collinear, "twice", {}, []).message)
+        assert judged(drawn, iv_spec(["educ"], ["motheduc"]), "motheduc", {}, []) is None
+    assert len(said) == 1
+
+
+def test_collinearity_is_judged_on_the_rows_the_model_would_use(mroz):
+    """The copy differs from exper only where the wage is missing."""
+    frame = mroz.assign(copy=mroz.exper.where(mroz.lwage.notna(), 7.0))
+    assert refused(judged, frame, iv_spec(["educ", "exper"], ["copy"]), "copy").kind == "collinear"
+    assert judged(frame, iv_spec(["educ"], ["copy"]), "copy") is None
+
+
+def test_an_instrument_of_a_model_already_looked_at_is_judged_by_the_equation_alone(mroz):
+    spec = iv_spec(["educ", "exper"], ["wage", "exper"])
+    assert judged(mroz, spec, "wage", recorded=None) is None
+    assert refused(judged, mroz, spec, "exper", recorded=None).kind == "bad-instrument"
+
+
 @pytest.mark.parametrize("name", ["wage", "wagesq", "lwage2", "twice"])
 def test_a_form_of_the_outcome_only_the_data_show_is_refused_too(mroz, name):
     """No recipe is recorded: each is found as 5.1 finds what is built from the variable of interest."""
@@ -719,10 +807,12 @@ def test_a_band_of_the_outcome_is_refused_with_no_recipe_recorded(mroz):
         ([5, 10, 10, 10, 5], 1, True),
         ([15, 9, 10, 10, 15], 1, False),
         ([15, 9, 10, 10, 15], 2, False),
-        ([15, 10, 10, 10, 10, 15], 1, False),
+        ([15, 10, 10, 10, 10, 15], 1, True),
+        ([1, *[10] * 12, 1], 1, True),
+        ([15, 10, 10, 10, 9, 10, 15], 1, False),
     ],
 )
-def test_a_dummy_whose_groups_take_turns_is_a_band_in_long_and_few_stretches_alone(stretches, rows, banded):
+def test_a_dummy_whose_groups_take_turns_is_a_band_in_long_stretches_alone(stretches, rows, banded):
     """stretches: how many values of the outcome lie between the dummy's changes, each value on so many rows."""
     turns = np.repeat(np.arange(len(stretches)) % 2, stretches).repeat(rows) * 1.0
     y = np.arange(sum(stretches)).repeat(rows) * 1.0
@@ -744,11 +834,76 @@ def test_a_term_built_from_a_band_of_the_outcome_is_refused_as_the_band_is(mroz)
         for spec in (iv_spec(["educ"], [name]), iv_spec(["educ", name], ["motheduc"])):
             error = refused(estimated, frame, spec | {"outcome": "hours"}, recipes=[recipe], recorded=recorded)
             assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
+            assert f"{name} is built from inlf, which reads as a form of hours, so the first stage" in error.message
+
+
+def test_a_term_built_from_what_the_data_show_the_outcome_is_built_from_is_refused_as_that_is(mroz):
+    """months comes from yrs by rounding, which no recipe records."""
+    yrs = np.random.default_rng(3).uniform(1, 20, len(mroz)).round(2)
+    frame = mroz.assign(yrs=yrs, months=(12 * yrs).round(), product=yrs * mroz.fatheduc)
+    recipe = {"id": "p", "name": "product", "kind": "interaction", "inputs": ["yrs", "fatheduc"], "params": {}}
+    for name in ("yrs", "product"):
+        for spec in (iv_spec(["educ"], [name]), iv_spec(["educ", name], ["motheduc"])):
+            error = refused(estimated, frame, spec | {"outcome": "months"}, recipes=[recipe], recorded=[])
+            assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
+    assert "product is built from yrs, which reads as a form of months" in error.message
+
+
+def test_a_term_built_from_a_column_of_text_is_judged_beside_it(mroz):
+    """No value of the outcome is in two places, and the places take turns too often to band it."""
+    place = pd.Series(np.array(list("abc"))[mroz.hours % 3])
+    frame = mroz.assign(place=place, b=(place == "b") * 1.0)
+    recorded = [{"name": "b", "inputs": ["place"]}]
+    assert allowed(frame, iv_spec(["educ", "b"], ["motheduc"], outcome="hours"), recorded=recorded)["n"] == 753
 
 
 def test_a_control_built_from_a_column_gone_from_the_data_stays(mroz):
     recorded = [{"name": "age", "inputs": ["born"]}]
     assert allowed(mroz, iv_spec(["educ", "age"], ["motheduc"]), recorded=recorded)["n"] == 428
+
+
+def test_any_number_of_ranges_and_a_number_that_turns_with_the_outcome_are_refused_with_no_recipe_recorded(mroz):
+    hours = mroz.hours
+    made = {"three": (hours // 300).isin([1, 3, 5]) * 1.0, "turns": (hours // 300 % 3).where(hours < 1800, 0) * 1.0}
+    made |= {"distance": (hours - hours.mean()) ** 2, "wave": np.sin(hours / 700)}
+    frame = mroz.assign(**made)
+    for name in made:
+        for spec in (iv_spec(["educ"], ["motheduc", name]), iv_spec(["educ", name], ["motheduc"])):
+            error = refused(estimated, frame, spec | {"outcome": "hours"}, recorded=[])
+            assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
+
+
+def test_a_number_that_only_rises_with_the_outcome_or_turns_too_soon_for_chance_is_no_form_of_it(wooldridge_data):
+    """consump's population and consumption both rise in every one of its 37 years."""
+    series = wooldridge_data("consump")
+    spec = iv_spec(["i3", "pop"], ["inf"], endogenous="i3", outcome="rcons")
+    assert allowed(series, spec, "i3", {}, [])["n"] == 37
+    y, z, noise = np.random.default_rng(7).normal(size=(3, 60))
+    late = np.abs(np.argsort(np.argsort(y)) - 53.0)
+    frame = pd.DataFrame({"y": y, "x": z + noise, "z": z, "late": late})
+    assert allowed(frame, iv_spec(["x", "late"], ["z"], endogenous="x", outcome="y"), "x", {}, [])["n"] == 60
+
+
+@pytest.mark.parametrize(
+    ("n", "control", "refuses"),
+    [
+        (12, lambda rank: (rank // 4 == 1) * 1.0, True),
+        (11, lambda rank: (rank // 4 == 1) * 1.0, False),
+        (60, lambda rank: np.abs(rank - 10.0), True),
+        (60, lambda rank: np.abs(rank - 9.0), False),
+        (60, lambda rank: np.abs(rank - 49.0), True),
+        (60, lambda rank: np.abs(rank - 50.0), False),
+    ],
+    ids=["middle of 12", "middle of 11", "turns at 10", "turns at 9", "turns 10 from the end", "turns 9 from the end"],
+)
+def test_a_band_takes_ten_rows_past_its_groups_and_a_turn_ten_values_on_each_side(n, control, refuses):
+    y, z, noise = np.random.default_rng(11).normal(size=(3, n))
+    frame = pd.DataFrame({"y": y, "x": z + noise, "z": z, "c": control(np.argsort(np.argsort(y)))})
+    spec = iv_spec(["x", "c"], ["z"], endogenous="x", outcome="y")
+    if refuses:
+        assert refused(estimated, frame, spec, "x", {}, []).fields == {"terms": ["c"]}
+    else:
+        assert allowed(frame, spec, "x", {}, [])["n"] == n
 
 
 def test_a_control_whose_groups_happen_to_hold_the_outcome_is_no_band_of_it(wooldridge_data):
@@ -759,6 +914,80 @@ def test_a_control_whose_groups_happen_to_hold_the_outcome_is_no_band_of_it(wool
     firms = wooldridge_data("ceosal2")
     spec = iv_spec(["ceoten", "college", "age"], ["comten"], endogenous="ceoten", outcome="salary")
     assert allowed(firms, spec, "ceoten", {}, [])["n"] == 177
+
+
+def test_a_control_whose_few_repeats_fall_inside_a_rare_outcomes_groups_by_chance_stays(wooldridge_data):
+    """CEOSAL2's salary: the few CEOs who share one all went to college, as 172 of the 177 did."""
+    firms = wooldridge_data("ceosal2")
+    for regressors, instruments in ((["ceoten", "salary", "age"], ["comten"]), (["ceoten", "age"], ["salary"])):
+        spec = iv_spec(regressors, instruments, endogenous="ceoten", outcome="college")
+        assert allowed(firms, spec, "ceoten", {}, [])["n"] == 177
+    # A score the outcome marks the top of has as few repeats, and what it says of the outcome isn't chance.
+    scored = firms.assign(top=(firms.salary >= firms.salary.nlargest(5).min()) * 1.0)
+    spec = iv_spec(["ceoten", "age"], ["salary"], endogenous="ceoten", outcome="top")
+    assert refused(estimated, scored, spec, "ceoten", {}, []).fields == {"terms": ["salary"]}
+
+
+@pytest.mark.parametrize("nests", [False, True])
+def test_a_nesting_in_what_the_outcome_is_built_from_counts_as_one_in_the_outcome_does(nests):
+    """30 pairs, two of which have the outcome, say little of it, but of a tier each pair shares they say all."""
+    rng = np.random.default_rng(8)
+    own, z, noise = np.arange(30).repeat(2), *rng.normal(size=(2, 60))
+    tier = rng.permutation(30)[own] % 3 if nests else rng.integers(0, 3, 60)
+    y = np.isin(own, (4, 21)) * 1.0
+    frame = pd.DataFrame({"y": y, "tier": tier, "own": own * 7 % 31, "x": z + noise, "z": z})
+    spec = iv_spec(["x", "own"], ["z"], endogenous="x", outcome="y")
+    recorded = [{"name": "y", "inputs": ["tier"]}]
+    if nests:
+        assert refused(estimated, frame, spec, "x", {}, recorded).fields == {"terms": ["own"]}
+    else:
+        assert allowed(frame, spec, "x", {}, recorded)["n"] == 60
+
+
+def test_a_number_that_a_rare_school_level_outcome_holds_past_chance_is_refused():
+    """Each school's own number, where one school in ten has the outcome, whichever they are."""
+    frame = schools().assign(rare=lambda rows: rows.place.isin([103, 117, 122, 141, 150, 158]) * 1.0)
+    spec = iv_spec(["pupil"], ["distance"], endogenous="pupil", outcome="rare")
+    assert refused(estimated, frame, spec, "pupil", {}, []).fields == {"terms": ["distance"]}
+
+
+def test_a_dummy_for_one_row_is_refused_naming_the_row_whatever_the_data_seem_to_show(mroz):
+    """Of any column whose value in that row no other row has, the dummy is both a band and a category."""
+    working = mroz.dropna(subset=["lwage"]).reset_index(drop=True)
+    for column in ("hours", "educ"):
+        row = working.index[~working[column].duplicated(keep=False)][0]
+        frame = working.assign(one=(working.index == row) * 1.0, other=(working.index != row) * 1.0)
+        for name in ("one", "other"):
+            for spec in (iv_spec(["educ"], ["motheduc", name]), iv_spec(["educ", name], ["motheduc"])):
+                error = refused(estimated, frame, spec | {"outcome": "hours"}, recorded=[])
+                assert error.kind == "bad-request"
+                assert error.message.startswith(
+                    f"The first stage fits row {row + 1} exactly (leverage 1): {name} can't"
+                )
+    # A second such row that a missing value leaves out changes nothing.
+    twin = frame[frame.one == 1].assign(motheduc=np.nan)
+    spec = iv_spec(["educ", "one"], ["motheduc"], outcome="hours")
+    error = refused(estimated, pd.concat([frame, twin], ignore_index=True), spec, recorded=[])
+    assert "exactly (leverage 1): one can't" in error.message
+    # But not a copy of an outcome that itself marks one row.
+    frame["copy"] = frame.one
+    spec = iv_spec(["educ"], ["copy"], outcome="one")
+    assert refused(estimated, frame, spec, recorded=[]).fields == {"terms": ["copy"]}
+
+
+@pytest.mark.parametrize("ones", [20, 21])
+def test_a_nesting_counts_from_ten_tosses_of_a_coin(ones):
+    """Ten pairs that each agree on the outcome are ten tosses when half of the 42 rows have it, and fewer otherwise."""
+    rng = np.random.default_rng(5)
+    own = np.append(np.arange(10).repeat(2), np.arange(10, 32))
+    y = np.append(own[:20] % 2, np.arange(22) < ones - 10) * 1.0
+    frame = pd.DataFrame({"y": y, "own": own * 37 % 101 * 1.0, "z": rng.normal(size=42)})
+    frame["x"] = frame.z + rng.normal(size=42)
+    spec = iv_spec(["x", "own"], ["z"], endogenous="x", outcome="y")
+    if ones == 21:
+        assert refused(estimated, frame, spec, "x", {}, []).fields == {"terms": ["own"]}
+    else:
+        assert allowed(frame, spec, "x", {}, [])["n"] == 42
 
 
 def test_a_control_with_hardly_two_rows_alike_or_a_rare_dummy_is_no_band_of_the_outcome():
@@ -854,6 +1083,78 @@ def test_an_instrument_that_moves_nothing_is_refused_beside_near_copies_whose_ro
         frame["y"] = np.random.default_rng(seed).normal(size=40)
         spec = iv_spec(["x", "w", "copy"], ["z"], endogenous="x", outcome="y")
         assert "doesn't move x at all" in refused(estimated, frame, spec, "x", {}, None).message
+
+
+def test_an_instrument_that_moves_the_regressor_beside_near_copies_is_not_said_not_to():
+    """The copies are 1e-12 apart, which leaves no SE or F to trust, but an exact first stage has an F of 20 or more."""
+    for seed in range(10):
+        rng = np.random.default_rng(seed)
+        w, gap, z, u, e = np.round(rng.normal(size=(5, 40)) * 1024) / 1024
+        frame = pd.DataFrame({"w": w, "copy": w + 2.0**-40 * gap, "z": z, "x": z + u, "y": u + e})
+        spec = iv_spec(["x", "w", "copy"], ["z"], endogenous="x", outcome="y")
+        assert "kind" in allowed(frame, spec, "x", {}, None)["firstStage"]["f"]
+
+
+@pytest.mark.parametrize(("move", "refuses"), [(2.0**-46, False), (2.0**-51, True)])
+def test_an_instrument_moves_the_regressor_from_four_times_a_doubles_precision(move, refuses):
+    z, w = np.tile([-1.0, 1], 32), np.tile([-1.0, -1, 1, 1], 16)
+    frame = pd.DataFrame({"x": w + move * z, "z": z, "y": w + np.random.default_rng(1).normal(size=64)})
+    spec = iv_spec(["x"], ["z"], endogenous="x", outcome="y")
+    if refuses:
+        assert "doesn't move x at all" in refused(estimated, frame, spec, "x", {}, None).message
+    else:
+        assert "unavailable" in allowed(frame, spec, "x", {}, None)["by"]["x"]
+
+
+def test_an_instrument_that_moves_only_the_last_digits_of_a_regressor_at_a_high_level_is_refused():
+    signs = np.tile([[1.0, 1, -1, -1], [1, -1, 1, -1]], 10)
+    for seed in range(10):
+        rng = np.random.default_rng(seed)
+        p, q = rng.normal(size=(2, 10)).repeat(4, axis=1)
+        frame = pd.DataFrame({"x": 1e9 + p * signs[0] + rng.uniform(-1e-7, 1e-7, 40), "z": q * signs[1]})
+        frame["y"] = rng.normal(size=40)
+        spec = iv_spec(["x"], ["z"], endogenous="x", outcome="y")
+        assert "doesn't move x at all" in refused(estimated, frame, spec, "x", {}, None).message
+
+
+def test_a_first_stages_reasons_name_the_regressor_it_explains(mroz):
+    """educ is 12 for everyone in the base group and in the south, so their robust SEs are zero."""
+    region, rng = np.repeat(np.arange(4), 75), np.random.default_rng(3)
+    frame = pd.DataFrame({"educ": np.where(region > 1, rng.normal(12, 2, 300), 12), "lwage": rng.normal(size=300)})
+    frame = frame.assign(south=(region == 1) * 1.0, east=(region == 2) * 1.0, west=(region == 3) * 1.0)
+    first = allowed(frame, iv_spec(["educ"], ["south", "east", "west"]), recorded=None)["firstStage"]
+    assert "because educ doesn't vary in the rows that decide" in first["coefs"][0]["unavailable"]
+    assert first["f"]["unavailable"].startswith("These terms or educ vary too little for HC1 SEs to test them")
+    assert "as when educ is the same for everyone in two of the groups" in first["f"]["unavailable"]
+
+
+def test_a_cluster_of_one_row_where_there_are_as_many_clusters_as_leave_the_f_barely_possible_is_named():
+    rng = np.random.default_rng(1)
+    a, b, c, u, e = rng.normal(size=(5, 200))
+    frame = pd.DataFrame({"a": a, "b": b, "c": c, "x": a + b + c + u, "y": u + e, "g": np.arange(200) % 3})
+    frame.loc[0, "g"] = 3
+    spec = iv_spec(["x"], ["a", "b", "c"], "cluster", by="g", endogenous="x", outcome="y")
+    f = allowed(frame, spec, "x", {}, None)["firstStage"]["f"]
+    assert f["kind"] == "too-few-clusters"
+    assert f["unavailable"].endswith("or there are hardly more clusters than terms and one is a single row.")
+
+
+def test_a_clustered_first_stages_reason_names_the_regressor_too():
+    group, rng = np.repeat(np.arange(60), 5), np.random.default_rng(3)
+    region = group % 4
+    frame = pd.DataFrame({"x": np.where(region > 1, rng.normal(12, 2, 300), 12), "y": rng.normal(size=300), "g": group})
+    frame = frame.assign(**{f"r{i}": (region == i) * 1.0 for i in (1, 2, 3)})
+    spec = iv_spec(["x"], ["r1", "r2", "r3"], "cluster", by="g", endogenous="x", outcome="y")
+    first = allowed(frame, spec, "x", {}, None)["firstStage"]
+    assert first["coefs"][0]["unavailable"].startswith("There is no clustered SE, because x doesn't vary between")
+
+
+def test_an_endogeneity_test_one_cluster_decides_says_so(mroz):
+    working = mroz.dropna(subset=["lwage"]).reset_index(drop=True).assign(g=lambda rows: rows.index % 40)
+    frame = working.assign(z=(working.g == 3) * working.motheduc)
+    error = refused(ran, frame, iv_spec(["educ"], ["z"], "cluster", by="g"), "endogeneity")
+    assert error.kind == "no-test"
+    assert error.message.startswith("One cluster's rows alone decide this test")
 
 
 def test_too_few_rows_for_the_first_stage_are_refused_by_its_own_count(mroz):

@@ -44,8 +44,9 @@ GENERATOR |= {"0.05"}
 GENERATOR |= {"1e-8", "1e-08", "1e-6", "1e-5", "50", "2e-7", "2e-6", "5e5", "5e6", "8e8", "9e7", "9e9"}
 GENERATOR |= {"2.2e-9", "1e7", "1e5", "2e-5", "1.4e-3", "999999", "0.001", "4096", "1e-10", "1e-12", "0.0"}
 GENERATOR |= {"1024", "300", str(LAST_DIGITS), str(COLLINEAR), str(ALONE)}
-# UTF-16, x86, ISO 8601, midnight, and the longest whole number and the digits of one that travel as text.
-GENERATOR |= {"16", "8601", "00", "86", "9007199254740991", "40"}
+# UTF-16, x86, ISO 8601, midnight, the longest whole number and the digits of one that travel as text, and what splits a
+# double in two.
+GENERATOR |= {"16", "8601", "00", "86", "9007199254740991", "40", "134217729.0", "27"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 
@@ -304,6 +305,23 @@ def test_every_panel_run_and_both_hausman_tests_rerun(tmp_path, wooldridge_data,
     f.run(thread, "union", spec | {"excludeRows": [3, 10, 50]}, clean=clean, tests=hausman)
     script = check(f)
     assert "fixed effects by" in script and "linearmodels" not in script
+
+
+def test_a_dummy_of_a_date_written_two_ways_reruns(tmp_path, wooldridge_data):
+    f = Fixture(tmp_path)
+    frame = wooldridge_data("wagepan")
+    frame["date"] = frame.year.astype(str) + "-12-31" + np.where(frame.nr % 2 == 1, " 00:00", "")
+    data = f.dataset("w.csv", "csv", frame.to_csv(index=False).encode())
+    dummies = [{"id": str(y), "name": f"y{y}", "values": [f"{y}-12-31"]} for y in range(1981, 1988)]
+    params = {"dummies": dummies, "base": ["1980-12-31"]}
+    terms = [{"id": "d", "name": "date", "kind": "dummies", "inputs": ["date"], "params": params}]
+    made = [dummy["name"] for dummy in dummies]
+    thread = f.thread(data, {"column": "union"}, small_sample=False)
+    run = f.run(thread, "union", panel_spec("fe", ["union", *made]), terms=terms)
+    own = f.run(thread, "union", panel_spec("fe", ["union", *YEARS]))
+    numbers = [[coef["estimate"] for coef in f.expected[each["id"]]["result"]["coefs"]] for each in (run, own)]
+    assert numbers[0] == numbers[1]
+    check(f)
 
 
 def test_a_date_written_two_ways_is_one_period_to_a_rerun_hausman_test(tmp_path, wooldridge_data):
@@ -676,7 +694,7 @@ def test_the_script_says_why_an_f_is_missing_and_carries_on(tmp_path, small_samp
         assert sum(line.startswith(f"There is no overall F under {se} SEs: ") for line in lines) == 1
     assert sum(line.startswith("There is no overall F under HC3 SEs: ") for line in lines) == small_sample
     assert sum(", F = " in line for line in lines) == 1
-    missing = [line for line in lines if line.startswith("joint: The outcome or these terms vary too little for ")]
+    missing = [line for line in lines if line.startswith("joint: These terms or the outcome vary too little for ")]
     assert len(missing) == 2 + small_sample
     assert sum(line.startswith("reset: RESET adds the square and cube of the fitted values") for line in lines) == 3
     assert sum(line.startswith("joint: statistic ") for line in lines) == 4 - small_sample

@@ -10,7 +10,7 @@ import pandas as pd
 from .. import EngineError
 from ..built_from import _ROWS, relations
 from ..contracts import BuiltColumn, BuiltFromFocusResult, ColumnRecipe, ModelSpec, TermRecipe
-from .estimate import listed
+from .estimate import complete_rows, listed
 
 type _Relations = Callable[[list[str]], BuiltFromFocusResult]
 type _Inputs = dict[str, set[str]]  # each built variable's inputs, by every recipe it has or had
@@ -41,28 +41,53 @@ def _built(shown_by: _Relations, sources: set[str], inputs: _Inputs, *, releasab
 
 
 def _bands(frame: pd.DataFrame, name: str, outcome: str) -> bool:
-    """Whether name bands the outcome: no value of it is in two groups, and by the outcome each group is one
-    stretch of rows, one group is all that lies around the others, or the groups take turns, up to twice as often as
-    there are groups, in stretches of at least _ROWS values between two changes."""
+    """Whether name bands the outcome or turns with it: no value of it is in two groups, and by the outcome each group
+    is one stretch of rows, one group is all that lies around the others, the groups take turns in stretches of at
+    least _ROWS values between two changes, or name, a number of three or more values, only rises or only falls over at
+    least _ROWS on each side of every turn."""
     rows = frame[[name, outcome]].dropna().sort_values(outcome)
     groups = rows[name].nunique()
-    # With fewer rows than this for its groups, a column can look like a band by chance.
-    if groups < 2 or len(rows) < _ROWS + groups or (rows.groupby(outcome)[name].nunique() > 1).any():
+    if groups < 2 or (rows.groupby(outcome)[name].nunique() > 1).any():
         return False
-    codes = pd.factorize(rows.drop_duplicates(outcome)[name])[0]
-    changes = np.flatnonzero(np.diff(codes))
-    return len(changes) <= groups or (len(changes) <= 2 * groups and bool(np.diff(changes).min() >= _ROWS))
+    along = rows.drop_duplicates(outcome)[name]
+    changes = np.flatnonzero(np.diff(pd.factorize(along)[0]))
+    # With fewer rows than this for its groups, a column can look like a band by chance.
+    if len(rows) >= _ROWS + groups and (len(changes) <= groups or np.diff(changes).min() >= _ROWS):
+        return True
+    if groups == 2 or not pd.api.types.is_numeric_dtype(along):
+        return False
+    rises = np.diff(along.to_numpy(float))[changes] > 0
+    turns = changes[1:][rises[1:] != rises[:-1]]
+    return len(turns) > 0 and bool(np.diff([0, *turns, len(along) - 1]).min() >= _ROWS)
+
+
+def _one_row(rows: pd.DataFrame, name: str) -> bool:
+    """Whether name takes one value in one row and another in all the rest."""
+    counts = rows[name].value_counts()
+    return len(counts) == 2 and counts.min() == 1
+
+
+def _by_chance(frame: pd.DataFrame, name: str, source: str) -> bool | None:
+    """Whether each of name's values could lie inside one of source's groups by chance: as easily as _ROWS tosses of a
+    coin come up heads, were its rows shuffled. None when one doesn't. A source that bands name is no chance."""
+    rows = frame[[name, source]].dropna()
+    if (rows.groupby(name)[source].nunique() > 1).any():
+        return None
+    shares = rows[source].value_counts(normalize=True).to_numpy()
+    sizes = rows[name].value_counts().value_counts()
+    tosses = -sum(many * np.log2((shares**size).sum()) for size, many in sizes.items())
+    return bool(tosses < _ROWS) and not _bands(frame, source, name)
 
 
 def _bad(name: str, why: str) -> EngineError:
     return EngineError("bad-instrument", why, terms=[name])
 
 
-def refuse_unusable(spec: ModelSpec) -> None:
-    """Raises EngineError("bad-instrument", terms=[name]) for the first instrument that is in the equation or named
-    twice, with which no first stage can be made, whether or not the model was looked at."""
+def refuse_unusable(spec: ModelSpec, only: str | None = None) -> None:
+    """Raises EngineError("bad-instrument", terms=[name]) for the first instrument, or for only, that is in the
+    equation or named twice, with which no first stage can be made, whether or not the model was looked at."""
     instruments = spec["estimator"]["instruments"]
-    for name in instruments:
+    for name in instruments if only is None else [only]:
         if name in spec["regressors"]:
             raise _bad(name, f"{name} can't be an instrument. It is already in the equation.")
         if instruments.count(name) > 1:
@@ -76,16 +101,21 @@ def refuse_bad_instruments(
     recipes: list[TermRecipe],
     columns: dict[str, ColumnRecipe],
     recorded: list[BuiltColumn],
+    only: str | None = None,
 ) -> None:
     """Raises EngineError("bad-instrument", terms=[name]) for the first variable P2.3 refuses: an instrument that
     refuse_unusable refuses or that is built from the endogenous regressor; another term of the equation built from it
     or from what it is built from; and an instrument or a term that is the outcome, is built from it or from what it is
     built from, or that it is built from. columns: the loaded columns' recipes, and recorded: every one they have or
-    had."""
-    refuse_unusable(spec)
+    had. only: the one instrument to judge, and nothing else."""
+    refuse_unusable(spec, only)
     outcome, regressors = spec["outcome"], spec["regressors"]
     endogenous, instruments = spec["estimator"]["endogenous"], spec["estimator"]["instruments"]
-    shown_by = relations(frame)
+    # First, so that a variable the data lacks, or that is no number, is refused as that.
+    rows, _ = complete_rows(frame, spec | {"regressors": [*regressors, *instruments]})
+    # Estimate names the row such a dummy marks, which says more than what the dummy seems to be built from.
+    one_row = set() if _one_row(rows, outcome) else {n for n in [*regressors, *instruments] if _one_row(rows, n)}
+    shown_by = relations(frame.drop(columns=list(one_row)))
     inputs: _Inputs = {}
     for recipe in [*recorded, *recipes]:
         names = [recipe["name"]]
@@ -110,26 +140,33 @@ def refuse_bad_instruments(
             return f"{name} and {other} are both built from {listed(sorted(up & own))}"
         return f"The data read as if {name} and {other} were built one from the other or from the same variable"
 
-    sources = _ancestors(outcome, inputs)
-    holding = _built(shown_by, {outcome, *sources}, inputs, releasable=True)
+    sources = {outcome, *_ancestors(outcome, inputs)}
+    read = [name for name in sources if name in frame.columns]
+    chance = set()
+    for name in shown_by(read)["releasable"]:
+        nested = [found for source in read if (found := _by_chance(frame, name, source)) is not None]
+        if nested and all(nested):
+            chance.add(name)
+    holding = _built(lambda focus: shown_by(focus, chance), sources, inputs, releasable=True)
 
     def shows_outcome(name: str) -> bool:
+        if name in one_row:
+            return False
         found = shown_by([name])
-        if outcome in found["built"] and outcome not in found["releasable"]:
-            return True
-        return any(
-            _bands(frame, each, outcome) for each in frame.columns.intersection([name, *_ancestors(name, inputs)])
-        )
+        return _bands(frame, name, outcome) or (outcome in found["built"] and outcome not in found["releasable"])
 
     def holds_outcome(name: str) -> str | None:
         if name == outcome:
             return f"It is the outcome, {_HIDDEN}"
         if name in holding or shows_outcome(name):
             return f"{related(name, outcome)}, {_HIDDEN}"
+        for source in frame.columns.intersection(list(_ancestors(name, inputs))):
+            if shows_outcome(source):
+                return f"{made(name, source)}, which reads as a form of {outcome}, {_HIDDEN}"
         return None
 
     same = _built(shown_by, {endogenous}, inputs, releasable=False)
-    for name in instruments:
+    for name in instruments if only is None else [only]:
         if why := holds_outcome(name):
             raise _bad(name, f"{name} can't be an instrument. {why}")
         if name in same:
@@ -138,6 +175,8 @@ def refuse_bad_instruments(
                 f"{name} can't be an instrument. {related(name, endogenous)}, so {name} is as endogenous as "
                 f"{endogenous} is.",
             )
+    if only is not None:
+        return
     sources = _ancestors(endogenous, inputs)
     beside = (_built(shown_by, {endogenous, *sources}, inputs, releasable=False) - sources) | same
     for name in regressors:

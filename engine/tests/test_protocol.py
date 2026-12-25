@@ -417,6 +417,25 @@ def test_a_test_of_the_instruments_is_refused_on_a_model_without_them(data_modul
     assert response["error"]["kind"] == "bad-request" and says in response["error"]["message"]
 
 
+def test_an_instrument_is_judged_on_the_models_frame_by_every_recorded_recipe(data_modules, monkeypatch):
+    monkeypatch.setattr(iv, "judge_instrument", lambda frame, *asked, **read: seen.append((len(frame), *asked, read)))
+    seen, recipes = [], {"lwage": {"kind": "log", "inputs": ["wage"], "params": {}}}
+    recorded = [{"name": "lwage", "inputs": ["wage"]}]
+    asked = {"key": held_key(), "spec": IV, "instrument": "fatheduc", "recipes": recipes, "recorded": recorded}
+    assert ask("judgeInstrument", asked) == {"id": "r1", "ok": True, "result": None}
+    assert ask("judgeInstrument", asked | {"recorded": None})["ok"]
+    square = {"id": "s", "name": "educsq", "kind": "power", "inputs": ["educ"], "params": {"power": 2}}
+    key = asked["key"]
+    built = ask("applyPipeline", {"dataset": key["dataset"], "clean": [], "terms": [square]})["result"]
+    assert ask("judgeInstrument", asked | {"key": key | {"recipes": built["recipeHash"]}})["ok"]
+    read = [{"recorded": recorded}, {"recorded": None}, {"recorded": recorded, "recipes": [square]}]
+    assert seen == [(3, IV, "fatheduc", {"recipes": [], "columns": recipes} | each) for each in read]
+    for wrong in ({"instrument": "huseduc"}, {"instrument": ""}, {"spec": SPEC}, {"recorded": [{}]}, {"recipes": None}):
+        assert ask("judgeInstrument", asked | wrong)["error"]["kind"] == "bad-request"
+    del asked["recorded"]
+    assert ask("judgeInstrument", asked)["error"]["kind"] == "bad-request"
+
+
 def test_fixed_effects_terms_are_asked_of_the_models_frame_with_the_panels_time(data_modules, monkeypatch):
     monkeypatch.setattr(panel, "fixed_effects_terms", lambda frame, spec, time: {"asked": [len(frame), spec, time]})
     for time in ("year", None):

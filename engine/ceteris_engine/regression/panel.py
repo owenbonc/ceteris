@@ -482,6 +482,7 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
         "reading": _hausman_reading(spec["estimator"]["kind"], verdict.rejects, listed(compared), unit),
         "conclusion": verdict.verdict(),
         "terms": compared,
+        "identifyingUnits": None,
         "textbook": _textbook_hausman(Fit(held, within, within, None), model.fit, compared),
     }
 
