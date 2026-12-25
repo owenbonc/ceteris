@@ -108,9 +108,13 @@
 .rep-table {
   overflow-x: auto;
 }
-/* The section has the cards' padding. */
-.rep-sec :is(.stage-table, .stage-strength) {
+/* The section has the cards' padding; the table tightens to its width as it does in its card on Result. */
+.rep-sec .stage-table {
+  container-type: inline-size;
   padding: 0;
+}
+.rep-sec .stage-strength {
+  padding: var(--space-2) 0 0;
   border: 0;
 }
 .rep-list li > p {

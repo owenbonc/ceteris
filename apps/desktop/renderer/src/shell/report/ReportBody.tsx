@@ -1,7 +1,8 @@
 // The report (5.10), drawn from what loadReport read, in one column: the project's context, then each estimand's
-// question, reported model with its label, result, 2SLS's other two regressions, robustness, open cards, sample changes, columns released and every
-// model estimated. Nothing prints twice: the reported model's table and tests are under its result only. Every number
-// comes from a masked view through the shared pieces, so a run not looked at shows none of its hidden numbers (rule 5).
+// question, reported model with its label, result, a 2SLS model's other two regressions and reasons, robustness, open
+// cards, sample changes, columns released and every model estimated. Nothing prints twice: the reported model's table
+// and tests are under its result only. Every number comes from a masked view through the shared pieces, so a run not
+// looked at shows none of its hidden numbers (rule 5).
 import type { Dataset, LogEntry, ModelSpec } from '@ceteris/contracts';
 import { chanceLines, columnName, countLine, estimandMarking, frameOf, lastLock, modelLabel, panelOf, refusedRows, renameLine, runName, sameSpec, sampleChanges, unitOf, variableName } from '@ceteris/project';
 import { useId, type ReactNode } from 'react';
