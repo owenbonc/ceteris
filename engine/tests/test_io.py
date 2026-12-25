@@ -119,7 +119,7 @@ def test_true_and_false_read_as_a_binary_zero_one_column():
     frame = io.read_file(b"union,wage\nTRUE,1\nFALSE,2\n,3\n", "csv").frame
     assert frame["union"].tolist()[:2] == [1.0, 0.0]
     assert np.isnan(frame["union"].iloc[2])
-    assert kinds(Table(frame, {}))["union"] == "binary"
+    assert kinds(Table(frame, {}, {}))["union"] == "binary"
 
 
 def test_a_csv_saved_in_a_windows_code_page_still_reads():
@@ -165,7 +165,8 @@ def test_a_csv_whose_rows_hold_more_values_than_it_has_names_is_refused(text):
     assert raised.value.kind == "unreadable-file"
     assert str(raised.value) == (
         "The CSV file's rows hold more values than its first line has names, so nothing shows which column has no "
-        "name. Give every column a name and load it again."
+        "name. Give every column a name, or delete the lines above the names if the file starts with a title, and "
+        "load it again."
     )
 
 
@@ -263,7 +264,7 @@ def test_a_file_too_large_for_the_engines_memory_is_refused_by_name_as_too_large
         "kind": "unreadable-file",
         "message": "wages.csv is too large for the engine's memory. Try a file with fewer rows or columns.",
     }
-    held = ask("compareRows", {"a": hashlib.sha256(data).hexdigest(), "b": "x"})
+    held = ask("compareRows", {"a": hashlib.sha256(data).hexdigest(), "b": "x", "firstRows": [2, 2]})
     assert held["error"]["kind"] == "missing-dataset"
 
 
@@ -314,7 +315,7 @@ def test_an_empty_workbook_adds_nothing_to_the_engine():
     refused = {"kind": "unreadable-file", "message": "The workbook's first sheet is empty."}
     answer = ask("loadDataset", {"name": "empty.xlsx", "format": "xlsx"}, empty)
     assert answer == {"id": "r1", "ok": False, "error": refused}
-    held = ask("compareRows", {"a": hashlib.sha256(empty).hexdigest(), "b": "x"})
+    held = ask("compareRows", {"a": hashlib.sha256(empty).hexdigest(), "b": "x", "firstRows": [2, 2]})
     assert held["error"]["kind"] == "missing-dataset"
 
 
@@ -362,6 +363,214 @@ def test_an_xls_loads_through_the_protocol_as_its_own_format():
     assert (meta["format"], meta["rows"], len(meta["columns"])) == ("xls", 6, 6)
 
 
+def read(text: str, first_row: int | None = None) -> Table:
+    return io.read_file(text.encode(), "csv", first_row=first_row)
+
+
+def both(rows: list[list]) -> list[Table]:
+    """The rows as a CSV and as a workbook that holds each number the CSV has as text."""
+    text = "".join(",".join("" if c is None else str(c) for c in row) + "\n" for row in rows)
+    return [read(text), io.read_file(xlsx(rows), "xlsx")]
+
+
+@pytest.mark.parametrize("code", ["007", "00", "01.5", "-01", "+00", "0123456789012345678"])
+def test_a_column_with_a_leading_zero_in_any_value_stays_text(code):
+    for table in both([["zip", "n"], ["12", "1"], [code, "2"], [None, "3"]]):
+        assert table.frame["zip"].tolist()[:2] == ["12", code]
+        assert table.frame["zip"].isna().tolist() == [False, False, True]
+        assert table.frame["n"].tolist() == [1, 2, 3]
+        assert table.reading["keptText"] == [{"column": "zip", "why": "leadingZero"}]
+
+
+def test_a_zero_and_a_decimal_below_one_are_no_leading_zero():
+    for table in both([["x"], ["0"], ["0.5"], ["-0.5"], ["10.05"], ["-0"]]):
+        assert table.frame["x"].tolist() == [0, 0.5, -0.5, 10.05, 0]
+        assert table.reading["keptText"] == []
+
+
+def test_a_leading_zero_far_down_a_file_in_any_encoding_keeps_the_column_as_the_file_has_it():
+    rows = "\n".join(["zip;pay", *(f"{i};{i}" for i in range(1, 60_000)), " 007;0.5", '"01";2'])
+    for data in (rows.encode(), rows.encode("utf-16"), rows.encode("cp1252") + b"\n5;\x80\n"):
+        frame = io.read_file(data, "csv").frame
+        assert frame["zip"].tolist()[59_998:60_001] == ["59999", " 007", "01"]
+        assert frame["zip"][0] == "1"
+
+
+def test_a_workbook_s_numbers_stored_as_text_are_numbers_when_every_filled_cell_is_a_plain_one():
+    rows = [["wage", "id", "mixed"], ["3.5", "12", 1], [4, 13, "2"], [None, "+7", "-.5"], [2.25, "-1", "3."]]
+    table = io.read_file(xlsx(rows), "xlsx")
+    assert table.reading["textNumbers"] == ["wage", "id", "mixed"]
+    pd.testing.assert_frame_equal(
+        table.frame, pd.DataFrame({"wage": [3.5, 4, None, 2.25], "id": [12, 13, 7, -1], "mixed": [1, 2, -0.5, 3]})
+    )
+
+
+@pytest.mark.parametrize("word", ["n/a", "1,5", "$5", "5%", "1e5", " 5", "(5)", "\u0665", "inf", "TRUE"])
+def test_one_text_cell_that_is_no_plain_number_keeps_a_workbook_s_column_text(word):
+    table = io.read_file(xlsx([["wage"], ["3.5"], [4], [word]]), "xlsx")
+    assert table.frame["wage"].tolist() == ["3.5", "4", word]
+    assert table.reading["textNumbers"] == []
+
+
+@pytest.mark.parametrize("cells", [[5, 6], [1.5, None], [1e20, 3], [1e17, None], [True, False]])
+def test_a_workbook_s_own_numbers_are_numbers_and_none_was_text(cells):
+    table = io.read_file(xlsx([["x"], *([c] for c in cells), [2]]), "xlsx")
+    assert table.reading["textNumbers"] == table.reading["keptText"] == []
+    assert table.frame["x"].astype(float).tolist()[0] == float(cells[0])
+
+
+LONG = ["1234567890123456789", "1234567890123456788", "9007199254740992"]
+
+
+def test_long_whole_numbers_beside_an_empty_cell_are_text_to_the_last_digit():
+    for table in both([["id", "n"], *([i, "1"] for i in LONG), [None, "2"]]):
+        assert table.frame["id"].tolist()[:3] == LONG
+        assert table.reading["keptText"] == [{"column": "id", "why": "longWhole"}]
+
+
+def test_long_whole_numbers_without_an_empty_cell_are_exact_numbers_and_shorter_ones_take_a_gap():
+    for table in both([["id", "short"], *([i, "9007199254740991"] for i in LONG), ["5", None]]):
+        assert table.frame["id"].tolist() == [int(i) for i in LONG] + [5]
+        assert table.frame["short"].tolist()[:3] == [9007199254740991] * 3
+        assert table.reading["keptText"] == []
+
+
+def test_a_large_amount_with_decimals_beside_an_empty_cell_stays_a_number():
+    for table in both([["x", "n"], ["12345678901234567", "1"], ["1.5", "1"], [None, "2"]]):
+        assert table.frame["x"].tolist()[:2] == [12345678901234567.0, 1.5]
+
+
+def test_every_name_the_app_changes_is_listed_with_the_name_the_file_gives():
+    for table in both([["wage", None, "wage", "wage.1", "  ", "Unnamed: 1"], ["1", "2", "3", "4", "5", "6"]]):
+        assert list(table.frame.columns) == ["wage", "Unnamed: 1.1", "wage.2", "wage.1", "Unnamed: 4", "Unnamed: 1"]
+        assert table.frame.iloc[0].tolist() == [1, 2, 3, 4, 5, 6]
+        assert table.reading["renamed"] == [
+            {"column": "Unnamed: 1.1", "was": ""},
+            {"column": "wage.2", "was": "wage"},
+            {"column": "Unnamed: 4", "was": ""},
+        ]
+
+
+TITLED = [["Table 1", None, None], ["wage", "educ", None], ["3.1", "12", "1"], ["4", "13", "2"]]
+TWO_NAMES = [["Wages", None, "Educ"], ["2019", "2020", None], ["3.1", "4", "12"], ["5", "6", "13"]]
+
+
+@pytest.mark.parametrize(
+    ("rows", "names", "values"),
+    [
+        (TITLED, ["wage", "educ", "Unnamed: 2"], [[3.1, 12, 1], [4, 13, 2]]),
+        (TWO_NAMES, ["2019", "2020", "Educ"], [[3.1, 4, 12], [5, 6, 13]]),
+    ],
+)
+def test_a_first_data_row_takes_each_name_from_the_nearest_filled_cell_above_it(rows, names, values):
+    text = "".join(",".join(cell or "" for cell in row) + "\n" for row in rows)
+    for table in (read(text, 3), io.read_file(xlsx(rows), "xlsx", first_row=3)):
+        assert list(table.frame.columns) == names
+        assert table.frame.to_numpy().tolist() == values
+        assert table.reading["firstRow"] == 3
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n", "\r"])
+def test_rows_count_as_a_spreadsheet_counts_them_empty_ones_and_line_breaks_in_a_cell_included(end):
+    lines = ['"A title, on', 'two lines";', "", "", "wage;educ", ";12", "5;13", ""]
+    by_default = read(end.join(lines[2:]))
+    assert (by_default.reading["firstRow"], list(by_default.frame.columns)) == (4, ["wage", "educ"])
+    for table in (by_default, read(end.join(lines), 5)):
+        assert table.frame["educ"].tolist() == [12, 13]
+        assert table.frame["wage"].isna().tolist() == [True, False]
+
+
+def test_text_above_numbers_is_flagged_as_a_second_row_of_names_would_be_and_nothing_is_guessed():
+    for table in both([["wage", "sex", "year"], ["dollars", "f", None], ["3.1", "m", "1976"], ["4", "f", "1977"]]):
+        assert table.reading["textAbove"] == ["wage"]
+        assert table.frame["wage"].tolist() == ["dollars", "3.1", "4"]
+    for table in both([["Table 1", None], ["wage", "educ"], ["3.1", "12"], ["4", "13"]]):
+        assert table.reading["textAbove"] == ["Table 1", "Unnamed: 1"]
+    title = io.read_file(xlsx([["Table 1", None], [None, None], ["wage", "educ"], [3.1, 12]]), "xlsx")
+    assert title.reading["textAbove"] == ["Table 1", "Unnamed: 1"]
+    for table in both([["wage", "id"], ["NA", "1"], ["3.1", "x"], ["4", "2"]]):
+        assert table.reading["textAbove"] == []
+
+
+@pytest.mark.parametrize(
+    ("values", "suggested"),
+    [
+        (["1.234,56", "3"], True),
+        (["1 234,56", "1\u00a0234"], True),
+        (["-$1,200", "$5"], True),
+        (["45%", "NA", "3%"], True),
+        (["(1,200)", "5,5"], False),
+        (["1,5", "word"], False),
+        (["5", "NA"], False),
+        (["2020-01-05", "2021-01-05"], False),
+        (["01.02.2020", "03.02.2020"], False),
+        (["north", "south"], False),
+    ],
+)
+def test_only_text_that_looks_like_numbers_is_offered_read_as_number(values, suggested):
+    table = io.read_file(xlsx([["x"], *([v] for v in values)]), "xlsx")
+    assert table.reading["suggested"] == (["x"] if suggested else [])
+    assert table.frame["x"].tolist() == values
+
+
+# What the exported script must read exactly as the app does: every file above whose reading takes a rule.
+READINGS = [
+    (b"zip,n\n007,1\n12,2\n", "csv", None),
+    ("zip;pay\n007;1,5\n;2\n".encode("utf-16"), "csv", None),
+    (("id,n\n" + "".join(f"{i},1\n" for i in LONG) + ",2\n").encode(), "csv", 2),
+    (("id\n" + "".join(f"{i}\n" for i in LONG)).encode(), "csv", 2),
+    (b"wage,,wage,wage.1\r1,2,3,4\r,0,00,x\r", "csv", None),
+    (b"\n\nwage;educ\n;0.5\n", "csv", None),
+    ("".join(",".join(c or "" for c in row) + "\n" for row in TITLED).encode(), "csv", 3),
+    ("".join(",".join(c or "" for c in row) + "\n" for row in TWO_NAMES).encode(), "csv", 3),
+    (xlsx(TITLED), "xlsx", 3),
+    (xlsx(TWO_NAMES), "xlsx", 3),
+    (
+        xlsx([["a", "b", "c", "d", "e"], ["007", "5", LONG[0], date(2020, 1, 5), True], [1, 2.5, None, None, "TRUE"]]),
+        "xlsx",
+        None,
+    ),
+    (xlsx([["a", None, "a"], [1e20, "n/a", "1,5"], [3, 5, None]]), "xlsx", 2),
+    (XLS.read_bytes(), "xls", 2),
+]
+
+
+def test_a_file_kept_from_one_first_row_never_answers_for_another():
+    data = "".join(",".join(c or "" for c in row) + "\n" for row in TITLED).encode()
+
+    def load(first_row: int | None) -> dict:
+        return ask("loadDataset", {"name": "t.csv", "format": "csv", "firstRow": first_row}, data)["result"]
+
+    def built(first_row: int) -> dict:
+        payload = {"dataset": titled["hash"], "firstRow": first_row, "clean": [], "terms": []}
+        return ask("applyPipeline", payload)
+
+    titled = load(3)
+    assert [c["name"] for c in titled["columns"]] == ["wage", "educ", "Unnamed: 2"]
+    kept = built(3)["result"]
+    assert load(None)["reading"]["firstRow"] == 2
+    assert built(3)["error"]["kind"] == "missing-dataset"
+    fresh = built(2)["result"]
+    assert fresh["pipelineHash"] != kept["pipelineHash"]
+    key = {"dataset": titled["hash"], "pipeline": kept["pipelineHash"], "recipes": kept["recipeHash"]}
+    assert ask("rows", {"key": key, "offset": 0, "limit": 5})["error"]["kind"] == "missing-pipeline"
+    compared = {"a": titled["hash"], "b": titled["hash"], "firstRows": [2, 3]}
+    assert ask("compareRows", compared)["error"]["kind"] == "missing-dataset"
+
+
+@pytest.mark.parametrize("row", [1, 0, 2.5, "3", True])
+def test_a_first_row_that_leaves_no_row_for_names_is_refused(row):
+    error = ask("loadDataset", {"name": "t.csv", "format": "csv", "firstRow": row}, b"a\n1\n")["error"]
+    assert error["kind"] == "bad-request"
+
+
+def test_a_first_row_past_the_end_or_under_empty_rows_says_so():
+    with pytest.raises(EngineError, match="The CSV file has nothing on row 9 or below"):
+        read("a,b\n1,2\n", 9)
+    with pytest.raises(EngineError, match="The CSV file has no column names above row 2"):
+        read("\na,b\n1,2\n", 2)
+
+
 def test_a_dta_file_gives_its_variable_labels_as_descriptions_and_its_value_labels_as_text():
     source = pd.DataFrame(
         {
@@ -393,7 +602,7 @@ def test_a_dta_whose_value_labels_repeat_loads_its_codes_as_numbers():
 
 
 def logs(frame: pd.DataFrame) -> dict[str, str]:
-    return {c["name"]: c["recipe"]["inputs"][0] for c in io.column_meta(Table(frame, {})) if c["kind"] == "log"}
+    return {c["name"]: c["recipe"]["inputs"][0] for c in io.column_meta(Table(frame, {}, {})) if c["kind"] == "log"}
 
 
 SAMPLE_LOGS = {
@@ -465,7 +674,7 @@ def test_a_thousand_columns_infer_their_log_within_bounded_memory():
 
 
 def recipes(frame: pd.DataFrame) -> dict[str, tuple]:
-    meta = io.column_meta(Table(frame, {}))
+    meta = io.column_meta(Table(frame, {}, {}))
     return {
         c["name"]: (c["recipe"]["kind"], c["recipe"]["inputs"], c["recipe"]["params"]) for c in meta if "recipe" in c
     }
@@ -632,7 +841,7 @@ def test_a_square_filled_only_in_the_last_rows_is_a_square(wage1):
 def test_a_clean_filter_that_keeps_no_row_answers_zero_rows():
     meta = ask("loadDataset", {"name": "t.csv", "format": "csv"}, b"x,xsq\n1,1\n2,4\n3,9\n")["result"]
     nothing = {"id": "b1", "enabled": True, "kind": "filter", "params": {"column": "x", "op": ">", "value": 10}}
-    built = ask("applyPipeline", {"dataset": meta["hash"], "clean": [nothing], "terms": []})
+    built = ask("applyPipeline", {"dataset": meta["hash"], "firstRow": 2, "clean": [nothing], "terms": []})
     assert built["result"]["meta"]["rows"] == 0
     key = {
         "dataset": meta["hash"],

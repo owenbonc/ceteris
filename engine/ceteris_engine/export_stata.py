@@ -17,10 +17,10 @@ from typing import Any
 import pandas as pd
 
 from . import EngineError
-from .clean import _OPS, BOOLS, LONG_WHOLE
+from .clean import _OPS, LONG_WHOLE
 from .contracts import CleanBlock, Project, TermRecipe
 from .export import _comment
-from .io import EXACT, iso_dates
+from .io import BOOLS, EXACT, iso_dates
 from .terms import built_columns
 
 _NUMBER_KINDS = {"numeric", "log", "binary"}
@@ -75,9 +75,10 @@ version 17
 clear all
 set varabbrev off
 
-* A text column becomes numbers when every value in it reads as one, by the rule Ceteris uses. Past 2^53 a double can't
-* hold every whole number, so a file's column with a longer one stays text here, marked for ceteris_known. An infinite
-* value becomes the largest or smallest number.
+* A text column becomes numbers when every value in it reads as one, by the rule Ceteris uses: no leading zero, in an
+* Excel file no text but plain digits, and no whole number of 2^53 or more beside an empty value. Past 2^53 a double
+* can't hold every whole number, so a file's column with a longer one stays text here, marked for ceteris_known. An
+* infinite value becomes the largest or smallest number.
 program ceteris_numbers
     syntax varlist [, csv marked]
     foreach column of local varlist {
@@ -87,34 +88,42 @@ program ceteris_numbers
             generate byte ceteris_infinite = ustrregexm(ceteris_plain, "$infinite")
             quietly count if `column' != "" & ceteris_infinite == 0 & ///
                 !ustrregexm(ceteris_plain, "^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$$")
-            if r(N) == 0 {
+            local odd = r(N)
+            quietly count if ustrregexm(ceteris_plain, "^[+-]?0[0-9]")
+            local odd = `odd' + r(N)
+            if "`csv'`marked'" == "" {
+                quietly count if `column' != "" & !ustrregexm(`column', "$number_cell") & ///
+                    !ustrregexm(`column', "^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)$$")
+                local odd = `odd' + r(N)
+            }
+            if `odd' == 0 {
                 generate double ceteris_number = real(ceteris_plain)
                 replace ceteris_number = cond(substr(ceteris_plain, 1, 1) == "-", mindouble(), maxdouble()) ///
                     if ceteris_infinite == 1
                 assert !missing(ceteris_number) if `column' != ""
                 generate byte ceteris_whole = ustrregexm(ceteris_plain, "^[+-]?[0-9]+$$")
-                quietly count if ceteris_whole == 0
+                quietly count if ceteris_whole == 0 & `column' != ""
                 local others = r(N)
                 quietly count if ceteris_whole == 1 & abs(ceteris_number) >= 2^53
                 local long = r(N)
+                quietly count if `column' == ""
+                local gaps = r(N)
                 quietly count if ceteris_whole == 1 & abs(ceteris_number) >= 2^63
-                if "`marked'" == "" & (r(N) > 0 | (`long' > 0 & (`others' == 0 | "`csv'" == ""))) {
-                    char `column'[ceteris_unsure] compared
-                    quietly count if `column' != "" & !ustrregexm(`column', "^(0|-?[1-9][0-9]*)\z")
-                    if r(N) > 0 | (`others' > 0 & "`csv'" == "") {
-                        char `column'[ceteris_unsure] any
-                    }
+                if `gaps' > 0 & `long' > 0 & `others' == 0 & "`csv'`marked'" != "" {
                     drop ceteris_number
                 }
                 else {
-                    drop `column'
-                    rename ceteris_number `column'
-                    * Ceteris reads an Excel column of whole numbers as text when one is this long.
-                    quietly count if `column' != floor(`column')
-                    local others = r(N)
-                    quietly count if abs(`column') >= 2^64 & !inlist(`column', ., mindouble(), maxdouble())
-                    if r(N) > 0 & `others' == 0 & "`csv'`marked'" == "" {
-                        char `column'[ceteris_unsure] any
+                    if "`marked'" == "" & (r(N) > 0 | (`long' > 0 & (`others' == 0 | "`csv'" == ""))) {
+                        char `column'[ceteris_unsure] compared
+                        quietly count if `column' != "" & !ustrregexm(`column', "^(0|-?[1-9][0-9]*)\z")
+                        if r(N) > 0 | (`others' + `gaps' > 0 & "`csv'" == "") {
+                            char `column'[ceteris_unsure] any
+                        }
+                        drop ceteris_number
+                    }
+                    else {
+                        drop `column'
+                        rename ceteris_number `column'
                     }
                 }
                 drop ceteris_whole
@@ -241,7 +250,7 @@ def export_stata(project: Project) -> str:
     """A do-file for Stata 17 that rebuilds each run's pipeline and terms from their snapshots and estimates and tests
     every run, in the order they were made."""
     title = _note(f"Ceteris do-file for the project {project['name']}.")
-    patterns = {"infinite": _INFINITE, "like_a_date": _LIKE_A_DATE, "date": _DATE}
+    patterns = {"number_cell": _NUMBER_CELL, "infinite": _INFINITE, "like_a_date": _LIKE_A_DATE, "date": _DATE}
     parts = [_PRELUDE.substitute(title=title, blank=_BLANK, **patterns)]
     threads = {thread["id"]: (i, thread) for i, thread in enumerate(project["threads"], 1)}
     loaded: dict[str, _Data] = {}
@@ -249,6 +258,10 @@ def export_stata(project: Project) -> str:
     for number, run in enumerate(project["runs"], 1):
         position, thread = threads[run["threadId"]]
         meta = next(d["meta"] for d in project["datasets"] if d["meta"]["hash"] == thread["dataset"])
+        if meta["reading"]["firstRow"] not in {None, 2}:
+            parts.append("\n".join(_heading(number, run, position, thread)))
+            parts.append(_note("This run isn't in the do-file: its file's data don't start on row 2."))
+            continue
         if meta["hash"] not in loaded:
             names, marked = _names(project, meta), _marked_text(project, meta)
             kinds = {c["name"]: c["kind"] for c in meta["columns"]}
@@ -756,7 +769,12 @@ def _rename(data: _Data, params: dict[str, Any]) -> list[str]:
     return [f"rename {data.names[old]} {data.names[new]}"]
 
 
+def _read_number(data: _Data, params: dict[str, Any]) -> list[str]:
+    raise _CannotWrite("one of its steps reads text as numbers.")
+
+
 _CLEAN = {
+    "readNumber": _read_number,
     "dropMissing": _drop_missing,
     "filter": _filter,
     "markMissing": _mark_missing,
