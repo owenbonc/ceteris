@@ -21,6 +21,7 @@ TOKEN = re.compile(
     r"""\s*(?:(?P<text>`"(?P<compound>.*?)"'|"(?P<plain>[^"]*)")|(?P<number>(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)"""
     r"""|(?P<name>[^\W\d]\w*)|(?P<op>[=!<>]=|[-+*/^&|!<>(),\[\]]))"""
 )
+UNICODE_DTA = (b"<stata_dta><header><release>118", b"<stata_dta><header><release>119")
 STORAGE = {"int8": "byte", "int16": "int", "int32": "long", "float32": "float", "float64": "double"}
 
 
@@ -373,7 +374,7 @@ class Stata:
         formats = dict(zip(data, reader._fmtlist, strict=True))
         types = {name: STORAGE.get(str(data[name].dtype), "str") for name in data}
         attached = {n: labels[label] for n, label in zip(data, names, strict=True) if label in labels}
-        if not self.path(rest.removesuffix(", clear")).read_bytes().startswith(b"<stata_dta><header><release>118"):
+        if not self.path(rest.removesuffix(", clear")).read_bytes().startswith(UNICODE_DTA):
             # Stata reads the bytes as UTF-8, whatever they are.
             data = data.map(lambda x: as_utf8(x) if isinstance(x, str) else x)
             attached = {n: {v: as_utf8(text) for v, text in label.items()} for n, label in attached.items()}
@@ -550,7 +551,8 @@ class Stata:
 
 def real(text: str | float) -> float:
     try:
-        return float(text) if re.fullmatch(r"[-+.\deE ]+", str(text)) else np.nan
+        value = float(text) if re.fullmatch(r"[-+.\deE ]+", str(text)) else np.nan
+        return value if abs(value) < 2.0**1023 else np.nan
     except ValueError:
         return np.nan
 

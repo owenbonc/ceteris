@@ -567,6 +567,7 @@ CELLS = [
     ["100000000000000000000007", "100000000000000000000008", "3"],
     ["100000000000000000000007", "100000000000000000000008", None],
     [1e17, 3e15, 12.0],
+    [-5, 0.1, "x"],
     ["n/a", ".", "-"],
     ["1,5", "2", "3"],
     ["\u00a05", "6", "7"],
@@ -586,7 +587,7 @@ def test_a_column_loads_with_the_type_and_the_different_values_it_has_in_the_app
     app, there = read_file(data, fmt).frame.z, stata.frames["dataset_1"].data.z.replace("", None)
     if app.dtype == object and app.map(type).eq(str).any():
         # A number among text is written in full.
-        app = app.map(lambda value: f"{value:.16e}" if isinstance(value, int) else value)
+        app = app.map(lambda value: f"{value:.16e}" if isinstance(value, int | float) else value)
     assert there.isna().tolist() == app.isna().tolist()
     assert pd.factorize(there)[0].tolist() == pd.factorize(app)[0].tolist()
     if not stata.frames["dataset_1"].chars.get(("z", "ceteris_long")):
@@ -671,7 +672,7 @@ def test_a_dta_file_keeps_its_labels_and_its_single_precision(tmp_path):
     assert set(stata.frames["dataset_1"].data.partly) == {"no", "yes", "7.0000000000000000e+00"}
 
 
-@pytest.mark.parametrize("version", [114, 118])
+@pytest.mark.parametrize("version", [114, 118, 119])
 def test_text_in_a_dta_file_reads_as_the_app_reads_it_in_old_and_new_files(tmp_path, version):
     """Before Stata 14 a file's text is Latin-1; Stata takes its bytes as they are, and no comparison would match."""
     rng = np.random.default_rng(5)
@@ -701,9 +702,10 @@ def test_a_run_after_one_left_out_on_another_dataset_rebuilds_its_data(tmp_path)
     first, second = (f.thread(data, {"column": "age"}, small_sample=False) for data in (csv, dta))
     f.run(first, "age", spec)
     f.run(second, "age", spec, clean=[block("filter", column="hired", op=">", value="2020-01-05")])
+    f.run(second, "age", spec | {"se": "HC2"}, clean=[block("filter", column="hired", op=">", value="2020-01-05")])
     f.run(first, "age", spec | {"se": "HC3"})
     stata = Stata(tmp_path).run(export_stata(f.project))
-    assert (stata.runs[2], stata.runs[3][0]["n"]) == ([], 236)
+    assert (stata.runs[2], stata.runs[3], stata.runs[4][0]["n"]) == ([], [], 236)
 
 
 def test_the_do_file_stops_when_stata_reads_another_shape_or_leaves_a_regressor_out(everything):
@@ -789,6 +791,14 @@ def test_long_whole_numbers_stay_as_many_different_ones_as_in_the_app(tmp_path, 
     assert (stata.data.home.dtype == object) == (digits > 16)
 
 
+# The app's own load warns of the square of such a number.
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_a_number_too_large_for_stata_stops_the_file(tmp_path):
+    frame = synthetic()[["wage", "age"]]
+    frame["x"] = ["1e308", *["1"] * (len(frame) - 1)]
+    stops(one_run(tmp_path, frame, {"outcome": "wage", "regressors": ["age"], "se": "HC1"}))
+
+
 def test_a_long_whole_number_beside_a_missing_one_is_a_double_as_in_the_app(tmp_path):
     frame = synthetic()[["wage", "age"]]
     frame["home"] = [str(10**16 + 7 + i % 40) if i % 9 else "" for i in range(len(frame))]
@@ -839,7 +849,9 @@ def test_a_label_two_codes_share_makes_the_whole_dta_file_codes(tmp_path, repeat
     frame = pd.DataFrame({"wage": rng.normal(10, 2, 200), "age": rng.normal(40, 9, 200)})
     frame["region"] = rng.choice(np.array([1, 2, 9], "int8"), 200)
     frame["job"] = rng.choice(np.array([1, 2, 3], "int8"), 200)
-    labels = {"region": {1: "north", 2: "south", 9: "refused"}, "job": {1: "clerk", 2: "cook"}}
+    frame["ceteris_city"] = np.where(np.arange(200) % 9, frame.region.astype(float), np.nan)
+    region = {1: "north", 2: "south", 9: "refused"}
+    labels = {"region": region, "ceteris_city": region, "job": {1: "clerk", 2: "cook"}}
     # A label that repeats only in a code no row uses changes nothing.
     labels["job"] |= {4: "clerk"} | ({3: "clerk" if repeated else "driver"} if every_row else {})
     if repeated and not every_row:
@@ -857,7 +869,10 @@ def test_a_label_two_codes_share_makes_the_whole_dta_file_codes(tmp_path, repeat
     for kind in ("categorical", "binary", "text"):
         retype(f, region=kind)
         _, stata = check(f)
-        assert (stata.frames["dataset_1"].data.region.dtype == float) == repeated
+        loaded = stata.frames["dataset_1"].data
+        assert (loaded.region.dtype == float) == repeated
+        # A name Stata's own do-file needs is changed, and a missing code gets no label.
+        assert set(loaded._ceteris_city.replace("", np.nan).dropna()) == set(loaded.region)
 
 
 def test_a_dummy_from_a_single_precision_column_compares_in_single_precision(tmp_path):
@@ -900,8 +915,10 @@ def test_every_excel_error_among_numbers_is_missing(tmp_path, error):
         "age",
         {"outcome": "wage", "regressors": ["age"], "se": "HC1"},
     )
-    _, stata = check(f)
-    assert stata.runs[1][0]["n"] == 39
+    for kind in ("log", "binary", "numeric"):
+        retype(f, age=kind)
+        _, stata = check(f)
+        assert stata.runs[1][0]["n"] == 39
     # Set to categorical, the column can't be told from one of text that says so.
     retype(f, age="categorical")
     stops(f)
@@ -980,14 +997,21 @@ def test_a_filter_on_an_empty_text_keeps_what_the_app_keeps(tmp_path):
     assert 'keep if region != "" & !missing(region)' in commands(check(f)[0])
 
 
-# [U] 11.3 Naming conventions: the names a variable can't have.
-REFUSED = "_all _b byte _coef _cons double float if in int long _n _N _pi _pred _rc _skip str1 str2045 strL using with"
+# [U] 11.3 and 13.4, and what the do-file itself makes: names no column can have.
+REFUSED = """_all _b byte _coef _cons double float if in int long _n _N _pi _pred _rc _se _skip str1 str2045 strL using
+with _r_b _r_ci _r_cri _r_crlb _r_crub _r_df _r_lb _r_p _r_se _r_ub _r_z _est_ceteris_model ceteris_row"""
 
 
-@pytest.mark.parametrize("name", [*REFUSED.split(), "_se", "_r_b", "_r_ci", "_r_p", "_r_se", "_r_z", "x²", "x\u0301"])
+@pytest.mark.parametrize("name", [*REFUSED.split(), "x²", "x\u0301"])
 def test_a_name_stata_keeps_for_itself_is_never_a_variables(name):
     given = _names({"threads": [], "runs": []}, {"hash": "h", "columns": [{"name": name}]})[name]
     assert given != name and _valid(given)
+
+
+def test_a_refused_name_keeps_its_letters_and_stays_within_32():
+    names = ["été 1", f"4{'x' * 31}"]
+    given = _names({"threads": [], "runs": []}, {"hash": "h", "columns": [{"name": name} for name in names]})
+    assert list(given.values()) == ["été_1", f"_4{'x' * 30}"]
 
 
 def test_only_names_the_dataset_has_in_a_run_are_given(tmp_path):
