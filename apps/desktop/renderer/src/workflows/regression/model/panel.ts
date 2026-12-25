@@ -46,5 +46,7 @@ export function periodSet(dataset: Dataset, periods: Cell[]): PeriodSet | null {
   const base = recipe?.params.base[0] ?? periods[0];
   // Until the periods are known, every dummy counts; then the base's own dummy and those of periods Clean dropped are no part.
   const dummies = periods.length === 0 ? all : periods.filter((period) => !same(period, base)).flatMap((period) => all.find((d) => same(d.value, period)) ?? []);
-  return dummies.length === 0 ? null : { name: recipe?.name ?? time, recipe: recipe?.id ?? null, dummies };
+  const [first, ...rest] = dummies;
+  // A lone dummy goes by its own name: the set's is often the time column's, which is in the tray too.
+  return first ? { name: rest.length === 0 ? first.name : (recipe?.name ?? time), recipe: recipe?.id ?? null, dummies } : null;
 }
