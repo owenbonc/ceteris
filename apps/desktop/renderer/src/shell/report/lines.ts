@@ -4,7 +4,7 @@ import { lastLock, type EstimandMarking, type ModelLabel } from '@ceteris/projec
 import { dateAndTime, formatPercent } from '../../ui/format';
 import { questionOf } from '../../workflows/regression/shared';
 
-const DIAGNOSTIC_NAMES = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White', jarqueBera: 'Jarque-Bera', hausman: 'Hausman' };
+const DIAGNOSTIC_NAMES = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White', jarqueBera: 'Jarque-Bera', hausman: 'Hausman', overid: 'Overidentification', endogeneity: 'Endogeneity' };
 
 /** A test as the report's list of models names it; run: a run's number by its id, for a nested test's other run. */
 export function testName(test: TestRequest, run: (runId: string) => number): string {

@@ -43,7 +43,7 @@ type RunContext = {
   smallSample: boolean;
   /** The loaded columns' recipes now, in frame names, which the engine reads them by. */
   recipesNow: Record<string, ColumnRecipe>;
-  /** Those and every recipe the columns had before, which rule 5 hides through. */
+  /** Those and every recipe the columns had before, which rule 5 hides through and refuses instruments by (P2.3). */
   columns: BuiltColumn[];
   /** The columns the user released in the confirm step (5.1), under the run's frame names. */
   released: string[];
@@ -236,7 +236,15 @@ export class Bridge {
   }
 
   async #fit(context: RunContext, session: number, held: Held | undefined): Promise<Held> {
-    const result = await this.#options.engine.request('estimate', { ...keyed(context), focus: context.focus, recipes: context.recipesNow });
+    const result = await this.#options.engine.request('estimate', {
+      ...keyed(context),
+      focus: context.focus,
+      recipes: context.recipesNow,
+      ...(context.run.spec.estimator.kind === '2sls' && {
+        // A recipe recorded after the look must not take back what was seen (rule 5).
+        recorded: this.#revealed.has(context.run.id) ? null : context.columns.map(({ name, inputs }) => ({ name, inputs: [...inputs] })),
+      }),
+    });
     this.#live(session);
     // Under the rule, the run's tests, with any the replaced fit ran that the project hasn't recorded yet, are run
     // again with it, so the file never holds one computed without it (rule 10).

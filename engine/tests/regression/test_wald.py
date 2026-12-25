@@ -198,7 +198,7 @@ def together(request) -> Callable[..., float | str]:
 
     def typed(design: Design, se: str, places: int = 1) -> float | str:
         frame, regressors = framed(design)
-        names, cluster = ["const", *regressors], "firm" if se == "cluster" else None
+        names, cluster = ["const", *regressors], {"cluster": "firm"} if se == "cluster" else {}
         effects = design.family if design.keep is not None else None
         rows = [
             ([(name, float(w / places)) for name, w in zip(names, weights, strict=True) if w], float(value / places))
@@ -207,12 +207,14 @@ def together(request) -> Callable[..., float | str]:
         try:
             if script:
                 if effects:
-                    run = script["panel_fit"](frame, effects, "firm", "y", regressors, se)
+                    run = script["panel_fit"](frame, effects, "firm", "y", regressors, se, **cluster)
                 else:
-                    run = script["fit"](frame, "y", regressors, se, cluster=cluster)
+                    run = script["fit"](frame, "y", regressors, se, **cluster)
                 found = script["tested"]("restrictions", script["f_test"], run, "restrictions", rows)
                 return found.get("statistic", found.get("unavailable"))
-            spec = {"outcome": "y", "regressors": regressors, "se": se, "clusterBy": cluster}
+            spec = {"outcome": "y", "regressors": regressors, "se": se}
+            if cluster:
+                spec["clusterBy"] = "firm"
             test = [{"combination": [{"term": t, "weight": w} for t, w in row], "value": value} for row, value in rows]
             asked = {"kind": "restrictions", "restrictions": test}
             if effects:

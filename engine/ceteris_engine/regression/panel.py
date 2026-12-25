@@ -8,7 +8,6 @@ import pandas as pd
 import statsmodels.api as sm
 from scipy import stats
 from scipy.linalg import solve_triangular
-from statsmodels.graphics.gofplots import ProbPlot
 from statsmodels.stats.stattools import jarque_bera
 
 from .. import EngineError
@@ -26,7 +25,7 @@ from ..contracts import (
     TestResult,
 )
 from ..panel_data import changes_within, periods_of
-from .diagnose import closest_pairs, diagnostic_reading, vifs
+from .diagnose import closest_pairs, diagnostic_reading, inflation, residual_plots, vif_table
 from .estimate import (
     Fit,
     Sample,
@@ -81,7 +80,7 @@ def _rows(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     """The rows a panel model uses, with its regressors alone and each row's unit and cluster as codes. Refuses units
     and an outcome neither estimator can use."""
     outcome, unit = spec["outcome"], spec["estimator"]["unit"]
-    rows, lost = complete_rows(frame, spec, unit, *([spec["clusterBy"]] if "clusterBy" in spec else []))
+    rows, lost = complete_rows(frame, spec, unit)
     if rows.empty:
         raise EngineError("bad-request", "The data has no row where every variable of the model has a value.")
     units, names = pd.factorize(rows[unit])
@@ -295,7 +294,7 @@ def _refuse_lone_rows(s: Sample, fit: Ols) -> None:
     raise EngineError(
         "bad-request",
         f"Without {listed_rows(s.exog.index[exact].tolist())} the model can't identify {listed(terms)}, so no SE means "
-        f"anything there, as when a dummy is 1 for one row only. Combine the category with another, leave the term "
+        "anything there, as when a dummy is 1 for one row only. Combine the category with another, leave the term "
         f"out, or filter the {'row' if one else 'rows'} out.",
     )
 
@@ -556,25 +555,14 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     """Fitted values, residuals with their skewness and kurtosis, Q-Q points of the residuals in standard deviations,
     VIFs and the most correlated pairs, on the transformed model; no leverage, cooks, studentized or influential."""
     f = _fitted(frame, spec)
-    residuals = f.model.residuals
     exog = pd.DataFrame(f.model.x, columns=f.sample.exog.columns)
     if "const" not in exog:
         exog.insert(0, "const", 1.0)
     # The transformed constant varies with the rows per unit; net of it a VIF means what it does under OLS.
     net = _slopes(exog - np.outer(exog["const"], mean(exog.to_numpy(), exog["const"].to_numpy())))
     scaled = net / np.linalg.norm(net, axis=0)
-    _, _, skewness, kurtosis = jarque_bera(residuals)
-    qq = ProbPlot(residuals / np.sqrt(f.model.variance))
     return {
-        "rows": f.sample.exog.index.tolist(),
-        "fitted": f.model.fitted.tolist(),
-        "residuals": residuals.tolist(),
-        "qq": {"theoretical": qq.theoretical_quantiles.tolist(), "sample": qq.sample_quantiles.tolist()},
-        "skewness": float(skewness),
-        "kurtosis": float(kurtosis),
-        "vif": [
-            {"term": term, "value": vif, "seFactor": vif**0.5}
-            for term, vif in zip(net.columns, vifs(exog.to_numpy()).tolist(), strict=True)
-        ],
+        **residual_plots(f.sample.exog.index, f.model.fitted, f.model.residuals, f.model.left),
+        "vif": vif_table(list(net.columns), inflation(exog.to_numpy())),
         "pairs": closest_pairs(scaled.T @ scaled),
     }

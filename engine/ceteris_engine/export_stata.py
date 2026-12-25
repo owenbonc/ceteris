@@ -275,6 +275,8 @@ def export_stata(project: Project) -> str:
 def _estimated(spec: dict[str, Any]) -> None:
     """Refuses a model that isn't one of regress's: its line would give pooled OLS under the run's name."""
     estimator = spec["estimator"]
+    if estimator["kind"] == "2sls":
+        raise _CannotWrite(f"it has instruments for {estimator['endogenous']}, which the do-file doesn't estimate yet.")
     if estimator["kind"] != "ols":
         name = {"fe": "fixed", "re": "random"}[estimator["kind"]]
         raise _CannotWrite(f"it has {name} effects by {estimator['unit']}, which the do-file doesn't estimate yet.")

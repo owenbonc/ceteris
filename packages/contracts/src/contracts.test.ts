@@ -190,6 +190,18 @@ describe('the project model', () => {
     }
   });
 
+  it('takes a 2SLS model of one regressor in the equation and at least one instrument, under classical, HC1 or clustered SEs (P2.3)', () => {
+    const iv = { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['motheduc'] } };
+    const parses = (spec: object) => modelSpec.safeParse({ ...iv, ...spec }).success;
+    for (const se of ['classical', 'HC1']) expect(parses({ se })).toBe(true);
+    expect(parses({ se: 'cluster', clusterBy: 'city' })).toBe(true);
+    for (const se of ['HC0', 'HC2', 'HC3']) expect(parses({ se })).toBe(false);
+    expect(parses({ se: 'HC1', estimator: { ...iv.estimator, instruments: [] } })).toBe(false);
+    expect(parses({ se: 'HC1', estimator: { ...iv.estimator, endogenous: 'tenure' } })).toBe(false);
+    // Refused by the engine, which says why.
+    expect(parses({ se: 'HC1', estimator: { ...iv.estimator, instruments: ['exper'] } })).toBe(true);
+  });
+
   it('declares a dataset one row per unit, or a panel by its unit and, when there is one, its time', () => {
     const declared = (panel: unknown) => dataset.safeParse({ ...wage1Project.datasets[0], panel }).success;
     expect(declared(null)).toBe(true);
@@ -377,6 +389,34 @@ describe('engine messages', () => {
     expect(parses({ r2: undefined })).toBe(false);
   });
 
+  it('takes a first stage and a reduced form on every 2SLS result and on no other, with no R² and weak only beside an F', () => {
+    const f = { stat: 55.4, p: 0.001, df: [2, 423], classical: { statistic: 55.4, p: 0.001 } };
+    const none = { kind: 'too-little-variation', unavailable: 'The outcome varies too little.' };
+    const reducedForm = { coefs: result.coefs, f };
+    const firstStage = { ...reducedForm, partialR2: 0.2, weak: false };
+    const parses = (changes: object) => estimateResult.safeParse({ ...result, estimator: '2sls', r2: undefined, adjR2: undefined, firstStage, reducedForm, ...changes }).success;
+    expect(parses({})).toBe(true);
+    expect(parses({ r2: 0.1 })).toBe(false);
+    expect(parses({ firstStage: undefined })).toBe(false);
+    expect(parses({ reducedForm: undefined })).toBe(false);
+    expect(parses({ firstStage: { ...firstStage, weak: undefined } })).toBe(false);
+    expect(parses({ firstStage: { ...firstStage, f: none } })).toBe(false);
+    expect(parses({ firstStage: { ...firstStage, f: none, weak: undefined }, reducedForm: { ...reducedForm, f: none } })).toBe(true);
+    expect(estimateResult.safeParse({ ...result, firstStage }).success).toBe(false);
+    expect(estimateResult.safeParse({ ...result, reducedForm }).success).toBe(false);
+  });
+
+  it('sends every recipe the columns have or had with a 2SLS model, and only with one', () => {
+    const { payload } = requests.estimate;
+    const asked = { key, focus: 'educ', smallSample: false, recipes: {} };
+    const iv = { ...example86, estimator: { kind: '2sls', endogenous: 'educ', instruments: ['motheduc'] } };
+    const recorded = [{ name: 'lwage', inputs: ['wage'] }];
+    expect(payload.safeParse({ ...asked, spec: iv, recorded }).success).toBe(true);
+    expect(payload.safeParse({ ...asked, spec: iv, recorded: null }).success).toBe(true);
+    expect(payload.safeParse({ ...asked, spec: iv }).success).toBe(false);
+    expect(payload.safeParse({ ...asked, spec: example86, recorded }).success).toBe(false);
+  });
+
   it('takes an overall F, or why the clusters give none, never both', () => {
     const none = { kind: 'too-few-clusters', unavailable: 'Some regressors vary in too few groups.' };
     const parses = (f: unknown) => estimateResult.safeParse({ ...result, f }).success;
@@ -523,6 +563,11 @@ describe('the refusals the app branches on', () => {
       expect(parses({ kind, terms: ['educ'] })).toBe(false);
     }
     expect(parses({ kind: 'too-few-clusters' })).toBe(false);
+  });
+
+  it('names the variables that can’t be instruments, or stay beside one', () => {
+    expect(parses({ kind: 'bad-instrument', terms: ['wage'] })).toBe(true);
+    expect(parses({ kind: 'bad-instrument' })).toBe(false);
   });
 
   it('names the column that can’t be a panel’s time', () => {

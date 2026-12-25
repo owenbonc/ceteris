@@ -1,0 +1,124 @@
+"""Which variables can't be instruments, or stay in an equation beside them (P2.3). The first stage shows before the
+lock and regresses the endogenous regressor on both, so the outcome among them, in any form, would show the t statistic
+that rule 5 hides."""
+
+from collections.abc import Callable
+
+import pandas as pd
+
+from .. import EngineError
+from ..built_from import relations
+from ..contracts import BuiltColumn, BuiltFromFocusResult, ColumnRecipe, ModelSpec, TermRecipe
+from .estimate import listed
+
+type _Relations = Callable[[list[str]], BuiltFromFocusResult]
+type _Inputs = dict[str, set[str]]  # each built variable's inputs, by every recipe it has or had
+
+_HIDDEN = "so the first stage would show the result that waits for the lock."
+
+
+def _ancestors(name: str, inputs: _Inputs) -> set[str]:
+    """Every variable name is built from, however far back."""
+    found, fresh = set(), {name}
+    while fresh:
+        fresh = set().union(*(inputs.get(each, set()) for each in fresh)) - found
+        found |= fresh
+    return found
+
+
+def _built(shown_by: _Relations, sources: set[str], inputs: _Inputs, *, releasable: bool) -> set[str]:
+    """sources and every variable built from them, by its recipes or as the data show it (5.1). releasable: with those
+    whose relation 5.1 lets the user call chance."""
+    built = set(sources)
+    while True:
+        found = shown_by(sorted(built))
+        shown = set(found["built"]) - (set() if releasable else set(found["releasable"]))
+        grown = built | {name for name, own in inputs.items() if own & built} | shown
+        if grown == built:
+            return built
+        built = grown
+
+
+def refuse_bad_instruments(
+    frame: pd.DataFrame,
+    spec: ModelSpec,
+    *,
+    recipes: list[TermRecipe],
+    columns: dict[str, ColumnRecipe],
+    recorded: list[BuiltColumn],
+) -> None:
+    """Raises EngineError("bad-instrument", terms=[name]) for the first variable P2.3 refuses: an instrument that is in
+    the equation, named twice, or built from the endogenous regressor; another term of the equation built from it or
+    from what it is built from; and an instrument or a term that is the outcome, is built from it or from what it is
+    built from, or that it is built from. columns: the loaded columns' recipes, and recorded: every one they have or
+    had."""
+    outcome, regressors = spec["outcome"], spec["regressors"]
+    endogenous, instruments = spec["estimator"]["endogenous"], spec["estimator"]["instruments"]
+    shown_by = relations(frame)
+    inputs: _Inputs = {}
+    for recipe in [*recorded, *recipes]:
+        names = [recipe["name"]]
+        if recipe.get("kind") == "dummies":
+            names = [dummy["name"] for dummy in recipe["params"]["dummies"]]
+        for name in names:
+            inputs.setdefault(name, set()).update(recipe["inputs"])
+
+    logs = {(name, recipe["inputs"][0]) for name, recipe in columns.items() if recipe["kind"] == "log"}
+    logs |= {(recipe["name"], recipe["inputs"][0]) for recipe in recipes if recipe["kind"] == "log"}
+
+    def refuse(name: str, why: str) -> EngineError:
+        return EngineError("bad-instrument", why, terms=[name])
+
+    def made(name: str, source: str) -> str:
+        return f"{name} is {'the log of' if (name, source) in logs else 'built from'} {source}"
+
+    def related(name: str, other: str) -> str:
+        up, own = _ancestors(other, inputs), _ancestors(name, inputs)
+        if name in up:
+            return made(other, name)
+        if other in own:
+            return made(name, other)
+        if up & own:
+            return f"{name} and {other} are both built from {listed(sorted(up & own))}"
+        return f"The data read as if {name} and {other} were built one from the other or from the same variable"
+
+    sources = _ancestors(outcome, inputs)
+    holding = _built(shown_by, {outcome, *sources}, inputs, releasable=True)
+
+    def shows_outcome(name: str) -> bool:
+        found = shown_by([name])
+        return outcome in found["built"] and outcome not in found["releasable"]
+
+    def holds_outcome(name: str) -> str | None:
+        if name == outcome:
+            return f"It is the outcome, {_HIDDEN}"
+        if name in holding or shows_outcome(name):
+            return f"{related(name, outcome)}, {_HIDDEN}"
+        return None
+
+    same = _built(shown_by, {endogenous}, inputs, releasable=False)
+    for name in instruments:
+        if name in regressors:
+            raise refuse(name, f"{name} can't be an instrument. It is already in the equation.")
+        if instruments.count(name) > 1:
+            raise refuse(name, f"{name} is an instrument twice. Take one out.")
+        if why := holds_outcome(name):
+            raise refuse(name, f"{name} can't be an instrument. {why}")
+        if name in same:
+            raise refuse(
+                name,
+                f"{name} can't be an instrument. {related(name, endogenous)}, so {name} is as endogenous as "
+                f"{endogenous} is.",
+            )
+    sources = _ancestors(endogenous, inputs)
+    beside = (_built(shown_by, {endogenous, *sources}, inputs, releasable=False) - sources) | same
+    for name in regressors:
+        if why := holds_outcome(name):
+            raise refuse(name, f"{name} can't stay in a model with instruments. {why}")
+        if name in beside - {endogenous}:
+            why = related(name, endogenous)
+            raise refuse(
+                name,
+                f"{why}, so {'it' if why.startswith(f'{name} is') else name} is endogenous too and needs its own "
+                "instrument. Take it out, or estimate without instruments.",
+            )

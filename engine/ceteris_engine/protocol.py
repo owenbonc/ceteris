@@ -29,13 +29,14 @@ import statsmodels.api  # noqa: E402  loaded here so init reports what the libra
 _LOAD_MS = (time.perf_counter() - _started) * 1000
 
 from . import EngineError, built_from, clean, export, io, panel_data, summary, terms  # noqa: E402
-from .contracts import BuiltFromFocusResult, CleanBlock, ColumnRecipe, Panel, Table, TermRecipe  # noqa: E402
-from .regression import diagnose, estimate, panel, refine  # noqa: E402
+from .contracts import BuiltColumn, BuiltFromFocusResult, CleanBlock, ColumnRecipe, Panel, Table, TermRecipe  # noqa: E402
+from .regression import diagnose, estimate, iv, panel, refine  # noqa: E402
 
 FORMATS = ("csv", "xlsx", "xls", "dta")
-SAMPLES = ("wage1", "wage2", "gpa1", "hprice1", "ceosal1", "401ksubs", "wagepan", "crime4")
+SAMPLES = ("wage1", "wage2", "gpa1", "hprice1", "ceosal1", "401ksubs", "wagepan", "crime4", "mroz", "card")
 SE_TYPES = ("classical", "HC0", "HC1", "HC2", "HC3", "cluster")
 DIAGNOSTICS = ("reset", "breuschPagan", "white", "jarqueBera")
+INSTRUMENT_TESTS = ("overid", "endogeneity")
 RESTRICTIONS = ("joint", "linear", "restrictions")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 # shortcut: a fixed count of built frames, not a memory budget; measure memory with 100k-row datasets before raising it.
@@ -288,6 +289,8 @@ def _estimate(p: dict[str, Any]) -> Any:
     read = {"focus": _text(p, "focus"), "recipes": held.recipes, "columns": _column_recipes(p)}
     if _is_panel(spec):
         return panel.estimate(held.frame, spec, **read)
+    if _is_iv(spec):
+        return iv.estimate(held.frame, spec, **read, recorded=_recorded(p))
     return estimate.estimate(held.frame, spec, small_sample=small_sample, **read)
 
 
@@ -299,6 +302,13 @@ def _fixed_effects_terms(p: dict[str, Any]) -> Any:
         raise _bad("time", _TIME.what)
     _check(p["time"], _TIME, "time")
     return panel.fixed_effects_terms(_frame(p).frame, spec, time=p["time"])
+
+
+def _same_estimator(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Whether two specs' estimators are one, instruments being a set (5.10)."""
+    return all(a.get(key) == b.get(key) for key in {*a, *b} - {"instruments"}) and set(a.get("instruments", [])) == set(
+        b.get("instruments", [])
+    )
 
 
 def _run_test(p: dict[str, Any]) -> Any:
@@ -314,6 +324,10 @@ def _run_test(p: dict[str, Any]) -> Any:
         return panel.hausman(held.frame, spec, time=test.get("time"))
     if kind != "nested" and _is_panel(spec):
         return panel.run_test(held.frame, spec, test, smaller=None, **read)
+    if kind != "nested" and _is_iv(spec):
+        return iv.run_test(held.frame, spec, test, smaller=None, **read)
+    if kind in INSTRUMENT_TESTS:
+        raise EngineError("bad-request", "This test is about a model's instruments, and this model has none.")
     if kind in DIAGNOSTICS:
         return diagnose.diagnostic_test(held.frame, spec, kind, small_sample=small_sample)
     if kind in RESTRICTIONS:
@@ -322,10 +336,14 @@ def _run_test(p: dict[str, Any]) -> Any:
     smaller_key = {"dataset": _hash(_object(p, "key"), "dataset")}
     smaller_key |= {"pipeline": _hash(against, "pipelineHash"), "recipes": _hash(against, "recipeHash")}
     smaller, smaller_spec = _frame({"key": smaller_key}), _spec(against, "spec")
-    if smaller_spec["estimator"] != spec["estimator"]:
-        raise EngineError("bad-request", "The runs use different estimators, so an F test can't compare them.")
+    if not _same_estimator(smaller_spec["estimator"], spec["estimator"]):
+        raise EngineError(
+            "bad-request", "The runs use different estimators or instruments, so an F test can't compare them."
+        )
     if _is_panel(spec):
         return panel.run_test(held.frame, spec, test, smaller=smaller.frame, **read)
+    if _is_iv(spec):
+        return iv.run_test(held.frame, spec, test, smaller=smaller.frame, **read)
     return refine.nested_test(
         held.frame,
         spec,
@@ -342,12 +360,15 @@ def _helper(p: dict[str, Any]) -> Any:
     spec, small_sample, columns, held = _spec(p, "spec"), _flag(p, "smallSample"), _column_recipes(p), _frame(p)
     if _is_panel(spec):
         return panel.helper(held.frame, spec, request, recipes=held.recipes, columns=columns)
+    if _is_iv(spec):
+        return iv.helper(held.frame, spec, request, recipes=held.recipes, columns=columns)
     return refine.helper(held.frame, spec, request, recipes=held.recipes, columns=columns, small_sample=small_sample)
 
 
 def _diagnose(p: dict[str, Any]) -> Any:
     frame, spec = _frame(p).frame, _spec(p, "spec")
-    return panel.diagnose(frame, spec) if _is_panel(spec) else diagnose.diagnose(frame, spec)
+    module = panel if _is_panel(spec) else iv if _is_iv(spec) else diagnose
+    return module.diagnose(frame, spec)
 
 
 def _export_python(p: dict[str, Any]) -> dict[str, Any]:
@@ -529,7 +550,7 @@ _COLUMN_RECIPES: dict[str, dict[str, _Shape]] = {
     "rescale": {"inputs": _exactly(1), "params": {"factor": _NONZERO}},
     "other": {"inputs": _Each(_NAME), "params": {}},
 }
-_TESTS: dict[str, dict[str, _Shape]] = {kind: {} for kind in DIAGNOSTICS} | {
+_TESTS: dict[str, dict[str, _Shape]] = {kind: {} for kind in (*DIAGNOSTICS, *INSTRUMENT_TESTS)} | {
     "joint": {"terms": _Each(_NAME)},
     "linear": {"combination": _COMBINATION, "value": _NUMBER, "direction?": _one_of("+", "-")},
     "restrictions": {"restrictions": _Each({"combination": _COMBINATION, "value": _NUMBER})},
@@ -537,7 +558,13 @@ _TESTS: dict[str, dict[str, _Shape]] = {kind: {} for kind in DIAGNOSTICS} | {
     "nested": {"against": {"runId": _NAME, "spec": {}, "pipelineHash": _HASH, "recipeHash": _HASH}},
     "hausman": {"time?": _NAME},
 }
-_ESTIMATORS: dict[str, dict[str, _Shape]] = {"ols": {}, "fe": {"unit": _NAME}, "re": {"unit": _NAME}}
+_ESTIMATORS: dict[str, dict[str, _Shape]] = {
+    "ols": {},
+    "fe": {"unit": _NAME},
+    "re": {"unit": _NAME},
+    "2sls": {"endogenous": _NAME, "instruments": _Each(_NAME)},
+}
+_RECORDED: _Shape = {"name": _NAME, "inputs": _Each(_NAME)}
 _TIME = _Is(lambda value: value is None or _NAME.ok(value), "a column's name or null")
 _PANEL: _Shape = {"unit": _NAME, "time": _TIME}
 _HELPERS: dict[str, dict[str, _Shape]] = {
@@ -598,7 +625,22 @@ def _panel(p: dict[str, Any]) -> Panel:
 
 
 def _is_panel(spec: dict[str, Any]) -> bool:
-    return spec["estimator"]["kind"] != "ols"
+    return spec["estimator"]["kind"] in ("fe", "re")
+
+
+def _is_iv(spec: dict[str, Any]) -> bool:
+    return spec["estimator"]["kind"] == "2sls"
+
+
+def _recorded(p: dict[str, Any]) -> list[BuiltColumn] | None:
+    """Every recipe the loaded columns have or had, without which no first stage is shown, or None for a model already
+    looked at (P2.3)."""
+    if "recorded" in p and p["recorded"] is None:
+        return None
+    recorded = _list(p, "recorded")
+    for i, built in enumerate(recorded):
+        _check(built, _RECORDED, f"recorded[{i}]")
+    return recorded
 
 
 def _spec(p: dict[str, Any], field: str) -> dict[str, Any]:
@@ -610,9 +652,14 @@ def _spec(p: dict[str, Any], field: str) -> dict[str, Any]:
         raise _bad("clusterBy", "a column exactly when the SE type is cluster")
     if "clusterBy" in spec:
         _text(spec, "clusterBy")
-    _item(spec.get("estimator"), "estimator", _ESTIMATORS)
+    estimator = _item(spec.get("estimator"), "estimator", _ESTIMATORS)
     if _is_panel(spec) and spec["se"] not in ("classical", "cluster"):
         raise _bad("se", "classical or cluster for fixed and random effects")
+    if _is_iv(spec):
+        if spec["se"] not in ("classical", "HC1", "cluster"):
+            raise _bad("se", "classical, HC1 or cluster for 2SLS")
+        if estimator["endogenous"] not in spec["regressors"]:
+            raise _bad("estimator.endogenous", "one of the regressors")
     if "excludeRows" in spec and not all(
         isinstance(row, int) and not isinstance(row, bool) and row >= 0 for row in _list(spec, "excludeRows")
     ):
