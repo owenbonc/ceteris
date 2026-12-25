@@ -119,11 +119,38 @@ describe('Result', () => {
     expect(page()).not.toContain('borderline');
   });
 
+  test('5.7: the reading shows as loading until the engine gives the size, never the coefficient alone', async () => {
+    const { threadId } = await locked();
+    const { promise, resolve } = Promise.withResolvers();
+    state.helping = promise;
+    showResult(threadId);
+    await screen.findByRole('table');
+    await settle();
+    expect(page()).not.toContain('per one more educ');
+    expect(screen.getByLabelText('Loading the result')).toBeTruthy();
+    resolve(undefined);
+    await waitFor(() => {
+      expect(page()).toContain('+54.05% wage per one more educ · p = 0.032');
+    });
+    expect(screen.queryByLabelText('Loading the result')).toBeNull();
+  });
+
+  test('5.7: a size the engine can’t give is named with its reason in the reading’s place, never the coefficient alone', async () => {
+    const { threadId } = await locked();
+    state.helping = Promise.reject(new Error('You stopped it.'));
+    state.helping.catch(() => undefined);
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('Couldn’t give a reading of educ: You stopped it.');
+    });
+    expect(page()).not.toContain('per one more educ');
+    expect(screen.queryByLabelText('Loading the result')).toBeNull();
+  });
+
   test('P2.1: a percentage too large for a number reads in log points, and names the rescale that fixes it', async () => {
     state.percentTooLarge = true;
     const { threadId } = await locked();
     showResult(threadId);
-    // The log-point reading alone also shows while the helpers load; the hint is theirs.
     await waitFor(() => {
       expect(page()).toContain('+0.432 lwage per one more educ · p = 0.032. Rescale educ (for example per 100) to read this as a percentage.');
     });

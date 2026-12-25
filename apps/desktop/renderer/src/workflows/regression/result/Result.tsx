@@ -5,7 +5,7 @@
 import type { Dataset, Project, Run, RunView, TestRequest, Thread } from '@ceteris/contracts';
 import { builtFrom, columnRecipes, datasetColumns, frameOf, modelLabel } from '@ceteris/project';
 import { useEffect, useState } from 'react';
-import { actions, useSession } from '../../../state';
+import { actions, plainMessage, useSession } from '../../../state';
 import { Button, IconButton } from '../../../ui/buttons';
 import { Card, Chip, Skeleton, StepBody } from '../../../ui/card';
 import { Margin, Teach } from '../../../ui/explain';
@@ -79,10 +79,13 @@ type Props = {
   label: string | null;
 };
 
+/** What the engine's helpers answered for the view as it was then; failed: why it gave no size of the variable of interest. */
+type Sizes = { of: RunView['visibility']; helpers: HelperItem[]; failed: string | null };
+
 function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const key = usePlaceKey();
   const [view, setView] = useState<RunView | null>(null);
-  const [helpers, setHelpers] = useState<HelperItem[]>([]);
+  const [sizes, setSizes] = useState<Sizes | null>(null);
   const [builder, setBuilder] = useState<Ask | null>(null);
   const [expanded, setExpanded] = useState<'reading' | 'tests' | 'table' | null>(null);
   const [classical, setClassical] = useDraft(key, 'classical', false);
@@ -96,6 +99,9 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const shown = view?.runId === locked.id ? view : null;
   const binary = new Set(shown?.binary);
   const coef = shown?.coefs.find((c): c is ShownCoef => c.term === focus && c.state === 'shown') ?? null;
+  // null until the helpers have answered for this view, so the reading never leads with the coefficient alone.
+  const read = shown && sizes?.of === shown.visibility ? sizes : null;
+  const helpers = read?.helpers ?? [];
   const direction = thread.estimand.expected?.sign;
   const about = (test: TestOf) => termsOf(test).some((term) => focusTerms.has(term));
 
@@ -122,8 +128,13 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
       })),
     ).then((settled) => {
       if (!live) return;
-      setHelpers(settled.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : [])));
-      for (const s of settled) if (s.status === 'rejected') actions.fail(s.reason);
+      let failed: string | null = null;
+      settled.forEach((s, i) => {
+        if (s.status === 'fulfilled') return;
+        if (requests[i]?.term === focus) failed ??= plainMessage(s.reason);
+        else actions.fail(s.reason);
+      });
+      setSizes({ of: shown.visibility, helpers: settled.flatMap((s) => (s.status === 'fulfilled' ? [s.value] : [])), failed });
     });
     return () => {
       live = false;
@@ -139,7 +150,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const readAt: Parameters<typeof Helpers>[0]['onAt'] = (request, next) => {
     attempt(
       actions.runHelper(locked.id, next).then((result) => {
-        setHelpers((current) => current.map((h) => (h.request === request ? { request: next, view: result } : h)));
+        setSizes((current) => current && { ...current, helpers: current.helpers.map((h) => (h.request === request ? { request: next, view: result } : h)) });
       }),
     );
   };
@@ -149,7 +160,8 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const seLabel = seName(locked.spec.se);
   const reading = (precision: Precision) =>
     shown &&
-    coef && (
+    coef &&
+    read?.failed === null && (
       <Reading
         run={shown}
         coef={coef}
@@ -184,7 +196,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               </span>
             }
             onExpand={
-              coef
+              coef && read?.failed === null
                 ? () => {
                     setExpanded('reading');
                   }
@@ -192,13 +204,17 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
             }
           >
             <DataChanged project={project} dataset={dataset} run={locked} />
-            {!shown ? (
+            {!shown || (coef && !read) ? (
               <div className="result-wait" aria-label="Loading the result">
                 <Skeleton width="48%" height={22} />
                 <Skeleton width="62%" />
               </div>
             ) : (
-              (reading('display') ?? <p className="result-wait muted">The result on {focus} shows once this model’s look is logged: lock it on Check.</p>)
+              reading('display') || (
+                <p className="result-wait muted">
+                  {coef ? `Couldn’t give a reading of ${focus}: ${read?.failed ?? ''}` : `The result on ${focus} shows once this model’s look is logged: lock it on Check.`}
+                </p>
+              )
             )}
           </Card>
           <div ref={testsUnderWideTable} className="result-lower model-results">

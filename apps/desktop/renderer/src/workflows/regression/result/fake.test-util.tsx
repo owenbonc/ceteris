@@ -82,6 +82,8 @@ export const state = {
   looking: Promise.resolve() as Promise<unknown>,
   /** Throws to fail a look's append to the log, as a full disk would. */
   logs: (): void => undefined,
+  /** Holds each interpretation helper's answer until it settles, as a busy engine would; a rejection is the engine's. */
+  helping: Promise.resolve() as Promise<unknown>,
   /** Whether the exact percentage change is beyond what a number holds. */
   percentTooLarge: false,
   /** A model the engine refuses to estimate. */
@@ -233,6 +235,8 @@ function fakeMain() {
         return [];
       case 'project:open':
         return state.opens;
+      case 'app:info':
+        return { version: '0.1.0', electron: '1', chrome: '1', node: '1' };
       default:
         return undefined;
     }
@@ -267,7 +271,7 @@ export async function fakeBridge(original: () => Promise<typeof import('@ceteris
           // A failed request rejects, as the worker's does.
           request: (type: string, payload: Record<string, unknown>) => new Promise((resolve) => {
               if (type === 'runTest' && state.noTest) throw new bridge.EngineError({ kind: 'no-test', message: state.noTest });
-              resolve(engine(type, payload));
+              resolve(type === 'helper' ? state.helping.then(() => engine(type, payload)) : engine(type, payload));
             }),
           cancel: () => undefined,
         } as never,
@@ -299,6 +303,7 @@ export async function setUp(): Promise<Kit> {
     influential: [7, 9],
     looking: Promise.resolve(),
     logs: () => undefined,
+    helping: Promise.resolve(),
     percentTooLarge: false,
     refuses: () => false,
     noSe: () => ({}),
