@@ -156,7 +156,7 @@ export function openCards(context: Parameters<typeof cardStatus>[1]): CardId[] {
 }
 
 /** Fixed and random effects, whose Check lists P2.2's cards in place of the MLR ones. */
-export type PanelKind = Exclude<Estimator['kind'], 'ols'>;
+export type PanelKind = Extract<Estimator['kind'], 'fe' | 're'>;
 export type PanelCardId = 'fe1' | 'fe2' | 'fe3' | 'fe4' | 'fe5' | 'fe6' | 'fe7' | 're3' | 're4' | 're5' | 'hausman';
 export type PanelReasoningId = 'fe1' | 'fe2' | 'fe4-omitted' | 'fe4-measurement' | 'fe4-bad' | 'fe4-feedback' | 'fe4-lagged' | 're4-unit';
 /** handled: the SEs clustered by unit allow for a failure, which nothing has tested. */

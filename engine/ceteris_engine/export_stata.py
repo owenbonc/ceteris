@@ -474,6 +474,7 @@ def export_stata(project: Project) -> str:
         data = replace(loaded[meta["hash"]])
         key = (meta["hash"], run["pipelineHash"], run["recipeHash"])
         try:
+            _estimated(run["spec"])
             if key != built:
                 clean, terms = project["pipelines"][run["pipelineHash"]], project["recipes"][run["recipeHash"]]
                 parts.append("\n".join(_frame(data, clean, terms)))
@@ -498,6 +499,13 @@ def _long_numbers(project: Project, meta: dict[str, Any], run: dict[str, Any], k
     built = built_columns(project["recipes"][run["recipeHash"]])
     model = [run["spec"]["outcome"], *run["spec"]["regressors"]]
     return [name for name in model if name not in groups and name not in built]
+
+
+def _estimated(spec: dict[str, Any]) -> None:
+    """Refuses a 2SLS model: its line would give OLS under the run's name."""
+    if spec["estimator"]["kind"] == "2sls":
+        endogenous = spec["estimator"]["endogenous"]
+        raise _CannotWrite(f"it has instruments for {endogenous}, which the do-file doesn't estimate yet.")
 
 
 def _note(text: str) -> str:

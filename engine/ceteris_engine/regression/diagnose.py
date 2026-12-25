@@ -139,7 +139,26 @@ def closest_pairs(correlation: pd.DataFrame) -> list[dict]:
     ]
 
 
-def _vifs(x: np.ndarray) -> np.ndarray:
+def residual_plots(rows: pd.Index, fitted: np.ndarray, residuals: np.ndarray, left: int) -> dict:
+    """What an estimator without leverage gives Check: the residuals against the fitted values, their skewness and
+    kurtosis, and the Q-Q points of the residuals in standard deviations, on left degrees of freedom."""
+    _, _, skewness, kurtosis = jarque_bera(residuals)
+    qq = ProbPlot(residuals / np.sqrt(residuals @ residuals / left))
+    return {
+        "rows": rows.tolist(),
+        "fitted": fitted.tolist(),
+        "residuals": residuals.tolist(),
+        "qq": {"theoretical": qq.theoretical_quantiles.tolist(), "sample": qq.sample_quantiles.tolist()},
+        "skewness": float(skewness),
+        "kurtosis": float(kurtosis),
+    }
+
+
+def vif_table(terms: list[str], vifs: np.ndarray) -> list[dict]:
+    return [{"term": term, "value": vif, "seFactor": vif**0.5} for term, vif in zip(terms, vifs.tolist(), strict=True)]
+
+
+def inflation(x: np.ndarray) -> np.ndarray:
     """How many times larger the regressors' correlation makes each slope's variance. x: the constant first."""
     triangle, *_ = standardized(x)
     inverse = solve_triangular(triangle, np.eye(len(triangle)))
@@ -251,7 +270,6 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     cutoff = 4 / len(cooks)
     _, _, skewness, kurtosis = jarque_bera(fit.residuals)
     terms = [term for term in s.exog.columns if term != "const"]
-    vifs = dict(zip(terms, _vifs(fit.x).tolist(), strict=True))
     return {
         "rows": rows,
         "fitted": fit.fitted.tolist(),
@@ -263,7 +281,7 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
         "qq": {"theoretical": qq.theoretical_quantiles.tolist(), "sample": qq.sample_quantiles.tolist()},
         "skewness": float(skewness),
         "kurtosis": float(kurtosis),
-        "vif": [{"term": term, "value": vif, "seFactor": vif**0.5} for term, vif in vifs.items()],
+        "vif": vif_table(terms, inflation(fit.x)),
         "pairs": closest_pairs(s.exog[terms].corr()),
         **({"noStudentized": influence.no_studentized} if influence.no_studentized else {}),
     }

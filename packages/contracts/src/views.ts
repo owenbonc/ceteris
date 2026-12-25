@@ -33,6 +33,10 @@ export type RunView = Pick<EstimateResult, 'estimator' | 'n' | 'df' | 'rowsLost'
   fit: FitView;
   /** A fixed or random effects model's counts, which show before the look. */
   panel?: Pick<PanelResult, 'units' | 'rowsPerUnit' | 'singletons' | 'absorbed'>;
+  /** 2SLS's, with no outcome in it, so it shows before the look. */
+  firstStage?: EstimateResult['firstStage'];
+  /** 2SLS's, present once the run is revealed: with one instrument, the estimate is it divided by the first stage. */
+  reducedForm?: EstimateResult['reducedForm'];
 };
 
 /** terms: what the test is about, so one the data can't give still names it. */

@@ -1,0 +1,250 @@
+"""Two-stage least squares of one endogenous regressor (P2.3): the estimate with its first stage and reduced form, the
+tests and plots on the model. A spec's estimator names the endogenous
+regressor and the instruments; its SEs are classical, HC1 or clustered."""
+
+from typing import NamedTuple
+
+import numpy as np
+import pandas as pd
+from scipy import stats
+
+from .. import EngineError
+from ..contracts import (
+    BuiltColumn,
+    ColumnRecipe,
+    DiagnoseResult,
+    EstimateResult,
+    HelperRequest,
+    HelperResult,
+    ModelSpec,
+    TermRecipe,
+    TestRequest,
+    TestResult,
+)
+from .diagnose import closest_pairs, inflation, residual_plots, vif_table
+from .estimate import (
+    COLLINEAR,
+    Fit,
+    Sample,
+    coefficients,
+    collinear_error,
+    collinear_sets,
+    complete_rows,
+    conclusion,
+    exact_fit_error,
+    listed,
+    perfect,
+    results_table,
+    sample,
+    terms_f,
+    wald,
+)
+from .instruments import refuse_bad_instruments
+from .refine import nested_test_of, reading_of, test_of
+from .wald import no_f, ols, overidentified, settled, two_stage
+
+# Under this first-stage F the instruments are weak, by Staiger and Stock's (1997) rule of thumb.
+WEAK = 10
+
+
+class _Model(NamedTuple):
+    fit: Fit
+    # The endogenous regressor and the outcome on the constant, the other regressors and, last, the instruments.
+    first: Fit
+    reduced: Fit
+
+
+def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
+    """Refuses what OLS refuses, of the equation and of its two regressions on the instruments, and instruments that
+    don't move the endogenous regressor or that fit it exactly."""
+    outcome, regressors = spec["outcome"], spec["regressors"]
+    endogenous, instruments = spec["estimator"]["endogenous"], spec["estimator"]["instruments"]
+    others = [name for name in regressors if name != endogenous]
+    cluster = {key: spec[key] for key in ("se", "clusterBy") if key in spec}
+    every = spec | {"regressors": [*regressors, *instruments]}
+    rows, lost = complete_rows(frame, every, spec.get("clusterBy"))
+    exog = rows[regressors].astype(float)
+    exog.insert(0, "const", 1.0)
+    on = exog[["const", *others]].join(rows[instruments].astype(float))
+    x = exog[endogenous].to_numpy()
+    if len(rows) > on.shape[1]:
+        # Below, OLS's own refusals of these would call them MLR.3's and the endogenous regressor an outcome.
+        for columns in (exog, on):
+            if collinear := collinear_sets(columns):
+                raise collinear_error(collinear, assumption="2SLS.3")
+        if perfect(ols(x, on.to_numpy(), "classical", None)):
+            raise EngineError(
+                "bad-request",
+                f"{listed([*instruments, *others])} fit {endogenous} exactly in these rows, so 2SLS is OLS here and "
+                "there is no first stage to show. Take out an instrument, or estimate without instruments.",
+            )
+
+    def on_instruments(name: str) -> Fit:
+        s = sample(rows, {"outcome": name, "regressors": [*others, *instruments], **cluster})
+        return Fit(s, s.classical._replace(se=spec["se"], groups=s.groups), s.classical, None)
+
+    first, reduced = on_instruments(endogenous), on_instruments(outcome)
+    stage, count = first.classical, len(instruments)
+    # What rounding alone could leave of a first stage that isn't there.
+    if np.linalg.norm(stage.effects[-count:]) <= COLLINEAR * stage.condition * stage.length:
+        together = f" once {listed(others)} {'is' if len(others) == 1 else 'are'} in" if others else ""
+        raise EngineError(
+            "bad-request",
+            f"{listed(instruments)} {"doesn't" if count == 1 else "don't"} move {endogenous} at all in these rows"
+            f"{together}, so there is no first stage and no 2SLS estimate (2SLS.3). Use another instrument.",
+        )
+    y = reduced.sample.endog
+    classical, stage = two_stage(y.to_numpy(), stage, x, exog.columns.get_loc(endogenous), count)
+    if perfect(classical):
+        raise exact_fit_error(outcome)
+    model = classical._replace(se=spec["se"], groups=first.sample.groups)
+    # The first stage 2SLS rests on, whose basis its tests read.
+    first = first._replace(classical=stage, model=stage._replace(se=spec["se"], groups=first.sample.groups))
+    return _Model(Fit(Sample(y, exog, first.sample.groups, lost), model, classical, None), first, reduced)
+
+
+def _fitted(frame: pd.DataFrame, spec: ModelSpec) -> Fit:
+    return _model(frame, spec).fit
+
+
+def estimate(
+    frame: pd.DataFrame,
+    spec: ModelSpec,
+    *,
+    focus: str,
+    recipes: list[TermRecipe],
+    columns: dict[str, ColumnRecipe],
+    recorded: list[BuiltColumn] | None,
+) -> EstimateResult:
+    """2SLS of spec's outcome on its regressors, with t and F tests on n - k degrees of freedom, or clusters - 1.
+
+    The result carries no r2 or adjR2, and firstStage and reducedForm, each the results table (coefs) and the F of the
+    instruments together (f: {stat, p, df, classical}) of its regression on the instruments and the other regressors
+    under spec's SE type; and in firstStage partialR2, the instruments' own share of the endogenous regressor, and
+    weak, whether f is under 10, when the data give f. No hc3 column: rule 10 gives it to OLS alone. focus, recipes and
+    columns: as estimate.estimate reads them. recorded: every recipe the loaded columns have or had,
+    or None for a model already looked at, whose instruments aren't judged again.
+    Raises EngineError("bad-instrument", terms=[...]) as refuse_bad_instruments does, and EngineError("collinear",
+    terms=[...]) for collinear regressors or instruments (2SLS.3).
+    """
+    if recorded is not None:
+        refuse_bad_instruments(frame, spec, recipes=recipes, columns=columns, recorded=recorded)
+    model = _model(frame, spec)
+    count, stage = len(spec["estimator"]["instruments"]), model.first.classical
+
+    def on_instruments(f: Fit) -> dict:
+        terms = f.sample.exog.shape[1]
+        return {"coefs": coefficients(f, spec["se"]), "f": terms_f(f, np.eye(terms)[-count:])}
+
+    first = on_instruments(model.first)
+    moved = float(stage.effects[-count:] @ stage.effects[-count:])
+    return {
+        "estimator": "2sls",
+        **results_table(model.fit, frame, spec, focus=focus, recipes=recipes, columns=columns),
+        "firstStage": {
+            **first,
+            "partialR2": moved / (moved + float(stage.residuals @ stage.residuals)),
+            **({"weak": first["f"]["stat"] < WEAK} if "stat" in first["f"] else {}),
+        },
+        "reducedForm": on_instruments(model.reduced),
+    }
+
+
+def run_test(frame: pd.DataFrame, spec: ModelSpec, test: TestRequest, *, smaller: pd.DataFrame | None) -> TestResult:
+    """A joint, linear, restrictions, nested, overid or endogeneity test on a 2SLS model, shaped as refine's are,
+    without hc3; endogeneity has its classical F beside it. smaller: the frame of a nested test's other run, whose spec
+    is in test["against"] and has spec's estimator and instruments; None for every other kind.
+    Raises EngineError("no-test"), saying why, when the data or the SE type can't give the test, and
+    EngineError("bad-request") for a diagnostic P2.3 gives 2SLS no card for."""
+    kind, se = test["kind"], spec["se"]
+    if kind == "nested":
+        against = test["against"]
+        return nested_test_of(_fitted, frame, spec, smaller, against["spec"], against=against["runId"])
+    if kind in ("joint", "linear", "restrictions"):
+        return test_of(_fitted(frame, spec), se, test)
+    if kind == "overid":
+        return _overid(frame, spec)
+    if kind == "endogeneity":
+        return _endogeneity(frame, spec)
+    raise EngineError("bad-request", "This test isn't established for 2SLS models.")
+
+
+def _overid(frame: pd.DataFrame, spec: ModelSpec) -> TestResult:
+    """Stata's estat overid: Sargan's test under classical SEs, Wooldridge's robust score test under HC1."""
+    count = len(spec["estimator"]["instruments"])
+    if count == 1:
+        raise EngineError("no-test", "One instrument: nothing in the data can test it. It rests on your reasoning.")
+    if spec["se"] == "cluster":
+        raise EngineError("no-test", "No overidentification test is defined here for clustered SEs.")
+    model = _model(frame, spec)
+    statistic = overidentified(model.fit.model, model.first.classical, count)
+    if statistic is None:
+        raise EngineError("no-test", no_f("overid", spec["se"]))
+    p = float(stats.chi2.sf(statistic, count - 1))
+    verdict = conclusion(p, None, spec["se"])
+    return {
+        "test": "overid",
+        "statistic": statistic,
+        "df": [count - 1],
+        "p": p,
+        "reading": "At least one instrument, or the model, is wrong."
+        if verdict.rejects
+        else "The instruments agree with each other. That can't show that any of them is valid.",
+        "conclusion": verdict.verdict(),
+    }
+
+
+def _endogeneity(frame: pd.DataFrame, spec: ModelSpec) -> TestResult:
+    """Stata's estat endogenous in its regression form: the F of the first stage's residual added to OLS."""
+    model = _model(frame, spec)
+    s = model.fit.sample
+    x = np.column_stack([s.exog, model.first.classical.residuals])
+    n, k = x.shape
+    if n <= k:
+        raise EngineError(
+            "no-test",
+            f"This test adds the first stage's residual to the equation, which makes {k} coefficients, so it needs "
+            f"more than {k} rows and has {n}.",
+        )
+    y = s.endog.to_numpy()
+    classical = settled(ols(y, x, "classical", None), y)
+    residual = np.eye(k)[-1:]
+    fit = classical._replace(se=spec["se"], groups=s.groups)
+    f = wald(fit, residual, test="endogeneity")
+    verdict = conclusion(f["p"], None, spec["se"])
+    return {
+        "test": "endogeneity",
+        **f,
+        "df": [1, fit.df],
+        "reading": "OLS and 2SLS differ, which is consistent with using instruments."
+        if verdict.rejects
+        else "No evidence that OLS and 2SLS differ. OLS would be more precise. The choice is yours.",
+        "conclusion": verdict.verdict(),
+        "classical": wald(classical, residual, test="endogeneity"),
+    }
+
+
+def helper(
+    frame: pd.DataFrame,
+    spec: ModelSpec,
+    request: HelperRequest,
+    *,
+    recipes: list[TermRecipe],
+    columns: dict[str, ColumnRecipe],
+) -> HelperResult:
+    """refine.helper's readings on a 2SLS model, without hc3."""
+    return reading_of(_fitted(frame, spec), frame, spec, request, recipes=recipes, columns=columns)
+
+
+def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
+    """The equation's own fitted values and residuals, on the regressors as they are, as Stata's predict gives them, and
+    what panel.diagnose gives beside them; the VIFs and pairs are of the regressors with what the first stage fits in
+    the endogenous one's place."""
+    f = _fitted(frame, spec)
+    residuals, second = f.model.residuals, pd.DataFrame(f.model.x, columns=f.sample.exog.columns)
+    slopes = second.drop(columns="const")
+    return {
+        **residual_plots(f.sample.exog.index, f.sample.endog - residuals, residuals, f.model.left),
+        "vif": vif_table(list(slopes.columns), inflation(f.model.x)),
+        "pairs": closest_pairs(slopes.corr()),
+    }

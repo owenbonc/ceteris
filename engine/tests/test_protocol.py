@@ -9,7 +9,7 @@ import pytest
 
 from ceteris_engine import built_from, clean, io, panel_data, protocol, summary, terms
 from ceteris_engine.contracts import Table
-from ceteris_engine.regression import diagnose, estimate, panel, refine
+from ceteris_engine.regression import diagnose, estimate, iv, panel, refine
 
 CSV = b"wage,educ\n3.10,11\n3.24,12\n3.00,11\n"
 SPEC = {"outcome": "wage", "regressors": ["educ"], "estimator": {"kind": "ols"}, "se": "HC1"}
@@ -153,6 +153,8 @@ NO_DUMMY_ID = {
 }
 ASKED = {"spec": SPEC, "smallSample": False}
 FE = SPEC | {"estimator": {"kind": "fe", "unit": "nr"}, "se": "cluster", "clusterBy": "nr"}
+IV = SPEC | {"estimator": {"kind": "2sls", "endogenous": "educ", "instruments": ["motheduc", "fatheduc"]}}
+IV_ASKED = {"spec": IV, "focus": "educ", "smallSample": False, "recipes": {}}
 
 
 @pytest.mark.parametrize(
@@ -194,7 +196,13 @@ FE = SPEC | {"estimator": {"kind": "fe", "unit": "nr"}, "se": "cluster", "cluste
             "recipes.expersq.params.power",
         ),
         ("diagnose", {"spec": {"outcome": "wage", "regressors": ["educ"], "se": "HC1"}}, "estimator"),
-        ("diagnose", {"spec": SPEC | {"estimator": {"kind": "2sls"}}}, "estimator.kind"),
+        ("diagnose", {"spec": SPEC | {"estimator": {"kind": "gmm"}}}, "estimator.kind"),
+        ("diagnose", {"spec": SPEC | {"estimator": {"kind": "2sls", "instruments": ["z"]}}}, "estimator.endogenous"),
+        ("diagnose", {"spec": IV | {"estimator": IV["estimator"] | {"instruments": []}}}, "estimator.instruments"),
+        ("diagnose", {"spec": IV | {"estimator": IV["estimator"] | {"endogenous": "exper"}}}, "estimator.endogenous"),
+        ("diagnose", {"spec": IV | {"se": "HC3"}}, "se"),
+        ("estimate", IV_ASKED, "recorded"),
+        ("estimate", IV_ASKED | {"recorded": [{"name": "lwage"}]}, "recorded[0].inputs"),
         ("diagnose", {"spec": FE | {"estimator": {"kind": "fe"}}}, "estimator.unit"),
         ("diagnose", {"spec": FE | {"clusterBy": "year"}}, "se"),
         ("runTest", ASKED | {"spec": FE, "test": {"kind": "hausman", "time": 1980}}, "test.time"),
@@ -223,7 +231,13 @@ def test_a_malformed_block_recipe_test_or_helper_is_refused_before_any_module_se
 
     targets = [(clean, "apply_pipeline"), (terms, "build_terms"), (refine, "restriction_test"), (refine, "helper")]
     targets += [(built_from, "built_from"), (diagnose, "diagnose"), (clean, "health_check"), (summary, "summarize")]
-    targets += [(panel, "diagnose"), (panel_data, "panel_shape"), (panel, "fixed_effects_terms")]
+    targets += [
+        (iv, "diagnose"),
+        (iv, "estimate"),
+        (panel, "diagnose"),
+        (panel_data, "panel_shape"),
+        (panel, "fixed_effects_terms"),
+    ]
     for module, name in targets:
         monkeypatch.setattr(module, name, unreachable)
     response = ask(type_, payload | ({"dataset": dataset} if type_ == "applyPipeline" else {"key": key}))
@@ -356,6 +370,31 @@ def test_a_fixed_or_random_effects_model_is_never_answered_with_ols_numbers(
     assert ask(type_, payload | {"key": held_key(), "spec": spec})["result"] == {"from": answers}
 
 
+@pytest.mark.parametrize(
+    ("type_", "payload", "answers"),
+    [
+        ("estimate", {"smallSample": True, "focus": "educ", "recipes": {}, "recorded": []}, "estimate"),
+        ("estimate", {"smallSample": True, "focus": "educ", "recipes": {}, "recorded": None}, "estimate"),
+        ("runTest", {"smallSample": True, "test": JOINT}, "run_test"),
+        ("runTest", {"smallSample": True, "test": {"kind": "overid"}}, "run_test"),
+        ("runTest", {"smallSample": True, "test": {"kind": "endogeneity"}}, "run_test"),
+        ("runTest", {"smallSample": True, "test": {"kind": "jarqueBera"}}, "run_test"),
+        ("helper", {"smallSample": True, "helper": LOGS, "recipes": {}}, "helper"),
+        ("diagnose", {}, "diagnose"),
+    ],
+)
+def test_a_2sls_model_is_never_answered_with_ols_numbers(data_modules, monkeypatch, type_, payload, answers):
+    monkeypatch.setattr(iv, answers, lambda *_, **__: {"from": answers})
+    assert ask(type_, payload | {"key": held_key(), "spec": IV})["result"] == {"from": answers}
+
+
+@pytest.mark.parametrize("kind", ["overid", "endogeneity"])
+@pytest.mark.parametrize(("spec", "says"), [(SPEC, "this model has none"), (FE, "")])
+def test_a_test_of_the_instruments_is_refused_on_a_model_without_them(data_modules, spec, says, kind):
+    response = ask("runTest", {"key": held_key(), "smallSample": False, "spec": spec, "test": {"kind": kind}})
+    assert response["error"]["kind"] == "bad-request" and says in response["error"]["message"]
+
+
 def test_fixed_effects_terms_are_asked_of_the_models_frame_with_the_panels_time(data_modules, monkeypatch):
     monkeypatch.setattr(panel, "fixed_effects_terms", lambda frame, spec, time: {"asked": [len(frame), spec, time]})
     for time in ("year", None):
@@ -372,10 +411,18 @@ def test_a_nested_test_needs_one_estimator_in_both_runs(data_modules, monkeypatc
     key = held_key()
     monkeypatch.setattr(panel, "run_test", lambda *_, smaller, **__: {"rows": len(smaller)})
     assert nested_on(key, FE, FE)["result"] == {"rows": 3}
-    for spec, against in [(FE, SPEC), (SPEC, FE), (FE, FE | {"estimator": {"kind": "re", "unit": "nr"}})]:
+    monkeypatch.setattr(iv, "run_test", lambda *_, smaller, **__: {"rows": len(smaller)})
+    turned = IV | {"estimator": IV["estimator"] | {"instruments": ["fatheduc", "motheduc"]}}
+    assert nested_on(key, IV, turned)["result"] == {"rows": 3}
+    fewer = IV | {"estimator": IV["estimator"] | {"instruments": ["fatheduc"]}}
+    both = IV | {"regressors": ["educ", "exper"]}
+    other = both | {"estimator": IV["estimator"] | {"endogenous": "exper"}}
+    others = [(FE, SPEC), (SPEC, FE), (FE, FE | {"estimator": {"kind": "re", "unit": "nr"}})]
+    others += [(IV, SPEC), (IV, fewer), (both, other)]
+    for spec, against in others:
         assert nested_on(key, spec, against)["error"] == {
             "kind": "bad-request",
-            "message": "The runs use different estimators, so an F test can't compare them.",
+            "message": "The runs use different estimators or instruments, so an F test can't compare them.",
         }
 
 
