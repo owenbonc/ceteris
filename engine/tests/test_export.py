@@ -25,6 +25,7 @@ from regression.reference import EXAMPLE_76
 from test_io import READINGS, XLS, dta, xlsx
 
 from ceteris_engine import EngineError, protocol
+from ceteris_engine.clean import apply_pipeline
 from ceteris_engine.export import CALAMINE, export_python
 from ceteris_engine.io import read_file
 
@@ -663,6 +664,14 @@ def test_the_script_reads_each_file_exactly_as_the_app_does(script, tmp_path, mo
     pd.testing.assert_frame_equal(
         script["load"]("h", "f", fmt, first_row), read_file(data, fmt, first_row=first_row).frame
     )
+
+
+@pytest.mark.parametrize("values", [[1.5, None], ["1,200", None], [None, None], []])
+def test_the_script_reads_a_column_as_numbers_exactly_as_the_app_does(script, values):
+    style = {"decimal": ".", "thousands": ",", "currency": False, "percent": False}
+    frame = pd.DataFrame({"x": pd.Series(values, dtype=float if values[:1] == [1.5] else "str")})
+    blocks = [{"id": "n", "enabled": True, "kind": "readNumber", "params": {"columns": ["x"], **style}}]
+    pd.testing.assert_frame_equal(script["read_as_numbers"](frame, ["x"], **style), apply_pipeline(frame, blocks)[0])
 
 
 def test_an_xls_dataset_loads_as_the_engine_reads_it(tmp_path):

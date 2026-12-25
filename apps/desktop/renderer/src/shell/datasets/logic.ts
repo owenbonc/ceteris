@@ -154,7 +154,6 @@ export const OP_SIGNS: Record<Op, string> = { '==': '=', '!=': '≠', '<': '<', 
 type NumberStyle = Extract<CleanBlock, { kind: 'readNumber' }>['params'];
 const SEPARATORS: Record<NonNullable<NumberStyle['thousands']>, string> = { ',': 'commas', '.': 'points', ' ': 'spaces', "'": 'apostrophes' };
 
-/** How a Read as number block says its columns are written: "decimal comma, points for thousands, % stripped". */
 export const numberStyle = ({ decimal, thousands, currency, percent }: NumberStyle): string =>
   [
     `decimal ${decimal === ',' ? 'comma' : 'point'}`,

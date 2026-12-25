@@ -84,11 +84,15 @@ describe('datasets', () => {
     const reread = (project: Project) => rereadDataset(project, { meta, overlap: [{ with: hash('b'), share: 0.5, reverse: 0.4 }], now: at(9) });
 
     it('takes the columns as read now, keeps the source, the descriptions and each recipe a column had, and logs it', () => {
-      const first: Dataset = { ...wage1, meta: { ...wage1.meta, source: 'CPS 1976', columns: [lwage, { name: 'educ', kind: 'text', description: 'years' }, { name: 'gone', kind: 'numeric' }] } };
+      const first: Dataset = { ...wage1, meta: { ...wage1.meta, source: 'CPS 1976', columns: [lwage, { name: 'educ', kind: 'text', description: 'years' }, { name: 'gone', kind: 'log', recipe: { kind: 'log', inputs: ['educ'], params: {} } }] } };
       const { project, entries } = reread(new Story().dataset(first).dataset(other, 2).project);
       const [read, theirs] = project.datasets;
       expect(read?.meta).toEqual({ ...meta, source: 'CPS 1976', columns: [{ name: 'lwage', kind: 'numeric' }, { name: 'educ', kind: 'numeric', description: 'years' }] });
-      expect(read?.recipeHistory).toEqual([{ column: 'lwage', recipe: lwage.recipe }]);
+      // One whose name the new row takes away too: the name comes back with the old row (rule 5).
+      const known = [{ column: 'lwage', recipe: lwage.recipe }, { column: 'gone', recipe: { kind: 'log', inputs: ['educ'], params: {} } }];
+      expect(read?.recipeHistory).toEqual(known);
+      const back = rereadDataset(project, { meta: first.meta, overlap: [], now: at(10) }).project;
+      expect(reread(back).project.datasets[0]?.recipeHistory).toEqual(known);
       expect(theirs?.overlap).toEqual([{ with: hash('c'), share: 0, reverse: 0 }]);
       expect(entries).toEqual([{ type: 'datasetReread', at: at(9), dataset: hash('a'), name: 'wage1.csv', firstRow: 3, renamed, overlaps: [{ with: hash('b'), share: 0.5, reverse: 0.4 }] }]);
     });
@@ -104,8 +108,9 @@ describe('datasets', () => {
         const { project } = newEstimand(fresh, { threadId: 't1', text: 'Q', dataset: hash('a'), now: at(2) });
         return { ...project, threads: project.threads.map((t) => ({ ...t, estimand: { ...t.estimand, ...part } })) };
       };
-      // A question alone names no column.
+      // A question alone names no column, and what is built on another dataset holds nothing here.
       expect(readingFixed(about({}), hash('a'))).toBeNull();
+      expect(readingFixed(new Story().dataset().dataset(other, 2).estimand('t1', 3, hash('b')).run('t1', 'r1', ['educ'], 4).project, hash('a'))).toBeNull();
       for (const [project, reason] of [
         [having({ clean: [block('x', { enabled: false })] }), 'Clean has a step'],
         [having({ terms: [square] }), 'a variable is built from it'],
@@ -157,6 +162,17 @@ describe('datasets', () => {
     // Moved above the filter, the Rename takes the filter's column with it: the same rows, under a new name.
     expect(changes([rename('exper', 'years'), filter('years')])).toEqual([]);
     expect(changes([filter('exper')])).toEqual([]);
+  });
+
+  it('logs a Read as number, which changes values, and never a rename of the column it names (5.2)', () => {
+    const story = new Story().dataset();
+    const read = (column: string, percent = false): CleanBlock => ({ id: 'n', enabled: true, kind: 'readNumber', params: { columns: [column], decimal: '.', thousands: null, currency: false, percent } });
+    const logged = (clean: CleanBlock[]) =>
+      changeClean(story.project, { dataset: hash('a'), clean, pipelineHash: hash('b'), now: at(5) }).entries.map((e) => e.type === 'sampleChange' && [e.change, e.block.id]);
+    expect(logged([read('wage')])).toEqual([['added', 'n']]);
+    story.apply(changeClean(story.project, { dataset: hash('a'), clean: [read('wage')], pipelineHash: hash('b'), now: at(5) }));
+    expect(logged([read('wage', true)])).toEqual([['edited', 'n']]);
+    expect(logged([rename('r', 'wage', 'pay'), read('pay')])).toEqual([]);
   });
 
   it('logs a Rename edit that points a later block at another column, since the rows change', () => {

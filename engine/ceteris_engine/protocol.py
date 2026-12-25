@@ -172,9 +172,6 @@ def _load_dataset(p: dict[str, Any]) -> dict[str, Any]:
         # Null asks for the row the file itself gives, which a dataset kept from another first row isn't.
         same = kept is not None and first_row in (kept.asked, kept.table.reading["firstRow"])
         table = kept.table if kept and same else io.read_file(data, fmt, name, first_row)
-        if kept and table.reading["firstRow"] != kept.table.reading["firstRow"]:
-            for key in [key for key in _frames if key[0] == digest]:
-                del _frames[key]
         return _keep(digest, _Dataset(table, name, fmt, first_row))
     except MemoryError:
         # Kept before its columns were read, it would hold the memory the next file needs.
@@ -194,6 +191,10 @@ def _load_sample(p: dict[str, Any]) -> dict[str, Any]:
 
 
 def _keep(digest: str, dataset: _Dataset) -> dict[str, Any]:
+    kept = _datasets.get(digest)
+    if kept and dataset.table.reading["firstRow"] != kept.table.reading["firstRow"]:
+        for key in [key for key in _frames if key[0] == digest]:
+            del _frames[key]
     _datasets[digest] = dataset
     return _meta(digest, dataset, dataset.table)
 

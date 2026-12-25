@@ -230,6 +230,7 @@ describe('engine messages', () => {
       cleanBlock.safeParse({ id: 'b', enabled: true, kind: 'readNumber', params: { columns: ['pay'], decimal, thousands, currency: true, percent: false } }).success;
     expect([style(',', '.'), style('.', null), style('.', ' ')]).toEqual([true, true, true]);
     expect([style(',', ','), style('.', '.'), style(' ', null)]).toEqual([false, false, false]);
+    expect(cleanBlock.safeParse({ id: 'b', enabled: true, kind: 'readNumber', params: { columns: [], decimal: '.', thousands: null, currency: true, percent: false } }).success).toBe(false);
   });
 
   it('rejects payloads with the wrong shape', () => {

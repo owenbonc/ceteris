@@ -489,6 +489,9 @@ def test_read_as_number_reads_each_value_the_way_the_user_says_it_is_written(val
         (["-$-5"], {"currency": True}, "not written that way"),
         (["5\n6"], {}, "not written that way"),
         (["$5", "\u20ac5"], {"currency": True}, "amounts in $ and \u20ac"),
+        (["\u20ac5", "5 $"], {"currency": True}, "amounts in $ and \u20ac"),
+        (["1234.567", "1.234"], {"decimal": ",", "thousands": "."}, "such as '1234.567'"),
+        (["9007199254740992", None], {}, "too long to keep every digit"),
         (["45%", "0.45"], {"percent": True}, "have a percent sign and some don't"),
         (["9007199254740993", None], {}, "too long to keep every digit"),
         (["9007199254740993", "1.5"], {}, "too long to keep every digit"),
@@ -503,6 +506,15 @@ def test_read_as_number_refuses_a_column_it_would_misread_and_changes_nothing(va
     assert raised.value.kind == "bad-request"
 
 
+@pytest.mark.parametrize("rows", [0, 2])
+def test_read_as_number_reads_a_column_an_earlier_step_left_with_no_values(rows):
+    params = {"columns": ["x"], "decimal": ".", "thousands": ",", "currency": False, "percent": False}
+    frame = pd.DataFrame({"x": pd.Series(["1,200", None, None], dtype="str")}).iloc[1 : 1 + rows]
+    cleaned, _ = clean.apply_pipeline(frame, [block("readNumber", params)])
+    assert cleaned["x"].dtype == float
+    assert cleaned["x"].isna().tolist() == [True] * rows
+
+
 def test_read_as_number_leaves_a_number_column_alone_and_refuses_dates():
     params = {"columns": ["x"], "decimal": ".", "thousands": None, "currency": False, "percent": False}
     frame = pd.DataFrame({"x": [1.5, 2]})
@@ -514,7 +526,7 @@ def test_read_as_number_leaves_a_number_column_alone_and_refuses_dates():
 
 def test_leading_zeros_and_long_whole_numbers_stay_text_once_a_code_is_marked():
     mark = [block("markMissing", {"columns": ["x"], "values": ["NA"]})]
-    for values in (["007", "12", "NA"], ["9007199254740993", "9007199254740992", "NA"]):
+    for values in (["007", "12", "NA"], ["9007199254740992", "1", "NA"], ["-9007199254740993", "1", "NA"]):
         cleaned, _ = clean.apply_pipeline(pd.DataFrame({"x": pd.Series(values, dtype="str")}), mark)
         assert cleaned["x"].tolist()[:2] == values[:2]
 

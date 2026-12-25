@@ -49,7 +49,7 @@ MISSING_TEXT = {"", "na", "n/a", "#n/a", "none", "null", "nan", ".", "?", "-", "
 SIGNS = "$\u00a2-\u00a5\u058f\u060b\u09f2\u09f3\u0e3f\u17db\u20a0-\u20cf\ufdfc\ufe69\uff04\uffe0\uffe1\uffe5\uffe6"
 # Text that Read as number may read, however it is written (5.2).
 _LIKE_A_NUMBER = re.compile(
-    rf"\s*[+\u2212-]?\s*[{SIGNS}]?\s*[+\u2212-]?\s*[0-9]+([.,'\u2019\s][0-9]{{3}})*([.,][0-9]+)?\s*[{SIGNS}]?\s*%?\s*"
+    rf"\s*[+\u2212-]?\s*[{SIGNS}]?\s*[+\u2212-]?\s*[0-9]+([.,'\u2019\s][0-9]{{3}})*([.,][0-9]*)?([eE][+-]?[0-9]+)?\s*[{SIGNS}]?\s*%?\s*"
 )
 # A number as text that reads one way only (5.1), and one with a leading zero: alone, and as a cell in a CSV's bytes.
 PLAIN = re.compile(r"[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)")
@@ -65,13 +65,14 @@ def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: 
     name is the file's in that message.
     """
     descriptions: dict[str, str] = {}
-    reading = {"firstRow": None, "renamed": [], "textNumbers": [], "keptText": []}
+    reading = {"firstRow": None, "renamed": [], "textNumbers": []}
     empty, header = _EMPTY[fmt]
     try:
         if fmt == "dta":
             frame, descriptions = _read_dta(data)
         else:
             frame, reading = (read_csv if fmt == "csv" else read_excel)(data, first_row)
+        reading |= {"textAbove": [], "keptText": [], "suggested": []}
     except MemoryError:
         raise
     except pd.errors.EmptyDataError:
@@ -109,12 +110,21 @@ def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: 
     frame.columns = [str(name) for name in frame.columns]
     for name in frame.columns:
         frame[name] = unify(frame[name])
-    kept = {column["column"] for column in reading["keptText"]}
-    looks = {
-        "textAbove": [name for name in frame.columns if fmt != "dta" and _text_above(frame, name)],
-        "suggested": [name for name in frame.columns if name not in kept and _like_numbers(frame[name])],
-    }
-    return Table(frame, descriptions, reading | looks)
+    if fmt != "dta":
+        reading["textAbove"] = [name for name in frame.columns if _text_above(frame, name)]
+    for name in frame.columns:
+        if not _like_numbers(frame[name]):
+            continue
+        # As Clean leaves it once the text that stands for missing is marked so.
+        marked = frame[name].mask(frame[name].str.strip().str.lower().isin(MISSING_TEXT))
+        plain = marked.dropna().str.fullmatch(PLAIN).all()
+        # Plain numbers alone that still loaded as text are whole ones past what a number column holds.
+        if why := why_text(marked) or ("longWhole" if plain and not marked.hasnans else None):
+            reading["keptText"].append({"column": name, "why": why})
+        # Read as number takes no exponent.
+        elif not plain and not marked.str.contains("e", case=False, na=False).any():
+            reading["suggested"].append(name)
+    return Table(frame, descriptions, reading)
 
 
 def _text_above(frame: pd.DataFrame, name: str) -> bool:
@@ -123,7 +133,7 @@ def _text_above(frame: pd.DataFrame, name: str) -> bool:
         return False
     first = frame.notna().any(axis=1).idxmax()
     top, rest = frame[name][first], frame[name].drop(first).dropna()
-    if pd.isna(top) or top.strip().lower() in MISSING_TEXT or PLAIN.fullmatch(top.strip()):
+    if pd.isna(top) or top.strip().lower() in MISSING_TEXT or _LIKE_A_NUMBER.fullmatch(top):
         return False
     # A few values settle most text columns at a fraction of the cost.
     parts = (rest.head(100), rest)
@@ -131,8 +141,8 @@ def _text_above(frame: pd.DataFrame, name: str) -> bool:
 
 
 def _like_numbers(values: pd.Series) -> bool:
-    """Whether a column is text that Read as number is for: every value looks like a number, leaving aside text that
-    often stands for missing, and one at least isn't written plainly."""
+    """Whether a column is text whose every value looks like a number, leaving aside text that often stands for
+    missing."""
     if pd.api.types.is_numeric_dtype(values) or pd.api.types.is_datetime64_any_dtype(values):
         return False
     distinct = pd.Series(values.dropna().unique()).astype("str")
@@ -140,7 +150,7 @@ def _like_numbers(values: pd.Series) -> bool:
     # A few values settle most text columns at a fraction of the cost.
     if distinct.empty or not distinct.head(100).str.fullmatch(_LIKE_A_NUMBER).all():
         return False
-    return distinct.str.fullmatch(_LIKE_A_NUMBER).all() and not distinct.str.fullmatch(PLAIN).all()
+    return distinct.str.fullmatch(_LIKE_A_NUMBER).all()
 
 
 def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, dict[str, Any]]:
@@ -148,7 +158,7 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
         separator = separator_of(data, encoding, first_row)
         _, rows, above = opened(data, encoding, separator, first_row)
         names, renamed = named(above)
-        reading = {"firstRow": len(above) + 1, "renamed": renamed, "textNumbers": [], "keptText": []}
+        reading = {"firstRow": len(above) + 1, "renamed": renamed, "textNumbers": []}
         if not any(map(filled, rows)):
             return pd.DataFrame(columns=names), reading
 
@@ -191,9 +201,8 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
                     suspects += [name for name in numeric if name not in suspects and padded(piece[name])]
             text = cells(dtype=str, usecols=suspects) if suspects else frame
             for name in suspects:
-                if why := why_text(text[name]):
+                if why_text(text[name]):
                     frame[name] = text[name]
-                    reading["keptText"].append({"column": name, "why": why})
         return frame, reading
 
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
@@ -287,7 +296,7 @@ def read_excel(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame,
     above = rows_above(rows, first_row)
     names, renamed = named(above)
     frame = pd.DataFrame(rows[len(above) :], columns=names, dtype=object)
-    reading = {"firstRow": len(above) + 1, "renamed": renamed, "textNumbers": [], "keptText": []}
+    reading = {"firstRow": len(above) + 1, "renamed": renamed, "textNumbers": []}
     for name in names:
         values = frame[name] = frame[name].mask(frame[name] == "")
         present = values.dropna()
@@ -300,11 +309,10 @@ def read_excel(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame,
         elif kinds == {str} and text.isin(BOOLS).all():
             present = present.map(BOOLS)
         elif kinds <= {str, int, float} and text.str.fullmatch(PLAIN).all():
-            if why := why_text(values.map(str, na_action="ignore")):
-                reading["keptText"].append({"column": name, "why": why})
-            else:
+            if not why_text(values.map(str, na_action="ignore")):
                 present = numbers_in(present, values.hasnans)
-                reading["textNumbers"].append(name)
+                if present.dtype != object:
+                    reading["textNumbers"].append(name)
         else:
             present = present.infer_objects()
         frame[name] = present.reindex(values.index)

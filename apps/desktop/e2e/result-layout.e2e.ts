@@ -99,6 +99,7 @@ async function seed(): Promise<string> {
   const meta = await ask<DatasetMeta>('loadDataset', {
     name: 'earnings_and_schooling_survey.csv',
     format: 'csv',
+    firstRow: null,
     text,
   });
   const built = await ask<{ pipelineHash: string; recipeHash: string }>('applyPipeline', { dataset: meta.hash, firstRow: 2, clean: [], terms: [] });

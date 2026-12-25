@@ -522,6 +522,19 @@ describe('starting a project', () => {
     expect(session().project.datasets.map((d) => d.overlap)).toEqual([[], [{ with: sample, share: 0.94, reverse: 0.5 }]]);
   });
 
+  it('sets a first data row in turn: after a step added just before, not at all, and before a dataset is compared with it (5.1)', async () => {
+    await store.actions.start({ question: '', dataset: wage1, groupId: null });
+    await Promise.all([store.actions.setFirstRow(file, 3), store.actions.addDataset({ sample: 'wage1' })]);
+    expect(engine.of('compareRows').slice(-2)).toEqual([
+      { a: sample, b: file, firstRows: [2, 3] },
+      { a: file, b: sample, firstRows: [3, 2] },
+    ]);
+    const step = store.actions.changeClean(file, () => [{ id: 'd', enabled: true, kind: 'dropDuplicates', params: {} }]);
+    await expect(store.actions.setFirstRow(file, 4)).rejects.toThrow('Clean has a step');
+    await step;
+    expect(session().project.datasets[0]?.meta.reading.firstRow).toBe(3);
+  });
+
   it('reads a dataset again from the first data row the user sets, and asks the engine for that reading from then on (5.1)', async () => {
     await store.actions.start({ question: '', dataset: wage1, groupId: null });
     await store.actions.addDataset({ sample: 'wage1' });

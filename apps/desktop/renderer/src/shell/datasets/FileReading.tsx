@@ -1,5 +1,4 @@
-// How the file was read (5.1): the first data row, which the user can set until something is built on the data, and what
-// reading decided that the user should know: text over numbers, names changed, and columns read as numbers or kept as text.
+// How the file was read (5.1).
 import type { Dataset, Project } from '@ceteris/contracts';
 import { columnName, readingFixed } from '@ceteris/project';
 import { Fragment, useState, type ReactNode } from 'react';
@@ -13,12 +12,10 @@ import { placeKey, stepScreen } from '../../ui/place';
 import { draftReadNumber } from './Clean';
 import { numbersToRead } from './logic';
 
-// A sample's and a .dta file's names aren't in a row the user could have set (5.1).
-const rowOf = (meta: Dataset['meta']) => (meta.format === 'sample' ? null : meta.reading.firstRow);
-
 export function FirstDataRow({ project, dataset }: { project: Project; dataset: Dataset }) {
-  const row = rowOf(dataset.meta);
-  if (row === null) return null;
+  const { format, reading: { firstRow: row } } = dataset.meta;
+  // A sample is ours, and a .dta file's names aren't in a row (5.1).
+  if (format === 'sample' || row === null) return null;
   return (
     <div className="ds-source sec">
       <FirstRow key={row} hash={dataset.meta.hash} row={row} fixed={readingFixed(project, dataset.meta.hash)} />
@@ -42,7 +39,7 @@ export function ReadingNotes({ dataset }: { dataset: Dataset }) {
         <span className="ds-flag">
           <Icon name="alert" small />
           <span>
-            Row {rowOf(meta) ?? ''} holds text in {names(reading.textAbove)}, over numbers. If it holds names or units, set the first data row below it; if it is data, {one ? 'the column stays' : 'the columns stay'} text.
+            The first row of data holds text in {names(reading.textAbove)}, over numbers. If it holds names or units, set the first data row below it; if it is data, {one ? 'the column stays' : 'the columns stay'} text.
           </span>
         </span>
       ),
@@ -82,7 +79,7 @@ export function ReadingNotes({ dataset }: { dataset: Dataset }) {
     ],
     [reading.textNumbers, () => <>{names(reading.textNumbers)}: stored as text in Excel, read as numbers.</>],
     [kept('leadingZero'), (one) => <>{names(kept('leadingZero'))}: kept as text, since {one ? 'it has' : 'they have'} leading zeros, as ids and codes do.</>],
-    [kept('longWhole'), (one) => <>{names(kept('longWhole'))}: kept as text to keep every digit, since {one ? 'it has' : 'they have'} long whole numbers beside empty cells.</>],
+    [kept('longWhole'), (one) => <>{names(kept('longWhole'))}: kept as text to keep every digit of {one ? 'its' : 'their'} long whole numbers.</>],
   ];
   const shown = notes.filter(([columns]) => columns.length > 0);
   if (shown.length === 0) return null;
@@ -143,6 +140,7 @@ function FirstRow({ hash, row, fixed }: { hash: string; row: number; fixed: stri
         id="ds-first-row"
         className="field-input ds-firstrow tn"
         inputMode="numeric"
+        maxLength={9}
         value={text}
         disabled={reading}
         aria-describedby="ds-first-row-note"

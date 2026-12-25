@@ -171,10 +171,9 @@ export function rereadDataset(project: Project, { meta, overlap, now }: { meta: 
     const description = was.get(c.name)?.description;
     return description === undefined ? c : { ...c, description };
   });
-  const left = columns.flatMap(({ name, recipe }) => {
-    const old = was.get(name)?.recipe;
-    return old && !sameValue(old, recipe) ? [{ column: name, recipe: old }] : [];
-  });
+  const left = before.meta.columns.flatMap(({ name: column, recipe }) =>
+    recipe && !sameValue(recipe, columns.find((c) => c.name === column)?.recipe) ? [{ column, recipe }] : [],
+  );
   const { source } = before.meta;
   const read: Dataset = {
     ...before,
@@ -228,7 +227,6 @@ export function namesOnly(dataset: Dataset, clean: CleanBlock[]): boolean {
   return sameValue(rowWork(dataset, dataset.clean), rowWork(dataset, clean));
 }
 
-/** How a dataset is asked of the engine: its file and the row it is read from (5.1). */
 export const readAs = ({ hash, reading }: DatasetMeta) => ({ dataset: hash, firstRow: reading.firstRow });
 
 /** The report's line of each Rename block that is on, old name to new, or null with none (5.2). */

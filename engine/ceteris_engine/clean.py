@@ -159,10 +159,10 @@ def read_number(values: pd.Series, decimal: str, thousands: str | None, currency
     integers = ~plain.str.contains(".", regex=False)
     sizes = plain[integers].map(lambda digits: abs(int(digits)) if len(digits) < 40 else 2**64)
     gaps = values.hasnans or not integers.all()
-    numbers = plain.map(float)
+    numbers = plain.map(float).astype(float)
     if (sizes > (EXACT if gaps else 2**63 - 1)).any() or not np.isfinite(numbers).all():
         raise ValueError(f"{values.name} holds a number too long to keep every digit of, so it stays text.")
-    return (numbers if gaps else plain.map(int)).reindex(values.index)
+    return (numbers if gaps or plain.empty else plain.map(int)).reindex(values.index)
 
 
 def comparable(values: pd.Series, value: Any) -> tuple[pd.Series, Any]:

@@ -415,11 +415,11 @@ describe('how the file was read (5.1)', () => {
       keptText: [{ column: 'lwage', why: 'leadingZero' }, { column: 'educ', why: 'longWhole' }],
     });
     expect(notes()).toEqual([
-      'Row 3 holds text in wage, over numbers. If it holds names or units, set the first data row below it; if it is data, the column stays text.',
+      'The first row of data holds text in wage, over numbers. If it holds names or units, set the first data row below it; if it is data, the column stays text.',
       '2 columns have no name of their own in the file: the empty name is now lwage, a repeated wage is now wage.1.',
       'educ and wage: stored as text in Excel, read as numbers.',
       'lwage: kept as text, since it has leading zeros, as ids and codes do.',
-      'educ: kept as text to keep every digit, since it has long whole numbers beside empty cells.',
+      'educ: kept as text to keep every digit of its long whole numbers.',
     ]);
   });
 
@@ -439,6 +439,8 @@ describe('how the file was read (5.1)', () => {
       expect(field.value).toBe('2');
     }
     expect(store.actions.fail).toHaveBeenCalledTimes(4);
+    await user.click(field);
+    await user.tab();
     expect(store.actions.setFirstRow).toHaveBeenCalledOnce();
   });
 
@@ -449,8 +451,15 @@ describe('how the file was read (5.1)', () => {
     expect(screen.getByText(/can’t change now, since Clean has a step/)).toBeTruthy();
   });
 
-  test('a file whose names aren’t in a row has no first data row', () => {
+  test('a file whose names aren’t in a row has no first data row, nor has a sample', () => {
     read({ firstRow: null });
+    expect(screen.queryByText('First data row')).toBeNull();
+    cleanup();
+    open([]);
+    const [dataset] = store.session?.project.datasets ?? [];
+    if (!dataset) throw new Error('No dataset.');
+    dataset.meta.format = 'sample';
+    show(<Data dataset={hash} />);
     expect(screen.queryByText('First data row')).toBeNull();
   });
 

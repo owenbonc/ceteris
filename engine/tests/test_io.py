@@ -428,6 +428,34 @@ def test_long_whole_numbers_beside_an_empty_cell_are_text_to_the_last_digit():
         assert table.reading["keptText"] == [{"column": "id", "why": "longWhole"}]
 
 
+@pytest.mark.parametrize("id_", ["1234567890123456789", "9007199254740992", "-9007199254740993"])
+def test_one_whole_number_from_two_to_the_53_beside_an_empty_cell_keeps_the_column_text(id_):
+    for table in both([["id", "n"], [id_, "1"], ["5", "1"], [None, "2"]]):
+        assert table.frame["id"].tolist()[:2] == [id_, "5"]
+        assert table.reading["keptText"] == [{"column": "id", "why": "longWhole"}]
+
+
+@pytest.mark.parametrize("cells", [["9" * 30, "5"], ["18446744073709551615", "-5"], ["12345678901234567", "NA"]])
+def test_whole_numbers_no_number_column_holds_stay_text_and_are_said_to(cells):
+    for table in both([["id"], *([cell] for cell in cells)]):
+        assert table.frame["id"].tolist() == cells
+        assert table.reading["keptText"] == [{"column": "id", "why": "longWhole"}]
+        assert table.reading["textNumbers"] == table.reading["suggested"] == []
+
+
+@pytest.mark.parametrize("beside", ["NA", "$5"])
+def test_leading_zeros_beside_other_text_are_said_to_keep_it_text_and_never_offered_read_as_number(beside):
+    for table in both([["zip"], ["007"], [beside]]):
+        assert table.frame["zip"].tolist() == ["007", beside]
+        assert table.reading["keptText"] == [{"column": "zip", "why": "leadingZero"}]
+        assert table.reading["suggested"] == []
+
+
+@pytest.mark.parametrize("text", ["a;b\n1;007\n2;5\n", 'a,b\n1,"007"\n2,5\n', "a\tb\n1\t007\n2\t5\n"])
+def test_a_leading_zero_is_found_after_any_separator_and_in_quotes(text):
+    assert read(text).frame["b"].tolist() == ["007", "5"]
+
+
 def test_long_whole_numbers_without_an_empty_cell_are_exact_numbers_and_shorter_ones_take_a_gap():
     for table in both([["id", "short"], *([i, "9007199254740991"] for i in LONG), ["5", None]]):
         assert table.frame["id"].tolist() == [int(i) for i in LONG] + [5]
@@ -486,10 +514,16 @@ def test_text_above_numbers_is_flagged_as_a_second_row_of_names_would_be_and_not
         assert table.frame["wage"].tolist() == ["dollars", "3.1", "4"]
     for table in both([["Table 1", None], ["wage", "educ"], ["3.1", "12"], ["4", "13"]]):
         assert table.reading["textAbove"] == ["Table 1", "Unnamed: 1"]
+    assert list(read(" , \nwage,educ\n3.1,12\n").frame.columns) == ["wage", "educ"]
     title = io.read_file(xlsx([["Table 1", None], [None, None], ["wage", "educ"], [3.1, 12]]), "xlsx")
     assert title.reading["textAbove"] == ["Table 1", "Unnamed: 1"]
-    for table in both([["wage", "id"], ["NA", "1"], ["3.1", "x"], ["4", "2"]]):
+    for table in both([["wage", "id", "pay"], ["NA", "1", "$5"], ["3.1", "x", "6"], ["4", "2", "7"]]):
         assert table.reading["textAbove"] == []
+    # One more word, wherever it is, is not a second row of names.
+    for word in (2, 150):
+        cells = ["dollars", *("word" if i == word else str(i) for i in range(1, 200))]
+        for table in both([["wage"], *([cell] for cell in cells)]):
+            assert table.reading["textAbove"] == []
 
 
 @pytest.mark.parametrize(
@@ -505,6 +539,8 @@ def test_text_above_numbers_is_flagged_as_a_second_row_of_names_would_be_and_not
         (["2020-01-05", "2021-01-05"], False),
         (["01.02.2020", "03.02.2020"], False),
         (["north", "south"], False),
+        ([*(f"{i},5" for i in range(150)), "word"], False),
+        (["1e5", "$5"], False),
     ],
 )
 def test_only_text_that_looks_like_numbers_is_offered_read_as_number(values, suggested):
@@ -530,6 +566,8 @@ READINGS = [
         "xlsx",
         None,
     ),
+    (b"a,b\n" + b"9" * 30 + b",\n5,007\n", "csv", None),
+    (xlsx([["a", "b"], ["9" * 30, "NA"], [5, "007"]]), "xlsx", None),
     (xlsx([["a", None, "a"], [1e20, "n/a", "1,5"], [3, 5, None]]), "xlsx", 2),
     (XLS.read_bytes(), "xls", 2),
 ]
@@ -549,13 +587,30 @@ def test_a_file_kept_from_one_first_row_never_answers_for_another():
     assert [c["name"] for c in titled["columns"]] == ["wage", "educ", "Unnamed: 2"]
     kept = built(3)["result"]
     assert load(None)["reading"]["firstRow"] == 2
-    assert built(3)["error"]["kind"] == "missing-dataset"
+    lost = built(3)
+    assert not lost["ok"]
+    assert lost["error"]["kind"] == "missing-dataset"
     fresh = built(2)["result"]
     assert fresh["pipelineHash"] != kept["pipelineHash"]
     key = {"dataset": titled["hash"], "pipeline": kept["pipelineHash"], "recipes": kept["recipeHash"]}
-    assert ask("rows", {"key": key, "offset": 0, "limit": 5})["error"]["kind"] == "missing-pipeline"
-    compared = {"a": titled["hash"], "b": titled["hash"], "firstRows": [2, 3]}
-    assert ask("compareRows", compared)["error"]["kind"] == "missing-dataset"
+    gone = ask("rows", {"key": key, "offset": 0, "limit": 5})
+    assert not gone["ok"]
+    assert gone["error"]["kind"] == "missing-pipeline"
+    for rows in ([2, 3], [3, 2]):
+        compared = ask("compareRows", {"a": titled["hash"], "b": titled["hash"], "firstRows": rows})
+        assert not compared["ok"]
+        assert compared["error"]["kind"] == "missing-dataset"
+
+
+def test_a_sample_opened_over_its_own_file_read_from_another_row_takes_that_reading_s_frames_away():
+    data = (io.SAMPLES / "wage1.csv").read_bytes()
+    held = ask("loadDataset", {"name": "wage1.csv", "format": "csv", "firstRow": 3}, data)["result"]["hash"]
+    built = ask("applyPipeline", {"dataset": held, "firstRow": 3, "clean": [], "terms": []})["result"]
+    ask("loadSample", {"name": "wage1"})
+    key = {"dataset": held, "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
+    lost = ask("healthCheck", {"key": key})
+    assert not lost["ok"]
+    assert lost["error"]["kind"] == "missing-pipeline"
 
 
 @pytest.mark.parametrize("row", [1, 0, 2.5, "3", True])
