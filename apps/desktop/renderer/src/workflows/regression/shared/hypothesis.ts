@@ -175,6 +175,16 @@ export function formulaOf(test: TestOf): Line[] {
 
 export const seName = (se: SeType): string => (se === 'cluster' ? 'clustered' : se);
 
+/** The p a conclusion follows: HC3's where the engine sends one, the model's own otherwise (rule 10). */
+export const decidingP = (of: { p: number; hc3?: { p: number } }) => of.hc3?.p ?? of.p;
+
+/**
+ * Rows by SE type, the model's own first. The engine sends the classical numbers beside every model and HC3's beside
+ * every unclustered one in a small-sample estimand, so beside a classical or an HC3 model one of them is the model's
+ * own again: it shows once (rule 10).
+ */
+export const oncePerSe = <T extends { se: string }>(rows: T[]): T[] => rows.filter((row, i) => rows.findIndex((r) => r.se === row.se) === i);
+
 export type Draft = {
   ask: Ask;
   term: string | null;
