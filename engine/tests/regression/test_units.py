@@ -330,6 +330,15 @@ def test_a_turning_point_whose_squares_coefficient_no_double_holds_is_never_give
     assert not np.isfinite(result["turningPoint"]["estimate"])
 
 
+def test_a_turning_point_beside_a_squares_coefficient_near_the_largest_double_is_given():
+    x = np.repeat([-1.0, 0, 1], 8)
+    y = 1.5 * (x - x**2) + np.random.default_rng(2).normal(size=24) / 1000
+    frame = pd.DataFrame({"x": np.ldexp(x, -510), "square": np.ldexp(x**2, -1020), "y": np.ldexp(y, 3)})
+    ask = {"kind": "quadratic", "term": "x", "square": "square"}
+    result = helper(frame, spec(["x", "square"], "HC1"), ask, recipes=[], columns={}, small_sample=False)
+    assert np.ldexp(result["turningPoint"]["estimate"], 510) == pytest.approx(0.5, rel=1e-3)
+
+
 @pytest.mark.parametrize("name", ["engine", "script"])
 def test_a_detectable_effect_at_the_means_is_the_same_in_any_units(script, name):
     """The mean of x and of z to their powers each leave a double's range, though what they multiply to doesn't."""

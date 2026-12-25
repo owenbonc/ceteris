@@ -1,7 +1,7 @@
 """The engine's least squares, the rule for when an SE or a Wald F can be given, and what RESET and White's test add.
 export.py writes these definitions' source into the exported script, so the app and the script share one fit and one
-rule: each needs only numpy, pandas, NamedTuple, Fraction, fsum, gcd, lcm, sumprod, solve_triangular and the constants
-below."""
+rule: each needs only numpy, pandas, NamedTuple, Fraction, frexp, fsum, gcd, lcm, sumprod, solve_triangular and the
+constants below."""
 
 from fractions import Fraction
 from math import frexp, fsum, gcd, lcm, sumprod
