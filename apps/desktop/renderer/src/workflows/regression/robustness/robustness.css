@@ -111,25 +111,21 @@
 }
 /* In a narrow card the gaps tighten and what differs takes the room the numbers leave, so every column fits (5.8). */
 @container (max-width: 1099px) {
-  .rob-table :is(th, td) {
+  .rob-table.tbl :is(td, th):not(:first-child) {
+    width: 1%;
     padding-inline: var(--space-1);
+  }
+  .rob-table.tbl :is(td, th):first-child {
+    min-width: 150px;
+    max-width: 0;
+    padding-right: var(--space-1);
   }
   .rob-table :is(td, th[scope='row']) {
     font-size: var(--text-sm);
   }
-  .rob-table :is(td, th):not(:first-child) {
-    width: 1%;
-  }
-  .rob-table :is(td, th):first-child {
-    min-width: 150px;
-    max-width: 0;
-  }
-  .rob-table th.rob-plot {
-    white-space: normal;
-  }
 }
 @container (max-width: 780px) {
-  .rob-hc3 .rob-plot {
+  .rob-table .rob-plot {
     display: none;
   }
 }

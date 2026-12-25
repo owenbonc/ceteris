@@ -55,9 +55,10 @@
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
+  user-select: none;
 }
-.result-name > .cut {
-  max-width: min(28ch, 100%);
+.result-name {
+  overflow-wrap: anywhere;
 }
 .result-flags {
   display: flex;

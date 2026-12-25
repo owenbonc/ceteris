@@ -172,6 +172,11 @@ async function openResult(file: string) {
 }
 const rows = '.res-table tr > th[scope="row"]';
 const toggle = () => page.getByRole('button', { name: /classical SEs/ });
+/** Shows the terms the equation's line folds, whichever chip holds them at this width. */
+const openGroup = async () => {
+  const closed = page.locator('button.eq-group[aria-expanded="false"]');
+  if (await closed.count()) await closed.first().click();
+};
 const headlineLines = () => page.locator('.result-headline').evaluate((el: { offsetHeight: number }) => Math.round(el.offsetHeight / (18 * 1.5)));
 
 for (const [name, size] of [['HC1', 526], ['HC3 columns', 200]] as const)
@@ -194,12 +199,15 @@ for (const [name, size] of [['HC1', 526], ['HC3 columns', 200]] as const)
 
     await step('Model').click();
     await expect(page.locator('.res-card .res-table')).toBeVisible({ timeout: 60_000 });
-    await page.locator('button.eq-group').click();
     await atEach(`${name.slice(0, 3)}-model`, async () => {
       await expectTellable(`.res-card ${rows}`, CONTROLS.length + 2);
+      await openGroup();
       await expectTellable('.eq-panel .term', CONTROLS.length);
     });
-    for (const control of CONTROLS) await page.getByRole('button', { name: new RegExp(`^${control}\\. Delete removes it`) }).press('Delete');
+    for (const control of CONTROLS) {
+      await openGroup();
+      await page.getByRole('button', { name: new RegExp(`^${control}\\. Delete removes it`) }).press('Delete');
+    }
     await atEach(`${name.slice(0, 3)}-tray`, () => expectTellable('.tray .var .nm', CONTROLS.length + 1));
   });
 
@@ -214,7 +222,7 @@ test('a model with classical SEs has no toggle for them on Result or Model', asy
 
 for (const [name, lines, shown, product] of [
   ['interaction', 3, [named('wage'), X, named('smsa'), named('smsa')], { of: ['educ', 'smsa'], name: 'schooling_by_metropolitan_area', focus: X }],
-  ['gap', 4, [named('smsa'), named('smsa'), Y, named('trade'), named('trade')], { of: ['smsa', 'trade'], name: 'metropolitan_by_trade', focus: 'metropolitan_by_trade' }],
+  ['gap', 4, [named('trade'), named('trade'), Y, named('smsa'), named('smsa')], { of: ['smsa', 'trade'], name: 'metropolitan_by_trade', focus: 'metropolitan_by_trade' }],
 ] as const)
   test(`the headline of a model read at two values (${name}) stays within ${String(lines)} lines, its names whole in their tooltips`, async () => {
     await openResult(await seed(name, 'HC1', 526, { ...product, of: [...product.of] }));

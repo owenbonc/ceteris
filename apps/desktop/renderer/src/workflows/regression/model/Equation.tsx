@@ -26,7 +26,7 @@ export type EquationProps = {
   details: DetailsHandlers;
 };
 
-function TermChip({ term, focus, props }: { term: string; focus: boolean; props: EquationProps }) {
+function TermChip({ term, focus, names, props }: { term: string; focus: boolean; names: string[]; props: EquationProps }) {
   const drag = useDraggable({
     id: `eq:${term}`,
     data: { term },
@@ -75,7 +75,7 @@ function TermChip({ term, focus, props }: { term: string; focus: boolean; props:
         }
       }}
     >
-      <Cut className="nm" name={term} among={[props.outcome, ...props.terms]} />
+      <Cut className="nm" name={term} among={names} />
     </button>
   );
 }
@@ -107,6 +107,7 @@ function GroupChip({ group, open, onToggle, count }: { group: Group; open: boole
 export function Equation(props: EquationProps) {
   const { outcome, terms, recipes, focusTerms } = props;
   const { pinned, groups } = groupsOf(terms, recipes, focusTerms);
+  const names = [outcome, ...terms];
   const flat = terms.filter((t) => !focusTerms.has(t));
   const [layout, setLayout] = useState<Fold>({ kind: 'flat', scale: 1 });
   const [open, setOpen] = useState<string[]>([]);
@@ -150,12 +151,12 @@ export function Equation(props: EquationProps) {
     setOpen(open.includes(id) ? open.filter((x) => x !== id) : [...open, id]);
   };
   const openGroups = layout.kind === 'grouped' ? [...shownGroups.filter((g) => open.includes(g.id)), ...(more && open.includes('more') ? folded : [])] : [];
-  const chip = (term: string) => <TermChip key={term} term={term} focus={term === props.focus} props={props} />;
+  const chip = (term: string) => <TermChip key={term} term={term} focus={term === props.focus} names={names} props={props} />;
 
   const head = (
     <>
       <span className="chip term term-outcome" title={outcome}>
-        <Cut className="nm" name={outcome} among={[outcome, ...terms]} />
+        <Cut className="nm" name={outcome} among={names} />
       </span>
       <span className="eq-op" aria-hidden="true">
         =
@@ -230,7 +231,7 @@ export function Equation(props: EquationProps) {
               <span key={term} className="eq-item">
                 {i > 0 && <Plus />}
                 <span className="chip term">
-                  <Cut className="nm" name={term} among={[outcome, ...terms]} />
+                  <Cut className="nm" name={term} among={names} />
                 </span>
               </span>
             ))}
@@ -239,7 +240,7 @@ export function Equation(props: EquationProps) {
             <span key={term} data-m="flat" className="eq-item">
               <Plus />
               <span className="chip term">
-                <Cut className="nm" name={term} among={[outcome, ...terms]} />
+                <Cut className="nm" name={term} among={names} />
               </span>
             </span>
           ))}

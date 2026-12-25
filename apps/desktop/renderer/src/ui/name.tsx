@@ -16,71 +16,61 @@ export function Said({ words }: { words: Words }) {
   return <>{words.map((w, i) => (typeof w === 'string' ? w : <Name key={i}>{w.name}</Name>))}</>;
 }
 
-/** The most letters a cut name always starts with, back to the end of a word, since a script may join letters across a cut. */
+/** Names that begin with the same letters, this many, could be cut to the same text. */
 const HEAD = 8;
-/** Letters kept each side of where two names part inside one long word. */
-const BEFORE = 10;
-const AFTER = 12;
-/** A run of letters as short as its ellipsis is kept instead. */
-const SHORT = 4;
+/** The widest ending kept whole beside a cut beginning, in narrow letters. */
+const TAIL = 12;
 
 const graphemes = new Intl.Segmenter();
 const letters = (text: string) => [...graphemes.segment(text)].map((g) => g.segment);
-const isBreak = (letter: string | undefined) => letter !== undefined && /^[\s_.,:;/-]$/.test(letter);
+const isWide = (letter: string) => /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(letter);
+const width = (text: string) => letters(text).reduce((sum, letter) => sum + (isWide(letter) ? 2 : 1), 0);
 
 /**
- * The name in pieces: the kept ones show whole and the rest give up their letters first. Kept are its first letters and
- * each word where it parts from another of the names, or its last word where the other goes on from it.
+ * How a name is cut where it doesn't fit. With no tail, no other name begins like it, so it ends in an ellipsis. A tail
+ * is its shortest ending, from the start of a word, that no other name has: it stays and the head gives up its letters.
+ * Null when only a long ending tells the name from the others, so it can't be cut.
  */
-export function pieces(name: string, among: readonly string[]): { text: string; kept: boolean }[] {
-  const own = letters(name);
-  const kept = own.map(() => false);
-  const words = own.slice(0, HEAD + 1).findLastIndex(isBreak);
-  const head = words > 0 ? words : HEAD;
-  for (const other of among) {
-    if (other === name) continue;
-    const others = letters(other);
-    let at = 0;
-    while (at < own.length && own[at] === others[at]) at++;
-    if (at < head) continue;
-    while (at < own.length && isBreak(own[at])) at++;
-    if (at === own.length) at--;
-    while (at > 0 && isBreak(own[at])) at--;
-    let from = at;
-    while (from > 0 && at - from < BEFORE && !isBreak(own[from - 1])) from--;
-    let to = at;
-    while (to < own.length && to - at < AFTER && !isBreak(own[to])) to++;
-    kept.fill(true, from, to);
-  }
-  if (!kept.includes(true)) return [{ text: name, kept: false }];
-  kept.fill(true, 0, head);
-  const runs: { text: string; kept: boolean }[] = [];
-  for (let i = 0; i < own.length; ) {
-    let end = i;
-    while (end < own.length && kept[end] === kept[i]) end++;
-    const run = { text: own.slice(i, end).join(''), kept: kept[i] === true || end - i < SHORT };
-    const last = runs.at(-1);
-    if (last?.kept && run.kept) last.text += run.text;
-    else runs.push(run);
-    i = end;
-  }
-  return runs;
+export function cutOf(name: string, among: readonly string[]): { head: string; tail: string } | null {
+  const others = among.filter((other) => other !== name);
+  const start = name.slice(0, HEAD);
+  if (!others.some((other) => other.startsWith(start))) return { head: name, tail: '' };
+  const own = (tail: string) => !others.some((other) => other.endsWith(tail));
+  const words = [...name.matchAll(/(?<=[\s_.,:;/-])[^\s_.,:;/-]/g)].map((found) => found.index).reverse();
+  const at = words.find((index) => own(name.slice(index)));
+  if (at !== undefined && width(name.slice(at)) <= TAIL) return { head: name.slice(0, at), tail: name.slice(at) };
+  // A last word too long to keep is itself cut, at a letter.
+  const all = letters(name);
+  let tail = '';
+  while (all.length > 0 && width(tail + (all.at(-1) ?? '')) <= TAIL) tail = (all.pop() ?? '') + tail;
+  return own(tail) ? { head: all.join(''), tail } : null;
+}
+
+/** A name in at most this many letters, or whole where it can't be cut without reading like another. */
+export function shortened(name: string, among: readonly string[], most: number): string {
+  const cut = letters(name).length > most ? cutOf(name, among) : null;
+  if (!cut) return name;
+  return `${letters(cut.head)
+    .slice(0, most - 1 - letters(cut.tail).length)
+    .join('')}…${cut.tail}`;
 }
 
 /**
- * A name that ends in an ellipsis where its place is too narrow, still telling it from the names it is among. The
+ * A name cut where its place is too narrow, still telling it from the names it is among; one that can't be wraps. The
  * element around it carries the whole name as its tooltip and accessible name.
  */
 export function Cut({ name, among, className }: { name: string; among: readonly string[]; className?: string }) {
-  const key = among.join('\n');
-  const parts = useMemo(() => pieces(name, among), [name, key]);
+  const cut = useMemo(() => cutOf(name, among), [name, among.join('\n')]);
   return (
-    <bdi className={cx('cut', className)}>
-      {parts.map((part, i) => (
-        <span key={i} className={part.kept ? 'cut-kept' : undefined}>
-          {part.text}
-        </span>
-      ))}
+    <bdi className={cx('cut', !cut && 'cut-wraps', className)}>
+      {cut ? (
+        <>
+          <span className="cut-head">{cut.head}</span>
+          {cut.tail && <span>{cut.tail}</span>}
+        </>
+      ) : (
+        name
+      )}
     </bdi>
   );
 }

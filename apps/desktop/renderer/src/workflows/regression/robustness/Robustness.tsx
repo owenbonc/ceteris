@@ -5,7 +5,7 @@ import type { Dataset, ModelSpec, Project, Run, RunView, Thread, VariableRef } f
 import { builtFrom, datasetColumns, frameOf, termNames, variableName } from '@ceteris/project';
 import { useEffect, useState } from 'react';
 import { actions, engine, onProjectClosed, plainMessage, useSession } from '../../../state';
-import { Button, cx } from '../../../ui/buttons';
+import { Button } from '../../../ui/buttons';
 import { Card, Notice, Skeleton, StepBody } from '../../../ui/card';
 import { Margin, Teach } from '../../../ui/explain';
 import { attempt } from '../../../ui/failure';
@@ -368,7 +368,7 @@ function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: 
     );
   };
   return (
-    <Table className={cx('rob-table', hc3 && 'rob-hc3')}>
+    <Table className="rob-table">
       <thead>
         <tr>
           <Th scope="col">What differs</Th>

@@ -1,38 +1,50 @@
 import { describe, expect, test } from 'vitest';
-import { pieces } from './name';
+import { cutOf, shortened } from './name';
 
-/** What still shows when the rest gives up its letters. */
-const kept = (name: string, among: string[]) =>
-  pieces(name, among)
-    .map((p) => (p.kept ? p.text : '…'))
-    .join('');
+/** The least a name shows: one letter of its head, or the whole name where it wraps. */
+const least = (name: string, among: string[]) => {
+  const cut = cutOf(name, among);
+  return cut ? `${cut.head.slice(0, 1)}…${cut.tail}` : name;
+};
 
-describe('a cut name keeps the words that tell it from the names beside it', () => {
-  test('a name no other begins like is one piece that ends in an ellipsis', () => {
-    expect(pieces('years_of_completed_schooling', ['years_of_completed_schooling', 'tenure', 'f'])).toEqual([{ text: 'years_of_completed_schooling', kept: false }]);
+describe('a cut name keeps the ending that tells it from the names beside it', () => {
+  test('a name no other begins like ends in an ellipsis', () => {
+    expect(cutOf('years_of_completed_schooling', ['years_of_completed_schooling', 'tenure', 'f'])).toEqual({ head: 'years_of_completed_schooling', tail: '' });
   });
 
   test.each([
-    ['that part at the end', ['lives_in_region_south', 'lives_in_region_west'], ['lives_in…south', 'lives_in…west']],
-    ['that part in the middle', ['household_income_1990_before_tax', 'household_income_1991_before_tax'], ['househol…1990…', 'househol…1991…']],
-    ['one of which goes on from the other', ['years_of_experience', 'years_of_experience_squared'], ['years_of_experience', 'years_of…squared']],
-    ['that part inside a long word', ['AnnualHouseholdIncomeFromWages', 'AnnualHouseholdIncomeFromSavings'], ['AnnualHo…IncomeFromWages', 'AnnualHo…IncomeFromSavings']],
-    ['in another script', ['دخل_الأسرة_السنوي_قبل', 'دخل_الأسرة_السنوي_بعد'], ['دخل…قبل', 'دخل…بعد']],
+    ['that part at the end', ['lives_in_region_south', 'lives_in_region_west'], ['l…south', 'l…west']],
+    ['one of which goes on from the other', ['years_of_experience', 'years_of_experience_squared'], ['y…experience', 'y…squared']],
+    ['whose last words are the same', ['tax_paid_1990_net', 'tax_paid_1991_net'], ['t…1990_net', 't…1991_net']],
+    ['numbered like survey questions', ['survey_question_1_a', 'survey_question_1_b', 'survey_question_12_a'], ['s…1_a', 's…b', 's…12_a']],
+    ['that differ in a separator', ['household_size_in', 'household_size.in'], ['h…size_in', 'h…size.in']],
+    ['with no breaks', ['AnnualHouseholdIncome1990', 'AnnualHouseholdIncome1991'], ['A…ldIncome1990', 'A…ldIncome1991']],
+    ['with no breaks in wide letters', ['家庭年收入总额一九九零年税前', '家庭年收入总额一九九一年税前'], ['家…九九零年税前', '家…九九一年税前']],
+    ['in a right-to-left script', ['دخل_الأسرة_السنوي_قبل', 'دخل_الأسرة_السنوي_بعد'], ['د…قبل', 'د…بعد']],
   ])('names %s', (_, names, shown) => {
-    expect(names.map((name) => kept(name, names))).toEqual(shown);
+    expect(names.map((name) => least(name, names))).toEqual(shown);
   });
 
-  test('names that part twice keep both words', () => {
-    const names = ['income_in_1990_before_tax', 'income_in_1990_after_tax', 'income_in_1991_before_tax', 'income_in_1991_after_tax'];
-    expect(names.map((name) => kept(name, names))).toEqual(['income…1990_before…', 'income…1990_after…', 'income…1991_before…', 'income…1991_after…']);
+  test('a name only a long ending tells apart is never cut', () => {
+    const names = ['household_income_1990_before_all_taxes', 'household_income_1991_before_all_taxes'];
+    expect(names.map((name) => cutOf(name, names))).toEqual([null, null]);
+    expect(names.map((name) => shortened(name, names, 24))).toEqual(names);
   });
 
-  test('the pieces are the whole name, never splitting a letter from its accent', () => {
-    const names = ['proportion_of_cafe\u0301_a', 'proportion_of_cafe\u0302_a'];
-    for (const name of names) {
-      const all = pieces(name, names).map((p) => p.text);
-      expect(all.join('')).toBe(name);
-      expect(all.some((text) => /^\p{M}/u.test(text))).toBe(false);
-    }
+  test('however names share words, no two read alike at their shortest', () => {
+    const words = ['household', 'income', 'tax', 'a', '1'];
+    const names = words.flatMap((a) => words.flatMap((b) => words.flatMap((c) => [`household_${a}_${b}_${c}`, `household_${a}_${b}`])));
+    const all = [...new Set(names)];
+    expect(new Set(all.map((name) => least(name, all))).size).toBe(all.length);
   });
+
+  test('a cut never splits a letter from its accent', () => {
+    const names = ['proportionofcafesinthecafe\u0301s', 'proportionofcafesinthecafe\u0302s'];
+    for (const name of names) expect(cutOf(name, names)?.tail).toMatch(/^\P{M}/u);
+  });
+});
+
+test('a shortened name holds at most the letters asked for, and a short one stays whole', () => {
+  const names = ['years_of_potential_experience', 'years_of_potential_experience_squared', 'log_of_average_hourly_earnings', 'f'];
+  expect(names.map((name) => shortened(name, names, 24))).toEqual(['years_of_pote…experience', 'years_of_potenti…squared', 'log_of_average_hourly_e…', 'f']);
 });

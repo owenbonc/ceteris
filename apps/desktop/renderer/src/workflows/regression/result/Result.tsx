@@ -12,7 +12,7 @@ import { Margin, Teach } from '../../../ui/explain';
 import { attempt } from '../../../ui/failure';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
-import { Cut, type Words } from '../../../ui/name';
+import { shortened, type Words } from '../../../ui/name';
 import { ExpandView } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import {
@@ -387,9 +387,12 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   );
 }
 
+/** The most letters a name takes in the reading's line (5.7). */
+const NAME_LETTERS = 24;
+
 /** The line with its long names cut (5.7); a screen reader gets it whole. */
 function ShortNames({ text, names }: { text: string; names: string[] }) {
-  const long = [...new Set(names)].filter((name) => name.length > 28).sort((a, b) => b.length - a.length);
+  const long = [...new Set(names)].filter((name) => name.length > NAME_LETTERS).sort((a, b) => b.length - a.length);
   const words = long.reduce<Words>(
     (parts, name) => parts.flatMap((part) => (typeof part === 'string' ? part.split(name).flatMap((text, i) => (i === 0 ? [text] : [{ name }, text])) : [part])),
     [text],
@@ -403,9 +406,9 @@ function ShortNames({ text, names }: { text: string; names: string[] }) {
           typeof word === 'string' ? (
             word
           ) : (
-            <span key={i} className="result-name" title={word.name}>
-              <Cut name={word.name} among={names} />
-            </span>
+            <bdi key={i} className="result-name" title={word.name}>
+              {shortened(word.name, names, NAME_LETTERS)}
+            </bdi>
           ),
         )}
       </span>

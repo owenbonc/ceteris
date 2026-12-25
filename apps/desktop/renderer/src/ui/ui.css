@@ -763,24 +763,28 @@ dl.rule dd {
 .tbl tr:last-child td {
   border-bottom: 0;
 }
-/* A name cut to its place: the letters the names beside it share go first, and what tells it from them last. */
+/* A name cut to its place: its beginning gives up letters, and the ending that tells it from the others stays. */
 .cut {
   display: inline-flex;
   max-width: 100%;
   min-width: 0;
   overflow: hidden;
-  white-space: nowrap;
+  white-space: pre;
   vertical-align: bottom;
 }
 .cut > span {
-  flex: 0 1000 auto;
-  min-width: 0.8em;
+  flex: none;
+}
+.cut > .cut-head {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: pre;
 }
-.cut > .cut-kept {
-  flex-shrink: 1;
+.cut.cut-wraps {
+  display: inline-block;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .tbl .num {
   text-align: right;
