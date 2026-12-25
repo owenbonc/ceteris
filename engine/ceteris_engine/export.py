@@ -719,25 +719,24 @@ def hausman(run, time=None):
         shared = periods.notna() & periods.duplicated(keep=False)
         if shared.any():
             own = [name for name in own if name in changing(x.loc[shared, own], periods[shared].to_numpy())]
-    means = averages(x[own], units).add_suffix(" average")
-    both = pd.concat([x, means], axis=1)
-    added, compared = list(x.columns), []
+    means, both, compared = averages(x[own], units), x, []
     for name in own:
-        if not collinear_sets(both[[*added, f"{name} average"]]):
-            added.append(f"{name} average")
+        added = pd.concat([both, means[name]], axis=1)
+        if not collinear_sets(added):
+            both = added
             compared.append(name)
     if not compared:
         raise NoTest(
             "The fixed and random effects estimates have nothing to compare: the model has no regressor that changes "
             f"within {run.unit}, beyond any that is the same for every {run.unit} in a period."
         )
-    by, q, count, k = run.cluster or run.unit, len(compared), int(random.groups.max()) + 1, len(added)
+    by, q, count, k = run.cluster or run.unit, len(compared), int(random.groups.max()) + 1, both.shape[1]
     if count < k:
         raise NoTest(
             f"The Hausman test adds {q} unit averages to the model, which makes {k - 1} slopes, and SEs clustered by "
             f"{by} need more {'units' if by == run.unit else 'groups'} than that: {by} has {count} here."
         )
-    robust = panel_ols(random.y, both[added], units, share_kept(random))._replace(se="cluster", groups=random.groups)
+    robust = panel_ols(random.y, both, units, share_kept(random))._replace(se="cluster", groups=random.groups)
     result = {"test": "hausman", **wald(robust, np.eye(k)[-q:]), "df": [q, count - 1], "terms": compared}
 
     def estimates(run):
