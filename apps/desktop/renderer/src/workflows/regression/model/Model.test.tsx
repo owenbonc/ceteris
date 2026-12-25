@@ -1881,8 +1881,8 @@ describe('instruments (P2.3)', () => {
   test('one being judged stands in the row as no part of the model, Estimate waits, and the next is judged with it in the row', async () => {
     show(await ready());
     await use('educ');
-    let finish = () => undefined as void;
-    heldRequest = { type: 'judgeInstrument', until: new Promise<void>((resolve) => { finish = resolve; }) };
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'judgeInstrument', until: gate.promise };
     for (const name of ['tenure', 'female']) {
       inTray(name).focus();
       await userEvent.keyboard('{Enter}');
@@ -1896,7 +1896,7 @@ describe('instruments (P2.3)', () => {
     await userEvent.click(button);
     expect(specs()).toEqual([]);
     heldRequest = null;
-    await act(async () => { finish(); await Promise.resolve(); });
+    await act(async () => { gate.resolve(undefined); await gate.promise; });
     await waitFor(() => { expect(held()).toEqual(['tenure', 'female']); });
     expect(judgments().map((p) => (p.spec as ModelSpec).estimator)).toMatchObject([{ instruments: ['tenure'] }, { instruments: ['tenure', 'female'] }]);
     expect(button.getAttribute('aria-disabled')).toBe('false');
@@ -1905,10 +1905,10 @@ describe('instruments (P2.3)', () => {
   test('only a refusal of the variable or of the model’s variables shows; anything else the engine says lets it in unseen, for Estimate to judge (rule 5)', async () => {
     show(await ready());
     await use('educ');
-    verdict = () => ({ kind: 'no-test', message: `The reduced form is ${SECRET.reduced}.` });
+    verdict = () => ({ kind: 'no-test', message: `The reduced form is ${String(SECRET.reduced)}.` });
     await instrument('tenure');
     expect(held()).toEqual(['tenure']);
-    verdict = () => ({ kind: 'internal', fault: `The reduced form is ${SECRET.reduced}.` });
+    verdict = () => ({ kind: 'internal', fault: `The reduced form is ${String(SECRET.reduced)}.` });
     await instrument('exper');
     expect(held()).toEqual(['tenure', 'exper']);
     for (const secret of [SECRET.reduced, SECRET.reducedF]) expect(page()).not.toContain(String(secret));
