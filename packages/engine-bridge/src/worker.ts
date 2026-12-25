@@ -16,7 +16,7 @@ self.onunhandledrejection = ({ reason }) => {
 };
 
 async function answer(envelope: RequestEnvelope) {
-  self.postMessage(await (await engine).handle(envelope));
+  await (await engine).handle(envelope, (response) => { self.postMessage(response); });
 }
 
 self.onmessage = ({ data }) => {

@@ -36,10 +36,11 @@ _QUICK_ROWS = 16
 _SINGLE = 2.0**-22
 
 
-def read_file(data: bytes, fmt: FileFormat) -> Table:
+def read_file(data: bytes, fmt: FileFormat, name: str = "This file") -> Table:
     """Reads CSV, XLSX and XLS (python-calamine, first sheet), or .dta; only empty cells are missing (P0.3).
 
-    Raises EngineError("unreadable-file") when the bytes aren't a readable file of that format, or it has no rows.
+    Raises EngineError("unreadable-file") when the bytes aren't a readable file of that format, or it has no rows;
+    name is the file's in that message.
     """
     descriptions: dict[str, str] = {}
     empty, header = _EMPTY[fmt]
@@ -50,10 +51,18 @@ def read_file(data: bytes, fmt: FileFormat) -> Table:
             frame = pd.read_excel(BytesIO(data), engine="calamine", keep_default_na=False, na_values=[""])
         else:
             frame, descriptions = _read_dta(data)
-    except pd.errors.EmptyDataError as error:
-        raise EngineError("unreadable-file", f"{empty} is empty.") from error
+    except MemoryError:
+        raise
+    except pd.errors.EmptyDataError:
+        raise EngineError("unreadable-file", f"{empty} is empty.") from None
     except Exception as error:  # any parser failure on the user's bytes means the file can't be read
-        raise EngineError("unreadable-file", f"This isn't readable as {_LABELS[fmt]} ({error}).") from error
+        # pandas' C tokenizer reports running out of memory as an error of the file's.
+        if isinstance(error, pd.errors.ParserError) and "out of memory" in str(error):
+            raise MemoryError from error
+        label = _LABELS[fmt]
+        raise EngineError(
+            "unreadable-file", f"{name} can't be read as {label}. It may be damaged, or not {label} at all."
+        ) from error
     if frame.columns.empty:
         raise EngineError("unreadable-file", f"{empty} is empty.")
     if frame.empty:
