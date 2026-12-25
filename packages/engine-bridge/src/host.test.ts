@@ -1,5 +1,5 @@
 // The engine inside real Pyodide, in Node: the worker's request loop and the client, without Electron.
-import type { CleanBlock, DatasetMeta, Estimand, Project, RunView, TermRecipe, TestRequest } from '@ceteris/contracts';
+import type { CleanBlock, DatasetMeta, Estimand, ModelSpec, Project, RunView, TermRecipe, TestRequest } from '@ceteris/contracts';
 import { requestEnvelope, type RunResults } from '@ceteris/contracts/engine';
 import { addDataset, changeClean, changeTerms, createProject, editEstimand, newEstimand, pickDataset, recordRun, setColumnRecipe, setColumnType, setPanel, threadOf } from '@ceteris/project';
 import { createHash } from 'node:crypto';
@@ -768,7 +768,7 @@ describe('the engine in Pyodide', () => {
       return { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash };
     };
     const key = await keyOf('mroz');
-    const recipes = { lwage: { kind: 'log' as const, inputs: ['wage'], params: {} } };
+    const recipes = { lwage: { kind: 'log' as const, inputs: ['wage'] as [string], params: {} } };
     const recorded = [{ name: 'lwage', inputs: ['wage'] }];
     const asked = (instruments: string[]) => ({
       key,
@@ -782,16 +782,17 @@ describe('the engine in Pyodide', () => {
     await expect(engineClient.request('estimate', { ...asked(['motheduc', 'wage']), focus: 'educ', smallSample: false })).rejects.toMatchObject(refusal);
 
     const panel = await keyOf('wagepan');
-    const counted = async (kind: 'ols' | 'fe', terms: string[], se: 'cluster' | 'classical' = 'cluster') => {
+    const clustered = { se: 'cluster' as const, clusterBy: 'nr' };
+    const counted = async (kind: 'ols' | 'fe', terms: string[], se: { se: 'classical' } | typeof clustered = clustered) => {
       const estimator = kind === 'fe' ? { kind, unit: 'nr' } : { kind };
-      const spec = { outcome: 'lwage', regressors: ['union', 'married', 'hours'], estimator, se, ...(se === 'cluster' && { clusterBy: 'nr' }) };
+      const spec: ModelSpec = { outcome: 'lwage', regressors: ['union', 'married', 'hours'], estimator, ...se };
       return (await engineClient.request('runTest', { key: panel, spec, smallSample: false, test: { kind: 'joint', terms }, recipes: {} })).identifyingUnits;
     };
     // Of 545 workers, 280 are ever in a union and 511 ever out of one, so 246 change; hours isn't a 0/1 term.
     expect(await counted('ols', ['union', 'hours'])).toBe(280);
     expect(await counted('fe', ['union'])).toBe(246);
     expect(await counted('fe', ['hours'])).toBeNull();
-    expect(await counted('fe', ['union'], 'classical')).toBeUndefined();
+    expect(await counted('fe', ['union'], { se: 'classical' })).toBeUndefined();
   });
 
   it('gives MROZ’s and CARD’s 2SLS the native numbers, to a relative 1e-8, through a bridge that holds the reduced form until reveal (P2.3, P2-15, P2-16)', async () => {
