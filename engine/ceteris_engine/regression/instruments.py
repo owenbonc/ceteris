@@ -7,7 +7,7 @@ from collections.abc import Callable
 import pandas as pd
 
 from .. import EngineError
-from ..built_from import relations
+from ..built_from import _ROWS, relations
 from ..contracts import BuiltColumn, BuiltFromFocusResult, ColumnRecipe, ModelSpec, TermRecipe
 from .estimate import listed
 
@@ -40,12 +40,15 @@ def _built(shown_by: _Relations, sources: set[str], inputs: _Inputs, *, releasab
 
 
 def _bands(frame: pd.DataFrame, name: str, outcome: str) -> bool:
-    """Whether each of name's groups is a range of the outcome that no other reaches into. By chance alone every value
-    of an outcome that seldom repeats can lie in one group, but not in ranges."""
-    if not pd.api.types.is_numeric_dtype(frame[outcome]):
+    """Whether name bands the outcome: no value of it is in two groups, and by the outcome each group is one run of
+    rows, or one group is all that lies around the others."""
+    rows = frame[[name, outcome]].dropna().sort_values(outcome)
+    groups = rows[name].nunique()
+    # With fewer rows than this for its groups, a column can look like a band by chance.
+    if groups < 2 or len(rows) < _ROWS + groups or (rows.groupby(outcome)[name].nunique() > 1).any():
         return False
-    ranges = frame.groupby(name, observed=True)[outcome].agg(["min", "max"]).dropna().sort_values("min").to_numpy()
-    return bool((ranges[:-1, 1] < ranges[1:, 0]).all())
+    codes = pd.factorize(rows[name])[0]
+    return bool((codes[1:] != codes[:-1]).sum() <= groups)
 
 
 def _bad(name: str, why: str) -> EngineError:
@@ -109,7 +112,7 @@ def refuse_bad_instruments(
 
     def shows_outcome(name: str) -> bool:
         found = shown_by([name])
-        return outcome in found["built"] and (outcome not in found["releasable"] or _bands(frame, name, outcome))
+        return _bands(frame, name, outcome) or (outcome in found["built"] and outcome not in found["releasable"])
 
     def holds_outcome(name: str) -> str | None:
         if name == outcome:

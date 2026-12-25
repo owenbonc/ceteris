@@ -671,11 +671,15 @@ def test_a_relation_5_1_lets_the_user_call_chance_counts_for_the_outcome_and_not
 
 
 def test_a_band_of_the_outcome_is_refused_with_no_recipe_recorded(mroz):
-    """Whatever order its codes are in."""
-    frame = mroz[mroz.hours > 0].assign(band=lambda rows: rows.hours // 500, shuffled=lambda rows: rows.band * 3 % 11)
-    for name in ("band", "shuffled"):
+    """Whatever order its codes are in, one band alone, with a group of one value, with some of it missing, and beside
+    a log of what it bands."""
+    frame = mroz.assign(band=mroz.hours // 500, middle=mroz.hours.between(1000, 1999) * 1.0)
+    frame = frame.assign(shuffled=frame.band * 3 % 11, some=frame.band.where(mroz.index % 7 > 0))
+    frame["quarter"] = pd.qcut(mroz.wage, 4, labels=False)
+    bands = [("hours", name) for name in ("band", "shuffled", "middle", "some", "inlf")] + [("lwage", "quarter")]
+    for outcome, name in bands:
         for spec in (iv_spec(["educ"], ["motheduc", name]), iv_spec(["educ", name], ["motheduc"])):
-            error = refused(estimated, frame, spec | {"outcome": "hours"}, columns={}, recorded=[])
+            error = refused(estimated, frame, spec | {"outcome": outcome}, recorded=RECORDED)
             assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
             assert "the first stage would show the result that waits for the lock" in error.message
 
@@ -688,6 +692,17 @@ def test_a_control_whose_groups_happen_to_hold_the_outcome_is_no_band_of_it(wool
     firms = wooldridge_data("ceosal2")
     spec = iv_spec(["ceoten", "college", "age"], ["comten"], endogenous="ceoten", outcome="salary")
     assert allowed(firms, spec, "ceoten", {}, [])["n"] == 177
+
+
+def test_a_control_with_hardly_two_rows_alike_or_a_rare_dummy_is_no_band_of_the_outcome():
+    """Of an outcome no two rows share, every group of a control holds values no other does."""
+    rng = np.random.default_rng(4)
+    y, z, noise = rng.normal(size=(3, 60))
+    control = np.append(np.arange(59.0), 58)[rng.permutation(60)]
+    rare = np.isin(np.argsort(np.argsort(y)), (5, 40, 41)) * 1.0
+    frame = pd.DataFrame({"y": y, "x": z + noise, "z": z, "control": control, "rare": rare})
+    for name in ("control", "rare"):
+        assert allowed(frame, iv_spec(["x", name], ["z"], endogenous="x", outcome="y"), "x", {}, [])["n"] == 60
 
 
 def test_what_the_endogenous_regressor_is_built_from_stays_unless_the_data_show_it_is_the_same_variable(mroz):
@@ -787,6 +802,14 @@ def test_clusters_are_counted_against_the_equations_slopes_and_not_the_first_sta
         assert ("weak" in result["firstStage"]) == (len(instruments) == 2)
     two = allowed(mroz.assign(age=mroz.index % 2), iv_spec(["educ"], PARENTS, "cluster"))
     assert two["firstStage"]["f"]["unavailable"].endswith("Here there are 2 clusters and 2 terms.")
+    rng, firm = np.random.default_rng(1), np.arange(200) % 4
+    z = np.where(firm < 2, rng.normal(size=200), 0)
+    of = pd.DataFrame({"x": z + rng.normal(size=200), "z": z, "c": firm == 2, "d": firm == 3, "age": firm}).astype(
+        float
+    )
+    of["y"] = of.x + rng.normal(size=200)
+    enough = allowed(of, iv_spec(["x"], ["z", "c", "d"], "cluster", endogenous="x", outcome="y"), "x", {}, [])
+    assert enough["firstStage"]["f"]["unavailable"].startswith("These terms vary in too few of the clusters")
     error = refused(estimated, frame, iv_spec(["educ", *CONTROLS], PARENTS, "cluster", by="few"))
     assert error.kind == "bad-request" and "few has 3 here and the model has 3." in error.message
 
