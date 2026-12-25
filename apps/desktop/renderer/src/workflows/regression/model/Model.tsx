@@ -14,6 +14,7 @@ import { attempt } from '../../../ui/failure';
 import { clock } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
+import { Cut } from '../../../ui/name';
 import { ExpandView } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Compare } from '../../../shell/history/Compare';
@@ -481,14 +482,16 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
         </>
       }
       actions={
-        <IconButton
-          icon="cols"
-          label={classical ? 'Hide classical SEs' : 'Show classical SEs for comparison'}
-          aria-pressed={classical}
-          onClick={() => {
-            setClassical(!classical);
-          }}
-        />
+        runNow.se !== 'classical' && (
+          <IconButton
+            icon="cols"
+            label={classical ? 'Hide classical SEs' : 'Show classical SEs for comparison'}
+            aria-pressed={classical}
+            onClick={() => {
+              setClassical(!classical);
+            }}
+          />
+        )
       }
       onExpand={
         shown
@@ -827,11 +830,12 @@ function EngineFailureNotice({
               <Tip key={term} label={`Leave ${term} out`}>
                 <Button
                   variant="quiet"
+                  aria-label={`Leave ${term} out`}
                   onClick={() => {
                     onRemove(term);
                   }}
                 >
-                  Leave <span className="nm card-note-name">{term}</span> out
+                  Leave <Cut className="nm card-note-name" name={term} among={failure.terms} /> out
                 </Button>
               </Tip>
             ))}

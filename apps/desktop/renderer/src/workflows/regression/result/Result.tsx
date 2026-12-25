@@ -12,6 +12,7 @@ import { Margin, Teach } from '../../../ui/explain';
 import { attempt } from '../../../ui/failure';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
+import { shortened, type Words } from '../../../ui/name';
 import { ExpandView } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import {
@@ -153,6 +154,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
         size={sizeOf({ coef, helpers, focus, outcome, level: levelName(outcome), focusLevel: levelName(focus), binary: binary.has(focus), gap: shown.gap })}
         rescale={percentTooLarge(helpers, focus)}
         focus={focus}
+        names={[outcome, levelName(outcome), levelName(focus), ...locked.spec.regressors]}
         se={locked.spec.se}
         expected={direction}
         precision={precision}
@@ -202,14 +204,16 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               className="result-table"
               title="Full table"
               actions={
-                <IconButton
-                  icon="cols"
-                  label={classical ? 'Hide classical SEs' : 'Show classical SEs for comparison'}
-                  aria-pressed={classical}
-                  onClick={() => {
-                    setClassical(!classical);
-                  }}
-                />
+                locked.spec.se !== 'classical' && (
+                  <IconButton
+                    icon="cols"
+                    label={classical ? 'Hide classical SEs' : 'Show classical SEs for comparison'}
+                    aria-pressed={classical}
+                    onClick={() => {
+                      setClassical(!classical);
+                    }}
+                  />
+                )
               }
               onExpand={
                 shown
@@ -383,6 +387,35 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   );
 }
 
+/** The most letters a name takes in the reading's line (5.7). */
+const NAME_LETTERS = 24;
+
+/** The line with its long names cut (5.7); a screen reader gets it whole. */
+function ShortNames({ text, names }: { text: string; names: string[] }) {
+  const long = [...new Set(names)].filter((name) => name.length > NAME_LETTERS).sort((a, b) => b.length - a.length);
+  const words = long.reduce<Words>(
+    (parts, name) => parts.flatMap((part) => (typeof part === 'string' ? part.split(name).flatMap((text, i) => (i === 0 ? [text] : [{ name }, text])) : [part])),
+    [text],
+  );
+  if (words.length === 1) return text;
+  return (
+    <>
+      <span className="result-whole">{text}</span>
+      <span aria-hidden="true">
+        {words.map((word, i) =>
+          typeof word === 'string' ? (
+            word
+          ) : (
+            <bdi key={i} className="result-name" title={word.name}>
+              {shortened(word.name, names, NAME_LETTERS)}
+            </bdi>
+          ),
+        )}
+      </span>
+    </>
+  );
+}
+
 /** The one-line reading, then its row of the results table, then what rule 10 did and the expected sign against the found one. */
 function Reading({
   run,
@@ -390,6 +423,7 @@ function Reading({
   size,
   rescale,
   focus,
+  names,
   se,
   expected,
   precision,
@@ -400,6 +434,8 @@ function Reading({
   /** The size's percentage is too large for a number, so the reading names the fix (5.7). */
   rescale: boolean;
   focus: string;
+  /** Every variable the line can name. */
+  names: string[];
   se: Run['spec']['se'];
   expected: NonNullable<Thread['estimand']['expected']>['sign'] | undefined;
   precision: Precision;
@@ -417,12 +453,10 @@ function Reading({
         : verdict.significant
           ? `${p(verdict.p)}${hc3}`
           : `not significant at 5% (${p(verdict.p)}${hc3})`;
+  const line = `${size} · ${significance}${rescale ? `. ${rescaleHint(focus)}` : ''}`;
   return (
     <div className="result-read">
-      <p className="result-headline">
-        {size} · {significance}
-        {rescale && `. ${rescaleHint(focus)}`}
-      </p>
+      <p className="result-headline">{precision === 'display' ? <ShortNames text={line} names={names} /> : line}</p>
       {'unavailable' in verdict && <p className="small muted">{verdict.unavailable}</p>}
       <div className="result-row small">
         <CoefTable run={run} focus={focus} only precision={precision} />
