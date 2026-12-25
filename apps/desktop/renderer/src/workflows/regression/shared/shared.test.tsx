@@ -237,6 +237,9 @@ describe('ResultsTable, one run', () => {
   });
 });
 
+/** What a screen reader hears with a cell beside its text: the reason it is described by. */
+const heard = (cell: Element | null | undefined) => document.getElementById(cell?.getAttribute('aria-describedby') ?? '')?.textContent;
+
 describe('a standard error the data can’t give (section 8)', () => {
   const why = 'The outcome doesn’t vary in the rows that decide it.';
   const mark = 'can’t be given';
@@ -271,6 +274,12 @@ describe('a standard error the data can’t give (section 8)', () => {
     expect(page()).not.toContain(why);
   });
 
+  test('rule 10: an HC3 model has one HC3 column, though the engine gives HC3 beside its own SE too', () => {
+    table({ runs: [run([with3(shownCoef('educ', 0.4321)), with3(noSe('d1'), none)], { seType: 'HC3' })], focus: ['educ'] });
+    expect(cellsOf('educ')).toEqual(['0.432', '0.005', '5.15', '< 0.001', '0.017', '0.037']);
+    expect(cellsOf('d1')).toEqual(['0.027', mark, '', '', '', '']);
+  });
+
   test('before the lock the variable of interest’s SE cell is marked and its reason shows, with nothing else of its result', () => {
     const coefs: CoefView[] = [{ state: 'hidden', term: 'educ', ...none, classicalSe: 0.0072 }, shownCoef('exper', 0.0271)];
     table({ runs: [{ ...hidden('r1'), coefs }], focus: ['educ'] });
@@ -299,6 +308,20 @@ describe('a standard error the data can’t give (section 8)', () => {
     const other = 'This term is almost an exact combination of the others.';
     table({ runs: [run([noSe('d1'), noSe('d2', { unavailable: other }), noSe('d3')])], focus: [null] });
     expect([...document.querySelectorAll('.no-se > p')].map((p) => p.textContent)).toEqual([`d1 and d3: ${why}`, `d2: ${other}`]);
+  });
+
+  test('a screen reader hears a marked cell with its own column’s reason, and no other cell with any', () => {
+    const [own, hc3, classical] = ['There is no HC1 SE.', 'There is no HC3 SE.', 'There is no classical SE.'].map((unavailable) => ({ unavailable })) as [typeof none, typeof none, typeof none];
+    table({ runs: [run([with3(shownCoef('educ', 0.4321)), noSe('d1', { ...own, hc3, classicalSe: classical })])], focus: ['educ'], classical: true });
+    const heardIn = (term: string) => within(screen.getByRole('row', { name: new RegExp(`^${term} `) })).getAllByRole('cell').map(heard);
+    expect(heardIn('d1')).toEqual([undefined, 'd1: There is no HC1 SE.', 'd1: There is no HC3 SE.', 'd1: There is no classical SE.', undefined, undefined, undefined, undefined]);
+    expect(heardIn('educ')).toEqual(Array(8).fill(undefined));
+  });
+
+  test('rule 10: asked for the classical SEs, a classical model shows its one SE column, and its reason once', () => {
+    table({ runs: [run([shownCoef('educ', 0.4321), noSe('d1', { classicalSe: { unavailable: 'The same, in other words.' } })], { seType: 'classical' })], focus: ['educ'], classical: true });
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Term', 'Estimate', 'SE (classical)', 't', 'p', '[95% conf. interval]']);
+    expect([...document.querySelectorAll('.no-se > p')].map((p) => p.textContent)).toEqual([`d1: ${why}`]);
   });
 });
 
@@ -517,6 +540,21 @@ describe('Helpers', () => {
     expect(turn?.slice(1)).toEqual(['24.400', '0.500', '1.000', '3.000', 'can’t be given']);
     expect(marginal?.slice(1)).toEqual(['0.012', 'can’t be given', '', '', '0.800', '3.200']);
     expect(screen.getAllByText(why)).toHaveLength(1);
+  });
+
+  test('a screen reader hears each marked reading with its own reason (section 8)', () => {
+    const view: HelperItem['view'] = {
+      state: 'shown',
+      kind: 'quadratic',
+      form: 'level',
+      at: 17.02,
+      marginal: { estimate: 0.012, unavailable: 'There is no HC1 SE.', hc3: { unavailable: 'There is no HC3 SE.' } },
+      turningPoint: { unavailable: 'There is no turning point.' },
+    };
+    shownHelpers([{ ...quadratic, view }]);
+    const cells = (name: RegExp) => within(screen.getByRole('row', { name })).getAllByRole('cell').map(heard);
+    expect(cells(/^Turning point/)).toEqual(['There is no turning point.', undefined, undefined, undefined, undefined, undefined]);
+    expect(cells(/can’t be given can’t be given/)).toEqual([undefined, 'There is no HC1 SE.', undefined, undefined, 'There is no HC3 SE.']);
   });
 
   test('a reading whose HC3 interval alone can’t be given says why, beside another reading’s own reason (section 8)', () => {

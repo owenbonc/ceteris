@@ -3,13 +3,13 @@
 // formats or to 8 significant digits in the expanded view. A long table scrolls inside itself under its pinned headings,
 // in whole rows.
 import type { CoefView, DiagnoseResult, RunView, TestView } from '@ceteris/contracts';
-import { Fragment, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { Fragment, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Skeleton } from '../../../ui/card';
 import { Teach } from '../../../ui/explain';
 import { formatCount, formatP, formatStat, formatValue } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Table, Td, Th } from '../../../ui/table';
-import { NoSeReasons, decidingP, formats, oncePerSe, pText, seCell, seIn, seName, termLabel, type Precision } from '../shared';
+import { NoSeMark, decidingP, formats, noSeReasons, oncePerSe, pText, seCell, seIn, seName, termLabel, type Precision } from '../shared';
 import { CARDS, DIAGNOSED, TEST_NAMES, verdictsOf, withoutDiagnose, withoutNumbers, type CardId, type Diagnosed, type Diagnostic, type NoNumbers, type Tests } from './cards';
 import { testLead, type Ses } from './notes';
 import { Bar, Scatter } from './plots';
@@ -100,8 +100,8 @@ function WithoutView({ kinds, tests, rest }: { kinds: Diagnostic[]; tests: Tests
 }
 
 /**
- * A diagnostic's statistic under the model's SEs, the classical one beside it and HC3 when it applies; for a test with
- * no numbers, why, in the table's place.
+ * A diagnostic's statistic under the model's SEs, the classical one beside it and HC3 when it applies; its card says
+ * above it why a test has no numbers.
  * figures: numbers the test is built from, each a row of its own under it.
  */
 function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Diagnostic[]; tests: Tests; view: RunView; precision: Precision; figures?: [name: string, value: number][] }) {
@@ -109,47 +109,43 @@ function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Dia
   // Only RESET depends on the SE type; the LM tests and Jarque-Bera need no SEs column.
   const variants = kinds.includes('reset');
   const shown = kinds.flatMap((kind) => answered(tests[kind]).map((test) => ({ name: TEST_NAMES[kind], ...test })));
+  if (shown.length + figures.length === 0) return null;
   return (
-    <section className="check-sec">
-      <Said items={withoutNumbers(kinds, tests)} />
-      {shown.length + figures.length > 0 && (
-        <Table>
-          <thead>
-            <tr>
-              <Th>Test</Th>
-              {variants && <Th>SEs</Th>}
-              <Th num>Statistic</Th>
-              <Th num>p</Th>
+    <Table>
+      <thead>
+        <tr>
+          <Th>Test</Th>
+          {variants && <Th>SEs</Th>}
+          <Th num>Statistic</Th>
+          <Th num>p</Th>
+        </tr>
+      </thead>
+      <tbody>
+        {shown.map((t) => {
+          const rows = oncePerSe([
+            { se: t.test === 'reset' ? seName(view.seType) : '', statistic: t.statistic, p: t.p },
+            ...(t.hc3 ? [{ se: 'HC3', ...t.hc3 }] : []),
+            ...(t.classical ? [{ se: 'classical', ...t.classical }] : []),
+          ]);
+          return rows.map((v, i) => (
+            <tr key={`${t.test}-${v.se}`}>
+              <Td>{i === 0 ? t.name : ''}</Td>
+              {variants && <Td>{v.se}</Td>}
+              <Td num>{written(t, v.statistic, f.stat)}</Td>
+              <Td num>{f.p(v.p)}</Td>
             </tr>
-          </thead>
-          <tbody>
-            {shown.map((t) => {
-              const rows = oncePerSe([
-                { se: t.test === 'reset' ? seName(view.seType) : '', statistic: t.statistic, p: t.p },
-                ...(t.hc3 ? [{ se: 'HC3', ...t.hc3 }] : []),
-                ...(t.classical ? [{ se: 'classical', ...t.classical }] : []),
-              ]);
-              return rows.map((v, i) => (
-                <tr key={`${t.test}-${v.se}`}>
-                  <Td>{i === 0 ? t.name : ''}</Td>
-                  {variants && <Td>{v.se}</Td>}
-                  <Td num>{written(t, v.statistic, f.stat)}</Td>
-                  <Td num>{f.p(v.p)}</Td>
-                </tr>
-              ));
-            })}
-            {figures.map(([name, value]) => (
-              <tr key={name}>
-                <Td>{name}</Td>
-                {variants && <Td />}
-                <Td num>{f.stat(value)}</Td>
-                <Td num />
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      )}
-    </section>
+          ));
+        })}
+        {figures.map(([name, value]) => (
+          <tr key={name}>
+            <Td>{name}</Td>
+            {variants && <Td />}
+            <Td num>{f.stat(value)}</Td>
+            <Td num />
+          </tr>
+        ))}
+      </tbody>
+    </Table>
   );
 }
 
@@ -174,6 +170,7 @@ export function Mlr1({ evidence: { view, tests, diagnose }, precision }: { evide
     <>
       <Lead card="mlr1" tests={tests} view={view} />
       {precision === 'full' && <ExpandedReadings card="mlr1" tests={tests} />}
+      <Said items={withoutNumbers(['reset'], tests)} />
       <TestTable kinds={['reset']} tests={tests} view={view} precision={precision} />
       {precision === 'display' && <ResidualPlot diagnose={diagnose} view={view} label="Scatter of the residuals against the fitted values, with a dashed line at zero." />}
     </>
@@ -274,6 +271,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
 }
 
 export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evidence: Evidence; precision: Precision }) {
+  const id = useId();
   if (!view) return <WithoutView kinds={['breuschPagan', 'white']} tests={tests} rest={precision === 'display' ? withoutPlot(diagnose) : []} />;
   if (!tests.breuschPagan || !tests.white) return <Waiting />;
   const f = formats(precision);
@@ -282,11 +280,15 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
     ...(view.coefs.some((c) => c.hc3) ? [{ se: 'HC3', of: (c: CoefView) => c.hc3 && seIn(c.hc3) }] : []),
     { se: 'classical', of: (c: CoefView) => c.classicalSe },
   ]);
+  const { reasons, whyOf } = noSeReasons(id, view.coefs.map((c) => ({ name: termLabel(c.term), ses: columns.map(({ of }) => of(c)) })));
   return (
     <>
       <Lead card="mlr5" tests={tests} view={view} />
       {precision === 'full' && <ExpandedReadings card="mlr5" tests={tests} />}
-      <div className="check-tables">
+      {/* A short table takes no focus of its own, so with reasons under it the part that scrolls does. */}
+      <div className="check-tables" {...(reasons && { tabIndex: 0, role: 'group', 'aria-label': 'Tests and standard errors' })}>
+        {/* Across both columns, so a long reason never runs over what is under the tests. */}
+        <Said items={withoutNumbers(['breuschPagan', 'white'], tests)} />
         <div className="duo check-mlr5">
           <div className="stack">
             <TestTable kinds={['breuschPagan', 'white']} tests={tests} view={view} precision={precision} />
@@ -296,7 +298,7 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
           </div>
           <section className="check-sec shrink">
             <h3 className="check-lab">Standard errors</h3>
-            <RowScroll>
+            <RowScroll beside={diagnose}>
               <Table>
                 <thead>
                   <tr>
@@ -315,7 +317,7 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
                       {columns.map(({ se, of }) => {
                         const value = of(c);
                         return (
-                          <Td key={se} num>
+                          <Td key={se} num aria-describedby={whyOf(value)}>
                             {value !== undefined && seCell(value, f.value)}
                           </Td>
                         );
@@ -328,7 +330,7 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
           </section>
         </div>
         {/* Under both columns, so a long reason never takes the table's room. */}
-        <NoSeReasons rows={view.coefs.map((c) => ({ name: termLabel(c.term), ses: columns.map(({ of }) => of(c)) }))} />
+        {reasons}
       </div>
       {precision === 'display' && (
         <ResidualPlot
@@ -349,6 +351,7 @@ export function Mlr6({ evidence: { view, tests, diagnose }, precision }: { evide
     <>
       <Lead card="mlr6" tests={tests} view={view} />
       {precision === 'full' && <ExpandedReadings card="mlr6" tests={tests} />}
+      <Said items={withoutNumbers(['jarqueBera'], tests)} />
       <TestTable
         kinds={['jarqueBera']}
         tests={tests}
@@ -391,6 +394,7 @@ function flagged(diagnose: DiagnoseResult): number[] {
 const rowLabel = (diagnose: DiagnoseResult, i: number) => `row ${formatCount((diagnose.rows[i] ?? 0) + 1)}`;
 
 export function Influence({ evidence: { diagnose }, precision }: { evidence: Evidence; precision: Precision }) {
+  const whyId = useId();
   if (!diagnose) return <Waiting />;
   if (diagnose.state === 'failed') return <Said items={withoutDiagnose(DIAGNOSED.influence, diagnose)} />;
   const f = formats(precision);
@@ -434,18 +438,23 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
                 </tr>
               </thead>
               <tbody>
-                {shown.map((i) => (
-                  <tr key={i}>
-                    <Td>{rowLabel(diagnose, i)}</Td>
-                    <Td num>{f.value(diagnose.leverage[i] ?? NaN)}</Td>
-                    <Td num>{f.value(diagnose.cooks[i] ?? NaN)}</Td>
-                    <Td num>{diagnose.studentized[i] === null ? <span className="sr-said">can’t be stated</span> : f.value(diagnose.studentized[i] ?? NaN)}</Td>
-                  </tr>
-                ))}
+                {shown.map((i) => {
+                  const studentized = diagnose.studentized[i];
+                  return (
+                    <tr key={i}>
+                      <Td>{rowLabel(diagnose, i)}</Td>
+                      <Td num>{f.value(diagnose.leverage[i] ?? NaN)}</Td>
+                      <Td num>{f.value(diagnose.cooks[i] ?? NaN)}</Td>
+                      <Td num aria-describedby={studentized === null ? whyId : undefined}>
+                        {studentized === null ? <NoSeMark /> : f.value(studentized ?? NaN)}
+                      </Td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </Table>
           </RowScroll>
-          {shown.some((i) => diagnose.studentized[i] === null) && <p className="small muted">{diagnose.noStudentized}</p>}
+          {shown.some((i) => diagnose.studentized[i] === null) && <p id={whyId} className="small muted">{diagnose.noStudentized}</p>}
         </section>
       )}
       <p className="small muted">Once the model is locked, Robustness can show the estimate without these points beside the main result. They stay in the main model.</p>
@@ -453,21 +462,25 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
   );
 }
 
+/** As laid out, not as drawn: the expanded view opens scaled down, and its boundingClientRect with it. */
+const heightOf = (part: Element | null) => (part ? parseFloat(getComputedStyle(part).height) || 0 : 0);
+
 /**
  * A table's scrolling box, cut to its header and the whole rows that fit and snapping to them, so no row shows cut in
- * half (C11). It refits when the panel or the table changes size.
+ * half (C11). It refits when the panel, the table or what is beside it changes.
+ * beside: what shares the panel with the table and can arrive after it, changing the room left.
  */
-function RowScroll({ children }: { children: ReactNode }) {
+function RowScroll({ beside, children }: { beside?: unknown; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box) return;
     const fit = () => {
       box.style.maxHeight = '';
-      const head = box.querySelector('thead')?.getBoundingClientRect().height ?? 0;
+      const head = heightOf(box.querySelector('thead'));
       let used = head;
       for (const row of box.querySelectorAll('tbody tr')) {
-        const height = row.getBoundingClientRect().height;
+        const height = heightOf(row);
         if (used + height > box.clientHeight) break;
         used += height;
       }
@@ -480,7 +493,7 @@ function RowScroll({ children }: { children: ReactNode }) {
     const table = box.querySelector('table');
     if (table) observer.observe(table);
     return () => { observer.disconnect(); };
-  }, []);
+  }, [beside]);
   return (
     <div ref={ref} className="scroll scroll-rows">
       {children}

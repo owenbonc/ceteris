@@ -20,19 +20,32 @@ export const seCell = (se: Se, draw: (se: number) => ReactNode): ReactNode => (t
 const NAMED = 3;
 const few = (names: string[]) => (names.length <= NAMED + 1 ? listed(names) : `${names.slice(0, NAMED).join(', ')} and ${formatCount(names.length - NAMED)} more`);
 
-/** Each reason once, after the rows it is about. ses: the SE columns the table shows of a row. */
-export function NoSeReasons({ rows }: { rows: { name: string; ses: (Se | undefined)[] }[] }) {
+/** The aria-describedby of a cell marked for want of an SE: its reason, the one drawn with the id `${id}-n`, n its place in whys. */
+export const describedBy =
+  (id: string, whys: string[]) =>
+  (se: Se | undefined): string | undefined => {
+    const at = typeof se === 'object' ? whys.indexOf(se.unavailable) : -1;
+    return at < 0 ? undefined : `${id}-${String(at)}`;
+  };
+
+/**
+ * Each reason once, after the rows it is about, and what links a marked cell to its own. id: unique in the page; ses:
+ * the SE columns the table shows of a row.
+ */
+export function noSeReasons(id: string, rows: { name: string; ses: (Se | undefined)[] }[]): { reasons: ReactNode; whyOf: ReturnType<typeof describedBy> } {
   const reasons = new Map<string, Set<string>>();
   for (const { name, ses } of rows)
     for (const se of ses) if (typeof se === 'object') reasons.set(se.unavailable, (reasons.get(se.unavailable) ?? new Set()).add(name));
-  if (reasons.size === 0) return null;
-  return (
-    <div className="no-se">
-      {[...reasons].map(([why, names]) => (
-        <p key={why} className="small muted">
-          {few([...names])}: {why}
-        </p>
-      ))}
-    </div>
-  );
+  return {
+    whyOf: describedBy(id, [...reasons.keys()]),
+    reasons: reasons.size > 0 && (
+      <div className="no-se">
+        {[...reasons].map(([why, names], i) => (
+          <p key={why} id={`${id}-${String(i)}`} className="small muted">
+            {few([...names])}: {why}
+          </p>
+        ))}
+      </div>
+    ),
+  };
 }
