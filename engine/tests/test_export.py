@@ -339,8 +339,8 @@ def test_the_script_says_why_a_coefficient_has_no_se_and_carries_on(tmp_path, sm
 
 
 def test_the_script_says_why_a_test_the_app_refuses_is_missing_and_carries_on(tmp_path):
-    """Restrictions that repeat or cancel, a weight too close to zero, a value whose F no number holds, and residuals
-    whose fourth powers none does."""
+    """Restrictions that repeat or cancel, a weight too close to zero, and a value whose F no number holds. Residuals
+    whose fourth powers none does refuse nothing."""
     f = Fixture(tmp_path)
     a, b, errors = np.random.default_rng(1).normal(size=(3, 80))
     frame = pd.DataFrame({"a": a, "b": b, "y": a + b + errors, "huge": (a + errors) * 1e90})
@@ -381,7 +381,7 @@ def test_the_script_says_why_a_test_the_app_refuses_is_missing_and_carries_on(tm
         first.count("restrictions: A weight or value here has more than 15 significant digits, or lies too close") == 1
     )
     assert first.count("joint: statistic ") == 1
-    assert "jarqueBera: The answer holds a number too large, too close to zero or undefined to state. Rescale" in second
+    assert "jarqueBera: statistic " in second
     assert not re.search(r"\b(nan|inf)\b", first + second)
 
 
