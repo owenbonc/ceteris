@@ -5,6 +5,7 @@ export { EstimatorChip, estimatorLabel, type PanelChoice } from './EstimatorChip
 export { DataChanged } from './DataChanged';
 export { CoefTable, Num, ResultsTable, formats, pText, rowsLostLine, seReason, testsUnderWideTable, type Precision, type CoefTableProps, type ResultsTableProps } from './ResultsTable';
 export { SeChip, seChoiceLabel, type ClusterColumns, type SeChoice } from './SeChip';
+export { Division, FirstStageCard, ReducedFormCard, Weak } from './Stages';
 export { Formula, TestBuilder, TestList, type TestBuilderProps, type TestItem, type TestListProps } from './tests';
 export { Helpers, atText, gapBetween, perPercent, perStep, type AtRequest, type HelperItem, type HelpersProps } from './helpers';
 export { atDummyValues, helperRequests } from './helperRequests';

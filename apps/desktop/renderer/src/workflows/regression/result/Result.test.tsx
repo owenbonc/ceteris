@@ -5,7 +5,7 @@ import { draftOf } from '@ceteris/project';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { MAIN, fakeBridge, hash, page, ready, secrets, setUp, show, state, type Kit } from './fake.test-util';
+import { MAIN, REDUCED, fakeBridge, hash, page, ready, secrets, setUp, show, state, type Kit } from './fake.test-util';
 
 vi.mock('@ceteris/engine-bridge', (original) => fakeBridge(original as never));
 
@@ -366,5 +366,77 @@ describe('Result', () => {
       await userEvent.setup().click(screen.getByRole('button', { name: 'Show classical SEs for comparison' }));
       expect(screen.getAllByText(`educ: ${why}`)).toHaveLength(1);
     });
+  });
+});
+
+describe('a 2SLS model (P2.3)', () => {
+  async function lockedOn(instruments: string[]) {
+    const threadId = await ready(kit);
+    const { run } = await kit.store.actions.estimate(threadId, { ...draftOf(MAIN), regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous: 'educ', instruments } });
+    const before = showResult(threadId);
+    await settle();
+    // Rule 5: nothing of the reduced form before the lock.
+    expect(page()).not.toMatch(/0\.717|81\.81|Reduced form/);
+    expect((await kit.store.actions.runView(run.id)).reducedForm).toBeUndefined();
+    await act(() => kit.store.actions.lock(threadId, run.id, []));
+    before.unmount();
+    showResult(threadId);
+    await screen.findByRole('region', { name: /^First stage/ });
+  }
+  const card = (name: RegExp) => screen.getByRole('region', { name });
+  const terms = (name: RegExp) => within(within(card(name)).getAllByRole('table')[0] as HTMLElement).getAllByRole('rowheader').map((th) => th.textContent);
+
+  test('the line that names the model names its instruments and 2SLS; the first stage and the reduced form follow the table, the instruments first', async () => {
+    await lockedOn(['tenure', 'female']);
+    expect(screen.getByTitle('lwage on educ, exper · instruments: tenure, female')).toBeTruthy();
+    expect([...document.querySelectorAll('.result-spec .chip')].map((c) => c.textContent).slice(0, 2)).toEqual(['2SLS', 'HC1']);
+    expect(screen.getAllByRole('region').map((r) => r.querySelector('h3')?.textContent).filter((t) => t?.includes('F = '))).toEqual(['First stage · F = 49.53', `Reduced form · F = ${String(REDUCED.f)}`]);
+    for (const name of [/^First stage/, /^Reduced form/]) {
+      expect(terms(name)).toEqual(['tenure', 'female', 'exper', 'constant']);
+      expect(within(card(name)).getAllByRole('columnheader').map((th) => th.textContent).slice(0, 6)).toEqual(['Term', 'Estimate', 'SE (HC1)', 't', 'p', '[95% conf. interval]']);
+    }
+    const first = card(/^First stage/).textContent;
+    expect(first).toContain('Do the instruments move educ? tenure and female together');
+    expect(first).toContain('HC1F(2, 522) = 49.53');
+    expect(first).toContain('classicalF(2, 522) = 55.41');
+    expect(first).toContain('Partial R-squared0.2076');
+    expect(page()).not.toContain('With one instrument');
+    expect(page()).not.toContain('Weak instruments');
+  });
+
+  test('with one instrument a line gives the division, in the numbers the cards show', async () => {
+    await lockedOn(['tenure']);
+    expect(page()).toContain('With one instrument, 2SLS is the reduced form divided by the first stage: 0.717 ÷ 0.268 = −0.123');
+    expect(card(/^First stage/).textContent).toContain('Does the instrument move educ? tenure');
+  });
+
+  test('each card starts open and folds from its header by keyboard, its F still in it', async () => {
+    await lockedOn(['tenure', 'female']);
+    const fold = within(card(/^Reduced form/)).getByRole('button', { name: /^Hide Reduced form/ });
+    expect(fold.getAttribute('aria-expanded')).toBe('true');
+    fold.focus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => { expect(within(card(/^Reduced form/)).queryByRole('table')).toBeNull(); });
+    expect(card(/^Reduced form/).textContent).toBe('Reduced form · F = 81.81');
+    await userEvent.keyboard(' ');
+    expect(within(card(/^Reduced form/)).getByRole('table')).toBeTruthy();
+  });
+
+  test('under an F of 10 the reading opens with the warning; an F the data can’t give has its reason, and no warning', async () => {
+    state.firstF = 4.95;
+    await lockedOn(['tenure']);
+    expect(document.querySelector('.result-read')?.textContent).toMatch(/^Weak instruments by the rule of thumb of 10: the estimate leans toward OLS’s/);
+    cleanup();
+    state.firstF = 'The F can’t be given here.';
+    await lockedOn(['tenure']);
+    expect(document.querySelector('.result-read')?.textContent).not.toContain('Weak');
+    expect(card(/^First stage/).textContent).toMatch(/^First stageDoes|The F can’t be given here\./);
+    expect(card(/^First stage/).querySelector('h3')?.textContent).toBe('First stage');
+  });
+
+  test('Detailed says whose effect it is', async () => {
+    state.explanations = 'detailed';
+    await lockedOn(['tenure']);
+    expect(page()).toContain('With instruments, the effect is the one for the units whose educ the instruments move.');
   });
 });

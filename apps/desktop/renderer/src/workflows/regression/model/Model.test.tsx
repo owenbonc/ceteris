@@ -1777,6 +1777,13 @@ describe('instruments (P2.3)', () => {
     };
     await screen.findAllByText('0.027');
     hiddenNow();
+    // The first stage has no outcome in it, so it shows, in two columns until it is expanded.
+    const first = screen.getByRole('region', { name: 'First stage · F = 49.53' });
+    expect(within(first).getAllByRole('columnheader').map((th) => th.textContent)).toEqual(['Term', 'Estimate', 'SE (HC1)', 'SEs', 'Statistic', 'p']);
+    expect(screen.queryByRole('region', { name: /^Reduced form/ })).toBeNull();
+    await userEvent.click(within(first).getByRole('button', { name: 'Expand' }));
+    expect(within(await screen.findByRole('dialog', { name: 'First stage' })).getByRole('columnheader', { name: '[95% conf. interval]' })).toBeTruthy();
+    hiddenNow();
     expect((await store.actions.runView(runId)).reducedForm).toBeUndefined();
   });
 

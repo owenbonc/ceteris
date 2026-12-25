@@ -221,12 +221,14 @@ export type CoefTableProps = {
   unit?: string | null;
   /** Only the variable of interest's row, under the headings: Result's line under its reading (5.7). */
   only?: boolean;
+  /** Only the estimates and their SEs, in a card too narrow for every column. */
+  brief?: boolean;
   classical?: boolean;
   precision?: Precision;
 };
 
 /** The coefficients under their headings, the interval as two columns under one heading (section 10). */
-export function CoefTable({ run, focus, unit = null, only = false, classical = false, precision }: CoefTableProps) {
+export function CoefTable({ run, focus, unit = null, only = false, brief = false, classical = false, precision }: CoefTableProps) {
   const f = formats(precision);
   const small = hc3Column(run);
   const showClassical = classical && run.seType !== 'classical';
@@ -240,7 +242,7 @@ export function CoefTable({ run, focus, unit = null, only = false, classical = f
     { head: seHead(run) },
     ...(small ? [{ head: 'SE (HC3)' }] : []),
     ...(showClassical ? [{ head: 'SE (classical)' }] : []),
-    ...(small
+    ...(brief ? [] : small
       ? [{ head: `p (${seName(run.seType)})` }, { head: 'p (HC3)' }, { head: '[95% conf. interval, HC3]', span: 2 }]
       : [{ head: 't' }, { head: 'p' }, { head: '[95% conf. interval]', span: 2 }]),
   ];
@@ -262,9 +264,7 @@ export function CoefTable({ run, focus, unit = null, only = false, classical = f
     const cells: ReactNode[] = [
       coef.state !== 'hidden' ? num(coef.estimate, f.value) : waiting,
       ...ses.map((x) => x !== undefined && seCell(x, (n) => num(n, f.value))),
-      ...(small ? [num(own?.p, f.p), num(hc3?.p, f.p)] : [num(own?.t, f.stat), num(own?.p, f.p)]),
-      num(ci?.[0], f.value),
-      num(ci?.[1], f.value),
+      ...(brief ? [] : [...(small ? [num(own?.p, f.p), num(hc3?.p, f.p)] : [num(own?.t, f.stat), num(own?.p, f.p)]), num(ci?.[0], f.value), num(ci?.[1], f.value)]),
     ];
     return (
       <tr key={coef.term} className={isFocus ? 'res-focus' : undefined} aria-describedby={shown ? undefined : waitsId}>

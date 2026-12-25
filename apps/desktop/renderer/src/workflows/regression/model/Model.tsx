@@ -26,6 +26,7 @@ import {
   atDummyValues,
   CardNote,
   EstimatorChip,
+  FirstStageCard,
   Helpers,
   ResultsTable,
   SeChip,
@@ -952,6 +953,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
               )}
               <div className="model-side">
                 <History threadId={thread.id} current={run.id} reopened={reopened === run.id} compared={compared} onCompare={setCompared} onStart={startFrom} />
+                {shown && run.spec.estimator.kind === '2sls' && (
+                  <FirstStageCard run={shown} endogenous={run.spec.estimator.endogenous} instruments={run.spec.estimator.instruments} classical={classical} brief />
+                )}
                 {testsCard}
               </div>
             </div>
