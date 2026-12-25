@@ -25,7 +25,7 @@ async function shoot(name: string) {
 
 const press = (name: string) => page.getByRole('button', { name, exact: true }).click();
 async function add(name: string) {
-  await page.getByRole('button', { name: `${name}. Enter adds it to the equation` }).focus();
+  await page.getByRole('button', { name: `${name}. Enter adds it to the equation`, exact: true }).focus();
   await page.keyboard.press('Enter');
 }
 const item = (term: string) => page.locator('.tl-item').filter({ hasText: `Is ${term} different from 0?` });
