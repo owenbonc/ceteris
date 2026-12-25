@@ -419,9 +419,9 @@ test('two dummy sets named alike read apart on their chips, and Leave … out cu
   });
 });
 
-/** Of each table in Check's panel, its rows shown whole and its rows cut. */
-const rowsShown = () =>
-  page.evaluate<number[][]>(`[...document.querySelectorAll('.check-peek .scroll-rows')].map((box) => {
+/** Of each table in Check's panel, or in its expanded card, its rows shown whole and its rows cut. */
+const rowsShown = (within = '.check-peek') =>
+  page.evaluate<number[][]>(`[...document.querySelectorAll('${within} .scroll-rows')].map((box) => {
     const port = box.getBoundingClientRect();
     const top = box.querySelector('thead th').getBoundingClientRect().bottom;
     const rows = [...box.querySelectorAll('tbody tr')].map((tr) => tr.getBoundingClientRect());
@@ -548,6 +548,7 @@ test('at 200% zoom Result’s tables stay in their cards, its terms in place, an
   await expect(page.locator('.ds-vartable tbody tr').first()).toBeVisible();
   expect.soft(await beyond('.ds-vars .ds-scroll', 'Width'), 'Data’s variables').toBeLessThanOrEqual(0);
   expect.soft((await page.getByRole('textbox', { name: /^Where is this data from/ }).boundingBox())?.width, 'the source').toBeGreaterThan(250);
+  await page.locator('.ds-vars').evaluate((el: { scrollIntoView: () => void }) => { el.scrollIntoView(); });
   await expect.soft(page.getByRole('group', { name: 'Variables', exact: true }).getByRole('textbox', { name: /^Description of/ }).first()).toBeInViewport({ ratio: 1 });
 
   await page.getByRole('button', { name: 'Next: Clean', exact: true }).click();
@@ -565,6 +566,7 @@ test('at 200% zoom an expanded Check card never cuts anything off', async () => 
     await page.locator('.check-peek').getByRole('button', { name: /^Expand/ }).click({ timeout: 60_000 });
     await expect(page.locator('.check-x-body')).toBeVisible();
     expect.soft(await beyond('.check-x .xcard-body', 'Height'), name).toBeLessThanOrEqual(0);
+    for (const [whole] of await rowsShown('.check-x')) expect.soft(whole, `${name}: whole rows`).toBeGreaterThan(0);
     await page.locator('.check-x').getByRole('button', { name: 'Close' }).click();
     await expect(page.locator('.check-x')).toHaveCount(0);
     await page.locator('.check-peek').getByRole('button', { name: 'Close' }).click();

@@ -432,6 +432,7 @@ th > .su-name {
     flex: none;
     height: 360px;
   }
+  .ds-vartable,
   .ds-vartable :is(thead, tbody) {
     display: block;
   }

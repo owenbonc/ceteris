@@ -201,7 +201,7 @@
   min-height: calc-size(max-content, min(size, 6rem));
 }
 .peek-main > .check-tables,
-.check-x-body > :is(.check-tables, .check-two) {
+.check-x-body > .check-tables {
   min-height: calc-size(max-content, min(size, 8rem));
 }
 /* MLR.3's two tables: the longer gives way first, down to a few lines, and only then the shorter. */
@@ -457,6 +457,20 @@
 .check-two > .shrink {
   max-height: 100%;
   min-height: 0;
+}
+
+/* At 200% zoom the window is this narrow: the tables stack, each with a few rows in view. */
+@media (max-width: 800px) {
+  .check-x-body > .check-two {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    flex: none;
+  }
+  .check-two > .shrink {
+    flex: none;
+    max-height: 240px;
+  }
 }
 
 /* formulas show their components (5.12) */
