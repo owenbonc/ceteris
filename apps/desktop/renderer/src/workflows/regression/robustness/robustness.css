@@ -6,7 +6,7 @@
   flex-direction: column;
 }
 /* What couldn't be added, said under the table, never squeezes it: the step scrolls instead (5.8). */
-.rob-card:has(> :is(.rob-refused, .notice)) {
+.rob-card:has(.rob-refused, > .notice) {
   flex: none;
 }
 /* With the notes under it (ui.css) the step is short, so the step scrolls and the table shows whole. */
@@ -114,8 +114,10 @@
 .rob-empty {
   padding: var(--space-4) 0;
 }
-.rob-refused {
+.rob-refusals {
   flex: none;
+}
+.rob-refused {
   padding: var(--space-2) 18px;
   border-top: 1px solid var(--line-soft);
   overflow-wrap: anywhere;

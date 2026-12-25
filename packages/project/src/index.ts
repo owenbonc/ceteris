@@ -569,6 +569,7 @@ export function pickDataset(project: Project, { threadId, dataset, now }: { thre
 export function editEstimand(project: Project, { threadId, estimand, now }: { threadId: string; estimand: Estimand; now: string }): Change {
   const thread = threadOf(project, threadId);
   const before = thread.estimand;
+  if (sameValue(before, estimand)) return unchanged(project);
   const fixed =
     !sameRef(before.outcome, estimand.outcome) ||
     !sameRef(before.focus, estimand.focus) ||

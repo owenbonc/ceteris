@@ -364,6 +364,126 @@ describe('Robustness', () => {
     expect(new Set(looks().map((e) => e.runId)).size).toBe(6);
   });
 
+  async function pickEarlier(run = /^Run 1/) {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Add row' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^A run from History/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: run }));
+  }
+  const refusals = () => screen.queryAllByText(/Couldn’t add/).map((line) => /Couldn’t add ([^:]*)/.exec(line.textContent)?.[1]);
+  const adding = () => screen.queryByRole('row', { name: 'Adding a row' });
+
+  test('a run picked from History whose look can’t be logged once the user has left raises no notice, and is named with Retry when they are back', async () => {
+    const { threadId, main, earlier } = await locked();
+    const step = await filled(threadId, 5);
+    const fail = vi.spyOn(kit.store.actions, 'fail');
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    state.looking = promise;
+    state.logs = () => { throw new Error('disk full'); };
+    await pickEarlier();
+    step.unmount();
+    resolve(undefined);
+    await settle();
+    await settle();
+    expect(fail).not.toHaveBeenCalled();
+    expect(promotions().filter((e) => e.runId === earlier)).toEqual([]);
+
+    state.logs = () => undefined;
+    await filled(threadId, 5);
+    expect(screen.getByText(/Couldn’t add Without tenure/).textContent).toContain('disk full');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry Without tenure' }));
+    await rowsIn(6);
+    expect(rowText(/^Without tenure/)).toContain('−0.123');
+    expect(screen.queryByText(/Couldn’t add/)).toBeNull();
+    // Still the user's own row, which the report's label counts.
+    expect(promotions().filter((e) => e.runId === earlier)).toEqual([expect.objectContaining({ lockedRunId: main })]);
+    expect(promotions().filter((e) => e.runId === earlier)).toEqual([expect.not.objectContaining({ standard: true })]);
+  });
+
+  test('a run picked from History that fails on the step is named there with Retry, with no notice above the step', async () => {
+    const { threadId } = await locked();
+    await filled(threadId, 5);
+    const fail = vi.spyOn(kit.store.actions, 'fail');
+    state.logs = () => { throw new Error('disk full'); };
+    await pickEarlier();
+    await waitFor(() => {
+      expect(screen.getByText(/Couldn’t add Without tenure/).textContent).toContain('disk full');
+    });
+    expect(rowNames()).toHaveLength(6);
+    expect(fail).not.toHaveBeenCalled();
+  });
+
+  test('each run that couldn’t be added has one line, however often it was asked for, which goes once the run is added elsewhere', async () => {
+    const threadId = await ready(kit);
+    for (const regressors of [['educ', 'exper'], ['educ', 'tenure']]) await kit.store.actions.estimate(threadId, { ...MAIN, regressors });
+    const main = (await kit.store.actions.estimate(threadId, MAIN)).run.id;
+    await kit.store.actions.lock(threadId, main, []);
+    await filled(threadId, 5);
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    state.looking = promise;
+    state.logs = () => { throw new Error('disk full'); };
+    await pickEarlier();
+    await pickEarlier();
+    await pickEarlier(/^Run 2/);
+    resolve(undefined);
+    await waitFor(() => { expect(refusals()).toEqual(['Without tenure', 'Without exper']); });
+    expect(screen.getByText(/Couldn’t add Without exper/).closest('[aria-live="polite"]')).toBeTruthy();
+
+    state.logs = () => undefined;
+    const earlier = state.written?.runs[0]?.id ?? '';
+    await act(() => kit.store.actions.promote(threadId, main, earlier));
+    await rowsIn(6);
+    expect(refusals()).toEqual(['Without exper']);
+  });
+
+  test('Retry of one run that couldn’t be added leaves the other’s line, and a run on other data is named so', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'exper'] });
+    await kit.store.actions.changeClean(hash, () => [{ id: 'f1', enabled: true, kind: 'filter', params: { column: 'female', op: '==', value: 1 } }]);
+    await kit.store.actions.estimate(threadId, MAIN);
+    await kit.store.actions.changeClean(hash, () => []);
+    const main = (await kit.store.actions.estimate(threadId, MAIN)).run.id;
+    await kit.store.actions.lock(threadId, main, []);
+    await filled(threadId, 5);
+    state.logs = () => { throw new Error('disk full'); };
+    await pickEarlier();
+    await waitFor(() => { expect(refusals()).toHaveLength(1); });
+    await pickEarlier(/^Run 2/);
+    await waitFor(() => { expect(refusals()).toEqual(['Without tenure', 'Clean changed']); });
+    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Retry Without tenure' }).disabled).toBe(false); });
+    state.logs = () => undefined;
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry Without tenure' }));
+    await rowsIn(6);
+    expect(refusals()).toEqual(['Clean changed']);
+  });
+
+  test('a standard row that couldn’t be logged loses its line once the user adds its run from History', async () => {
+    const { threadId } = await locked();
+    let fails = 1;
+    state.logs = () => { if (fails-- > 0) throw new Error('disk full'); };
+    await filled(threadId, 4);
+    const [refusal] = refusals();
+    expect(refusals()).toHaveLength(1);
+    await pickEarlier(new RegExp(`^Run \\d+: ${refusal ?? ''}`));
+    await rowsIn(5);
+    expect(refusals()).toEqual([]);
+  });
+
+  test('back on the step while a picked run is still being added, it says so and then why it couldn’t be', async () => {
+    const { threadId } = await locked();
+    const step = await filled(threadId, 5);
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    state.looking = promise;
+    state.logs = () => { throw new Error('disk full'); };
+    await pickEarlier();
+    step.unmount();
+    showRobustness(threadId);
+    await waitFor(() => { expect(adding()).toBeTruthy(); });
+    resolve(undefined);
+    await waitFor(() => { expect(refusals()).toEqual(['Without tenure']); });
+    expect(adding()).toBeNull();
+  });
+
   /** Closes the project, then opens it again as saved. */
   async function reopen(closing: Promise<void>) {
     await act(() => closing);
@@ -395,6 +515,21 @@ describe('Robustness', () => {
     await waitFor(() => { expect(asked).toHaveBeenCalledOnce(); });
     await reopen(kit.store.actions.closeProject());
     await filled(threadId, 5);
+  });
+
+  test('a picked run still being added when the project closes neither reads as refused nor keeps the reopened step waiting', async () => {
+    const { threadId } = await locked();
+    await filled(threadId, 5);
+    const { promise, reject } = Promise.withResolvers<never>();
+    vi.spyOn(kit.store.actions, 'promote').mockReturnValueOnce(promise);
+    await pickEarlier();
+    await reopen(kit.store.actions.closeProject());
+    const step = await filled(threadId, 5);
+    reject(new Error('The project was closed.'));
+    await settle();
+    step.unmount();
+    await filled(threadId, 5);
+    expect(refusals()).toEqual([]);
   });
 
   test('a row the data can’t test doesn’t hold and is counted in the line; it has no interval, and its reason is under the table (section 8)', async () => {

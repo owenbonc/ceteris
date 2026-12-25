@@ -64,9 +64,10 @@ export const actions = {
   setSettings: vi.fn(() => Promise.resolve()),
   newEstimand: vi.fn(() => Promise.resolve()),
   askOnAnotherDataset: vi.fn(() => Promise.resolve()),
-  editEstimand: vi.fn((threadId: string, estimand: Estimand) =>
+  editEstimand: vi.fn((threadId: string, edit: Partial<Estimand> | ((now: Estimand) => Partial<Estimand>)) =>
     run(() => {
-      const change = domain.editEstimand(current(), { threadId, estimand, now: new Date().toISOString() });
+      const { estimand } = domain.threadOf(current(), threadId);
+      const change = domain.editEstimand(current(), { threadId, estimand: { ...estimand, ...(typeof edit === 'function' ? edit(estimand) : edit) }, now: new Date().toISOString() });
       update(change.project, change.entries);
     }),
   ),
