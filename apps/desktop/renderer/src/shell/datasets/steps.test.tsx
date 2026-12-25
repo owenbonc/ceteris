@@ -15,8 +15,9 @@ const store = vi.hoisted(() => ({
   actions: {
     setColumnType: vi.fn(() => Promise.resolve()),
     setColumnRecipe: vi.fn(() => Promise.resolve()),
+    setPanel: vi.fn((_dataset: string, _panel: { unit: string; time: string | null } | null) => Promise.resolve()),
     changeClean: vi.fn((_dataset: string, _update: (clean: CleanBlock[]) => CleanBlock[]) => Promise.resolve()),
-    reach: vi.fn(() => Promise.resolve()),
+    reach: vi.fn((_route: { screen: string; dataset: string; step: string }) => Promise.resolve()),
     navigate: vi.fn(),
     setSource: vi.fn(() => Promise.resolve()),
     describeColumn: vi.fn(() => Promise.resolve()),
@@ -56,9 +57,9 @@ const hash = 'a'.repeat(64);
 const WAGE = ['wage', 'lwage', 'educ'];
 let columns = WAGE;
 // What the stand-in engine answers beside its defaults: a health report, how many categories each column has, a grid's
-// first row, some columns' statistics, and the columns Clean leaves as numbers.
+// first row, some columns' statistics, the columns Clean leaves as numbers, and the panel it suggests and counts.
 const healthy = { missing: [], codes: [], duplicates: { count: 0, rows: [], handled: false }, constant: [], created: [], repeats: { count: 0, rows: [], handled: false } };
-const said = { health: null as unknown, categories: 0, text: [] as string[], unanswered: [] as string[], faults: (_type: string, _payload: Record<string, unknown>) => false, rows: 3, held: [] as string[], row: null as number[] | null, stats: {} as Record<string, object>, cleaned: [] as string[] };
+const said = { health: null as unknown, categories: 0, text: [] as string[], unanswered: [] as string[], faults: (_type: string, _payload: Record<string, unknown>) => false, rows: 3, held: [] as string[], pair: null as { unit: string; time: string } | null, shape: null as unknown, row: null as number[] | null, stats: {} as Record<string, object>, cleaned: [] as string[] };
 
 function answer(type: string, payload: Record<string, unknown>): unknown {
   const key = { dataset: hash, pipeline: 'b'.repeat(64), recipes: 'c'.repeat(64) };
@@ -76,6 +77,10 @@ function answer(type: string, payload: Record<string, unknown>): unknown {
       const positions = (payload.positions as number[] | undefined) ?? [0, 1, 2];
       return { total: positions.length, positions, values: positions.map((p) => values[p]) };
     }
+    case 'suggestPanel':
+      return said.pair;
+    case 'panelShape':
+      return said.shape;
     case 'healthCheck':
       return said.health ?? { ...healthy, duplicates: { ...healthy.duplicates } };
     case 'summarize': {
@@ -146,9 +151,11 @@ beforeEach(() => {
   said.faults = () => false;
   said.rows = 3;
   said.held = [];
+  said.pair = null;
+  said.shape = null;
   columns = WAGE;
   for (const action of Object.values(store.actions)) action.mockReset();
-  for (const action of [store.actions.setColumnType, store.actions.setColumnRecipe, store.actions.changeClean, store.actions.reach, store.actions.setSource, store.actions.describeColumn, store.actions.newEstimand, store.actions.retireTip, store.actions.setSettings]) {
+  for (const action of [store.actions.setPanel, store.actions.setColumnType, store.actions.setColumnRecipe, store.actions.changeClean, store.actions.reach, store.actions.setSource, store.actions.describeColumn, store.actions.newEstimand, store.actions.retireTip, store.actions.setSettings]) {
     action.mockImplementation(() => Promise.resolve());
   }
 });
@@ -304,7 +311,7 @@ describe('Data', () => {
     datasets.push({ meta: other, clean: [], terms: [], overlap: [{ with: hash, share: null, reverse: null }], recipeHistory: [], panel: null });
     show(<Data dataset={hash} />);
     expect((await screen.findByText('wage1.csv')).getAttribute('title')).toBe('wage1.csv');
-    expect(screen.getByRole('status').textContent).toContain('the 1 column they share can’t tell rows apart');
+    expect(screen.getAllByRole('status').map((said) => said.textContent).join()).toContain('the 1 column they share can’t tell rows apart');
   });
 
   test('a chosen log or built-from column keeps its whole name in the picker’s tooltip, for when the Type column cuts it short', async () => {
@@ -975,5 +982,107 @@ describe('Summary', () => {
     const view = await screen.findByRole('dialog');
     expect(view.textContent).toContain('1.0000000 to 2.0000000');
     expect(view.textContent).toContain('0.66666667');
+  });
+});
+
+describe('Rows are: the panel line on Data (P2.2)', () => {
+  const none = { count: 0, rows: [] };
+  const balanced = { units: 545, rowsPerUnit: [8, 8, 8], noUnit: none, periods: { count: 8, balanced: true, repeats: none, noTime: none } };
+  /** WAGEPAN's columns, declared as a panel or not. */
+  const wagepan = (panel: { unit: string; time: string | null } | null, clean: CleanBlock[] = []) => {
+    columns = ['nr', 'year', 'educ'];
+    open(clean);
+    const [dataset] = store.session?.project.datasets ?? [];
+    if (dataset) dataset.panel = panel;
+  };
+  const line = () => screen.getByText('Rows are').parentElement?.textContent ?? '';
+  const pick = async (user: ReturnType<typeof userEvent.setup>, picker: string, choice: string) => {
+    await user.click(screen.getByRole('combobox', { name: picker }));
+    await user.click(await screen.findByRole('option', { name: choice }));
+  };
+  const UNIT = 'Unit: the person, firm or country each row belongs to';
+  const TIME = 'Time: the period of each row';
+
+  test('names the pair the engine suggests, sets nothing by itself, and declares it on a press', async () => {
+    const user = userEvent.setup();
+    said.pair = { unit: 'nr', time: 'year' };
+    wagepan(null);
+    show(<Data dataset={hash} />);
+    expect(await screen.findByRole('button', { name: 'Set as panel' })).toBeTruthy();
+    expect(line()).toContain('nr and year together identify every row');
+    expect(store.actions.setPanel).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Set as panel' }));
+    expect(store.actions.setPanel).toHaveBeenCalledExactlyOnceWith(hash, { unit: 'nr', time: 'year' });
+  });
+
+  test('declares nothing before a unit is chosen, and keeps a time chosen first', async () => {
+    const user = userEvent.setup();
+    wagepan(null);
+    show(<Data dataset={hash} />);
+    await pick(user, 'Rows are', 'the same units over time');
+    await pick(user, TIME, 'year');
+    expect(store.actions.setPanel).not.toHaveBeenCalled();
+    await pick(user, UNIT, 'nr');
+    expect(store.actions.setPanel).toHaveBeenCalledExactlyOnceWith(hash, { unit: 'nr', time: 'year' });
+  });
+
+  test('changes and removes a declaration, and says why the engine refused a time', async () => {
+    const user = userEvent.setup();
+    said.shape = balanced;
+    wagepan({ unit: 'nr', time: 'year' });
+    show(<Data dataset={hash} />);
+    expect(await screen.findByText('545 units · 8 periods · balanced')).toBeTruthy();
+    await pick(user, TIME, 'none');
+    expect(store.actions.setPanel).toHaveBeenLastCalledWith(hash, { unit: 'nr', time: null });
+    store.actions.setPanel.mockRejectedValueOnce(new Error('educ can’t be the time column.'));
+    await pick(user, TIME, 'educ');
+    expect((await screen.findByRole('alert')).textContent).toBe('educ can’t be the time column.');
+    await pick(user, 'Rows are', 'one per unit');
+    expect(store.actions.setPanel).toHaveBeenLastCalledWith(hash, null);
+  });
+
+  test('an unbalanced panel shows its fewest, average and most rows per unit', async () => {
+    said.shape = { ...balanced, rowsPerUnit: [3, 7.4403, 8], periods: { ...balanced.periods, balanced: false } };
+    wagepan({ unit: 'nr', time: 'year' });
+    show(<Data dataset={hash} />);
+    expect(await screen.findByText('545 units · 8 periods · unbalanced')).toBeTruthy();
+    const table = screen.getByRole('columnheader', { name: 'Rows per unit' }).closest('table') ?? document.body;
+    expect([...table.querySelectorAll('tbody tr > *')].map((cell) => cell.textContent)).toEqual(['nr', '3', '7.4', '8']);
+  });
+
+  test('counts the rows that repeat a unit and period under their names now, says nothing of balance, and opens them in Clean', async () => {
+    const user = userEvent.setup();
+    said.shape = { ...balanced, noUnit: { count: 1, rows: [4] }, periods: { ...balanced.periods, balanced: false, repeats: { count: 12, rows: [0] }, noTime: { count: 3, rows: [1] } } };
+    said.health = { ...healthy, missing: [{ column: 'educ', count: 1, rows: [0], handled: false }], repeats: { count: 12, rows: [0, 1], handled: false } };
+    wagepan({ unit: 'nr', time: 'year' }, [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'nr', to: 'person' } }]);
+    show(<Data dataset={hash} />);
+    expect(await screen.findByText('545 units · 8 periods')).toBeTruthy();
+    expect(screen.queryByRole('columnheader', { name: 'Rows per unit' })).toBeNull();
+    const text = document.body.textContent;
+    expect(text).toContain('12 rows repeat a person and year. Fixed and random effects wait until each person has one row a year.');
+    expect(text).toContain('3 rows have no year, so they can’t be checked for repeats.');
+    expect(text).toContain('1 row has no person. Fixed and random effects leave it out.');
+    await user.click(screen.getByRole('button', { name: 'See them in Clean' }));
+    expect(store.actions.reach).toHaveBeenLastCalledWith({ screen: 'dataset', dataset: hash, step: 'clean' });
+    cleanup();
+    render(
+      <PlaceContext.Provider value={`project/dataset/${hash}/clean`}>
+        <Clean dataset={hash} />
+      </PlaceContext.Provider>,
+    );
+    const finding = await screen.findByRole('button', { name: /^12 rows repeat/ });
+    expect(finding.textContent).toContain('12 rows repeat an nr and year · one row expected for each');
+    expect(finding.getAttribute('aria-current')).toBe('true');
+    expect(finding.closest('li')?.querySelectorAll('button')).toHaveLength(1);
+  });
+
+  test('Summary says which columns never change within the unit, never of the unit itself', async () => {
+    said.stats = { nr: { unitConstant: true }, educ: { unitConstant: true }, year: { unitConstant: false } };
+    wagepan({ unit: 'nr', time: 'year' });
+    show(<Summary dataset={hash} />);
+    expect(await screen.findByText('never changes within nr')).toBeTruthy();
+    expect(screen.getAllByText(/never changes within/)).toHaveLength(1);
+    expect(screen.getByText('never changes within nr').closest('td')?.textContent).toBe('educnever changes within nr');
+    expect(store.requests.find((r) => r.type === 'summarize' && 'unit' in r.payload)?.payload.unit).toBe('nr');
   });
 });

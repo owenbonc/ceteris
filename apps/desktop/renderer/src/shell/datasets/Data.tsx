@@ -1,5 +1,5 @@
 // Data (5.1): the loaded dataset, its source line, each column's type and description, its row overlap with the
-// project's other datasets, and the rows as loaded. Types come from the project, never from the engine's re-inference.
+// project's other datasets, whether its rows are a panel (P2.2), and the rows as loaded. Types come from the project, never from the engine's re-inference.
 import type { ColumnKind, ColumnMeta, Dataset } from '@ceteris/contracts';
 import { columnName, sameValue } from '@ceteris/project';
 import { useState } from 'react';
@@ -16,6 +16,7 @@ import { Table, Td, Th } from '../../ui/table';
 import { isNumberKind, overlapLines, pastTarget, typeOptions, type OverlapLine } from './logic';
 import { useAsLoaded, usePipeline, useRequest } from './requests';
 import { BUILT_KINDS, draftOf, inputCount, recipeOf, type BuiltDraft } from './builtFrom';
+import { RowsAre } from './RowsAre';
 import { RowsGrid } from './RowsGrid';
 import { TryAgain } from './TryAgain';
 import { EngineWait } from '../EngineWait';
@@ -80,6 +81,7 @@ export function Data({ dataset: hash }: { dataset: string }) {
             </div>
           )}
           <SourceLine hash={hash} source={meta.source ?? ''} />
+          <RowsAre key={hash} dataset={dataset} />
           <Variables dataset={dataset} counts={counts} heldKinds={loaded.data ? heldKinds : null} />
         </Card>
         <Card
