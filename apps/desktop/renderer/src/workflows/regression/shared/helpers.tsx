@@ -8,6 +8,7 @@ import { Teach } from '../../../ui/explain';
 import { TextField } from '../../../ui/fields';
 import { formatCount, formatPercent, formatValue } from '../../../ui/format';
 import { Icon } from '../../../ui/icons';
+import { Sentence } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
 import { NoSeMark, describedBy, seCell, seIn } from './noSe';
 import { formats, type Precision } from './ResultsTable';
@@ -70,6 +71,8 @@ export function Helpers({ helpers, seType, binary, level, precision = 'display',
     if (view.state !== 'shown') continue;
     const key = JSON.stringify(request);
     const step = stepOf(request.term, binary.has(request.term));
+    const names = [request.term, level(request.term), ...('by' in request ? [request.by] : []), ...(view.kind === 'gap' ? [view.of, view.at] : [])];
+    const say = (text: string) => <Sentence text={text} names={names} />;
     // A sentence may start with "One more", never with a capitalised variable name.
     const lead = step.replace(/^one more/, 'One more');
     // With the term logged, the engine reads a square's or an interaction's effect per 1% of it (5.5).
@@ -80,7 +83,7 @@ export function Helpers({ helpers, seType, binary, level, precision = 'display',
           key: `${key}:turn`,
           name: (
             <>
-              Turning point of {request.term}
+              {say(`Turning point of ${request.term}`)}
               {'sharePast' in view && <span className="muted"> · {formatPercent(view.sharePast)} of rows past it</span>}
             </>
           ),
@@ -88,18 +91,13 @@ export function Helpers({ helpers, seType, binary, level, precision = 'display',
         },
         {
           key,
-          name: (
-            <>
-              Effect of {effectOf} at {request.term} = {atText(view.at, f.value)}
-              {request.at === undefined && ' (its mean)'}
-            </>
-          ),
+          name: say(`Effect of ${effectOf} at ${request.term} = ${atText(view.at, f.value)}${request.at === undefined ? ' (its mean)' : ''}`),
           x: view.marginal,
           at: onAt && <AtField request={request} x={request.term} value={view.at} onAt={onAt} />,
         },
       );
       if (view.marginal.exact)
-        readings.push({ key: `${key}:exact`, name: `${lead} at ${request.term} = ${atText(view.at, f.value)}${request.at === undefined ? ' (its mean)' : ''}: exact % change`, x: view.marginal.exact, percent: true });
+        readings.push({ key: `${key}:exact`, name: say(`${lead} at ${request.term} = ${atText(view.at, f.value)}${request.at === undefined ? ' (its mean)' : ''}: exact % change`), x: view.marginal.exact, percent: true });
       teach.push({
         key,
         text: (
@@ -111,7 +109,7 @@ export function Helpers({ helpers, seType, binary, level, precision = 'display',
       });
     }
     if (view.kind === 'gap') {
-      readings.push({ key, name: `Gap ${gapBetween(view.of)}, at ${stepOf(view.at, true)}`, x: view.effect });
+      readings.push({ key, name: say(`Gap ${gapBetween(view.of)}, at ${stepOf(view.at, true)}`), x: view.effect });
       teach.push({
         key,
         text: `The coefficient of ${request.term} is how much the gap ${gapBetween(view.of)} differs between ${view.at}’s two groups, in the outcome’s own units: the difference between two percentage gaps is not one percentage.`,
@@ -120,16 +118,17 @@ export function Helpers({ helpers, seType, binary, level, precision = 'display',
     if (view.kind === 'logs' && request.kind === 'logs') {
       readings.push({
         key,
-        name:
+        name: say(
           view.form === 'log-level'
             ? `${lead}: % change in the outcome`
             : view.form === 'log-log'
               ? `Elasticity of the outcome to ${request.term}`
               : `1% more ${level(request.term)}: change in the outcome`,
+        ),
         x: view.effect,
         percent: view.form === 'log-level',
       });
-      if (view.exact) readings.push({ key: `${key}:exact`, name: `${lead}: exact % change`, x: view.exact, percent: true });
+      if (view.exact) readings.push({ key: `${key}:exact`, name: say(`${lead}: exact % change`), x: view.exact, percent: true });
       teach.push({
         key,
         text:
@@ -144,18 +143,13 @@ export function Helpers({ helpers, seType, binary, level, precision = 'display',
       view.effects.forEach((e, i) => {
         readings.push({
           key: `${key}:${String(e.at)}`,
-          name: (
-            <>
-              Effect of {effectOf} at {request.by} = {atText(e.at, f.value)}
-              {request.at === undefined && ' (its mean)'}
-            </>
-          ),
+          name: say(`Effect of ${effectOf} at ${request.by} = ${atText(e.at, f.value)}${request.at === undefined ? ' (its mean)' : ''}`),
           x: e,
           // Read at one value, it can be read at another; a 0/1 variable is read at both of its values, with nothing to pick.
           at: view.effects.length === 1 && i === 0 && onAt && <AtField request={request} x={request.by} value={e.at} onAt={onAt} />,
         });
         if (e.exact)
-          readings.push({ key: `${key}:${String(e.at)}:exact`, name: `${lead} at ${request.by} = ${atText(e.at, f.value)}${request.at === undefined ? ' (its mean)' : ''}: exact % change`, x: e.exact, percent: true });
+          readings.push({ key: `${key}:${String(e.at)}:exact`, name: say(`${lead} at ${request.by} = ${atText(e.at, f.value)}${request.at === undefined ? ' (its mean)' : ''}: exact % change`), x: e.exact, percent: true });
       });
       teach.push({
         key,

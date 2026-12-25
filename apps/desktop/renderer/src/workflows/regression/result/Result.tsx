@@ -12,7 +12,7 @@ import { Margin, Teach } from '../../../ui/explain';
 import { attempt } from '../../../ui/failure';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
-import { shortened, type Words } from '../../../ui/name';
+import { Sentence, isRightToLeft, shortened, wordsWith } from '../../../ui/name';
 import { ExpandView } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import {
@@ -395,12 +395,9 @@ const NAME_LETTERS = 24;
 
 /** The line with its long names cut (5.7); a screen reader gets it whole. */
 function ShortNames({ text, names }: { text: string; names: string[] }) {
-  const long = [...new Set(names)].filter((name) => name.length > NAME_LETTERS).sort((a, b) => b.length - a.length);
-  const words = long.reduce<Words>(
-    (parts, name) => parts.flatMap((part) => (typeof part === 'string' ? part.split(name).flatMap((text, i) => (i === 0 ? [text] : [{ name }, text])) : [part])),
-    [text],
-  );
-  if (words.length === 1) return text;
+  const long = (name: string) => name.length > NAME_LETTERS;
+  if (!names.some((name) => long(name) && text.includes(name))) return <Sentence text={text} names={names} />;
+  const words = wordsWith(text, names.filter((name) => long(name) || isRightToLeft(name)));
   return (
     <>
       <span className="result-whole">{text}</span>
@@ -459,7 +456,7 @@ function Reading({
   const line = `${size} · ${significance}${rescale ? `. ${rescaleHint(focus)}` : ''}`;
   return (
     <div className="result-read">
-      <p className="result-headline">{precision === 'display' ? <ShortNames text={line} names={names} /> : line}</p>
+      <p className="result-headline">{precision === 'display' ? <ShortNames text={line} names={names} /> : <Sentence text={line} names={names} />}</p>
       {'unavailable' in verdict && <p className="small muted">{verdict.unavailable}</p>}
       <div className="result-row small">
         <CoefTable run={run} focus={focus} only precision={precision} />

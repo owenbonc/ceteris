@@ -119,6 +119,32 @@ describe('Result', () => {
     expect(page()).not.toContain('borderline');
   });
 
+  test('5.5: with a square and a cube of the variable of interest, the reading is its coefficient, where it is 0', async () => {
+    const threadId = await ready(kit);
+    const power = (power: 2 | 3) => ({ id: `p${String(power)}`, name: `educ${String(power)}`, kind: 'power' as const, inputs: ['educ'] as [string], params: { power } });
+    await kit.store.actions.changeTerms(hash, () => [power(2), power(3)]);
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: [...MAIN.regressors, 'educ2', 'educ3'] });
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('+0.432 lwage per one more educ at educ = 0 · p = 0.032');
+    });
+    expect(state.asked.filter((a) => a.type === 'helper').map((a) => a.payload.helper)).not.toContainEqual(expect.objectContaining({ term: 'educ' }));
+  });
+
+  test('a right-to-left name in the reading is isolated, so the numbers around it keep their order', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'educ', to: 'عمر' } }]);
+    state.focus = 'عمر';
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['عمر', 'exper', 'tenure'] });
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    await waitFor(() => {
+      expect(document.querySelector('.result-headline')?.textContent).toContain('per one more عمر · p = 0.032');
+    });
+    expect(document.querySelector('.result-headline bdi')?.textContent).toBe('عمر');
+  });
+
   test('P2.1: a percentage too large for a number reads in log points, and names the rescale that fixes it', async () => {
     state.percentTooLarge = true;
     const { threadId } = await locked();
