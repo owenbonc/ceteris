@@ -275,7 +275,7 @@
 .peek-cols .duo {
   grid-template-columns: minmax(0, 1fr);
 }
-/* 5.6: MLR.5's tables and reasons scroll as one, so the plot stays put. */
+/* 5.6: MLR.5's tables and reasons, and MLR.2's rows, questions and verdict, scroll as one, so the plot or diagram stays put. */
 .check-tables {
   display: flex;
   flex-direction: column;

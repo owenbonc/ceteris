@@ -356,6 +356,14 @@ describe('Robustness', () => {
     const row = /^SE: classical/;
     expect([cell(row, 'p'), cell(row, 'HC3 SE'), cell(row, 'HC3 p'), cell(row, 'Holds')]).toEqual(['0.029', 'can’t be given', '', 'Holds']);
     expect(screen.getAllByText(`SE: classical: ${why}`)).toHaveLength(1);
+    // A screen reader hears the reason with the marked cell, in the card and expanded, each with its own copy.
+    const heard = (within_: HTMLElement) => {
+      const marked = [...within_.querySelectorAll('[aria-describedby]')].filter((cell) => cell.textContent === 'can’t be given');
+      return marked.map((cell) => [...within_.querySelectorAll('.no-se > p')].find((p) => p.id === cell.getAttribute('aria-describedby'))?.textContent);
+    };
+    expect(heard(document.body)).toEqual([`SE: classical: ${why}`]);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Expand' }));
+    expect(heard(await screen.findByRole('dialog'))).toEqual([`SE: classical: ${why}`]);
   });
 
   test('the axis reaches the main estimate’s line when its own interval can’t be given and no row’s reaches it (section 8)', async () => {

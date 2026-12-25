@@ -3,7 +3,7 @@
 // user adds runs from History. Every row comes in through actions.promote, which logs its look, so it shows at once.
 import type { Dataset, ModelSpec, Project, Run, RunView, Thread, VariableRef } from '@ceteris/contracts';
 import { builtFrom, datasetColumns, frameOf, termNames, variableName } from '@ceteris/project';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { actions, engine, onProjectClosed, plainMessage, useSession } from '../../../state';
 import { Button } from '../../../ui/buttons';
 import { Card, Notice, Skeleton, StepBody } from '../../../ui/card';
@@ -15,7 +15,7 @@ import { Icon } from '../../../ui/icons';
 import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
-import { NoSeReasons, formats, listed, robustnessSummary, seCell, seIn, rowName, type Precision, type RobustnessSummary, type ShownCoef } from '../shared';
+import { formats, listed, noSeReasons, robustnessSummary, seCell, seIn, rowName, type Precision, type RobustnessSummary, type ShownCoef } from '../shared';
 import { LockedBar, NoLockedModel, focusIn, seOf } from '../result/locked';
 import { automaticRows, leftOut, type Alternative } from './alternatives';
 import { debatableControls, groupingColumn } from '../check';
@@ -131,8 +131,6 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const ready = main.coef !== null && rows.every((row) => row.coef !== null);
   const summary = main.coef && ready ? robustnessSummary({ coef: main.coef, se: locked.spec.se }, rows.flatMap(({ coef, run }) => (coef ? [{ coef, se: run.spec.se }] : []))) : null;
 
-  const reasons = <NoSeReasons rows={[main, ...rows].map(({ label, coef }) => ({ name: label, ses: coef ? [seIn(coef), coef.hc3 && seIn(coef.hc3)] : [] }))} />;
-
   const focus = focusIn(project, thread, dataset, locked) ?? '';
   const { clean, terms: recipes } = frameOf(project, dataset, locked);
   const built = datasetColumns(dataset, clean);
@@ -222,7 +220,6 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
             )}
             <div className="rob-scroll">
               <RowsTable main={main} rows={rows} holds={summary?.holds} adding={pending > 0} />
-              {reasons}
             </div>
             {influence.state === 'failed' && (
               <Notice
@@ -305,7 +302,6 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
           </p>
         )}
         <RowsTable main={main} rows={rows} holds={summary?.holds} adding={false} precision="full" />
-        {reasons}
       </ExpandView>
     </>
   );
@@ -313,10 +309,14 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
 
 /**
  * The main result first, then each row: what differs, its SE type, then the estimate, SE, p and interval under that
- * type, and HC3's SE and p in their own columns wherever rule 10 puts them.
+ * type, and HC3's SE and p in their own columns wherever rule 10 puts them. Why the data can't give an SE is under it.
  */
 function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: Row[]; holds: RobustnessSummary['holds']; adding: boolean; precision?: Precision }) {
   const f = formats(precision);
+  const { reasons, whyOf } = noSeReasons(
+    useId(),
+    [main, ...rows].map(({ label, coef }) => ({ name: label, ses: coef ? [seIn(coef), coef.hc3 && seIn(coef.hc3)] : [] })),
+  );
   const coefs = [main, ...rows].flatMap((row) => (row.coef ? [row.coef] : []));
   const intervals = coefs.flatMap((c) => ('unavailable' in c ? [] : [c.ci]));
   // The main estimate's line is drawn even when its own interval can't be given.
@@ -341,13 +341,13 @@ function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: 
         </th>
         <Td>{seOf(row.run.spec)}</Td>
         <Td num>{coef && f.value(coef.estimate)}</Td>
-        <Td num>{coef && seCell(seIn(coef), f.value)}</Td>
+        <Td num aria-describedby={whyOf(coef ? seIn(coef) : undefined)}>{coef && seCell(seIn(coef), f.value)}</Td>
         <Td num>{own && f.p(own.p)}</Td>
         <Td num>{own && f.value(own.ci[0])}</Td>
         <Td num>{own && f.value(own.ci[1])}</Td>
         {hc3 && (
           <>
-            <Td num>{coef?.hc3 && seCell(seIn(coef.hc3), f.value)}</Td>
+            <Td num aria-describedby={whyOf(coef?.hc3 && seIn(coef.hc3))}>{coef?.hc3 && seCell(seIn(coef.hc3), f.value)}</Td>
             <Td num>{small && f.p(small.p)}</Td>
           </>
         )}
@@ -366,67 +366,70 @@ function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: 
     );
   };
   return (
-    <Table className="rob-table">
-      <thead>
-        <tr>
-          <Th scope="col">What differs</Th>
-          <Th scope="col">SE type</Th>
-          <Th scope="col" num>
-            Estimate
-          </Th>
-          <Th scope="col" num>
-            SE
-          </Th>
-          <Th scope="col" num>
-            p
-          </Th>
-          <Th scope="col" colSpan={2} num>
-            [95% conf. interval]
-          </Th>
-          {hc3 && (
-            <>
-              <Th scope="col" num>
-                HC3 SE
-              </Th>
-              <Th scope="col" num>
-                HC3 p
-              </Th>
-            </>
-          )}
-          <Th scope="col" num>
-            n
-          </Th>
-          <Th scope="col">Holds</Th>
-          <Th scope="col" className="rob-plot">
-            Estimate and 95% interval
-            {intervals.length > 0 && (
-              <span className="rob-ticks tn">
-                <span>{f.value(domain[0])}</span>
-                <span>{f.value(domain[1])}</span>
-              </span>
-            )}
-          </Th>
-        </tr>
-      </thead>
-      <tbody>
-        {line(main, undefined)}
-        {rows.map((row, i) => line(row, holds?.[i]))}
-        {adding && (
-          <tr aria-label="Adding a row">
-            <td colSpan={columns}>
-              <Skeleton width="60%" height={14} />
-            </td>
-          </tr>
-        )}
-        {rows.length === 0 && !adding && (
+    <>
+      <Table className="rob-table">
+        <thead>
           <tr>
-            <td colSpan={columns} className="rob-empty small muted">
-              No alternatives yet. Add row adds a run from History.
-            </td>
+            <Th scope="col">What differs</Th>
+            <Th scope="col">SE type</Th>
+            <Th scope="col" num>
+              Estimate
+            </Th>
+            <Th scope="col" num>
+              SE
+            </Th>
+            <Th scope="col" num>
+              p
+            </Th>
+            <Th scope="col" colSpan={2} num>
+              [95% conf. interval]
+            </Th>
+            {hc3 && (
+              <>
+                <Th scope="col" num>
+                  HC3 SE
+                </Th>
+                <Th scope="col" num>
+                  HC3 p
+                </Th>
+              </>
+            )}
+            <Th scope="col" num>
+              n
+            </Th>
+            <Th scope="col">Holds</Th>
+            <Th scope="col" className="rob-plot">
+              Estimate and 95% interval
+              {intervals.length > 0 && (
+                <span className="rob-ticks tn">
+                  <span>{f.value(domain[0])}</span>
+                  <span>{f.value(domain[1])}</span>
+                </span>
+              )}
+            </Th>
           </tr>
-        )}
-      </tbody>
-    </Table>
+        </thead>
+        <tbody>
+          {line(main, undefined)}
+          {rows.map((row, i) => line(row, holds?.[i]))}
+          {adding && (
+            <tr aria-label="Adding a row">
+              <td colSpan={columns}>
+                <Skeleton width="60%" height={14} />
+              </td>
+            </tr>
+          )}
+          {rows.length === 0 && !adding && (
+            <tr>
+              <td colSpan={columns} className="rob-empty small muted">
+                No alternatives yet. Add row adds a run from History.
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </Table>
+      {reasons}
+    </>
   );
 }
 

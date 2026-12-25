@@ -92,7 +92,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
             ? { term, estimate: s.estimate, se: own?.se ?? 0.0074, classicalSe: 0.0072, t: s.t, p: own?.p ?? s.p, ci: own?.ci ?? s.ci }
             : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037] }),
           ownSignificant,
-          ...(!(term === 'educ' && small3) && { conclusion: { significant, borderline: significant !== ownSignificant } }),
+          ...(!(payload.smallSample === true && term === 'educ' && small3) && { conclusion: { significant, borderline: significant !== ownSignificant } }),
           ...(payload.smallSample === true && { hc3: term === 'educ' && small3 ? { unavailable: small3 } : HC3 }),
         };
       });
@@ -661,18 +661,35 @@ describe('Report', () => {
     expect([mark('classical'), mark('HC0'), mark('HC2')]).toEqual(['Holds', 'Holds', 'Doesn’t hold']);
   });
 
-  test('a row under another SE type is marked by its own p though the data can’t give HC3’s, and the report says why it can’t (5.8, section 8)', async () => {
+  test.each([
+    // A row under another SE type is judged by its own p, so why HC3 has none explains nothing on it.
+    ['a row its own SEs judge', { classical: 'no HC3 SE here' }, ['Holds', 'Holds'], []],
+    ['the locked result', { HC1: 'no HC3 SE here' }, ['', ''], ['Main result (locked): no HC3 SE here']],
+  ])('with no HC3 column, the robustness table says why HC3’s SE can’t be given only where it keeps a row from being tested: %s (5.8)', async (_, without, marks, reasons) => {
     small = true;
-    const why = 'There is no HC3 SE, because one row decides this coefficient alone.';
-    noHc3 = { classical: why, HC2: why };
+    noHc3 = without;
     const threadId = await ready();
     const main = await run(threadId, ['educ', 'exper']);
     await store.actions.lock(threadId, main, []);
-    for (const se of ['classical', 'HC2'] as const) await store.actions.promote(threadId, main, await run(threadId, ['educ', 'exper'], main, se));
+    for (const se of ['classical', 'HC0'] as const) await store.actions.promote(threadId, main, await run(threadId, ['educ', 'exper'], main, se));
     await report(threadId);
-    const section = within(screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement);
-    expect(section.getAllByRole('row').slice(2).map((r) => r.querySelector('td:last-child')?.textContent)).toEqual(['Holds', 'Doesn’t hold']);
-    expect(section.getByText(new RegExp(why)).textContent).toBe(`Run 2: SE: classical and Run 3: SE: HC2: ${why}`);
+    const section = screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement;
+    expect(within(section).getAllByRole('row').slice(2).map((r) => r.querySelector('td:last-child')?.textContent)).toEqual(marks);
+    expect([...section.querySelectorAll('.no-se > p')].map((p) => p.textContent)).toEqual(reasons);
+  });
+
+  test('a robustness row HC3 judges, but whose HC3 SE the data can’t give, can’t be tested and says why (5.8)', async () => {
+    small = true;
+    const threadId = await ready();
+    const main = await run(threadId, ['educ', 'exper']);
+    await store.actions.lock(threadId, main, []);
+    noHc3 = { HC1: 'no HC3 SE here' };
+    const other = await run(threadId, ['educ'], main);
+    await store.actions.promote(threadId, main, other);
+    await report(threadId);
+    const section = screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement;
+    expect(within(section).getAllByRole('row').at(-1)?.querySelector('td:last-child')?.textContent).toBe('Can’t be tested');
+    expect([...section.querySelectorAll('.no-se > p')].map((p) => p.textContent)).toEqual(['Run 2: Without exper: no HC3 SE here']);
   });
 
   test('an estimate of exactly 0 is reported as zero beside the sign expected', async () => {
@@ -752,6 +769,8 @@ describe('Report', () => {
     const row = within(section).getByRole('row', { name: /SE: classical/ });
     expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual(['classical', '0.111', 'can’t be given', '', '', '', '525', 'Can’t be tested']);
     expect(within(section).getAllByText(new RegExp(why)).map((p) => p.textContent)).toEqual([`Run 3: SE: classical: ${why}`]);
+    // A screen reader hears it with the marked cell.
+    expect(within(row).getAllByRole('cell').map((c) => document.getElementById(c.getAttribute('aria-describedby') ?? '')?.textContent ?? '')).toEqual(['', '', `Run 3: SE: classical: ${why}`, '', '', '', '', '']);
     expect(page()).not.toMatch(/undefined|NaN/);
   });
 
