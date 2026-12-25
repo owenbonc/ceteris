@@ -2069,6 +2069,18 @@ describe('instruments (P2.3)', () => {
     expect(within(refusal).getAllByRole('button').map((b) => b.getAttribute('aria-label')).filter((label) => label?.endsWith(' out'))).toEqual(['Take female out', 'Take tenure out']);
   });
 
+  test('the file’s one period dummy stands in the tray under its own name, and opens its own details', async () => {
+    columns = PANEL.filter((c) => c.name !== 'd82');
+    constantWithin = [];
+    const threadId = await ready();
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    show(threadId);
+    await waitFor(() => { expect(inTray('d81')).toBeTruthy(); });
+    expect(within(tray()).getAllByRole('button', { name: /^year/ })).toHaveLength(1);
+    await userEvent.click(inTray('d81'));
+    expect(await screen.findByRole('dialog', { name: 'd81, details' })).toBeTruthy();
+  });
+
   test('a set of dummies is never in the equation and among the instruments at once, whichever takes the rest of it', async () => {
     columns = PANEL;
     constantWithin = [];
