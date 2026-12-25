@@ -590,7 +590,7 @@ const seLabel = (spec: ModelSpec) => (spec.se === 'cluster' ? `clustered by ${sp
 type ModelKey = Pick<Run, 'threadId' | 'spec' | 'pipelineHash' | 'recipeHash'>;
 
 /** Same outcome, terms as a set, rows left out and SE type. */
-const sameSpec = (a: ModelSpec, b: ModelSpec): boolean =>
+export const sameSpec = (a: ModelSpec, b: ModelSpec): boolean =>
   a.outcome === b.outcome && asSet(a.regressors) === asSet(b.regressors) && asSet(a.excludeRows) === asSet(b.excludeRows) && seLabel(a) === seLabel(b);
 
 /** Run identity (5.10): an existing run of the same model under the same SE type. */
@@ -600,8 +600,8 @@ export function findRun(project: Project, key: ModelKey): Run | undefined {
 
 /**
  * The runs the log has and the project doesn't, no save after them having gone through (5.11), but for a model estimated
- * again since. Its snapshots went with it, so a later run of the same spec is that model; one whose estimand was lost too
- * is estimated again under a new one.
+ * again since. Its snapshots went with it, so any later run of the same spec counts, on the data as it then was; one
+ * whose estimand was lost too is estimated again under a new one.
  */
 export function lostRuns(project: Project, log: LogEntry[]): Set<string> {
   const held = new Set(project.runs.map((r) => r.id));
@@ -891,7 +891,7 @@ export function promote(
   };
 }
 
-/** The rows the app couldn't add under lockedRunId, each once with its latest reason (5.8). */
+/** The rows the app couldn't add under lockedRunId, added since or not, each once with its latest reason (5.8). */
 export function refusedRows(log: LogEntry[], threadId: string, lockedRunId: string): { spec: ModelSpec; reason: string }[] {
   const refused = log.flatMap((e) => (e.type === 'rowRefused' && e.threadId === threadId && e.lockedRunId === lockedRunId ? [{ spec: e.spec, reason: e.reason }] : []));
   return refused.filter(({ spec }, i) => !refused.slice(i + 1).some((later) => sameValue(later.spec, spec)));

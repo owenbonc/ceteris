@@ -1544,6 +1544,17 @@ describe('closing and quitting', () => {
     expect(await invoke('groups:list')).toEqual([{ ...group, projects: ['p1'] }]);
   });
 
+  it('never lists a new project whose dataset couldn’t be written, even when its folder can’t go (5.11)', async () => {
+    const project = createProject({ id: 'p1', name: 'wage1', track: 'data-first', now: at(0) });
+    writesFail(path.join(userData, 'working', 'p1', 'data', hash, 'wage1.csv'));
+    vi.mocked(rm).mockImplementation((target, options) => (String(target).endsWith('.tmp') ? fs.rm(target, options) : Promise.reject(new Error('busy'))));
+    await expect(invoke('project:create', { project, groupId: null, data: { hash, name: 'wage1.csv', bytes: csv } })).rejects.toThrow(/^the disk is full$/);
+    vi.mocked(rm).mockImplementation(fs.rm);
+    main = handlers();
+    expect(await invoke('project:recoverable')).toEqual([]);
+    expect(await invoke('project:recent')).toEqual([]);
+  });
+
   it('opens nothing when a new project or a restored one can’t be listed, so either can be tried again', async () => {
     const created = createProject({ id: 'p1', name: 'Untitled', track: 'question-first', now: at(0) });
     let freeDisk = writesFail(list());

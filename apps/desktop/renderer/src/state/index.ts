@@ -182,6 +182,8 @@ const attempts = new WeakMap<Error, string>();
 /** An error worded anew carries the attempt of its cause. */
 const attemptOf = (error: unknown): string | undefined => (error instanceof Error ? (attempts.get(error) ?? attemptOf(error.cause)) : undefined);
 
+/** The attempt at an alternative to a locked model: a notice about its refusal goes once either is through. */
+const alternative = (lockedId: string, spec: ModelSpec): string => `alternative ${lockedId} ${JSON.stringify(spec)}`;
 /** Runs job as an attempt; an error that a narrower attempt inside it has named keeps that name. */
 async function trying<T>(attempt: string, job: () => Promise<T>): Promise<T> {
   try {
@@ -1128,43 +1130,46 @@ export const actions = {
    * run with the same spec and snapshots reopens. standard: the app makes it for a standard row, which the log records.
    * null, with nothing kept, once lockedId is no longer the locked model.
    */
-  async estimateAlternative(threadId: string, lockedId: string, spec: ModelSpec, standard?: true): Promise<Run | null> {
-    const stale = (project: Project) => domain.threadOf(project, threadId).lockedRunId !== lockedId;
-    if (stale(current().project)) return null;
-    const locked = current().project.runs.find((r) => r.id === lockedId);
-    if (!locked) throw new Error(`The project has no run ${lockedId}.`);
-    const { pipelineHash, recipeHash } = locked;
-    const clean = current().project.pipelines[pipelineHash];
-    const terms = current().project.recipes[recipeHash];
-    if (!clean || !terms) throw new Error('The project has lost the snapshots of the locked model’s Clean pipeline or term recipes, so no row can be estimated on its data.');
-    const key = { threadId, spec, pipelineHash, recipeHash };
-    const existing = domain.findRun(current().project, key);
-    if (existing) return existing;
-    const fresh: Run = { id: newId(), createdAt: now(), ...key, parentId: locked.id, tests: [] };
-    // Fitted before it is recorded, so a model the engine refuses leaves no run behind.
-    await theBridge().estimate(domain.addRun(current().project, { run: fresh, clean, terms, now: fresh.createdAt }).project, fresh.id);
-    const added = await persist((latest) =>
-      stale(latest) ? { project: latest, entries: [], run: null } : domain.addRun(latest, { run: fresh, clean, terms, now: fresh.createdAt, standard }),
-    ).catch((error: unknown) => {
-      // In the project though its save failed, the run is still a row to add.
-      const run = state.session?.project.runs.find((r) => r.id === fresh.id);
-      if (!run) throw error;
-      actions.fail(error);
-      return { run };
-    });
-    return added.run;
-  },
+  estimateAlternative: (threadId: string, lockedId: string, spec: ModelSpec, standard?: true): Promise<Run | null> =>
+    trying(alternative(lockedId, spec), async () => {
+      const stale = (project: Project) => domain.threadOf(project, threadId).lockedRunId !== lockedId;
+      if (stale(current().project)) return null;
+      const locked = current().project.runs.find((r) => r.id === lockedId);
+      if (!locked) throw new Error(`The project has no run ${lockedId}.`);
+      const { pipelineHash, recipeHash } = locked;
+      const clean = current().project.pipelines[pipelineHash];
+      const terms = current().project.recipes[recipeHash];
+      if (!clean || !terms) throw new Error('The project has lost the snapshots of the locked model’s Clean pipeline or term recipes, so no row can be estimated on its data.');
+      const key = { threadId, spec, pipelineHash, recipeHash };
+      const existing = domain.findRun(current().project, key);
+      if (existing) return existing;
+      const fresh: Run = { id: newId(), createdAt: now(), ...key, parentId: locked.id, tests: [] };
+      // Fitted before it is recorded, so a model the engine refuses leaves no run behind.
+      await theBridge().estimate(domain.addRun(current().project, { run: fresh, clean, terms, now: fresh.createdAt }).project, fresh.id);
+      const added = await persist((latest) =>
+        stale(latest) ? { project: latest, entries: [], run: null } : domain.addRun(latest, { run: fresh, clean, terms, now: fresh.createdAt, standard }),
+      ).catch((error: unknown) => {
+        // In the project though its save failed, the run is still a row to add.
+        const run = state.session?.project.runs.find((r) => r.id === fresh.id);
+        if (!run) throw error;
+        actions.fail(error);
+        return { run };
+      });
+      return added.run;
+    }),
 
   /** Logs a row the app couldn't add, with why, which the report names under its table (5.8). */
   refuseRow(threadId: string, lockedRunId: string, spec: ModelSpec, reason: string): Promise<void> {
     const opened = sessions;
-    return queued(async () => {
-      stillOpen(opened);
-      const { project, log } = current();
-      const next = domain.refuseRow(project, { threadId, lockedRunId, spec, reason, now: now(), log });
-      await append(next, 'the report won’t name the row it couldn’t add');
-      take(next);
-    });
+    return queued(() =>
+      trying(alternative(lockedRunId, spec), async () => {
+        stillOpen(opened);
+        const { project, log } = current();
+        const next = domain.refuseRow(project, { threadId, lockedRunId, spec, reason, now: now(), log });
+        await append(next, 'the report won’t name the row it couldn’t add');
+        take(next);
+      }),
+    );
   },
 
   runView: (runId: string): Promise<RunView> => theBridge().estimate(current().project, runId),

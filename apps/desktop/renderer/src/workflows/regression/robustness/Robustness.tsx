@@ -2,7 +2,7 @@
 // it first opens on a locked model the app fills in the standard rows and the rows without each debatable control; the
 // user adds runs from History. Every row comes in through actions.promote, which logs its look, so it shows at once.
 import type { Dataset, ModelSpec, Project, Run, RunView, Thread } from '@ceteris/contracts';
-import { sameValue } from '@ceteris/project';
+import { sameSpec, sameValue } from '@ceteris/project';
 import { useEffect, useId, useState } from 'react';
 import { actions, engine, onProjectClosed, plainMessage, useSession } from '../../../state';
 import { Button } from '../../../ui/buttons';
@@ -194,7 +194,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     if (todo.length > 0) void adding(fill(thread.id, locked.id, todo));
   }, [locked.id, main.coef !== null, influence.state, grouping, JSON.stringify(debatable), retries]);
   // A row refused here may have been added since, from History.
-  const added = (refusal: Refusal) => rowRuns.some((r) => (refusal.run ? r.id === refusal.run.id : sameValue(r.spec, refusal.spec)));
+  const added = (refusal: Refusal) => rowRuns.some((r) => (refusal.run ? r.id === refusal.run.id : sameSpec(r.spec, refusal.spec)));
   const refusals = (refused.get(locked.id) ?? []).filter((r) => !added(r) && (r.run !== undefined || stillAsked(inputs, r.spec))).map((refusal) => ({ ...refusal, label: rowName(project, refusal.run ?? { ...locked, id: '', spec: refusal.spec }, locked) }));
 
   const earlier = runs.filter((r) => r.id !== locked.id && !rowIds.includes(r.id)).reverse();

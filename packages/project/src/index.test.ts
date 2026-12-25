@@ -804,13 +804,14 @@ describe('a run whose project writes all failed (5.11)', () => {
     expect(lost(story.run('t1', 'C', ['educ', 'tenure'], 5))).toEqual(['B']);
     expect(lost(story.run('t1', 'D', ['exper', 'educ'], 6, 526, 'HC3'))).toEqual(['B']);
     expect(lost(story.run('t2', 'E', ['exper', 'educ'], 7))).toEqual(['B']);
-    expect(lost(story.run('t1', 'F', ['exper', 'educ'], 8))).toEqual([]);
+    // Estimated again on the data as it is now, which a later Clean change left other than it was.
+    story.apply(recordRun(story.project, { run: { id: 'F', threadId: 't1', createdAt: at(8), spec: { outcome: 'lwage', regressors: ['exper', 'educ'], se: 'HC1' }, pipelineHash: hash('9'), recipeHash: hash('c'), tests: [] }, clean: [], terms: [], n: 526, now: at(8) }));
+    expect(lost(story)).toEqual([]);
   });
 
-  it('stays lost when the same equation was only estimated before it, on other data, or was lost again', () => {
+  it('stays lost when the same equation was only estimated before it, or was lost again', () => {
     const story = lostB();
     const { project } = story;
-    // The project holds the equation from before the Clean change that B was estimated after.
     const earlier = new Story().dataset().estimand('t1', 2).run('t1', 'Z', ['educ', 'exper'], 3);
     expect([...lostRuns(earlier.project, [...earlier.log, ...story.log.filter((e) => e.type === 'run' && e.runId === 'B')])]).toEqual(['B']);
     story.run('t1', 'C', ['educ', 'exper'], 5);

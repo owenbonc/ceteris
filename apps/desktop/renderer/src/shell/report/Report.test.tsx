@@ -814,6 +814,19 @@ describe('Report', () => {
     expect(saved.at(-1)?.content).toContain('Couldn’t add Without 2 influential points: Too few rows.');
   });
 
+  test('a refused row isn’t named once it is in the table with its terms in another order, or is HC3, shown beside every SE under the small-sample rule (5.8, rule 10)', async () => {
+    small = true;
+    const threadId = await ready();
+    const main = await run(threadId, ['educ', 'exper']);
+    await store.actions.lock(threadId, main, []);
+    const base = { outcome: 'lwage', regressors: ['educ', 'exper'] };
+    for (const se of ['HC0', 'HC2', 'HC3'] as const) await store.actions.refuseRow(threadId, main, { ...base, se }, 'You stopped it.');
+    const { run: reversed } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['exper', 'educ'], se: 'HC2' });
+    await store.actions.promote(threadId, main, reversed.id);
+    await report(threadId);
+    expect(screen.queryAllByText(/^Couldn’t add/).map((line) => line.textContent)).toEqual(['Couldn’t add SE: HC0: You stopped it.']);
+  });
+
   test('the robustness table holds the reported model’s rows only, each labelled by what differs from it', async () => {
     const threadId = await ready();
     const a = await run(threadId, ['educ']);
@@ -1032,15 +1045,6 @@ describe('the Export submenu', () => {
     expect(report).toContain('Does experience raise wages?');
     for (const secret of shown(2)) expect(report).not.toContain(secret);
     for (const secret of shown(3)) expect(report).toContain(secret);
-  });
-
-  test('a package for a project no longer open is refused, and nothing is sent', async () => {
-    const threadId = await twoRuns();
-    // The close is queued first, so the package's turn comes once another project is open or none is.
-    const closing = store.actions.closeProject();
-    const packaging = expect(exportAs('package', session(), threadId)).rejects.toThrow('no longer open');
-    await Promise.all([closing, packaging]);
-    expect(packaged).toEqual([]);
   });
 
   test('a package asked for while a change is still being made holds it in its report too', async () => {

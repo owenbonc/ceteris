@@ -2454,9 +2454,9 @@ describe('saving after an autosave failed (5.11)', () => {
 
   it('the replication package holds only the project its report came from', async () => {
     await ready();
-    const closing = store.actions.closeProject();
+    const switching = Promise.all([store.actions.closeProject(), store.actions.start({ question: 'Another question', dataset: wage1, groupId: null })]);
     const packaging = store.actions.exportPackage(() => Promise.resolve('<html></html>')).catch((error: unknown) => (error as Error).message);
-    await closing;
+    await switching;
     expect(await packaging).toContain('no longer open');
     expect(main.packaged()).toBeNull();
   });
@@ -3254,6 +3254,14 @@ describe('on main’s own project handlers', () => {
   /** Every call that carries a dataset's file, or a run's results, fails as main words a full disk. */
   const refusing = (carries: 'bytes' | 'results') => (_channel: Channel, input: unknown) =>
     input instanceof Object && (carries in input || Object.values(input).some((v) => v instanceof Object && carries in v)) ? Promise.reject(new Error('the disk is full')) : Promise.resolve();
+
+  it('a refused row the log can’t take is not in the open project’s log either (5.8)', async () => {
+    const threadId = await ready();
+    const { log } = session();
+    before = (channel) => (channel === 'project:appendLog' ? Promise.reject(new Error('the disk is full')) : Promise.resolve());
+    await expect(store.actions.refuseRow(threadId, 'run', spec(['educ']), 'Too few clusters.')).rejects.toThrow('the report won’t name the row it couldn’t add');
+    expect(session().log).toEqual(log);
+  });
 
   it('a new project whose dataset can’t be written isn’t made, and says why (5.11)', async () => {
     before = refusing('bytes');

@@ -548,11 +548,34 @@ describe('Robustness', () => {
     const invoke = window.ceteris.invoke.bind(window.ceteris);
     window.ceteris.invoke = ((channel: string, input: { entries: { type: string }[] }) =>
       channel === 'project:appendLog' && input.entries.some((e) => e.type === 'rowRefused') ? Promise.reject(new Error('the disk is full')) : invoke(channel as 'project:appendLog', input as never)) as typeof invoke;
-    const fail = vi.spyOn(kit.store.actions, 'fail');
-    await filled(threadId, 4);
+    const Failure = () => <p data-testid="notice">{kit.store.useFailure()}</p>;
+    show(kit, `${threadId}/robustness`, <><Robustness threadId={threadId} /><Failure /></>);
+    const notice = () => screen.getByTestId('notice').textContent || null;
+    await rowsIn(4);
     expect(refusals()).toEqual(['SE']);
-    expect(fail.mock.calls.map(([error]) => (error as Error).message)).toEqual(['Ceteris couldn’t write to this project’s log, so the report won’t name the row it couldn’t add. Try again: the disk is full']);
+    expect(notice()).toEqual('Ceteris couldn’t write to this project’s log, so the report won’t name the row it couldn’t add. Try again: the disk is full');
     expect(unadded()).toEqual([]);
+    state.refuses = () => false;
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry SE: classical' }));
+    await rowsIn(5);
+    expect(notice()).toBeNull();
+  });
+
+  test('a refused row added from History as the same model with its terms in another order loses its line (5.8, 5.10)', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.estimate(threadId, { ...MAIN, se: 'HC2', regressors: [...MAIN.regressors].reverse() });
+    const main = (await kit.store.actions.estimate(threadId, MAIN)).run.id;
+    await kit.store.actions.lock(threadId, main, []);
+    state.logs = () => { throw new Error('disk full'); };
+    showRobustness(threadId);
+    const retry = () => screen.queryByRole('button', { name: 'Retry SE: HC2' });
+    await waitFor(() => { expect(retry()).toBeTruthy(); });
+    await settle();
+    state.logs = () => undefined;
+    await pickEarlier();
+    await waitFor(() => { expect(rowNames()).toContain('SE: HC2'); });
+    await settle();
+    expect(retry()).toBeNull();
   });
 
   test('a row asked for while the others are being filled in is added after them', async () => {

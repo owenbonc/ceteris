@@ -3,7 +3,7 @@
 // model estimated. Nothing prints twice: the reported model's table and tests are under its result only. Every number
 // comes from a masked view through the shared pieces, so a run not looked at shows none of its hidden numbers (rule 5).
 import type { Dataset, LogEntry, Thread } from '@ceteris/contracts';
-import { chanceLines, columnName, countLine, estimandMarking, lastLock, modelLabel, refusedRows, renameLine, runName, sameValue, sampleChanges, variableName } from '@ceteris/project';
+import { chanceLines, columnName, countLine, estimandMarking, lastLock, modelLabel, refusedRows, renameLine, runName, sameSpec, sampleChanges, variableName } from '@ceteris/project';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../ui/explain';
 import { dateAndTime, formatCount, formatPercent } from '../../ui/format';
@@ -170,7 +170,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
   const dataset = data.project.datasets.find((d) => d.meta.hash === thread.dataset);
   const inputs = dataset && rowInputs(data.project, thread, dataset, locked.run, focusName(data.project, thread, locked.run) ?? '', main ?? null);
   const refused = inputs
-    ? refusedRows(data.log, thread.id, locked.run.id).filter(({ spec }) => stillAsked(inputs, spec) && !rows.some((row) => sameValue(row.run.spec, spec)))
+    ? refusedRows(data.log, thread.id, locked.run.id).filter(({ spec }) => stillAsked(inputs, spec) && !rows.some((row) => sameSpec(row.run.spec, spec)))
     : [];
   const summary = main && judged.length === rows.length ? robustnessSummary({ coef: main, se: locked.run.spec.se }, judged) : null;
   const f = formats(precision);
