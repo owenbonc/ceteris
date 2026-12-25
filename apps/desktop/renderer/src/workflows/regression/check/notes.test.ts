@@ -3,8 +3,8 @@ import { describe, expect, test } from 'vitest';
 import { testLead } from './notes';
 
 describe('testLead', () => {
-  test('waits for every test the card follows', () => {
-    expect(testLead('mlr5', { breuschPagan: true }, 'robust', 526)).toBeNull();
+  test('says nothing while no test the card follows has a verdict', () => {
+    expect(testLead('mlr5', { breuschPagan: 'cant-test' }, 'robust', 526)).toBeNull();
     expect(testLead('mlr1', {}, 'robust', 526)).toBeNull();
   });
 
@@ -12,6 +12,15 @@ describe('testLead', () => {
     expect(testLead('mlr5', { breuschPagan: true, white: false }, 'robust', 526)).toEqual({ verdict: "Breusch-Pagan rejects equal spread; White doesn't.", then: 'Handled by robust SEs.' });
     expect(testLead('mlr5', { breuschPagan: true, white: true }, 'classical', 526)?.then).toBe('Classical SEs assume it.');
     expect(testLead('mlr5', { breuschPagan: false, white: false }, 'classical', 526)).toEqual({ verdict: 'Neither test rejects equal spread.', then: '' });
+    expect(testLead('mlr5', { breuschPagan: false, white: true }, 'hc3', 120)).toEqual({ verdict: "White rejects equal spread; Breusch-Pagan doesn't.", then: 'Handled by the HC3 SEs.' });
+  });
+
+  test('MLR.5 with one test leads with what that one found, naming it and claiming nothing for the other', () => {
+    for (const none of ['cant-test', undefined] as const) {
+      expect(testLead('mlr5', { breuschPagan: true, white: none }, 'robust', 526)).toEqual({ verdict: 'Breusch-Pagan rejects equal spread.', then: 'Handled by robust SEs.' });
+      expect(testLead('mlr5', { breuschPagan: false, white: none }, 'robust', 526)).toEqual({ verdict: "Breusch-Pagan doesn't reject equal spread.", then: '' });
+      expect(testLead('mlr5', { breuschPagan: none, white: true }, 'classical', 526)).toEqual({ verdict: 'White rejects equal spread.', then: 'Classical SEs assume it.' });
+    }
   });
 
   test('MLR.6 reads not needed under robust SEs, classical SEs whose conclusion follows HC3, or classical SEs in a large sample; MLR.1 points at a missing nonlinearity', () => {

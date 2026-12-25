@@ -1131,7 +1131,8 @@ describe('Check', () => {
     await mlr1Says(user, "RESET didn't finish", why);
     await user.click(row('MLR.5 Homoskedasticity'));
     const card = await screen.findByRole('dialog');
-    expect(card.querySelector('.read')?.textContent).toBe(`White (special form) didn't finish. ${why}`);
+    // The lead is what the test that did answer found; why the other has no numbers follows.
+    expect([...card.querySelectorAll('.read')].map((line) => line.textContent)).toEqual(["Breusch-Pagan doesn't reject equal spread.", `White (special form) didn't finish. ${why}`]);
     expect(within(card).getAllByRole('table')[0]?.textContent).toContain('Breusch-Pagan');
     await user.keyboard('{Escape}');
     await user.click(screen.getByRole('button', { name: 'Lock and see result' }));

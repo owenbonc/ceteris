@@ -11,7 +11,7 @@ import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { Table, Td, Th } from '../../ui/table';
 import { CARDS, type CardId } from '../../workflows/regression/check';
-import { Helpers, Num, ResultsTable, TestList, formats, noSeReasons, robustnessSummary, rowName, seCell, seChoiceLabel, seIn, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
+import { Helpers, NoSeMark, Num, ResultsTable, TestList, formats, judgingHc3, noSeReasons, robustnessSummary, rowName, seCell, seChoiceLabel, seIn, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
 import { CopyTableButton } from './copy';
 import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
@@ -174,25 +174,25 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
     return [value(coef.estimate), seCell(seIn(coef), value), ...rest];
   };
   const labelled = [{ row: locked, label: 'Main result (locked)' }, ...rows.map((row) => ({ row, label: `Run ${String(row.number)}: ${rowName(data.project, row.run, locked.run)}` }))];
-  // With no HC3 column, HC3's reason is given only where it is why the row can't be tested: never on a row its own SEs judge (5.8).
-  const byHc3 = (row: RunData, i: number) => i === 0 || (row.run.spec.se === locked.run.spec.se && summary?.holds?.[i - 1] === null);
+  const hc3Of = (row: RunData) => {
+    const coef = coefOf(row);
+    return coef && judgingHc3({ coef, se: row.run.spec.se }, locked.run.spec.se);
+  };
+  const withHc3 = labelled.some(({ row }) => hc3Of(row));
   const { reasons, whyOf } = noSeReasons(
     id,
-    labelled.map(({ row, label }, i) => {
-      const coef = coefOf(row);
-      return { name: label, ses: coef ? [seIn(coef), coef.hc3 && byHc3(row, i) ? seIn(coef.hc3) : undefined] : [] };
+    labelled.map(({ row, label }) => {
+      const [coef, hc3] = [coefOf(row), hc3Of(row)];
+      return { name: label, ses: [coef && seIn(coef), hc3 && seIn(hc3)] };
     }),
   );
   const line = (row: RunData, label: string, i: number) => {
     const coef = coefOf(row);
     const holds = i === 0 ? undefined : summary?.holds?.[i - 1];
-    // HC3's reason has no SE cell here: it goes with the mark it explains, or with the locked result's name, which has no mark.
-    const hc3Why = byHc3(row, i) ? whyOf(coef?.hc3 && seIn(coef.hc3)) : undefined;
+    const hc3 = hc3Of(row);
     return (
       <tr key={row.run.id}>
-        <th scope="row" aria-describedby={i === 0 ? hc3Why : undefined}>
-          {label}
-        </th>
+        <th scope="row">{label}</th>
         <Td>{runSe(row)}</Td>
         {cells(coef).map((cell, at) => (
           // The SE follows the estimate.
@@ -200,8 +200,13 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
             {cell}
           </Td>
         ))}
+        {withHc3 && (
+          <Td num aria-describedby={whyOf(hc3 && seIn(hc3))}>
+            {hc3 && ('unavailable' in hc3 ? <NoSeMark /> : <Num x={hc3.p} format={f.p} />)}
+          </Td>
+        )}
         <Td num>{formatCount(row.view.n)}</Td>
-        <Td aria-describedby={i === 0 ? undefined : hc3Why}>{holds === undefined ? '' : holds === null ? 'Can’t be tested' : holds ? 'Holds' : 'Doesn’t hold'}</Td>
+        <Td>{holds === undefined ? '' : holds === null ? 'Can’t be tested' : holds ? 'Holds' : 'Doesn’t hold'}</Td>
       </tr>
     );
   };
@@ -220,7 +225,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
               <b>{summary.lead}</b> {summary.rest}
             </p>
           )}
-          <div className="rep-table">
+          <div className="rep-table rep-robust">
             <Table>
               <thead>
                 <tr>
@@ -238,6 +243,11 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
                   <Th scope="col" colSpan={2} num>
                     [95% conf. interval]
                   </Th>
+                  {withHc3 && (
+                    <Th scope="col" num>
+                      HC3 p
+                    </Th>
+                  )}
                   <Th scope="col" num>
                     n
                   </Th>
@@ -249,6 +259,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
               </tbody>
             </Table>
           </div>
+          {withHc3 && <p className="small muted">HC3 p judges the main result and the rows under its SE type. A row under another SE type is judged by its own p.</p>}
           {reasons}
         </>
       )}
