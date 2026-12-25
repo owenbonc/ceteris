@@ -76,8 +76,8 @@ from .regression.wald import (
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
 _RULE = [scaled, in_blocks, orthonormal, Ols, refined, ols, missed, over, passes, corrected, settled, cleared]
 _RULE += [weighed, stated, directions, scored, sound, combined, typed, solved, wald_f, clear_powers, whole, exact_sum]
-_RULE += [pivots, many_valued, exactly_added]
-_RULE += [powers_of_fitted, with_powers, white_regressors, explained, lm_statistic, no_f, no_se]
+_RULE += [pivots, many_valued, exactly_added, powers_of_fitted, with_powers, white_regressors, explained]
+_RULE += [lm_statistic, no_f, no_se]
 _READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of]
 _READING += [comparable, held, meant, without, numbers_if_all]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
