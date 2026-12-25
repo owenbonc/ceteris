@@ -110,8 +110,10 @@
 .rob-empty {
   padding: var(--space-4) 0;
 }
-.rob-refused {
+.rob-refusals {
   flex: none;
+}
+.rob-refused {
   padding: var(--space-2) 18px;
   border-top: 1px solid var(--line-soft);
   overflow-wrap: anywhere;
