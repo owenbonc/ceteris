@@ -305,6 +305,36 @@ def test_the_script_says_why_an_f_is_missing_and_carries_on(tmp_path, small_samp
     assert sum(line.startswith("joint: statistic ") for line in lines) == 3 - small_sample
 
 
+@pytest.mark.parametrize("small_sample", [False, True])
+def test_the_script_says_why_a_coefficient_has_no_se_and_carries_on(tmp_path, small_sample):
+    """No one is a union member in the base region and the south, so robust and clustered SEs of both are zero."""
+    f = Fixture(tmp_path)
+    region = np.repeat(np.arange(4), 75)
+    frame = pd.DataFrame({name: (region == i) * 1 for i, name in enumerate(["base", "south", "east", "west"])})
+    frame["member"] = np.where(region > 1, np.random.default_rng(3).random(300) < 0.4, False) * 1
+    frame["firm"] = np.arange(300) // 5
+    data = f.dataset("regions.csv", "csv", frame.to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "south"}, small_sample=small_sample)
+    south, west = ({"kind": "linear", "combination": [{"term": t, "weight": 1}], "value": 0} for t in ("south", "west"))
+    model = {"outcome": "member", "regressors": ["south", "east", "west"]}
+    for se in ({"se": "classical"}, {"se": "HC1"}, {"se": "cluster", "clusterBy": "firm"}):
+        f.run(thread, "south", model | se, tests=[south, west])
+    check(f)
+    classical, robust, clustered = printed(f).split("\nRun ")[1:]
+    # A classical model lacks only the HC3 column a small-sample estimand shows.
+    assert ("const, south: There is no HC3 SE, because" in classical) == small_sample
+    assert "const, south: There is no HC1 SE, because the outcome doesn't vary in the rows that decide" in robust
+    assert ("const, south: There is no HC3 SE, because" in robust) == small_sample
+    assert "const, south: There is no clustered SE, because the outcome doesn't vary between the clusters" in clustered
+    for text, runs in ((robust, "HC1"), (clustered, "clustered")):
+        assert f"linear: There is no {runs} SE, because" in text and "linear: statistic " in text
+        assert "nan" not in text.lower().replace("unavailable", "")
+        [row] = [line.split() for line in text.splitlines() if line.startswith("south ")]
+        assert row == ["south", "0"]  # the SE, t and p left empty
+    [row] = [line.split() for line in classical.splitlines() if line.startswith("south ")]
+    assert (row[1], row[3], row[4]) == ("0", "0", "1")  # a sound SE's t of 0 and p of 1
+
+
 def synthetic(rows: int = 230) -> pd.DataFrame:
     rng = np.random.default_rng(7)
     frame = pd.DataFrame(
@@ -511,7 +541,7 @@ def test_a_small_sample_robustness_row_carries_its_own_ps_verdict(tmp_path, wool
     for run_id, own in ((main, True), (row, False)):
         same(rerun[run_id], f.expected[run_id])
         roe = next(c for c in rerun[run_id]["result"]["coefs"] if c["term"] == "roe")
-        assert roe["conclusion"]["significant"] is True and roe["conclusion"]["ownSignificant"] is own
+        assert roe["conclusion"]["significant"] is True and roe["ownSignificant"] is own
 
 
 def test_only_a_project_with_an_excel_dataset_pins_python_calamine(tmp_path):

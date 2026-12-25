@@ -1,7 +1,8 @@
 // The regression table (5.5) for one to four runs, from their masked views: a hidden number has no field, so its cell
 // stays empty, with no placeholder (rule 5, section 10); after an SE-type-only change the estimate and R² show while t,
-// p, the interval and F wait (rule 10). Stata's layout: the interval as two columns, the fit as a labelled block, several
-// runs as etable's estimate over its SE. No stars.
+// p, the interval and F wait (rule 10). A standard error the data can't give is marked in its cell, with its t, p and
+// interval empty and the reason under the rows (section 8). Stata's layout: the interval as two columns, the fit as a
+// labelled block, several runs as etable's estimate over its SE. No stars.
 import type { CoefView, RunView } from '@ceteris/contracts';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../../ui/explain';
@@ -9,6 +10,7 @@ import { InfoLink } from '../../../ui/help';
 import { formatCount, formatExact, formatFull, formatP, formatPercentageValue, formatR2, formatStat, formatValue } from '../../../ui/format';
 import { Table, Td, Th } from '../../../ui/table';
 import { oncePerSe, seName } from './hypothesis';
+import { NoSeReasons, seCell, seIn, termLabel } from './noSe';
 import './shared.css';
 
 /** On screen, the expanded view, or the exported report's Full precision. */
@@ -52,7 +54,6 @@ export type ResultsTableProps = {
 
 /** Whether the run carries the small-sample HC3 column beside its own SEs: never beside a clustered or an HC3 run (rule 10). */
 const hc3Column = (run: RunView) => run.seType !== 'HC3' && run.coefs.some((c) => c.hc3 !== undefined);
-const label = (term: string) => (term === 'const' ? 'constant' : term);
 const seHead = (run: RunView) => `SE (${seName(run.seType)})`;
 
 /** Why the run has its SE type and columns, in a few words (rule 10). */
@@ -193,7 +194,9 @@ export function CoefTable({ run, focus, only = false, classical = false, precisi
   ];
   const row = (coef: CoefView) => {
     const shown = coef.state === 'shown' ? coef : null;
-    const ci = small ? shown?.hc3?.ci : shown?.ci;
+    const own = shown && !('unavailable' in shown) ? shown : null;
+    const hc3 = shown?.hc3 && !('unavailable' in shown.hc3) ? shown.hc3 : null;
+    const ci = small ? hc3?.ci : own?.ci;
     const isFocus = coef.term === focus;
     // Before the look a hidden estimate's cell says when it shows, in words only; the variable of interest's carries the rule's info link (5.5).
     const waiting = (
@@ -203,19 +206,20 @@ export function CoefTable({ run, focus, only = false, classical = false, precisi
       </span>
     );
     const num = (x: number | undefined, format: (x: number) => string) => (x === undefined ? '' : <Num x={x} format={format} />);
+    const se = (x: Parameters<typeof seCell>[0]) => seCell(x, (n) => num(n, f.value));
     const cells: ReactNode[] = [
       coef.state !== 'hidden' ? num(coef.estimate, f.value) : waiting,
-      num(coef.se, f.value),
-      ...(small ? [num(coef.hc3?.se, f.value)] : []),
-      ...(showClassical ? [num(coef.classicalSe, f.value)] : []),
-      ...(small ? [num(shown?.p, f.p), num(shown?.hc3?.p, f.p)] : [num(shown?.t, f.stat), num(shown?.p, f.p)]),
+      se(seIn(coef)),
+      ...(small ? [coef.hc3 && se(seIn(coef.hc3))] : []),
+      ...(showClassical ? [se(coef.classicalSe)] : []),
+      ...(small ? [num(own?.p, f.p), num(hc3?.p, f.p)] : [num(own?.t, f.stat), num(own?.p, f.p)]),
       num(ci?.[0], f.value),
       num(ci?.[1], f.value),
     ];
     return (
       <tr key={coef.term} className={isFocus ? 'res-focus' : undefined} aria-describedby={shown ? undefined : waitsId}>
-        <th scope="row" className="nm" title={label(coef.term)}>
-          {isFocus ? <FocusName name={label(coef.term)} /> : label(coef.term)}
+        <th scope="row" className="nm" title={termLabel(coef.term)}>
+          {isFocus ? <FocusName name={termLabel(coef.term)} /> : termLabel(coef.term)}
         </th>
         {cells.map((cell, i) => (
           <Td key={i} num>
@@ -251,12 +255,17 @@ export function CoefTable({ run, focus, only = false, classical = false, precisi
   );
 }
 
+function CoefReasons({ run, classical }: { run: RunView; classical: boolean }) {
+  return <NoSeReasons rows={run.coefs.map((c) => ({ name: termLabel(c.term), ses: [seIn(c), c.hc3 && seIn(c.hc3), classical ? c.classicalSe : undefined] }))} />;
+}
+
 function OneRun({ run, focus: [focus = null], classical = false, precision, controls, footer }: ResultsTableProps & { run: RunView }) {
   return (
     <div className="res">
       <Sample run={run} controls={controls} />
       <div className="res-scroll">
         <CoefTable run={run} focus={focus} classical={classical} precision={precision} />
+        <CoefReasons run={run} classical={classical} />
       </div>
       <div className="res-foot small">
         <Fit run={run} precision={precision} />
@@ -277,9 +286,13 @@ function CompareCell({ coef, precision }: { coef: CoefView | undefined; precisio
           <Num x={coef.estimate} format={f.value} />
         </span>
       )}
-      <span className="muted">
-        (<Num x={coef.se} format={f.value} />)
-      </span>
+      {!('unavailable' in coef) ? (
+        <span className="muted">
+          (<Num x={coef.se} format={f.value} />)
+        </span>
+      ) : (
+        <span className="muted">(can’t be given)</span>
+      )}
     </>
   );
 }
@@ -334,7 +347,7 @@ function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
           </thead>
           <tbody>
             {others.map((term) =>
-              termRow(term, label(term), label(term), (run, i) => (term === focus[i] ? undefined : run.coefs.find((c) => c.term === term))),
+              termRow(term, termLabel(term), termLabel(term), (run, i) => (term === focus[i] ? undefined : run.coefs.find((c) => c.term === term))),
             )}
           </tbody>
           <tfoot>

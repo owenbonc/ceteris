@@ -1,4 +1,4 @@
-"""The engine's least squares, the rule for when a Wald F can be computed, and what RESET and White's test add.
+"""The engine's least squares, the rule for when an SE or a Wald F can be given, and what RESET and White's test add.
 export.py writes these definitions' source into the exported script, so the app and the script share one fit and one
 rule: each needs only numpy, pandas, NamedTuple, solve_triangular and BLOCK_ROWS."""
 
@@ -122,7 +122,8 @@ def ols(y: np.ndarray, x: np.ndarray, se: str, groups: np.ndarray | None) -> Ols
 
 def scored(fit: Ols, turned: np.ndarray) -> tuple[np.ndarray, float]:
     """Rows whose cross product is the covariance of turned.T @ fit.effects under fit's SEs, but for the correction
-    beside them. Their cross product is never formed, because that loses the small variances beside large ones."""
+    beside them. Their cross product is never formed, because that loses the small variances beside large ones. All
+    zero where the SEs aren't defined, so that sound gives nothing made from them."""
     n, k = fit.x.shape
     if fit.se == "classical":
         return turned * np.sqrt(np.mean(fit.residuals**2)), n / (n - k)
@@ -130,6 +131,8 @@ def scored(fit: Ols, turned: np.ndarray) -> tuple[np.ndarray, float]:
     if fit.se == "HC1":
         return scores, n / (n - k)
     if fit.se in ("HC2", "HC3"):
+        if fit.exact.any():
+            return np.zeros_like(scores), 1.0
         spare = 1 - fit.leverage
         return scores / (np.sqrt(spare) if fit.se == "HC2" else spare)[:, None], 1.0
     if fit.se == "cluster":
@@ -139,23 +142,16 @@ def scored(fit: Ols, turned: np.ndarray) -> tuple[np.ndarray, float]:
     return scores, 1.0
 
 
-def combined(fit: Ols, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Each row of weights @ coefficients, and its SE under fit's SEs."""
-    # An infinite weight gives an undefined number, which no answer carries (section 8), rather than an exception.
-    turned = solve_triangular(fit.triangle, weights.T, trans="T", check_finite=False)
-    scores, correction = scored(fit, turned)
-    return turned.T @ fit.effects + weights[:, 0] * fit.level, np.sqrt(correction) * np.linalg.norm(scores, axis=0)
-
-
 def sound(fit: Ols, turned: np.ndarray, smallest: float) -> bool:
-    """Whether rounding is small enough beside smallest, the smallest singular value of scored(fit, turned), for a test
-    on turned's orthonormal columns to be trusted."""
-    # This measures the rounding of the outcome's SD over the smallest residual SD, and from 2e-7 there is no F. Under
-    # 2.2e-9, where the condition number times the ratio of those SDs is under 1e7, an F given is within 1e-5 of the
-    # exact one on up to 1e5 rows and 2e-5 on a million. Between the two the worst found is 1.4e-3 off, on a million
-    # rows in Pyodide, where a few vary far more than the rest beside regressors that are near copies. This doesn't
-    # count restrictions that weigh together regressors whose SDs are twelve orders of magnitude or more apart.
-    # An F that exists is given while the condition number times the ratio of those SDs is under 8e8, on any number of
+    """Whether the data can give what is made from smallest: the least uncorrected SE, as scored(fit, turned) gives
+    them, of the effects that turned's orthonormal columns weigh on the basis: one column for an SE and its t, one for
+    each restriction for an F. An SE that is exactly zero in the data is computed as rounding."""
+    # This measures the rounding of the outcome's SD over the smallest residual SD, and from 2e-7 there is no SE, t or
+    # F. Under 2.2e-9, where the condition number times the ratio of those SDs is under 1e7, one given is within 1e-5
+    # of the exact one on up to 1e5 rows and 2e-5 on a million. Between the two the worst F found is 1.4e-3 off, on a
+    # million rows in Pyodide, where a few vary far more than the rest beside regressors that are near copies. This
+    # doesn't count restrictions that weigh together regressors whose SDs are twelve orders of magnitude or more apart.
+    # One that exists is given while the condition number times the ratio of those SDs is under 8e8, on any number of
     # rows. The smallest residual SD is the one that the SEs of the tested effects, or of any combination of them, stand
     # for: where the scores of a few clusters nearly cancel, that is far below the rows' own.
     if not fit.rounding / np.sqrt(len(fit.x)) < 2e-7 * smallest:
@@ -163,21 +159,46 @@ def sound(fit: Ols, turned: np.ndarray, smallest: float) -> bool:
     if fit.se not in ("HC2", "HC3"):
         return True
     # These divide a row's residual by what its leverage leaves of 1, and with it the residual's rounding, which grows
-    # with the rows that a row far out is summed with. From 2e-6 there is no F, which keeps what this adds under 1e-5.
-    # One that exists is given while the condition number plus the root of the number of rows, times that root and
-    # the ratio of SDs above, over 1 less the largest leverage, is under 9e9.
+    # with the rows that a row far out is summed with. The F moves by up to four times the product below over smallest,
+    # and an SE of exactly 0 comes out about as large as that product. From 2e-6 there is no F and no SE, which keeps
+    # what this adds under 1e-5. One that exists is given while the condition number plus the root of the number of
+    # rows, times that root and the ratio of SDs above, over 1 less the largest leverage, is under 9e9.
     n, spare = len(fit.x), 1 - fit.leverage
     carried = np.linalg.norm(fit.basis @ turned, axis=1) / (np.sqrt(spare) if fit.se == "HC2" else spare)
     rounding = np.finfo(float).eps * (fit.condition + np.sqrt(n)) * fit.length
     return bool(rounding * carried.max() < 2e-6 * smallest)
 
 
+def combined(
+    fit: Ols, weights: np.ndarray, values: np.ndarray | None = None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Each row of weights @ coefficients less its value (zeros when None), exactly 0 when that is smaller than its own
+    rounding and next to nothing beside its SE, its SE under fit's SEs, and whether the data can give that SE."""
+    # An infinite weight gives an undefined number, which no answer carries (section 8), rather than an exception.
+    turned = solve_triangular(fit.triangle, weights.T, trans="T", check_finite=False)
+    lengths = np.linalg.norm(turned, axis=0)
+    unit = turned / lengths
+    scores, correction = scored(fit, unit)
+    smallest = np.linalg.norm(scores, axis=0)
+    ses = np.sqrt(correction) * smallest * lengths
+    # An SE too large for a number isn't one the data can't give: the answer is refused for it, with its own advice.
+    given = np.array([sound(fit, unit[:, [i]], least) for i, least in enumerate(smallest)]) | ~np.isfinite(ses)
+    estimates = turned.T @ fit.effects + weights[:, 0] * fit.level - (0 if values is None else values)
+    # An estimate that is exactly zero is computed as rounding, whose sign means nothing. In Pyodide that reaches a
+    # quarter of the cut, a hundred times this measure, over two thousand rows and all of it over a hundred thousand,
+    # and now and then passes it from two hundred thousand. A real one can be that small beside a long outcome, so to be
+    # given as 0 it must also be under a hundred-thousandth of its SE, or of the classical one where the data can't give
+    # its own: that moves no p by 1e-5.
+    rounding = np.finfo(float).eps * (fit.condition + np.sqrt(len(fit.x))) * fit.length * lengths
+    classical = np.linalg.norm(fit.residuals) / np.sqrt(np.subtract(*fit.x.shape)) * lengths
+    least = np.minimum(100 * rounding, 1e-5 * np.where(given, ses, classical))
+    return np.where(np.abs(estimates) < least, 0, estimates), ses, given
+
+
 def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None) -> float | None:
     """The Wald F that restrictions @ coefficients equal values (zeros when None) under fit's SEs, or None when the
     data can't give it."""
     q = len(restrictions)
-    if fit.se in ("HC2", "HC3") and fit.exact.any():
-        return None
     turned, mix = np.linalg.qr(solve_triangular(fit.triangle, restrictions.T, trans="T"))
     target = (np.zeros(q) if values is None else values) - restrictions[:, 0] * fit.level
     gap = turned.T @ fit.effects - solve_triangular(mix, target, trans="T")
@@ -339,3 +360,24 @@ def no_f(test: str, se: str) -> str:
             f"slopes together{far}, as when {example}."
         )
     return f"The outcome or these terms vary too little for {name} SEs to test them{far}, as when {example}."
+
+
+def no_se(se: str) -> str:
+    """Why an estimate has no SE under these SEs, nor the t, p and interval made from it, for the user."""
+    others = "a term is almost an exact combination of others"
+    if se == "classical":
+        return f"There is no classical SE, because {others}."
+    typo = "a few rows hold a typo many orders of magnitude out"
+    if se == "cluster":
+        return (
+            "There is no clustered SE, because the outcome doesn't vary between the clusters that decide the estimate, "
+            "or varies so much less between them than between others that rounding hides it, as when it never changes "
+            "in the base group, which decides the intercept, or each cluster has its own dummy, or "
+            f"{typo}, or because {others}."
+        )
+    return (
+        f"There is no {se} SE, because the outcome doesn't vary in the rows that decide the estimate, or varies so "
+        "much less there than in other rows that rounding hides it, as when a 0/1 outcome is the same for everyone in "
+        f"the base group and in the group a dummy marks, or {typo}, or because "
+        f"{others}{' or one row alone decides the estimate' if se in ('HC2', 'HC3') else ''}."
+    )

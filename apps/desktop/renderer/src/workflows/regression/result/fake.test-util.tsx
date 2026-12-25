@@ -41,10 +41,24 @@ const ERRORS: Record<ModelSpec['se'], { se: number; ci: [number, number] }> = {
 };
 
 const concluded = (small: boolean, [model, hc3]: [boolean, boolean]) =>
-  small ? { significant: hc3, borderline: model !== hc3, ownSignificant: model } : { significant: model, borderline: false, ownSignificant: model };
+  ({ ownSignificant: model, conclusion: small ? { significant: hc3, borderline: model !== hc3 } : { significant: model, borderline: false } });
 
 // The hidden numbers as they show (section 10): estimate, p, interval, R², adjusted R², F and the exact percent change.
 export const secrets = ['0.432', '0.032', '0.312', '0.512', '0.6543', '0.6432', '65.43', '54.05'];
+
+type NoSes = { own?: string; hc3?: string; classical?: string };
+type Column = { se: number; t: number; p: number; ci: number[] };
+type Full = Column & { term: string; estimate: number; classicalSe: number; ownSignificant: boolean; conclusion: object; hc3?: Column };
+/** A coefficient as the engine sends it when some of its SEs can't be given. */
+function without({ se, t, p, ci, ownSignificant, conclusion, classicalSe, hc3, ...kept }: Full, none: NoSes) {
+  return {
+    ...kept,
+    ...(none.own ? { unavailable: none.own } : { se, t, p, ci, ownSignificant }),
+    classicalSe: none.classical ? { unavailable: none.classical } : classicalSe,
+    ...(hc3 && { hc3: none.hc3 ? { unavailable: none.hc3 } : hc3 }),
+    ...(!none.own && !(hc3 && none.hc3) && { conclusion }),
+  };
+}
 
 export const state = {
   /** The variable of interest, whose numbers are the hidden ones (educOf's). */
@@ -70,6 +84,8 @@ export const state = {
   percentTooLarge: false,
   /** A model the engine refuses to estimate. */
   refuses: (_spec: ModelSpec) => false,
+  /** Why the data can't give educ's SEs under a model, column by column (section 8). */
+  noSe: (_spec: ModelSpec): NoSes => ({}),
   /** Why the data can't give any test asked for; null: the engine answers them. */
   noTest: null as string | null,
   /** What opening a project file answers. */
@@ -118,7 +134,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
               t: 2.151,
               p: educ.p,
               ci: ERRORS[spec.se].ci,
-              conclusion: concluded(small, educ.rejects),
+              ...concluded(small, educ.rejects),
               ...(small && {
                 hc3: { se: 0.0081, t: 1.9, p: educ.hc3p, ci: [0.3013, 0.5233] },
               }),
@@ -131,12 +147,12 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
               t: 5.154,
               p: 0.0001,
               ci: [0.0166, 0.037],
-              conclusion: concluded(small, [true, true]),
+              ...concluded(small, [true, true]),
               ...(small && {
                 hc3: { se: 0.0055, t: 4.9, p: 0.0001, ci: [0.016, 0.038] },
               }),
             };
-      const coefs = [...spec.regressors, 'const'].map(coef);
+      const coefs = [...spec.regressors, 'const'].map((term) => without(coef(term), term === state.focus ? state.noSe(spec) : {}));
       const n = state.n - (spec.excludeRows?.length ?? 0);
       return {
         n,
@@ -279,6 +295,7 @@ export async function setUp(): Promise<Kit> {
     looking: Promise.resolve(),
     percentTooLarge: false,
     refuses: () => false,
+    noSe: () => ({}),
     noTest: null,
     opens: null,
   });

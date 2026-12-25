@@ -9,7 +9,7 @@ import { Teach } from '../../../ui/explain';
 import { formatCount, formatP, formatStat, formatValue } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Table, Td, Th } from '../../../ui/table';
-import { decidingP, formats, oncePerSe, pText, seName, type Precision } from '../shared';
+import { NoSeReasons, decidingP, formats, oncePerSe, pText, seCell, seIn, seName, termLabel, type Precision } from '../shared';
 import { CARDS, DIAGNOSED, TEST_NAMES, verdictsOf, withoutDiagnose, withoutNumbers, type CardId, type Diagnosed, type Diagnostic, type NoNumbers, type Tests } from './cards';
 import { testLead, type Ses } from './notes';
 import { Bar, Scatter } from './plots';
@@ -278,8 +278,8 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
   if (!tests.breuschPagan || !tests.white) return <Waiting />;
   const f = formats(precision);
   const columns = oncePerSe([
-    { se: seName(view.seType), of: (c: CoefView) => c.se },
-    ...(view.coefs.some((c) => c.hc3) ? [{ se: 'HC3', of: (c: CoefView) => c.hc3?.se }] : []),
+    { se: seName(view.seType), of: (c: CoefView) => seIn(c) },
+    ...(view.coefs.some((c) => c.hc3) ? [{ se: 'HC3', of: (c: CoefView) => c.hc3 && seIn(c.hc3) }] : []),
     { se: 'classical', of: (c: CoefView) => c.classicalSe },
   ]);
   return (
@@ -310,12 +310,12 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
               <tbody>
                 {view.coefs.map((c) => (
                   <tr key={c.term}>
-                    <Td>{c.term}</Td>
+                    <Td>{termLabel(c.term)}</Td>
                     {columns.map(({ se, of }) => {
                       const value = of(c);
                       return (
                         <Td key={se} num>
-                          {value !== undefined && f.value(value)}
+                          {value !== undefined && seCell(value, f.value)}
                         </Td>
                       );
                     })}
@@ -326,6 +326,8 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
           </RowScroll>
         </section>
       </div>
+      {/* Under both columns, so a long reason never takes the table's room. */}
+      <NoSeReasons rows={view.coefs.map((c) => ({ name: termLabel(c.term), ses: columns.map(({ of }) => of(c)) }))} />
       {precision === 'display' && (
         <ResidualPlot
           diagnose={diagnose}

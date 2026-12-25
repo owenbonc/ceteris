@@ -2,7 +2,7 @@
 // Check over the real store and bridge, with the engine's far side faked: rule 5 on the step (criterion 7), statuses
 // following the current run's tests (criterion 10), the lock and Why switch (criterion 8, 4.3), the reasoning cards'
 // content (criterion 13) and MLR.2's cluster suggestion (criterion 24).
-import { channels, type Channel, type LogEntry, type ModelSpec, type Project, type RunView, type TestRequest } from '@ceteris/contracts';
+import { channels, type Channel, type LogEntry, type ModelSpec, type NoSe, type Project, type RunView, type TestRequest } from '@ceteris/contracts';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -47,6 +47,8 @@ let vif = VIFS;
 // The minimum detectable effect the engine answers, and the loaded columns' recipes each estimate request sent.
 let mde: RunView['mde'] | null = null;
 let sentRecipes: unknown[] = [];
+// Why the data can't give the variable of interest's SEs, column by column (section 8).
+let noSe: { own?: string; classical?: string; hc3?: string } = {};
 // The closest pairs diagnose sends.
 let pairs: { terms: [string, string]; correlation: number }[] = [];
 // The variable of interest, whose numbers are the SECRET ones.
@@ -82,8 +84,15 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
       const hc3 = (se: number) => (payload.smallSample ? { hc3: { se: se * 1.5, t: 1.5, p: 0.2, ci: [0.01, 0.02] } } : {});
       const coefs = [...spec.regressors, 'const'].map((term) =>
         term === focus
-          ? { term, estimate: SECRET.educ, se: 0.0074, classicalSe: 0.0072, t: SECRET.educT, p: SECRET.educP, ci: SECRET.ci, ...hc3(0.0074), conclusion: { significant: true, borderline: false, ownSignificant: true } }
-          : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037], ...hc3(0.0052), conclusion: { significant: true, borderline: false, ownSignificant: true } },
+          ? {
+              term,
+              estimate: SECRET.educ,
+              classicalSe: noSe.classical ? { unavailable: noSe.classical } : 0.0072,
+              ...(noSe.own ? { unavailable: noSe.own } : { se: 0.0074, t: SECRET.educT, p: SECRET.educP, ci: SECRET.ci, ownSignificant: true }),
+              ...(payload.smallSample && noSe.hc3 ? { hc3: { unavailable: noSe.hc3 } } : hc3(0.0074)),
+              ...(!noSe.own && !(payload.smallSample && noSe.hc3) && { conclusion: { significant: true, borderline: false } }),
+            }
+          : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037], ...hc3(0.0052), ownSignificant: true, conclusion: { significant: true, borderline: false } },
       );
       return {
         n,
@@ -190,6 +199,7 @@ beforeEach(async () => {
   zeroOne = ['female'];
   n = 526;
   mde = null;
+  noSe = {};
   sentRecipes = [];
   pairs = [{ terms: ['exper', 'tenure'], correlation: 0.4991 }];
   checking = null;
@@ -262,11 +272,11 @@ async function settled() {
 }
 
 const bar = () => document.querySelector('.decision-bar')?.textContent ?? '';
-/** The bar's detectable-effect rows as label and value, each row's tooltip holding both in full. */
-const mdeRows = () =>
+/** The bar's detectable-effect rows as label and value, each row's tooltip holding both in full (reason: what a marked value stands for). */
+const mdeRows = (reason?: string) =>
   [...document.querySelectorAll('.decision-bar .check-mde-row')].map((row) => {
     const pair = [row.querySelector('dt')?.textContent ?? '', row.querySelector('dd')?.textContent ?? ''];
-    expect(row.getAttribute('title')).toBe(pair.join(': '));
+    expect(row.getAttribute('title')).toBe(reason && pair[0] === 'Smallest detectable effect' ? `${pair[0]}: ${reason}` : pair.join(': '));
     return pair;
   });
 const peekTitle = () => screen.getByRole('dialog').querySelector('h2')?.textContent ?? '';
@@ -349,7 +359,7 @@ describe('Check', () => {
   }, 30_000);
 
   test('5.5: the bar reads the detectable effect in the units of the result’s reading, at the mean it is read at with the SE it was made from, full in the expanded view, and shows no hidden number', async () => {
-    const readings: [RunView['mde'], string][] = [
+    const readings: [Exclude<RunView['mde'], NoSe>, string][] = [
       [{ value: 0.02072, se: 0.0074, unit: 'level' }, '0.021 of lwage per one more educ'],
       [{ value: 2.0723456, se: 0.0074, unit: 'percent' }, 'about 2.07% of wage per one more educ'],
       [{ value: 0.1234, se: 0.0074, unit: 'elasticity' }, 'an elasticity of 0.123: a 1% rise in educ goes with a 0.12% change in wage'],
@@ -391,6 +401,72 @@ describe('Check', () => {
       expect(expanded()?.textContent).toContain('about 2.0723456% of wage per one more educ, at the average educ (12.563400)');
     });
     for (const secret of secrets) expect(page(), secret).not.toContain(secret);
+  });
+
+  test('5.5: with no SE to make it from, the detectable effect gives the engine’s reason in its place, before the lock and in the expanded view (section 8)', async () => {
+    const why = 'The outcome doesn’t vary in the rows that decide the effect of educ.';
+    mde = { unavailable: why };
+    noSe = { own: why };
+    const threadId = await ready();
+    show(threadId);
+    await settled();
+    // The bar never cuts a reason off: it marks the effect and keeps the reason in the tooltip and the expanded view.
+    expect(mdeRows(why)).toEqual([
+      ['Smallest detectable effect', 'can’t be given'],
+      ['The SE it needs (HC1)', 'can’t be given'],
+    ]);
+    expect(screen.getByRole('button', { name: 'Lock and see result' }).getAttribute('aria-disabled')).toBe('false');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Expand the minimum detectable effect' }));
+    await waitFor(() => {
+      expect(expanded()?.textContent).toContain(why);
+    });
+    for (const secret of secrets) expect(page(), secret).not.toContain(secret);
+    expect(page()).not.toMatch(/undefined|NaN/);
+  });
+
+  test('MLR.5’s SE table marks each column the data can’t give, with the reason once under it (section 8)', async () => {
+    n = 120;
+    const why = 'The outcome doesn’t vary in the rows that decide the effect of educ.';
+    const cellsOf = async () => {
+      show(await ready());
+      await settled();
+      await userEvent.setup().click(row('MLR.5 Homo'));
+      const peek = within(await screen.findByRole('dialog'));
+      const line = peek.getByText('educ', { selector: 'td' }).closest('tr');
+      expect(peek.getAllByText(`educ: ${why}`)).toHaveLength(1);
+      // The intercept is named as the other tables name it.
+      expect(peek.getByText('constant', { selector: 'td' })).toBeTruthy();
+      expect(peek.queryByText('const', { selector: 'td' })).toBeNull();
+      for (const secret of secrets) expect(page(), secret).not.toContain(secret);
+      cleanup();
+      return [...(line?.cells ?? [])].map((c) => c.textContent);
+    };
+    const mark = 'can’t be given';
+    // SE (HC1), SE (HC3), SE (classical), as the results table orders them.
+    noSe = { classical: why };
+    expect(await cellsOf()).toEqual(['educ', '0.007', '0.011', mark]);
+    noSe = { own: why };
+    expect(await cellsOf()).toEqual(['educ', mark, '0.011', '0.007']);
+    noSe = { hc3: why };
+    expect(await cellsOf()).toEqual(['educ', '0.007', mark, '0.007']);
+  });
+
+  test.each([
+    ['classical', { own: true, classical: true }, ['can’t be given', '0.011']],
+    ['HC3', { own: true, hc3: true }, ['can’t be given', '0.007']],
+  ] as const)('MLR.5’s SE table marks a %s model’s SE the data can’t give in its one column (rule 10, section 8)', async (se, without, ses) => {
+    n = 120;
+    const why = `There is no ${se} SE.`;
+    noSe = Object.fromEntries(Object.keys(without).map((column) => [column, why]));
+    const threadId = await ready();
+    await store.actions.estimate(threadId, { ...model(['educ', 'exper']), se });
+    show(threadId);
+    await settled();
+    await userEvent.setup().click(row('MLR.5 Homo'));
+    const peek = within(await screen.findByRole('dialog'));
+    const line = peek.getByText('educ', { selector: 'td' }).closest('tr');
+    expect([...(line?.cells ?? [])].map((c) => c.textContent)).toEqual(['educ', ...ses]);
+    expect(peek.getAllByText(`educ: ${why}`)).toHaveLength(1);
   });
 
   test('5.7: a 0/1 variable of interest’s detectable effect compares its two groups, and no hidden number of it shows before the lock', async () => {
@@ -898,6 +974,16 @@ describe('Check', () => {
     });
     const [, ses] = within(screen.getByRole('dialog')).getAllByRole('table');
     expect(cells(ses as HTMLElement)[0]).toEqual(seColumns);
+  });
+
+  test('rule 10: from 250 rows MLR.5’s standard errors have no HC3 column', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, model(['educ', 'exper']));
+    show(threadId);
+    await settled();
+    await userEvent.setup().click(row('MLR.5 Homo'));
+    const [, ses] = within(await screen.findByRole('dialog')).getAllByRole('table');
+    expect(within(ses as HTMLElement).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Term', 'HC1', 'Classical']);
   });
 
   test("rule 10: MLR.1's lead gives the p its verdict follows, HC3's in a small-sample estimand, as its row in the list does", async () => {

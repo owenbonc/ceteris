@@ -10,7 +10,7 @@ from scipy import stats
 from .. import EngineError
 from ..contracts import ColumnRecipe, HelperRequest, HelperResult, ModelSpec, TermRecipe, TestRequest, TestResult
 from .estimate import Conclusion, Fit, conclusion, extra_gap, fit, interval, listed, sample, two_sided, wald
-from .wald import Ols, combined
+from .wald import Ols, combined, no_se
 
 
 class Weighted(TypedDict):
@@ -33,7 +33,8 @@ class _LogForm(NamedTuple):
     weight: float
 
 
-type Measure = Callable[[Ols], tuple[float, float, list[float]]]
+# A reading under one fit's SEs: {estimate, se, ci}, or {estimate, unavailable} when the data can't give that SE.
+type Measure = Callable[[Ols], dict]
 
 _CONFOUNDER = " For a causal question, a confounder belongs in the model whatever its significance."
 
@@ -105,8 +106,10 @@ def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None) ->
     hypothesis = _written(restriction)
 
     def t(fit: Ols, *, one_sided: bool) -> dict:
-        (estimate,), (se,) = combined(fit, matrix)
-        statistic = (estimate - values[0]) / se
+        (gap,), (se,), (given,) = combined(fit, matrix, values)
+        if not given:
+            raise EngineError("no-test", no_se(fit.se))
+        statistic = gap / se
         result = {"statistic": float(statistic), "p": float(two_sided(statistic, fit.df))}
         if one_sided and direction is not None:
             tail = stats.t.sf if direction == "+" else stats.t.cdf
@@ -134,7 +137,8 @@ def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None) ->
 
 def restriction_test(frame: pd.DataFrame, spec: ModelSpec, test: TestRequest, *, small_sample: bool) -> TestResult:
     """A joint Wald F, a t test of a linear combination (with the one-sided p in test's direction) or several
-    restrictions together, under spec's SE type with the classical version beside it and HC3 when follows_hc3."""
+    restrictions together, under spec's SE type with the classical version beside it and HC3 when follows_hc3. Raises
+    EngineError("no-test"), saying why, when the data can't give one of these."""
     f = fit(frame, spec, small_sample=small_sample)
     se = spec["se"]
     if test["kind"] == "linear":
@@ -212,20 +216,21 @@ def nested_test(
 
 
 def _with_ci(f: Fit, measure: Measure) -> dict:
-    estimate, se, ci = measure(f.model)
-    result = {"estimate": estimate, "se": se, "ci": ci}
+    result = measure(f.model)
     if f.hc3 is not None:
-        _, hc3_se, hc3_ci = measure(f.hc3)
-        result["hc3"] = {"se": hc3_se, "ci": hc3_ci}
+        result["hc3"] = {key: value for key, value in measure(f.hc3).items() if key != "estimate"}
     return result
 
 
 def _combination(f: Fit, weights: dict[str, float]) -> Measure:
     row = np.array([[weights.get(name, 0.0) for name in f.sample.exog.columns]])
 
-    def measure(fit: Ols) -> tuple[float, float, list[float]]:
-        estimate, se = combined(fit, row)
-        return float(estimate[0]), float(se[0]), interval(estimate, se, fit.df)[0].tolist()
+    def measure(fit: Ols) -> dict:
+        estimate, se, (given,) = combined(fit, row)
+        reading = {"estimate": float(estimate[0])}
+        if not given:
+            return reading | {"unavailable": no_se(fit.se)}
+        return reading | {"se": float(se[0]), "ci": interval(estimate, se, fit.df)[0].tolist()}
 
     return measure
 
@@ -235,10 +240,17 @@ def _exact_percent(f: Fit, weights: dict[str, float]) -> Measure:
     their coverage."""
     combination = _combination(f, weights)
 
-    def measure(fit: Ols) -> tuple[float, float, list[float]]:
-        c, se, ci = combination(fit)
+    def measure(fit: Ols) -> dict:
+        reading = combination(fit)
+        c = reading["estimate"]
         with np.errstate(over="ignore"):
-            return float(100 * np.expm1(c)), float(100 * np.exp(c) * se), (100 * np.expm1(ci)).tolist()
+            exact = reading | {"estimate": float(100 * np.expm1(c))}
+            if "unavailable" in reading:
+                return exact
+            return exact | {
+                "se": float(100 * np.exp(c) * reading["se"]),
+                "ci": (100 * np.expm1(reading["ci"])).tolist(),
+            }
 
     return measure
 
@@ -247,27 +259,35 @@ def _exact(f: Fit, weights: dict[str, float]) -> dict:
     """{"exact": the combination's exact percentage change}, or {"percentTooLarge": True} when a number of it is beyond
     what a float holds: no answer carries an infinite number (section 8)."""
     exact = _with_ci(f, _exact_percent(f, weights))
-    numbers = [
-        exact["estimate"],
-        exact["se"],
-        *exact["ci"],
-        *[v for h in [exact.get("hc3")] if h for v in [h["se"], *h["ci"]]],
-    ]
+    numbers = [exact["estimate"]]
+    for errors in (exact, exact.get("hc3", {})):
+        if "se" in errors:
+            numbers += [errors["se"], *errors["ci"]]
     return {"exact": exact} if np.isfinite(numbers).all() else {"percentTooLarge": True}
 
 
-def _turning_point(f: Fit, term: str, square: str) -> Measure:
-    """-b1 / (2 b2), its SE by the delta method: that of the combination its gradient weighs."""
+def _turning_point(f: Fit, term: str, square: str) -> dict:
+    """{"turningPoint": -b1 / (2 b2), "sharePast": the share of rows past it}, its SE by the delta method: that of the
+    combination its gradient weighs. With a b2 of 0, only why there is none, under turningPoint."""
     terms = f.sample.exog.columns
-    (b1, b2), _ = combined(f.model, np.array([terms == term, terms == square], dtype=float))
-    point = float(-b1 / (2 * b2))
+    (b1, b2), _, _ = combined(f.model, np.array([terms == term, terms == square], dtype=float))
+    if b2 == 0:
+        why = (
+            f"There is no turning point, because the coefficient on {square} is 0: the effect of {term} is the same at "
+            f"every value of {term}."
+        )
+        return {"turningPoint": {"unavailable": why}}
+    # Taken from 0, so that a b1 of 0 never gives -0.
+    point = float(0 - b1 / (2 * b2))
     gradient = _combination(f, {term: -1 / (2 * b2), square: b1 / (2 * b2**2)})
 
-    def measure(fit: Ols) -> tuple[float, float, list[float]]:
-        _, se, _ = gradient(fit)
-        return point, se, interval(point, se, fit.df)[0].tolist()
+    def measure(fit: Ols) -> dict:
+        reading = gradient(fit) | {"estimate": point}
+        if "unavailable" in reading:
+            return reading
+        return reading | {"ci": interval(point, reading["se"], fit.df)[0].tolist()}
 
-    return measure
+    return {"turningPoint": _with_ci(f, measure), "sharePast": float((f.sample.exog[term] > point).mean())}
 
 
 _LOG_FORMS = {
@@ -288,10 +308,11 @@ def helper(
 ) -> HelperResult:
     """Log readings, a quadratic's marginal effect and turning point (delta method), or an interaction's effect at
     values of by (its sample mean unless values are given), each with its SE and confidence interval under spec's SE
-    type; with a logged outcome and term in levels, a square's or an interaction's combination also as its exact
-    percentage change, and with only term logged, per 1 percent of term. An extra gap (extra_gap) is term's coefficient
-    in the outcome's own units, never a percentage, at a value of by too. A term reads by its recipe, built in Model
-    (recipes) or a loaded column's (columns, by frame name, 5.1)."""
+    type, or unavailable, saying why, in their place when the data can't give that SE (section 8), as in the turning
+    point's place when the square's coefficient is 0. With a logged outcome and term in levels, a square's or an
+    interaction's combination also comes as its exact percentage change, and with only term logged, per 1 percent of
+    term. An extra gap (extra_gap) is term's coefficient in the outcome's own units, never a percentage, at a value of
+    by too. A term reads by its recipe, built in Model (recipes) or a loaded column's (columns, by frame name, 5.1)."""
     f = fit(frame, spec, small_sample=small_sample)
     exog = f.sample.exog
     absent = [request[key] for key in ("term", "square", "interaction") if key in request and request[key] not in exog]
@@ -334,14 +355,12 @@ def helper(
         if not said and not np.allclose(exog[square], x**2):
             raise EngineError("bad-request", f"{square} isn't the square of {term}, so there is no quadratic reading.")
         at = float(request.get("at", x.mean()))
-        turning = _with_ci(f, _turning_point(f, term, square))
         return {
             "kind": "quadratic",
             "form": shape,
             "at": at,
             "marginal": reading({term: 1.0, square: 2 * at}),
-            "turningPoint": turning,
-            "sharePast": float((x > turning["estimate"]).mean()),
+            **_turning_point(f, term, square),
         }
 
     by, product = request["by"], request["interaction"]

@@ -37,6 +37,7 @@ from .regression.wald import (
     in_blocks,
     lm_statistic,
     no_f,
+    no_se,
     ols,
     orthonormal,
     powers_of_fitted,
@@ -49,8 +50,8 @@ from .regression.wald import (
 )
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
-_RULE = [in_blocks, orthonormal, Ols, refined, ols, scored, combined, sound, wald_f, adds, powers_of_fitted]
-_RULE += [with_powers, white_regressors, lm_statistic, no_f, _missed, _corrected, _plotted]
+_RULE = [in_blocks, orthonormal, Ols, refined, ols, scored, sound, combined, wald_f, adds, powers_of_fitted]
+_RULE += [with_powers, white_regressors, lm_statistic, no_f, no_se, _missed, _corrected, _plotted]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
 
@@ -242,11 +243,17 @@ def two_sided(t, df):
 
 
 def columns(fit):
-    """Each coefficient's SE, t, p and confidence interval under fit's SEs."""
-    estimates, ses = combined(fit, np.eye(fit.x.shape[1]))
-    t, half = estimates / ses, stats.t.isf(0.05 / 2, fit.df) * ses
-    rows = zip(ses, t, two_sided(t, fit.df), estimates - half, estimates + half, strict=True)
-    return [{"se": float(se), "t": float(t), "p": float(p), "ci": [float(a), float(b)]} for se, t, p, a, b in rows]
+    """Each coefficient's SE, t, p and confidence interval under fit's SEs, or why the data can't give them."""
+    estimates, ses, given = combined(fit, np.eye(fit.x.shape[1]))
+    t = np.divide(estimates, ses, out=np.zeros_like(ses), where=given)
+    half = stats.t.isf(0.05 / 2, fit.df) * ses
+    rows = zip(given, ses, t, two_sided(t, fit.df), estimates - half, estimates + half, strict=True)
+    return [
+        {"se": float(se), "t": float(t), "p": float(p), "ci": [float(a), float(b)]}
+        if told
+        else {"unavailable": no_se(fit.se)}
+        for told, se, t, p, a, b in rows
+    ]
 
 
 def conclusion(result):
@@ -268,13 +275,16 @@ def mde(run, focus, unit, held):
     """2.8 times the SE, under the SEs the conclusion follows, of the variable of interest's effect: its coefficient
     plus each held term's times factor * prod(mean(v) ** k), the means over the run's rows. The effect the model
     has an 80 percent chance to detect at 5 percent, in the units of the result's reading: log points of the outcome
-    when its percentage is too large for a number."""
+    when its percentage is too large for a number. Only why, when the data can't give that SE."""
     means = {v: float(run.frame.loc[run.x.index, v].mean()) for _, _, powers in held for v in powers}
     weights = pd.Series(0, index=run.x.columns, dtype=float)
     weights[focus] = 1
     for term, factor, powers in held:
         weights[term] += factor * np.prod([means[v] ** k for v, k in powers.items()])
-    _, (se,) = combined(run.model if run.hc3 is None else run.hc3, weights.to_numpy()[None, :])
+    under = run.model if run.hc3 is None else run.hc3
+    _, (se,), (given,) = combined(under, weights.to_numpy()[None, :])
+    if not given:
+        return {"unavailable": no_se(under.se)}
     se = float(se)
     detectable = 2.8 * se
     too_large = unit == "percent" and detectable > np.log(np.finfo(float).max / 100)
@@ -295,16 +305,21 @@ def mde(run, focus, unit, held):
 def estimate(run, focus, unit, held, product=()):
     """The coefficient table, the 0/1 regressors, R-squared, the overall F and the minimum detectable effect. product:
     the two variables the variable of interest is the product of. When both are 0/1 and in the model, its coefficient
-    is the extra gap: how much one's gap differs between the other's groups, in the outcome's units."""
-    estimates, _ = combined(run.model, np.eye(run.x.shape[1]))
+    is the extra gap: how much one's gap differs between the other's groups, in the outcome's units. A coefficient has a
+    conclusion when the data can give every SE it rests on."""
+    estimates, _, _ = combined(run.model, np.eye(run.x.shape[1]))
     classical, hc3 = columns(run.classical), None if run.hc3 is None else columns(run.hc3)
     coefs = []
     for i, (term, column) in enumerate(zip(run.x.columns, columns(run.model), strict=True)):
-        coef = {"term": term, "estimate": float(estimates[i]), **column, "classicalSe": classical[i]["se"]}
+        beside = classical[i].get("se", classical[i])
+        coef = {"term": term, "estimate": float(estimates[i]), **column, "classicalSe": beside}
         if hc3 is not None:
             coef["hc3"] = hc3[i]
-        # A robustness row under another SE type is judged by its own p, not by the HC3 the conclusion follows.
-        coef["conclusion"] = {**conclusion(coef), "ownSignificant": coef["p"] < 0.05}
+        if "p" in coef:
+            # A robustness row under another SE type is judged by its own p, not by the HC3 the conclusion follows.
+            coef["ownSignificant"] = coef["p"] < 0.05
+            if "p" in coef.get("hc3", coef):
+                coef["conclusion"] = conclusion(coef)
         coefs.append(coef)
     binary = [t for t in run.x.columns if set(run.x[t].unique()) == {0, 1}]
     gap = {"term": focus, "of": product[1], "at": product[0]} if product and set(product) <= set(binary) else None
@@ -405,8 +420,10 @@ def linear(run, combination, value, direction=None):
     rows, values = matrix(run, [(combination, value)])
 
     def t(fit, one_sided):
-        (estimate,), (se,) = combined(fit, rows)
-        statistic = (estimate - values[0]) / se
+        (gap,), (se,), (given,) = combined(fit, rows, values)
+        if not given:
+            raise NoTest(no_se(fit.se))
+        statistic = gap / se
         result = {"statistic": float(statistic), "p": float(two_sided(statistic, fit.df))}
         if one_sided and direction is not None:
             tail = stats.t.sf if direction == "+" else stats.t.cdf
@@ -432,14 +449,22 @@ def show(name, record):
     table = pd.DataFrame(
         {
             "estimate": [c["estimate"] for c in result["coefs"]],
-            f"SE ({result['seType']})": [c["se"] for c in result["coefs"]],
-            "t": [c["t"] for c in result["coefs"]],
-            "p": [c["p"] for c in result["coefs"]],
-            **({"HC3 SE": [c["hc3"]["se"] for c in result["coefs"]]} if "hc3" in result["coefs"][0] else {}),
+            f"SE ({result['seType']})": [c.get("se") for c in result["coefs"]],
+            "t": [c.get("t") for c in result["coefs"]],
+            "p": [c.get("p") for c in result["coefs"]],
+            **({"HC3 SE": [c["hc3"].get("se") for c in result["coefs"]]} if "hc3" in result["coefs"][0] else {}),
         },
         index=[c["term"] for c in result["coefs"]],
+        dtype=float,
     )
-    print(table.to_string(float_format=lambda value: f"{value:.4g}"))
+    print(table.to_string(float_format=lambda value: f"{value:.4g}", na_rep=""))
+    missing = {}
+    for c in result["coefs"]:
+        for column in (c, c.get("hc3", {})):
+            if "unavailable" in column:
+                missing.setdefault(column["unavailable"], []).append(c["term"])
+    for reason, terms in missing.items():
+        print(f"{', '.join(terms)}: {reason}")
     if "gap" in result:
         term, of, at = (result["gap"][key] for key in ("term", "of", "at"))
         gap = f"{of} = 1 against {of} = 0, at {at} = 1 against {at} = 0"

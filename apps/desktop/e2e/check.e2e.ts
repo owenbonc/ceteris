@@ -56,10 +56,12 @@ const marital: TermRecipe = {
 /**
  * A project on WAGE1 with a new estimand, its question asked. switched: its estimand set, run A estimated, locked and
  * looked at, then unlocked, and run B (A plus nonwhite) the latest. regions: its estimand set on south, and one run on
- * the region dummies alone, with RESET on its list. Saved to a file and closed, ready to open.
+ * the region dummies alone, with RESET on its list. groups: a 0/1 outcome on three group dummies, constant in the base
+ * group and in d1's, so neither has a robust SE. Saved to a file and closed, ready to open.
  */
-async function seed(name: string, state: 'asked' | 'switched' | 'regions'): Promise<string> {
-  const bytes = await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'));
+async function seed(name: string, state: 'asked' | 'switched' | 'regions' | 'groups'): Promise<string> {
+  const bytes = state === 'groups' ? groups() : await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'));
+  const rows = new TextDecoder().decode(bytes).trim().split('\n').length - 1;
   const hash = createHash('sha256').update(bytes).digest('hex');
   const names = new TextDecoder().decode(bytes).split('\n')[0]?.trim().split(',') ?? [];
   const numeric = new Set(['wage', 'educ', 'exper', 'tenure', 'numdep', 'expersq', 'tenursq']);
@@ -71,7 +73,7 @@ async function seed(name: string, state: 'asked' | 'switched' | 'regions'): Prom
     entries.push(...change.entries);
     return change.project;
   };
-  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [], terms: [marital], overlap: [], recipeHistory: [] }, now: at(1) }));
+  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows, hash, columns }, clean: [], terms: [marital], overlap: [], recipeHistory: [] }, now: at(1) }));
   project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
   const atCheck = (to: Project) => reach(reach(setCard(to, { threadId: 't1', card: confirmCard(threadOf(to, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
   if (state === 'regions') {
@@ -81,6 +83,15 @@ async function seed(name: string, state: 'asked' | 'switched' | 'regions'): Prom
       now: at(0),
     }).project;
     project = atCheck(step(recordRun(project, { run: { ...run('A', ['south', 'northcen', 'west'], 4), tests: [{ kind: 'reset' }] }, clean: [], terms: [], n: 526, now: at(4) })));
+  }
+  if (state === 'groups') {
+    project = editEstimand(project, {
+      threadId: 't1',
+      estimand: { text: question, outcome: { column: 'y' }, focus: { column: 'd1' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(3) } },
+      now: at(0),
+    }).project;
+    const spec: Run['spec'] = { outcome: 'y', regressors: ['d1', 'd2', 'd3'], se: 'HC1' };
+    project = atCheck(step(recordRun(project, { run: { ...run('A', [], 4), spec }, clean: [], terms: [], n: rows, now: at(4) })));
   }
   if (state === 'switched') {
     project = editEstimand(project, {
@@ -105,6 +116,16 @@ async function seed(name: string, state: 'asked' | 'switched' | 'regions'): Prom
   await invoke('project:save', { projectId: id, as: false, analysis: '', versions });
   await invoke('project:close', { projectId: id, file: { analysis: '', versions }, place: null });
   return file;
+}
+
+/** 200 rows in four groups: y is 0 throughout the base group and d1's, and mixed in the other two. */
+function groups(): Buffer {
+  const lines = Array.from({ length: 200 }, (_, i) => {
+    const [g, k] = [i % 4, Math.floor(i / 4)];
+    const y = g === 2 ? Number(k % 5 < 2) : g === 3 ? Number(k % 3 === 0) : 0;
+    return [y, Number(g === 1), Number(g === 2), Number(g === 3)].join(',');
+  });
+  return Buffer.from(['y,d1,d2,d3', ...lines].join('\n'));
 }
 
 /** Opens the project, which lands on the furthest step its estimand reached. */
@@ -294,9 +315,20 @@ test('WAGE1: locking a different model after a look asks Why switch, and the ans
   await page.locator('.side').getByText('Check', { exact: true }).click();
   await expect(page.locator('.top-title')).toHaveText('Check');
   await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
+  await size(1280, 800);
+  // MLR.5's long SE table gives way too, scrolling inside itself, but keeps its first rows.
+  await row('MLR.5 Homo').click();
+  const ses = peek().locator('.check-mlr5 .shrink .scroll');
+  await expect(ses.locator('tbody tr')).toHaveCount(22);
+  const long = await ses.evaluate((box: { scrollHeight: number; clientHeight: number }) => ({ scroll: box.scrollHeight, client: box.clientHeight }));
+  expect(long.client).toBeGreaterThan(150);
+  expect(long.scroll).toBeGreaterThan(long.client);
+  await shoot('mlr5-21');
+  await size(1280, 800);
+  await page.keyboard.press('Escape');
+  await expect(peek()).toHaveCount(0);
   // 21 regressors at 1280 × 800: Closest pairs keeps its three rows and the VIF table gives way and scrolls; no table
   // heading breaks inside a word.
-  await size(1280, 800);
   await row('MLR.3 No perfect').click();
   const scrolls = peek().locator('.check-sec .scroll');
   await expect(peek().getByRole('heading', { name: 'Closest pairs' })).toBeVisible();
@@ -416,4 +448,30 @@ test('a model of one category’s dummies: MLR.1 says why RESET can’t be run, 
   await expect(printed).toContainText(reason, { timeout: 60_000 });
   await printed.scrollIntoViewIfNeeded();
   await shoot('no-reset-report');
+});
+
+test('MLR.5 shows every row of its SE table, the reasons under it, when the data can’t give some SEs', async () => {
+  await open(await seed('groups', 'groups'));
+  await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
+  await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
+  const table = peek().locator('.check-mlr5 .shrink .scroll');
+  // Side by side, then stacked in Detailed's narrower column, where the SE table has a row of its own to lose.
+  for (const view of ['concise', 'detailed']) {
+    if (view === 'detailed') await page.getByRole('button', { name: 'Detailed explanations' }).click();
+    await row('MLR.5 Homo').click();
+    await expect(table.locator('tbody tr')).toHaveCount(4);
+    await expect(peek().locator('.no-se p')).toHaveCount(2);
+    for (const [w, h] of [[1024, 700], [1280, 800]] as const) {
+      await size(w, h);
+      // Whole in its scrolling box, and clear of the reasons below it.
+      const hidden = await table.evaluate((box: { scrollHeight: number; clientHeight: number }) => box.scrollHeight - box.clientHeight);
+      expect(hidden).toBeLessThanOrEqual(1);
+      const [above, below] = [await table.boundingBox(), await peek().locator('.no-se').boundingBox()];
+      expect((above?.y ?? 0) + (above?.height ?? 0)).toBeLessThanOrEqual((below?.y ?? 0) + 1);
+      await page.screenshot({ path: path.join(shots, `check-mlr5-no-se-${view}-${String(w)}.png`) });
+    }
+    await page.keyboard.press('Escape');
+    await expect(peek()).toHaveCount(0);
+  }
+  await page.getByRole('button', { name: 'Detailed explanations' }).click();
 });

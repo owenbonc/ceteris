@@ -135,18 +135,20 @@ const statP = z.strictObject({ statistic: z.number(), p: z.number() });
 // the model's SEs and HC3 disagree. It gives the significance away, so rule 5 hides it with t and p.
 const conclusion = z.strictObject({ significant: z.boolean(), borderline: z.boolean() });
 
-export const coef = z.strictObject({
-  term: name,
-  estimate: z.number(),
-  se: z.number(),
-  classicalSe: z.number(),
-  t: z.number(),
-  p: z.number(),
-  ci: interval,
-  hc3: z.strictObject({ se: z.number(), t: z.number(), p: z.number(), ci: interval }).optional(),
-  // ownSignificant: its own p's verdict under the model's SE type, which judges a robustness row under another SE type (5.8).
-  conclusion: conclusion.extend({ ownSignificant: z.boolean() }),
-});
+// In place of a standard error the data can't give, why (section 8): the t, p and interval made from it go with it.
+const noSe = z.strictObject({ unavailable: name });
+export type NoSe = z.infer<typeof noSe>;
+const column = z.strictObject({ se: z.number(), t: z.number(), p: z.number(), ci: interval });
+const estimated = { term: name, estimate: z.number(), classicalSe: z.union([z.number(), noSe]) };
+
+// se, t, p, ci: the model's SE column. ownSignificant: its own p's verdict, which judges a robustness row under another
+// SE type (5.8), given exactly when that column is. A coefficient carries its conclusion exactly when that column and,
+// where the estimand shows one, the HC3 column can both be given.
+export const coef = z.union([
+  z.strictObject({ ...estimated, ...column.shape, ownSignificant: z.boolean(), hc3: column.optional(), conclusion }),
+  z.strictObject({ ...estimated, ...column.shape, ownSignificant: z.boolean(), hc3: noSe }),
+  z.strictObject({ ...estimated, ...noSe.shape, hc3: z.union([column, noSe]).optional() }),
+]);
 export type Coef = z.infer<typeof coef>;
 
 // The variable of interest is the product of two 0/1 variables that are both in the model: how much the gap between
@@ -178,13 +180,8 @@ export const estimateResult = z.strictObject({
   // Minimum detectable effect (5.5): from 2.8 times the SE the conclusion follows, in the unit of the result's reading
   // (level: of y per unit of x; percent: of y; elasticity; perPercent: of y per 1 percent of x); se: that SE; at: each
   // variable's sample mean the focus's marginal effect is read at, when the model holds terms built from the focus.
-  mde: z.strictObject({
-    value: z.number(),
-    se: z.number(),
-    unit: z.enum(['level', 'percent', 'elasticity', 'perPercent']),
-    at: z.record(name, z.number()).optional(),
-    percentTooLarge,
-  }),
+  // In its place when the SE it is made from can't be given, why (section 8).
+  mde: z.union([z.strictObject({ value: z.number(), se: z.number(), unit: z.enum(['level', 'percent', 'elasticity', 'perPercent']), at: z.record(name, z.number()).optional(), percentTooLarge }), noSe]),
 });
 export type EstimateResult = z.infer<typeof estimateResult>;
 
@@ -210,18 +207,24 @@ const answeredTest = z.strictObject({
 export const testResult = z.union([answeredTest, z.strictObject({ test: testKind, unavailable: name })]);
 export type TestResult = z.infer<typeof testResult>;
 
-const withCi = z.strictObject({
-  estimate: z.number(),
-  se: z.number(),
-  ci: interval,
-  hc3: z.strictObject({ se: z.number(), ci: interval }).optional(),
-});
+const errors = z.strictObject({ se: z.number(), ci: interval });
+// A reading: its estimate with its SE and interval under the model's SEs, or why those can't be given (section 8), and
+// the same under HC3 in a small-sample estimand.
+const reading = <More extends z.ZodRawShape>(more: More) => {
+  const shared = { estimate: z.number(), hc3: z.union([errors, noSe]).optional(), ...more };
+  return z.union([z.strictObject({ ...shared, ...errors.shape }), z.strictObject({ ...shared, ...noSe.shape })]);
+};
+const withCi = reading({});
 
 const logForm = z.enum(['log-level', 'log-log', 'level-log']);
 // exact: 100(e^c - 1) of the combination c, the outcome's change in percent; log-level only (5.5).
-const combination = withCi.extend({ exact: withCi.optional(), percentTooLarge });
+const exact = { exact: withCi.optional(), percentTooLarge };
+const combination = reading(exact);
+// form: which of the outcome and the term are logged, so the combination reads in percent, as an elasticity, per 1 percent of the term (level-log, its weights scaled by 1/100) or in levels.
+const effectForm = z.enum(['level', ...logForm.options]);
+const quadratic = { kind: z.literal('quadratic'), form: effectForm, at: z.number(), marginal: combination };
 
-export const helperResult = z.discriminatedUnion('kind', [
+export const helperResult = z.union([
   // effect: 100b percent (log-level), an elasticity (log-log) or b/100 per 1 percent (level-log); exact: 100(e^b - 1), log-level only.
   z.strictObject({
     kind: z.literal('logs'),
@@ -232,16 +235,10 @@ export const helperResult = z.discriminatedUnion('kind', [
   }),
   // effect: the product's coefficient, in the outcome's own units.
   z.strictObject({ kind: z.literal('gap'), of: name, at: name, effect: withCi }),
-  // form: which of the outcome and the term are logged, so the combination reads in percent, as an elasticity, per 1 percent of the term (level-log, its weights scaled by 1/100) or in levels.
-  z.strictObject({
-    kind: z.literal('quadratic'),
-    form: z.enum(['level', ...logForm.options]),
-    at: z.number(),
-    marginal: combination,
-    turningPoint: withCi,
-    sharePast: z.number().min(0).max(1),
-  }),
-  z.strictObject({ kind: z.literal('interaction'), form: z.enum(['level', ...logForm.options]), effects: z.array(combination.extend({ at: z.number() })) }),
+  z.strictObject({ ...quadratic, turningPoint: withCi, sharePast: z.number().min(0).max(1) }),
+  // With a square's coefficient of 0 there is no turning point, and why stands in its place (5.5).
+  z.strictObject({ ...quadratic, turningPoint: noSe }),
+  z.strictObject({ kind: z.literal('interaction'), form: effectForm, effects: z.array(reading({ ...exact, at: z.number() })) }),
 ]);
 export type HelperResult = z.infer<typeof helperResult>;
 

@@ -1,6 +1,10 @@
 """The engine's least squares and the exported script's, judged against exact rational arithmetic on seeded designs
-(exact.py). TOLERANCE and ENVELOPE, as test_wald.py states them for the F, say what holds of the fit on these."""
+(exact.py). TOLERANCE and ENVELOPE, as test_wald.py states them for the F, say what holds of the fit on these: every SE,
+t and p given is this close to the exact one, and an SE is given whenever the exact one isn't zero and the design is
+inside the envelope."""
 
+import json
+from collections.abc import Iterator
 from fractions import Fraction
 from typing import NamedTuple
 
@@ -25,9 +29,9 @@ from test_wald import EACH, ENVELOPE, FULL_ENVELOPE, TOLERANCE
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
-from ceteris_engine.regression.estimate import estimate
+from ceteris_engine.regression.estimate import estimate, fit, wald
 from ceteris_engine.regression.refine import helper, restriction_test
-from ceteris_engine.regression.wald import ols
+from ceteris_engine.regression.wald import combined, ols
 
 
 class Judged(NamedTuple):
@@ -63,15 +67,17 @@ def first_restriction(design: Design) -> tuple[list[tuple[str, float]], float]:
 
 
 def engine_answer(design: Design, se: str) -> tuple[dict, dict]:
-    """The estimate, and the t test of the design's first restriction."""
+    """The estimate, and the t test of the design's first restriction or why there is none."""
     frame, regressors = framed(design)
     parts, value = first_restriction(design)
     test = {"kind": "linear", "combination": [{"term": t, "weight": w} for t, w in parts], "value": value}
     model = spec(regressors, se)
-    return (
-        estimate(frame, model, focus="x0", small_sample=True, recipes=[], columns={}),
-        restriction_test(frame, model, test, small_sample=True),
-    )
+    try:
+        linear = restriction_test(frame, model, test, small_sample=True)
+    except EngineError as refused:
+        assert refused.kind == "no-test"
+        linear = {"unavailable": refused.message}
+    return estimate(frame, model, focus="x0", small_sample=True, recipes=[], columns={}), linear
 
 
 @pytest.fixture(scope="module", params=["engine", "script"])
@@ -84,7 +90,8 @@ def answers(request, judged) -> list[tuple[Judged, str, dict, dict]]:
         frame, regressors = framed(design)
         cluster = "firm" if se == "cluster" else None
         run = names["fit"](frame, "y", regressors, se, cluster=cluster, small_sample=True)
-        return names["estimate"](run, "x0", "level", []), names["linear"](run, *first_restriction(design))
+        linear = names["tested"]("linear", names["linear"], run, *first_restriction(design))
+        return names["estimate"](run, "x0", "level", []), linear
 
     return [(case, se, *script_answer(case.design, se)) for case in judged for se in SE_TYPES]
 
@@ -96,40 +103,282 @@ def near(t: float, p: float, exact: float, df: int) -> bool:
     return abs(t - exact) <= slack and least <= p <= most
 
 
-def test_every_coefficient_se_t_p_and_interval_inside_the_envelope_is_the_exact_one(answers):
-    wrong, seen = [], 0
+class Column(NamedTuple):
+    """What an answer gives under one SE type for a coefficient, or for the t test of the design's first restriction."""
+
+    case: Judged
+    se: str
+    i: int  # the coefficient's place, or one past the last for the restriction
+    found: dict
+    estimate: float  # the exact one
+    variance: Fraction
+    df: int
+
+    def named(self) -> tuple:
+        design = self.case.design
+        return design.family, self.se, self.i, self.found, self.estimate, float(self.variance), design.difficulty
+
+
+def columns(answers: list[tuple[Judged, str, dict, dict]]) -> Iterator[Column]:
+    """Every column of every answer; a t test the data can't give has none."""
     for case, se, result, linear in answers:
-        if case.design.difficulty >= ENVELOPE:
-            continue
-        n, k = case.exact.n, case.exact.k
-        estimates = case.exact.estimates().astype(float)
-        columns = [(se, result["coefs"] + [linear], len(set(case.design.groups)) - 1 if se == "cluster" else n - k)]
-        if se != "cluster":
-            columns.append(("HC3", [c["hc3"] for c in [*result["coefs"], linear]], n - k))
-        for type_, column, df in columns:
-            variances = case.exact.variances(type_)
-            for i, (found, exact) in enumerate(zip(column, estimates, strict=True)):
-                if not variances[i]:
-                    continue  # an SE of exactly zero has no t
-                exact_se, reach = float(variances[i]) ** 0.5, stats.t.ppf(0.975, df)
-                good = near(found.get("t", found.get("statistic")), found["p"], exact / exact_se, df)
-                if "se" in found:
-                    good &= abs(found["se"] - exact_se) <= TOLERANCE * exact_se
-                    good &= abs(found.get("estimate", exact) - exact) <= TOLERANCE * exact_se
-                    ends = np.array(found["ci"]) - [exact - reach * exact_se, exact + reach * exact_se]
-                    good &= bool(np.abs(ends).max() <= TOLERANCE * (1 + reach) * exact_se)
-                seen += 1
-                if not good:
-                    wrong.append((case.design.family, type_, i, exact, exact_se, found, case.design.difficulty))
-        classical = case.exact.variances("classical")
-        for i, coef in enumerate(result["coefs"]):
-            exact_se = float(classical[i]) ** 0.5
-            if abs(coef["classicalSe"] - exact_se) > TOLERANCE * exact_se:
-                wrong.append(
-                    (case.design.family, "classicalSe", i, exact_se, coef["classicalSe"], case.design.difficulty)
-                )
-    assert seen > 10_000
-    assert not wrong, (len(wrong), seen, wrong[:3])
+        estimates, n, k = case.exact.estimates().astype(float), case.exact.n, case.exact.k
+        rows = [*result["coefs"], *([] if "unavailable" in linear else [linear])]
+        for i, row in enumerate(rows):
+            classical = row.get("classicalSe", row.get("classical"))
+            shown = {se: row, "classical": classical if isinstance(classical, dict) else {"se": classical}}
+            if se != "cluster":
+                shown["HC3"] = row["hc3"] if se != "HC3" else row
+                assert row["hc3"].keys() >= shown["HC3"].keys() & {"se", "t", "p", "ci", "unavailable"}
+            for type_, found in shown.items():
+                df = len(set(case.design.groups)) - 1 if type_ == "cluster" else n - k
+                yield Column(case, type_, i, found, estimates[i], case.exact.variances(type_)[i], df)
+
+
+def exact(column: Column) -> bool:
+    """Every number the column gives is the exact one, within TOLERANCE of its SE or, for a t, as near says."""
+    found, se, reach = column.found, float(column.variance) ** 0.5, stats.t.ppf(0.975, column.df)
+    t = found.get("t", found.get("statistic"))
+    good = t is None or near(t, found["p"], column.estimate / se, column.df)
+    good &= abs(found.get("se", se) - se) <= TOLERANCE * se
+    good &= abs(found.get("estimate", column.estimate) - column.estimate) <= TOLERANCE * se
+    ends = np.array([column.estimate - reach * se, column.estimate + reach * se])
+    return good and bool(np.abs(found.get("ci", ends) - ends).max() <= TOLERANCE * (1 + reach) * se)
+
+
+def test_every_se_t_p_and_interval_given_is_the_exact_one(answers):
+    given = [column for column in columns(answers) if "unavailable" not in column.found and column.variance]
+    assert len(given) > 10_000
+    wrong = [column.named() for column in given if not exact(column)]
+    assert not wrong, (len(wrong), len(given), wrong[:3])
+
+
+def test_a_column_whose_exact_se_is_zero_keeps_only_the_exact_estimate(answers):
+    zero = [column for column in columns(answers) if not column.variance]
+    assert {(c.case.design.family, c.se) for c in zero} >= {
+        (family, se) for family in ("fixed groups", "fixed base group") for se in SE_TYPES if se != "classical"
+    }
+    wrong = []
+    for column in zero:
+        kept = column.found.get("estimate", column.estimate)
+        classical = float(column.case.exact.variances("classical")[column.i]) ** 0.5
+        numbers = column.found.keys() & {"se", "t", "p", "ci", "statistic", "conclusion"}
+        if numbers or "unavailable" not in column.found or abs(kept - column.estimate) > TOLERANCE * classical:
+            wrong.append(column.named())
+    assert not wrong, (len(wrong), len(zero), wrong[:3])
+
+
+def test_an_estimate_is_given_as_zero_whenever_the_exact_one_is_and_inside_the_envelope_only_then(answers):
+    wrong, zeros = [], 0
+    for case, se, result, _ in answers:
+        for coef, exact in zip(result["coefs"], case.exact.estimates(), strict=False):
+            zeros += exact == 0
+            given = str(coef["estimate"])
+            if given != "0.0" if exact == 0 else given == "0.0" and case.design.difficulty < ENVELOPE:
+                wrong.append((case.design.family, se, coef, float(exact), case.design.difficulty))
+    assert zeros > 100
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+def slopes_and_level(name: str, script: dict, y: np.ndarray, *regressors: np.ndarray) -> np.ndarray:
+    """The estimates of the constant and of each regressor's coefficient, from the engine or the script."""
+    given = script if name == "script" else {"ols": ols, "combined": combined}
+    x = np.column_stack([np.ones(len(y)), *regressors])
+    return given["combined"](given["ols"](y, x, "HC1", None), np.eye(x.shape[1]))[0]
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_two_rows_mean_of_exactly_zero_is_given_as_zero_beside_a_large_group_far_from_them(script, name):
+    """The hardest exact zeros found on 3,000 rows: up to 23 times the measure of rounding, against a cut of 100."""
+    second = np.repeat([0.0, 1.0], [2, 2998])
+    for seed in range(100):
+        rng = np.random.default_rng(seed)
+        errors = rng.integers(1, 8, 1500).repeat(2) * np.tile([0.25, -0.25], 1500)
+        assert slopes_and_level(name, script, rng.integers(3, 2000) * second + errors, second)[0] == 0
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_groups_whose_outcome_is_one_figure_differ_by_exactly_zero_beside_a_group_a_million_away(script, name):
+    """Their rounding reaches three millionths of the classical SE, and an estimate is given as 0 below ten."""
+    for seed in range(100):
+        group = np.repeat(np.arange(4), np.random.default_rng(seed).integers(100, 500, 4).tolist())
+        y = np.where(group == 2, np.where(np.arange(len(group)) % 2, 1, -1), 0) + (group == 3) * 1e6
+        assert slopes_and_level(name, script, y, *((group == g) * 1.0 for g in (1, 2, 3)))[:2].tolist() == [0, 0]
+
+
+def slope(name: str, script: dict, y: np.ndarray, *regressors: np.ndarray) -> tuple[float, float | None]:
+    """The first regressor's estimate and its HC1 SE, None when the data can't give one."""
+    given = script if name == "script" else {"ols": ols, "combined": combined}
+    x = np.column_stack([np.ones(len(y)), *regressors])
+    (estimate,), (se,), (told,) = given["combined"](given["ols"](y, x, "HC1", None), np.eye(1, x.shape[1], k=1))
+    return float(estimate), float(se) if told else None
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_difference_a_double_can_hold_is_given_and_one_under_its_rounding_is_zero(script, name):
+    """Two groups of 100, each row as far above its group's mean as the next is below."""
+    second = np.repeat([0.0, 1.0], 100)
+    errors = np.random.default_rng(1).integers(1, 8, 100).repeat(2) * np.tile([0.25, -0.25], 100)
+    for sign in (1, -1):
+        assert slopes_and_level(name, script, errors + sign * 2.0**-45 * second, second).tolist() == [0, 0]
+        level, difference = slopes_and_level(name, script, errors + sign * 2.0**-35 * second, second)
+        assert level == 0 and difference == pytest.approx(sign * 2.0**-35, rel=1e-3)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_an_estimate_of_exactly_zero_is_given_as_zero_on_200_000_rows_and_beside_a_near_copy(script, name):
+    rng = np.random.default_rng(1)
+    for _ in range(5):
+        group = np.sort(rng.choice(4, 100_000, p=[0.4, 0.3, 0.2, 0.1])).repeat(2)
+        dummies = [(group == g) * 1.0 for g in (1, 2, 3)]
+        y = (group == 3) + np.tile([0.25, -0.25], 100_000)
+        assert slopes_and_level(name, script, y, *dummies)[:3].tolist() == [0, 0, 0]
+    for _ in range(50):
+        x = rng.integers(-64, 65, 100).repeat(2) / 16.0
+        copy = x + 1e-6 * rng.normal(size=100).repeat(2)
+        y = x + rng.integers(1, 8, 100).repeat(2) * np.tile([0.25, -0.25], 100)
+        level, slope, other = slopes_and_level(name, script, y, x, copy)
+        assert (level, other) == (0, 0) and slope == pytest.approx(1, abs=1e-3)  # its SE is about 1e5
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("ses", [3, 0.0005])
+def test_an_estimate_its_se_tells_from_zero_is_never_given_as_zero_however_far_another_group_spreads(script, ses, name):
+    """A million rows in three groups with SDs of 1, 1 and 3e8, each row as far above its group's mean as the next is
+    below."""
+    each = 333_334
+    group, sign = np.repeat(np.arange(3), each), np.tile([1.0, -1.0], 3 * each // 2)
+    se = (2 / each * 3 * each / (3 * each - 3)) ** 0.5
+    y = np.where(group == 2, 3e8, 1) * sign + np.where(group == 1, ses * se, 0)
+    estimate, given = slope(name, script, y, (group == 1) * 1.0, (group == 2) * 1.0)
+    assert (estimate, given) == (pytest.approx(ses * se, abs=TOLERANCE * se), pytest.approx(se, rel=TOLERANCE))
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_near_copys_real_estimates_are_never_given_as_zero(script, name):
+    rng = np.random.default_rng(5)
+    x = rng.normal(size=200)
+    x = np.column_stack([x, x + 1e-10 * rng.normal(size=200)])
+    y = x[:, 0] + 0.001 * rng.normal(size=200)
+    exact = Exact(Design("copy", y, x, np.arange(200), np.eye(2, 3, k=1), np.zeros(2), 1.0))
+    found, ses = slopes_and_level(name, script, y, *x.T)[1:], np.sqrt(exact.variances("classical").astype(float))
+    assert np.abs(found).min() > 1e5
+    assert found == pytest.approx(exact.estimates().astype(float), abs=TOLERANCE * ses.min())
+
+
+def t_test(name: str, script: dict, frame: pd.DataFrame, term: str, weight: float, value: float) -> dict:
+    """The t test under HC1, with HC3's beside it, that weight times term's coefficient equals value."""
+    if name == "engine":
+        test = {"kind": "linear", "combination": [{"term": term, "weight": weight}], "value": value}
+        return restriction_test(frame, spec(["x0", "x1"], "HC1"), test, small_sample=True)
+    return script["linear"](script["fit"](frame, "y", ["x0", "x1"], "HC1", small_sample=True), [(term, weight)], value)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("level", [0, 1000])
+def test_a_combination_that_equals_the_value_it_is_tested_against_has_a_t_of_exactly_zero(script, name, level):
+    """Three groups whose means are typed to a decimal, each row as far above its group's as the next is below."""
+    wrong = []
+    for seed in range(40):
+        rng = np.random.default_rng(seed)
+        base, first, second = rng.integers(1, 100, 3) / 10
+        group, errors = np.repeat(np.arange(3), 40), rng.integers(1, 8, 60).repeat(2) * np.tile([0.25, -0.25], 60)
+        x0, x1 = (group == 1) * 1.0, (group == 2) * 1.0
+        frame = pd.DataFrame({"x0": x0, "x1": x1, "y": level + base + first * x0 + second * x1 + errors})
+        for term, value in (("const", level + base), ("x0", first)):
+            for weight in (1, -1):
+                result = t_test(name, script, frame, term, weight, weight * value)
+                for column in (result, result["hc3"], result["classical"]):
+                    if (str(column["statistic"]), column["p"]) != ("0.0", 1):
+                        wrong.append((seed, term, value, weight, column))
+                se = 1 / abs(t_test(name, script, frame, term, weight, weight * value + 1)["statistic"])
+                near = t_test(name, script, frame, term, weight, weight * value - se / 1000)["statistic"]
+                assert near == pytest.approx(0.001, rel=1e-4)
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+def test_a_sound_se_inside_the_envelope_is_never_left_out(answers):
+    sound = [c for c in columns(answers) if c.variance and c.case.design.difficulty < ENVELOPE]
+    assert len(sound) > 10_000
+    missing = [column.named() for column in sound if "unavailable" in column.found]
+    assert not missing, (len(missing), len(sound), missing[:3])
+
+
+def given_ses_off(y: np.ndarray, x: np.ndarray, groups: np.ndarray, se: str) -> list[tuple]:
+    """The coefficients whose SE under se is given and isn't the exact one within two parts in a thousand."""
+    design = Design("", y, x, groups, np.eye(x.shape[1] + 1), np.zeros(x.shape[1] + 1), 1.0)
+    frame, regressors = framed(design)
+    coefs = estimate(frame, spec(regressors, se), focus="x0", small_sample=False, recipes=[], columns={})["coefs"]
+    exact = np.sqrt(Exact(design).variances(se).astype(float))
+    return [
+        (se, c["term"], c["se"], e) for c, e in zip(coefs, exact, strict=True) if abs(c.get("se", e) / e - 1) > 2e-3
+    ]
+
+
+def test_no_se_is_given_many_times_too_large_where_a_few_clusters_vary_far_more_beside_a_near_copy():
+    """A dummy marks 16 rows whose outcome varies 68 million times more than the rest, beside a copy that differs by
+    2**-26 in 8 rows, in 250 clusters: computed, the copy's clustered SE is over twice the exact one."""
+    rows = np.arange(1000)
+    marked = rows < 16
+    x = np.column_stack([marked, marked + 2.0**-26 * ((rows >= 16) & (rows < 24))]) * 1.0
+    y = np.random.default_rng(139).integers(-500, 501, 1000) * np.where(marked, 68137777.0, 1)
+    assert not given_ses_off(y, x, rows % 250, "cluster")
+
+
+def test_no_se_is_given_off_on_13_rows_beside_a_copy_a_hundred_billionth_apart():
+    """The worst found of a family of near copies: computed, an HC3 SE is 1 percent off and the intercept's t 9."""
+    rng = np.random.default_rng([31, 1])
+    for _ in range(579):  # the draw that found it
+        n = int(rng.integers(10, 80))
+        a, b, e = rng.normal(size=(3, n))
+        y = a + rng.choice([0, 1]) * b * 10 ** rng.uniform(-3, 3) + e
+        x = np.column_stack([a, a + 10 ** rng.uniform(-12, -3) * b])
+    assert [off for se in ("classical", "HC1", "HC3") for off in given_ses_off(y, x, np.arange(n), se)] == []
+
+
+def test_the_t_test_of_a_combination_is_refused_exactly_when_one_of_its_ses_is_left_out(answers):
+    wrong, refused = [], 0
+    for case, se, _, linear in answers:
+        variances = [
+            case.exact.variances(type_)[-1] for type_ in {se, "classical", "cluster" if se == "cluster" else "HC3"}
+        ]
+        refused += "unavailable" in linear
+        if "unavailable" in linear and all(variances) and case.design.difficulty < ENVELOPE:
+            wrong.append((case.design.family, se, linear, "sound"))
+        if "unavailable" not in linear and not all(variances):
+            wrong.append((case.design.family, se, linear, "zero"))
+    assert refused > 100
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+def test_a_coefficients_t_is_given_exactly_when_the_joint_test_of_it_alone_is_and_squares_to_its_f(answers):
+    wrong, seen = [], {True: 0, False: 0}
+    for case, se, result, _ in answers:
+        d = case.design
+        frame, regressors = framed(d)
+        model = fit(frame, spec(regressors, se), small_sample=False).model
+        for coef, restriction in zip(result["coefs"], np.eye(case.exact.k), strict=True):
+            try:
+                f = wald(model, restriction[None, :])["statistic"]
+            except EngineError:
+                f = None
+            seen["t" in coef] += 1
+            # Outside the envelope the two are as close as each is to the exact one.
+            slack = 1e-9 if d.difficulty < ENVELOPE else 3 * TOLERANCE
+            if ("t" in coef) != (f is not None) or (f is not None and abs(coef["t"] ** 2 - f) > slack * max(f, 1)):
+                wrong.append((d.family, se, coef, f, d.difficulty))
+    assert min(seen.values()) > 500
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+def test_a_conclusion_is_there_exactly_when_the_columns_it_rests_on_are(answers):
+    seen = set()
+    for case, se, result, _ in answers:
+        for coef in result["coefs"]:
+            own, small = "unavailable" not in coef, "unavailable" not in coef.get("hc3", {})
+            assert ("conclusion" in coef) == (own and small), (case.design.family, se, coef)
+            seen.add((own, small, isinstance(coef["classicalSe"], float)))
+    assert {(True, True, True), (True, False, True), (False, False, True), (False, False, False)} <= seen
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
@@ -152,20 +401,17 @@ def test_degrees_of_freedom_are_rows_less_coefficients_or_clusters_less_one_on_e
     wrong = []
     for case, se, result, linear in answers:
         df = len(set(case.design.groups)) - 1 if se == "cluster" else case.exact.n - case.exact.k
-        if (result["df"], linear["df"]) != (df, [df]):
-            wrong.append((case.design.family, se, df, result["df"], linear["df"]))
+        if (result["df"], linear.get("df", [df])) != (df, [df]):
+            wrong.append((case.design.family, se, df, result["df"], linear.get("df")))
     assert not wrong, (len(wrong), wrong[:3])
 
 
-def test_no_coefficient_whose_se_isnt_zero_has_an_infinite_or_undefined_number(answers):
-    wrong = []
+def test_no_answer_holds_an_infinite_or_undefined_number(answers):
     for case, se, result, linear in answers:
-        variances = case.exact.variances(se)
-        for i, found in enumerate([*result["coefs"], linear]):
-            numbers = [v for key in ("estimate", "se", "t", "p", "statistic") if (v := found.get(key)) is not None]
-            if variances[i] and not np.isfinite([*numbers, *found.get("ci", [])]).all():
-                wrong.append((case.design.family, se, i, found))
-    assert not wrong, (len(wrong), wrong[:3])
+        try:
+            json.dumps([result, linear], allow_nan=False)
+        except ValueError:
+            pytest.fail(f"{case.design.family} under {se}: {result} {linear}")
 
 
 def test_r_squared_inside_the_envelope_is_the_exact_one(answers):

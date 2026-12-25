@@ -325,4 +325,56 @@ describe('Robustness', () => {
     expect(rowNames()).toContain('SE: HC2');
     expect(screen.queryByText(/Couldn’t estimate/)).toBeNull();
   });
+
+  test('a row the data can’t test doesn’t hold and is counted in the line; it has no interval, and its reason is under the table (section 8)', async () => {
+    const why = 'The outcome doesn’t vary in the rows that decide it.';
+    state.noSe = (spec) => (spec.se === 'classical' ? { own: why } : {});
+    await filled((await locked()).threadId, 5);
+    expect(screen.getByText('Holds in 3 of 5 alternatives:')).toBeTruthy();
+    expect(screen.getByText('same sign, significant at 5%; 1 can’t be tested')).toBeTruthy();
+    const row = /^SE: classical/;
+    expect([cell(row, 'Estimate'), cell(row, 'SE'), cell(row, 'p'), ...cells(row, '[95% conf. interval]'), cell(row, 'Holds')]).toEqual([
+      '0.432',
+      'can’t be given',
+      '',
+      '',
+      '',
+      'can’t be tested',
+    ]);
+    expect(within(table()).getByRole('row', { name: row }).querySelector('svg.rob-interval')).toBeNull();
+    // The axis spans the intervals there are: the classical row's 0.317 to 0.547 is out of it.
+    expect([...table().querySelectorAll('.rob-ticks > span')].map((tick) => tick.textContent)).toEqual(['0.301', '0.546']);
+    expect(screen.getAllByText(`SE: classical: ${why}`)).toHaveLength(1);
+    expect(page()).not.toMatch(/undefined|NaN|Infinity/);
+  });
+
+  test('a row without an HC3 p keeps its mark from its own, and says under the table why HC3 has none (5.8, section 8)', async () => {
+    const why = 'One row decides this coefficient alone, so there is no HC3 SE.';
+    state.n = 187;
+    state.noSe = (spec) => (spec.se === 'classical' ? { hc3: why } : {});
+    await filled((await locked()).threadId, 4);
+    const row = /^SE: classical/;
+    expect([cell(row, 'p'), cell(row, 'HC3 SE'), cell(row, 'HC3 p'), cell(row, 'Holds')]).toEqual(['0.029', 'can’t be given', '', 'Holds']);
+    expect(screen.getAllByText(`SE: classical: ${why}`)).toHaveLength(1);
+  });
+
+  test('the axis reaches the main estimate’s line when its own interval can’t be given and no row’s reaches it (section 8)', async () => {
+    state.noSe = (spec) => (spec.se === 'HC1' ? { own: 'There is no HC1 SE.' } : {});
+    const { threadId, earlier } = await locked();
+    await kit.store.actions.lock(threadId, earlier, [], 'Tenure is a bad control.');
+    await filled(threadId, 5);
+    expect(cell(/^Main result/, 'Estimate')).toBe('−0.123');
+    expect([...table().querySelectorAll('.rob-ticks > span')].map((tick) => tick.textContent)).toEqual(['−0.123', '0.547']);
+  });
+
+  test('with the main result’s own SE not given there is no count and no row is marked (section 8)', async () => {
+    const why = 'The outcome doesn’t vary in the rows that decide it.';
+    state.noSe = () => ({ own: why });
+    await filled((await locked()).threadId, 5);
+    expect(document.querySelector('.rob-summary')?.textContent).toBe('The main result can’t be tested, so there is no count of the alternatives it holds in');
+    expect(table().textContent).not.toMatch(/Holds.*Holds|Doesn’t hold|can’t be tested/);
+    expect(table().querySelectorAll('.rob-ticks, svg.rob-interval')).toHaveLength(0);
+    expect(screen.getAllByText(new RegExp(why))).toHaveLength(1);
+    expect(page()).not.toMatch(/undefined|NaN|Infinity/);
+  });
 });

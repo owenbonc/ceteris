@@ -10,7 +10,7 @@ from scipy.sparse.csgraph import connected_components
 
 from .. import EngineError
 from ..contracts import ColumnRecipe, EstimateResult, ModelSpec, TermRecipe
-from .wald import Ols, combined, no_f, ols, wald_f
+from .wald import Ols, combined, no_f, no_se, ols, wald_f
 
 # A residual sum of squares this small a share of the total is a perfect fit, within rounding.
 EXACT_FIT = 1e-12
@@ -280,11 +280,14 @@ def interval(estimates: np.ndarray, ses: np.ndarray, df: int) -> np.ndarray:
 
 
 def _columns(fit: Ols) -> list[dict]:
-    """Each coefficient's SE, t, p and confidence interval under fit's SEs."""
-    estimates, ses = combined(fit, np.eye(fit.x.shape[1]))
-    t = estimates / ses
-    rows = zip(ses, t, two_sided(t, fit.df), interval(estimates, ses, fit.df), strict=True)
-    return [{"se": float(se), "t": float(t), "p": float(p), "ci": ci.tolist()} for se, t, p, ci in rows]
+    """Each coefficient's SE, t, p and confidence interval under fit's SEs, or why the data can't give them."""
+    estimates, ses, given = combined(fit, np.eye(fit.x.shape[1]))
+    t = np.divide(estimates, ses, out=np.zeros_like(ses), where=given)
+    rows = zip(given, ses, t, two_sided(t, fit.df), interval(estimates, ses, fit.df), strict=True)
+    return [
+        {"se": float(se), "t": float(t), "p": float(p), "ci": ci.tolist()} if told else {"unavailable": no_se(fit.se)}
+        for told, se, t, p, ci in rows
+    ]
 
 
 # The largest x whose 100(e^x - 1) a float holds.
@@ -361,7 +364,8 @@ def mde(fit: Ols, terms: list[str], rows: pd.DataFrame, focus: str, unit: str, h
     """2.8 times the SE of focus's marginal effect at the means over the estimation sample's rows of the held
     variables (the coefficient itself when nothing is held), in unit (5.5): it reads the SEs alone, never a
     coefficient. terms: fit's, in order; se: that SE; at: each held variable's mean, when any is held;
-    percentTooLarge: the percentage is beyond what a float holds, so the effect is in log points of the outcome."""
+    percentTooLarge: the percentage is beyond what a float holds, so the effect is in log points of the outcome. Only
+    unavailable, saying why, when the data can't give that SE."""
     for h in held:
         absent = [v for v in h.powers if v not in rows.columns]
         if absent:
@@ -372,7 +376,9 @@ def mde(fit: Ols, terms: list[str], rows: pd.DataFrame, focus: str, unit: str, h
     weights = dict.fromkeys(terms, 0.0) | {focus: 1.0}
     for h in held:
         weights[h.term] += h.factor * np.prod([means[v] ** k for v, k in h.powers.items()])
-    _, (se,) = combined(fit, np.array([list(weights.values())]))
+    _, (se,), (given,) = combined(fit, np.array([list(weights.values())]))
+    if not given:
+        return {"unavailable": no_se(fit.se)}
     detectable = 2.8 * se
     too_large = unit == "percent" and detectable > _LARGEST_EXPONENT
     if too_large:
@@ -401,13 +407,14 @@ def estimate(
     """OLS of spec's outcome on its regressors and a constant, leaving out rows missing any of them and spec's
     excludeRows (original row positions, the frame's index).
 
-    Every number under spec's SE type, classical SEs beside it, and the hc3 column when follows_hc3. Each coefficient's
-    conclusion: significant at 5 percent and borderline under rule 10, and ownSignificant, the verdict of its own p
-    under spec's SE type, which judges a robustness row under another SE type (5.8). binary: the regressors whose
-    values in the estimation sample are exactly 0 and 1, read as two groups compared (5.7). mde: under the SE the
-    conclusion follows, in the unit and at the means mde_form reads from recipes (Model's) and columns (the loaded
-    columns', by frame name). gap: the focus's extra_gap, when it is one; the difference between two percentage gaps is
-    no one percentage, so its mde stays in the outcome's units.
+    Every number under spec's SE type, classical SEs beside it, and the hc3 column when follows_hc3, each saying why
+    in its place where the data can't give it (section 8). Each coefficient's ownSignificant, when the model's column is
+    given: the verdict at 5 percent of its own p, which judges a robustness row under another SE type (5.8); and its
+    conclusion, when any hc3 one is given too: significant at 5 percent and borderline under rule 10. binary: the
+    regressors whose values in the estimation sample are exactly 0 and 1, read as two groups compared (5.7). mde: under
+    the SE the conclusion follows, in the unit and at the means mde_form reads from recipes (Model's) and columns (the
+    loaded columns', by frame name). gap: the focus's extra_gap, when it is one; the difference between two percentage
+    gaps is no one percentage, so its mde stays in the outcome's units.
     Raises EngineError("collinear", terms=[...]) on perfect collinearity (MLR.3).
     """
     if focus not in spec["regressors"]:
@@ -415,15 +422,18 @@ def estimate(
     f = fit(frame, spec, small_sample=small_sample)
     terms = list(f.sample.exog.columns)
     slopes = np.eye(len(terms))[1:]
-    estimates, _ = combined(f.model, np.eye(len(terms)))
+    estimates, _, _ = combined(f.model, np.eye(len(terms)))
     classical, hc3 = _columns(f.classical), _columns(f.hc3) if f.hc3 is not None else None
     coefs = []
     for i, (term, column) in enumerate(zip(terms, _columns(f.model), strict=True)):
-        coef = {"term": term, "estimate": float(estimates[i]), **column, "classicalSe": classical[i]["se"]}
+        beside = classical[i].get("se", classical[i])
+        coef = {"term": term, "estimate": float(estimates[i]), **column, "classicalSe": beside}
         if hc3 is not None:
             coef["hc3"] = hc3[i]
-        coef["conclusion"] = conclusion(coef["p"], coef.get("hc3"), spec["se"]).verdict()
-        coef["conclusion"]["ownSignificant"] = coef["p"] < 0.05
+        if "p" in coef:
+            coef["ownSignificant"] = coef["p"] < 0.05
+            if "p" in coef.get("hc3", coef):
+                coef["conclusion"] = conclusion(coef["p"], coef.get("hc3"), spec["se"]).verdict()
         coefs.append(coef)
     gap = extra_gap(f.sample.exog, focus, recipes=recipes, columns=columns)
     unit, held = mde_form(spec, focus, recipes=recipes, columns=columns)

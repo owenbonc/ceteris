@@ -230,17 +230,18 @@ def test_no_f_is_ever_infinite_or_undefined(answers):
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_no_f_of_a_slope_whose_robust_se_is_exactly_zero_is_given_beside_a_row_of_leverage_near_1(script, name):
-    given, seen = script if name == "script" else {"ols": ols, "wald_f": wald_f}, []
+def test_a_slope_whose_robust_se_is_exactly_zero_has_no_se_t_or_f_beside_a_row_of_leverage_near_1(script, name):
+    given, seen = script if name == "script" else {"ols": ols, "wald_f": wald_f, "combined": combined}, []
     for design in still_designs(200):
         exact = Exact(design)
         spare = min(int(v) / exact.det for v in exact.spare)
         for se in ("HC0", "HC1", "HC2", "HC3"):
             assert exact.f(se) is None
-            f = given["wald_f"](given["ols"](design.y, _exog(design), se, None), design.restrictions)
-            seen.append((spare, se, f))
-    assert sum(1e-8 < spare < 1e-6 for spare, _, _ in seen) > len(seen) / 2
-    assert not [case for case in seen if case[2] is not None]
+            fit = given["ols"](design.y, _exog(design), se, None)
+            _, _, (told, *_) = given["combined"](fit, design.restrictions)
+            seen.append((spare, se, given["wald_f"](fit, design.restrictions), told))
+    assert sum(1e-8 < spare < 1e-6 for spare, _, _, _ in seen) > len(seen) / 2
+    assert not [case for case in seen if case[2] is not None or case[3]]
 
 
 class Leaning(NamedTuple):
@@ -275,11 +276,13 @@ def test_beside_a_row_of_leverage_near_1_every_f_and_its_ses_are_the_exact_ones_
     for design, se, exact_f, exact_ses, leans in leaning:
         fit = given["ols"](design.y, _exog(design), se, design.groups)
         f = given["wald_f"](fit, design.restrictions, design.values)
-        _, ses = given["combined"](fit, design.restrictions)
+        _, ses, sound = given["combined"](fit, design.restrictions)
         off = np.abs(ses / exact_ses - 1).max()
         seen["refused" if f is None else "given"] += leans > LEANING_ENVELOPE
         if leans < LEANING_ENVELOPE if f is None else abs(f - exact_f) > TOLERANCE * max(exact_f, 1) or off > TOLERANCE:
             wrong.append((design.family, len(design.y), se, f, exact_f, off, leans))
+        if leans < LEANING_ENVELOPE and not sound.all():
+            wrong.append((design.family, len(design.y), se, "no SE", ses, exact_ses, leans))
     assert not wrong, (len(wrong), wrong[:3])
     assert min(seen.values()) > 50, seen
 
