@@ -618,7 +618,10 @@ def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path):
     f.run(thread, "عمر", {"outcome": "y", "regressors": ["عمر"], "se": "HC1"})
     f.rerun()
     done = subprocess.run(
-        [sys.executable, "analysis.py"], cwd=tmp_path, capture_output=True, env=os.environ | {"PYTHONIOENCODING": "cp1252"}
+        [sys.executable, "analysis.py"],
+        cwd=tmp_path,
+        capture_output=True,
+        env=os.environ | {"PYTHONIOENCODING": "cp1252"},
     )
     assert done.returncode == 0, done.stderr.decode()
     assert "\\u0639\\u0645\\u0631" in done.stdout.decode("cp1252")
