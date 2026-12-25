@@ -3,13 +3,13 @@ import { freeName } from '@ceteris/project';
 import { describe, expect, it } from 'vitest';
 import {
   dummiesRecipe,
+  dummyNames,
   groupsOf,
   inputsFor,
   interactionKind,
   nameProblem,
   recipeText,
   singleRecipe,
-  suggestDummyName,
   suggestName,
   takenNames,
   variablesOf,
@@ -100,8 +100,14 @@ describe('names', () => {
     expect(suggestName({ kind: 'rescale', input: 'hourly', factor: '0.01' }, taken)).toBe('hourly_x0_01');
     expect(suggestName({ kind: 'power', input: null, power: 2 }, taken)).toBe('');
     expect(freeName('educ', taken)).toBe('educ_2');
-    expect(suggestDummyName(['region'], ['south west'])).toBe('region_south_west');
-    expect(suggestDummyName(['female', 'married'], [1, 0])).toBe('female1_married0');
+    expect(dummyNames(['region'], [['south west']], {}, taken)).toEqual({ '["south west"]': 'region_south_west' });
+    expect(dummyNames(['female', 'married'], [[1, 0]], {}, taken)).toEqual({ '[1,0]': 'female1_married0' });
+  });
+
+  it('suggests a different free name for each dummy, whatever its category is written in', () => {
+    expect(Object.values(dummyNames(['income'], [['<=50K'], ['>50K'], ['?']], {}, taken))).toEqual(['income__50K', 'income__50K_2', 'income']);
+    expect(Object.values(dummyNames(['城市'], [['北京'], ['上海'], ['广州']], {}, taken))).toEqual(['v', 'v_2', 'v_3']);
+    expect(dummyNames(['r'], [['a+'], ['a-'], ['b']], { '["b"]': 'r_a' }, new Set(['r_a_2']))).toEqual({ '["a+"]': 'r_a_3', '["a-"]': 'r_a_4', '["b"]': 'r_a' });
   });
 
   it('refuses an empty name, one with a space, and one another variable has, under its renamed name', () => {
