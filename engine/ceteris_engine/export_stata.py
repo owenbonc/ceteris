@@ -517,16 +517,6 @@ def _load_excel(frame: str, shape: str, kinds: dict[str, str]) -> list[str]:
         "    }",
         "}",
     ]
-    if numbers:
-        lines += [
-            "* One that still isn't numbers loaded as text in Ceteris, and got its type after a step that is gone.",
-            f"foreach column in {' '.join(numbers)} {{",
-            "    capture confirm string variable `column'",
-            '    if _rc == 0 & "`: char `column\'[ceteris_unsure]\'" == "" {',
-            "        char `column'[ceteris_unsure] any",
-            "    }",
-            "}",
-        ]
     return [
         *lines,
         "drop ceteris_typed",

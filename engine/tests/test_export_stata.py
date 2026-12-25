@@ -740,8 +740,10 @@ def test_one_date_cell_among_numbers_and_text_that_reads_as_one_is_enough_to_sto
 
 
 @pytest.mark.parametrize("cells", [[False, *[1, 2, 3] * 20], [2, *[True, False] * 30]], ids=["false", "a number"])
-def test_one_true_or_false_among_numbers_or_the_other_way_round_stops_a_run_that_uses_the_column(tmp_path, cells):
-    stops(excel_run(tmp_path, cells, AGE | {"regressors": ["age", "x"]}, []), UNSURE)
+@pytest.mark.parametrize("kind", ["categorical", "numeric"])
+def test_one_true_or_false_among_numbers_or_one_number_among_them_stops_a_run_that_uses_it(tmp_path, cells, kind):
+    """Under a number type too, which stays when the step that took them out is gone."""
+    stops(excel_run(tmp_path, cells, AGE | {"se": "cluster", "clusterBy": "x"}, [], kind=kind), UNSURE)
 
 
 def test_a_ten_thousandth_among_text_is_its_text(tmp_path):
