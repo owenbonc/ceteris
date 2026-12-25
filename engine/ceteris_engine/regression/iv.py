@@ -31,6 +31,7 @@ from .estimate import (
     collinear_sets,
     complete_rows,
     conclusion,
+    exact_fit_error,
     listed,
     perfect,
     results_table,
@@ -65,23 +66,23 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
     exog = rows[regressors].astype(float)
     exog.insert(0, "const", 1.0)
     on = exog[["const", *others]].join(rows[instruments].astype(float))
+    x = exog[endogenous].to_numpy()
     if len(rows) > on.shape[1]:
-        # OLS's refusal below would call these MLR.3's.
+        # Below, OLS's own refusals of these would call them MLR.3's and the endogenous regressor an outcome.
         for columns in (exog, on):
             if collinear := collinear_sets(columns):
                 raise collinear_error(collinear, assumption="2SLS.3")
+        if perfect(ols(x, on.to_numpy(), "classical", None)):
+            raise EngineError(
+                "bad-request",
+                f"{listed([*instruments, *others])} fit {endogenous} exactly in these rows, so 2SLS is OLS here and "
+                "there is no first stage to show. Take out an instrument, or estimate without instruments.",
+            )
 
     def on_instruments(name: str) -> Fit:
         s = sample(rows, {"outcome": name, "regressors": [*others, *instruments], **cluster})
         return Fit(s, s.classical._replace(se=spec["se"], groups=s.groups), s.classical, None)
 
-    x = exog[endogenous].to_numpy()
-    if len(rows) > on.shape[1] and perfect(ols(x, on.to_numpy(), "classical", None)):
-        raise EngineError(
-            "bad-request",
-            f"{listed([*instruments, *others])} fit {endogenous} exactly in these rows, so 2SLS is OLS here and there "
-            "is no first stage to show. Take out an instrument, or estimate without instruments.",
-        )
     first, reduced = on_instruments(endogenous), on_instruments(outcome)
     stage, count = first.classical, len(instruments)
     # What rounding alone could leave of a first stage that isn't there.
@@ -95,11 +96,7 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
     y = reduced.sample.endog
     classical, stage = two_stage(y.to_numpy(), stage, x, exog.columns.get_loc(endogenous), count)
     if perfect(classical):
-        raise EngineError(
-            "bad-request",
-            f"The regressors fit {outcome} exactly, with no residual left to estimate standard errors from, as when "
-            f"{outcome} or a rescale of it is among them. Leave out the regressor that restates {outcome}.",
-        )
+        raise exact_fit_error(outcome)
     model = classical._replace(se=spec["se"], groups=first.sample.groups)
     # The first stage 2SLS rests on, whose basis its tests read.
     first = first._replace(classical=stage, model=stage._replace(se=spec["se"], groups=first.sample.groups))

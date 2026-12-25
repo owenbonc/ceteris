@@ -140,12 +140,16 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             "row only. Combine the category with another, leave the term out, or filter the row out.",
         )
     if perfect(classical):
-        raise EngineError(
-            "bad-request",
-            f"The regressors fit {outcome} exactly, with no residual left to estimate standard errors from, as when "
-            f"{outcome} or a rescale of it is among them. Leave out the regressor that restates {outcome}.",
-        )
+        raise exact_fit_error(outcome)
     return Sample(endog, exog, groups, lost, classical)
+
+
+def exact_fit_error(outcome: str) -> EngineError:
+    return EngineError(
+        "bad-request",
+        f"The regressors fit {outcome} exactly, with no residual left to estimate standard errors from, as when "
+        f"{outcome} or a rescale of it is among them. Leave out the regressor that restates {outcome}.",
+    )
 
 
 def collinear_error(sets: list[list[str]], *, where: str = "", assumption: str = "MLR.3") -> EngineError:
