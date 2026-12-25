@@ -7,6 +7,7 @@ import { Button } from './buttons';
 import { EmptyState, Panel } from './card';
 import { Hint, useHintDone } from './explain';
 import { ChoiceGroup, Select, TextField } from './fields';
+import { Name } from './name';
 import { forgetProjectPlaces, PlaceContext, placeKey } from './place';
 import { Table, Td, Th } from './table';
 
@@ -25,6 +26,12 @@ function Outcome() {
   const [value, setValue] = useState<string | null>('lwage');
   return <Select label="Outcome" value={value} onChange={setValue} options={variables} />;
 }
+
+test('a cut name is heard whole, though it is drawn in parts', () => {
+  render(<button><Name among={['hours_main', 'hours_main_sq']}>hours_main</Name>: 10 missing</button>);
+  const name = screen.getByText('main').parentElement;
+  expect([name?.children.length, name?.getAttribute('aria-label')]).toEqual([2, 'hours_main']);
+});
 
 describe('Select', () => {
   test('shows what to choose until something is, then the choice with its whole text in a tooltip', () => {

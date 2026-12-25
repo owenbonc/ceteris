@@ -270,6 +270,7 @@ describe('other terms built from the variable of interest', () => {
     await waitFor(async () => {
       expect(await rows()).toEqual(['exper_female: exper × female', 'marrfem: found in the data', 'singfem: built from female']);
     });
+    expect([...section().querySelectorAll('li > .small')].map((r) => [...r.querySelectorAll('bdi')].map((b) => b.textContent))).toEqual([['exper', 'female'], [], ['female']]);
     expect(within(within(section()).getByRole('list')).queryAllByRole('button')).toHaveLength(0);
     expect(within(section()).queryByText('expersq')).toBeNull();
   });

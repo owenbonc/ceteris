@@ -195,6 +195,7 @@ CUBE = recipe("power", "big_cube", ["big"], {"power": 3})
             [1.0, 1e300],
             "both is too large for a number to hold in row 2. Rescale big and other first",
         ),
+        (CUBE, [1e200] * 1500, "big_cube is too large for a number to hold in 1,500 rows, row 1 the first. Rescale"),
         (recipe("rescale", "times", ["big"], {"factor": 1e10}), [1e300], "times is too large for a number to hold in"),
     ],
 )
@@ -204,7 +205,7 @@ def test_a_term_too_large_for_a_number_is_refused_naming_it_and_its_rows(term, v
         terms.build_terms(frame, [term])
     assert raised.value.kind == "bad-request"
     assert raised.value.message.startswith(message)
-    those = "those rows" if "2 rows" in message else "that row"
+    those = "those rows" if " rows, " in message else "that row"
     assert raised.value.message.endswith(f"nearer 1, or filter {those} out in Clean.")
 
 

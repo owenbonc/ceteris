@@ -78,7 +78,7 @@ def read_file(data: bytes, fmt: FileFormat, name: str = "This file") -> Table:
             message = (
                 f"Row {int(longer[1]):,} of {name} splits into {longer[2]} values, more than any row above it, so "
                 "nothing shows which column each belongs to. Look there for an extra separator, or one inside a value "
-                "that has no quotes around it, and load the file again. Rows count from the column names, row 1."
+                "that has no quotes around it, and load the file again. Rows count as in a spreadsheet, the column names included."
             )
             raise EngineError("unreadable-file", message) from error
         label = _LABELS[fmt]

@@ -42,7 +42,7 @@ def built_columns(recipes: list[TermRecipe]) -> list[str]:
 
 
 def _rows(count: int) -> str:
-    return f"{count} row{'' if count == 1 else 's'}"
+    return f"{count:,} row{'' if count == 1 else 's'}"
 
 
 def _those(count: int) -> str:

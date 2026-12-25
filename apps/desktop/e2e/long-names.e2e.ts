@@ -266,6 +266,7 @@ test('Clean and the Estimand page keep long names inside their cards, no two rea
   await next('Next: Clean');
   await expect(page.locator('.cl-finding')).toHaveCount(3, { timeout: 60_000 });
   await expect(page.locator('.cl-editor .card-title')).toContainText('10 rows');
+  await expect(page.getByRole('button', { name: `${main}: 10 missing values · of 60 rows`, exact: true })).toBeVisible();
   await atEach('clean-finding', async () => {
     await fits();
     await expectTellable('.cl-finding-text', 3);

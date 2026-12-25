@@ -790,6 +790,10 @@ dl.rule dd {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+/* in a sentence it leaves room on its line for the mark after it */
+.name-in-words > .cut {
+  max-width: calc(100% - 1em);
+}
 /* words on one line: a name gives up its letters first, and long words still leave it some room */
 .line {
   display: flex;
@@ -798,11 +802,11 @@ dl.rule dd {
   white-space: pre;
 }
 .line > span {
-  flex: none;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .line:has(.cut) > span {
+  flex: none;
   max-width: 60%;
 }
 .line.line-list {

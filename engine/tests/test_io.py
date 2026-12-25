@@ -754,6 +754,7 @@ def test_the_grid_shows_a_date_without_a_time_as_the_date_and_keeps_a_time_it_ha
         (b"wage,educ\n3.1,12\n4,13\n5,Ana Secret,14\n6,1,2,3\n", "4", 3),
         (b"wage\n3.1\nAna Secret,4,5\n", "3", 3),
         # Blank lines and line breaks inside quotes count as a spreadsheet counts them.
+        (b"\n\nwage,educ\n3.1,12\n4,13,14\n", "5", 3),
         (b'wage,note\n\n3.1,"two\nlines"\n4,a,b\n', "4", 3),
         ("wage;note\n3,1;a\n4;b;c\n".encode("utf-16"), "3", 3),
         (b"wage,educ\n" + b"1,2\n" * 1500 + b"1,2,3\n", "1,502", 3),
@@ -768,5 +769,5 @@ def test_a_later_row_longer_than_the_column_names_is_refused_naming_the_row(data
         "kind": "unreadable-file",
         "message": f"Row {row} of wages.csv splits into {values} values, more than any row above it, so nothing shows "
         "which column each belongs to. Look there for an extra separator, or one inside a value that has no quotes "
-        "around it, and load the file again. Rows count from the column names, row 1.",
+        "around it, and load the file again. Rows count as in a spreadsheet, the column names included.",
     }

@@ -92,10 +92,6 @@
 .est-sign {
   min-width: 0;
 }
-/* a cut name leaves room on its line for the mark after it */
-:is(.est-built-title, .est-built-why, .est-body .build-warn, .est-layout .teach) .cut {
-  max-width: calc(100% - 1em);
-}
 .menu-head {
   font-size: var(--text-xs);
   font-weight: 600;
