@@ -126,6 +126,7 @@ describe('merge gate', () => {
     it('is refused while a run is going, or queued with no start time yet', () => {
       const success = run('SUCCESS', '07:47:41');
       expect(judge(success, run('', '07:47:48', { status: 'IN_PROGRESS' }))).toEqual(refused('in_progress'));
+      expect(judge(success, run('', '07:47:40', { status: 'IN_PROGRESS' }))).toEqual(refused('in_progress'));
       expect(judge(success, run('', '', { status: 'QUEUED', startedAt: '0001-01-01T00:00:00Z' }))).toEqual(refused('queued'));
     });
 
