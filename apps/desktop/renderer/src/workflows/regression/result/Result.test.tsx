@@ -145,11 +145,79 @@ describe('Result', () => {
     expect(document.querySelector('.result-headline bdi')?.textContent).toBe('عمر');
   });
 
+  test('5.7: the reading shows as loading until the engine gives the size, never the coefficient alone', async () => {
+    const { threadId } = await locked();
+    const { promise, resolve } = Promise.withResolvers();
+    state.helping = () => promise;
+    showResult(threadId);
+    await screen.findByRole('table');
+    await settle();
+    expect(page()).not.toContain('per one more educ');
+    expect(screen.getByLabelText('Loading the result')).toBeTruthy();
+    resolve(undefined);
+    await waitFor(() => {
+      expect(page()).toContain('+54.05% wage per one more educ · p = 0.032');
+    });
+    expect(screen.queryByLabelText('Loading the result')).toBeNull();
+  });
+
+  test('5.7: a size the engine can’t give is named with its reason in the reading’s place, never the coefficient alone', async () => {
+    const { threadId } = await locked();
+    state.helping = () => Promise.reject(new Error('You stopped it.'));
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('Couldn’t give a reading of educ: You stopped it.');
+    });
+    expect(page()).not.toContain('per one more educ');
+    expect(screen.queryByLabelText('Loading the result')).toBeNull();
+    // There is no reading to expand; the full table still has its own.
+    expect(screen.getAllByRole('button', { name: 'Expand' })).toHaveLength(1);
+  });
+
+  test('5.7: a size of another variable the engine can’t give raises a notice and leaves the reading', async () => {
+    const { threadId } = await locked();
+    const fail = vi.spyOn(kit.store.actions, 'fail');
+    state.helping = (helper) => (helper.term === 'exper' ? Promise.reject(new Error('You stopped it.')) : Promise.resolve());
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('+54.05% wage per one more educ · p = 0.032');
+    });
+    expect(fail).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'You stopped it.' }));
+    expect(screen.getAllByRole('button', { name: 'Expand' })).toHaveLength(2);
+  });
+
+  test('5.7, rule 5: a locked model whose look isn’t logged points to Check; once it is, the reading waits for sizes read since', async () => {
+    const { threadId, runId } = await locked();
+    const saved = state.written;
+    if (!saved) throw new Error('not written');
+    await kit.store.actions.closeProject();
+    const unseen = { ...saved, runs: saved.runs.map(({ lookedAt: _at, ...run }) => run) };
+    state.opens = { project: unseen, path: '/projects/wages.ctrs', log: state.log.filter((e) => e.type !== 'look'), warnings: [], place: null };
+    await kit.store.actions.openProject('/projects/wages.ctrs');
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('The result on educ shows once this model’s look is logged: lock it on Check.');
+    });
+    expect(screen.queryByLabelText('Loading the result')).toBeNull();
+    const { promise, resolve } = Promise.withResolvers();
+    // The bridge has the engine's answers already, so the wait is put before it.
+    const runHelper = kit.store.actions.runHelper;
+    vi.spyOn(kit.store.actions, 'runHelper').mockImplementation((...args) => promise.then(() => runHelper(...args)));
+    await act(() => kit.store.actions.lock(threadId, runId, []));
+    await settle();
+    expect(page()).toContain('0.432');
+    expect(page()).not.toContain('per one more educ');
+    expect(screen.getByLabelText('Loading the result')).toBeTruthy();
+    resolve(undefined);
+    await waitFor(() => {
+      expect(page()).toContain('+54.05% wage per one more educ · p = 0.032');
+    });
+  });
+
   test('P2.1: a percentage too large for a number reads in log points, and names the rescale that fixes it', async () => {
     state.percentTooLarge = true;
     const { threadId } = await locked();
     showResult(threadId);
-    // The log-point reading alone also shows while the helpers load; the hint is theirs.
     await waitFor(() => {
       expect(page()).toContain('+0.432 lwage per one more educ · p = 0.032. Rescale educ (for example per 100) to read this as a percentage.');
     });

@@ -450,6 +450,138 @@ describe('other terms built from the variable of interest', () => {
     expect(store.project().threads[0]?.estimand).toMatchObject({ unit: 'person', reading: 'causal' });
   });
 
+  /** Holds each save until its turn is let go, as the store's queue behind a slow disk. */
+  const holdSaves = (saves: number) => {
+    const land: (() => void)[] = [];
+    const saveNow = store.actions.editEstimand.getMockImplementation();
+    let last: Promise<unknown> = Promise.resolve();
+    for (let i = 0; i < saves; i += 1) {
+      store.actions.editEstimand.mockImplementationOnce((...args) => {
+        const turn = new Promise<void>((resolve) => land.push(resolve));
+        const saved = Promise.all([last, turn]).then(() => saveNow?.(...args));
+        last = saved;
+        return saved;
+      });
+    }
+    return () => { for (const go of land) go(); };
+  };
+
+  test('keeps what was picked before leaving, when the user comes back and edits on while it is still being saved', async () => {
+    engine();
+    page({ ...filled, unit: null });
+    const land = holdSaves(4);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('radio', { name: 'Causal effect' }));
+    await user.click(screen.getByRole('radio', { name: 'Positive' }));
+    cleanup();
+    render(<EstimandPage threadId="t1" />);
+    await user.type(screen.getByRole('textbox', { name: /^Why/ }), 'human capital');
+    await user.clear(screen.getByRole('combobox', { name: 'Unit of observation' }));
+    await user.type(screen.getByRole('combobox', { name: 'Unit of observation' }), 'person{Enter}');
+    land();
+    await waitFor(() => { expect(store.project().threads[0]?.estimand.unit).toBe('person'); });
+    expect(store.project().threads[0]?.estimand).toMatchObject({ reading: 'causal', expected: { sign: '+', why: 'human capital' } });
+  });
+
+  test('an edit whose save failed is saved by the next Enter, and never by an edit to another field', async () => {
+    engine();
+    page({ ...filled, unit: null });
+    const user = userEvent.setup();
+    const full = () => store.actions.editEstimand.mockImplementationOnce(() => Promise.reject(new Error('disk full')));
+    full();
+    await user.click(screen.getByRole('radio', { name: 'Causal effect' }));
+    await user.clear(screen.getByRole('combobox', { name: 'Unit of observation' }));
+    full();
+    await user.type(screen.getByRole('combobox', { name: 'Unit of observation' }), 'person{Enter}');
+    expect(store.project().threads[0]?.estimand).toMatchObject({ reading: null, unit: null });
+    expect(store.actions.fail).toHaveBeenCalledTimes(2);
+    await user.keyboard('{Enter}');
+    expect(store.project().threads[0]?.estimand).toMatchObject({ reading: null, unit: 'person' });
+    expect(screen.getByRole('radio', { name: 'Causal effect' }).getAttribute('aria-checked')).toBe('false');
+  });
+
+  const fieldOf = (name: string) => screen.getByRole<HTMLInputElement>(name === 'Question' ? 'textbox' : 'combobox', { name });
+  const full = () => store.actions.editEstimand.mockImplementationOnce(() => Promise.reject(new Error('disk full')));
+  const saved = () => store.project().threads[0]?.estimand;
+
+  test('leaving a field untouched saves nothing; emptying the unit clears it', async () => {
+    engine();
+    const user = page(filled);
+    await user.clear(fieldOf('Unit of observation'));
+    await user.tab();
+    expect(saved()?.unit).toBeNull();
+    store.actions.editEstimand.mockClear();
+    await user.click(fieldOf('Question'));
+    await user.tab();
+    await user.click(fieldOf('Unit of observation'));
+    await user.tab();
+    expect(store.actions.editEstimand).not.toHaveBeenCalled();
+  });
+
+  test('Next saves the text whose own save failed, and keeps what is typed while it does', async () => {
+    engine();
+    const user = page(ready({ column: 'educ' }), (apply, current) => {
+      apply(unchanged(setCard(current(), { threadId: 't1', card: confirmCard(threadOf(current(), 't1')) })));
+    });
+    await user.clear(fieldOf('Question'));
+    await user.type(fieldOf('Question'), 'Does school pay?');
+    full();
+    await user.tab();
+    expect(saved()?.text).toBe(question);
+    const saveNow = store.actions.editEstimand.getMockImplementation();
+    const turn = Promise.withResolvers<undefined>();
+    store.actions.editEstimand.mockImplementationOnce((...args) => turn.promise.then(() => saveNow?.(...args)));
+    await user.click(screen.getByRole('button', { name: 'Next: Model' }));
+    await user.type(fieldOf('Question'), ' More?');
+    turn.resolve(undefined);
+    await waitFor(() => { expect(store.actions.reach).toHaveBeenCalled(); });
+    expect(saved()?.text).toBe('Does school pay?');
+    expect(fieldOf('Question').value).toBe('Does school pay? More?');
+  });
+
+  test('a reason typed before the first estimate and never saved doesn’t stop the question being edited after it', async () => {
+    engine();
+    const user = page({ ...ready({ column: 'educ' }) });
+    await user.type(screen.getByRole('textbox', { name: /^Why/ }), 'human capital');
+    full();
+    await user.tab();
+    cleanup();
+    const key = { threadId: 't1', spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64) };
+    const { project } = recordRun(store.project(), { run: { id: 'A', createdAt: at(5), ...key, tests: [] }, clean: [], terms: [], n: 526, now: at(5) });
+    store.seed(project, []);
+    store.actions.fail.mockClear();
+    render(<EstimandPage threadId="t1" />);
+    await user.clear(fieldOf('Question'));
+    await user.type(fieldOf('Question'), 'Does school pay?{Enter}');
+    await waitFor(() => { expect(saved()?.text).toBe('Does school pay?'); });
+    expect(store.actions.fail).not.toHaveBeenCalled();
+  });
+
+  test('a reason typed before the sign is saved with the sign', async () => {
+    engine();
+    const user = page(filled);
+    await user.clear(screen.getByRole('textbox', { name: /^Why/ }));
+    await user.type(screen.getByRole('textbox', { name: /^Why/ }), 'human capital');
+    await user.click(screen.getByRole('radio', { name: 'Positive' }));
+    expect(saved()?.expected).toMatchObject({ sign: '+', why: 'human capital' });
+  });
+
+  test.each([
+    [{ focus: { column: 'exper' } }, { outcome: { column: 'lwage' }, focus: null }],
+    [{ outcome: { column: 'exper' } }, { outcome: null, focus: { column: 'educ' } }],
+  ])('another dataset clears only the variables it lacks, of the estimand as it is once the dataset is picked: %o', async (edit, left) => {
+    engine();
+    const other: Dataset = { ...wage1, meta: { ...wage1.meta, name: 'WAGE2', hash: 'e'.repeat(64), columns: wage1.meta.columns.filter((c) => c.name !== 'exper') } };
+    const user = page(filled, (apply, current) => { apply(addDataset(current(), { dataset: other, now: at(3) })); });
+    // The variable picked last is still being saved when the dataset is.
+    store.actions.pickDataset.mockImplementationOnce(async () => {
+      await store.actions.editEstimand('t1', edit);
+    });
+    await user.click(screen.getByRole('combobox', { name: /^Dataset/ }));
+    await user.click(await screen.findByRole('option', { name: /WAGE2/ }));
+    await waitFor(() => { expect(saved()).toMatchObject(left); });
+  });
+
   test('locking and unlocking ask nothing again', async () => {
     engine({ female: ['marrfem'] });
     page(ready({ column: 'female' }), (apply, current) => {

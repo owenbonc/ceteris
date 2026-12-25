@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// What Model, Result, Robustness and Compare load, failing by hand: after the user has left, it says nothing on the next step.
+// What Model, Result, Robustness, Compare and Report load, failing by hand: after the user has left, it says nothing on the next step.
 import { act, cleanup, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -33,6 +33,10 @@ const compare: Step = async (threadId, runId) => {
   const { Compare } = await import('../../../shell/history/Compare');
   return <Compare threadId={threadId} runIds={[runId]} onClose={() => undefined} />;
 };
+const report: Step = async (threadId) => {
+  const { Report } = await import('../../../shell/report/Report');
+  return <Report threadId={threadId} />;
+};
 
 const LOADS: [string, Step, 'runView' | 'hidden' | 'runTest'][] = [
   ['Model’s result', model, 'runView'],
@@ -41,6 +45,7 @@ const LOADS: [string, Step, 'runView' | 'hidden' | 'runTest'][] = [
   ['Result’s result', result, 'runView'],
   ['Robustness’s rows', robustness, 'runView'],
   ['Compare’s runs', compare, 'runView'],
+  ['Report’s runs', report, 'runView'],
 ];
 
 /** The step on screen over a locked run with a test, its load held until fail is called; said: the notices raised. */

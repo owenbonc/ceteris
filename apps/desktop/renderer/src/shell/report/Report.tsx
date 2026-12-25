@@ -25,7 +25,9 @@ export function Report({ threadId }: { threadId: string }) {
     let live = true;
     loadReport(session.project, session.log, [threadId]).then((next) => {
       if (live) setData(next);
-    }, actions.fail);
+    }, (error: unknown) => {
+      if (live) actions.fail(error);
+    });
     return () => {
       live = false;
     };
