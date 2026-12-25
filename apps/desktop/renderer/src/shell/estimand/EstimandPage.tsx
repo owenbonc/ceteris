@@ -4,7 +4,7 @@
 // fixed at the first estimate.
 import type { Dataset, Estimand, Project, Thread, VariableRef } from '@ceteris/contracts';
 import { confirmed, estimated, pageComplete, sameRef } from '@ceteris/project';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { actions, useSession } from '../../state';
 import { Button, IconButton, Tip, cx } from '../../ui/buttons';
 import { DecisionBar, StepBody } from '../../ui/card';
@@ -54,37 +54,21 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
   const [building, setBuilding] = useState(false);
   const details = useVariableDetails();
 
-  // Edits merge into the latest estimand, so a blur followed at once by a tap saves both. While one is still being
-  // saved, the project lags behind the edits, so it isn't taken.
-  const latest = useRef(estimand);
-  const seen = useRef(estimand);
-  const saving = useRef(0);
-  if (saving.current === 0 && seen.current !== estimand) {
-    seen.current = estimand;
-    latest.current = estimand;
-  }
-  const save = (change: Partial<Estimand>) => {
-    latest.current = { ...latest.current, ...change };
-    saving.current += 1;
-    return actions.editEstimand(thread.id, latest.current).finally(() => { saving.current -= 1; });
-  };
+  const save = (change: Parameters<typeof actions.editEstimand>[1]) => actions.editEstimand(thread.id, change);
 
   const [question, setQuestion, clearQuestion] = useDraft(place, 'question', estimand.text);
   const [unit, setUnit, clearUnit] = useDraft(place, 'unit', estimand.unit ?? '');
   const [why, setWhy, clearWhy] = useDraft(place, 'why', estimand.expected?.why ?? '');
-  const drafts = (): Partial<Estimand> => {
+  /** The text typed since now, the estimand as the save finds it. */
+  const drafts = (now: Estimand): Partial<Estimand> => {
     const text = question.trim();
-    const expected = latest.current.expected;
     return {
-      ...(text !== latest.current.text && { text }),
-      ...(unit.trim() !== (latest.current.unit ?? '') && { unit: unit.trim() || null }),
-      ...(!fixed && expected && why.trim() !== (expected.why ?? '') && { expected: withWhy(expected, why) }),
+      ...(text !== now.text && { text }),
+      ...(unit.trim() !== (now.unit ?? '') && { unit: unit.trim() || null }),
+      ...(!fixed && now.expected && why.trim() !== (now.expected.why ?? '') && { expected: withWhy(now.expected, why) }),
     };
   };
-  const commit = () => {
-    const change = drafts();
-    if (Object.keys(change).length > 0) attempt(save(change));
-  };
+  const commit = () => { attempt(save(drafts)); };
 
   // With one dataset in the project, the estimand uses it (5.4).
   const only = project.datasets.length === 1 ? project.datasets[0]?.meta.hash : undefined;
@@ -109,9 +93,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
     await actions.pickDataset(thread.id, hash);
     // A variable the new dataset lacks is cleared, so the page asks for it again.
     const keep = (ref: VariableRef | null) => (ref && next && variablesOf(next).some((v) => sameRef(v.ref, ref)) ? ref : null);
-    const outcome = keep(latest.current.outcome);
-    const focus = keep(latest.current.focus);
-    if (outcome !== latest.current.outcome || focus !== latest.current.focus) await save({ outcome, focus });
+    await save((now) => ({ outcome: keep(now.outcome), focus: keep(now.focus) }));
   };
 
   // The slot stays when empty, so the outcome and the variable of interest keep the same width.
@@ -248,7 +230,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                       {READINGS.find((r) => r.value === estimand.reading)?.label}
                     </Fixed>
                   ) : (
-                    <ChoiceGroup label="Reading" value={estimand.reading} options={READINGS} onChange={(reading) => { attempt(save({ reading, ...drafts() })); }} />
+                    <ChoiceGroup label="Reading" value={estimand.reading} options={READINGS} onChange={(reading) => { attempt(save((now) => ({ reading, ...drafts(now) }))); }} />
                   )}
                 </div>
                 <div className="field">
@@ -280,7 +262,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                           </>
                         ),
                       }))}
-                      onChange={(sign) => { attempt(save({ ...drafts(), expected: withWhy({ sign, at: new Date().toISOString() }, why) })); }}
+                      onChange={(sign) => { attempt(save((now) => ({ ...drafts(now), expected: withWhy({ sign, at: new Date().toISOString() }, why) }))); }}
                     />
                   )}
                 </div>
@@ -363,10 +345,9 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
             variant="primary"
             trailingIcon="arrowr"
             onClick={() => {
-              const change = drafts();
               attempt(
                 (async () => {
-                  if (Object.keys(change).length > 0) await save(change);
+                  await save(drafts);
                   clearQuestion();
                   clearUnit();
                   clearWhy();

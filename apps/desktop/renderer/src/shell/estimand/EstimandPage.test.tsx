@@ -450,6 +450,56 @@ describe('other terms built from the variable of interest', () => {
     expect(store.project().threads[0]?.estimand).toMatchObject({ unit: 'person', reading: 'causal' });
   });
 
+  /** Holds each save until its turn is let go, as the store's queue behind a slow disk. */
+  const holdSaves = (saves: number) => {
+    const land: (() => void)[] = [];
+    const saveNow = store.actions.editEstimand.getMockImplementation();
+    let last: Promise<unknown> = Promise.resolve();
+    for (let i = 0; i < saves; i += 1) {
+      store.actions.editEstimand.mockImplementationOnce((...args) => {
+        const turn = new Promise<void>((resolve) => land.push(resolve));
+        const saved = Promise.all([last, turn]).then(() => saveNow?.(...args));
+        last = saved;
+        return saved;
+      });
+    }
+    return () => { for (const go of land) go(); };
+  };
+
+  test('keeps what was picked before leaving, when the user comes back and edits on while it is still being saved', async () => {
+    engine();
+    page({ ...filled, unit: null });
+    const land = holdSaves(4);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('radio', { name: 'Causal effect' }));
+    await user.click(screen.getByRole('radio', { name: 'Positive' }));
+    cleanup();
+    render(<EstimandPage threadId="t1" />);
+    await user.type(screen.getByRole('textbox', { name: /^Why/ }), 'human capital');
+    await user.clear(screen.getByRole('combobox', { name: 'Unit of observation' }));
+    await user.type(screen.getByRole('combobox', { name: 'Unit of observation' }), 'person{Enter}');
+    land();
+    await waitFor(() => { expect(store.project().threads[0]?.estimand.unit).toBe('person'); });
+    expect(store.project().threads[0]?.estimand).toMatchObject({ reading: 'causal', expected: { sign: '+', why: 'human capital' } });
+  });
+
+  test('an edit whose save failed is saved by the next Enter, and never by an edit to another field', async () => {
+    engine();
+    page({ ...filled, unit: null });
+    const user = userEvent.setup();
+    const full = () => store.actions.editEstimand.mockImplementationOnce(() => Promise.reject(new Error('disk full')));
+    full();
+    await user.click(screen.getByRole('radio', { name: 'Causal effect' }));
+    await user.clear(screen.getByRole('combobox', { name: 'Unit of observation' }));
+    full();
+    await user.type(screen.getByRole('combobox', { name: 'Unit of observation' }), 'person{Enter}');
+    expect(store.project().threads[0]?.estimand).toMatchObject({ reading: null, unit: null });
+    expect(store.actions.fail).toHaveBeenCalledTimes(2);
+    await user.keyboard('{Enter}');
+    expect(store.project().threads[0]?.estimand).toMatchObject({ reading: null, unit: 'person' });
+    expect(screen.getByRole('radio', { name: 'Causal effect' }).getAttribute('aria-checked')).toBe('false');
+  });
+
   test('locking and unlocking ask nothing again', async () => {
     engine({ female: ['marrfem'] });
     page(ready({ column: 'female' }), (apply, current) => {

@@ -720,6 +720,19 @@ describe('runs', () => {
     expect(main.copies.get(session().project.id)?.results).toHaveProperty(run.id);
   });
 
+  it('estimated twice at once, a new model is one run, which both answers show (5.10)', async () => {
+    const threadId = await ready();
+    const both = await Promise.allSettled([store.actions.estimate(threadId, spec(['educ', 'exper'])), store.actions.estimate(threadId, spec(['exper', 'educ']))]);
+    const [run] = session().project.runs;
+    expect(session().project.runs).toHaveLength(1);
+    expect(both).toMatchObject([
+      { status: 'fulfilled', value: { run: { id: run?.id }, view: { runId: run?.id }, reopened: false } },
+      { status: 'fulfilled', value: { run: { id: run?.id }, view: { runId: run?.id }, reopened: true } },
+    ]);
+    expect(types(session().log).filter((t) => t === 'run')).toHaveLength(1);
+    expect(store.shownRun(threadId)?.id).toBe(run?.id);
+  });
+
   it('reopens the run after a Rename of a column it doesn’t read; a Rename of one it reads, or a recode, makes a new run (5.5, 5.10)', async () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
@@ -775,6 +788,62 @@ describe('runs', () => {
     const [first, second] = session().project.threads;
     expect(first?.estimand.reading).toBe('causal');
     expect(second?.estimand).toMatchObject({ reading: 'association', focus: { column: 'educ' }, expected: null });
+  });
+});
+
+describe('the Estimand page’s edits (5.4)', () => {
+  it('each change only what they name, on the estimand as the queue reaches it, so one asked for from an older page undoes nothing', async () => {
+    const threadId = await ready();
+    const release = main.hold('project:appendLog', () => true);
+    const edits = [
+      store.actions.editEstimand(threadId, { focus: { column: 'exper' } }),
+      store.actions.editEstimand(threadId, { unit: 'worker' }),
+      store.actions.editEstimand(threadId, (now) => ({ reading: now.unit === 'worker' ? 'association' : 'causal' })),
+    ];
+    await vi.waitFor(() => { expect(main.sent('project:appendLog').at(-1)?.entries).toMatchObject([{ type: 'estimandDefined' }]); });
+    release();
+    await Promise.allSettled(edits);
+    expect(threadOf(session().project, threadId).estimand).toEqual({
+      text: question,
+      outcome: { column: 'lwage' },
+      focus: { column: 'exper' },
+      unit: 'worker',
+      reading: 'association',
+      expected: { sign: '+', at: '2026-12-12T14:00:00.000Z' },
+    });
+  });
+
+  it('one whose log write failed is not carried by the next', async () => {
+    const threadId = await ready();
+    const release = main.hold('project:appendLog', () => true);
+    const refused = expect(store.actions.editEstimand(threadId, { focus: { column: 'exper' } })).rejects.toThrow('disk full');
+    await vi.waitFor(() => { expect(main.sent('project:appendLog').at(-1)?.entries).toMatchObject([{ type: 'estimandDefined' }]); });
+    release(new Error('disk full'));
+    await refused;
+    await Promise.allSettled([store.actions.editEstimand(threadId, { unit: 'worker' })]);
+    expect(threadOf(session().project, threadId).estimand).toMatchObject({ focus: { column: 'educ' }, unit: 'worker' });
+  });
+
+  it('one that changes nothing writes nothing', async () => {
+    const threadId = await ready();
+    const writes = main.sent('project:write').length;
+    await store.actions.editEstimand(threadId, { text: question });
+    expect(main.sent('project:write')).toHaveLength(writes);
+  });
+
+  it('a new variable of interest after the first estimate starts a new estimand with the rest of the page as it stands', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, spec(['educ']));
+    const writes = main.sent('project:write').length;
+    const release = main.hold('project:write', () => true);
+    const edits = [store.actions.editEstimand(threadId, { unit: 'worker' }), store.actions.editEstimand(threadId, { focus: { column: 'exper' } })];
+    await vi.waitFor(() => { expect(main.sent('project:write').length).toBeGreaterThan(writes); });
+    release();
+    await Promise.allSettled(edits);
+    expect(session().project.threads.map((t) => t.estimand)).toMatchObject([
+      { focus: { column: 'educ' }, unit: 'worker' },
+      { focus: { column: 'exper' }, unit: 'worker', outcome: { column: 'lwage' }, reading: 'causal', expected: null },
+    ]);
   });
 });
 
@@ -1013,6 +1082,17 @@ describe('robustness rows', () => {
     expect(session().project.runs).toHaveLength(1);
   });
 
+  it('a model the user estimates while the app is adding it as a standard row is one run, and theirs to lock (5.10)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const [row, own] = await Promise.all([alternative(threadId, a, hc0(['educ'])), store.actions.estimate(threadId, hc0(['educ']))]);
+    expect(own.run.id).toBe(row.id);
+    expect(session().log.flatMap((e) => (e.type === 'run' && e.runId === row.id ? [e.standard] : []))).toEqual([true, undefined]);
+    await store.actions.unlock(threadId);
+    expect(await store.actions.lock(threadId, row.id, [])).toMatchObject({ visibility: 'revealed' });
+  });
+
   it('a model the user estimates that so far is only an app-made row becomes theirs: logged, under rule 10 as a new run, counted', async () => {
     const threadId = await ready();
     const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
@@ -1185,6 +1265,70 @@ describe('log first', () => {
     expect(kept?.project).toEqual(session().project);
     expect(kept?.log).toEqual(session().log);
     expect(landed(threadId, kept?.project ?? session().project)).toEqual(done);
+  });
+
+  describe('a notice that something failed (section 10)', () => {
+    /** Runs act as a step does, its notice raised when its write to the log fails. */
+    async function failing(act: () => Promise<unknown>) {
+      const asked = main.sent('project:appendLog').length;
+      const release = main.hold('project:appendLog', () => true);
+      const acting = act().catch(store.actions.fail);
+      await vi.waitFor(() => { expect(main.sent('project:appendLog')).toHaveLength(asked + 1); });
+      release(new Error('disk full'));
+      await acting;
+      expect(store.useFailure()).toContain('disk full');
+    }
+
+    it.each(['lock', 'promote', 'estimate'] as const)('goes once the %s it is about goes through on another try', async (action) => {
+      const threadId = await ready();
+      const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+      const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+      if (action === 'promote') await store.actions.lock(threadId, a, []);
+      const act = () =>
+        action === 'lock' ? store.actions.lock(threadId, b, []) : action === 'promote' ? store.actions.promote(threadId, a, b) : store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC3' });
+      await failing(act);
+      await act();
+      expect(store.useFailure()).toBeNull();
+    });
+
+    it('goes once another model of the estimand is locked in place of the one that failed, whose result now shows', async () => {
+      const { threadId, a, act } = await lockOrPromote('lock');
+      await failing(act);
+      await store.actions.lock(threadId, a, []);
+      expect(store.useFailure()).toBeNull();
+    });
+
+    it('stays when what went through is something else, until dismissed', async () => {
+      const { threadId, act } = await lockOrPromote('lock');
+      await failing(() => store.actions.newEstimand('Another?', null));
+      await act();
+      await store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC3' });
+      expect(store.useFailure()).toBe('disk full');
+      store.actions.dismissFailure();
+      expect(store.useFailure()).toBeNull();
+    });
+
+    it('stays while the project still isn’t saved, though the same model is estimated again, and goes with the save that has it', async () => {
+      const threadId = await ready();
+      main.writesFail(new Error('disk full'));
+      const estimate = () => store.actions.estimate(threadId, spec(['educ']));
+      await estimate().catch(store.actions.fail);
+      main.writesFail(null);
+      expect(await estimate()).toMatchObject({ reopened: true });
+      expect(store.useFailure()).toBe('disk full');
+      await store.actions.noteRun(session().project.runs[0]?.id ?? '', 'a note');
+      expect(store.useFailure()).toBeNull();
+    });
+
+    it.each(['the next change', 'closing the project'])('that a lock’s project wasn’t saved goes once %s saves it', async (how) => {
+      const { b, act } = await lockOrPromote('lock');
+      main.writesFail(new Error('disk full'));
+      await act();
+      expect(store.useFailure()).toBe(UNSAVED);
+      main.writesFail(null);
+      await (how === 'the next change' ? store.actions.noteRun(b, 'a note') : store.actions.closeProject());
+      expect(store.useFailure()).toBeNull();
+    });
   });
 
   it.each(['lock', 'promote'] as const)('a %s asked for twice at once logs one look and one change', async (action) => {
