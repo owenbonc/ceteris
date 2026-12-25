@@ -3,7 +3,7 @@
 // the top match; a click or a 2-second hover opens its details card.
 import { useDraggable, useDroppable } from '@dnd-kit/core';
 import type { VariableRef } from '@ceteris/contracts';
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useState, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
 import { IconButton, cx } from '../../../ui/buttons';
 import { Hint } from '../../../ui/explain';
 import { Icon } from '../../../ui/icons';
@@ -40,7 +40,7 @@ export type DetailsHandlers = {
 const typing = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
-function TrayChip({ item, among, onAdd, details }: { item: TrayItem; among: string[]; onAdd: (item: TrayItem) => void; details: DetailsHandlers }) {
+function TrayChip({ item, among, target, onAdd, details }: { item: TrayItem; among: string[]; target: string; onAdd: (item: TrayItem) => void; details: DetailsHandlers }) {
   const { listeners, setNodeRef, isDragging } = useDraggable({
     id: `tray:${item.key}`,
     data: { item },
@@ -50,7 +50,7 @@ function TrayChip({ item, among, onAdd, details }: { item: TrayItem; among: stri
       ref={setNodeRef}
       type="button"
       className={cx('chip chip-button var', isDragging && 'var-lifted')}
-      aria-label={`${item.name}${item.terms.length > 1 ? `, ${String(item.terms.length)} dummies` : ''}. Enter adds it to the equation`}
+      aria-label={`${item.name}${item.terms.length > 1 ? `, ${String(item.terms.length)} dummies` : ''}. Enter adds it to ${target}`}
       title={item.name}
       // Only the pointer drags: the keyboard adds with Enter and opens the details card with Space.
       onPointerDown={(e) => {
@@ -82,6 +82,7 @@ function SectionRow({
   label,
   items,
   among,
+  target,
   children,
   onAdd,
   details,
@@ -90,6 +91,7 @@ function SectionRow({
   label: string;
   items: TrayItem[];
   among: string[];
+  target: string;
   children?: React.ReactNode;
   onAdd: (item: TrayItem) => void;
   details: DetailsHandlers;
@@ -112,7 +114,7 @@ function SectionRow({
       {open && (
         <div className="tray-items">
           {items.map((item) => (
-            <TrayChip key={item.key} item={item} among={among} onAdd={onAdd} details={details} />
+            <TrayChip key={item.key} item={item} among={among} target={target} onAdd={onAdd} details={details} />
           ))}
           {children}
         </div>
@@ -121,19 +123,23 @@ function SectionRow({
   );
 }
 
+/** target: where Enter adds a variable, as its controls name it: the equation or the instruments. search: the search field. */
 export function Tray({
   items,
+  target,
+  search,
   onAdd,
   onBuild,
   details,
 }: {
   items: TrayItem[];
+  target: string;
+  search: RefObject<HTMLInputElement | null>;
   onAdd: (item: TrayItem) => void;
   onBuild: () => void;
   details: DetailsHandlers;
 }) {
   const [query, setQuery] = useState('');
-  const search = useRef<HTMLInputElement>(null);
   const { setNodeRef, isOver } = useDroppable({ id: 'tray' });
 
   useEffect(() => {
@@ -160,7 +166,7 @@ export function Tray({
     <div ref={setNodeRef} className={cx('tray', isOver && 'tray-over')} role="group" aria-label="Variables not in the equation">
       <div className="tray-secs">
         {sections.map((s) => (
-          <SectionRow key={s.section} section={s.section} label={s.label} items={s.items} among={names} onAdd={onAdd} details={details}>
+          <SectionRow key={s.section} section={s.section} label={s.label} items={s.items} among={names} target={target} onAdd={onAdd} details={details}>
             {s.section === 'built' && (
               <>
                 <IconButton icon="plus" size="sm" label="Build a new variable" className="tray-plus" onClick={onBuild} />
@@ -178,7 +184,7 @@ export function Tray({
           ref={search}
           type="search"
           placeholder="Search variables"
-          aria-label="Search variables. Enter adds the top match to the equation"
+          aria-label={`Search variables. Enter adds the top match to ${target}`}
           aria-keyshortcuts="/"
           autoComplete="off"
           value={query}

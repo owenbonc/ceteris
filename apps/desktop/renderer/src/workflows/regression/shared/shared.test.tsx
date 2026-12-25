@@ -139,6 +139,18 @@ describe('ResultsTable, one run', () => {
     expect([...screen.getByRole('group', { name: 'Sample' }).querySelectorAll('dl > div')].map((d) => d.textContent)).toContain('units with fewer than 81,112');
   });
 
+  test('a panel model’s t tests count its units, or its clusters where the SEs cluster above them', () => {
+    const panel = { units: 545, rowsPerUnit: [8, 8, 8] as [number, number, number], belowMost: 0, singletons: 0 };
+    const label = (se: Pick<RunView, 'seType' | 'clusterBy'>) => {
+      cleanup();
+      table({ runs: [{ ...revealed('r1', 'educ'), estimator: 'fe', ...se, panel }], focus: ['educ'], units: ['nr'] });
+      return screen.getByRole('group', { name: 'Sample' }).querySelector('dl > div:last-child')?.textContent;
+    };
+    expect(label({ seType: 'cluster', clusterBy: 'nr' })).toMatch(/^Units − 1 \(df for t\)/);
+    expect(label({ seType: 'cluster', clusterBy: 'region' })).toMatch(/^Clusters − 1 \(df for t\)/);
+    expect(label({ seType: 'classical' })).toMatch(/^Residual df/);
+  });
+
   // The bridge's views have no field for a hidden number; these carry one anyway, so the table is shown to render by state.
   const smuggled = { estimate: 0.4321, t: 43.21, p: 0.03217, ci: [0.3123, 0.5123] };
   const builtHidden = (): RunView => {
@@ -355,6 +367,11 @@ describe('ResultsTable, several runs', () => {
     expect(cells(/^SE type/)).toEqual(['HC1', 'HC1']);
     // Nothing but the estimate and its SE: each run's own table has its t, p and interval.
     for (const number of ['43.21', '0.032', '0.312', '0.512', '65.43']) expect(document.querySelector('table')?.textContent).not.toContain(number);
+  });
+
+  test('an OLS run beside a 2SLS one: a row says which is which', () => {
+    table({ runs: [revealed('r1', 'educ'), { ...revealed('r2', 'educ'), estimator: '2sls' }], focus: ['educ', 'educ'], titles: ['Run 1', 'Run 2'] });
+    expect(cells(/^Estimator/)).toEqual(['OLS', '2SLS']);
   });
 
   test('a run not looked at stays masked cell by cell beside a revealed one, with no placeholder and no digits to copy', () => {

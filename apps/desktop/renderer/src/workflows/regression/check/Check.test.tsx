@@ -3,8 +3,8 @@
 // following the current run's tests (criterion 10), the lock and Why switch (criterion 8, 4.3), the reasoning cards'
 // content (criterion 13) and MLR.2's cluster suggestion (criterion 24).
 import { channels, type Channel, type LogEntry, type ModelSpec, type NoSe, type Project, type RunView, type TestRequest } from '@ceteris/contracts';
-import { draftOf } from '@ceteris/project';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { confirmCard, draftOf } from '@ceteris/project';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -49,6 +49,9 @@ const VIFS = [
 ];
 let vif = VIFS;
 // The minimum detectable effect the engine answers, and the loaded columns' recipes each estimate request sent.
+// A 2SLS model's first-stage F of the instruments, or why the data can't give it; its reduced form, which rule 5 hides.
+let firstF: number | string = 49.53;
+const REDUCED = { estimate: 0.7171, f: 81.81 };
 let mde: RunView['mde'] | null = null;
 let sentRecipes: unknown[] = [];
 // Why the data can't give the variable of interest's SEs, column by column (section 8).
@@ -104,6 +107,30 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
           : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037], ...hc3(0.0052), ownSignificant: true, conclusion: { significant: true, borderline: false } },
       );
       const { kind } = spec.estimator;
+      if (spec.estimator.kind === '2sls') {
+        const { endogenous, instruments } = spec.estimator;
+        const stage = (estimate: number) => ['const', ...spec.regressors.filter((t) => t !== endogenous), ...instruments].map((term) => ({ term, estimate, se: 0.0444, classicalSe: 0.0455, t: 6.01, p: 0.0001, ci: [0.111, 0.222], ownSignificant: true, conclusion: { significant: true, borderline: false } }));
+        const F = (stat: number) => ({ stat, p: 0.00001, df: [instruments.length, 423], classical: { statistic: 55.4, p: 0.00001 } });
+        return {
+          estimator: kind,
+          ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy }),
+          n,
+          df: n - coefs.length,
+          rowsLost: {},
+          coefs,
+          binary: [],
+          f: { stat: SECRET.f, p: 0.00001, df: [coefs.length - 1, n - coefs.length], robust: true },
+          seType: spec.se,
+          mde: { value: 0.02072, se: 0.0074, unit: 'level' },
+          firstStage: {
+            coefs: stage(0.2681),
+            f: typeof firstF === 'number' ? F(firstF) : { kind: 'too-few-clusters', unavailable: firstF },
+            partialR2: 0.2076,
+            ...(typeof firstF === 'number' && { weak: firstF < 10 }),
+          },
+          reducedForm: { coefs: stage(REDUCED.estimate), f: F(REDUCED.f) },
+        };
+      }
       return {
         estimator: kind,
         ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy }),
@@ -224,6 +251,7 @@ beforeEach(async () => {
   zeroOne = ['female'];
   n = 526;
   mde = null;
+  firstF = 49.53;
   noSe = {};
   sentRecipes = [];
   pairs = [{ terms: ['exper', 'tenure'], correlation: 0.4991 }];
@@ -256,7 +284,7 @@ const heard = (cell: Element | null | undefined) => document.getElementById(cell
 
 const model = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1' });
 
-async function ready(): Promise<string> {
+async function ready(reading: 'causal' | 'association' = 'causal'): Promise<string> {
   await store.actions.start({ question: 'Does schooling raise wages?', dataset: { file: { name: 'wage1.csv', format: 'csv', bytes: new Uint8Array([1]) } }, groupId: null });
   const threadId = written?.threads[0]?.id ?? '';
   await store.actions.editEstimand(threadId, {
@@ -264,7 +292,7 @@ async function ready(): Promise<string> {
     outcome: { column: 'lwage' },
     focus: { column: focus },
     unit: 'person',
-    reading: 'causal',
+    reading,
     expected: { sign: '+', at: '2026-12-13T09:00:00.000Z' },
   });
   await store.actions.estimate(threadId, draftOf(model([focus, 'exper', 'tenure'])));
@@ -326,7 +354,7 @@ async function pick(user: ReturnType<typeof userEvent.setup>, label: string | Re
 
 /** Every reasoning card marked reasoned through and every test passing: no card is left open. */
 async function allReasoned(threadId: string) {
-  for (const card of ['mlr2', 'mlr4-omitted', 'mlr4-measurement', 'mlr4-proxy', 'mlr4-bad']) await store.actions.setCard(threadId, { card, status: 'reasoned', answers: {} });
+  for (const card of ['mlr2', 'mlr4-omitted', 'mlr4-measurement', 'mlr4-proxy', 'mlr4-bad']) await store.actions.setCard(threadId, () => ({ card, status: 'reasoned', answers: {} }));
 }
 
 describe('Check', () => {
@@ -1784,7 +1812,7 @@ describe('Check', () => {
 describe('a panel model’s cards (P2-7, P2-9)', () => {
   const BOTH = { terms: ['union', 'married'], textbook: { statistic: 28.12, df: 3, p: 0.000003 } };
   /** WAGEPAN's shape, estimated by kind on union (or educ), married and what else is named. */
-  async function panel(kind: 'ols' | 'fe' | 're', { regressors = ['union', 'married'], se = 'cluster' } = {}): Promise<string> {
+  async function panel(kind: 'ols' | 'fe' | 're', { regressors = ['union', 'married'], se = 'cluster', clusterBy = 'nr' } = {}): Promise<string> {
     columns = [
       ...['nr', 'year', 'lwage', 'educ', 'married', 'union', 'black'].map((name) => ({ name, kind: 'numeric' })),
       ...[1981, 1982].map((year) => ({ name: `d${String(year - 1900)}`, kind: 'binary', recipe: { kind: 'dummies', inputs: ['year'], params: { values: [year] } } })),
@@ -1794,7 +1822,7 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     zeroOne = [];
     const threadId = await ready();
     await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
-    const spec = { outcome: 'lwage', regressors, estimator: kind === 'ols' ? { kind } : { kind, unit: 'nr' }, ...(se === 'cluster' ? { se, clusterBy: 'nr' } : { se }) } as ModelSpec;
+    const spec = { outcome: 'lwage', regressors, estimator: kind === 'ols' ? { kind } : { kind, unit: 'nr' }, ...(se === 'cluster' ? { se, clusterBy } : { se }) } as ModelSpec;
     await store.actions.estimate(threadId, draftOf(spec));
     return threadId;
   }
@@ -1955,6 +1983,25 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     expect(within(card).getByRole('button', { name: 'Fix in Model' })).toBeTruthy();
   });
 
+  test('SEs clustered above the unit are named by their column, and answer the unit’s grouping too', async () => {
+    hausman = BOTH;
+    show(await panel('fe', { clusterBy: 'black' }));
+    await waitFor(() => {
+      expect(rowsOf().slice(5, 7).map((row) => row[2])).toEqual(['Handled by the SEs clustered by black', 'Handled by the SEs clustered by black']);
+    });
+    const said = async (name: RegExp) => {
+      const text = (await openRow(name)).textContent;
+      await userEvent.setup().keyboard('{Escape}');
+      await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+      return text;
+    };
+    expect(await said(/FE\.6/)).toContain('Handled by the SEs clustered by black.');
+    expect(await said(/Fixed or random/)).toContain('nothing about how errors move within black');
+    const groups = await said(/FE\.2/);
+    expect(groups).toContain('This model already uses cluster-robust SEs by black.');
+    expect(groups).not.toContain('Fix in Model');
+  });
+
   test('FE.4’s five questions are saved apart from MLR.4’s, and each is marked on its own', async () => {
     hausman = BOTH;
     show(await panel('fe'));
@@ -1998,5 +2045,291 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     const card = await openRow(/MLR\.2/);
     expect(card.textContent).toContain('Yes, by nr, the panel’s unit');
     expect(card.textContent).toContain('This model already uses cluster-robust SEs by nr.');
+  });
+});
+
+describe('a 2SLS model’s cards (P2.3)', () => {
+  async function iv(instruments: string[], se: 'HC1' | 'classical' | 'cluster' = 'HC1'): Promise<string> {
+    const threadId = await ready();
+    const spec = { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous: 'educ', instruments }, ...(se === 'cluster' ? { se, clusterBy: 'firm' } : { se }) } as ModelSpec;
+    asked = [];
+    await store.actions.estimate(threadId, draftOf(spec));
+    return threadId;
+  }
+  const rowsOf = () => [...document.querySelectorAll('.check-item')].map((b) => [b.querySelector('.check-name')?.textContent, b.querySelector('[role=img]')?.getAttribute('aria-label'), b.querySelector('.check-found')?.textContent]);
+  const found = (name: string) => rowsOf().find(([n]) => n?.startsWith(name))?.slice(1);
+  const openRow = async (name: RegExp) => {
+    await userEvent.setup().click(screen.getByRole('button', { name }));
+    return screen.findByRole('dialog');
+  };
+  const cells = (card: HTMLElement) => [...card.querySelectorAll('tbody tr')].map((r) => [...(r as HTMLTableRowElement).cells].map((c) => c.textContent));
+  const ONLY = (name: string) => `Does ${name} affect lwage only through educ?`;
+  const UNRELATED = (name: string) => `Is ${name} unrelated to what the model leaves out, such as ability?`;
+
+  test('it has its own cards in their groups, runs only their tests, and none of the MLR ones', async () => {
+    show(await iv(['tenure', 'female']));
+    await waitFor(() => {
+      expect(rowsOf()).toEqual([
+        ['2SLS.1 Linear in parameters', "Can't be tested", 'No test for this estimator'],
+        ['OLS or 2SLSendogeneity', 'Looks fine', 'No evidence they differ'],
+        ['2SLS.2 Random sampling', "Can't be tested", 'No rows lost to missing values'],
+        ['2SLS.3 Rank conditionrelevance', 'Looks fine', 'First-stage F 49.53'],
+        ['2SLS.4 Exogenous instrumentsexclusion', "Can't be tested", '0 of 2 reasoned'],
+        ['2SLS.5 Homoskedasticity', 'Handled by the SEs', 'Handled by robust SEs'],
+      ]);
+    });
+    expect(asked).toEqual([{ kind: 'overid' }, { kind: 'endogeneity' }]);
+    expect(page()).not.toMatch(/MLR\.|RESET|Influential|didn't finish/);
+  });
+
+  test.each(['concise', 'detailed'] as const)('rule 5: no card, expanded view or note holds a hidden number, nor any of the reduced form (%s)', async (explanations) => {
+    show(await iv(['tenure', 'female']));
+    await waitFor(() => { expect(found('OLS or 2SLS')?.[0]).toBe('Looks fine'); });
+    await act(() => store.actions.setSettings({ explanations }));
+    const user = userEvent.setup();
+    const clean = () => {
+      const all = page();
+      for (const secret of [...secrets, '0.717', '81.81']) expect(all, secret).not.toContain(secret);
+      expect(all).not.toMatch(/reduced form ·/i);
+    };
+    clean();
+    await openRow(/2SLS\.1/);
+    const seen = new Set<string>();
+    for (let i = 0; i < 6; i++) {
+      seen.add(peekTitle());
+      clean();
+      const expand = within(screen.getByRole('dialog')).queryByRole('button', { name: 'Expand' });
+      if (expand) {
+        await user.click(expand);
+        await waitFor(() => { expect(expanded()).not.toBeNull(); });
+        clean();
+        await closeExpanded(user);
+      }
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Next card/ }));
+    }
+    expect(seen.size).toBe(6);
+  });
+
+  test('relevance: strong enough with a row per SE type; under 10 violated, with the way to Model and the warning under the detectable effect', async () => {
+    const first = show(await iv(['tenure', 'female']));
+    await waitFor(() => { expect(found('2SLS.3')?.[0]).toBe('Looks fine'); });
+    let card = await openRow(/2SLS\.3/);
+    expect(card.textContent).toContain('Strong enough by the rule of thumb of 10. The instruments move educ.');
+    expect(cells(card)).toEqual([
+      ['tenure, female', 'HC1', 'F(2, 423) = 49.53', '< 0.001'],
+      ['', 'classical', 'F(2, 423) = 55.40', '< 0.001'],
+    ]);
+    expect(card.textContent).toContain('If it fails · 2SLS has nothing to work with');
+    expect(within(card).queryByRole('button', { name: 'Fix in Model' })).toBeNull();
+    expect(bar()).not.toContain('Weak');
+    first.unmount();
+    firstF = 4.95;
+    show(await iv(['tenure']));
+    await waitFor(() => { expect(found('2SLS.3')).toEqual(['Violated', 'Weak: first-stage F 4.95']); });
+    expect(bar()).toContain('Weak instruments: built on a standard error that can’t be trusted');
+    card = await openRow(/2SLS\.3/);
+    expect(card.textContent).toContain('Weak instruments by the rule of thumb of 10: the estimate leans toward OLS’s and its standard error can’t be trusted.');
+    expect(within(card).getByRole('button', { name: 'Fix in Model' })).toBeTruthy();
+  });
+
+  test('without a first-stage F relevance can’t be tested, says why, and nothing calls the instruments weak', async () => {
+    firstF = 'Three clusters are too few for this F.';
+    show(await iv(['tenure', 'female'], 'cluster'));
+    await waitFor(() => { expect(found('2SLS.3')).toEqual(["Can't be tested", 'First-stage F can’t be given']); });
+    expect(bar()).not.toContain('Weak');
+    expect((await openRow(/2SLS\.3/)).textContent).toContain('Three clusters are too few for this F.');
+  });
+
+  test('exclusion: two questions for each instrument, one mark for them all, which an instrument added later opens again', async () => {
+    p = { overid: { p: 0.505, rejects: false } };
+    const threadId = await iv(['tenure', 'female']);
+    const first = show(threadId);
+    await waitFor(() => { expect(found('2SLS.4')).toEqual(["Can't be tested", '0 of 2 reasoned']); });
+    let card = await openRow(/2SLS\.4/);
+    const user = userEvent.setup();
+    expect(card.textContent).toContain('The instruments agree with each other. That can’t show that any of them is valid.');
+    expect(cells(card)).toEqual([['Wooldridge’s robust score test (HC1)', 'χ²(2, 515) = 1.56', '0.505']]);
+    const say = async (question: string, answer: string) => {
+      await user.click(within(within(card).getByRole('radiogroup', { name: question })).getByRole('radio', { name: answer }));
+    };
+    await say(ONLY('tenure'), 'Yes');
+    await user.type(within(card).getByRole('textbox', { name: `Why? ${ONLY('tenure')}` }), 'No other route');
+    await say(UNRELATED('female'), 'No');
+    expect(card.textContent).toContain('female can’t be a valid instrument, as you answered: 2SLS is biased.');
+    expect(found('2SLS.4')).toEqual(["Can't be tested", '0 of 2 reasoned']);
+    await user.click(within(card).getByRole('button', { name: 'Mark as reasoned through' }));
+    await waitFor(() => { expect(found('2SLS.4')).toEqual(['Reasoned through', '2 of 2 reasoned']); });
+    expect(written?.threads[0]?.cards).toEqual([
+      {
+        card: 'iv4',
+        status: 'reasoned',
+        answers: {
+          instruments: [
+            { instrument: { column: 'tenure' }, endogenous: { column: 'educ' }, only: 'yes', onlyWhy: 'No other route', reasoned: true },
+            { instrument: { column: 'female' }, endogenous: { column: 'educ' }, unrelated: 'no', reasoned: true },
+          ],
+        },
+      },
+    ]);
+    first.unmount();
+    // Another set of instruments: tenure keeps its answers and its mark, firm has none.
+    const spec = { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['tenure', 'firm'] }, se: 'HC1' } as ModelSpec;
+    await act(async () => { await store.actions.estimate(threadId, draftOf(spec)); });
+    show(threadId);
+    await waitFor(() => { expect(found('2SLS.4')).toEqual(["Can't be tested", '1 of 2 reasoned']); });
+    card = await openRow(/2SLS\.4/);
+    expect(within(card).getByRole<HTMLInputElement>('textbox', { name: `Why? ${ONLY('tenure')}` }).value).toBe('No other route');
+    expect(within(card).getByRole('button', { name: 'Mark as reasoned through' })).toBeTruthy();
+  });
+
+  test('an answer given while the last one is still being written keeps both, on every reasoning card', async () => {
+    const threadId = await iv(['tenure', 'female']);
+    show(threadId);
+    await waitFor(() => { expect(found('2SLS.4')?.[1]).toBe('0 of 2 reasoned'); });
+    const held = Promise.withResolvers<undefined>();
+    writing = held.promise;
+    const answer = (card: HTMLElement, question: string | RegExp, option: string) => {
+      fireEvent.click(within(within(card).getByRole('radiogroup', { name: question })).getByRole('radio', { name: option }));
+    };
+    const exclusion = await openRow(/2SLS\.4/);
+    answer(exclusion, ONLY('tenure'), 'Yes');
+    answer(exclusion, UNRELATED('tenure'), 'Yes');
+    answer(exclusion, ONLY('female'), 'No');
+    await userEvent.setup().keyboard('{Escape}');
+    const sample = await openRow(/2SLS\.2/);
+    answer(sample, 'Was the sample cut on anything?', 'Not cut');
+    answer(sample, 'Could rows be missing for a reason?', 'No');
+    held.resolve(undefined);
+    await waitFor(() => {
+      expect(written?.threads[0]?.cards.map((c) => c.answers)).toEqual([
+        {
+          instruments: [
+            expect.objectContaining({ instrument: { column: 'tenure' }, only: 'yes', unrelated: 'yes' }),
+            expect.objectContaining({ instrument: { column: 'female' }, only: 'no' }),
+          ],
+        },
+        { cut: 'none', missing: 'no' },
+      ]);
+    });
+  });
+
+  test('exclusion with one instrument says nothing can test it; a rejection with two is violated, and the lock still asks for the reasoning', async () => {
+    const first = show(await iv(['tenure']));
+    await waitFor(() => { expect(found('2SLS.4')).toEqual(["Can't be tested", '0 of 1 reasoned']); });
+    expect(asked).toEqual([{ kind: 'endogeneity' }]);
+    const card = await openRow(/2SLS\.4/);
+    expect(card.textContent).toContain('One instrument: nothing in the data can test it. It rests on your reasoning.');
+    expect(within(card).getByRole('img', { name: /^tenure points to educ, which points to lwage\..*must not exist/ })).toBeTruthy();
+    first.unmount();
+    p = { overid: { p: 0.001, rejects: true } };
+    show(await iv(['tenure', 'female']));
+    await waitFor(() => { expect(found('2SLS.4')).toEqual(['Violated', 'Rejects: the instruments don’t agree']); });
+    const rejected = await openRow(/2SLS\.4/);
+    expect(rejected.textContent).toContain('At least one instrument, or the model, is wrong.');
+    expect(rejected.textContent).toContain('If it fails · 2SLS is biased, and more data doesn\'t fix it');
+    expect(within(rejected).getByRole('button', { name: 'Fix in Model' })).toBeTruthy();
+    await userEvent.setup().keyboard('{Escape}');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Lock and see result' }));
+    expect([...(await screen.findByRole('alertdialog')).querySelectorAll('.lock-open li')].map((li) => li.textContent)).toEqual([
+      '2SLS.1 Linear in parameters · no reasoning yet',
+      '2SLS.2 Random sampling · no reasoning yet',
+      '2SLS.4 Exogenous instruments · 0 of 2 reasoned',
+    ]);
+  });
+
+  test('OLS or 2SLS never chooses: a rejection is consistent with instruments, and the card says when it means something', async () => {
+    p = { endogeneity: { p: 0.001, rejects: true } };
+    beside = { endogeneity: { classical: { statistic: 2.79, p: 0.095 } } };
+    show(await iv(['tenure', 'female']));
+    await waitFor(() => { expect(found('OLS or 2SLS')).toEqual(['Looks fine', 'Consistent with using instruments']); });
+    const card = await openRow(/OLS or 2SLS/);
+    expect(card.textContent).toContain('OLS and 2SLS differ. That is consistent with using instruments.');
+    expect(cells(card)).toEqual([
+      ['Endogeneity of educ', 'HC1', 'F(2, 515) = 1.56', '0.001'],
+      ['', 'classical', 'F(2, 515) = 2.79', '0.095'],
+    ]);
+    expect(card.textContent).toContain('Means something only if the instruments are valid (2SLS.4) and strong (2SLS.3).');
+    expect(card.textContent).not.toContain('If it fails');
+  });
+
+  test('with classical SEs 2SLS.5 isn’t checked and points to Model', async () => {
+    show(await iv(['tenure', 'female'], 'classical'));
+    await waitFor(() => { expect(found('2SLS.5')).toEqual(['Not checked', 'Classical SEs assume it']); });
+    const card = await openRow(/2SLS\.5/);
+    expect(card.textContent).toContain('Not checked: classical SEs assume it.');
+    expect(within(card).getByRole('button', { name: 'Fix in Model' })).toBeTruthy();
+  });
+
+  test('5.6: when the run’s result fails, every card that reads it says so and the lock names no check as running', async () => {
+    const threadId = await iv(['tenure', 'female'], 'classical');
+    vi.spyOn(store.actions, 'runView').mockRejectedValue(new Error('The engine stopped.'));
+    show(threadId);
+    await waitFor(() => { expect(found('2SLS.3')).toEqual(['Not checked', "This check didn't finish"]); });
+    expect(found('2SLS.5')).toEqual(['Not checked', "This check didn't finish"]);
+    for (const name of [/2SLS\.1/, /2SLS\.3/, /2SLS\.5/]) {
+      const card = await openRow(name);
+      expect(card.textContent).toContain("This check didn't finish. The engine stopped.");
+      expect(card.querySelector('[aria-busy]')).toBeNull();
+      await userEvent.setup().keyboard('{Escape}');
+    }
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain("2SLS.5 Homoskedasticity · This check didn't finish");
+    expect(dialog.textContent).not.toContain('still checking');
+  });
+
+  test('the lock says what classical SEs assume and that an F can’t be given, never that either is still checking', async () => {
+    firstF = 'Too few rows for this F.';
+    show(await iv(['tenure', 'female'], 'classical'));
+    await waitFor(() => { expect(found('OLS or 2SLS')?.[0]).toBe('Looks fine'); });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Lock and see result' }));
+    expect([...(await screen.findByRole('alertdialog')).querySelectorAll('.lock-open li')].map((li) => li.textContent).filter((text) => /2SLS\.[35]/.test(text))).toEqual([
+      '2SLS.3 Rank condition · First-stage F can’t be given',
+      '2SLS.5 Homoskedasticity · Classical SEs assume it',
+    ]);
+  });
+
+  test('an instrument’s answers are for the regressor it stood in for, and none carry over to another', async () => {
+    const threadId = await iv(['tenure']);
+    const answers = { instruments: [{ instrument: { column: 'tenure' }, endogenous: { column: 'exper' }, only: 'yes', reasoned: true }] };
+    await store.actions.setCard(threadId, () => ({ card: 'iv4', status: 'reasoned', answers }));
+    show(threadId);
+    await waitFor(() => { expect(found('2SLS.4')).toEqual(["Can't be tested", '0 of 1 reasoned']); });
+    const card = await openRow(/2SLS\.4/);
+    expect(within(card).queryByRole('radio', { checked: true })).toBeNull();
+    await userEvent.setup().click(within(card).getByRole('button', { name: 'Mark as reasoned through' }));
+    await waitFor(() => { expect(found('2SLS.4')).toEqual(['Reasoned through', '1 of 1 reasoned']); });
+    expect(written?.threads[0]?.cards[0]?.answers.instruments).toEqual([...answers.instruments, { instrument: { column: 'tenure' }, endogenous: { column: 'educ' }, reasoned: true }]);
+  });
+
+  test('Use an instrument keeps those already chosen on Model', async () => {
+    const threadId = await ready();
+    const { leaveDraft, draftLeft } = await import('../../../ui/place');
+    const chosen = { endogenous: { column: 'educ' }, instruments: [{ column: 'tenure' }] };
+    leaveDraft(`project/estimand/${threadId}/model`, 'instruments', chosen);
+    show(threadId);
+    await settled();
+    await userEvent.setup().click(within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' }));
+    expect(draftLeft(`project/estimand/${threadId}/model`, 'instruments')).toEqual(chosen);
+  });
+
+  test('MLR.4’s omitted variables lead to Model with an instruments row open, for a causal question only', async () => {
+    const threadId = await ready();
+    const thread = written?.threads[0];
+    if (!thread) throw new Error('no estimand');
+    await store.actions.setCard(threadId, () => confirmCard(thread));
+    show(threadId);
+    await settled();
+    const card = await openRow(/MLR\.4/);
+    await userEvent.setup().click(within(card).getByRole('button', { name: 'Use an instrument' }));
+    cleanup();
+    const { useDraft } = await import('../../../ui/place');
+    expect(renderHook(() => [store.useRoute(), useDraft<unknown>(`project/estimand/${threadId}/model`, 'instruments', null)[0]]).result.current).toEqual([
+      { screen: 'estimand', threadId, step: 'model' },
+      { endogenous: { column: 'educ' }, instruments: [] },
+    ]);
+    show(await ready('association'));
+    await settled();
+    expect(within(await openRow(/MLR\.4/)).queryByRole('button', { name: 'Use an instrument' })).toBeNull();
   });
 });

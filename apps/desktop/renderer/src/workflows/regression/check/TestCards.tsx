@@ -10,7 +10,7 @@ import { formatCount, formatP, formatStat, formatValue } from '../../../ui/forma
 import { InfoLink } from '../../../ui/help';
 import { Table, Td, Th } from '../../../ui/table';
 import { NoSeMark, decidingP, formats, noSeReasons, oncePerSe, pText, seCell, seIn, seName, termLabel, type Precision } from '../shared';
-import { cardOf, DIAGNOSED, TEST_NAMES, verdictsOf, withoutDiagnose, withoutNumbers, type AnyCardId, type Diagnosed, type Diagnostic, type NoNumbers, type Tests } from './cards';
+import { cardOf, DIAGNOSED, TEST_NAMES, verdictsOf, withoutDiagnose, withoutNumbers, withoutResult, type AnyCardId, type Diagnosed, type Diagnostic, type Failed, type NoNumbers, type Tests } from './cards';
 import { testLead, type Ses } from './notes';
 import { Bar, Scatter } from './plots';
 
@@ -20,6 +20,8 @@ export const answered = (test: Tests[Diagnostic]): Answered[] => (test?.state ==
 
 export type Evidence = {
   view: RunView | null;
+  /** Why the run's result never came. */
+  viewFailed: Failed | null;
   tests: Tests;
   diagnose: Diagnosed;
   focus: string;
@@ -62,10 +64,10 @@ function ExpandedReadings({ card, tests }: { card: AnyCardId; tests: Tests }) {
   );
 }
 
-/** The statistic as it is written: F with its degrees of freedom for RESET and the robust Hausman test, chi-squared for the LM tests and Jarque-Bera. */
+/** The statistic as it is written: F with its degrees of freedom for RESET, the robust Hausman test and the endogeneity test, chi-squared for the LM tests and Jarque-Bera. */
 export function written(view: Answered, statistic: number, value: (x: number) => string): string {
   const df = (view.df ?? []).map((d) => formatCount(d)).join(', ');
-  const name = view.test === 'reset' || view.test === 'hausman' ? 'F' : 'χ²';
+  const name = ['reset', 'hausman', 'endogeneity'].includes(view.test) ? 'F' : 'χ²';
   return `${name}${df ? `(${df})` : ''} = ${value(statistic)}`;
 }
 
@@ -93,6 +95,9 @@ export const Said = ({ items }: { items: NoNumbers[] }) =>
       <b>{lead}.</b> {why}
     </p>
   ));
+
+/** In place of what a card reads from the run's result while there is none. */
+export const NoView = ({ evidence: { viewFailed } }: { evidence: Evidence }) => (viewFailed ? <Said items={[withoutResult(viewFailed)]} /> : <Waiting />);
 
 export function WithoutView({ kinds, tests, rest }: { kinds: Diagnostic[]; tests: Tests; rest: NoNumbers[] }) {
   const failed = withoutNumbers(kinds, tests);

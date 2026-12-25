@@ -13,7 +13,7 @@ import { Line } from '../../ui/name';
 import { leaveDraft, placeKey, useDraft, usePlaceKey } from '../../ui/place';
 import { Table, Td, Th } from '../../ui/table';
 import { screenKey } from '../tree';
-import { REPEATS, article, counted } from './logic';
+import { REPEATS, article, counted, shapeWords } from './logic';
 import { usePipeline, useRequest } from './requests';
 import { TryAgain } from './TryAgain';
 
@@ -150,12 +150,6 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
 const UNITS: ReadonlySet<string> = new Set(['numeric', 'binary', 'categorical', 'text', 'date']);
 // Whole numbers or dates, which the engine checks: a year may be typed as a category.
 const TIMES: ReadonlySet<string> = new Set(['numeric', 'binary', 'categorical', 'date']);
-
-/** "545 units · 8 periods · balanced"; nothing is said of balance while rows repeat a unit and period. */
-function shapeWords({ units, periods }: PanelShape): string {
-  const balance = periods && periods.repeats.count === 0 && (periods.balanced ? 'balanced' : 'unbalanced');
-  return [counted(units, 'unit'), periods && counted(periods.count, 'period'), balance].filter(Boolean).join(' · ');
-}
 
 function ShapeNotes({ hash, panel: { unit, time }, shape: { rowsPerUnit, noUnit, periods } }: { hash: string; panel: Panel; shape: PanelShape }) {
   const repeats = periods?.repeats.count ?? 0;

@@ -93,7 +93,7 @@ export const actions = {
       update(change.project, change.entries);
     }),
   ),
-  setCard: vi.fn((threadId: string, card: CardState) => run(() => { update(domain.setCard(current(), { threadId, card })); })),
+  setCard: vi.fn((threadId: string, change: (cards: CardState[]) => CardState) => run(() => { update(domain.setCard(current(), { threadId, card: change(domain.threadOf(current(), threadId).cards) })); })),
   describeColumn: vi.fn((dataset: string, column: string, description: string) => run(() => { update(domain.describeColumn(current(), { dataset, column, description })); })),
   reach: vi.fn((route: { threadId: string; step: 'model' }) => run(() => { update(domain.reach(current(), { threadId: route.threadId, step: route.step })); })),
 };

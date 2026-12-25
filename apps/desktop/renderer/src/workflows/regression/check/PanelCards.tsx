@@ -8,10 +8,10 @@ import { InfoLink } from '../../../ui/help';
 import { Name, type Words } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
 import { names } from '../model/Refusal';
-import { decidingP, formats, pText, type Precision } from '../shared';
+import { NO_TEXTBOOK, decidingP, formats, pText, type Precision } from '../shared';
 import { hausmanVerdict, withoutNumbers, type PanelKind, type PanelReasoningId } from './cards';
 import { Question, unsure, Verdict, type Saved } from './Reasoning';
-import { answered, ResidualPlot, Said, Waiting, WithoutView, written, type Evidence } from './TestCards';
+import { answered, NoView, ResidualPlot, Said, Waiting, WithoutView, written, type Evidence } from './TestCards';
 
 export type PanelModel = Panel & { kind: PanelKind };
 
@@ -144,7 +144,7 @@ export function Hausman({ evidence: { view, tests, focus }, panel, left, precisi
               <span className="hausman-sets small muted">sets the status</span>
             </Td>
             <Td>
-              nothing about how errors move within <Name>{unit}</Name>
+              nothing about how errors move within <Name>{view.clusterBy ?? unit}</Name>
             </Td>
             <Td num>{written(test, test.statistic, f.stat)}</Td>
             <Td num>{f.p(test.p)}</Td>
@@ -153,7 +153,7 @@ export function Hausman({ evidence: { view, tests, focus }, panel, left, precisi
             <Td>Textbook Hausman</Td>
             {'unavailable' in textbook ? (
               <Td colSpan={3} className="muted">
-                Can’t be computed here: the difference between the two estimates’ variances isn’t positive definite
+                {NO_TEXTBOOK}
               </Td>
             ) : (
               <>
@@ -179,14 +179,15 @@ const ASSUMED: Record<'fe5' | 're5' | 'fe6', { what: string; lets: Words }> = {
   fe6: { what: 'errors that don’t move together over time', lets: ['the errors of one unit move together over time'] },
 };
 
-/** FE.5, RE.5 and FE.6, which no test here checks: the SEs clustered by unit allow for a failure, classical ones assume there is none. */
-export function HandledBySes({ card, view, unit }: { card: keyof typeof ASSUMED; view: RunView | null; unit: string }) {
-  if (!view) return <Waiting />;
+/** FE.5, RE.5 and FE.6, which no test here checks: clustered SEs allow for a failure, classical ones assume there is none. */
+export function HandledBySes({ card, evidence, unit }: { card: keyof typeof ASSUMED; evidence: Evidence; unit: string }) {
+  const { view } = evidence;
+  if (!view) return <NoView evidence={evidence} />;
   const { what, lets } = ASSUMED[card];
   return view.seType === 'cluster' ? (
     <p className="read">
       <b>
-        Handled by the SEs clustered by <Name>{unit}</Name>.
+        Handled by the SEs clustered by <Name>{view.clusterBy ?? unit}</Name>.
       </b>{' '}
       They let <Sentence words={lets} />, so the t and F tests don’t rest on this. Nothing here has tested it. <InfoLink entry="se" />
     </p>
@@ -197,7 +198,7 @@ export function HandledBySes({ card, view, unit }: { card: keyof typeof ASSUMED;
   );
 }
 
-export const handledFinding = (seType: RunView['seType'], unit: string) => (seType === 'cluster' ? `Handled by the SEs clustered by ${unit}` : 'Classical SEs assume it');
+export const handledFinding = ({ seType, clusterBy }: Pick<RunView, 'seType' | 'clusterBy'>) => (seType === 'cluster' ? `Handled by the SEs clustered by ${clusterBy ?? ''}` : 'Classical SEs assume it');
 
 const YES_NO = [
   { value: 'no', label: 'No' },
@@ -211,14 +212,15 @@ function Ask({ saved, id, label }: { saved: Saved; id: string; label: string }) 
   return <Question label={label} value={answerOf(saved, id)} options={[...YES_NO]} onChange={(next) => { saved.save({ answers: { [id]: next } }); }} />;
 }
 
-/** FE.1: the plot of the transformed model, then whether the effect could bend or differ. */
-export function UnitEffectShape({ saved, evidence: { view, diagnose, focus }, precision }: { saved: Saved; evidence: Evidence; precision: Precision }) {
+/** FE.1 and 2SLS.1, whose shape no test here checks: the residual plot, then whether the effect could bend or differ. */
+export function UntestedShape({ saved, evidence, precision, transformed }: { saved: Saved; evidence: Evidence; precision: Precision; transformed: boolean }) {
+  const { view, diagnose, focus } = evidence;
   const bends = answerOf(saved, 'bends');
   const differs = answerOf(saved, 'differs');
   const missing = [bends === 'yes' && 'a square or a log', differs === 'yes' && 'an interaction'].filter((what) => what !== false);
   return (
     <>
-      {precision === 'display' && (view ? <ResidualPlot diagnose={diagnose} view={view} label="Scatter of the transformed model's residuals against its fitted values, with a dashed line at zero." /> : <Waiting />)}
+      {precision === 'display' && (view ? <ResidualPlot diagnose={diagnose} view={view} label={`Scatter of the ${transformed ? 'transformed ' : ''}model's residuals against its fitted values, with a dashed line at zero.`} /> : <NoView evidence={evidence} />)}
       <div className="duo">
         <Ask saved={saved} id="bends" label={`Could the effect of ${focus} bend?`} />
         <Ask saved={saved} id="differs" label="Could it differ between groups?" />

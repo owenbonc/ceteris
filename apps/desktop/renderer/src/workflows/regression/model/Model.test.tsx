@@ -44,7 +44,11 @@ const SECRET = {
   adjR2: 0.6432,
   f: 65.43,
   turning: 12.34,
+  reduced: 0.7171,
+  reducedF: 81.81,
 };
+// 2SLS's reduced form, which rule 5 hides whole.
+const reduced = ['0.717', '81.81', '0.0777', '0.078'];
 const secrets = ['0.432', '43.21', '0.032', '0.312', '0.512', '0.00043', '0.6543', '0.6432', '65.43', '12.34'];
 
 let n = 526;
@@ -64,6 +68,10 @@ let focus = 'educ';
 // The regressors the engine finds are exactly 0 and 1.
 let zeroOne = ['female'];
 let neverChanges = false;
+// Whether the instruments' first-stage F is under 10.
+let weak = false;
+// Whether the instruments add up to the constant.
+let withConstant = false;
 // On a panel: the rows repeating a unit and period, the variables that never change within a unit, and what fixed effects can't hold.
 let repeats = 0;
 let constantWithin = ['educ'];
@@ -74,6 +82,9 @@ let inferred: string[] = [];
 let noTest: string | null = null;
 const FAILS = { kind: 'bad-request' as const, message: 'Cluster-robust SEs need more clusters than slopes.' };
 const NEVER = { kind: 'never-changes' as const, message: 'educ and female never change within a unit.', terms: ['educ', 'female'] };
+const BAD_INSTRUMENT = { kind: 'bad-instrument' as const, message: "wage can't be an instrument. lwage is the log of wage, so the first stage would show the result that waits for the lock.", terms: ['wage'] };
+const WITH_CONSTANT = { kind: 'collinear' as const, message: 'the intercept, female and tenure move together exactly.', terms: ['const', 'female', 'tenure'] };
+const BAD_TERM = { kind: 'bad-instrument' as const, message: 'educ2 is built from educ, so it is endogenous too and needs its own instrument. Take it out, or estimate without instruments.', terms: ['educ2'] };
 const REFUSED = { kind: 'bad-request' as const, message: 'female is the same for every row left.' };
 function engine(type: string, payload: Record<string, unknown>): unknown {
   asked.push({ type, payload });
@@ -120,6 +131,11 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       if (refused.has((payload.key as FrameKey).pipeline)) return { failure: REFUSED };
       if (neverChanges) return { failure: NEVER };
       const kind = spec.estimator.kind;
+      if (spec.estimator.kind === '2sls') {
+        if (spec.estimator.instruments.includes('wage')) return { failure: BAD_INSTRUMENT };
+        if (spec.regressors.includes('educ2')) return { failure: BAD_TERM };
+        if (withConstant) return { failure: WITH_CONSTANT };
+      }
       if (kind === 'fe' && unheld.neverChange.some((t) => spec.regressors.includes(t))) return { failure: { kind: 'never-changes', message: 'The first reason only.', terms: unheld.neverChange } };
       if (kind === 'fe' && unheld.collinear.some((set) => set.terms.every((t) => spec.regressors.includes(t)))) return { failure: { kind: 'collinear', message: 'The first reason only.', terms: unheld.collinear[0]?.terms } };
       const hc3 = (se: number) =>
@@ -172,17 +188,22 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
                 conclusion: { significant: true, borderline: false },
                 ...hc3(0.0052),
               };
+      const onInstruments = (estimate: number) => (term: string) => ({ term, estimate, se: 0.0444, classicalSe: 0.0455, t: 7.111, p: 0.0001, ci: [0.111, 0.222], ownSignificant: true, conclusion: { significant: true, borderline: false } });
       const coefs = [...spec.regressors, ...(kind === 'fe' ? [] : ['const'])].map(coef);
       const rows = filtered.has((payload.key as FrameKey).pipeline) ? n - 100 : n;
       return {
         estimator: kind,
-        ...(kind !== 'ols' && { panel: { units: 545, rowsPerUnit: [8, 8, 8], belowMost: 0, singletons: 0, ...(kind === 'fe' ? { absorbed: 545 } : { r2: { within: 0.1, between: 0.2, overall: SECRET.r2 } }), unitShare: 0.5547 } }),
+        ...(spec.estimator.kind === '2sls' && {
+          firstStage: { coefs: ['const', ...spec.regressors.filter((t) => t !== 'educ'), ...spec.estimator.instruments].map(onInstruments(0.2681)), f: { stat: weak ? 4.95 : 49.53, p: 0.00001, df: [spec.estimator.instruments.length, 423], classical: { statistic: 55.4, p: 0.00001 } }, partialR2: 0.2076, weak },
+          reducedForm: { coefs: ['const', ...spec.regressors.filter((t) => t !== 'educ'), ...spec.estimator.instruments].map(onInstruments(SECRET.reduced)), f: { stat: SECRET.reducedF, p: 0.0777, df: [spec.estimator.instruments.length, 423], classical: { statistic: SECRET.reducedF, p: 0.0777 } } },
+        }),
+        ...((kind === 'fe' || kind === 're') && { panel: { units: 545, rowsPerUnit: [8, 8, 8], belowMost: 0, singletons: 0, ...(kind === 'fe' ? { absorbed: 545 } : { r2: { within: 0.1, between: 0.2, overall: SECRET.r2 } }), unitShare: 0.5547 } }),
         n: rows,
         df: rows - coefs.length,
         rowsLost: {},
         coefs,
         binary: spec.regressors.filter((r) => zeroOne.includes(r)),
-        r2: SECRET.r2,
+        ...(kind !== '2sls' && { r2: SECRET.r2 }),
         ...(kind === 'ols' && { adjR2: SECRET.adjR2 }),
         f: { stat: SECRET.f, p: 0.00001, df: [coefs.length - 1, rows - coefs.length], robust: true },
         seType: spec.se,
@@ -309,6 +330,8 @@ beforeEach(async () => {
   n = 526;
   focus = 'educ';
   neverChanges = false;
+  weak = false;
+  withConstant = false;
   columns = WAGE1;
   repeats = 0;
   constantWithin = ['educ'];
@@ -1434,10 +1457,35 @@ describe('Model on a declared panel (P2.2)', () => {
     expect(written?.threads[0]?.lockedRunId).toBeNull();
     for (const secret of secrets) expect(page()).not.toContain(secret);
     await waitFor(() => { expect(document.activeElement).toBe(chip()); });
-    // Both offer only classical SEs and SEs clustered by the unit.
+    // Beside Cluster by, both offer only classical SEs and SEs clustered by the unit.
     await userEvent.setup().click(seChip());
     expect((await screen.findAllByRole('menuitemradio')).map((o) => o.textContent)).toEqual(['Clustered by nrAllows the errors of one nr to move together', 'ClassicalAssumes the same error variance in every row']);
-    expect(screen.queryByRole('menuitem', { name: 'Cluster by' })).toBeNull();
+  });
+
+  test('fixed effects SEs cluster by a column above the unit, and a refused column says why and changes nothing (P2-6)', async () => {
+    show(await panel());
+    await choose('Fixed effects');
+    await estimate();
+    const user = userEvent.setup();
+    await user.click(seChip());
+    await user.click(await screen.findByRole('menuitem', { name: 'Cluster by' }));
+    // The unit has its own line above, and the outcome and the regressors are never offered.
+    const by = await screen.findByRole('menu', { name: 'Cluster by' });
+    expect(within(by).getAllByRole('menuitem').map((o) => o.textContent)).toEqual(['d81', 'd82', 'year', 'wage', 'educ', 'exper']);
+    fireEvent.click(within(by).getByRole('menuitem', { name: 'educ' }));
+    await waitFor(() => { expect(runs()).toEqual([['fe', 'cluster', 'nr', 'union'], ['fe', 'cluster', 'educ', 'union']]); });
+    await waitFor(() => { expect(seChip().textContent).toBe('SE: cluster (educ)'); });
+    await user.click(seChip());
+    for (const choice of await screen.findAllByRole('menuitemradio')) expect(choice.getAttribute('aria-checked')).toBe('false');
+    await user.keyboard('{Escape}');
+    await pickSe('Cluster by', 'wage');
+    expect(await screen.findByText(FAILS.message)).toBeTruthy();
+    expect(seChip().textContent).toBe('SE: cluster (educ)');
+    expect(runs()).toHaveLength(2);
+    // The next estimate grows from the run on screen, its SEs included.
+    await add('exper');
+    await user.click(screen.getByRole('button', { name: 'Estimate' }));
+    await waitFor(() => { expect(runs()?.[2]).toEqual(['fe', 'cluster', 'educ', 'union,exper']); });
   });
 
   test('while the equation differs from the run shown, a new estimator waits for Estimate, and the line that says so names it', async () => {
@@ -1667,5 +1715,260 @@ describe('Model on a declared panel (P2.2)', () => {
       await userEvent.setup().click(screen.getByRole('button', { name: 'See them in Clean' }));
       expect(written?.reached[hash]).toContain('clean');
     });
+  });
+});
+
+describe('instruments (P2.3)', () => {
+  const row = () => screen.getByRole('group', { name: 'Instruments for educ' });
+  const held = () => within(row()).queryAllByRole('button', { name: /takes it out of the instruments/ }).map((b) => b.textContent);
+  const specs = () => asked.filter((a) => a.type === 'estimate').map((a) => a.payload.spec as ModelSpec);
+  const chip = (name: string) => within(equation()).getByRole('button', { name: new RegExp(`^${name}[,.]`) });
+  /** From a regressor's details card, by keyboard. */
+  async function use(name: string) {
+    chip(name).focus();
+    await userEvent.keyboard('{Enter}');
+    const button = await screen.findByRole('button', { name: `Use instruments for ${name}` });
+    button.focus();
+    await userEvent.keyboard('{Enter}');
+    // The open row takes focus, on its slot.
+    await waitFor(() => { expect(document.activeElement?.getAttribute('aria-label')).toMatch(new RegExp(`^Add an instrument for ${name}`)); });
+  }
+  /** Enter on a tray variable, which adds to the instruments once focus has been in their row. */
+  async function instrument(name: string) {
+    within(tray()).getByRole('button', { name: `${name}. Enter adds it to the instruments for educ` }).focus();
+    await userEvent.keyboard('{Enter}');
+  }
+  /** Values left on Model by another step or an earlier visit. */
+  async function leave(threadId: string, drafts: Record<string, unknown>) {
+    const { leaveDraft } = await import('../../../ui/place');
+    for (const [name, value] of Object.entries(drafts)) leaveDraft(`project/estimand/${threadId}/model`, name, value);
+  }
+  const estimateNow = async () => {
+    await userEvent.click(await screen.findByRole('button', { name: 'Estimate' }));
+  };
+
+  test('are named from the regressor’s details card and the keyboard, and make the model 2SLS until the last is out', async () => {
+    show(await ready());
+    await add('exper');
+    await use('educ');
+    expect(row().textContent).toBe('Instruments for educeduc=Drag a variable in+ exper');
+    expect(screen.getByText('OLS until the row holds an instrument')).toBeTruthy();
+    await instrument('tenure');
+    await instrument('female');
+    expect(held()).toEqual(['tenure', 'female']);
+    expect(said()).toBe('Added female to the instruments for educ.');
+    expect(line()).toEqual(['educ', 'exper']);
+    expect(within(tray()).queryByRole('button', { name: /^tenure/ })).toBeNull();
+    expect(screen.getByText('2SLS')).toBeTruthy();
+    await estimateNow();
+    await screen.findByRole('button', { name: /Next: Check/ });
+    expect(specs().at(-1)).toMatchObject({ regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['tenure', 'female'] }, se: 'HC1' });
+    // Focus in the equation turns Enter back to it.
+    act(() => { chip('exper').focus(); });
+    await add('wage');
+    expect(line()).toContain('wage');
+    for (const name of ['tenure', 'female']) {
+      within(row()).getByRole('button', { name: new RegExp(`^${name}`) }).focus();
+      await userEvent.keyboard('{Delete}');
+    }
+    expect(said()).toBe('Took female out of the instruments.');
+    expect(document.activeElement).toBe(within(row()).getByRole('button', { name: /^Add an instrument/ }));
+    expect(screen.getByText(/estimator: OLS/)).toBeTruthy();
+    await estimateNow();
+    await waitFor(() => { expect(specs().at(-1)).toMatchObject({ estimator: { kind: 'ols' } }); });
+  });
+
+  test('are one regressor’s: another card’s action is off with why, and its own stops using them', async () => {
+    show(await ready());
+    await add('exper');
+    await use('educ');
+    await instrument('tenure');
+    await userEvent.click(chip('exper'));
+    const off = await screen.findByRole('button', { name: 'Use instruments for exper' });
+    expect(off.getAttribute('aria-disabled')).toBe('true');
+    expect(document.getElementById(off.getAttribute('aria-describedby') ?? '')?.textContent).toBe('educ has the instruments, and only one regressor can.');
+    await userEvent.click(off);
+    expect(held()).toEqual(['tenure']);
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(chip('educ'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Stop using instruments' }));
+    expect(screen.queryByRole('group', { name: 'Instruments for educ' })).toBeNull();
+    expect(within(tray()).getByRole('button', { name: /^tenure\. Enter adds it to the equation/ })).toBeTruthy();
+  });
+
+  test('rule 5: before the lock the page holds nothing of the reduced form, nor of the variable of interest', async () => {
+    const threadId = await ready();
+    show(threadId);
+    await add('exper');
+    await use('educ');
+    await instrument('tenure');
+    await estimateNow();
+    await screen.findByRole('button', { name: /Next: Check/ });
+    const runId = written?.runs[0]?.id ?? '';
+    const hiddenNow = () => {
+      const now = page();
+      expect(secrets.filter((s) => now.includes(s))).toEqual([]);
+      expect(reduced.filter((s) => now.includes(s))).toEqual([]);
+    };
+    await screen.findAllByText('0.027');
+    hiddenNow();
+    // The first stage has no outcome in it, so it shows, in two columns until it is expanded.
+    const first = screen.getByRole('region', { name: 'First stage · F = 49.53' });
+    expect(within(first).getAllByRole('columnheader').map((th) => th.textContent)).toEqual(['Term', 'Estimate', 'SE (HC1)', 'SEs', 'Statistic', 'p']);
+    expect(screen.queryByRole('region', { name: /^Reduced form/ })).toBeNull();
+    await userEvent.click(within(first).getByRole('button', { name: 'Expand' }));
+    expect(within(await screen.findByRole('dialog', { name: 'First stage' })).getByRole('columnheader', { name: '[95% conf. interval]' })).toBeTruthy();
+    hiddenNow();
+    expect((await store.actions.runView(runId)).reducedForm).toBeUndefined();
+  });
+
+  test('close with their regressor, when it leaves the equation', async () => {
+    show(await ready());
+    await add('exper');
+    await use('exper');
+    await screen.findByRole('group', { name: 'Instruments for exper' });
+    chip('exper').focus();
+    await userEvent.keyboard('{Delete}');
+    expect(screen.queryByRole('group', { name: 'Instruments for exper' })).toBeNull();
+    await add('exper');
+    expect(screen.queryByRole('group', { name: 'Instruments for exper' })).toBeNull();
+  });
+
+  test('one the engine refuses answers Estimate in a line that takes focus, with a mark and a button that takes it out', async () => {
+    show(await ready());
+    await use('educ');
+    await instrument('tenure');
+    await instrument('wage');
+    await estimateNow();
+    const refusal = await screen.findByRole('group', { name: BAD_INSTRUMENT.message });
+    await waitFor(() => { expect(document.activeElement).toBe(refusal); });
+    expect(within(row()).getByRole('button', { name: 'wage, refused as an instrument. Delete takes it out of the instruments' })).toBeTruthy();
+    expect(within(refusal).queryByRole('button', { name: 'Estimate without instruments' })).toBeNull();
+    await userEvent.click(within(refusal).getByRole('button', { name: 'Take wage out' }));
+    expect(held()).toEqual(['tenure']);
+    expect(screen.queryByRole('group', { name: BAD_INSTRUMENT.message })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Estimate' }));
+  });
+
+  test('a term of the equation refused beside them is marked there, and can leave or the instruments can', async () => {
+    show(await ready());
+    await add('educ2');
+    await use('educ');
+    await instrument('tenure');
+    await estimateNow();
+    const refusal = await screen.findByRole('group', { name: BAD_TERM.message });
+    expect(chip('educ2').getAttribute('aria-label')).toMatch(/^educ2, refused beside instruments\./);
+    expect(within(refusal).getByRole('button', { name: 'Leave educ2 out' })).toBeTruthy();
+    await userEvent.click(within(refusal).getByRole('button', { name: 'Estimate without instruments' }));
+    expect(screen.queryByRole('group', { name: 'Instruments for educ' })).toBeNull();
+    expect(line()).toEqual(['educ', 'educ2']);
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => { expect(specs().at(-1)).toMatchObject({ estimator: { kind: 'ols' } }); });
+  });
+
+  test('instruments that add up to the constant are refused in the line too, which offers to take out each of them and never the constant', async () => {
+    withConstant = true;
+    show(await ready());
+    await use('educ');
+    for (const name of ['female', 'tenure']) await instrument(name);
+    await estimateNow();
+    const refusal = await screen.findByRole('group', { name: WITH_CONSTANT.message });
+    expect(within(refusal).getAllByRole('button').map((b) => b.getAttribute('aria-label')).filter((label) => label?.endsWith(' out'))).toEqual(['Take female out', 'Take tenure out']);
+  });
+
+  test('a set of dummies is never in the equation and among the instruments at once, whichever takes the rest of it', async () => {
+    columns = PANEL;
+    constantWithin = [];
+    const threadId = await ready();
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    show(threadId);
+    await userEvent.click(screen.getByRole('button', { name: 'Choose estimator' }));
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: /^Pooled OLS/ }));
+    await use('educ');
+    await instrument('year, 2 dummies');
+    expect(held()).toEqual(['d81', 'd82']);
+    const takeOut = async (name: string) => {
+      within(row()).getByRole('button', { name: new RegExp(`^${name}`) }).focus();
+      await userEvent.keyboard('{Delete}');
+    };
+    await takeOut('d81');
+    act(() => { chip('educ').focus(); });
+    await add('year, 2 dummies');
+    // The period dummies' chip, with how many of them it holds.
+    expect(line()).toEqual(['educ', 'year1']);
+    expect(held()).toEqual(['d82']);
+    await takeOut('d82');
+    await instrument('year, 2 dummies');
+    expect(line()).toEqual(['educ', 'year1']);
+    expect(held()).toEqual(['d82']);
+  });
+
+  test('a row left open under fixed effects makes no 2SLS model', async () => {
+    columns = PANEL;
+    constantWithin = [];
+    const threadId = await ready();
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    await leave(threadId, { instruments: { endogenous: { column: 'educ' }, instruments: [{ column: 'exper' }] }, estimator: 'fe' });
+    show(threadId);
+    expect(screen.queryByRole('group', { name: 'Instruments for educ' })).toBeNull();
+    await estimateNow();
+    await waitFor(() => { expect(specs().at(-1)).toMatchObject({ estimator: { kind: 'fe', unit: 'nr' } }); });
+  });
+
+  test('SEs brought by a robustness row go when the model gains its first instrument', async () => {
+    const threadId = await ready();
+    await leave(threadId, { se: { se: 'classical' } });
+    show(threadId);
+    await use('educ');
+    await instrument('tenure');
+    await estimateNow();
+    await waitFor(() => { expect(specs().at(-1)).toMatchObject({ estimator: { kind: '2sls' }, se: 'HC1' }); });
+  });
+
+  test('a run’s SEs are HC1, classical or clustered, and an OLS run’s HC3 doesn’t follow it into 2SLS', async () => {
+    show(await ready());
+    await userEvent.click(await screen.findByRole('button', { name: 'Estimate' }));
+    await pickSe('HC3');
+    await waitFor(() => { expect(seChip().textContent).toBe('SE: HC3'); });
+    await use('educ');
+    await instrument('tenure');
+    expect(screen.getByText(/\(estimator: 2SLS; \+ instrument: tenure\)/)).toBeTruthy();
+    await estimateNow();
+    await waitFor(() => { expect(specs().at(-1)).toMatchObject({ estimator: { kind: '2sls' }, se: 'HC1' }); });
+    await waitFor(() => { expect(seChip().textContent).toBe('SE: HC1'); });
+    await userEvent.click(seChip());
+    expect((await screen.findAllByRole('menuitemradio')).map((item) => item.textContent.replace(/(Robust|Assumes).*/, ''))).toEqual(['HC1', 'Classical']);
+  });
+
+  test('on a panel they need pooled OLS, turn fixed and random effects off, and Pooled OLS in the menu stops them (P2-20)', async () => {
+    columns = PANEL;
+    constantWithin = [];
+    const threadId = await ready();
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    show(threadId);
+    await userEvent.click(chip('educ'));
+    const off = await screen.findByRole('button', { name: 'Use instruments for educ' });
+    expect(document.getElementById(off.getAttribute('aria-describedby') ?? '')?.textContent).toMatch(/^Choose Pooled OLS as the estimator first/);
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('button', { name: 'Choose estimator' }));
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: /^Pooled OLS/ }));
+    await use('educ');
+    expect(screen.getByText('Pooled OLS until the row holds an instrument')).toBeTruthy();
+    await instrument('exper');
+    await userEvent.click(screen.getByRole('button', { name: /^Estimator: 2SLS/ }));
+    const options = await screen.findAllByRole('menuitemradio');
+    expect(options.map((o) => [o.textContent.slice(0, 5), o.getAttribute('aria-disabled') === 'true', o.getAttribute('aria-checked')])).toEqual([
+      ['Poole', false, 'false'],
+      ['2SLSP', false, 'true'],
+      ['Fixed', true, 'false'],
+      ['Rando', true, 'false'],
+    ]);
+    await userEvent.keyboard('{Escape}');
+    await estimateNow();
+    await waitFor(() => { expect(specs().at(-1)).toMatchObject({ estimator: { kind: '2sls' }, se: 'cluster', clusterBy: 'nr' }); });
+    await userEvent.click(await screen.findByRole('button', { name: /^Estimator: 2SLS/ }));
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: /^Pooled OLS/ }));
+    await waitFor(() => { expect(specs().at(-1)).toMatchObject({ estimator: { kind: 'ols' } }); });
+    expect(screen.queryByRole('group', { name: 'Instruments for educ' })).toBeNull();
   });
 });
