@@ -747,14 +747,21 @@ def test_a_row_far_out_on_a_regressor_that_alone_fixes_its_slope_is_refused_nami
 
 
 @pytest.mark.parametrize("cell", [np.inf, -np.inf])
-def test_an_infinite_value_in_a_model_variable_is_refused_naming_the_column_and_its_rows(wage1, cell):
+@pytest.mark.parametrize(
+    ("rows", "named", "those"), [([3, 8], "rows 4 and 9", "those rows"), ([3], "row 4", "that row")]
+)
+def test_an_infinite_value_in_a_model_variable_is_refused_naming_the_column_and_its_rows(
+    wage1, cell, rows, named, those
+):
     frame = wage1.astype({"exper": float})
-    frame.loc[[3, 8], "exper"] = cell
+    frame.loc[rows, "exper"] = cell
     # Any exception, so a LinAlgError from the fit fails the assertion below rather than the test's run.
     with pytest.raises(Exception) as raised:
         estimate(frame, spec("HC1", ["educ", "exper"]), focus="educ", small_sample=False)
     assert isinstance(raised.value, EngineError) and raised.value.kind == "bad-request", raised.value
-    assert raised.value.message.startswith("exper is infinite in rows 4 and 9")
+    assert raised.value.message.startswith(
+        f"exper is infinite in {named}, which OLS can't use. Filter {those} out in Clean, or"
+    )
 
 
 def grouped(outcome: str) -> tuple[pd.DataFrame, list[str]]:
