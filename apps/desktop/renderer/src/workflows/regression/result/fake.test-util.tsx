@@ -1,7 +1,7 @@
 // Test support for Result and Robustness: the real store and bridge over a faked engine and main, as Model's tests do.
 // Each hidden number is written so its 4-significant-figure form can be searched for in the page.
 import { READING } from '@ceteris/contracts/reading.test-util';
-import { type Channel, channels, type HelperRequest, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TestRequest } from '@ceteris/contracts';
+import { type Channel, channels, type HelperRequest, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { vi } from 'vitest';
@@ -104,6 +104,9 @@ export const state = {
   opens: null as OpenedProject | null,
 };
 
+const recipeHashOf = (terms: TermRecipe[]) =>
+  Array.from(JSON.stringify(terms)).reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 2 ** 40, 12).toString(16).padStart(64, 'c');
+
 export function engine(type: string, payload: Record<string, unknown>): unknown {
   state.asked.push({ type, payload });
   switch (type) {
@@ -127,7 +130,8 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, reading: READING, columns },
         // Each Clean pipeline its own hash, so a run's snapshot and the dataset's current pipeline can differ.
         pipelineHash: (payload.clean as unknown[]).length === 0 ? 'b'.repeat(64) : 'd'.repeat(64),
-        recipeHash: 'c'.repeat(64),
+        // Each set of terms its own hash, as the engine's, so a run keeps the recipes it was estimated with.
+        recipeHash: recipeHashOf(payload.terms as TermRecipe[]),
         effects: [],
         warnings: [],
       };

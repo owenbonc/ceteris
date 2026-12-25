@@ -266,6 +266,64 @@ describe('Robustness', () => {
     expect(screen.getByText('Holds in 4 of 5 alternatives:').parentElement?.textContent).toBe(
       'Holds in 4 of 5 alternatives: same sign, significant at 5% at female = 0, not significant at 5% at female = 1',
     );
+    // Each line's dashes are the main result's effect at the same value; a row with one effect everywhere has both.
+    const dashes = (name: RegExp) => within(table()).getByRole('row', { name }).querySelectorAll('.rob-ref').length;
+    expect(dashes(/^SE: HC0, at female = 1/)).toBe(1);
+    await addEarlier();
+    await rowsIn(12);
+    expect(dashes(/, the same at every value/)).toBe(2);
+  });
+
+  test('a row estimated before the 0/1 variable was renamed is held against the main result at the same value (5.8)', async () => {
+    state.zeroOne = ['female', 'woman'];
+    state.helps = (request) =>
+      request.kind === 'interaction' && request.term === 'educ'
+        ? { kind: 'interaction', form: 'level', effects: [{ at: 0, ...effect(0.0912, 0.0011) }, { at: 1, ...effect(0.0512, 0.0812) }] }
+        : undefined;
+    const threadId = await ready(kit);
+    await kit.store.actions.changeTerms(hash, () => [byFemale]);
+    const spec = (name: string) => ({ ...MAIN, regressors: [...MAIN.regressors, name, 'educ_female'] });
+    await kit.store.actions.estimate(threadId, spec('female'));
+    await kit.store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'female', to: 'woman' } }]);
+    const { run } = await kit.store.actions.estimate(threadId, spec('woman'));
+    await kit.store.actions.lock(threadId, run.id, []);
+    await filled(threadId, 11);
+    await addEarlier();
+    await rowsIn(13);
+    expect(rowNames().slice(0, 2)).toEqual(['Main result (locked)at woman = 0', 'at woman = 1']);
+    expect(rowNames().at(-1)).toBe('at female = 1');
+    expect(screen.getByText('Holds in 6 of 6 alternatives:')).toBeTruthy();
+  });
+
+  test.each([
+    ['wage', 'per 1%, ', '0.011'],
+    ['lwage', '', '0.027'],
+  ])('with educ logged and %s as the outcome, every row is in one unit, also one estimated under educ’s old name (5.7, 5.8)', async (outcome, per, alone) => {
+    const logs = (name: string): TermRecipe[] => [
+      { id: 'l', name, kind: 'log', inputs: ['educ'], params: { dropNonPositive: false } },
+      { id: 'q', name: 'squared', kind: 'power', inputs: [name], params: { power: 2 } },
+    ];
+    const form = outcome === 'wage' ? 'level-log' : 'log-log';
+    state.helps = (request) => (request.kind === 'quadratic' ? { ...quadratic(2.394, effect(0.0234, 0.0011)), form } : { kind: 'logs', form, effect: effect(0.0114, 0.0011) });
+    const threadId = await ready(kit);
+    await kit.store.actions.changeTerms(hash, () => logs('leduc'));
+    await kit.store.actions.editEstimand(threadId, { text: 'Q', outcome: { column: outcome }, focus: { term: 'l' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: '2026-12-13T09:00:00.000Z' } });
+    await kit.store.actions.estimate(threadId, { outcome, regressors: ['leduc', 'tenure'], se: 'HC1' });
+    await kit.store.actions.changeTerms(hash, () => logs('log_educ'));
+    const { run } = await kit.store.actions.estimate(threadId, { outcome, regressors: ['log_educ', 'tenure', 'squared'], se: 'HC1' });
+    await kit.store.actions.lock(threadId, run.id, []);
+    await filled(threadId, 5);
+    await addEarlier();
+    await rowsIn(6);
+    expect(rowNames()[0]).toBe(`Main result (locked)${per}at log_educ = 2.394 (its mean)`);
+    expect(rowNames().at(-1)).toMatch(new RegExp(`${per}the same at every value$`));
+    expect([cell(/^Main result/, 'Estimate'), cell(/the same at every value/, 'Estimate')]).toEqual(['0.023', alone]);
+  });
+
+  test('a 0/1 variable’s mean is its share, in a row as in the headline (5.7)', async () => {
+    state.averages = { educ: 12.56, female: 0.479 };
+    await filled(await lockedWith([educsq, byFemale], ['female']), 5);
+    expect(rowNames()[0]).toBe('Main result (locked)at the average educ (12.560) and the share of female (0.479)');
   });
 
   test('a row whose reading the engine refuses shows no estimate, can’t be tested and says why under the table (5.8)', async () => {

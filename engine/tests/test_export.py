@@ -755,8 +755,10 @@ def test_the_variable_of_interests_effect_at_the_mean_reruns_as_the_app_reads_it
     shown = printed(f)
     educ, female, tenure = wooldridge_data("wage1").head(200)[["educ", "female", "tenure"]].mean()
     coefficient = next(c for c in rerun[alone]["result"]["coefs"] if c["term"] == "lexper")["estimate"]
-    assert f"\nlexper's effect per 1 percent: {coefficient / 100:.4g}\n" in shown
-    assert "\nlexper's effect per 1 percent at the average exper (" in shown
+    # A 1 percent change is of the variable before its log.
+    assert f"\nlexper's effect per 1 percent more exper: {coefficient / 100:.4g}\n" in shown
+    assert "\nlexper's effect per 1 percent more exper at the average exper (" in shown
+    assert re.search(r"\nSmallest detectable effect of lexper: \S+ per 1 percent more exper\n", shown)
     assert "educ's effect at female = 1: " in shown and f"educ's effect at the average educ ({educ:.4g}): " in shown
     assert "\neduc's effect: " in shown
     means = (
@@ -801,6 +803,28 @@ def test_a_small_sample_robustness_row_carries_its_own_ps_verdict(tmp_path, wool
         same(rerun[run_id], f.expected[run_id])
         roe = next(c for c in rerun[run_id]["result"]["coefs"] if c["term"] == "roe")
         assert roe["conclusion"]["significant"] is True and roe["ownSignificant"] is own
+
+
+def test_an_effect_prints_each_se_type_once_and_says_why_one_is_missing(tmp_path, wooldridge_data):
+    f = Fixture(tmp_path)
+    data = f.dataset("wage1.csv", "csv", wooldridge_data("wage1").head(200).to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "educ"}, small_sample=True)
+    f.run(thread, "educ", {"outcome": "lwage", "regressors": ["educ", "exper"], "se": "HC3"})
+    rng = np.random.default_rng(3)
+    x, errors = rng.normal(size=20).repeat(2), rng.normal(size=20).repeat(2) * np.tile([1, -1], 20)
+    x = np.append(x, 6e4)
+    far = pd.DataFrame({"x": x, "level": np.exp(1e-4 * x + np.append(errors, 0))})
+    log = {"id": "l", "name": "y", "kind": "log", "inputs": ["level"], "params": {"dropNonPositive": False}}
+    data = f.dataset("far.csv", "csv", far.to_csv(index=False).encode())
+    model = {"outcome": "y", "regressors": ["x"], "se": "HC1"}
+    f.run(f.thread(data, {"column": "x"}, small_sample=True), "x", model, terms=[log])
+    check(f)
+    own, missing = printed(f).split("\nRun ")[1:]
+    (exact,) = [line for line in own.splitlines() if "exactly" in line]
+    assert exact.count("SE (HC3)") == 1 and own.count("    SE (HC3)") == 1
+    (exact,) = [line for line in missing.splitlines() if "exactly" in line]
+    assert "SE (HC1)" in exact and "SE (HC3)" not in exact
+    assert missing.count("There is no HC3 SE") >= 2
 
 
 def test_only_a_project_with_an_excel_dataset_pins_python_calamine(tmp_path):

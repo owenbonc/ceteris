@@ -435,8 +435,8 @@ describe('TestList', () => {
     const rows = (li: HTMLElement | undefined) => rowsOf(li as HTMLElement);
     // A p cell carries its own label, which shows only where the card is too narrow for the table's headings.
     expect(rows(items[1])).toEqual([
-      ['SEs', 'Statistic', 'p'],
-      ['HC1', 'LM(3) = 4.20', 'p 0.015'],
+      ['Test', 'Statistic', 'p'],
+      ['Breusch-Pagan', 'LM(3) = 4.20', 'p 0.015'],
     ]);
     expect(rows(items[0])).toEqual([
       ['SEs', 'Statistic', 'p'],
@@ -471,6 +471,17 @@ describe('TestList', () => {
     const small = result('joint', { classical: { statistic: 4.1, df: [2, 520], p: 0.02 }, hc3: { statistic: 3.9, df: [2, 520], p: 0.021 } });
     render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel={seLabel} binary={new Set()} />);
     expect(rowsOf(screen.getByRole('listitem')).slice(1).map((row) => row[0])).toEqual(ses);
+  });
+
+  test('a test that doesn’t depend on the SE type is named for itself, never for the model’s SEs (5.7)', () => {
+    render(<TestList tests={all.slice(0, 5)} seLabel="clustered" binary={new Set()} />);
+    expect(screen.getAllByRole('listitem').map((li) => rowsOf(li).map((row) => row[0]))).toEqual([
+      ['SEs', 'clustered', 'classical'],
+      ['Test', 'Breusch-Pagan'],
+      ['Test', 'White (special form)'],
+      ['Test', 'Jarque-Bera'],
+      ['SEs', 'clustered'],
+    ]);
   });
 
   test('each SE type’s row has its own degrees of freedom', () => {

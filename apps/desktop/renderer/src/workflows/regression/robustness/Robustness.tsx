@@ -322,7 +322,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
           <Teach title="The first line">
             It counts the alternatives that keep the main result’s sign and stay significant at 5 percent, or stay not significant, so you see at once whether
             the result held up or hung on one choice. Each row is read as the main result is: with a square or an interaction, that is the effect at the mean of the row’s own
-            observations, with its own SE and p. A row under another SE type is judged by its own p. The standard rows are the same for every model and the others are your own choices, so the line is no
+            observations, or at 0 and at 1 of a 0/1 variable, with its own SE and p. A row under another SE type is judged by its own p. The standard rows are the same for every model and the others are your own choices, so the line is no
             search for significance.
           </Teach>
           <Teach title="The main result stays">

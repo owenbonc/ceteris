@@ -426,6 +426,10 @@ def test_a_zero_one_variable_in_a_product_alone_is_reported_as_one(wage1, script
         frame[frame["female"] == 1], spec | {"regressors": ["educ", "te"]}, focus="educ", small_sample=False, **known
     )
     assert alone["binary"] == []
+    # It is one over the rows the model uses, whatever a row left out holds.
+    coded = frame.assign(female=frame["female"].where(frame.index != 0, 2)).assign(fe=lambda f: f["educ"] * f["female"])
+    for rows, found in (({}, ["married"]), ({"excludeRows": [0]}, ["married", "female"])):
+        assert estimate(coded, spec | rows, focus="educ", small_sample=False, **known)["binary"] == found
 
 
 def test_the_scripts_effect_of_a_term_alone_is_the_apps_log_reading(wage1, script):
@@ -442,8 +446,13 @@ def test_the_scripts_effect_of_a_term_alone_is_the_apps_log_reading(wage1, scrip
         [found["exact"]["estimate"], found["exact"]["se"], *found["exact"]["ci"]],
         [app["exact"]["estimate"], app["exact"]["se"], *app["exact"]["ci"]],
     )
-    # The difference between two percentage gaps is no one percentage.
+    # The difference between two percentage gaps is no one percentage; a product with a variable of more values is one.
     assert scripted(script, frame, spec, "fm", recipes)[0] == []
+    by_educ = [*recipes, recipe("fe", "interaction", ["female", "educ"])]
+    frame, _ = build_terms(frame, [by_educ[-1]])
+    (found,) = scripted(script, frame, model(["fe", "female", "married"], "lwage"), "fe", by_educ)[0]
+    app = read(frame, model(["fe", "female", "married"], "lwage"), {"kind": "logs", "term": "fe"}, by_educ)
+    close(found["exact"]["estimate"], app["exact"]["estimate"])
     spec = model(["lexper", "educ"], "wage")
     app = read(frame, spec, {"kind": "logs", "term": "lexper"}, [lexper])["effect"]
     (found,) = scripted(script, frame, spec, "lexper", recipes)[0]
@@ -493,3 +502,17 @@ def test_an_effect_whose_hc3_se_alone_cant_be_given_draws_no_conclusion_in_the_a
     app = read(frame, spec, {"kind": "logs", "term": "x"}, [log("y", "level")], small_sample=True)["effect"]
     for found in (app, scripted(script, frame, spec, "x", [log("y", "level")], small_sample=True)[0][0]):
         assert found["p"] < 0.05 and set(found["hc3"]) == {"unavailable"} and "conclusion" not in found
+
+
+def test_the_script_names_an_interactions_other_variable_as_the_app_does(script):
+    """k, a rescaled exper, is what the app reads educ's effect at the mean of, not exper."""
+    rng = np.random.default_rng(5)
+    frame = pd.DataFrame({"educ": rng.normal(12, 2, 300), "exper": rng.normal(17, 5, 300), "y": rng.normal(size=300)})
+    recipes = [recipe("k", "rescale", ["exper"], factor=0.1), recipe("ek", "interaction", ["educ", "k"])]
+    frame, _ = build_terms(frame, recipes)
+    spec = model(["educ", "k", "ek"], "y")
+    app = read(frame, spec, {"kind": "interaction", "term": "educ", "by": "k", "interaction": "ek"}, recipes)
+    (found,) = scripted(script, frame, spec, "educ", recipes)[0]
+    (effect,) = app["effects"]
+    assert found["at"].keys() == {"k"}
+    close([found["at"]["k"], found["estimate"], found["se"]], [effect["at"], effect["estimate"], effect["se"]])

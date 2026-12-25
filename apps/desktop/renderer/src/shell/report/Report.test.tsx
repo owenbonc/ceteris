@@ -3,7 +3,7 @@
 // them and in the exported file (criterion 7), the label story of criterion 9, sample changes (criterion 3), and
 // comparing, promoting and naming runs (criterion 15).
 import { READING } from '@ceteris/contracts/reading.test-util';
-import { channels, type Channel, type ModelSpec, type Project, type Thread } from '@ceteris/contracts';
+import { channels, type Channel, type HelperRequest, type ModelSpec, type Project, type TermRecipe, type Thread } from '@ceteris/contracts';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { EngineFailure } from '@ceteris/engine-bridge';
@@ -59,6 +59,8 @@ let noHc3: Partial<Record<string, string>> = {};
 let zero = false;
 // While set, the data hold educ's square, and the engine answers its helper with this or refuses it.
 let square: { turningPoint: object; marginal?: object } | EngineFailure | null = null;
+// While set, the engine's answer to a helper in place of the fake's own.
+let helps: ((helper: HelperRequest, spec: ModelSpec) => object) | null = null;
 const educsq = { name: 'educsq', kind: 'numeric', recipe: { kind: 'power', inputs: ['educ'], params: { power: 2 } } };
 
 function engine(type: string, payload: Record<string, unknown>): unknown {
@@ -74,7 +76,8 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       return {
         meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash: payload.dataset, reading: READING, columns },
         pipelineHash: (clean.length > 0 ? 'd' : 'b').repeat(64),
-        recipeHash: 'c'.repeat(64),
+        // A rename of a built term changes the recipes' hash, as the engine's does, so a run keeps its own.
+        recipeHash: (JSON.stringify(payload.terms).includes('log_educ') ? 'f' : 'c').repeat(64),
         effects: [],
         warnings: [],
       };
@@ -122,6 +125,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       return { test: (payload.test as { kind: string }).kind, statistic: 24.61, df: [2, clustered ? 59 : 520], ...(clustered && { classical: { statistic: 23.94, df: [2, 520], p: 0.00002 } }), p: 0.00002, reading: 'tenure and south matter together at the 5 percent level.', conclusion: { significant: true, borderline: false } };
     }
     case 'helper':
+      if (helps) return helps(payload.helper as HelperRequest, payload.spec as ModelSpec);
       return { kind: 'quadratic', form: 'level', at: 12.56, marginal: { estimate: 0.0912, se: 0.0074, t: 12.3, p: 0.0001, ci: [0.076, 0.105], ownSignificant: true, conclusion: { significant: true, borderline: false } }, ...square };
     case 'exportPython':
       return { script: '# analysis\n' };
@@ -206,6 +210,7 @@ beforeEach(async () => {
   noHc3 = {};
   zero = false;
   square = null;
+  helps = null;
   vi.stubGlobal('ceteris', fakeMain());
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -1048,6 +1053,66 @@ describe('Report', () => {
     // The table that copies is still the model's own.
     await userEvent.setup().click(within(screen.getByRole('heading', { name: 'Result' }).closest('[data-copy]') as HTMLElement).getByRole('button', { name: 'Copy table' }));
     expect(JSON.stringify(copied)).toContain('constant');
+  });
+
+  const effect = (estimate: number, significant: boolean) => ({ estimate, se: 0.01, t: 2, p: significant ? 0.0011 : 0.0812, ci: [estimate - 0.02, estimate + 0.02], ownSignificant: significant, conclusion: { significant, borderline: false } });
+  const robustness = () => within(screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement);
+  const line = (name: RegExp) => within(robustness().getByRole('row', { name })).getAllByRole('cell').map((c) => c.textContent);
+
+  test('read at 0 and at 1, each line of the report’s robustness table has its own effect and verdict (5.8)', async () => {
+    helps = (_, spec) => ({ kind: 'interaction', form: 'level', effects: [{ at: 0, ...effect(0.0912, true) }, { at: 1, ...effect(0.0512, spec.se === 'HC0') }] });
+    const threadId = await ready();
+    await store.actions.changeTerms(hash, () => [{ id: 'f', name: 'educ_female', kind: 'interaction', inputs: ['educ', 'female'], params: {} }]);
+    const main = await run(threadId, ['educ', 'female', 'educ_female']);
+    await store.actions.lock(threadId, main, []);
+    await store.actions.promote(threadId, main, await run(threadId, ['educ', 'female', 'educ_female'], main, 'HC0'));
+    await report(threadId);
+    expect(line(/^Run 2: SE: HC0, at female = 0/)).toEqual(expect.arrayContaining(['0.091', 'Holds']));
+    expect(line(/^Run 2: SE: HC0, at female = 1/)).toEqual(expect.arrayContaining(['0.051', 'Doesn’t hold']));
+    expect(robustness().getByText('Holds in 0 of 1 alternative:')).toBeTruthy();
+  });
+
+  test('with only the variable of interest logged, every line is per 1 percent, a row without the square and one under its old name too (5.8)', async () => {
+    helps = (helper) =>
+      helper.kind === 'quadratic' ? { kind: 'quadratic', form: 'level-log', at: 2.394, marginal: effect(0.0234, true), turningPoint: { unavailable: 'none' } } : { kind: 'logs', form: 'level-log', effect: effect(0.0114, true) };
+    const threadId = await ready();
+    const logs = (name: string): TermRecipe[] => [
+      { id: 'l', name, kind: 'log', inputs: ['educ'], params: { dropNonPositive: false } },
+      { id: 'q', name: 'squared', kind: 'power', inputs: [name], params: { power: 2 } },
+    ];
+    await store.actions.changeTerms(hash, () => logs('leduc'));
+    await store.actions.editEstimand(threadId, { ...(project().threads[0]?.estimand as Thread['estimand']), outcome: { column: 'south' }, focus: { term: 'l' } });
+    const estimate = async (regressors: string[]) => (await store.actions.estimate(threadId, { outcome: 'south', regressors, se: 'HC1' })).run.id;
+    const earlier = await estimate(['leduc']);
+    await store.actions.changeTerms(hash, () => logs('log_educ'));
+    const main = await estimate(['log_educ', 'squared']);
+    await store.actions.lock(threadId, main, []);
+    await store.actions.promote(threadId, main, earlier);
+    await report(threadId);
+    expect(line(/^Main result \(locked\), per 1%, at log_educ = 2\.394 \(its mean\)/)[1]).toBe('0.023');
+    expect(line(/^Run 1: .*, per 1%, the same at every value/)[1]).toBe('0.011');
+    expect(robustness().getByText('Holds in 1 of 1 alternative:')).toBeTruthy();
+  });
+
+  test('a row whose reading alone is refused can’t be tested, and a control’s refused reading costs the main result nothing (5.8)', async () => {
+    const { EngineError } = await import('@ceteris/engine-bridge');
+    helps = (helper, spec) => {
+      if (helper.term === 'exper' || spec.se === 'HC0') throw new EngineError({ kind: 'bad-request', message: `No reading of ${helper.term}.` });
+      return { kind: 'quadratic', form: 'level', at: 12.56, marginal: effect(0.0912, true), turningPoint: { unavailable: 'none' } };
+    };
+    const threadId = await ready();
+    const squares = ['educ', 'exper'].map((x): TermRecipe => ({ id: x, name: `${x}_sq`, kind: 'power', inputs: [x], params: { power: 2 } }));
+    await store.actions.changeTerms(hash, () => squares);
+    const terms = ['educ', 'educ_sq', 'exper', 'exper_sq'];
+    const main = await run(threadId, terms);
+    await store.actions.lock(threadId, main, []);
+    await store.actions.promote(threadId, main, await run(threadId, terms, main, 'HC0'));
+    await report(threadId);
+    expect(screen.getByText(/^Expected/).textContent).toBe('Expected positive, found positive');
+    expect(line(/^Main result/)[1]).toBe('0.091');
+    expect(line(/^Run 2: SE: HC0 HC0/)).toEqual(expect.arrayContaining(['can’t be given', 'Can’t be tested']));
+    expect(robustness().getByText(/^Run 2.*: No reading of educ\.$/)).toBeTruthy();
+    expect(within(robustness().getByRole('row', { name: /^Run 2/ })).getAllByRole('cell')[1]?.getAttribute('aria-describedby')).toBeTruthy();
   });
 
   test('a square with a coefficient of 0 leaves the report its marginal effect, with why there is no turning point (5.5)', async () => {

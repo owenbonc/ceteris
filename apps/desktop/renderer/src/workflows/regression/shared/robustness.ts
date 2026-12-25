@@ -7,14 +7,16 @@ import { saidOf, type Read } from './verdict';
 
 export type ShownCoef = Extract<CoefView, { state: 'shown' }>;
 
-/** What a model is judged by, the SE type it was estimated under beside it. */
+/** place: the value of a 0/1 variable an effect is read at, by that variable's name now, so a rename since one of two runs keeps them the same. */
+type Placed = Read & { place?: string };
+
 export type Judged = {
   se: ModelSpec['se'];
   /** The variable of interest's effects as the model's reading gives them (5.7); none where the engine refused it. */
-  reads: Read[];
+  reads: Placed[];
   refused?: string;
   /** The same per 1 percent, where the variable of interest alone is logged. */
-  perPercent?: Read[];
+  perPercent?: Placed[];
 };
 
 /**
@@ -27,15 +29,15 @@ export function judgingHc3(effect: Read['effect'], se: ModelSpec['se'], mainSe: 
 }
 
 /** The main result's effects that a row's is held against: the one read at the same value, else each of them. */
-export function against(main: Read[], { where }: Read): Read[] {
-  const same = main.filter((read) => read.where === where);
+export function against(main: Placed[], row: Placed): Placed[] {
+  const same = main.filter((read) => (read.place ?? read.where) === (row.place ?? row.where));
   return same.length > 0 ? same : main;
 }
 
 /** The models in one unit, per 1 percent once one is read so, and what each line says of where it is read, nothing where every one is its coefficient. */
 export function asTable<J extends Judged | null>(models: J[]): { models: J[]; whereOf: (read: Read) => string } {
   const placed = models.some((model) => model?.reads.some(({ where }) => where !== ''));
-  const percent = placed && models.some((model) => model?.perPercent?.some(({ where }) => where !== ''));
+  const percent = models.some((model) => model?.perPercent?.some(({ where }) => where !== ''));
   return {
     models: percent ? models.map((model) => (model?.perPercent ? { ...model, reads: model.perPercent } : model)) : models,
     whereOf: ({ where }) => (placed ? `${percent ? 'per 1%, ' : ''}${where || 'the same at every value'}` : ''),

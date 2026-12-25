@@ -52,7 +52,7 @@ from .io import (
     unify,
     why_text,
 )
-from .regression.estimate import interaction_by, mde_form, product_of
+from .regression.estimate import built_by_name, interaction_by, mde_form, product_of
 from .regression.wald import (
     BLOCK_ROWS,
     CELLS,
@@ -393,7 +393,7 @@ def effects(run, focus, unit, held, product=(), by=None):
         weights, means = at_means(run, focus, held)
         if divided_by_zero(focus, means, held):
             return []
-        rows, ats = [weights.to_numpy()], [means]
+        rows, ats = [weights.to_numpy()], [means if by is None else {by: float(run.x[by].mean())}]
     rows = np.array(rows, dtype=float) * (0.01 if unit == "perPercent" else 1)
     estimates, *_ = combined(run.model, rows)
     found = []
@@ -584,8 +584,9 @@ def linear(run, combination, value, direction=None):
     return result
 
 
-def show(name, focus, unit, record):
-    """Prints a run's results to 4 significant figures; results holds them in full."""
+def show(name, focus, unit, record, level=None):
+    """Prints a run's results to 4 significant figures; results holds them in full. level: the variable of interest
+    before its log, which a 1 percent change is of."""
     result = record["result"]
     print(f"\\n{name}")
     f = result["f"]
@@ -622,27 +623,31 @@ def show(name, focus, unit, record):
         said = [f"the {'share of' if v in result['binary'] else 'average'} {v} ({x:.4g})" for v, x in at.items()]
         return f"at {', '.join(said[:-1])} and {said[-1]}" if len(said) > 1 else f"at {said[0]}" if said else ""
 
-    per = " per 1 percent" if unit == "perPercent" else ""
+    def columns_of(effect):
+        # An HC3 model's own SEs are HC3's, so they print once.
+        beside = [("HC3", effect["hc3"])] if "hc3" in effect and result["seType"] != "HC3" else []
+        return [(result["seType"], effect), *beside]
+
+    per = f" per 1 percent more {level}" if unit == "perPercent" else ""
     for effect in record["effects"]:
         # Two are at 0 and at 1 of a 0/1 variable; one is at the means.
         at = " and ".join(f"at {name} = {value}" for name, value in effect["at"].items())
         where = at if len(record["effects"]) == 2 else at_means(effect["at"])
         print(f"{focus}'s effect{per}{where and ' ' + where}: {effect['estimate']:.4g}")
-        for se, under in ((result["seType"], effect), ("HC3", effect.get("hc3"))):
-            if under and "unavailable" in under:
+        for se, under in columns_of(effect):
+            if "unavailable" in under:
                 print(under["unavailable"])
-            elif under:
+            else:
                 print(f"    SE ({se}) {under['se']:.4g}, t = {under['t']:.4g}, p = {under['p']:.4g}")
         if "exact" in effect:
             exact = effect["exact"]
-            columns = [(se, column) for se, column in ((result["seType"], exact), ("HC3", exact.get("hc3"))) if column]
-            ses = "".join(f", SE ({se}) {column['se']:.4g}" for se, column in columns if "se" in column)
+            ses = "".join(f", SE ({se}) {column['se']:.4g}" for se, column in columns_of(exact) if "se" in column)
             print(f"    exactly {exact['estimate']:.4g} percent{ses}")
     if "unavailable" in result["mde"]:
         print(f"Smallest detectable effect of {focus}: {result['mde']['unavailable']}")
     else:
         size = result["mde"]["value"]
-        said = {"level": "", "percent": " percent", "elasticity": ", an elasticity", "perPercent": " per 1 percent"}
+        said = {"level": "", "percent": " percent", "elasticity": ", an elasticity", "perPercent": per}
         where = at_means(result["mde"].get("at", {}))
         print(f"Smallest detectable effect of {focus}: {size:.4g}{said[result['mde']['unit']]}{where and ', ' + where}")
     for test in record["tests"]:
@@ -715,7 +720,8 @@ def export_python(project: Project) -> str:
             unit, held = mde_form(run["spec"], focus, **known)
             reading = [focus, unit, [tuple(h) for h in held]]
             by, product = interaction_by(run["spec"], focus, **known), product_of(focus, **known)
-            parts.append(_run(index, run, built[key], reading, by, product, thread["smallSample"]))
+            level = built_by_name(**known)[focus]["inputs"][0] if unit == "perPercent" else None
+            parts.append(_run(index, run, built[key], reading, by, product, level, thread["smallSample"]))
     return "\n".join(parts) + "\n"
 
 
@@ -872,9 +878,11 @@ def _run(
     reading: list[Any],
     by: str | None,
     product: tuple[str, str] | None,
+    level: str | None,
     small_sample: bool,
 ) -> str:
-    """reading: how the variable of interest reads, its name first; estimate and effects take it, product, and by."""
+    """reading: how the variable of interest reads, its name first; estimate and effects take it, product, and by;
+    show, level."""
     spec = run["spec"]
     title = f"Run {index}: {spec['outcome']} on {', '.join(spec['regressors'])}, {spec['se']} SEs"
     if spec["se"] == "cluster":
@@ -893,6 +901,7 @@ def _run(
     held = f"results[{_literal(run['id'])}]"
     reads = ", ".join(map(_literal, reading))
     pair = f", {_literal(product)}" if product else ""
+    named = f", {_literal(level)}" if level else ""
     lines = [
         "\n" + _comment(title),
         f"run = fit({', '.join(arguments)})",
@@ -901,7 +910,7 @@ def _run(
         f'    "effects": effects(run, {reads}{pair}{f", by={_literal(by)}" if by else ""}),',
         '    "tests": [' + "".join(f"\n        {test}," for test in tests) + ("\n    ]," if tests else "],"),
         "}",
-        f"show({_literal(title)}, {_literal(reading[0])}, {_literal(reading[1])}, {held})",
+        f"show({_literal(title)}, {_literal(reading[0])}, {_literal(reading[1])}, {held}{named})",
     ]
     return "\n".join(lines)
 

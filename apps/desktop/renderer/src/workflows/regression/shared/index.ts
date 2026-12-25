@@ -9,7 +9,7 @@ export { Helpers, atText, gapBetween, perPercent, perStep, type AtRequest, type 
 export { atDummyValues, helperRequests } from './helperRequests';
 export { NoSeMark, noSeReasons, seCell, seIn, termLabel } from './noSe';
 export { atMeans, levelOf, mdeNames, mdeReading, rescaleHint, type MdeNames } from './mde';
-export { ASKS, decidingP, isRestrictionTest, listed, nullOf, oncePerSe, questionOf, seName, statOf, termsOf, wordsOf, type Ask, type Line, type TestOf } from './hypothesis';
+export { ASKS, TEST_NAMES, decidingP, isRestrictionTest, listed, nullOf, oncePerSe, questionOf, seName, statOf, termsOf, wordsOf, type Ask, type Line, type TestOf } from './hypothesis';
 export { judgedIn, readings, readsIn, type Readings } from './readings';
 export { against, asTable, judgingHc3, namesOf, robustnessSummary, rowName, type Judged, type RobustnessSummary, type ShownCoef } from './robustness';
 export { conclusionOf, leading, readsOf, saidOf, whereAt, whereOf, type Conclusion, type Read } from './verdict';

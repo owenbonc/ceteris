@@ -10,7 +10,7 @@ import { Select } from '../../../ui/fields';
 import { formatCount } from '../../../ui/format';
 import { Name, Sentence } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
-import { ASKS, blankDraft, formulaOf, isRestrictionTest, nullOf, oncePerSe, questionOf, requestOf, statOf, termsOf, wordsOf, type Ask, type Draft, type Line, type TestOf } from './hypothesis';
+import { ASKS, blankDraft, formulaOf, freeOfSe, isRestrictionTest, nullOf, oncePerSe, questionOf, requestOf, statOf, termsOf, wordsOf, type Ask, type Draft, type Line, type TestOf } from './hypothesis';
 import { formats, type Precision } from './ResultsTable';
 import './shared.css';
 
@@ -360,7 +360,7 @@ export type TestItem = { request: TestRequest; view: TestView };
 export type TestListProps = {
   /** Tests run on the run, each with its masked view; a withheld one shows nothing (rule 5). */
   tests: TestItem[];
-  /** The run's SE type, named before the statistics of a test that follows it. */
+  /** The run's SE type, named before the statistics of a test that depends on it. */
   seLabel: string;
   /** The run's 0/1 regressors, as the engine found them (RunView.binary): a test of one reads as its two groups. */
   binary: ReadonlySet<string>;
@@ -380,12 +380,13 @@ export function TestList({ tests, seLabel, binary, precision }: TestListProps) {
         const terms = view.terms ?? [];
         const names = isRestrictionTest(request) ? termsOf(request) : terms;
         const stat = statOf(request);
+        const free = freeOfSe(request);
         const none = 'unavailable' in view;
         // One row per SE type, in the results table's order: the model's own, HC3, then classical (section 10).
         const rows: { se: string; statistic: number; df?: number[]; p: number; oneSidedP?: number }[] = none
           ? []
           : oncePerSe([
-              { se: seLabel, statistic: view.statistic, ...(view.df && { df: view.df }), p: view.p, ...(view.oneSidedP !== undefined && { oneSidedP: view.oneSidedP }) },
+              { se: free ?? seLabel, statistic: view.statistic, ...(view.df && { df: view.df }), p: view.p, ...(view.oneSidedP !== undefined && { oneSidedP: view.oneSidedP }) },
               ...(view.hc3 ? [{ se: 'HC3', ...view.hc3 }] : []),
               ...(view.classical ? [{ se: 'classical', ...view.classical }] : []),
             ]);
@@ -406,7 +407,7 @@ export function TestList({ tests, seLabel, binary, precision }: TestListProps) {
               <Table className="tl-stats">
                 <thead>
                   <tr>
-                    <Th scope="col">SEs</Th>
+                    <Th scope="col">{free === null ? 'SEs' : 'Test'}</Th>
                     <Th scope="col" num>
                       Statistic
                     </Th>

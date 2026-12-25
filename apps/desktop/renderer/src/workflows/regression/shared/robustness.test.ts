@@ -115,6 +115,14 @@ describe('the robustness summary (criterion 14)', () => {
     expect(robustnessSummary(read(['at educ = 12.56 (its mean)', 0.1, true]), [read(['at educ = 12.54 (its mean)', 0.09, true])])?.holds).toEqual([[true]]);
   });
 
+  test('the same value of a variable renamed since is the same place, whatever each reading calls it (5.8)', () => {
+    const at = (name: string) => {
+      const both = read([`at ${name} = 0`, 0.09, true], [`at ${name} = 1`, 0.02, false]);
+      return { ...both, reads: both.reads.map((r, i) => ({ ...r, place: `woman = ${String(i)}` })) };
+    };
+    expect(robustnessSummary(at('woman'), [at('female')])?.holds).toEqual([[true, true]]);
+  });
+
   test('a row whose reading the engine refuses can’t be tested, and without the main result’s there is no count (5.8)', () => {
     const refused: Judged = { se: 'HC1', reads: [], refused: 'The mean of x is 0.' };
     const main = coef(0.079, 0.0001, true);
@@ -145,6 +153,11 @@ describe('the robustness table’s lines (5.8)', () => {
     const squared: Judged = { ...square, perPercent: square.reads };
     expect(words([plain, plain])).toEqual([[[1.14, '']], [[1.14, '']]]);
     expect(words([plain, squared])).toEqual([[[0.0114, 'per 1%, the same at every value']], [[0.0033, `per 1%, ${atMean}`]]]);
+  });
+
+  test('a value-read row that has no size per 1 percent changes no other row’s units', () => {
+    const plain: Judged = { ...coef(1.14, 0.01, true), perPercent: coef(0.0114, 0.01, true).reads };
+    expect(words([plain, read([atMean, 0.3, true])])).toEqual([[[1.14, 'the same at every value']], [[0.3, atMean]]]);
   });
 
   test('HC3’s column judges the rows under the main result’s SE type alone', () => {
